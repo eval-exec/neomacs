@@ -3,8 +3,6 @@
 //! `hash-table-rehash-threshold`, `hash-table-weakness`,
 //! `copy-hash-table`, and complex hash table algorithms.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_hash_table_test_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :test 'eq)))
                     (let ((sym 'foo))
                       (puthash sym 1 h)
@@ -29,8 +25,6 @@ fn oracle_prop_hash_table_test_eq() {
 
 #[test]
 fn oracle_prop_hash_table_test_eql() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :test 'eql)))
                     (puthash 1 'one h)
                     (puthash 1.0 'one-float h)
@@ -45,8 +39,6 @@ fn oracle_prop_hash_table_test_eql() {
 
 #[test]
 fn oracle_prop_hash_table_test_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     (puthash "key1" 'val1 h)
                     (puthash '(a b) 'val2 h)
@@ -66,8 +58,6 @@ fn oracle_prop_hash_table_test_equal() {
 
 #[test]
 fn oracle_prop_hash_table_size_and_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table :size 10)))
                     (let ((before-count (hash-table-count h)))
                       (puthash 'a 1 h)
@@ -89,8 +79,6 @@ fn oracle_prop_hash_table_size_and_count() {
 
 #[test]
 fn oracle_prop_hash_table_clrhash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table)))
                     (puthash 'a 1 h)
                     (puthash 'b 2 h)
@@ -111,8 +99,6 @@ fn oracle_prop_hash_table_clrhash() {
 
 #[test]
 fn oracle_prop_hash_table_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((orig (make-hash-table :test 'equal)))
                     (puthash "x" 1 orig)
                     (puthash "y" 2 orig)
@@ -137,8 +123,6 @@ fn oracle_prop_hash_table_copy() {
 
 #[test]
 fn oracle_prop_hash_table_maphash_collect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((h (make-hash-table)))
                     (puthash 'a 10 h)
                     (puthash 'b 20 h)
@@ -162,8 +146,6 @@ fn oracle_prop_hash_table_maphash_collect() {
 
 #[test]
 fn oracle_prop_hash_table_frequency_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((words '(the cat sat on the mat the cat ate
                                   the rat on the mat))
                         (freq (make-hash-table)))
@@ -192,8 +174,6 @@ fn oracle_prop_hash_table_frequency_counter() {
 
 #[test]
 fn oracle_prop_hash_table_graph_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS on a directed graph
     let form = r#"(let ((graph (make-hash-table)))
                     ;; Build graph: a→b, a→c, b→d, c→d, d→e
@@ -228,8 +208,6 @@ fn oracle_prop_hash_table_graph_bfs() {
 
 #[test]
 fn oracle_prop_hash_table_bimap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bidirectional map: forward and reverse lookup
     let form = r#"(let ((fwd (make-hash-table :test 'equal))
                         (rev (make-hash-table :test 'equal)))
@@ -265,8 +243,6 @@ fn oracle_prop_hash_table_bimap() {
 
 #[test]
 fn oracle_prop_hash_table_group_pivot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group records by department, compute per-dept stats
     let form = r#"(let ((people '((alice eng 90) (bob qa 85) (carol eng 95)
                                    (dave qa 80) (eve eng 88) (frank ops 92)))

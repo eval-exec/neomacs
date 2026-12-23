@@ -4,8 +4,6 @@
 //! heap-extract-min, heapify, heap-sort, and priority queue patterns.
 //! Tests with numeric and string priorities.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_heap_insert_extract_min() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Binary min-heap using a vector + size counter
   ;; Heap is (vector . size) pair
@@ -134,8 +130,6 @@ fn oracle_prop_heap_insert_extract_min() {
 
 #[test]
 fn oracle_prop_heap_heapify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--hp-swap
     (lambda (v i j)
@@ -239,8 +233,6 @@ fn oracle_prop_heap_heapify() {
 
 #[test]
 fn oracle_prop_heap_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--hs-swap
     (lambda (v i j)
@@ -321,8 +313,6 @@ fn oracle_prop_heap_sort() {
 
 #[test]
 fn oracle_prop_heap_priority_queue_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Priority queue storing (priority . value) pairs in a min-heap
   (fset 'neovm--pq-create
@@ -431,8 +421,6 @@ fn oracle_prop_heap_priority_queue_pairs() {
 
 #[test]
 fn oracle_prop_heap_string_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Min-heap using string< for comparison
   (fset 'neovm--shp-create
@@ -531,8 +519,6 @@ fn oracle_prop_heap_string_priority() {
 
 #[test]
 fn oracle_prop_heap_max_and_k_smallest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Max-heap + k-smallest using a bounded max-heap of size k
   (fset 'neovm--mh-create
@@ -646,8 +632,6 @@ fn oracle_prop_heap_max_and_k_smallest() {
 
 #[test]
 fn oracle_prop_heap_merge_k_sorted_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Merge k sorted lists into one sorted list using a min-heap
   ;; Heap entries are (value list-index remaining-list)

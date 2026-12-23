@@ -2,11 +2,9 @@
 //! `savehist` variables, `saveplace` locations, `desktop` save format.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx131_bookmark_set_get_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_cx131_bookmark_set_get_position() {
 
 #[test]
 fn div_cx131_bookmark_record_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_cx131_bookmark_record_format() {
 
 #[test]
 fn div_cx131_recentf_add_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"/tmp/neo-cx131-recentf-test.txt\") t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -70,7 +66,6 @@ fn div_cx131_recentf_add_file() {
 
 #[test]
 fn div_cx131_savehist_save_variable_to_file_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +84,6 @@ fn div_cx131_savehist_save_variable_to_file_format() {
 
 #[test]
 fn div_cx131_saveplace_save_location_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +101,6 @@ fn div_cx131_saveplace_save_location_format() {
 
 #[test]
 fn div_cx131_desktop_save_buffer_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (12 . 12) 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -129,7 +122,6 @@ fn div_cx131_desktop_save_buffer_format() {
 
 #[test]
 fn div_cx131_bookmark_default_file_path() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-variable)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +137,6 @@ fn div_cx131_bookmark_default_file_path() {
 
 #[test]
 fn div_cx131_history_variables_savehist_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +156,6 @@ fn div_cx131_history_variables_savehist_default() {
 
 #[test]
 fn div_cx131_saveplace_visited_buffers_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +179,6 @@ fn div_cx131_saveplace_visited_buffers_query() {
 
 #[test]
 fn div_cx131_bookmark_propagate_after_kill_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -214,7 +203,6 @@ fn div_cx131_bookmark_propagate_after_kill_buffer() {
 
 #[test]
 fn div_cx131_bookmark_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -249,7 +237,6 @@ fn div_cx131_bookmark_with_marker_overlay_undo_narrow_mega() {
 
 #[test]
 fn div_cx131_recentf_cleanup_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

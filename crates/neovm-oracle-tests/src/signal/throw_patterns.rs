@@ -4,8 +4,6 @@
 //! from deep recursion, custom error hierarchies, and catch as a loop
 //! control mechanism.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_signal_various_error_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test signal with standard error symbols (error, wrong-type-argument,
     // void-variable, args-out-of-range, etc.) and verify that
     // condition-case catches each one correctly with its data.
@@ -66,8 +62,6 @@ fn oracle_prop_signal_various_error_symbols() {
 
 #[test]
 fn oracle_prop_throw_catch_across_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // throw inside a lambda crosses multiple function call boundaries
     // to reach the matching catch. Test with multiple levels and
     // interleaved unwind-protect.
@@ -123,8 +117,6 @@ fn oracle_prop_throw_catch_across_functions() {
 
 #[test]
 fn oracle_prop_nested_catch_inner_outer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple nested catch blocks with different tags. Throw targets
     // specific tags and the correct catch should handle each one.
     // Also test what happens when inner catch doesn't match.
@@ -186,8 +178,6 @@ fn oracle_prop_nested_catch_inner_outer() {
 
 #[test]
 fn oracle_prop_throw_value_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The value passed to throw becomes the return value of catch.
     // Test with various value types and ensure they propagate correctly.
     let form = r#"(list
@@ -232,8 +222,6 @@ fn oracle_prop_throw_value_propagation() {
 
 #[test]
 fn oracle_prop_nonlocal_exit_deep_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use throw to exit early from a recursive tree search.
     // The tree is searched depth-first and throw immediately
     // unwinds the entire recursion stack upon finding the target.
@@ -286,8 +274,6 @@ fn oracle_prop_nonlocal_exit_deep_recursion() {
 
 #[test]
 fn oracle_prop_custom_error_hierarchy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define custom error types using put/error-conditions
     // and test that condition-case matches parent/child correctly.
     let form = r#"(progn
@@ -364,8 +350,6 @@ fn oracle_prop_custom_error_hierarchy() {
 
 #[test]
 fn oracle_prop_catch_as_loop_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use catch/throw to implement break and continue semantics
     // for iteration constructs.
     let form = r#"(list
@@ -443,8 +427,6 @@ fn oracle_prop_catch_as_loop_control() {
 
 #[test]
 fn oracle_prop_signal_condition_unwind_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test the interaction between signal, condition-case, and
     // unwind-protect when all three are present and nested.
     let form = r#"(let ((log nil))

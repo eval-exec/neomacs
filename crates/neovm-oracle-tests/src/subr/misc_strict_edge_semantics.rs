@@ -5,12 +5,9 @@
 //! effects that are easy to approximate incorrectly.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_subr_misc_package_unmsys_prefix_apropos_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapcar #'package--description-file
@@ -50,8 +47,6 @@ fn oracle_prop_subr_misc_package_unmsys_prefix_apropos_edges() {
 
 #[test]
 fn oracle_prop_system_type_dynamic_binding_reaches_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (special-variable-p 'system-type)
@@ -77,8 +72,6 @@ fn oracle_prop_system_type_dynamic_binding_reaches_functions() {
 
 #[test]
 fn oracle_prop_defvar_lisp_runtime_variables_are_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapcar (lambda (sym)
@@ -120,8 +113,6 @@ fn oracle_prop_defvar_lisp_runtime_variables_are_special() {
 
 #[test]
 fn oracle_prop_defvar_bool_int_runtime_variables_are_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapcar (lambda (sym)
@@ -160,8 +151,6 @@ fn oracle_prop_defvar_bool_int_runtime_variables_are_special() {
 
 #[test]
 fn oracle_prop_defvar_per_buffer_special_and_local_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapcar (lambda (sym)

@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo87_error_org_export_no_backend() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:e error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox)
@@ -12,7 +11,6 @@ fn combo87_error_org_export_no_backend() {
 }
 #[test]
 fn combo87_error_org_table_recalc_bad_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :recalc-ok""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -24,7 +22,6 @@ fn combo87_error_org_table_recalc_bad_formula() {
 }
 #[test]
 fn combo87_error_org_clone_subtree_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -35,7 +32,6 @@ fn combo87_error_org_clone_subtree_zero() {
 }
 #[test]
 fn combo87_error_org_insert_link_no_desc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ol)
@@ -46,7 +42,6 @@ fn combo87_error_org_insert_link_no_desc() {
 }
 #[test]
 fn combo87_error_org_clock_goto_no_clock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:e user-error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-clock)
@@ -57,7 +52,6 @@ fn combo87_error_org_clock_goto_no_clock() {
 }
 #[test]
 fn combo87_error_org_move_subtree_no_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :cannot-move""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -68,7 +62,6 @@ fn combo87_error_org_move_subtree_no_parent() {
 }
 #[test]
 fn combo87_error_org_mark_subtree_no_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :no-subtree""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -79,7 +72,6 @@ fn combo87_error_org_mark_subtree_no_subtree() {
 }
 #[test]
 fn combo87_error_org_update_statistics_no_cookie() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK #<marker in no buffer>""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -90,7 +82,6 @@ fn combo87_error_org_update_statistics_no_cookie() {
 }
 #[test]
 fn combo87_error_org_sort_entries_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :no-entries""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -100,7 +91,6 @@ fn combo87_error_org_sort_entries_empty() {
 }
 #[test]
 fn combo87_error_org_export_file_missing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :include-error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ox)

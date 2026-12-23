@@ -6,11 +6,9 @@
 //! classification across scripts. Gaps in property tables surface here.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_utf8_east_asian_width_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -23,7 +21,6 @@ fn div_utf8_east_asian_width_property() {
 
 #[test]
 fn div_utf8_line_break_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -36,7 +33,6 @@ fn div_utf8_line_break_property() {
 
 #[test]
 fn div_utf8_script_property_many_scripts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil)""#
     ]];
@@ -52,7 +48,6 @@ fn div_utf8_script_property_many_scripts() {
 
 #[test]
 fn div_utf8_numeric_value_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 5 9 0 1 0 0 1 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -65,7 +60,6 @@ fn div_utf8_numeric_value_property() {
 
 #[test]
 fn div_utf8_age_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -78,7 +72,6 @@ fn div_utf8_age_property() {
 
 #[test]
 fn div_utf8_simple_case_mapping_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((nil nil nil nil) (nil nil nil nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -93,7 +86,6 @@ fn div_utf8_simple_case_mapping_property() {
 
 #[test]
 fn div_utf8_char_charset_matrix_across_scripts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (ascii unicode-bmp unicode-bmp unicode-bmp unicode-bmp unicode-bmp unicode-bmp unicode-bmp unicode-bmp unicode-bmp unicode-bmp unicode-bmp unicode-bmp)""#
     ]];
@@ -109,7 +101,6 @@ fn div_utf8_char_charset_matrix_across_scripts() {
 
 #[test]
 fn div_utf8_decomposition_type_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

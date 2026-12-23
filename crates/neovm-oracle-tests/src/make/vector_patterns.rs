@@ -4,8 +4,6 @@
 //! as matrices, vector slicing via subseq, reversal, rotation, stack/queue
 //! simulation, and vector comprehension patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_vector_matrix_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a matrix as a vector of row vectors. Implement transpose,
     // row sum, column sum, and matrix-vector multiply.
     let form = r#"(progn
@@ -134,8 +130,6 @@ fn oracle_prop_vector_matrix_operations() {
 
 #[test]
 fn oracle_prop_vector_slice_reverse_rotate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement subseq-based slicing, in-place reversal, and rotation
     // (left and right) using vector operations.
     let form = r#"(progn
@@ -228,8 +222,6 @@ fn oracle_prop_vector_slice_reverse_rotate() {
 
 #[test]
 fn oracle_prop_vector_stack_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement stack (LIFO) and queue (FIFO) using vectors with
     // a top/head/tail pointer. Fixed capacity.
     let form = r#"(progn
@@ -343,8 +335,6 @@ fn oracle_prop_vector_stack_queue() {
 
 #[test]
 fn oracle_prop_vector_comprehension_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Functional-style vector operations: map, filter, reduce, zip, flat-map.
     let form = r#"(progn
   (fset 'neovm--vp-vmap
@@ -431,8 +421,6 @@ fn oracle_prop_vector_comprehension_patterns() {
 
 #[test]
 fn oracle_prop_vconcat_advanced_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex vconcat usage: interleaving, partitioning, flattening nested,
     // and building vectors incrementally.
     let form = r#"(progn
@@ -513,8 +501,6 @@ fn oracle_prop_vconcat_advanced_patterns() {
 
 #[test]
 fn oracle_prop_vector_ring_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A fixed-size ring buffer that overwrites oldest entries when full.
     // Supports add, peek-newest, peek-oldest, contents-in-order.
     let form = r#"(progn
@@ -606,8 +592,6 @@ fn oracle_prop_vector_ring_buffer() {
 
 #[test]
 fn oracle_prop_vector_sparse_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sparse set: O(1) add/remove/contains, O(n) iteration.
     // Two vectors: dense (packed elements) and sparse (element -> dense index).
     let form = r#"(progn

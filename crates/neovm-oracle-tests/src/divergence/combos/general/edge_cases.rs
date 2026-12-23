@@ -1,12 +1,9 @@
 //! Divergence tests: edge cases with boundary values, nil, empty, limits.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_empty_string_boundary_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t 0 t 0 0 t \"\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -26,8 +23,6 @@ fn divergence_empty_string_boundary_ops() {
 
 #[test]
 fn divergence_nil_args_to_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (0 nil (1 2) (1 2) nil nil nil nil nil nil nil nil \"\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -51,8 +46,6 @@ fn divergence_nil_args_to_functions() {
 
 #[test]
 fn divergence_numeric_boundary_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -73,8 +66,6 @@ fn divergence_numeric_boundary_values() {
 
 #[test]
 fn divergence_buffer_empty_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -93,8 +84,6 @@ fn divergence_buffer_empty_boundary() {
 
 #[test]
 fn divergence_string_multibyte_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((empty \"\")
@@ -116,8 +105,6 @@ fn divergence_string_multibyte_boundary() {
 
 #[test]
 fn divergence_symbol_nil_t_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -139,8 +126,6 @@ fn divergence_symbol_nil_t_boundary() {
 
 #[test]
 fn divergence_regex_empty_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (invalid-regexp \"Unmatched ( or \\\\(\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n  (insert \"abc\")\n  (goto-char 1)\n  (let ((r1 (re-search-forward \"\\\\(\")))\n    (let ((r2 (re-search-forward \"\\\\)\" nil t)))\n      (list r1 r2\n            (match-beginning 0) (match-end 0)\n            (match-string 0)\n            (buffer-string)))) )",
@@ -150,8 +135,6 @@ fn divergence_regex_empty_match() {
 
 #[test]
 fn divergence_hash_table_empty_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t t t t nil equal)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((ht (make-hash-table :test 'equal)))
@@ -168,8 +151,6 @@ fn divergence_hash_table_empty_ops() {
 
 #[test]
 fn divergence_vector_empty_and_single() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 1 42 t 1 2 [42] [42 1 2] nil (42) t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((v0 [])
@@ -191,8 +172,6 @@ fn divergence_vector_empty_and_single() {
 
 #[test]
 fn divergence_char_boundary_codepoints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list

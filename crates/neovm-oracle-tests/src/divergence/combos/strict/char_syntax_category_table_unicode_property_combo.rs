@@ -3,11 +3,8 @@
 //! get-char-code-property 'bidi-class/'script, and char-width.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_char_syntax_category_unicode_property_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (char-syntax ?a)
       (char-syntax ? )
@@ -30,7 +27,6 @@ fn div_v8_char_syntax_category_unicode_property_combined() {
 
 #[test]
 fn div_v8_modify_syntax_entry_skip_syntax_custom_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((st (make-syntax-table)))
   (modify-syntax-entry ?_ "w" st)
@@ -52,7 +48,6 @@ fn div_v8_modify_syntax_entry_skip_syntax_custom_table() {
 
 #[test]
 fn div_v8_char_code_property_name_decimal_digit_old_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (get-char-code-property ?A 'name)
       (get-char-code-property ?\n 'name)

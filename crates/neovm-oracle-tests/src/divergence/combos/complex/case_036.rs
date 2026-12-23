@@ -2,11 +2,9 @@
 //! navigation, thingatpt deeper, which-function, imenu, table.el.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx36_occur_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx36_occur_basic() {
 
 #[test]
 fn div_cx36_package_version_split_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx36_package_version_split_join() {
 
 #[test]
 fn div_cx36_subword_movement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +59,6 @@ fn div_cx36_subword_movement() {
 
 #[test]
 fn div_cx36_page_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil \"page3\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +76,6 @@ fn div_cx36_page_navigation() {
 
 #[test]
 fn div_cx36_thingatpt_list_sexp_deeper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"(a b)\" \"b\" (12 . 17) (15 . 16))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -100,7 +94,6 @@ fn div_cx36_thingatpt_list_sexp_deeper() {
 
 #[test]
 fn div_cx36_which_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -118,7 +111,6 @@ fn div_cx36_which_function() {
 
 #[test]
 fn div_cx36_imenu_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +128,6 @@ fn div_cx36_imenu_index() {
 
 #[test]
 fn div_cx36_add_log_current_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"neo-cx36-fn\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +146,6 @@ fn div_cx36_add_log_current_defun() {
 
 #[test]
 fn div_cx36_table_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK #(\"+-----+-----+-----+\\n|     |     |     |\\n+-----+-----+-----+\\n|     |     |     |\\n+-----+-----+-----+\\n\" 21 22 (table-valign nil table-justify nil keymap table-cell-map table-cell t yank-handler (nil nil t nil) font-lock-face table-cell cursor-sensor-functions (table--point-entered/left-cell-function)) 22 25 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) font-lock-face table-cell cursor-sensor-functions (table--point-entered/left-cell-function)) 25 26 (table-valign nil table-justify nil keymap table-cell-map table-cell t yank-handler (nil nil t nil) font-lock-face table-cell cursor-sensor-functions (table--point-entered/left-cell-function)) 26 27 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) rear-nonsticky t) 27 32 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) font-lock-face table-cell cursor-sensor-functions (table--point-entered/left-cell-function)) 32 33 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) rear-nonsticky t) 33 38 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) font-lock-face table-cell cursor-sensor-functions (table--point-entered/left-cell-function)) 38 39 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) rear-nonsticky t) 61 66 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) font-lock-face table-cell cursor-sensor-functions (table--point-entered/left-cell-function)) 66 67 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) rear-nonsticky t) 67 72 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) font-lock-face table-cell cursor-sensor-functions (table--point-entered/left-cell-function)) 72 73 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) rear-nonsticky t) 73 78 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) font-lock-face table-cell cursor-sensor-functions (table--point-entered/left-cell-function)) 78 79 (keymap table-cell-map table-cell t yank-handler (nil nil t nil) rear-nonsticky t))""#
     ]];
@@ -174,7 +164,6 @@ fn div_cx36_table_insert() {
 
 #[test]
 fn div_cx36_char_syntax_in_syntax_table_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 95 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -194,7 +183,6 @@ fn div_cx36_char_syntax_in_syntax_table_override() {
 
 #[test]
 fn div_cx36_overlay_evaporate_undo_text_prop_marker_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((t 1 nil) t nil nil 1 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -218,7 +206,6 @@ fn div_cx36_overlay_evaporate_undo_text_prop_marker_combo() {
 
 #[test]
 fn div_cx36_coding_system_decode_string_then_re_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"é\" 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -235,7 +222,6 @@ fn div_cx36_coding_system_decode_string_then_re_search() {
 
 #[test]
 fn div_cx36_process_output_buffer_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (3 \"header\\nappended\\n\\nProcess neo-cx36-pm finished\\n\")""#
     ]];
@@ -271,7 +257,6 @@ fn div_cx36_process_output_buffer_with_markers() {
 
 #[test]
 fn div_cx36_format_c_concat_then_string_bytes_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 9 (\"Hi\" \"あ中\") (2 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -288,7 +273,6 @@ fn div_cx36_format_c_concat_then_string_bytes_chain() {
 
 #[test]
 fn div_cx36_set_buffer_multibyte_then_char_syntax_then_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 119 119)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -306,7 +290,6 @@ fn div_cx36_set_buffer_multibyte_then_char_syntax_then_restore() {
 
 #[test]
 fn div_cx36_cl_loop_for_across_vector_with_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -320,7 +303,6 @@ fn div_cx36_cl_loop_for_across_vector_with_index() {
 
 #[test]
 fn div_cx36_undo_redo_cycle_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"A\" \"AB\" \"ABC\" \"AB\" \"AB\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -341,7 +323,6 @@ fn div_cx36_undo_redo_cycle_consistency() {
 
 #[test]
 fn div_cx36_coding_system_base_aliases_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (utf-8 utf-8 utf-8 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -356,7 +337,6 @@ fn div_cx36_coding_system_base_aliases_chain() {
 
 #[test]
 fn div_cx36_buffer_string_with_text_props_then_prin1_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((face bold) (face italic) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -377,7 +357,6 @@ fn div_cx36_buffer_string_with_text_props_then_prin1_read() {
 
 #[test]
 fn div_cx36_process_exit_code_exit_zero_vs_nonzero_clean() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 5 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -393,7 +372,6 @@ fn div_cx36_process_exit_code_exit_zero_vs_nonzero_clean() {
 
 #[test]
 fn div_cx36_window_start_end_stable_after_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 36 1 37)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -2,11 +2,8 @@
 //! arithmetic, powers, roots, modulo, rationals, gcd, and algebraic functions.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_calc_eval_arithmetic_modulo_rational() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'calc)
 (list (calc-eval "1+2")
@@ -26,7 +23,6 @@ fn div_v8_calc_eval_arithmetic_modulo_rational() {
 
 #[test]
 fn div_v8_calc_eval_sqrt_abs_gcd_algebraic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'calc)
 (list (calc-eval "sqrt(16)")
@@ -46,7 +42,6 @@ fn div_v8_calc_eval_sqrt_abs_gcd_algebraic() {
 
 #[test]
 fn div_v8_calc_eval_trig_and_constants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'calc)
 (list (calc-eval "sin(0)")

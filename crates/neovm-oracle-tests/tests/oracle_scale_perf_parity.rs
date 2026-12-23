@@ -2,13 +2,12 @@
 //! skip-chars, and column-scan fast paths.
 //!
 //! Run against the attested GNU Emacs 31.1 oracle binary with:
-//! `NEOVM_ORACLE_MODE=verify NEOVM_ENABLE_ORACLE_PROPTEST=1 cargo nextest run -p neovm-oracle-tests -E 'test(scale_perf_)'`
+//! `NEOVM_ORACLE_MODE=verify cargo nextest run -p neovm-oracle-tests -E 'test(scale_perf_)'`
 #![allow(dead_code)]
 use crate::common;
 
 #[test]
 fn scale_perf_plist_get_fast_path_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((long nil))
   (let ((i 79))
     (while (>= i 0)
@@ -37,7 +36,6 @@ fn scale_perf_plist_get_fast_path_oracle() {
 
 #[test]
 fn scale_perf_point_motion_hooks_skip_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   ;; Plain buffer: goto-char / forward-char / backward-char with no hooks.
   (with-temp-buffer
@@ -99,7 +97,6 @@ fn scale_perf_point_motion_hooks_skip_oracle() {
 
 #[test]
 fn scale_perf_skip_chars_and_columns_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
   (with-temp-buffer
     (insert "   \t\t\nabc\r\n\r\naaaabbba-a-xyz")
@@ -140,7 +137,6 @@ fn scale_perf_skip_chars_and_columns_oracle() {
 
 #[test]
 fn scale_perf_bytecode_varref_and_jit_pure_inline_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar sp-plain-nonnil 42)
   (defvar sp-plain-nil nil)

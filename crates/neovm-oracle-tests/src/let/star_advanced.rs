@@ -2,8 +2,6 @@
 //! sequential binding, shadowing, complex initialization,
 //! and interaction with closures.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_let_star_dependency_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let* ((a 1)
                        (b (+ a 1))
                        (c (* b 2))
@@ -26,8 +22,6 @@ fn oracle_prop_let_star_dependency_chain() {
 
 #[test]
 fn oracle_prop_let_star_accumulating() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let* ((items '(3 1 4 1 5 9))
                        (sum (apply #'+ items))
                        (count (length items))
@@ -46,8 +40,6 @@ fn oracle_prop_let_star_accumulating() {
 
 #[test]
 fn oracle_prop_let_star_closure_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each closure captures a different stage of sequential binding
     let form = "(let* ((base 10)
                        (get-base (lambda () base))
@@ -69,8 +61,6 @@ fn oracle_prop_let_star_closure_capture() {
 
 #[test]
 fn oracle_prop_let_vs_let_star_parallel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // let binds all in parallel (old values), let* is sequential
     let form = "(let ((x 1) (y 2))
                   (list
@@ -90,8 +80,6 @@ fn oracle_prop_let_vs_let_star_parallel() {
 
 #[test]
 fn oracle_prop_let_star_builder_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((config nil)
                          (config (plist-put config :host "localhost"))
                          (config (plist-put config :port 8080))
@@ -114,8 +102,6 @@ fn oracle_prop_let_star_builder_pattern() {
 
 #[test]
 fn oracle_prop_let_star_destructure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let* ((pair '(hello . world))
                        (first (car pair))
                        (second (cdr pair))

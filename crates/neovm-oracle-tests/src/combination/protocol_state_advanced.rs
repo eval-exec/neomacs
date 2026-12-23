@@ -4,8 +4,6 @@
 //! retry with exponential backoff simulation, connection pool management,
 //! protocol multiplexing, and sliding window protocol.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_proto_tcp_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   ;; TCP states: closed, listen, syn-sent, syn-received, established,
   ;;             fin-wait-1, fin-wait-2, close-wait, closing, last-ack, time-wait
@@ -156,8 +152,6 @@ fn oracle_prop_proto_tcp_state_machine() {
 
 #[test]
 fn oracle_prop_proto_http_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (fset 'neovm--http-make-request
     (lambda (method path headers body)
@@ -251,8 +245,6 @@ fn oracle_prop_proto_http_state_machine() {
 
 #[test]
 fn oracle_prop_proto_token_auth_flow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (fset 'neovm--auth-make-store
     (lambda ()
@@ -334,8 +326,6 @@ fn oracle_prop_proto_token_auth_flow() {
 
 #[test]
 fn oracle_prop_proto_exponential_backoff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (fset 'neovm--backoff-retry
     (lambda (op max-retries base-delay max-delay jitter-seed)
@@ -395,8 +385,6 @@ fn oracle_prop_proto_exponential_backoff() {
 
 #[test]
 fn oracle_prop_proto_connection_pool() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (fset 'neovm--pool-make
     (lambda (max-size)
@@ -484,8 +472,6 @@ fn oracle_prop_proto_connection_pool() {
 
 #[test]
 fn oracle_prop_proto_multiplexing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   ;; Simulate multiplexing multiple logical streams over one channel
   ;; Each frame: (stream-id type payload)
@@ -582,8 +568,6 @@ fn oracle_prop_proto_multiplexing() {
 
 #[test]
 fn oracle_prop_proto_sliding_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (fset 'neovm--sw-make
     (lambda (window-size)

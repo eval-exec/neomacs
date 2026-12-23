@@ -5,12 +5,8 @@
 //! that byte. `prefer-utf-8` copies the octets. Expectations come from
 //! GNU Emacs 31.1 via `NEOVM_ORACLE_MODE=refresh`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_gdh_utf8_unibyte_c0_c1_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (append (encode-coding-string (unibyte-string 192 128) 'utf-8) nil)
   (append (encode-coding-string (unibyte-string 193 191) 'utf-8) nil)
@@ -44,8 +40,6 @@ fn oracle_gdh_utf8_unibyte_c0_c1_encode() {
 /// regions and `write-region`.
 #[test]
 fn oracle_gdh_utf8_eol_unibyte_c0_c1_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((source (unibyte-string 65 192 128 233 255 13 10 90 65 192)))
   (list
    (mapcar (lambda (coding)

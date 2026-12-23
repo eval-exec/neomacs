@@ -1,12 +1,9 @@
 //! Divergence tests: character folding, unicode normalization, and bidi deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_char_fold_to_regexp_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((rx (char-fold-to-regexp "a")))
@@ -20,8 +17,6 @@ fn divergence_char_fold_to_regexp_ascii() {
 
 #[test]
 fn divergence_char_fold_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 0 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((rx (char-fold-to-regexp "ss")))
@@ -33,8 +28,6 @@ fn divergence_char_fold_multi() {
 }
 
 crate::common::platform_twin_test!(TwinHost::Linux, divergence_unicode_collation, {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -47,8 +40,6 @@ crate::common::platform_twin_test!(TwinHost::Linux, divergence_unicode_collation
 
 #[test]
 fn divergence_get_unicode_property_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"LATIN CAPITAL LETTER A\" \"CJK IDEOGRAPH-4E2D\" nil nil)""#
     ]];
@@ -64,8 +55,6 @@ fn divergence_get_unicode_property_all() {
 
 #[test]
 fn divergence_unicode_general_categories() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (Lu Ll Nd Zs Cc Po Sc)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -82,8 +71,6 @@ fn divergence_unicode_general_categories() {
 
 #[test]
 fn divergence_decode_big5() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -97,8 +84,6 @@ fn divergence_decode_big5() {
 
 #[test]
 fn divergence_coding_system_priority_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((cs (find-coding-systems-string "Hello")))
@@ -112,8 +97,6 @@ fn divergence_coding_system_priority_string() {
 
 #[test]
 fn divergence_string_width_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 4 7 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -127,8 +110,6 @@ fn divergence_string_width_cjk() {
 
 #[test]
 fn divergence_char_width_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -142,8 +123,6 @@ fn divergence_char_width_table() {
 
 #[test]
 fn divergence_composition_function_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -179,8 +158,6 @@ fn divergence_composition_function_table() {
 /// answers are what makes the lengths mean something.
 #[test]
 fn divergence_emoji_flag_composition_regexps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 10 t 2 23 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((flag-rules (char-table-range composition-function-table ?\N{U+1F1E6}))
@@ -206,8 +183,6 @@ fn divergence_emoji_flag_composition_regexps() {
 // matches the reference on the mac (measured live).  The Linux test keeps the
 // collating answer under cfg(linux).
 crate::common::platform_twin_test!(TwinHost::Macos, divergence_unicode_collation_macos, {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

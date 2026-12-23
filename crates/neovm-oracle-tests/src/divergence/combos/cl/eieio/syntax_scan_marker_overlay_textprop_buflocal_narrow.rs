@@ -2,12 +2,9 @@
 //! Tests syntax-aware navigation with EIEIO objects tracking parse state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_scan_lists_paren_balancing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +75,6 @@ fn combo_eieio_scan_lists_paren_balancing() {
 
 #[test]
 fn combo_eieio_forward_backward_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -139,8 +134,6 @@ fn combo_eieio_forward_backward_syntax() {
 
 #[test]
 fn combo_eieio_syntax_narrow_scan_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -199,8 +192,6 @@ fn combo_eieio_syntax_narrow_scan_boundaries() {
 
 #[test]
 fn combo_eieio_parse_partial_sexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -255,8 +246,6 @@ fn combo_eieio_parse_partial_sexp() {
 
 #[test]
 fn combo_eieio_syntax_table_modify_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable words)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

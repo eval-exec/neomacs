@@ -1,10 +1,8 @@
 /// Batch 471: auth-source deep, password-cache, plstore, gnus, nnheader, imap.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx471_auth_source_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'auth-source)
@@ -17,7 +15,6 @@ fn div_cx471_auth_source_deep() {
 
 #[test]
 fn div_cx471_password_cache_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'password-cache)
@@ -30,7 +27,6 @@ fn div_cx471_password_cache_ops() {
 
 #[test]
 fn div_cx471_plstore_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'plstore)
@@ -42,7 +38,6 @@ fn div_cx471_plstore_ops() {
 
 #[test]
 fn div_cx471_gnus_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'gnus)
@@ -54,7 +49,6 @@ fn div_cx471_gnus_ops() {
 
 #[test]
 fn div_cx471_nnheader_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'nnheader)
@@ -66,7 +60,6 @@ fn div_cx471_nnheader_ops() {
 
 #[test]
 fn div_cx471_imap_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'imap)
@@ -78,7 +71,6 @@ fn div_cx471_imap_ops() {
 
 #[test]
 fn div_cx471_pop3_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'pop3)
@@ -90,7 +82,6 @@ fn div_cx471_pop3_ops() {
 
 #[test]
 fn div_cx471_sieve_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'sieve)
@@ -102,7 +93,6 @@ fn div_cx471_sieve_ops() {
 
 #[test]
 fn div_cx471_ldap_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ldap)
@@ -114,7 +104,6 @@ fn div_cx471_ldap_ops() {
 
 #[test]
 fn div_cx471_nndiary_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'nndiary)
@@ -127,7 +116,6 @@ fn div_cx471_nndiary_ops() {
 
 #[test]
 fn div_cx471_nnfolder_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'nnfolder)
@@ -140,7 +128,6 @@ fn div_cx471_nnfolder_ops() {
 
 #[test]
 fn div_cx471_nnimap_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'nnimap)
@@ -153,7 +140,6 @@ fn div_cx471_nnimap_ops() {
 
 #[test]
 fn div_cx471_nnmail_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'nnmail)
@@ -166,7 +152,6 @@ fn div_cx471_nnmail_ops() {
 
 #[test]
 fn div_cx471_message_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (message-mode message-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'message)
@@ -180,7 +165,6 @@ fn div_cx471_message_mode() {
 
 #[test]
 fn div_cx471_sendmail_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'sendmail)

@@ -4,12 +4,9 @@
 //!   overlays, markers, and editing operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_save_excursion_nested_overlay_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -83,8 +80,6 @@ fn combo_eieio_save_excursion_nested_overlay_edit() {
 
 #[test]
 fn combo_eieio_save_restriction_nested_with_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -169,8 +164,6 @@ fn combo_eieio_save_restriction_nested_with_excursion() {
 
 #[test]
 fn combo_eieio_save_excursion_with_marker_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -251,8 +244,6 @@ fn combo_eieio_save_excursion_with_marker_type() {
 
 #[test]
 fn combo_eieio_save_excursion_with_overlay_mod() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -327,8 +318,6 @@ fn combo_eieio_save_excursion_with_overlay_mod() {
 
 #[test]
 fn combo_eieio_save_buflocal_with_excursion_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

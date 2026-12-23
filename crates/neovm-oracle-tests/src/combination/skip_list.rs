@@ -8,8 +8,6 @@
 //! where forward-pointers is a vector of next-node references per level.
 //! Skip list header: (header max-level size)
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -18,8 +16,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_skip_list_create_insert_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a skip list with deterministic level assignment (based on key hash)
     // for reproducibility, then test insert and search operations.
     let form = r#"(unwind-protect
@@ -149,8 +145,6 @@ fn oracle_prop_skip_list_create_insert_search() {
 
 #[test]
 fn oracle_prop_skip_list_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement and test delete on a skip list.
     let form = r#"(unwind-protect
       (progn
@@ -296,8 +290,6 @@ fn oracle_prop_skip_list_delete() {
 
 #[test]
 fn oracle_prop_skip_list_ordered_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Insert keys in random order, then iterate at level 0 to verify
     // they come out in sorted order.
     let form = r#"(unwind-protect
@@ -401,8 +393,6 @@ fn oracle_prop_skip_list_ordered_iteration() {
 
 #[test]
 fn oracle_prop_skip_list_range_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement range query: find all keys in [lo, hi].
     let form = r#"(unwind-protect
       (progn
@@ -513,8 +503,6 @@ fn oracle_prop_skip_list_range_query() {
 
 #[test]
 fn oracle_prop_skip_list_bulk_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bulk insert many keys, delete some, verify remaining structure.
     let form = r#"(unwind-protect
       (progn
@@ -662,8 +650,6 @@ fn oracle_prop_skip_list_bulk_operations() {
 
 #[test]
 fn oracle_prop_skip_list_min_max_floor_ceiling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement min (smallest key), max (largest key),
     // floor (largest key <= given), ceiling (smallest key >= given).
     let form = r#"(unwind-protect

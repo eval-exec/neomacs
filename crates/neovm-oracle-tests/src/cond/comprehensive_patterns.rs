@@ -5,8 +5,6 @@
 //! cond with side effects, complex test expressions, cond in function
 //! definitions, and cond vs if dispatch patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cond_comprehensive_mixed_clause_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that cond evaluates each test in order, handles string/symbol/list tests
     let form = r#"(let ((results nil))
   (dolist (x '(0 "" nil t 42 "hello" (1 2)))
@@ -43,8 +39,6 @@ fn oracle_prop_cond_comprehensive_mixed_clause_types() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_t_default_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((categorize
          (lambda (n)
            (cond
@@ -66,8 +60,6 @@ fn oracle_prop_cond_comprehensive_t_default_complex() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_no_match_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; All clauses fail
   (cond
@@ -95,8 +87,6 @@ fn oracle_prop_cond_comprehensive_no_match_nil() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_multiple_body_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((trace nil))
   (let ((result
          (cond
@@ -123,8 +113,6 @@ fn oracle_prop_cond_comprehensive_multiple_body_forms() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_single_test_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When a cond clause has no body, the test value is returned
     let form = r#"(list
   (cond (42))
@@ -149,8 +137,6 @@ fn oracle_prop_cond_comprehensive_single_test_return() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_deeply_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((classify
          (lambda (shape color size)
            (cond
@@ -189,8 +175,6 @@ fn oracle_prop_cond_comprehensive_deeply_nested() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_side_effects_tracked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((counter 0)
       (log nil))
   (dolist (val '(1 2 3 4 5 6 7 8 9 10))
@@ -217,8 +201,6 @@ fn oracle_prop_cond_comprehensive_side_effects_tracked() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_complex_tests() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((eval-access
          (lambda (user role level)
            (cond
@@ -257,8 +239,6 @@ fn oracle_prop_cond_comprehensive_complex_tests() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_in_recursive_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--cond-test-eval
     (lambda (expr env)
@@ -311,8 +291,6 @@ fn oracle_prop_cond_comprehensive_in_recursive_defun() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_cond_vs_if_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that a cond and an equivalent nested if produce identical results
     let form = r#"(let ((via-cond
          (lambda (n)
@@ -350,8 +328,6 @@ fn oracle_prop_cond_comprehensive_cond_vs_if_equivalence() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_stateful_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((state 'idle)
       (transitions nil))
   (dolist (event '(start process error retry process done reset))
@@ -387,8 +363,6 @@ fn oracle_prop_cond_comprehensive_stateful_dispatch() {
 
 #[test]
 fn oracle_prop_cond_comprehensive_string_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((parse-token
          (lambda (tok)
            (cond

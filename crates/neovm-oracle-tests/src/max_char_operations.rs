@@ -3,8 +3,6 @@
 //! Tests max-char return value, unicode argument, characterp boundaries,
 //! loop bounds using max-char, and Unicode range classification.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_max_char_basic_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-analyze-max-char
     (lambda ()
@@ -38,8 +34,6 @@ fn oracle_prop_max_char_basic_value() {
 
 #[test]
 fn oracle_prop_max_char_unicode_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-max-char-unicode
     (lambda ()
@@ -65,8 +59,6 @@ fn oracle_prop_max_char_unicode_argument() {
 
 #[test]
 fn oracle_prop_max_char_characterp_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-char-boundary
     (lambda ()
@@ -105,8 +97,6 @@ fn oracle_prop_max_char_characterp_boundary() {
 
 #[test]
 fn oracle_prop_max_char_loop_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Count how many characters in a range satisfy a predicate
   ;; We test near the boundaries of max-char, not the full range
@@ -159,8 +149,6 @@ fn oracle_prop_max_char_loop_bounds() {
 
 #[test]
 fn oracle_prop_max_char_unicode_range_classification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Classify a character into its Unicode plane or internal range
   (fset 'neovm--test-classify-char
@@ -232,8 +220,6 @@ fn oracle_prop_max_char_unicode_range_classification() {
 
 #[test]
 fn oracle_prop_max_char_arithmetic_comparisons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-max-char-math
     (lambda ()
@@ -273,8 +259,6 @@ fn oracle_prop_max_char_arithmetic_comparisons() {
 
 #[test]
 fn oracle_prop_max_char_char_table_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Use max-char to set up char-table ranges that cover the full space
   (fset 'neovm--test-char-table-full-range

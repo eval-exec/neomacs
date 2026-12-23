@@ -3,11 +3,9 @@
 //! with edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx92_kill_ring_push_yank_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"gamma\" \"beta\" \"alpha\" nil) \"gamma\" \"gamma\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -31,7 +29,6 @@ fn div_cx92_kill_ring_push_yank_cycle() {
 
 #[test]
 fn div_cx92_kill_line_then_yank_restores() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\nline2\\nline3\\n\" \"line1\" \"line1\\nline2\\nline3\\n\")""#
     ]];
@@ -54,7 +51,6 @@ fn div_cx92_kill_line_then_yank_restores() {
 
 #[test]
 fn div_cx92_kill_whole_line_with_multiple_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"line1\\nline3\\n\" \"line2\\n\" 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_cx92_kill_whole_line_with_multiple_lines() {
 
 #[test]
 fn div_cx92_kill_region_rectangle_yank_rectangle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -94,7 +89,6 @@ fn div_cx92_kill_region_rectangle_yank_rectangle() {
 
 #[test]
 fn div_cx92_mark_ring_push_pop_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (25 4 25 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +111,6 @@ fn div_cx92_mark_ring_push_pop_cycle() {
 
 #[test]
 fn div_cx92_append_next_kill_combines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\" third\" 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +133,6 @@ fn div_cx92_append_next_kill_combines() {
 
 #[test]
 fn div_cx92_yank_with_arg_multiple_times() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"AINSERTEDAA\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +150,6 @@ fn div_cx92_yank_with_arg_multiple_times() {
 
 #[test]
 fn div_cx92_kill_ring_max_truncation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"kill-9\" \"kill-8\" \"kill-7\") 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +167,6 @@ fn div_cx92_kill_ring_max_truncation() {
 
 #[test]
 fn div_cx92_kill_append_to_previous() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"first second third\") \"first second third\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -192,7 +182,6 @@ fn div_cx92_kill_append_to_previous() {
 
 #[test]
 fn div_cx92_kill_ring_save_no_modify_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"AAA BBB CCC\" \"BBB\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -211,7 +200,6 @@ fn div_cx92_kill_ring_save_no_modify_buffer() {
 
 #[test]
 fn div_cx92_clipboard_interaction_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -228,7 +216,6 @@ fn div_cx92_clipboard_interaction_predicates() {
 
 #[test]
 fn div_cx92_yank_rectangle_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Kill ring is empty\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

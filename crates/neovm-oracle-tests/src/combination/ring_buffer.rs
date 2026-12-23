@@ -5,8 +5,6 @@
 //! pop, peek, full?, empty?, size, iterate all elements in order.
 //! Tests with various capacities, overflow scenarios, and stress patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ring_buffer_core_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Ring buffer stored as (vector capacity head tail count).
     // Push writes at tail, advances tail mod capacity, increments count.
     // When full, push overwrites oldest (advances head too).
@@ -129,8 +125,6 @@ fn oracle_prop_ring_buffer_core_operations() {
 
 #[test]
 fn oracle_prop_ring_buffer_overflow_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Push more elements than capacity and verify oldest are overwritten
     let form = r#"(progn
   (fset 'neovm--rb-create
@@ -205,8 +199,6 @@ fn oracle_prop_ring_buffer_overflow_overwrite() {
 
 #[test]
 fn oracle_prop_ring_buffer_capacity_one() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Capacity-1 ring buffer: always full after first push, each push
     // overwrites the single element.
     let form = r#"(progn
@@ -291,8 +283,6 @@ fn oracle_prop_ring_buffer_capacity_one() {
 
 #[test]
 fn oracle_prop_ring_buffer_interleaved_push_pop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interleave pushes and pops to exercise head/tail wrap-around
     // without always being full or empty.
     let form = r#"(progn
@@ -375,8 +365,6 @@ fn oracle_prop_ring_buffer_interleaved_push_pop() {
 
 #[test]
 fn oracle_prop_ring_buffer_empty_pop_and_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test popping from empty buffer (should return nil and not corrupt state),
     // and multiple fill-drain cycles.
     let form = r#"(progn
@@ -470,8 +458,6 @@ fn oracle_prop_ring_buffer_empty_pop_and_cycles() {
 
 #[test]
 fn oracle_prop_ring_buffer_large_sequential() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Push a sequence of numbers, overflow, then drain and verify ordering.
     let form = r#"(progn
   (fset 'neovm--rb-create
@@ -546,8 +532,6 @@ fn oracle_prop_ring_buffer_large_sequential() {
 
 #[test]
 fn oracle_prop_ring_buffer_mixed_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Store heterogeneous data and verify correct retrieval order.
     let form = r#"(progn
   (fset 'neovm--rb-create

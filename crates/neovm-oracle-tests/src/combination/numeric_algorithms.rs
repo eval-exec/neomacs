@@ -5,8 +5,6 @@
 //! (mean, variance, stddev, median), matrix determinant via recursive
 //! cofactor expansion, and bisection method for root finding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_numalgo_extended_gcd_lcm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extended GCD: returns (gcd, x, y) where a*x + b*y = gcd(a,b)
     // Then use it for LCM and verify Bezout's identity
     let form = "(progn
@@ -60,8 +56,6 @@ fn oracle_prop_numalgo_extended_gcd_lcm() {
 
 #[test]
 fn oracle_prop_numalgo_newton_sqrt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Newton's method: x_{n+1} = (x_n + S/x_n) / 2
     // Converges to sqrt(S). Compare with built-in sqrt.
     let form = "(progn
@@ -102,8 +96,6 @@ fn oracle_prop_numalgo_newton_sqrt() {
 
 #[test]
 fn oracle_prop_numalgo_horner_polynomial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Horner's method: evaluate p(x) = a_n*x^n + ... + a_1*x + a_0
     // Coefficients stored highest-degree first: (a_n a_{n-1} ... a_1 a_0)
     // p(x) = (...((a_n * x + a_{n-1}) * x + a_{n-2}) * x + ...) + a_0
@@ -157,8 +149,6 @@ fn oracle_prop_numalgo_horner_polynomial() {
 
 #[test]
 fn oracle_prop_numalgo_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   ;; Mean
   (fset 'neovm--test-mean
@@ -233,8 +223,6 @@ fn oracle_prop_numalgo_statistics() {
 
 #[test]
 fn oracle_prop_numalgo_matrix_determinant() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Matrix represented as list of lists (rows)
     // det computed by cofactor expansion along first row
     let form = "(progn
@@ -308,8 +296,6 @@ fn oracle_prop_numalgo_matrix_determinant() {
 
 #[test]
 fn oracle_prop_numalgo_bisection_root_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bisection method: find root of f(x) = 0 in interval [a, b]
     // where f(a) and f(b) have opposite signs
     let form = "(progn
@@ -368,8 +354,6 @@ fn oracle_prop_numalgo_bisection_root_finding() {
 
 #[test]
 fn oracle_prop_numalgo_fibonacci_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // [[1,1],[1,0]]^n = [[F(n+1),F(n)],[F(n),F(n-1)]]
     // Use repeated squaring for O(log n) computation
     let form = "(progn
@@ -437,8 +421,6 @@ fn oracle_prop_numalgo_fibonacci_matrix() {
 
 #[test]
 fn oracle_prop_numalgo_gradient_descent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Numerically differentiate, then do gradient descent to find minimum
     // of f(x) = (x - 3)^2 + 1, minimum at x=3
     let form = "(progn

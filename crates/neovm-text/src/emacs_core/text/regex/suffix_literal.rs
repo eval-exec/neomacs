@@ -10,9 +10,8 @@
 //! | `NEOVM_REGEX_SUFFIX_LITERAL` | off (`=on` enables) | Derive a suffix scanner when compiling a folded, multibyte two-character literal with a non-ASCII prefix and ASCII suffix; forward multibyte searches spanning at least 256 bytes use it while the case translation keeps ASCII and non-ASCII separate. |
 
 use super::{
-    CASE_TRANSLATION_UNFILLED, CaseTranslation, CharTableWalk, CompiledPattern, MatchRegisters,
-    RegexOp, SparseAsciiFastmap, char_table_folds_into_ascii, emacs_char, match_exactn_char_at,
-    re_prev_char_start,
+    CaseTranslation, CharTableWalk, CompiledPattern, MatchRegisters, RegexOp, SparseAsciiFastmap,
+    char_table_folds_into_ascii, emacs_char, match_exactn_char_at, re_prev_char_start,
 };
 
 /// Immutable literal bytes plus lazily derived ASCII source bytes.
@@ -23,7 +22,8 @@ use super::{
 /// There is no global or thread-local Lisp-state cache. Table mutations are
 /// checked through the global char-table write tick at every search. Proof
 /// and source derivation peek at unfilled byte slots without filling them;
-/// only actual Exactn matching freezes encountered byte translations.
+/// only actual Exactn matching populates encountered byte-memo slots (which
+/// also invalidate on `char_table_write_tick()`).
 #[derive(Clone)]
 pub(super) struct SuffixLiteral {
     literal: [u8; emacs_char::MAX_MULTIBYTE_LENGTH + 1],
@@ -233,9 +233,8 @@ impl SuffixLiteral {
         SuffixSearch::Finished(None)
     }
 
-    /// A failed suffix scan must not freeze byte translations it never
-    /// matches. The ordinary short-search path has not encountered those
-    /// bytes either, and a later table edit must still affect them.
+    /// A failed suffix scan avoids eagerly populating unencountered byte memo
+    /// slots, keeping short-search lookup cost unchanged.
     #[cold]
     #[inline(never)]
     fn refresh_sources(&self, table: &CaseTranslation, tick: u64) -> Option<SparseAsciiFastmap> {
@@ -247,7 +246,7 @@ impl SuffixLiteral {
     #[cold]
     #[inline(never)]
     fn prove_sources(&self, table: &CaseTranslation, tick: u64) -> Option<SparseAsciiFastmap> {
-        if let Some(char_table) = table.table {
+        if let Some(char_table) = table.char_table_value() {
             // Read an existing whole-table proof, but do not publish a new
             // one into the ordinary scan's cache. Doing so could make its
             // next short search eagerly fill every ASCII byte memo slot.
@@ -274,18 +273,10 @@ impl SuffixLiteral {
                 return None;
             }
         }
-        // Frozen Latin-1 translations remain the matcher's predicate even
-        // when a table edit removes that translation from the live table.
-        if table.byte[0x80..].iter().any(|slot| {
-            let translated = slot.get();
-            translated != CASE_TRANSLATION_UNFILLED && translated < 0x80
-        }) {
-            return None;
-        }
         let suffix = self.literal[self.len - 1] as u32;
         let mut accepted = [false; 256];
         for byte in 0..0x80u8 {
-            let translated = peek_byte(table, byte);
+            let translated = table.peek_byte_live(byte);
             if translated >= 0x80 {
                 return None;
             }
@@ -322,21 +313,4 @@ fn next_non_ascii<H: super::Haystack + ?Sized>(text: &H, from: usize, stop: usiz
         offset += chunk.len();
     }
     stop
-}
-
-/// Read the translation Exactn would use, preserving an unfilled byte slot.
-#[inline]
-fn peek_byte(table: &CaseTranslation, byte: u8) -> u32 {
-    let cached = table.byte[byte as usize].get();
-    if cached != CASE_TRANSLATION_UNFILLED {
-        return cached;
-    }
-    match table.table {
-        Some(char_table) => crate::emacs_core::chartable::translate_char_with_symbols(
-            &char_table,
-            byte as i64,
-            table.symbol_mode(),
-        ) as u32,
-        None => CaseTranslation::canonicalize_char(byte as u32),
-    }
 }

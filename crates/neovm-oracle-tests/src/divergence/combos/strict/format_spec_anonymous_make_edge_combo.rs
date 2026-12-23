@@ -3,11 +3,8 @@
 //! with special chars, and format-spec error handling.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_format_spec_edge_multibyte_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((spec '((?n . "café") (?j . "日本語") (?e . ""))))
   (list (format-spec "%n %j" spec)
@@ -24,7 +21,6 @@ fn div_v8_format_spec_edge_multibyte_special() {
 
 #[test]
 fn div_v8_format_spec_make_from_string_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s1 (format-spec-make "a=1 b=2 c=3"))
       (s2 (format-spec-make "single=val"))
@@ -40,7 +36,6 @@ fn div_v8_format_spec_make_from_string_edge() {
 
 #[test]
 fn div_v8_format_spec_with_predicate_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((spec '((?a . "apple") (?b . "banana") (?c . "cherry"))))
   (list (format-spec "%a %b %c" spec)

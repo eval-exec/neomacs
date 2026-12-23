@@ -2,11 +2,8 @@
 //! sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_obarray_symbols_with_pos_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'obarray)
       (boundp 'symbols-with-pos-enabled)
@@ -27,7 +24,6 @@ fn div_v8_obarray_symbols_with_pos_var_sweep() {
 
 #[test]
 fn div_v8_char_table_pure_memory_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'char-table-extra-slot)
       (boundp 'char-coding-system-table)
@@ -48,7 +44,6 @@ fn div_v8_char_table_pure_memory_var_sweep() {
 
 #[test]
 fn div_v8_misc_data_symbol_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'most-negative-fixnum)
       (boundp 'most-positive-float)

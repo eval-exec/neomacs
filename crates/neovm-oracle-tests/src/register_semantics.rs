@@ -4,12 +4,9 @@
 //! insertion, numeric updates, marker swap-out, and descriptions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_register_set_get_numbers_and_text_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'register)
@@ -39,8 +36,6 @@ fn oracle_prop_register_set_get_numbers_and_text_collection() {
 
 #[test]
 fn oracle_prop_register_copy_delete_region_and_number_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'register)
@@ -66,8 +61,6 @@ fn oracle_prop_register_copy_delete_region_and_number_at_point() {
 
 #[test]
 fn oracle_prop_register_insert_string_number_marker_and_rectangle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'register)
@@ -105,8 +98,6 @@ fn oracle_prop_register_insert_string_number_marker_and_rectangle() {
 
 #[test]
 fn oracle_prop_register_point_jump_swap_out_and_descriptions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'register)

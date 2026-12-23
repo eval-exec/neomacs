@@ -3,12 +3,9 @@
 //! Tests complex method combination chains with editing operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_method_around_before_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -74,8 +71,6 @@ fn combo_eieio_method_around_before_after() {
 
 #[test]
 fn combo_eieio_method_around_wrapper_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -141,8 +136,6 @@ fn combo_eieio_method_around_wrapper_edit() {
 
 #[test]
 fn combo_eieio_method_dispatch_multilevel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -199,8 +192,6 @@ fn combo_eieio_method_dispatch_multilevel() {
 
 #[test]
 fn combo_eieio_method_no_applicable_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -257,8 +248,6 @@ fn combo_eieio_method_no_applicable_method() {
 
 #[test]
 fn combo_eieio_method_dispatch_with_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

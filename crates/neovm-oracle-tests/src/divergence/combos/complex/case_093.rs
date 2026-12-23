@@ -3,11 +3,9 @@
 //! `with-temp-buffer-window` / `with-help-window` semantics.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx93_char_table_parent_inheritance_and_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:child-a :default :default :parent-a t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_cx93_char_table_parent_inheritance_and_override() {
 
 #[test]
 fn div_cx93_char_table_range_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:default :lower :upper :digit :underscore :default :lower)""#
     ]];
@@ -56,7 +53,6 @@ fn div_cx93_char_table_range_chains() {
 
 #[test]
 fn div_cx93_category_table_define_and_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +76,6 @@ fn div_cx93_category_table_define_and_modify() {
 
 #[test]
 fn div_cx93_with_temp_buffer_window_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t \"*My Temp Buffer*\" \"content in temp window\\nsecond line\")""#
     ]];
@@ -105,7 +100,6 @@ fn div_cx93_with_temp_buffer_window_display() {
 
 #[test]
 fn div_cx93_with_help_window_isolated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +120,6 @@ fn div_cx93_with_help_window_isolated() {
 
 #[test]
 fn div_cx93_char_table_map_collect_categories() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:special . 1) (:vowel-or-low . 1) (:vowel-or-up . 1))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -152,7 +145,6 @@ fn div_cx93_char_table_map_collect_categories() {
 
 #[test]
 fn div_cx93_char_table_extra_slots_get_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +166,6 @@ fn div_cx93_char_table_extra_slots_get_set() {
 
 #[test]
 fn div_cx93_syntax_table_inheritance_and_per_buffer_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 95)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -198,7 +189,6 @@ fn div_cx93_syntax_table_inheritance_and_per_buffer_switch() {
 
 #[test]
 fn div_cx93_char_property_search_with_overlay_priority_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic italic nil 3 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -223,7 +213,6 @@ fn div_cx93_char_property_search_with_overlay_priority_zero() {
 
 #[test]
 fn div_cx93_char_table_default_value_via_aset_first_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:override :initial :initial :initial :initial :initial)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -243,7 +232,6 @@ fn div_cx93_char_table_default_value_via_aset_first_index() {
 
 #[test]
 fn div_cx93_window_text_pixel_dimensions_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-text-pixel-width)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -260,7 +248,6 @@ fn div_cx93_window_text_pixel_dimensions_query() {
 
 #[test]
 fn div_cx93_char_table_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];

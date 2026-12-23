@@ -4,11 +4,8 @@
 //! char display settings.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_display_table_make_glyph_aset_aref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((dt (make-display-table)))
   (aset dt ?a [?A ?B])
@@ -27,7 +24,6 @@ fn div_v8_display_table_make_glyph_aset_aref() {
 
 #[test]
 fn div_v8_standard_current_display_table_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((saved standard-display-table))
   (unwind-protect
@@ -46,7 +42,6 @@ fn div_v8_standard_current_display_table_binding() {
 
 #[test]
 fn div_v8_glyphless_char_display_standard_display_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((dt (make-display-table)))
   (aset dt ?\t [?\\ ?t])

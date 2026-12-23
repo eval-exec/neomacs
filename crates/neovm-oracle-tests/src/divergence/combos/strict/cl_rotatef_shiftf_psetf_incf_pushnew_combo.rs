@@ -4,11 +4,8 @@
 //! and cl-pushnew with :test.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_rotatef_shiftf_psetf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (let ((x 5) (y 10) (z 15))
         (cl-rotatef x y z)
@@ -32,7 +29,6 @@ fn div_v8_cl_rotatef_shiftf_psetf() {
 
 #[test]
 fn div_v8_cl_incf_decf_generalized_places() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((lst (list 1 2 3))
       (vec (vector 10 20 30))
@@ -54,7 +50,6 @@ fn div_v8_cl_incf_decf_generalized_places() {
 
 #[test]
 fn div_v8_cl_push_pushnew_pop_remf_getf_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((stack nil)
       (plist '(a 1 b 2)))

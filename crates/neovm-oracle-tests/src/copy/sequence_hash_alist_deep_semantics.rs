@@ -1,14 +1,12 @@
 //! Oracle parity for copy-sequence, copy-hash-table, copy-alist independence.
 //! GNU src/fns.c.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // --- copy-sequence vector independence ---
 
 #[test]
 fn oracle_copy_sequence_vector_independent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 nil)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (setq v [1 2 3]) (setq cp (copy-sequence v)) (aset v 0 99) (list (aref cp 0) (eq v cp)))"#,
@@ -19,7 +17,6 @@ fn oracle_copy_sequence_vector_independent() {
 
 #[test]
 fn oracle_copy_sequence_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(copy-sequence "hello")"#, expect);
     assert_ok_eq("\"hello\"", &o, &n);
@@ -27,8 +24,6 @@ fn oracle_copy_sequence_string() {
 
 #[test]
 fn oracle_copy_sequence_string_copies_intervals_shallowly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fcopy_sequence copies string intervals with
     // copy_intervals.  GNU src/intervals.c:copy_properties copies the
     // interval plist spine with Fcopy_sequence, but does not deep-copy plist
@@ -64,7 +59,6 @@ fn oracle_copy_sequence_string_copies_intervals_shallowly() {
 
 #[test]
 fn oracle_copy_sequence_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (a b c)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(copy-sequence '(a b c))"#, expect);
     assert_ok_eq("(a b c)", &o, &n);
@@ -74,7 +68,6 @@ fn oracle_copy_sequence_list() {
 
 #[test]
 fn oracle_copy_hash_table_values_independent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 99 2)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (setq ht (make-hash-table :test 'eq)) (puthash 'a 1 ht) (puthash 'b 2 ht) (setq cp (copy-hash-table ht)) (puthash 'a 99 ht) (list (gethash 'a cp) (gethash 'a ht) (hash-table-count cp)))"#,
@@ -87,7 +80,6 @@ fn oracle_copy_hash_table_values_independent() {
 
 #[test]
 fn oracle_hash_table_size_after_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (setq ht (make-hash-table)) (puthash 'a 1 ht) (puthash 'b 2 ht) (hash-table-count ht))"#,
@@ -100,7 +92,6 @@ fn oracle_hash_table_size_after_inserts() {
 
 #[test]
 fn oracle_hash_table_test_returns_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK eq""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(hash-table-test (make-hash-table :test 'eq))"#,
@@ -113,7 +104,6 @@ fn oracle_hash_table_test_returns_eq() {
 
 #[test]
 fn oracle_maphash_iterates_all_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (setq ht (make-hash-table :test 'eq)) (puthash 'a 1 ht) (puthash 'b 2 ht) (setq count 0) (maphash (lambda (k v) (setq count (+ count 1))) ht) count)"#,
@@ -126,7 +116,6 @@ fn oracle_maphash_iterates_all_entries() {
 
 #[test]
 fn oracle_hash_table_count_after_clrhash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (setq ht (make-hash-table :test 'eq)) (puthash 'a 1 ht) (puthash 'b 2 ht) (clrhash ht) (hash-table-count ht))"#,
@@ -139,7 +128,6 @@ fn oracle_hash_table_count_after_clrhash() {
 
 #[test]
 fn oracle_copy_alist_nested_independent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 (99))""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (setq orig '((a . 1) (b . 2))) (setq cp (copy-alist orig)) (setcdr (assq 'a orig) '(99)) (list (cdr (assq 'a cp)) (cdr (assq 'a orig))))"#,

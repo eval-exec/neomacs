@@ -5,12 +5,10 @@
 //! 1+/1- on most-positive-fixnum, mod/rem edge, and window-buffer deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// bignum arithmetic: large integer operations.
 #[test]
 fn div_cx421_bignum_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1208925819614629174706177 2417851639229258349412352 402975273204876391568725 4)""#
     ]];
@@ -29,7 +27,6 @@ fn div_cx421_bignum_arithmetic() {
 /// read-from-string with start/end boundaries.
 #[test]
 fn div_cx421_read_from_string_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (invalid-read-syntax \")\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_cx421_read_from_string_boundaries() {
 /// eval in different buffer contexts.
 #[test]
 fn div_cx421_eval_buffer_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"local\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_cx421_eval_buffer_context() {
 /// save-excursion with marker restoration across buffer switches.
 #[test]
 fn div_cx421_save_excursion_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (#<buffer *scratch*> 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx421_save_excursion_deep() {
 /// nested narrowing / save-restriction.
 #[test]
 fn div_cx421_narrowing_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 8 \"cdefg\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx421_narrowing_nested() {
 /// with-output-to-string / with-output-to-temp-buffer.
 #[test]
 fn div_cx421_with_output_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello world\" \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -120,7 +113,6 @@ fn div_cx421_with_output_to_string() {
 /// format %d on bignums and negatives.
 #[test]
 fn div_cx421_format_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"717897987691852588770249\" \"980553f0db2fd09de3c9\" \"-1\" \"-1\")""#
     ]];
@@ -139,7 +131,6 @@ fn div_cx421_format_bignum() {
 /// ceiling / floor / truncate / round on float edge cases.
 #[test]
 fn div_cx421_float_rounding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 3 3 4 -3 -4 -3 -4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +144,6 @@ fn div_cx421_float_rounding() {
 /// logand / logior / logxor on bignums.
 #[test]
 fn div_cx421_logical_ops_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 3458764513820540928 3458764513820540928 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -170,7 +160,6 @@ fn div_cx421_logical_ops_bignum() {
 /// ash / lsh on negative shifts.
 #[test]
 fn div_cx421_ash_lsh_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1024 32 -1024 1024 32)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +176,6 @@ fn div_cx421_ash_lsh_negative() {
 /// 1+ / 1- on most-positive-fixnum (should wrap to bignum).
 #[test]
 fn div_cx421_one_plus_minus_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (2305843009213693952 -2305843009213693953 integer)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -203,7 +191,6 @@ fn div_cx421_one_plus_minus_edge() {
 /// mod / rem edge cases with negative and float.
 #[test]
 fn div_cx421_mod_rem_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function rem)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -218,7 +205,6 @@ fn div_cx421_mod_rem_edge() {
 /// window-buffer / set-window-buffer deep.
 #[test]
 fn div_cx421_window_buffer_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -235,7 +221,6 @@ fn div_cx421_window_buffer_ops() {
 /// with-temp-buffer nested with local variables.
 #[test]
 fn div_cx421_with_temp_buffer_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"outer\" \"inner\" \"outer\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -254,7 +239,6 @@ fn div_cx421_with_temp_buffer_nested() {
 /// prin1 with different print-readably and print-escape flags.
 #[test]
 fn div_cx421_prin1_escape_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"\\\"hello\\\\ncaf\\\\x00e9\\\\n\\\\x4e16\\\\x754c\\\"\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -271,7 +255,6 @@ fn div_cx421_prin1_escape_flags() {
 /// format with %S on self-referencing and circular structures.
 #[test]
 fn div_cx421_format_self_referencing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK \"#1=(#1#)\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -287,7 +270,6 @@ fn div_cx421_format_self_referencing() {
 /// eval-region / eval-buffer in temp buffer.
 #[test]
 fn div_cx421_eval_region_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -302,7 +284,6 @@ fn div_cx421_eval_region_buffer() {
 /// set-buffer with dead buffer.
 #[test]
 fn div_cx421_set_buffer_dead() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK error""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -319,7 +300,6 @@ fn div_cx421_set_buffer_dead() {
 /// buffer-size in narrowed buffers with invisible text.
 #[test]
 fn div_cx421_buffer_size_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 10""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -335,7 +315,6 @@ fn div_cx421_buffer_size_narrow() {
 /// float / truncate on bignum values.
 #[test]
 fn div_cx421_float_truncate_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1.2676506002282294e+30 1267650600228229401496703205376 1267650600228229401496703205376)""#
     ]];

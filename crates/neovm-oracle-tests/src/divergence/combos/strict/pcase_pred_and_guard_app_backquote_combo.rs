@@ -4,11 +4,8 @@
 //! inside pcase.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_pcase_or_and_pred_guard_backquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (pcase 5 ((or 1 2 3) 'small) ((or 4 5 6) 'mid) (_ 'other))
       (pcase "hello" ((pred stringp) 'str) (_ 'no))
@@ -26,7 +23,6 @@ fn div_v8_pcase_or_and_pred_guard_backquote() {
 
 #[test]
 fn div_v8_pcase_let_let_star_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (pcase-let ((`(,a ,b) '(1 2)) (`(,c ,d) '(3 4)))
         (list a b c d))
@@ -46,7 +42,6 @@ fn div_v8_pcase_let_let_star_multiple() {
 
 #[test]
 fn div_v8_pcase_pred_functions_and_maps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (pcase "key" ((pred (string-match "ke")) 'matched-prefix) (_ 'no))
       (pcase "test@example.com" ((pred (lambda (s) (string-match-p "@" s))) 'has-at) (_ 'no))

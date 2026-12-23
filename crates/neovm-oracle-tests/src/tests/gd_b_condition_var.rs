@@ -2,8 +2,6 @@
 //! lexically whenever a lexical environment exists, including special VARs.
 //! Refresh expectations from GNU 31.1 with NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const ENGINE_ENVS: &[&[(&str, &str)]] = &[
     &[("NEOVM_JIT", "0"), ("NEOVM_ITU", "off")],
     &[],
@@ -17,7 +15,6 @@ const ENGINE_ENVS: &[&[(&str, &str)]] = &[
 
 #[test]
 fn oracle_condition_case_special_error_var_is_lexical_and_captured() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar gd-b5-special 'global)
   (eval
@@ -35,7 +32,6 @@ fn oracle_condition_case_special_error_var_is_lexical_and_captured() {
 
 #[test]
 fn oracle_condition_case_special_success_var_preserves_outer_dynamic_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar gd-b5-special 'global)
   (eval
@@ -53,7 +49,6 @@ fn oracle_condition_case_special_success_var_preserves_outer_dynamic_value() {
 
 #[test]
 fn oracle_condition_case_locally_special_var_is_lexical_in_both_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (set 'gd-b5-local 'global)
   (eval
@@ -72,7 +67,6 @@ fn oracle_condition_case_locally_special_var_is_lexical_in_both_handlers() {
 
 #[test]
 fn oracle_condition_case_dynamic_var_binds_dynamic_cell_temporarily() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar gd-b5-special 'global)
   (eval
@@ -89,7 +83,6 @@ fn oracle_condition_case_dynamic_var_binds_dynamic_cell_temporarily() {
 
 #[test]
 fn oracle_condition_case_compiled_special_var_matches_interpreted_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar gd-b5-special 'global)
   (let ((source
@@ -113,7 +106,6 @@ fn oracle_condition_case_compiled_special_var_matches_interpreted_binding() {
 
 #[test]
 fn oracle_condition_case_special_var_restores_binding_after_handler_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar gd-b5-special 'global)
   (eval
@@ -137,7 +129,6 @@ fn oracle_condition_case_special_var_restores_binding_after_handler_throw() {
 
 #[test]
 fn oracle_condition_case_compiled_special_var_closures_survive_both_handlers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar gd-b5-special 'global)
   (defalias 'gd-b5-maker

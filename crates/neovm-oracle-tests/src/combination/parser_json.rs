@@ -3,8 +3,6 @@
 //! negative, scientific notation), booleans, null, arrays (nested),
 //! objects (nested), and handles error cases for malformed JSON.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 /// Shared JSON parser preamble: all parser functions.
@@ -229,8 +227,6 @@ const PARSER_CLEANUP: &str = r#"
 
 #[test]
 fn oracle_prop_json_parse_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r##"(progn
   {PARSER_PREAMBLE}
@@ -265,8 +261,6 @@ fn oracle_prop_json_parse_strings() {
 
 #[test]
 fn oracle_prop_json_parse_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {PARSER_PREAMBLE}
@@ -302,8 +296,6 @@ fn oracle_prop_json_parse_numbers() {
 
 #[test]
 fn oracle_prop_json_parse_booleans_null() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {PARSER_PREAMBLE}
@@ -336,8 +328,6 @@ fn oracle_prop_json_parse_booleans_null() {
 
 #[test]
 fn oracle_prop_json_parse_arrays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r##"(progn
   {PARSER_PREAMBLE}
@@ -374,8 +364,6 @@ fn oracle_prop_json_parse_arrays() {
 
 #[test]
 fn oracle_prop_json_parse_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r##"(progn
   {PARSER_PREAMBLE}
@@ -413,8 +401,6 @@ fn oracle_prop_json_parse_objects() {
 
 #[test]
 fn oracle_prop_json_parse_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r##"(progn
   {PARSER_PREAMBLE}
@@ -449,8 +435,6 @@ fn oracle_prop_json_parse_errors() {
 
 #[test]
 fn oracle_prop_json_parse_complex_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a complex JSON structure and extract values from it using
     // standard alist operations.
     let form = format!(

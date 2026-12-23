@@ -4,11 +4,8 @@
 //! window-body-height with margins, and the 'pixel variant.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_body_width_across_margin_configs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -28,7 +25,6 @@ fn div_v8_window_body_width_across_margin_configs() {
 
 #[test]
 fn div_v8_window_body_height_margins_total_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -46,7 +42,6 @@ fn div_v8_window_body_height_margins_total_size() {
 
 #[test]
 fn div_v8_window_pixel_width_text_pixel_size_count_screen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)

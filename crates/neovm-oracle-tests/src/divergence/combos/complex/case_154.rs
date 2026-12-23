@@ -3,11 +3,9 @@
 //! `read-feature-id`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx154_byte_compile_dest_file_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx154_byte_compile_dest_file_function() {
 
 #[test]
 fn div_cx154_byte_compile_dest_file_extension() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx154_byte_compile_dest_file_extension() {
 
 #[test]
 fn div_cx154_byte_recompile_directory_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +53,6 @@ fn div_cx154_byte_recompile_directory_availability() {
 
 #[test]
 fn div_cx154_autoload_computed_prefixes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +67,6 @@ fn div_cx154_autoload_computed_prefixes() {
 
 #[test]
 fn div_cx154_make_autoload_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +85,6 @@ fn div_cx154_make_autoload_form() {
 
 #[test]
 fn div_cx154_loaddefs_generate_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +101,6 @@ fn div_cx154_loaddefs_generate_availability() {
 
 #[test]
 fn div_cx154_generated_autoload_file_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable generated-autoload-file)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +114,6 @@ fn div_cx154_generated_autoload_file_var() {
 
 #[test]
 fn div_cx154_byte_compile_dynamic_binding_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +128,6 @@ fn div_cx154_byte_compile_dynamic_binding_vars() {
 
 #[test]
 fn div_cx154_compiled_function_arities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((2 . many) (2 . many) 898 \"\u{3}\u{3}\u{3}\u{3}F�\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -155,7 +145,6 @@ fn div_cx154_compiled_function_arities() {
 
 #[test]
 fn div_cx154_byte_compile_lambdas_with_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +163,6 @@ fn div_cx154_byte_compile_lambdas_with_closures() {
 
 #[test]
 fn div_cx154_disassemble_byte_code_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +181,6 @@ fn div_cx154_disassemble_byte_code_basic() {
 
 #[test]
 fn div_cx154_byte_compile_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

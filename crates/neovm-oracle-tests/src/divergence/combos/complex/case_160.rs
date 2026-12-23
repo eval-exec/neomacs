@@ -3,11 +3,9 @@
 //! `load-history-roundtrip` / `eval-and-compile` / `eval-when-compile`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx160_package_desc_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -32,7 +30,6 @@ fn div_cx160_package_desc_creation() {
 
 #[test]
 fn div_cx160_package_version_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function version-list->)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_cx160_package_version_format() {
 
 #[test]
 fn div_cx160_package_version_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function package-version-join)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_cx160_package_version_join() {
 
 #[test]
 fn div_cx160_eval_and_compile_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t :both)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx160_eval_and_compile_basic() {
 
 #[test]
 fn div_cx160_eval_when_compile_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +89,6 @@ fn div_cx160_eval_when_compile_basic() {
 
 #[test]
 fn div_cx160_load_history_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -113,7 +106,6 @@ fn div_cx160_load_history_round_trip() {
 
 #[test]
 fn div_cx160_elpa_archive_path_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -128,7 +120,6 @@ fn div_cx160_elpa_archive_path_query() {
 
 #[test]
 fn div_cx160_package_archive_priorities_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable package-archive-priorities)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +133,6 @@ fn div_cx160_package_archive_priorities_query() {
 
 #[test]
 fn div_cx160_package_init_helper_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +148,6 @@ fn div_cx160_package_init_helper_query() {
 
 #[test]
 fn div_cx160_load_suffixes_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (\".elc\" \".el\") (\".el\") t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -174,7 +163,6 @@ fn div_cx160_load_suffixes_query() {
 
 #[test]
 fn div_cx160_with_temp_buffer_window_eval_macro_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +195,6 @@ fn div_cx160_with_temp_buffer_window_eval_macro_undo() {
 
 #[test]
 fn div_cx160_package_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

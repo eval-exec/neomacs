@@ -6,8 +6,6 @@
 //! `logxor`/`lognot` bitwise operations, `isnan`/`isinf` predicates,
 //! and number type conversions.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm, run_neovm_eval};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm, r
 
 #[test]
 fn oracle_prop_number_comprehensive_fixnum_boundary_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test arithmetic at and near most-positive-fixnum and most-negative-fixnum
     let form = r#"(let ((mpf most-positive-fixnum)
                         (mnf most-negative-fixnum))
@@ -53,8 +49,6 @@ fn oracle_prop_number_comprehensive_fixnum_boundary_arithmetic() {
 
 #[test]
 fn oracle_prop_number_comprehensive_fixnum_multiplication_overflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test multiplication that crosses fixnum boundary.
     // NeoVM uses wrapping i64 arithmetic (no bignums), so overflow
     // results will differ from GNU Emacs which promotes to bignums.
@@ -93,8 +87,6 @@ fn oracle_prop_number_comprehensive_fixnum_multiplication_overflow() {
 
 #[test]
 fn oracle_prop_number_comprehensive_float_special_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test infinity, negative infinity, NaN, and their arithmetic
     let form = r#"(let ((pinf (/ 1.0 0.0))
                         (ninf (/ -1.0 0.0))
@@ -133,8 +125,6 @@ fn oracle_prop_number_comprehensive_float_special_values() {
 
 #[test]
 fn oracle_prop_number_comprehensive_float_precision_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test float precision limits, comparison pitfalls, and rounding
     let form = r#"(list
   ;; Associativity breakdown with floats
@@ -181,8 +171,6 @@ fn oracle_prop_number_comprehensive_float_precision_edge_cases() {
 
 #[test]
 fn oracle_prop_number_comprehensive_rounding_with_divisor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematically test all four rounding functions with divisor parameter
     // across positive, negative, and mixed-sign operands
     let form = r#"(let ((pairs '((10 3) (-10 3) (10 -3) (-10 -3)
@@ -207,8 +195,6 @@ fn oracle_prop_number_comprehensive_rounding_with_divisor() {
 
 #[test]
 fn oracle_prop_number_comprehensive_rounding_float_divisor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rounding functions with float arguments and float divisor
     let form = r#"(list
   ;; Float / float
@@ -258,8 +244,6 @@ fn oracle_prop_number_comprehensive_rounding_float_divisor() {
 
 #[test]
 fn oracle_prop_number_comprehensive_mod_vs_percent_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exhaustive comparison of mod (Euclidean-like, result sign = divisor sign)
     // vs % (truncation remainder, result sign = dividend sign)
     let form = r#"(let ((pairs '((13 5) (-13 5) (13 -5) (-13 -5)
@@ -300,8 +284,6 @@ fn oracle_prop_number_comprehensive_mod_vs_percent_comprehensive() {
 
 #[test]
 fn oracle_prop_number_comprehensive_ash_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive arithmetic shift tests
     let form = r#"(list
   ;; Left shift (positive count): multiply by 2^n
@@ -353,8 +335,6 @@ fn oracle_prop_number_comprehensive_ash_comprehensive() {
 
 #[test]
 fn oracle_prop_number_comprehensive_bitwise_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive bitwise logic operation tests
     let form = r#"(list
   ;; logand: bitwise AND
@@ -421,8 +401,6 @@ fn oracle_prop_number_comprehensive_bitwise_operations() {
 
 #[test]
 fn oracle_prop_number_comprehensive_type_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test conversions between integer and float types
     let form = r#"(list
   ;; float: integer -> float
@@ -486,8 +464,6 @@ fn oracle_prop_number_comprehensive_type_conversions() {
 
 #[test]
 fn oracle_prop_number_comprehensive_number_theory_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combine multiple number operations in practical algorithms
     let form = r#"(progn
   ;; GCD using mod

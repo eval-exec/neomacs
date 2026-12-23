@@ -8,13 +8,11 @@
 //! format-prompt, and xml/dom parsing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// face-remapping: face-remap-add-relative temporarily alters
 /// face attributes; Neomacs may not apply the remapping.
 #[test]
 fn div_cx402_face_remapping_add_relative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function face-remap-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -32,7 +30,6 @@ fn div_cx402_face_remapping_add_relative() {
 /// directly — uses string-trim to normalize trailing whitespace.
 #[test]
 fn div_cx402_process_buffer_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"hello from 402\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -56,7 +53,6 @@ fn div_cx402_process_buffer_output() {
 /// obarray, hash-table, alist, and function table.
 #[test]
 fn div_cx402_completion_table_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"appl\" \"ban\" nil (\"apple\" \"apply\" \"apt\") (\"banana\" \"band\" \"bang\"))""#
     ]];
@@ -82,7 +78,6 @@ fn div_cx402_completion_table_types() {
 /// escapes and unusual values.
 #[test]
 fn div_cx402_json_parse_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#s(hash-table test equal) #s(hash-table test equal data (\"a\" 1 \"b\" 2)) json-parse-error [1 2 3] #s(hash-table test equal data (\"x\" \"café\")))""#
     ]];
@@ -105,7 +100,6 @@ fn div_cx402_json_parse_edge_cases() {
 /// color name resolution may differ between the two Emacsen.
 #[test]
 fn div_cx402_color_values_name_to_rgb() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((65535 0 0) (1.0 0.0 0.0) (65535 0 0) (1.0 0.0 0.0) (65535 65535 65535) (\"red\" \"green\" \"yellow\" \"blue\" \"magenta\" \"cyan\" \"white\"))""#
     ]];
@@ -126,7 +120,6 @@ fn div_cx402_color_values_name_to_rgb() {
 /// Neomacs may return different docstrings or nil.
 #[test]
 fn div_cx402_documentation_property_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"my var doc\" \"my custom doc\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +138,6 @@ fn div_cx402_documentation_property_variants() {
 /// resolve correctly in Neomacs.
 #[test]
 fn div_cx402_defvaralias_indirect_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-cx402-b neo-cx402-b 42 42 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +160,6 @@ fn div_cx402_defvaralias_indirect_variable() {
 /// key lookup with remapped commands may diverge.
 #[test]
 fn div_cx402_key_remapping_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (forward-line previous-line [3 14])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +178,6 @@ fn div_cx402_key_remapping_lookup() {
 /// point-to-point syntax scan may not reflect property changes.
 #[test]
 fn div_cx402_syntax_ppss_after_textprop_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 9 nil nil nil nil 0 nil nil (9) nil) (1 9 nil nil nil nil 0 nil nil (9) nil) (1 1 2 nil nil nil 0 nil nil (1) nil))""#
     ]];
@@ -209,7 +199,6 @@ fn div_cx402_syntax_ppss_after_textprop_change() {
 /// emacs-lisp-mode: custom keyword fontification.
 #[test]
 fn div_cx402_font_lock_add_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -230,7 +219,6 @@ fn div_cx402_font_lock_add_keywords() {
 /// may differ.
 #[test]
 fn div_cx402_add_hook_depth_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((closure ((calls :c)) nil (setq calls (cons :b calls))) (closure ((calls :c)) nil (setq calls (cons :a calls))) (closure ((calls :c)) nil (setq calls (cons :c calls)))) (:b :a :c))""#
     ]];
@@ -254,7 +242,6 @@ fn div_cx402_add_hook_depth_local() {
 /// differently.
 #[test]
 fn div_cx402_batch_minibuffer_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (list (condition-case e (read-string "prompt: " "default") (error (car e)))
@@ -268,7 +255,6 @@ fn div_cx402_batch_minibuffer_read() {
 /// the display substitution should affect visual width.
 #[test]
 fn div_cx402_truncate_string_to_width_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"abc\" 2 3 (display \"XXXX\")) #(\"abcde\" 2 3 (display \"XXXX\")) #(\"abcde\" 2 3 (display \"XXXX\")) \"a…\")""#
     ]];
@@ -289,7 +275,6 @@ fn div_cx402_truncate_string_to_width_display() {
 /// text: visibility detection may differ.
 #[test]
 fn div_cx402_pos_visible_in_window_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -310,7 +295,6 @@ fn div_cx402_pos_visible_in_window_display() {
 /// and truncation: screen line count may diverge.
 #[test]
 fn div_cx402_count_screen_lines_display_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -330,7 +314,6 @@ fn div_cx402_count_screen_lines_display_invisible() {
 /// may return different results in batch mode.
 #[test]
 fn div_cx402_font_spec_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t monospace 12 void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -350,7 +333,6 @@ fn div_cx402_font_spec_match() {
 /// may differ between the two.
 #[test]
 fn div_cx402_format_prompt_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Enter name: \" \"Enter name (default default): \" \"Select file (default [SESSION-TMPDIR]/foo): \")""#
     ]];
@@ -369,7 +351,6 @@ fn div_cx402_format_prompt_default() {
 /// may produce different DOM structure.
 #[test]
 fn div_cx402_xml_parse_dom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (root 4 nil (item ((id . \"2\")) \"beta\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -391,7 +372,6 @@ fn div_cx402_xml_parse_dom() {
 /// multibyte aware splitting may diverge.
 #[test]
 fn div_cx402_split_string_multibyte_sep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"a\" \"b\" \"c\" \"d\") (\"hello\" \"world\") (\"one\" \"two\" \"three\") (\"x\" \"y\" \"z\"))""#
     ]];
@@ -410,7 +390,6 @@ fn div_cx402_split_string_multibyte_sep() {
 /// pixel size measurement may not exclude invisible spans.
 #[test]
 fn div_cx402_window_text_pixel_size_invisible_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 . 0) 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

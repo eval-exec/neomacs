@@ -5,12 +5,9 @@
 //! the public parser entry points against GNU Emacs for valid and invalid input.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_iso8601_parse_date_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'iso8601)
@@ -40,8 +37,6 @@ fn oracle_prop_iso8601_parse_date_variants() {
 
 #[test]
 fn oracle_prop_iso8601_parse_time_zone_and_fraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'iso8601)
@@ -73,8 +68,6 @@ fn oracle_prop_iso8601_parse_time_zone_and_fraction() {
 
 #[test]
 fn oracle_prop_iso8601_parse_combined_and_validity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'iso8601)
@@ -101,8 +94,6 @@ fn oracle_prop_iso8601_parse_combined_and_validity() {
 
 #[test]
 fn oracle_prop_iso8601_duration_and_interval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'iso8601)

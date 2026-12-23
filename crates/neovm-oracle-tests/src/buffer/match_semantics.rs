@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` buffer matching helpers.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_subr_buffer_match_p_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:buffer-match-p implements a condition language over buffer
     // names, predicate functions, modes, display categories, this-command, and
     // recursive not/or/and forms.  match-buffers pushes matches, so explicit

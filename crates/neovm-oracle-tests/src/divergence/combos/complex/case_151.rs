@@ -3,11 +3,9 @@
 //! vars with edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx151_print_circle_with_complex_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"(#1=(1 2 3) #2=[:v1 :v2] #1# #2# (#1# . #2#))\" \"((1 2 3) [:v1 :v2] (1 2 3) [:v1 :v2] ((1 2 3) . [:v1 :v2]))\")""#
     ]];
@@ -26,7 +24,6 @@ fn div_cx151_print_circle_with_complex_structure() {
 
 #[test]
 fn div_cx151_print_gensym_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"G-0\" \"G-1\" nil \"#:G-0\" \"#:G-1\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx151_print_gensym_round_trip() {
 
 #[test]
 fn div_cx151_print_escape_control_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function princ-to-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +55,6 @@ fn div_cx151_print_escape_control_chars() {
 
 #[test]
 fn div_cx151_float_format_variations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"3.141592653589793\" \"3.141592653589793\" \"3.142\" \"3.141592653589793\" \"3.141592653589793\")""#
     ]];
@@ -78,7 +73,6 @@ fn div_cx151_float_format_variations() {
 
 #[test]
 fn div_cx151_print_length_level_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"((...) (1 2 3 ...))\" \"...\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +89,6 @@ fn div_cx151_print_length_level_combined() {
 
 #[test]
 fn div_cx151_print_quoted_emits_quote_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"(alpha (beta (gamma delta)))\" \"(alpha (beta (gamma delta)))\")""#
     ]];
@@ -111,7 +104,6 @@ fn div_cx151_print_quoted_emits_quote_form() {
 
 #[test]
 fn div_cx151_prin1_to_string_vs_princ_to_string_with_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function princ-to-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +119,6 @@ fn div_cx151_prin1_to_string_vs_princ_to_string_with_string() {
 
 #[test]
 fn div_cx151_pp_to_string_indentation_with_deep_struct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t \"(:config\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +140,6 @@ fn div_cx151_pp_to_string_indentation_with_deep_struct() {
 
 #[test]
 fn div_cx151_print_charset_qualified_interned() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function princ-to-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +154,6 @@ fn div_cx151_print_charset_qualified_interned() {
 
 #[test]
 fn div_cx151_print_continuous_numbering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"(#1=(1 2 3) #1#)\" \"(#1# #1#)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +173,6 @@ fn div_cx151_print_continuous_numbering() {
 
 #[test]
 fn div_cx151_print_with_text_properties_via_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#(\\\"hello\\\" 0 5 (face bold))\" #(\"hello\" 0 5 (face bold)) nil (face bold))""##
     ]];
@@ -202,7 +190,6 @@ fn div_cx151_print_with_text_properties_via_format() {
 
 #[test]
 fn div_cx151_print_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

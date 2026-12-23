@@ -4,8 +4,6 @@
 //! default-value/set-default, buffer-local vs global, local-variable-p,
 //! and interaction with lexical binding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_defvar_defconst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar with initial value, defvar without initial value (just declares),
     // defvar does NOT overwrite existing value, defconst always sets.
     let form = r#"(progn
@@ -55,8 +51,6 @@ fn oracle_prop_dynamic_comprehensive_defvar_defconst() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_let_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A defvar'd variable is dynamically scoped even inside let.
     // The let-bound value is visible during the dynamic extent of the let,
     // and the original value is restored after the let exits.
@@ -90,8 +84,6 @@ fn oracle_prop_dynamic_comprehensive_let_special() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_visible_in_called_fns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A function defined elsewhere reads a special variable;
     // the caller's let-binding is visible to it.
     let form = r#"(progn
@@ -126,8 +118,6 @@ fn oracle_prop_dynamic_comprehensive_visible_in_called_fns() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_symbol_value_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // symbol-value reads the current dynamic binding;
     // set writes to the current dynamic binding (not the global).
     let form = r#"(progn
@@ -162,8 +152,6 @@ fn oracle_prop_dynamic_comprehensive_symbol_value_set() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_boundp_makunbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full lifecycle: unbound -> defvar -> bound -> makunbound -> unbound
     // Also test boundp inside let-bindings.
     let form = r#"(progn
@@ -200,8 +188,6 @@ fn oracle_prop_dynamic_comprehensive_boundp_makunbound() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_default_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // default-value returns the global default (ignoring let-bindings).
     // set-default changes the global default without affecting the let binding.
     let form = r#"(progn
@@ -233,8 +219,6 @@ fn oracle_prop_dynamic_comprehensive_default_value() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // make-local-variable creates a buffer-local binding;
     // the default value is still the global.
     let form = r#"(progn
@@ -268,8 +252,6 @@ fn oracle_prop_dynamic_comprehensive_buffer_local() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_local_variable_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test local-variable-p with different buffer arguments and
     // make-variable-buffer-local vs make-local-variable.
     let form = r#"(progn
@@ -318,8 +300,6 @@ fn oracle_prop_dynamic_comprehensive_local_variable_p() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_lexical_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In the same form, some variables are lexical and some are dynamic (special).
     // Verify that closures capture lexical vars at definition time,
     // but always look up dynamic vars at call time.
@@ -358,8 +338,6 @@ fn oracle_prop_dynamic_comprehensive_lexical_interaction() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_recursive_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A recursive function uses a dynamic variable as a depth counter
     // and accumulator, demonstrating the stack-like behavior of let-bindings
     // on dynamic variables in recursive contexts.
@@ -400,8 +378,6 @@ fn oracle_prop_dynamic_comprehensive_recursive_dynamic() {
 
 #[test]
 fn oracle_prop_dynamic_comprehensive_catch_throw_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple dynamic variables let-bound at different depths,
     // with throw crossing all of them. All must be properly restored.
     let form = r#"(progn

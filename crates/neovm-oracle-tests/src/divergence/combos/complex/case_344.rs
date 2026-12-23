@@ -4,11 +4,9 @@
 //! specifiers, number-to-string/string-to-number edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx344_format_all_specifiers_full_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"42\" \"   42\" \"42   |\" \"00042\" \"+42\" \"100\" \"ff\" \"FF\" \"1010\" \"A\" \"β\" \"1.234568e+04\" \"12345.678900\" \"1e-05\" \"3.14\" \"     3.142\" \"hello\" \"(1 \\\"two\\\" 3)\" \"%\" \"a b c\")""#
     ]];
@@ -41,7 +39,6 @@ fn div_cx344_format_all_specifiers_full_matrix() {
 
 #[test]
 fn div_cx344_floor_ceiling_round_truncate_all_signs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 -3 3 -2 2 4 -2 -4 2 -2 2.0 3.0 2.0 2.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -58,7 +55,6 @@ fn div_cx344_floor_ceiling_round_truncate_all_signs() {
 
 #[test]
 fn div_cx344_mod_remainder_negative_divisor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 -1 1 -1 1 2 -2 -1 1.5 1.5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_cx344_mod_remainder_negative_divisor() {
 
 #[test]
 fn div_cx344_bignum_factorial_and_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (3628800 2432902008176640000 \"265252859812191058636308480000000\" 55 6765 832040)""#
     ]];
@@ -93,7 +88,6 @@ fn div_cx344_bignum_factorial_and_fibonacci() {
 
 #[test]
 fn div_cx344_ash_lsh_logand_logior_logxor_with_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1 1024 4294967296 18446744073709551616 340282366920938463463374607431768211456 128 -1 1298074214633706907132624082305024 1237940039285380274899124224 15 255 240 -1 8 0)""#
     ]];
@@ -112,7 +106,6 @@ fn div_cx344_ash_lsh_logand_logior_logxor_with_bignum() {
 
 #[test]
 fn div_cx344_expt_log_sqrt_full_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable exp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +120,6 @@ fn div_cx344_expt_log_sqrt_full_matrix() {
 
 #[test]
 fn div_cx344_number_to_string_string_to_number_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +142,6 @@ fn div_cx344_number_to_string_string_to_number_all_types() {
 
 #[test]
 fn div_cx344_ratio_arithmetic_full_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +156,6 @@ fn div_cx344_ratio_arithmetic_full_reduction() {
 
 #[test]
 fn div_cx344_nan_inf_predicates_and_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +173,6 @@ fn div_cx344_nan_inf_predicates_and_arithmetic() {
 
 #[test]
 fn div_cx344_number_arith_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 355/113)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

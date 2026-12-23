@@ -7,7 +7,7 @@
 //! macro cross-reference expansion, element create+set-element
 //! deep mutation, and entity lookup with replacement.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-id: get/create on 5 headings → store links → verify uniqueness
@@ -15,7 +15,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn combo52_org_id_multi_uniqueness() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"‘org-id-get’ expects a file-visiting buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -55,7 +54,6 @@ fn combo52_org_id_multi_uniqueness() {
 
 #[test]
 fn combo52_checkbox_nested_dependency_cookies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:init \"* Tasks [/]\\n- [ ] Root A\\n  - [X] Child A1\\n  - [ ] Child A2\\n- [-] Parent B [/]\\n  - [X] Child B1\\n  - [ ] Child B2\\n    - [X] Grand B2a\\n    - [ ] Grand B2b\\n\") (:after-update \"* Tasks [0/2]\\n- [ ] Root A\\n  - [X] Child A1\\n  - [ ] Child A2\\n- [-] Parent B [1/2]\\n  - [X] Child B1\\n  - [ ] Child B2\\n    - [X] Grand B2a\\n    - [ ] Grand B2b\\n\") (:after-a2 \"* Tasks [1/2]\\n- [X] Root A\\n  - [X] Child A1\\n  - [X] Child A2\\n- [-] Parent B [1/2]\\n  - [X] Child B1\\n  - [-] Child B2\\n    - [X] Grand B2a\\n    - [ ] Grand B2b\\n\") (:after-b2b \"* Tasks [2/2]\\n- [X] Root A\\n  - [X] Child A1\\n  - [X] Child A2\\n- [X] Parent B [2/2]\\n  - [X] Child B1\\n  - [X] Child B2\\n    - [X] Grand B2a\\n    - [X] Grand B2b\\n\") (:item-count 8) (:checked-count 0) (:partial-count 0))""#
     ]];
@@ -106,7 +104,6 @@ fn combo52_checkbox_nested_dependency_cookies() {
 
 #[test]
 fn combo52_sparse_tree_narrow_widen_rematch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:match-work (\"A\" \"A1\" \"A2\" \"B\" \"B1\" \"C\")) (:narrow-match-urgent (\"B\" \"B1\")) (:match-home (\"A\" \"A2\" \"B\" \"C\")))""#
     ]];
@@ -146,7 +143,6 @@ fn combo52_sparse_tree_narrow_widen_rematch() {
 
 #[test]
 fn combo52_outline_path_demote_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:path1 (\"A\" \"A1\" \"A1a\")) (:level1 4) (:path2 (\"A1\" \"A1a\")) (:level2 4) (:path3 nil) (:level3 1))""#
     ]];
@@ -194,7 +190,6 @@ fn combo52_outline_path_demote_chain() {
 
 #[test]
 fn combo52_sort_multi_criteria_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -239,7 +234,6 @@ fn combo52_sort_multi_criteria_chain() {
 
 #[test]
 fn combo52_drawer_property_logbook_clock_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:prop-count 1) (:prop-keys (\"CATEGORY\")) (:total-drawers 1) (:logbooks 1) (:prop-drawers-now 1) (:clock-count 1) (:status-still \"active\") (:owner-still \"alice\") (:buffer \"* Task\\n:PROPERTIES:\\n:STATUS:   active\\n:OWNER:    alice\\n:END:\\n:LOGBOOK:\\nCLOCK: [2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00] =>  0:00\\n:END:\\n\"))""#
     ]];
@@ -283,7 +277,6 @@ fn combo52_drawer_property_logbook_clock_cycle() {
 
 #[test]
 fn combo52_internal_link_create_resolve_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:link-types (\"custom-id\" \"fuzzy\")) (:link-paths (\"my-sec\" \"*Target Section\")) (:link-count 2) (:after-rename-paths (\"my-sec\" \"*Target Section\")) (:after-link-fix-paths (\"renamed-sec\" \"*Target Section\")))""#
     ]];
@@ -328,7 +321,6 @@ fn combo52_internal_link_create_resolve_modify() {
 
 #[test]
 fn combo52_timestamp_schedule_reschedule_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-sched (\"scheduled\")) (:after-resched ((\"scheduled\" (timestamp (:standard-properties [20 nil nil nil 36 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2024-04-01 Mon>\" :year-start 2024 :month-start 4 :day-start 1 :hour-start nil :minute-start nil :year-end 2024 :month-end 4 :day-end 1 :hour-end nil :minute-end nil))))) (:after-dead ((\"S\" \"D\"))) (:after-remove-sched ((nil \"D\"))) (:after-remove-dead 0) (:buffer \"* Event\\n\"))""#
     ]];
@@ -381,7 +373,6 @@ fn combo52_timestamp_schedule_reschedule_remove() {
 
 #[test]
 fn combo52_list_3level_indent_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Cannot outdent an item without its children\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -439,7 +430,6 @@ fn combo52_list_3level_indent_sort() {
 
 #[test]
 fn combo52_macro_cross_reference_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:raw-headline \"{{{full}}} Release Notes\") (:has-pkg 13) (:has-ver 36) (:has-full nil) (:no-braces nil) (:has-greeting 108) (:macro-count 4))""#
     ]];

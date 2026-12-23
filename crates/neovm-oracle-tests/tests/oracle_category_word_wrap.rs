@@ -4,7 +4,6 @@
 #![cfg(unix)]
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 use neomacs_test_env::{CanonicalEnvironment, CanonicalPin, CanonicalProfile};
 use std::{
     fs,
@@ -32,7 +31,6 @@ const SUPPORT: &str = r#"
 
 #[test]
 fn category_word_wrap_cjk_uses_the_real_terminal_row_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         r#"(progn {SUPPORT}
 (let ((text (concat "supertag v0.4 " (make-string 60 ?提))))
@@ -45,7 +43,6 @@ fn category_word_wrap_cjk_uses_the_real_terminal_row_edge() {
 
 #[test]
 fn category_word_wrap_custom_ascii_table_obeys_kinsoku() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = format!(
         r#"(progn {SUPPORT}
 (let ((text (concat "supertag v0.4 " (make-string 60 ?x)))
@@ -117,7 +114,6 @@ fn category_word_wrap_warm_cache_invalidates_on_in_place_aset_and_modify_categor
 
 #[test]
 fn invisible_ellipsis_wrap_matches_gnu_with_word_wrap_on_and_off() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
 (defun invis-wrap-probe (ww trunc prefix)
  (with-current-buffer (get-buffer-create "*invis-wrap-probe*")

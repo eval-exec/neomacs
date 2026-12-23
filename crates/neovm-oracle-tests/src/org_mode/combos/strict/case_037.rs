@@ -3,7 +3,6 @@
 //! case-fold-search with non-ASCII, and Bidi/RTL text.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // FACES: get-text-property 'face on org buffer text
@@ -11,7 +10,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn face_text_property_on_headline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -38,7 +36,6 @@ fn face_text_property_on_headline() {
 
 #[test]
 fn face_property_on_bold_italic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -62,7 +59,6 @@ fn face_property_on_bold_italic() {
 
 #[test]
 fn face_count_total_in_org_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:face-prop-count 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -83,7 +79,6 @@ fn face_count_total_in_org_buffer() {
 
 #[test]
 fn overlay_lists_in_org_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:overlay-count 2 :overlay-types (org-fold-outline org-fold-outline))""#
     ]];
@@ -104,7 +99,6 @@ fn overlay_lists_in_org_buffer() {
 
 #[test]
 fn face_all_attributes_org_level1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:attr-keys (:background :box :extend :family :foreground :foundry :height :inherit :inverse-video :overline :slant :stipple :strike-through :underline :weight :width) :attr-count 16)""#
     ]];
@@ -121,7 +115,6 @@ fn face_all_attributes_org_level1() {
 
 #[test]
 fn face_all_attributes_org_todo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:attr-count 16 :has-foreground (:foreground . unspecified) :has-weight (:weight . unspecified))""#
     ]];
@@ -143,7 +136,6 @@ fn face_all_attributes_org_todo() {
 
 #[test]
 fn charset_ascii_characters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:A ascii :a ascii :0 ascii :space ascii :newline ascii :exclaim ascii :tilde ascii)""#
     ]];
@@ -163,7 +155,6 @@ fn charset_ascii_characters() {
 
 #[test]
 fn charset_high_bytes_128_255() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:byte-128 eight-bit :byte-160 eight-bit :byte-200 eight-bit :byte-255 eight-bit)""#
     ]];
@@ -180,7 +171,6 @@ fn charset_high_bytes_128_255() {
 
 #[test]
 fn charset_cjk_japanese() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:hiragana-a unicode-bmp :katakana-a unicode-bmp :kanji-nichi unicode-bmp :kanji-hon unicode-bmp)""#
     ]];
@@ -197,7 +187,6 @@ fn charset_cjk_japanese() {
 
 #[test]
 fn charset_cjk_chinese_korean() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:chinese-zhong unicode-bmp :chinese-wen unicode-bmp :korean-han unicode-bmp :korean-gug unicode-bmp)""#
     ]];
@@ -214,7 +203,6 @@ fn charset_cjk_chinese_korean() {
 
 #[test]
 fn charset_greek_cyrillic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:alpha unicode-bmp :omega unicode-bmp :Alpha unicode-bmp :cyrillic-a unicode-bmp :cyrillic-ya unicode-bmp :cyrillic-A unicode-bmp)""#
     ]];
@@ -233,7 +221,6 @@ fn charset_greek_cyrillic() {
 
 #[test]
 fn charset_emoji_math_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:emoji unicode :sum-sign unicode-bmp :integral unicode-bmp :infinite unicode-bmp :arrow-right unicode-bmp :approx unicode-bmp)""#
     ]];
@@ -252,7 +239,6 @@ fn charset_emoji_math_symbols() {
 
 #[test]
 fn char_bytes_width_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-bytes)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -272,7 +258,6 @@ fn char_bytes_width_various() {
 
 #[test]
 fn case_fold_greek_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:alpha-upper 0 :alpha-lower 0 :omega-upper 0 :sigma 0)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -289,7 +274,6 @@ fn case_fold_greek_search() {
 
 #[test]
 fn case_fold_cyrillic_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:cyr-A 0 :cyr-ya 0 :cyr-r 0 :cyr-p 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -305,7 +289,6 @@ fn case_fold_cyrillic_search() {
 
 #[test]
 fn downcase_greek_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:alpha 945 :beta 946 :gamma 947 :sigma-final 963 :omega 969)""#
     ]];
@@ -323,7 +306,6 @@ fn downcase_greek_special() {
 
 #[test]
 fn upcase_greek_cyrillic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:alpha 913 :omega 937 :cyrillic-a 1040 :cyrillic-ya 1071)""#
     ]];
@@ -340,7 +322,6 @@ fn upcase_greek_cyrillic() {
 
 #[test]
 fn capitalize_mixed_case_nonascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:greek \"Αβγ\" :cyrillic \"Абв\" :mixed \"Foo_Bar\" :german \"Straße\")""#
     ]];
@@ -361,7 +342,6 @@ fn capitalize_mixed_case_nonascii() {
 
 #[test]
 fn current_column_with_display_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:col-before 0 :col-after 3 :point 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -380,7 +360,6 @@ fn current_column_with_display_property() {
 
 #[test]
 fn move_to_column_with_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:point 6 :col 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -397,7 +376,6 @@ fn move_to_column_with_display() {
 
 #[test]
 fn org_table_column_after_alignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:col 2 :at-table t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -420,7 +398,6 @@ fn org_table_column_after_alignment() {
 
 #[test]
 fn bidi_paragraph_direction_rtl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:bidi-direction nil :rtl-detected nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -435,7 +412,6 @@ fn bidi_paragraph_direction_rtl() {
 
 #[test]
 fn bidi_hebrew_paragraph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:direction nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -449,7 +425,6 @@ fn bidi_hebrew_paragraph() {
 
 #[test]
 fn org_parse_rtl_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:hl-count 1 :raw (\"عنوان بالعربية\") :para-count 1)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -474,7 +449,6 @@ fn org_parse_rtl_text() {
 
 #[test]
 fn composition_find_in_org_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:composition nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -489,7 +463,6 @@ fn composition_find_in_org_buffer() {
 
 #[test]
 fn compose_region_and_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:composition (1 3))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -509,7 +482,6 @@ fn compose_region_and_check() {
 
 #[test]
 fn text_property_plist_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:props (baz qux foo bar face bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -525,7 +497,6 @@ fn text_property_plist_ordering() {
 
 #[test]
 fn invisible_property_after_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -547,7 +518,6 @@ fn invisible_property_after_fold() {
 
 #[test]
 fn org_hide_leading_stars_invisible() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:pos 1 :invisible nil) (:pos 2 :invisible nil) (:pos 3 :invisible nil) (:pos 4 :invisible nil))""#
     ]];
@@ -575,7 +545,6 @@ fn org_hide_leading_stars_invisible() {
 
 #[test]
 fn org_multibyte_buffer_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:multibyte-p t :length 21 :bytes 37)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -594,7 +563,6 @@ fn org_multibyte_buffer_string() {
 
 #[test]
 fn org_set_buffer_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:before-multibyte t :enable-multibyte t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -616,7 +584,6 @@ fn org_set_buffer_multibyte() {
 
 #[test]
 fn error_message_style_wrong_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:msg \"Wrong type argument: listp, 42\" :type wrong-type-argument)""#
     ]];
@@ -632,7 +599,6 @@ fn error_message_style_wrong_arg() {
 
 #[test]
 fn error_message_style_void_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:msg \"Symbol’s function definition is void: nonexistent-function-xyz\" :type void-function)""#
     ]];
@@ -648,7 +614,6 @@ fn error_message_style_void_function() {
 
 #[test]
 fn error_message_style_void_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:msg \"Symbol’s value as variable is void: nonexistent-variable-xyz\" :type void-variable)""#
     ]];
@@ -664,7 +629,6 @@ fn error_message_style_void_variable() {
 
 #[test]
 fn error_message_style_args_out_of_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:msg \"Args out of range: \\\"abc\\\", 0, 10\" :type args-out-of-range)""#
     ]];
@@ -680,7 +644,6 @@ fn error_message_style_args_out_of_range() {
 
 #[test]
 fn error_message_style_div_by_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:msg \"Arithmetic error\" :type arith-error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

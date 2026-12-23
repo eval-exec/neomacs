@@ -6,12 +6,9 @@
 //! entries matching `garbage-collect`.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_garbage_collect_heapsize_returns_object_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Normalize per-type struct sizes and runtime GC counters so the test is
     // portable across host architectures and startup GC timing while asserting
     // exact row names, arities, positive object sizes, non-negative USED/FREE

@@ -4,12 +4,9 @@
 //! plus the NFD canonical and NFKD compatibility decomposition divergences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn i18_char_fold_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'char-fold)
@@ -24,8 +21,6 @@ fn i18_char_fold_regexp() {
 
 #[test]
 fn i18_chinese_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'china-util)
@@ -36,8 +31,6 @@ fn i18_chinese_conversion() {
 
 #[test]
 fn i18_compose_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument characterp #(\"x\" 0 1 (composition ((1)))))""#
     ]];
@@ -51,8 +44,6 @@ fn i18_compose_chars() {
 
 #[test]
 fn i18_japanese_kana() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"アイウ\" \"あいう\" \"ａｂｃ\" \"ABC\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'japan-util)
@@ -64,8 +55,6 @@ fn i18_japanese_kana() {
 
 #[test]
 fn i18_japanese_kana_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12450 12354)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'japan-util)
@@ -76,8 +65,6 @@ fn i18_japanese_kana_char() {
 
 #[test]
 fn i18_string_glyph_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"a\" \"b\" \"c\") (\"a\" \"b\") 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-glyph-split "abc") (string-glyph-split "ab") (length (string-glyph-split "xyz")))"##,
@@ -87,8 +74,6 @@ fn i18_string_glyph_split() {
 
 #[test]
 fn i18_ucs_normalize_combining() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'ucs-normalize)
@@ -102,8 +87,6 @@ fn i18_ucs_normalize_combining() {
 
 #[test]
 fn i18_ucs_normalize_idempotent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'ucs-normalize)
@@ -118,8 +101,6 @@ fn i18_ucs_normalize_idempotent() {
 
 #[test]
 fn divergence_ucs_normalize_nfd_canonical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 6 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'ucs-normalize)
@@ -132,8 +113,6 @@ fn divergence_ucs_normalize_nfd_canonical() {
 
 #[test]
 fn divergence_ucs_normalize_nfkd_compat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"2\" \"XII\" \"kg\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'ucs-normalize)

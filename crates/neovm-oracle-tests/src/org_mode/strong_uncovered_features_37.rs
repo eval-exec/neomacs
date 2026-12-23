@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-table-formula-to-user
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf37_formula_user() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-table-formula-to-user)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-table-formula-to-user "$1+$2")
@@ -26,7 +25,6 @@ fn uf37_formula_user() {
 
 #[test]
 fn uf37_formula_internal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-table-formula-to-internal)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-table-formula-to-internal "$1+$2")
@@ -42,7 +40,6 @@ fn uf37_formula_internal() {
 
 #[test]
 fn uf37_eval_formula() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not in table data field\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -62,7 +59,6 @@ fn uf37_eval_formula() {
 
 #[test]
 fn uf37_table_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument integer-or-marker-p \"2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -81,7 +77,6 @@ fn uf37_table_range() {
 
 #[test]
 fn uf37_table_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -100,7 +95,6 @@ fn uf37_table_get() {
 
 #[test]
 fn uf37_table_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -119,7 +113,6 @@ fn uf37_table_put() {
 
 #[test]
 fn uf37_table_elem() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-table-get-elem)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -140,7 +133,6 @@ fn uf37_table_elem() {
 
 #[test]
 fn uf37_table_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -159,7 +151,6 @@ fn uf37_table_line() {
 
 #[test]
 fn uf37_table_col() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -178,7 +169,6 @@ fn uf37_table_col() {
 
 #[test]
 fn uf37_table_analyze() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -197,7 +187,6 @@ fn uf37_table_analyze() {
 
 #[test]
 fn uf37_table_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"| a | b | c |\\n| 1 | 2 |   |\\n| 3 | 4 |   |\\n#+TBLFM: $3=$1+$2\"""#
     ]];
@@ -219,7 +208,6 @@ fn uf37_table_eval() {
 
 #[test]
 fn uf37_table_iter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a table\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -237,7 +225,6 @@ fn uf37_table_iter() {
 
 #[test]
 fn uf37_src_fontify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r##""OK \"#+BEGIN_SRC emacs-lisp\\n(+ 1 2)\\n#+END_SRC\"""##]];
     crate::common::assert_oracle_parity_expect(
@@ -259,7 +246,6 @@ fn uf37_src_fontify() {
 
 #[test]
 fn uf37_src_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (void-function org-src-construct-edit-buffer-name)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -274,7 +260,6 @@ fn uf37_src_name() {
 
 #[test]
 fn uf37_src_lang() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-src-get-lang-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-src-get-lang-mode "emacs-lisp")
@@ -291,7 +276,6 @@ fn uf37_src_lang() {
 
 #[test]
 fn uf37_src_at() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -311,7 +295,6 @@ fn uf37_src_at() {
 
 #[test]
 fn uf37_src_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -327,7 +310,6 @@ fn uf37_src_edit() {
 
 #[test]
 fn uf37_src_in_org() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-src-in-org-buffer-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -343,7 +325,6 @@ fn uf37_src_in_org() {
 
 #[test]
 fn uf37_src_tab() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -363,7 +344,6 @@ fn uf37_src_tab() {
 
 #[test]
 fn uf37_src_demarcate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK \"#+BEGIN_SRC emacs-lisp\\n  (+ 1)\\n#+END_SRC\\n\\n#+BEGIN_SRC emacs-lisp\\n  (+ 2)\\n  (+ 3)\\n#+END_SRC\\n\"""##
     ]];
@@ -386,7 +366,6 @@ fn uf37_src_demarcate() {
 
 #[test]
 fn uf37_src_navigate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"#+BEGIN_QUOTE\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -410,7 +389,6 @@ fn uf37_src_navigate() {
 
 #[test]
 fn uf37_src_lang_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"emacs-lisp\" \"python\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -428,7 +406,6 @@ fn uf37_src_lang_prop() {
 
 #[test]
 fn uf37_src_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\":results value :var x=1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -446,7 +423,6 @@ fn uf37_src_params() {
 
 #[test]
 fn uf37_src_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"(+ 1 2)\\n(+ 3 4)\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

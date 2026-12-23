@@ -190,3 +190,55 @@ fn a_panicking_build_stops_the_schedule_and_reaches_the_caller() {
         );
     }
 }
+
+/// On non-sRGB targets `NativeCopy` runs `fs_copy` and follows `SurfaceCopy`;
+/// on sRGB targets it runs `fs_native` and leads its own program. Both
+/// `CompilePlan` and `PipelineInputs::build` consume `PipelineSlot::recipe`.
+#[test]
+fn native_copy_recipe_switches_program_with_target_format() {
+    let linear_plan = CompilePlan::new(|slot| slot.program(ImageFragment::Copy));
+    assert_eq!(
+        PipelineSlot::NativeCopy
+            .recipe(ImageFragment::Copy)
+            .program(),
+        ShaderProgram::Image(ImageFragment::Copy)
+    );
+    assert!(
+        linear_plan
+            .followers_of(PipelineSlot::SurfaceCopy)
+            .contains(&PipelineSlot::NativeCopy),
+        "non-sRGB NativeCopy must follow SurfaceCopy"
+    );
+
+    let srgb_plan = CompilePlan::new(|slot| slot.program(ImageFragment::Native));
+    assert_eq!(
+        PipelineSlot::NativeCopy
+            .recipe(ImageFragment::Native)
+            .program(),
+        ShaderProgram::Image(ImageFragment::Native)
+    );
+    assert!(
+        srgb_plan.leaders.contains(&PipelineSlot::NativeCopy),
+        "sRGB NativeCopy must lead its own fs_native program"
+    );
+}
+
+#[test]
+fn a_compile_nobody_waits_for_leaves_most_cores_to_the_critical_path() {
+    for available in [1, 2, 4, 8, 12, 24, 64] {
+        let blocking = CompileUrgency::Blocking.threads(available);
+        let ahead = CompileUrgency::Ahead.threads(available);
+        assert!(
+            (1..=available).contains(&blocking),
+            "{available}: {blocking}"
+        );
+        assert!((1..=available).contains(&ahead), "{available}: {ahead}");
+        assert!(
+            ahead <= blocking,
+            "{available}: ahead {ahead} > blocking {blocking}"
+        );
+    }
+    assert_eq!(CompileUrgency::Blocking.threads(24), MAX_COMPILE_THREADS);
+    assert_eq!(CompileUrgency::Ahead.threads(24), AHEAD_COMPILE_THREADS);
+    assert!(AHEAD_COMPILE_THREADS < MAX_COMPILE_THREADS);
+}

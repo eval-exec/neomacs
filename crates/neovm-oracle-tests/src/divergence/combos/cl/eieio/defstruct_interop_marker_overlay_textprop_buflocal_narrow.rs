@@ -2,12 +2,9 @@
 //! Tests interaction between cl-defstruct and EIEIO defclass objects with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_defstruct_shared_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +75,6 @@ fn combo_eieio_defstruct_shared_accessors() {
 
 #[test]
 fn combo_eieio_defstruct_type_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -144,8 +139,6 @@ fn combo_eieio_defstruct_type_predicates() {
 
 #[test]
 fn combo_eieio_defstruct_copy_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -211,8 +204,6 @@ fn combo_eieio_defstruct_copy_merge() {
 
 #[test]
 fn combo_eieio_defstruct_nested_with_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -277,8 +268,6 @@ fn combo_eieio_defstruct_nested_with_class() {
 
 #[test]
 fn combo_eieio_defstruct_record_type_of() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

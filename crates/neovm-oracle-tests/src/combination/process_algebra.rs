@@ -5,8 +5,6 @@
 //! process synchronization, deadlock detection, trace semantics,
 //! hiding/restriction operator.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_process_algebra_sequential_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; A process is a list of events: (event1 event2 ... STOP)
   ;; STOP is the terminated process.
@@ -109,8 +105,6 @@ fn oracle_prop_process_algebra_sequential_composition() {
 
 #[test]
 fn oracle_prop_process_algebra_parallel_interleaving() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Parallel composition via interleaving: generate all possible
   ;; interleavings of two event sequences. Result is set of traces.
@@ -186,8 +180,6 @@ fn oracle_prop_process_algebra_parallel_interleaving() {
 
 #[test]
 fn oracle_prop_process_algebra_choice_operator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; External choice: P [] Q offers initial events of both P and Q.
   ;; Once the environment picks an event, the chosen branch continues.
@@ -299,8 +291,6 @@ fn oracle_prop_process_algebra_choice_operator() {
 
 #[test]
 fn oracle_prop_process_algebra_channel_communication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Model synchronous channels: a sender and receiver must rendezvous.
   ;; Channel state: (:channel name buffer sync-log)
@@ -405,8 +395,6 @@ fn oracle_prop_process_algebra_channel_communication() {
 
 #[test]
 fn oracle_prop_process_algebra_deadlock_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Model a network of processes that wait on channels.
   ;; Deadlock occurs when there is a circular wait dependency.
@@ -507,8 +495,6 @@ fn oracle_prop_process_algebra_deadlock_detection() {
 
 #[test]
 fn oracle_prop_process_algebra_trace_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Trace semantics: a process is characterized by the set of all
   ;; possible traces (sequences of events). P refines Q iff
@@ -612,8 +598,6 @@ fn oracle_prop_process_algebra_trace_semantics() {
 
 #[test]
 fn oracle_prop_process_algebra_hiding_restriction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Hiding operator: P \ H turns events in set H into internal (tau) events.
   ;; Restriction operator: P ↾ A keeps only events in set A (blocks others).

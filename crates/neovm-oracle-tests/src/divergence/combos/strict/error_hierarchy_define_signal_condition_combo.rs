@@ -3,11 +3,8 @@
 //! by inheritance, and error-conditions / error-message metadata.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_define_error_hierarchy_inheritance_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (define-error 'probe-base-err "base error")
@@ -30,7 +27,6 @@ fn div_v8_define_error_hierarchy_inheritance_match() {
 
 #[test]
 fn div_v8_signal_data_formats_error_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (condition-case err (signal 'wrong-type-argument '(integerp stringp))
          (wrong-type-argument (cdr err)))
@@ -53,7 +49,6 @@ fn div_v8_signal_data_formats_error_to_string() {
 
 #[test]
 fn div_v8_error_message_string_hierarchy_walk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (define-error 'probe-msg-l1 "level one")

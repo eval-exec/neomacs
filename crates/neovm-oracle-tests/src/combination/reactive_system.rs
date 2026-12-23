@@ -5,8 +5,6 @@
 //! change propagation with glitch prevention, batch updates,
 //! unsubscribe/dispose.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_combination_reactive_observable_observer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--rs-observables nil)
   (defvar neovm--rs-event-log nil)
@@ -117,8 +113,6 @@ fn oracle_prop_combination_reactive_observable_observer() {
 
 #[test]
 fn oracle_prop_combination_reactive_signal_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--rs2-signals nil)
   (defvar neovm--rs2-results nil)
@@ -196,8 +190,6 @@ fn oracle_prop_combination_reactive_signal_slot() {
 
 #[test]
 fn oracle_prop_combination_reactive_computed_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--rs3-cells nil)
   (defvar neovm--rs3-computeds nil)
@@ -294,8 +286,6 @@ fn oracle_prop_combination_reactive_computed_properties() {
 
 #[test]
 fn oracle_prop_combination_reactive_dataflow_graph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--rs4-nodes nil)
   (defvar neovm--rs4-edges nil)
@@ -415,8 +405,6 @@ fn oracle_prop_combination_reactive_dataflow_graph() {
 
 #[test]
 fn oracle_prop_combination_reactive_glitch_prevention() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; A "glitch" is when a derived value is read in an inconsistent state.
   ;; e.g., if a=1, b=a+1=2, c=a+b. When a changes to 2:
@@ -519,8 +507,6 @@ fn oracle_prop_combination_reactive_glitch_prevention() {
 
 #[test]
 fn oracle_prop_combination_reactive_batch_updates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--rs6-cells nil)
   (defvar neovm--rs6-batch-mode nil)
@@ -627,8 +613,6 @@ fn oracle_prop_combination_reactive_batch_updates() {
 
 #[test]
 fn oracle_prop_combination_reactive_dispose_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--rs7-subs nil)
   (defvar neovm--rs7-active nil)

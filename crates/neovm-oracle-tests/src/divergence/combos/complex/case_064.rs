@@ -3,11 +3,9 @@
 //! reentrancy under buffers with text properties.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx64_process_filter_chunked_utf8_decoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\nProcess neo-cx64-pf finished\\n\" 30 \"hello 世界\" 8)""#
     ]];
@@ -44,7 +42,6 @@ fn div_cx64_process_filter_chunked_utf8_decoding() {
 
 #[test]
 fn div_cx64_process_sentinel_exit_and_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((:exit . \"exited abnormally with code 7\\n\") (:sig . \"terminated\\n\")) 7 exit 15 signal)""#
     ]];
@@ -79,7 +76,6 @@ fn div_cx64_process_sentinel_exit_and_signal() {
 
 #[test]
 fn div_cx64_make_pipe_pair_one_way_communication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +101,6 @@ fn div_cx64_make_pipe_pair_one_way_communication() {
 
 #[test]
 fn div_cx64_timer_repeated_invocation_in_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 0 t (:once))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +148,6 @@ fn div_cx64_timer_repeated_invocation_in_order() {
 
 #[test]
 fn div_cx64_idle_timer_does_not_fire_during_active_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable idle-fired)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +166,6 @@ fn div_cx64_idle_timer_does_not_fire_during_active_processing() {
 
 #[test]
 fn div_cx64_process_environment_inheritance_and_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"value1\" \"value2\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +182,6 @@ fn div_cx64_process_environment_inheritance_and_override() {
 
 #[test]
 fn div_cx64_process_buffer_undo_recording() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -215,7 +207,6 @@ fn div_cx64_process_buffer_undo_recording() {
 
 #[test]
 fn div_cx64_two_processes_interleaved_buffer_appends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"AAABBB\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -258,7 +249,6 @@ fn div_cx64_two_processes_interleaved_buffer_appends() {
 
 #[test]
 fn div_cx64_set_process_coding_system_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument processp nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -280,7 +270,6 @@ fn div_cx64_set_process_coding_system_round_trip() {
 
 #[test]
 fn div_cx64_timer_process_buffer_undo_textprop_narrow_env_exitcode_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -4,8 +4,6 @@
 //! merge overlapping intervals, sweep-line for all intersections, interval
 //! scheduling (max non-overlapping), gap finding, and range coverage computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interval_tree_adv_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Node: (lo hi data max-hi left right)
   (fset 'neovm--itadv-lo    (lambda (n) (nth 0 n)))
@@ -170,8 +166,6 @@ fn oracle_prop_interval_tree_adv_insert_delete() {
 
 #[test]
 fn oracle_prop_interval_tree_adv_stabbing_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Flat list representation for simplicity (sorted by lo)
   ;; Stabbing query: find ALL intervals containing a point
@@ -254,8 +248,6 @@ fn oracle_prop_interval_tree_adv_stabbing_query() {
 
 #[test]
 fn oracle_prop_interval_tree_adv_union_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Merge overlapping intervals (union)
   (fset 'neovm--itadv-union
@@ -348,8 +340,6 @@ fn oracle_prop_interval_tree_adv_union_intersection() {
 
 #[test]
 fn oracle_prop_interval_tree_adv_sweep_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Sweep line to find all pairs of overlapping intervals
   ;; Sort endpoints; at each start, check against all active intervals
@@ -411,8 +401,6 @@ fn oracle_prop_interval_tree_adv_sweep_line() {
 
 #[test]
 fn oracle_prop_interval_tree_adv_scheduling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Greedy interval scheduling: select max non-overlapping intervals
   ;; Strategy: sort by end time, greedily pick earliest-finishing
@@ -507,8 +495,6 @@ fn oracle_prop_interval_tree_adv_scheduling() {
 
 #[test]
 fn oracle_prop_interval_tree_adv_gap_finding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Find gaps (uncovered regions) within [range-lo, range-hi]
   (fset 'neovm--itadv-find-gaps
@@ -599,8 +585,6 @@ fn oracle_prop_interval_tree_adv_gap_finding() {
 
 #[test]
 fn oracle_prop_interval_tree_adv_range_coverage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compute total coverage (length of union)
   (fset 'neovm--itadv-total-coverage
@@ -677,8 +661,6 @@ fn oracle_prop_interval_tree_adv_range_coverage() {
 
 #[test]
 fn oracle_prop_interval_tree_adv_partitioning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interval partitioning: minimum number of "rooms" needed to schedule
     // all intervals without overlap within each room
     let form = r#"(progn
@@ -756,8 +738,6 @@ fn oracle_prop_interval_tree_adv_partitioning() {
 
 #[test]
 fn oracle_prop_interval_tree_adv_flatten() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Break overlapping intervals into non-overlapping segments,
     // recording which original intervals cover each segment
     let form = r#"(progn

@@ -2,12 +2,9 @@
 //! Tests overlay priority resolution and evaporate behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_overlay_same_priority_evaporate_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +51,6 @@ fn combo_overlay_same_priority_evaporate_undo() {
 
 #[test]
 fn combo_overlay_evaporate_clone_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable clone)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -94,8 +89,6 @@ fn combo_overlay_evaporate_clone_marker() {
 
 #[test]
 fn combo_overlay_priority_stack_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -141,8 +134,6 @@ fn combo_overlay_priority_stack_narrow_undo() {
 
 #[test]
 fn combo_overlay_priority_insert_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -189,8 +180,6 @@ fn combo_overlay_priority_insert_marker_undo() {
 
 #[test]
 fn combo_overlay_evaporate_multi_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

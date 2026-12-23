@@ -2,8 +2,6 @@
 //! `rassoc`, `rassq`, `alist-get`, `copy-alist`, plus complex
 //! alist manipulation patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_rassoc_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((alist '((a . 1) (b . 2) (c . 3) (d . 2))))
                     (list (rassoc 1 alist)
                           (rassoc 2 alist)
@@ -24,8 +20,6 @@ fn oracle_prop_rassoc_basic() {
 
 #[test]
 fn oracle_prop_rassoc_string_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // rassoc uses equal, so works with strings
     let form = r#"(let ((alist '(("Alice" . "dev")
                                    ("Bob" . "qa")
@@ -40,8 +34,6 @@ fn oracle_prop_rassoc_string_keys() {
 
 #[test]
 fn oracle_prop_rassq_vs_rassoc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // rassq uses eq, rassoc uses equal
     let form = r#"(let ((alist '((a . x) (b . y) (c . x))))
                     (list (rassq 'x alist)
@@ -61,8 +53,6 @@ fn oracle_prop_rassq_vs_rassoc() {
 
 #[test]
 fn oracle_prop_assoc_testfn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // assoc with custom test function
     let form = r#"(let ((alist '(("HELLO" . 1) ("world" . 2) ("FOO" . 3))))
                     (list
@@ -83,8 +73,6 @@ fn oracle_prop_assoc_testfn() {
 
 #[test]
 fn oracle_prop_alist_get_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((alist '((name . "Alice") (age . 30) (city . "Boston"))))
                     (list (alist-get 'name alist)
                           (alist-get 'age alist)
@@ -96,8 +84,6 @@ fn oracle_prop_alist_get_default() {
 
 #[test]
 fn oracle_prop_alist_get_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // REMOVE parameter: with non-nil REMOVE, returns nil for nil-valued keys
     let form = r#"(let ((alist '((a . 1) (b . nil) (c . 3))))
                     (list (alist-get 'b alist)
@@ -114,8 +100,6 @@ fn oracle_prop_alist_get_remove() {
 
 #[test]
 fn oracle_prop_copy_alist_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Modifying copy doesn't affect original
     let form = r#"(let ((orig '((a . 1) (b . 2) (c . 3))))
                     (let ((copy (copy-alist orig)))
@@ -138,8 +122,6 @@ fn oracle_prop_copy_alist_independence() {
 
 #[test]
 fn oracle_prop_alist_record_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple record system: create, update, query, merge
     let form = r#"(let ((make-record
                          (lambda (&rest pairs)
@@ -193,8 +175,6 @@ fn oracle_prop_alist_record_system() {
 
 #[test]
 fn oracle_prop_alist_indexed_db() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a secondary index from an alist "table"
     let form = r#"(let ((people '(((id . 1) (name . "Alice") (dept . "eng"))
                                    ((id . 2) (name . "Bob") (dept . "qa"))
@@ -230,8 +210,6 @@ fn oracle_prop_alist_indexed_db() {
 
 #[test]
 fn oracle_prop_alist_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((a '((x . 1) (y . 2) (z . 3)))
                         (b '((y . 20) (z . 30) (w . 40))))
                     ;; Intersection: keys in both (take values from a)

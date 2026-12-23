@@ -2276,8 +2276,7 @@ mod timer_timestamp;
 #[doc(hidden)]
 pub use timer_timestamp::GnuTimerTimestamp;
 
-#[derive(Clone, Debug)]
-#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[derive(Clone, Copy, Debug)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum NamedCallTarget {
     Obarray(Value),
@@ -2299,10 +2298,152 @@ enum NamedAutoloadCallStep {
     Void,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct NamedCallCacheEntry {
-    pub(crate) function_epoch: u64,
-    pub(crate) target: NamedCallTarget,
+/// Epoch tag stored inside direct-mapped, non-rooting per-`Context` symbol
+/// dispatch caches ([`NamedCallCache`], [`FormHeadCache`], and
+/// [`crate::emacs_core::bytecode::vm::SymbolByteCodeCallCache`]).
+///
+/// Reserves `u64::MAX` as [`Self::EMPTY`]; live `Obarray::function_epoch`
+/// values start at `0` and never reach `u64::MAX`, so an empty slot never
+/// matches a live epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct CachedFunctionEpoch(u64);
+
+impl CachedFunctionEpoch {
+    pub(crate) const EMPTY: Self = Self(u64::MAX);
+
+    #[inline(always)]
+    pub(crate) fn from_live(epoch: u64) -> Self {
+        debug_assert_ne!(
+            epoch,
+            Self::EMPTY.0,
+            "live function_epoch must never equal CachedFunctionEpoch::EMPTY"
+        );
+        Self(epoch)
+    }
+
+    #[inline(always)]
+    pub(crate) const fn matches_live(self, epoch: u64) -> bool {
+        self.0 == epoch
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_occupied(self) -> bool {
+        self.0 != Self::EMPTY.0
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline(always)]
+    pub(crate) const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+const _: () = assert!(NAMED_CALL_CACHE_CAPACITY.is_power_of_two());
+
+#[derive(Clone, Copy, Debug)]
+struct NamedCallSlot {
+    function_epoch: CachedFunctionEpoch,
+    symbol: SymId,
+    target: NamedCallTarget,
+}
+
+impl NamedCallSlot {
+    const EMPTY: Self = Self {
+        function_epoch: CachedFunctionEpoch::EMPTY,
+        symbol: neovm_value::intern::NIL_SYM_ID,
+        target: NamedCallTarget::Void,
+    };
+}
+
+/// Direct-mapped, epoch-validated per-`Context` cache mapping `SymId` to its
+/// resolved [`NamedCallTarget`].
+///
+/// # Soundness Invariants (Non-Rooted Cache)
+/// - **Epoch invariant:** A slot is valid ONLY while
+///   `slot.function_epoch.matches_live(current_function_epoch) && slot.symbol == sym_id`.
+///   Every `fset`, `defalias`, `fmakunbound`, `advice-add`, and toggle of
+///   `internal--compiler-function-overrides` advances `function_epoch`,
+///   invalidating all slots immediately. Entries are never written while
+///   `internal--compiler-function-overrides` is active.
+/// - **Non-moving GC & non-rooting invariant:** Entries are NEVER traced as
+///   strong GC roots (matching [`FormHeadCache`] and
+///   [`crate::emacs_core::bytecode::vm::SymbolByteCodeCallCache`]). While
+///   `function_epoch` is unchanged and the symbol is reachable, its live
+///   function cell in `Obarray` already roots any `NamedCallTarget::Obarray(val)`
+///   in Neomacs's non-moving heap. Unreachable uninterned symbols are evicted by
+///   `release_unreached_uninterned_symbols` before their `SymId` is reused.
+/// - **No capacity freeze:** Direct-mapped slots always overwrite in O(1)
+///   regardless of how many distinct symbols have been called in the session.
+pub(crate) struct NamedCallCache {
+    slots: Box<[NamedCallSlot; NAMED_CALL_CACHE_CAPACITY]>,
+}
+
+impl NamedCallCache {
+    pub(crate) fn new() -> Self {
+        // Heap-allocate via `Vec` to avoid placing a 128 KiB temporary array on
+        // the stack in debug builds.
+        let slots = vec![NamedCallSlot::EMPTY; NAMED_CALL_CACHE_CAPACITY]
+            .into_boxed_slice()
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("vec length matches NAMED_CALL_CACHE_CAPACITY"));
+        Self { slots }
+    }
+
+    #[inline(always)]
+    const fn index(sym_id: SymId) -> usize {
+        sym_id.to_raw() as usize & (NAMED_CALL_CACHE_CAPACITY - 1)
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, sym_id: SymId, function_epoch: u64) -> Option<NamedCallTarget> {
+        let slot = &self.slots[Self::index(sym_id)];
+        if slot.function_epoch.matches_live(function_epoch) && slot.symbol == sym_id {
+            Some(slot.target)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn insert(&mut self, sym_id: SymId, function_epoch: u64, target: NamedCallTarget) {
+        self.slots[Self::index(sym_id)] = NamedCallSlot {
+            function_epoch: CachedFunctionEpoch::from_live(function_epoch),
+            symbol: sym_id,
+            target,
+        };
+    }
+
+    #[inline]
+    pub(crate) fn evict(&mut self, sym_id: SymId) {
+        let slot = &mut self.slots[Self::index(sym_id)];
+        if slot.symbol == sym_id {
+            *slot = NamedCallSlot::EMPTY;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.slots.fill(NamedCallSlot::EMPTY);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(crate) fn contains_key(&self, sym_id: SymId) -> bool {
+        let slot = &self.slots[Self::index(sym_id)];
+        slot.function_epoch.is_occupied() && slot.symbol == sym_id
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(crate) fn get_slot_for_test(&self, sym_id: SymId) -> Option<(u64, NamedCallTarget)> {
+        let slot = &self.slots[Self::index(sym_id)];
+        if slot.function_epoch.is_occupied() && slot.symbol == sym_id {
+            Some((slot.function_epoch.raw(), slot.target))
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -3981,10 +4122,10 @@ pub struct Context {
     /// to for a bytecode stack call, epoch-tagged.
     pub(crate) symbol_bytecode_call_cache: crate::emacs_core::bytecode::vm::SymbolByteCodeCallCache,
     /// Hot cache for named callable resolution in `funcall`/`apply`.
-    /// Keyed by symbol id; entries are validated against the obarray's
-    /// `function_epoch` so that any `defalias` / `fset` / autoload
-    /// installation immediately invalidates stale lookups.
-    pub(crate) named_call_cache: FxHashMap<SymId, NamedCallCacheEntry>,
+    /// Direct-mapped by symbol id and validated against the obarray's
+    /// `function_epoch` (non-rooting, matching `SymbolByteCodeCallCache` and
+    /// `FormHeadCache`).
+    pub(crate) named_call_cache: NamedCallCache,
     macro_perf_stats: WorldView<MacroPerfStats>,
     /// User-defined fringe bitmaps registered via `define-fringe-bitmap`.
     /// GC-safe: holds no raw `Value`s (bits are `Vec<u16>`, faces are names).

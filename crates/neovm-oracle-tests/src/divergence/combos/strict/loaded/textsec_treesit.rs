@@ -5,11 +5,9 @@
 
 use crate::common::assert_oracle_parity;
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_q2_textsec_confusable_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((err . void-function) (err . void-function) (err . void-function))""#
     ]];
@@ -28,7 +26,6 @@ fn div_q2_textsec_confusable_detection() {
 
 #[test]
 fn div_q2_treesit_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

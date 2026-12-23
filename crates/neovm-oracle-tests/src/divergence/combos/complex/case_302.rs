@@ -4,11 +4,9 @@
 //! table per-buffer interaction.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx302_char_table_parent_inheritance_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:in-child :child-default :child-default :in-parent t t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -32,7 +30,6 @@ fn div_cx302_char_table_parent_inheritance_override() {
 
 #[test]
 fn div_cx302_char_table_range_chains_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:default :lower :upper :digit :underscore :default :lower)""#
     ]];
@@ -58,7 +55,6 @@ fn div_cx302_char_table_range_chains_variants() {
 
 #[test]
 fn div_cx302_char_table_extra_slots_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +76,6 @@ fn div_cx302_char_table_extra_slots_lifecycle() {
 
 #[test]
 fn div_cx302_map_char_table_collect_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:special . 1) (:vowel-or-low . 1) (:vowel-or-up . 1))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -106,7 +101,6 @@ fn div_cx302_map_char_table_collect_counts() {
 
 #[test]
 fn div_cx302_syntax_table_per_buffer_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +124,6 @@ fn div_cx302_syntax_table_per_buffer_switch() {
 
 #[test]
 fn div_cx302_category_table_define_and_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +146,6 @@ fn div_cx302_category_table_define_and_modify() {
 
 #[test]
 fn div_cx302_char_table_default_via_nil_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:override :initial :initial :initial :initial :initial)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -173,7 +165,6 @@ fn div_cx302_char_table_default_via_nil_range() {
 
 #[test]
 fn div_cx302_char_table_subtype_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t neo-cx302-subtype t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -188,7 +179,6 @@ fn div_cx302_char_table_subtype_query() {
 
 #[test]
 fn div_cx302_char_table_default_value_inherited() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:p-default :p-default :override-child :override-child :p-default)""#
     ]];
@@ -209,7 +199,6 @@ fn div_cx302_char_table_default_value_inherited() {
 
 #[test]
 fn div_cx302_char_table_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];

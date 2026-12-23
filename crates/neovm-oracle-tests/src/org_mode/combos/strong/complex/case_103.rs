@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo103_org_entry_get_with_inherit_selective() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:A-inherit \"1\") (:B-no-inherit \"2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -14,7 +13,6 @@ fn combo103_org_entry_get_with_inherit_selective() {
 }
 #[test]
 fn combo103_org_columns_current_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:col-name 1 :dline 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -25,7 +23,6 @@ fn combo103_org_columns_current_column() {
 }
 #[test]
 fn combo103_org_babel_parse_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:inline-fbound t :parse-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-core) (list
@@ -35,7 +32,6 @@ fn combo103_org_babel_parse_inline() {
 }
 #[test]
 fn combo103_org_lint_specific_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:report-count 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-lint)
@@ -47,7 +43,6 @@ fn combo103_org_lint_specific_check() {
 }
 #[test]
 fn combo103_org_timestamp_hms_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -59,7 +54,6 @@ fn combo103_org_timestamp_hms_format() {
 }
 #[test]
 fn combo103_org_parse_dates_in_planning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -72,7 +66,6 @@ fn combo103_org_parse_dates_in_planning() {
 }
 #[test]
 fn combo103_org_babel_execute_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:macro-fbound nil :macro-loaded t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (list
@@ -82,7 +75,6 @@ fn combo103_org_babel_execute_macro() {
 }
 #[test]
 fn combo103_org_table_wrap_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:to-lisp ((#(\"a\" 0 1 (face org-table)) #(\"b\" 0 1 (face org-table)) #(\"c\" 0 1 (face org-table))) (#(\"1\" 0 1 (face org-table)) #(\"2\" 0 1 (face org-table)) #(\"3\" 0 1 (face org-table))) (#(\"4\" 0 1 (face org-table)) #(\"5\" 0 1 (face org-table)) #(\"6\" 0 1 (face org-table)))))""#
     ]];
@@ -96,7 +88,6 @@ fn combo103_org_table_wrap_line() {
 }
 #[test]
 fn combo103_org_footnote_move_to_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:on-ref footnote-reference))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -107,7 +98,6 @@ fn combo103_org_footnote_move_to_end() {
 }
 #[test]
 fn combo103_org_search_view_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:matched (\"Apple\" \"Banana\" \"Cherry\" \"Date\")))""#]];
     crate::common::assert_oracle_parity_expect(

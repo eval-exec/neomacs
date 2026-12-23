@@ -2,11 +2,9 @@
 //! / `xterm-color` parsing and conversion.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx137_ansi_color_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx137_ansi_color_availability() {
 
 #[test]
 fn div_cx137_ansi_color_apply_basic_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx137_ansi_color_apply_basic_sequence() {
 
 #[test]
 fn div_cx137_color_name_to_rgb() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((65535 0 0) (0 65535 0) (0 0 65535) (0 0 0) (65535 65535 65535) nil)""#
     ]];
@@ -63,7 +59,6 @@ fn div_cx137_color_name_to_rgb() {
 
 #[test]
 fn div_cx137_color_rgb_to_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#feff010000\" \"#00feff0100\" \"#0000feff01\" \"#7f80007f800000\")""##
     ]];
@@ -82,7 +77,6 @@ fn div_cx137_color_rgb_to_name() {
 
 #[test]
 fn div_cx137_color_complement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +92,6 @@ fn div_cx137_color_complement() {
 
 #[test]
 fn div_cx137_color_gradient() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_cx137_color_gradient() {
 
 #[test]
 fn div_cx137_color_distance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (327669 0 589805 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -133,7 +125,6 @@ fn div_cx137_color_distance() {
 
 #[test]
 fn div_cx137_color_rgb_to_hsl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +141,6 @@ fn div_cx137_color_rgb_to_hsl() {
 
 #[test]
 fn div_cx137_ansi_color_strip_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +158,6 @@ fn div_cx137_ansi_color_strip_codes() {
 
 #[test]
 fn div_cx137_xterm_color_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +172,6 @@ fn div_cx137_xterm_color_availability() {
 
 #[test]
 fn div_cx137_color_supported_p_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -199,7 +187,6 @@ fn div_cx137_color_supported_p_predicate() {
 
 #[test]
 fn div_cx137_color_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

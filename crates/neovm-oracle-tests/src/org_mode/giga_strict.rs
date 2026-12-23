@@ -1,7 +1,6 @@
 //! Giga-strict combo tests for org-mode extreme edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Giga: org-element with all export option combinations
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn giga_all_export_option_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"Test\" 0 4 (:parent (#(\"Test\" 0 4 (:parent #4)))))) (#(\"Author\" 0 6 (:parent (#(\"Author\" 0 6 (:parent #4)))))) \"email@example.org\" 3 t t t t t t t t t t t t t t t t t nil t t)""#
     ]];
@@ -82,7 +80,6 @@ Body")
 
 #[test]
 fn giga_all_export_headline_number_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((1) (1 1) (1 1 1) (1 1 2) (1 2) (1 2 1) (2) (2 1) (2 1 1) (2 2) (3)) (1 2 3 3 2 3 1 2 3 2 1) (t t t t t t t t t t t) (nil nil nil nil nil nil nil nil nil nil nil))""#
     ]];
@@ -133,7 +130,6 @@ fn giga_all_export_headline_number_combinations() {
 
 #[test]
 fn giga_all_export_footnote_number_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2 3 4 5 6) (t t t t t t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -175,7 +171,6 @@ Body[fn:5:nested[fn:6]].
 
 #[test]
 fn giga_all_export_tag_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"tag1\") (\"tag2\") (\"tag3\") (\"tag1\" \"tag2\") (\"tag3\") (\"tag1\" \"tag3\")))""#
     ]];
@@ -211,7 +206,6 @@ fn giga_all_export_tag_combinations() {
 
 #[test]
 fn giga_all_export_category_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"project\" \"project\" \"work\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -246,7 +240,6 @@ fn giga_all_export_category_combinations() {
 
 #[test]
 fn giga_all_export_date_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"2024-01-15\" 0 10 (:parent (#(\"2024-01-15\" 0 10 (:parent #4)))))) nil nil)""#
     ]];
@@ -282,7 +275,6 @@ Body")
 
 #[test]
 fn giga_all_export_first_last_sibling_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((nil section) (nil section) nil nil nil) (nil nil nil t t))""#
     ]];
@@ -315,7 +307,6 @@ fn giga_all_export_first_last_sibling_combinations() {
 
 #[test]
 fn giga_all_export_optional_title_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"H1\" 0 2 (:parent (headline (:standard-properties [25 25 30 34 34 0 (:title) nil nil nil nil nil nil 1 #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 34 34 0 nil org-data nil nil nil 3 34 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) (section (:standard-properties [1 1 1 25 25 0 nil first-section nil nil nil 1 25 nil #<killed buffer> nil nil #7]) (keyword (:standard-properties [1 1 nil nil 25 0 nil top-comment nil nil nil nil nil nil #<killed buffer> nil nil #8] :key \"TITLE\" :value \"Document Title\"))) #4)] :pre-blank 0 :raw-value \"H1\" :title (#(\"H1\" 0 2 (:parent #4))) :level 1 :priority nil :tags nil :todo-keyword nil :todo-type nil :footnote-section-p nil :archivedp nil :commentedp nil) (section (:standard-properties [30 30 30 34 34 0 nil section nil nil nil 30 34 nil #<killed buffer> nil nil #4]) (paragraph (:standard-properties [30 30 30 34 34 0 nil planning nil nil nil nil nil nil #<killed buffer> nil nil #5]) #(\"Body\" 0 4 (:parent #6)))))))))""#
     ]];
@@ -348,7 +339,6 @@ Body")
 
 #[test]
 fn giga_all_export_node_property_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"myid\" \"2h\" \"work\" \"value\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -384,7 +374,6 @@ Body")
 
 #[test]
 fn giga_all_export_caption_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((#(\"Short caption\" 0 13 (:parent (#(\"Short caption\" 0 13 (:parent #5))))) \" \" #(\"Long caption with \" 0 18 (:parent (#(\"Long caption with \" 0 18 (:parent #5)) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #5]) #(\"bold\" 0 4 (:parent #6))) #(\"and \" 0 4 (:parent #5)) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #5]) #(\"italic\" 0 6 (:parent #6)))))) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (#(\"Long caption with \" 0 18 (:parent (#(\"Long caption with \" 0 18 (:parent #9)) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"bold\" 0 4 (:parent #10))) #(\"and \" 0 4 (:parent #9)) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"italic\" 0 6 (:parent #10)))))) #3 #(\"and \" 0 4 (:parent (#(\"Long caption with \" 0 18 (:parent #9)) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"bold\" 0 4 (:parent #10))) #(\"and \" 0 4 (:parent #9)) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"italic\" 0 6 (:parent #10)))))) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #6]) #(\"italic\" 0 6 (:parent (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (#(\"Long caption with \" 0 18 (:parent #13)) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #13]) #(\"bold\" 0 4 (:parent #14))) #(\"and \" 0 4 (:parent #13)) #10)]) #(\"italic\" 0 6 (:parent #10)))))))]) #(\"bold\" 0 4 (:parent (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (#(\"Long caption with \" 0 18 (:parent #9)) #6 #(\"and \" 0 4 (:parent #9)) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"italic\" 0 6 (:parent #10))))]) #(\"bold\" 0 4 (:parent #6)))))) #(\"and \" 0 4 (:parent (#(\"Long caption with \" 0 18 (:parent #5)) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #5]) #(\"bold\" 0 4 (:parent #6))) #(\"and \" 0 4 (:parent #5)) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #5]) #(\"italic\" 0 6 (:parent #6)))))) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (#(\"Long caption with \" 0 18 (:parent (#(\"Long caption with \" 0 18 (:parent #9)) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"bold\" 0 4 (:parent #10))) #(\"and \" 0 4 (:parent #9)) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"italic\" 0 6 (:parent #10)))))) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #6]) #(\"bold\" 0 4 (:parent (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (#(\"Long caption with \" 0 18 (:parent #13)) #10 #(\"and \" 0 4 (:parent #13)) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #13]) #(\"italic\" 0 6 (:parent #14))))]) #(\"bold\" 0 4 (:parent #10)))))) #(\"and \" 0 4 (:parent (#(\"Long caption with \" 0 18 (:parent #9)) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"bold\" 0 4 (:parent #10))) #(\"and \" 0 4 (:parent #9)) (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"italic\" 0 6 (:parent #10)))))) #3)]) #(\"italic\" 0 6 (:parent (italic (:standard-properties [66 nil 67 73 74 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (#(\"Long caption with \" 0 18 (:parent #9)) (bold (:standard-properties [55 nil 56 60 62 1 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #9]) #(\"bold\" 0 4 (:parent #10))) #(\"and \" 0 4 (:parent #9)) #6)]) #(\"italic\" 0 6 (:parent #6))))))) (#(\"Only long caption\" 0 17 (:parent (#(\"Only long caption\" 0 17 (:parent #5)))))) (#(\"Long caption\" 0 12 (:parent (#(\"Long caption\" 0 12 (:parent #5))))))) (nil nil (#(\"short\" 0 5 (:parent (#(\"short\" 0 5 (:parent #5))))))))""#
     ]];
@@ -421,7 +410,6 @@ fn giga_all_export_caption_combinations() {
 
 #[test]
 fn giga_all_export_filter_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"210\" \"20\" \"0\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -453,7 +441,6 @@ fn giga_all_export_filter_combinations() {
 
 #[test]
 fn giga_all_export_backend_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((parent) t ((lambda (h c i) (format \"CHILD: %s\\n%s\" (org-element-property :raw-value h) c)) (lambda (s c i) c)))""#
     ]];
@@ -489,7 +476,6 @@ fn giga_all_export_backend_combinations() {
 
 #[test]
 fn giga_all_export_scope_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"H1\" \"H2\" \"H3\" \"H4\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -528,7 +514,6 @@ Body 4")
 
 #[test]
 fn giga_all_export_block_snippet_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 (\"HTML\" \"LATEX\") (\"html\" \"latex\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -568,7 +553,6 @@ fn giga_all_export_block_snippet_combinations() {
 
 #[test]
 fn giga_all_export_comment_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -606,7 +590,6 @@ Body")
 
 #[test]
 fn giga_all_export_include_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -634,7 +617,6 @@ Body")
 
 #[test]
 fn giga_all_export_setupfile_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -662,7 +644,6 @@ Body")
 
 #[test]
 fn giga_all_export_select_tags_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H2\" \"H3\" \"H4\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -698,7 +679,6 @@ Body 4")
 
 #[test]
 fn giga_all_export_exclude_tags_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H2\" \"H3\" \"H4\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -734,7 +714,6 @@ Body 4")
 
 #[test]
 fn giga_all_export_body_only_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -766,7 +745,6 @@ Body 2")
 
 #[test]
 fn giga_all_export_visible_only_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H2\" \"H3\" \"H4\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

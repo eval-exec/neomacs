@@ -4,8 +4,6 @@
 //! `symbol-value`/`symbol-function`/`symbol-plist`), `push`/`pop`/`cl-pushnew`,
 //! `cl-incf`/`cl-decf`, and complex mutation patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_setq_setf_multiple_pairs_cross_reference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setq evaluates left-to-right; later pairs can reference earlier assignments
     let form = r#"(let ((a 0) (b 0) (c 0) (d 0) (e 0))
                     (setq a 3
@@ -36,8 +32,6 @@ fn oracle_prop_setq_setf_multiple_pairs_cross_reference() {
 
 #[test]
 fn oracle_prop_setq_setf_set_with_computed_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `set` takes a symbol (not a variable name) and assigns its value cell
     let form = r#"(progn
   (defvar neovm--test-set-target-a nil)
@@ -66,8 +60,6 @@ fn oracle_prop_setq_setf_set_with_computed_symbol() {
 
 #[test]
 fn oracle_prop_setq_setf_car_cdr_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setf on car/cdr mutates cons cells in place
     let form = r#"(let ((xs (list 1 2 3 4 5)))
                     (setf (car xs) 'first)
@@ -93,8 +85,6 @@ fn oracle_prop_setq_setf_car_cdr_mutation() {
 
 #[test]
 fn oracle_prop_setq_setf_aref_vector_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setf on aref mutates vector elements in place
     let form = r#"(let ((v (vector 'a 'b 'c 'd 'e 'f 'g 'h)))
                     ;; Swap first and last
@@ -118,8 +108,6 @@ fn oracle_prop_setq_setf_aref_vector_mutation() {
 
 #[test]
 fn oracle_prop_setq_setf_gethash_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setf on gethash is the idiomatic way to puthash
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     (setf (gethash "name" h) "Alice")
@@ -144,8 +132,6 @@ fn oracle_prop_setq_setf_gethash_place() {
 
 #[test]
 fn oracle_prop_setq_setf_symbol_function_and_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setf on symbol-function is like fset; setf on symbol-plist replaces the plist
     let form = r#"(progn
   (unwind-protect
@@ -175,8 +161,6 @@ fn oracle_prop_setq_setf_symbol_function_and_plist() {
 
 #[test]
 fn oracle_prop_setq_setf_push_pop_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // push adds to front, pop removes from front and returns the element
     let form = r#"(let ((stack nil)
                         (results nil))
@@ -210,8 +194,6 @@ fn oracle_prop_setq_setf_push_pop_operations() {
 
 #[test]
 fn oracle_prop_setq_setf_cl_pushnew() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // cl-pushnew only pushes if item is not already a member
     let form = r#"(progn
   (require 'cl-lib)
@@ -243,8 +225,6 @@ fn oracle_prop_setq_setf_cl_pushnew() {
 
 #[test]
 fn oracle_prop_setq_setf_incf_decf_places() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // cl-incf and cl-decf on simple variables, vector elements, hash values
     let form = r#"(progn
   (require 'cl-lib)
@@ -283,8 +263,6 @@ fn oracle_prop_setq_setf_incf_decf_places() {
 
 #[test]
 fn oracle_prop_setq_setf_nth_deep_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setf on nth mutates the nth element of a list
     let form = r#"(let ((matrix (list (list 1 2 3)
                                        (list 4 5 6)
@@ -307,8 +285,6 @@ fn oracle_prop_setq_setf_nth_deep_mutation() {
 
 #[test]
 fn oracle_prop_setq_setf_graph_adjacency_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a graph using setf on hash-table places, then traverse
     let form = r#"(let ((graph (make-hash-table :test 'eq)))
                     ;; Add edges: node -> list of neighbors
@@ -354,8 +330,6 @@ fn oracle_prop_setq_setf_graph_adjacency_builder() {
 
 #[test]
 fn oracle_prop_setq_setf_symbol_value_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setf on symbol-value bypasses lexical scope, accesses the dynamic binding
     let form = r#"(progn
   (defvar neovm--test-dynvar 'global-val)

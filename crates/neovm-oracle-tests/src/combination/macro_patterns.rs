@@ -3,8 +3,6 @@
 //! expansion, gensym-like naming, iteration construct macros, and
 //! backquote splicing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_macro_rest_body_wrapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro that wraps a body with pre/post hooks and captures the result
     let form = r#"(progn
                     (defvar neovm--test-trace-log nil)
@@ -50,8 +46,6 @@ fn oracle_prop_macro_rest_body_wrapping() {
 
 #[test]
 fn oracle_prop_macro_generating_multiple_defuns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro that generates getter, setter, and predicate for a property-list based object
     let form = r#"(progn
                     (defmacro neovm--test-defaccessors (prefix &rest fields)
@@ -98,8 +92,6 @@ fn oracle_prop_macro_generating_multiple_defuns() {
 
 #[test]
 fn oracle_prop_macro_macroexpand_inspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify macroexpand returns the correct expansion for known macros
     let form = r#"(progn
                     (defmacro neovm--test-swap (a b)
@@ -128,8 +120,6 @@ fn oracle_prop_macro_macroexpand_inspection() {
 
 #[test]
 fn oracle_prop_macro_nested_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // One macro uses another in its expansion
     let form = r#"(progn
                     (defmacro neovm--test-bind-default (var default &rest body)
@@ -167,8 +157,6 @@ fn oracle_prop_macro_nested_expansion() {
 
 #[test]
 fn oracle_prop_macro_gensym_make_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro that uses make-symbol to avoid variable capture
     let form = r#"(progn
                     (defmacro neovm--test-swap-safe (a b)
@@ -195,8 +183,6 @@ fn oracle_prop_macro_gensym_make_symbol() {
 
 #[test]
 fn oracle_prop_macro_iteration_constructs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define custom iteration macros and use them in complex scenarios
     let form = r#"(progn
                     ;; do-alist: iterate over association list binding key and value
@@ -257,8 +243,6 @@ fn oracle_prop_macro_iteration_constructs() {
 
 #[test]
 fn oracle_prop_macro_backquote_splicing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro using ,@ splicing to compose code from lists
     let form = r#"(progn
                     ;; Macro that creates a function composing multiple transformations
@@ -297,8 +281,6 @@ fn oracle_prop_macro_backquote_splicing() {
 
 #[test]
 fn oracle_prop_macro_conditional_compilation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro that conditionally includes debug instrumentation
     let form = r#"(progn
                     (defvar neovm--test-debug-mode nil)

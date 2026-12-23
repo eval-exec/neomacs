@@ -9,8 +9,6 @@
 //! signals (:4895-4911).  Status changes are not locked (`status_notify`,
 //! :7873).  A dying thread unlocks its processes (:969-989).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const PLOCK_WHO: &str = "(defun plock-who (main) (if (eq (current-thread) main) 'main 'worker))";
 
 fn with_plock_who(form: &str) -> String {
@@ -33,8 +31,6 @@ fn with_gated_sigstop(form: &str) -> String {
 /// filter; main reads it afterwards.
 #[test]
 fn process_lock_main_locked_subprocess_output_waits_for_main() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil ((main \"hi\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -62,8 +58,6 @@ fn process_lock_main_locked_subprocess_output_waits_for_main() {
 /// (or its printed form); the locking thread's death unlocks the process.
 #[test]
 fn process_lock_naming_a_process_locked_elsewhere_signals_and_thread_death_unlocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((error t) t (error \"Attempt to accept output from process plock-b locked to thread plock-owner\") nil)""#
     ]];
@@ -97,8 +91,6 @@ fn process_lock_naming_a_process_locked_elsewhere_signals_and_thread_death_unloc
 /// `set-process-thread` nil unlocks: a waiting worker runs the filter.
 #[test]
 fn process_lock_set_process_thread_nil_unlocks_for_a_waiting_worker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil (worker))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -128,8 +120,6 @@ fn process_lock_set_process_thread_nil_unlocks_for_a_waiting_worker() {
 /// worker dies.
 #[test]
 fn process_lock_emacsclient_shape_server_client_filter_runs_on_main() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((nil (t)) ((main \"x\\n\")) (nil))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -164,8 +154,6 @@ fn process_lock_emacsclient_shape_server_client_filter_runs_on_main() {
 /// locked).
 #[test]
 fn process_lock_sentinel_and_exit_status_reach_a_waiting_worker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((filter worker \"out\") (sentinel worker \"exited abnormally with code 3\\n\")) exit 3)""#
     ]];
@@ -193,8 +181,6 @@ fn process_lock_sentinel_and_exit_status_reach_a_waiting_worker() {
 /// its filter although `process-thread` names main.
 #[test]
 fn process_lock_network_connection_from_main_is_not_read_locked() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t (worker))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -228,8 +214,6 @@ fn process_lock_network_connection_from_main_is_not_read_locked() {
 /// when the worker exits, `process-thread` becomes `nil`.
 #[test]
 fn process_lock_set_process_thread_transfers_to_waiting_worker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil ((worker \"xfer\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -263,8 +247,6 @@ fn process_lock_set_process_thread_transfers_to_waiting_worker() {
 /// runs the filter (strictly on `reader`, not `owner`).
 #[test]
 fn process_lock_dying_thread_unlocks_for_waiting_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil ((t \"after-die\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -314,8 +296,6 @@ fn process_lock_dying_thread_unlocks_for_waiting_sibling() {
 /// running on one of the two waiting threads (`ta` or `tb`, never Main).
 #[test]
 fn process_lock_just_this_one_unlocked_with_sibling_waiter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t \"hello\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -364,8 +344,6 @@ fn process_lock_just_this_one_unlocked_with_sibling_waiter() {
 /// filter MUST run on the claiming worker and return `t`, NOT on Main.
 #[test]
 fn process_lock_waiting_thread_gates_filter_thread_over_main_sleep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t ((\"worker-P\" . \"hi\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -402,8 +380,6 @@ fn process_lock_waiting_thread_gates_filter_thread_over_main_sleep() {
 /// transfer wakes waiting worker and runs filter on target).
 #[test]
 fn process_lock_set_process_thread_transfers_to_waiting_worker_byte_compiled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil ((t \"handoff-bc\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -441,8 +417,6 @@ fn process_lock_set_process_thread_transfers_to_waiting_worker_byte_compiled() {
 /// locked process for waiting sibling).
 #[test]
 fn process_lock_dying_thread_unlocks_for_waiting_sibling_byte_compiled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil ((t \"after-die-bc\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -498,8 +472,6 @@ fn process_lock_dying_thread_unlocks_for_waiting_sibling_byte_compiled() {
 /// remaining stdout through the filter on Main AND runs the sentinel on Main.
 #[test]
 fn process_lock_exiting_locked_process_drains_output_on_main_status_notify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (exit ((t . \"locked-stdout\")) ((t . \"finished\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -557,8 +529,6 @@ fn process_lock_exiting_locked_process_drains_output_on_main_status_notify() {
 /// `mx`, and let both threads finish without deadlock.
 #[test]
 fn process_lock_nested_wait_exit_clears_outer_claims_for_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((s-done 2) t-done ((\"T\" . \"chunk1\\n\") (\"S\" . \"chunk2\\n\")))""#
     ]];
@@ -659,8 +629,6 @@ fn process_lock_nested_wait_exit_clears_outer_claims_for_sibling() {
 /// unparked `S` deadlocks/starves Main.
 #[test]
 fn process_lock_release_never_hands_off_to_unparked_filter_waiter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t ((main . \"y\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -737,8 +705,6 @@ fn process_lock_release_never_hands_off_to_unparked_filter_waiter() {
 /// `plock-b2-p` and reads `"chunk2\n"` on `T`.
 #[test]
 fn process_lock_nested_wait_exit_keeps_parked_sibling_asleep_and_outer_rescan_reads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t nil t ((\"plock-b2-T\" . \"chunk1\\n\") (\"plock-b2-T\" . \"chunk2\\n\")))""#
     ]];
@@ -825,8 +791,6 @@ fn process_lock_nested_wait_exit_keeps_parked_sibling_asleep_and_outer_rescan_re
 /// `"chunk2\n"`.
 #[test]
 fn process_lock_nested_exit_then_ready_keeps_parked_sibling_asleep_and_outer_reads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t nil t ((\"plock-r1a-T\" . \"chunk1\\n\") (\"plock-r1a-T\" . \"chunk2\\n\")))""#
     ]];
@@ -912,8 +876,6 @@ fn process_lock_nested_exit_then_ready_keeps_parked_sibling_asleep_and_outer_rea
 /// next wait.
 #[test]
 fn process_lock_set_process_thread_does_not_wake_already_parked_target() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (nil t nil t ((\"r1b1-S\" . \"xfer-pending\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -982,8 +944,6 @@ fn process_lock_set_process_thread_does_not_wake_already_parked_target() {
 /// `waiting_thread` claim; `T` still wakes on `"evict-test\n"` and reads it.
 #[test]
 fn process_lock_set_process_thread_does_not_evict_already_parked_holder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t ((\"r1b2-T\" . \"evict-test\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -1030,8 +990,6 @@ fn process_lock_set_process_thread_does_not_evict_already_parked_holder() {
 /// `nil` and then claims and reads `"after-die\n"` on its next wait.
 #[test]
 fn process_lock_thread_death_does_not_wake_already_parked_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t nil t ((\"r1c-S\" . \"after-die\\n\")))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -1102,8 +1060,6 @@ fn process_lock_thread_death_does_not_wake_already_parked_sibling() {
 /// This row asserts only `stop`.
 #[test]
 fn process_lock_b1_child_stop_during_blocking_wait_reports_stop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK stop""#]];
     crate::common::assert_oracle_parity_expect(
         &with_gated_sigstop(
@@ -1149,8 +1105,6 @@ fn process_lock_b1_child_stop_during_blocking_wait_reports_stop() {
 ///   by `T`; Main reads `"c2\n"` after `T` exits.
 #[test]
 fn process_lock_b2_lock_change_drops_process_from_later_wait_iterations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"b2-T\" . \"c1\\n\") (\"main\" . \"c2\\n\"))""#]];
     crate::common::assert_oracle_parity_expect(
         &with_plock_who(
@@ -1216,8 +1170,6 @@ fn process_lock_b2_lock_change_drops_process_from_later_wait_iterations() {
 /// causes; this row no longer folds either into a latency bound.
 #[test]
 fn process_lock_m1_worker_observes_child_stop_while_main_sits_for() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK stop""#]];
     crate::common::assert_oracle_parity_expect(
         &with_gated_sigstop(

@@ -4,8 +4,6 @@
 //! tracking.  Tests cover push/pop front/back, peek, iteration, sliding
 //! window algorithms, and priority deque (sorted insertion).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -146,8 +144,6 @@ const DEQUE_CLEANUP: &str = r#"
 
 #[test]
 fn oracle_prop_deque_push_pop_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -188,8 +184,6 @@ fn oracle_prop_deque_push_pop_basic() {
 
 #[test]
 fn oracle_prop_deque_peek_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -229,8 +223,6 @@ fn oracle_prop_deque_peek_operations() {
 
 #[test]
 fn oracle_prop_deque_size_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -273,8 +265,6 @@ fn oracle_prop_deque_size_tracking() {
 
 #[test]
 fn oracle_prop_deque_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -314,8 +304,6 @@ fn oracle_prop_deque_iteration() {
 
 #[test]
 fn oracle_prop_deque_sliding_window_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic algorithm: maintain a deque of indices where values are
     // monotonically decreasing.  For each new element, pop from back
     // while back value <= new value.  Pop from front if out of window.
@@ -376,8 +364,6 @@ fn oracle_prop_deque_sliding_window_max() {
 
 #[test]
 fn oracle_prop_deque_priority_sorted_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A priority deque maintains elements in sorted order.
     // We implement it as a sorted list wrapped in our deque interface.
     let form = format!(
@@ -462,8 +448,6 @@ fn oracle_prop_deque_priority_sorted_insertion() {
 
 #[test]
 fn oracle_prop_deque_stack_queue_interleaved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -508,8 +492,6 @@ fn oracle_prop_deque_stack_queue_interleaved() {
 
 #[test]
 fn oracle_prop_deque_palindrome_checker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}

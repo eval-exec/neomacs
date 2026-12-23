@@ -3,11 +3,9 @@
 //! find/position/count/take/drop/subseq/concatenate across list/vector/string.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx347_seq_map_filter_reduce_across_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 4 9 16) (1 4 9 16) (9409 9604 9801 10000) (3 4 5) (3 4 5) 15 (3 2 1))""#
     ]];
@@ -28,7 +26,6 @@ fn div_cx347_seq_map_filter_reduce_across_types() {
 
 #[test]
 fn div_cx347_seq_group_by_partition_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((:odd 1 3 5 7 9) (:even 2 4 6 8 10)) ((1 2 3) (4 5 6) (7 8 9) (10)) (1 1 2 3 4 5 6 9) (1 1 -3 -4 -5 9))""#
     ]];
@@ -46,7 +43,6 @@ fn div_cx347_seq_group_by_partition_sort() {
 
 #[test]
 fn div_cx347_seq_set_operations_with_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 3) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx347_seq_set_operations_with_key() {
 
 #[test]
 fn div_cx347_seq_find_position_contains_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 2 nil t nil 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx347_seq_find_position_contains_count() {
 
 #[test]
 fn div_cx347_seq_subseq_take_drop_concatenate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((2 3 4 5) (2 3) (1 2 3 4) (1 2 3) (3 4 5) (1 2 3 4 53 54) [1 2 3 4] (1 2 3))""#
     ]];
@@ -101,7 +95,6 @@ fn div_cx347_seq_subseq_take_drop_concatenate() {
 
 #[test]
 fn div_cx347_cl_sort_stable_sort_merge_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +110,6 @@ fn div_cx347_cl_sort_stable_sort_merge_variants() {
 
 #[test]
 fn div_cx347_cl_some_every_notany_notevery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-some)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +127,6 @@ fn div_cx347_cl_some_every_notany_notevery() {
 
 #[test]
 fn div_cx347_cl_position_find_count_member_if() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-position)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +144,6 @@ fn div_cx347_cl_position_find_count_member_if() {
 
 #[test]
 fn div_cx347_cl_remove_substitute_adjoin_pushnew() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-remove)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -170,7 +160,6 @@ fn div_cx347_cl_remove_substitute_adjoin_pushnew() {
 
 #[test]
 fn div_cx347_seq_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (invalid-function (\"alpha\" \"beta\" \"gamma\" \"delta\" \"epsilon\"))""#
     ]];

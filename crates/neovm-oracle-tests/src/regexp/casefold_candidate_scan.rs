@@ -9,12 +9,10 @@
 //! scanners, with and without a search bound, in multibyte and unibyte
 //! buffers, and through a custom case table.
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn oracle_prop_regexp_casefold_scan_multibyte_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((case-fold-search t)
       (text (concat "(DEFUN alpha-1 ()) (Defun beta) (defun gamma) "
                     "(deſun sigma) (dİfun x) (Key) (defın y) "
@@ -57,8 +55,6 @@ fn oracle_prop_regexp_casefold_scan_multibyte_buffer() {
 
 #[test]
 fn oracle_prop_regexp_casefold_scan_unibyte_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((case-fold-search t))
   (with-temp-buffer
     (set-buffer-multibyte nil)
@@ -101,8 +97,6 @@ fn oracle_prop_regexp_casefold_scan_unibyte_buffer() {
 
 #[test]
 fn oracle_prop_regexp_casefold_scan_string_match_offsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((case-fold-search t)
        (s (concat (make-string 300 ?.)
                   "(DEFUN a-1) (Key) (defun b) (Deſun c) (Defun d) "
@@ -128,8 +122,6 @@ fn oracle_prop_regexp_casefold_scan_string_match_offsets() {
 
 #[test]
 fn oracle_prop_regexp_casefold_scan_custom_case_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((tbl (copy-case-table (standard-case-table))))
   (set-case-syntax-pair #x212A ?k tbl)
   (set-case-syntax-pair ?\[ ?\] tbl)
@@ -163,8 +155,6 @@ fn oracle_prop_regexp_casefold_scan_custom_case_table() {
 
 #[test]
 fn oracle_prop_regexp_casefold_scan_long_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Over 16 KiB, so neomacs checks the whole case-canon table and runs its
     // fast scans; summarized, since there are hundreds of matches.
     let form = r#"(let ((case-fold-search t)

@@ -4,8 +4,6 @@
 //! condition-case + unwind-protect ordering, error-based control flow,
 //! and transaction-like rollback patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ccpat_specific_error_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each error type should be caught by its specific handler
     let form = r#"(list
   ;; wrong-type-argument from (car 1)
@@ -55,8 +51,6 @@ fn oracle_prop_ccpat_specific_error_symbols() {
 
 #[test]
 fn oracle_prop_ccpat_multiple_handler_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // First matching handler wins; more specific before generic
     let form = r#"(let ((classify-error
          (lambda (body-fn)
@@ -87,8 +81,6 @@ fn oracle_prop_ccpat_multiple_handler_dispatch() {
 
 #[test]
 fn oracle_prop_ccpat_nested_resignal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inner handler wraps the error, outer catches the wrapped version
     let form = r#"(let ((log nil))
   (condition-case outer-err
@@ -116,8 +108,6 @@ fn oracle_prop_ccpat_nested_resignal() {
 
 #[test]
 fn oracle_prop_ccpat_error_in_let_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Error during let binding evaluation should be catchable
     let form = r#"(list
   ;; Error in first binding
@@ -154,8 +144,6 @@ fn oracle_prop_ccpat_error_in_let_bindings() {
 
 #[test]
 fn oracle_prop_ccpat_with_unwind_protect_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify exact ordering of handler vs cleanup execution
     let form = r#"(let ((log nil))
   ;; Pattern 1: unwind-protect inside condition-case body
@@ -207,8 +195,6 @@ fn oracle_prop_ccpat_with_unwind_protect_ordering() {
 
 #[test]
 fn oracle_prop_ccpat_error_as_early_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use condition-case + signal as a non-local early return mechanism
     // simulating "return" from a deep computation
     let form = r#"(let ((process-items
@@ -249,8 +235,6 @@ fn oracle_prop_ccpat_error_as_early_return() {
 
 #[test]
 fn oracle_prop_ccpat_transaction_rollback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a transaction log: on error, undo all recorded operations
     let form = r#"(let ((db (make-hash-table :test 'equal))
       (run-transaction
@@ -307,8 +291,6 @@ fn oracle_prop_ccpat_transaction_rollback() {
 
 #[test]
 fn oracle_prop_ccpat_condition_case_with_catch_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that condition-case and catch/throw interact correctly:
     // throw passes through condition-case, signal passes through catch
     let form = r#"(list

@@ -3,11 +3,8 @@
 //! cl-position-if-not, cl-mismatch, and cl-search.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_if_not_complement_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-substitute-if-not 'X #'numberp '(1 a 2 b 3))
@@ -21,7 +18,6 @@ fn div_v8_cl_if_not_complement_predicates() {
 
 #[test]
 fn div_v8_cl_mismatch_search_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-mismatch '(1 2 3) '(1 2 4))
@@ -37,7 +33,6 @@ fn div_v8_cl_mismatch_search_sequence() {
 
 #[test]
 fn div_v8_cl_mismatch_search_with_key_from_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-search '(1 2) '((1 2) (3 4)) :key #'identity :test #'equal)

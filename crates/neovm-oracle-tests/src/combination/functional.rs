@@ -3,8 +3,6 @@
 //! Tests higher-order functions, composition, transducers, and
 //! functional data-processing pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_functional_compose_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a compose function and chain transformations
     let form = "(let ((compose
                        (lambda (f g)
@@ -39,8 +35,6 @@ fn oracle_prop_functional_compose_chain() {
 
 #[test]
 fn oracle_prop_functional_partial_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Manual partial application (currying)
     let form = "(let ((partial
                        (lambda (f &rest initial-args)
@@ -59,8 +53,6 @@ fn oracle_prop_functional_partial_application() {
 
 #[test]
 fn oracle_prop_functional_flip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Flip argument order
     let form = "(let ((flip (lambda (f)
                       (lambda (a b) (funcall f b a)))))
@@ -80,8 +72,6 @@ fn oracle_prop_functional_flip() {
 
 #[test]
 fn oracle_prop_functional_foldl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Left fold implementation
     let form = "(let ((foldl (lambda (f init lst)
                       (let ((acc init))
@@ -105,8 +95,6 @@ fn oracle_prop_functional_foldl() {
 
 #[test]
 fn oracle_prop_functional_foldr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Right fold using recursion
     let form = "(progn
   (fset 'neovm--test-foldr
@@ -136,8 +124,6 @@ fn oracle_prop_functional_foldr() {
 
 #[test]
 fn oracle_prop_functional_filter_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((filter-fn
                        (lambda (pred lst)
                          (let ((result nil))
@@ -166,8 +152,6 @@ fn oracle_prop_functional_filter_partition() {
 
 #[test]
 fn oracle_prop_functional_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group elements by a key function using hash table
     let form = "(let ((group-by
                        (lambda (key-fn lst)
@@ -200,8 +184,6 @@ fn oracle_prop_functional_group_by() {
 
 #[test]
 fn oracle_prop_functional_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process data through a pipeline of transformations
     let form = r#"(let ((data '((name . "Alice") (score . 85)
                                  (name . "Bob") (score . 92)
@@ -242,8 +224,6 @@ fn oracle_prop_functional_pipeline() {
 
 #[test]
 fn oracle_prop_functional_memoize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generic memoize wrapper
     let form = "(let ((call-count 0))
                   (let ((memoize
@@ -279,8 +259,6 @@ fn oracle_prop_functional_memoize() {
 
 #[test]
 fn oracle_prop_functional_mapcat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapcat (flatmap): map then concatenate results
     let form = "(let ((mapcat (lambda (f lst)
                       (let ((result nil))
@@ -310,8 +288,6 @@ fn oracle_prop_functional_mapcat() {
 
 #[test]
 fn oracle_prop_functional_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // scan (prefix sums / running accumulation)
     let form = "(let ((scan (lambda (f init lst)
                       (let ((acc init)
@@ -338,8 +314,6 @@ fn oracle_prop_functional_scan() {
 
 #[test]
 fn oracle_prop_functional_data_processing_dsl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a simple query DSL over lists
     let form = "(let ((where-fn
                        (lambda (pred data)

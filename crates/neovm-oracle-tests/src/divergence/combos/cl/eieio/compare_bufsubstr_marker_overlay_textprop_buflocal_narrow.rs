@@ -3,12 +3,9 @@
 //! Tests cross-buffer comparison with EIEIO objects managing diff state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_compare_bufsubst_basic_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"cmp-11-15\" -2) (\"cmp-1-10\" 0) (\"cmp-16-25\" 0) (\"cmp-26-35\" -2) (\"cmp-after-edit\" 8 18 18)) (8 -2 -2) 3 (\"ins-a@8\") 18 18)""#
     ]];
@@ -85,8 +82,6 @@ fn combo_eieio_compare_bufsubst_basic_with_objects() {
 
 #[test]
 fn combo_eieio_compare_bufsubst_narrow_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -157,8 +152,6 @@ fn combo_eieio_compare_bufsubst_narrow_overlay() {
 
 #[test]
 fn combo_eieio_compare_bufsubst_multi_region_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"initial-scan\" 5 ((1 5 0) (6 10 -2) (11 15 -2) (16 20 -2) (21 25 0) (26 30 -2) (31 35 -2))) (\"after-edit\" 6 (0 -2 -1 -1 -1 -1 -1) 18 6 28) (\"narrow-cmp\" -2 5 30)) (\"ins@8\") 5 (0 -2 -1 -1 -1 -1 -1))""#
     ]];
@@ -240,8 +233,6 @@ fn combo_eieio_compare_bufsubst_multi_region_diff() {
 
 #[test]
 fn combo_eieio_compare_bufsubst_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -312,8 +303,6 @@ fn combo_eieio_compare_bufsubst_undo_restore() {
 
 #[test]
 fn combo_eieio_compare_bufsubst_class_hierarchy_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

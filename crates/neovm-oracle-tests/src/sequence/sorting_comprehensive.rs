@@ -5,8 +5,6 @@
 //! comparators, destructive vs non-destructive sort, edge cases,
 //! `cl-stable-sort`, and `cl-merge`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sort_comprehensive_all_comparators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; < ascending numbers
@@ -54,8 +50,6 @@ fn oracle_prop_sort_comprehensive_all_comparators() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_vector_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Sort a vector of numbers
@@ -84,8 +78,6 @@ fn oracle_prop_sort_comprehensive_vector_sort() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_key_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Sort alist by car using :key
@@ -117,8 +109,6 @@ fn oracle_prop_sort_comprehensive_key_parameter() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_string_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Sort characters in a string
@@ -148,8 +138,6 @@ fn oracle_prop_sort_comprehensive_string_sort() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_seq_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (require 'seq)
 (let ((original (list 5 3 8 1 9 2 7 4 6)))
@@ -182,8 +170,6 @@ fn oracle_prop_sort_comprehensive_seq_sort() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_seq_sort_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (require 'seq)
 (list
@@ -213,8 +199,6 @@ fn oracle_prop_sort_comprehensive_seq_sort_by() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_cl_sort_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (require 'cl-lib)
 (list
@@ -247,8 +231,6 @@ fn oracle_prop_sort_comprehensive_cl_sort_key() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_cl_stable_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (require 'cl-lib)
 (let ((data (list '(1 . "a1") '(2 . "b1") '(1 . "a2") '(3 . "c1")
@@ -278,8 +260,6 @@ fn oracle_prop_sort_comprehensive_cl_stable_sort() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_cl_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (require 'cl-lib)
 (list
@@ -313,8 +293,6 @@ fn oracle_prop_sort_comprehensive_cl_merge() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_nested_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Records: (name age score city)
@@ -368,8 +346,6 @@ fn oracle_prop_sort_comprehensive_nested_structures() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_side_effects_in_comparator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((comparison-log nil)
       (comparison-count 0))
@@ -408,8 +384,6 @@ fn oracle_prop_sort_comprehensive_side_effects_in_comparator() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_destructive_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((original (list 5 3 8 1 9 2 7 4 6)))
   ;; Save a copy of the original values
@@ -438,8 +412,6 @@ fn oracle_prop_sort_comprehensive_destructive_behavior() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Already sorted ascending
@@ -475,8 +447,6 @@ fn oracle_prop_sort_comprehensive_edge_cases() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_in_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; sort with :in-place nil (default, returns new)
@@ -499,8 +469,6 @@ fn oracle_prop_sort_comprehensive_in_place() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_manual_merge_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--test-msort-merge
@@ -562,8 +530,6 @@ fn oracle_prop_sort_comprehensive_manual_merge_sort() {
 
 #[test]
 fn oracle_prop_sort_comprehensive_frequency_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((data '(4 2 7 2 3 4 4 1 2 3 7 7 7 1 5)))
   ;; Build frequency table

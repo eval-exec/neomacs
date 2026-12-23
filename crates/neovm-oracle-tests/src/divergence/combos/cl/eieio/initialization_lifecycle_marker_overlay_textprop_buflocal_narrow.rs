@@ -3,12 +3,9 @@
 //! Tests full object lifecycle with buffer state interaction.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_make_instance_buffer_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -66,8 +63,6 @@ fn combo_eieio_make_instance_buffer_insert() {
 
 #[test]
 fn combo_eieio_shared_initialize_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -129,8 +124,6 @@ fn combo_eieio_shared_initialize_narrow_undo() {
 
 #[test]
 fn combo_eieio_reinitialize_instance_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -190,8 +183,6 @@ fn combo_eieio_reinitialize_instance_overlay_undo() {
 
 #[test]
 fn combo_eieio_allocation_class_slots_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -250,8 +241,6 @@ fn combo_eieio_allocation_class_slots_buffer() {
 
 #[test]
 fn combo_eieio_constructor_allocation_multi_buf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

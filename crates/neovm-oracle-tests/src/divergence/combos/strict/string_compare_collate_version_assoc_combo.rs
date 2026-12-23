@@ -5,11 +5,8 @@
 //! diacritics.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_string_lessp_version_lessp_greatest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (string-lessp "abc" "abd")
       (string-lessp "abc" "abc")
@@ -31,7 +28,6 @@ fn div_v8_string_lessp_version_lessp_greatest() {
 
 #[test]
 fn div_v8_compare_strings_slices_ignore_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (compare-strings "abcdef" 1 nil "abcXYZ" 1 3)
       (compare-strings "abc" 1 nil "abc" 1 nil)
@@ -48,7 +44,6 @@ fn div_v8_compare_strings_slices_ignore_case() {
 
 #[test]
 fn div_v8_assoc_string_case_fold_and_collate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (assoc-string "b" '(("a" . 1) ("b" . 2) ("B" . 3)))
       (assoc-string "B" '(("a" . 1) ("b" . 2) ("B" . 3)))

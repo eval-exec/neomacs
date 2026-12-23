@@ -86,7 +86,7 @@ cargo test -p neomacs-display-runtime --lib
 cargo check -p neomacs-display-runtime --features webview
 cargo test -p neomacs --lib input_bridge::tests::
 cargo test -p neomacs-gui-tests --test harness_contract
-NEOVM_ENABLE_ORACLE_PROPTEST=1 NEOVM_BINARY_PATH="$PWD/target/debug/neomacs" \
+NEOVM_BINARY_PATH="$PWD/target/debug/neomacs" \
   cargo test -p neovm-oracle-tests --lib oracle_prop_kbd_event_fullwidth_punctuation_character_identity
 NEOMACS_TUI_NEOMACS_BIN="$PWD/target/debug/neomacs" \
   cargo test -p neomacs-tui-tests --test tui fullwidth_punctuation_self_inserts_like_gnu

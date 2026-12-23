@@ -3,12 +3,9 @@
 //!   (%N$s), pp-to-string output, format-time-string of an encoded decoded-time.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn decoded_time_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2024 4 22 1 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((dt (decode-time '(26150 29968) t)))
@@ -20,8 +17,6 @@ fn decoded_time_accessors() {
 
 #[test]
 fn format_arg_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello world\" \"x x\" \"a b\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (format "%2$s %1$s" "world" "hello")
@@ -33,8 +28,6 @@ fn format_arg_index() {
 
 #[test]
 fn format_time_string_decoded() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-decoded-time)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((enc (encode-time (make-decoded-time :year 2024 :month 3 :day 1 :hour 8 :minute 0 :second 0 :zone 0))))
@@ -45,8 +38,6 @@ fn format_time_string_decoded() {
 
 #[test]
 fn iso8601_date_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2024 6 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'iso8601)
@@ -58,8 +49,6 @@ fn iso8601_date_only() {
 
 #[test]
 fn iso8601_duration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 4 5 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'iso8601)
@@ -72,8 +61,6 @@ fn iso8601_duration() {
 
 #[test]
 fn iso8601_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2024 6 15 12 30 45)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'iso8601)
@@ -86,8 +73,6 @@ fn iso8601_parse() {
 
 #[test]
 fn iso8601_parse_zone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (18000 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'iso8601)
@@ -99,8 +84,6 @@ fn iso8601_parse_zone() {
 
 #[test]
 fn iso8601_week() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2024 6 19)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn (require 'iso8601)
@@ -112,8 +95,6 @@ fn iso8601_week() {
 
 #[test]
 fn make_decoded_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function make-decoded-time)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((dt (make-decoded-time :year 2024 :month 6 :day 15 :hour 10)))
@@ -124,8 +105,6 @@ fn make_decoded_time() {
 
 #[test]
 fn pp_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"(1 2 3)\" \"((a . 1) (b . 2))\" \"\\\"string\\\"\")""#]];
     crate::common::assert_oracle_parity_expect(

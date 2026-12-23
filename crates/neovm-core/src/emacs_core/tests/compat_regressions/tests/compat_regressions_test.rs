@@ -727,8 +727,10 @@ fn non_weak_hash_table_keeps_entry_after_gc() {
 #[test]
 fn face_attributes_as_vector_shape() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let out =
-        crate::emacs_core::builtins::builtin_face_attributes_as_vector(&[Value::NIL]).unwrap();
+        crate::emacs_core::builtins::builtin_face_attributes_as_vector(&mut eval, &[Value::NIL])
+            .unwrap();
     if !out.is_vector() {
         panic!("expected vector");
     };

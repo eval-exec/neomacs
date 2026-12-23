@@ -9,13 +9,11 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- %g / %e / %f precision and rounding -----------------------------------
 
 #[test]
 fn div_fsn_g_cutoffs_and_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"0.001\" \"0.0001\" \"1e-05\" \"1\" \"100000\" \"1e+06\" \"1e-05\" \"1.23457e+08\" \"0.1\")""#
     ]];
@@ -37,7 +35,6 @@ fn div_fsn_g_cutoffs_and_width() {
 
 #[test]
 fn div_fsn_f_e_rounding_and_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"0\" \"2\" \"2\" \"4\" \"1.00\" \"2.67\" \"0.000000e+00\" \"1.235e+05\" \"000003.142\" \"-3.14e+00\")""#
     ]];
@@ -60,7 +57,6 @@ fn div_fsn_f_e_rounding_and_flags() {
 
 #[test]
 fn div_fsn_integer_format_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"+42\" \" 42\" \"00042\" \"42   |\" \"0100\" \"0xff\" \"deadbeef\" \"0XFF\" \"100\" \"101010\")""#
     ]];
@@ -85,7 +81,6 @@ fn div_fsn_integer_format_flags() {
 
 #[test]
 fn div_fsn_bignum_and_base_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 36)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +101,6 @@ fn div_fsn_bignum_and_base_conversion() {
 
 #[test]
 fn div_fsn_char_format_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument characterp (65 66 67))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +118,6 @@ fn div_fsn_char_format_multibyte() {
 
 #[test]
 fn div_fsn_split_string_trim_and_omit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument sequencep t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +138,6 @@ fn div_fsn_split_string_trim_and_omit() {
 
 #[test]
 fn div_fsn_replace_regexp_in_string_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"a#b#c#\" \"******\" \"Hello World\" \"bar bar bar\" \"Bar bar BAR\" \"a[1]b[2]\" \"f0000\")""#
     ]];
@@ -165,7 +157,6 @@ fn div_fsn_replace_regexp_in_string_modes() {
 
 #[test]
 fn div_fsn_replace_match_subexp_and_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function match-substring)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -187,7 +178,6 @@ fn div_fsn_replace_match_subexp_and_literal() {
 
 #[test]
 fn div_fsn_format_spec_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"x-y-z\" \" x|yz\" \"x | y\" \"100% done: yes\" \"[   x]\" \"[x   ]\")""#
     ]];
@@ -208,7 +198,6 @@ fn div_fsn_format_spec_flags() {
 
 #[test]
 fn div_fsn_cjk_char_string_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 3 2 4 0 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -227,7 +216,6 @@ fn div_fsn_cjk_char_string_width() {
 
 #[test]
 fn div_fsn_secure_hash_family() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"900150983cd24fb0d6963f7d28e17f72\" \"a9993e364706816aba3e25717850c26c9cd0d89d\" \"23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7\" \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\" \"cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7\" \"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f\" \"a9993e364706816aba3e25717850c26c9cd0d89d\" \"900150983cd24fb0d6963f7d28e17f72\" \"da39a3ee5e6b4b0d3255bfef95601890afd80709\" \"d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592\")""#
     ]];
@@ -252,7 +240,6 @@ fn div_fsn_secure_hash_family() {
 
 #[test]
 fn div_fsn_regexp_opt_and_quote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(?:ba[rz]\\\\|foo\\\\)\" \"\\\\(ba[rz]\\\\|foo\\\\)\" \"a\\\\.b\\\\*c\\\\+d\\\\?\" \"\\\\(?:cat\\\\(?:alog\\\\|egory\\\\)?\\\\)\" \"\\\\(x\\\\(?:xx?\\\\)?\\\\)\")""#
     ]];
@@ -272,7 +259,6 @@ fn div_fsn_regexp_opt_and_quote() {
 
 #[test]
 fn div_fsn_base64_roundtrips() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"aGVsbG8gd29ybGQ=\" \"aGVsbG8gd29ybGQ=\" \"hello\" \"Pz8=\" \"YS9iK2M9\")""#
     ]];
@@ -292,7 +278,6 @@ fn div_fsn_base64_roundtrips() {
 
 #[test]
 fn div_fsn_cl_loop_accumulators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -313,7 +298,6 @@ fn div_fsn_cl_loop_accumulators() {
 
 #[test]
 fn div_fsn_cl_destructure_labels_coerce() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-destructuring-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -336,7 +320,6 @@ fn div_fsn_cl_destructure_labels_coerce() {
 
 #[test]
 fn div_fsn_compare_and_version() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 t 1 t t t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -358,7 +341,6 @@ fn div_fsn_compare_and_version() {
 
 #[test]
 fn div_fsn_string_ops_and_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"abXdef\" \"*****\" \"🙂🙂🙂\" \"abbc\" \"bcd\" \"ab\" \"�\" 1 \"café\" 5 \"café\" \"�\" 1)""#
     ]];
@@ -386,7 +368,6 @@ fn div_fsn_string_ops_and_coding() {
 
 #[test]
 fn div_fsn_narrow_textprop_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"cdefg\" 0 3 (weight heavy face bold)) 3 8 (weight heavy face bold) bold 6 6)""#
     ]];
@@ -411,7 +392,6 @@ fn div_fsn_narrow_textprop_combo() {
 
 #[test]
 fn div_fsn_mapcar_mapconcat_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((2 3 4) (1 3) \"a-b-c\" \"1,2,3\" (97 98 99) (\"A\" \"B\" \"C\") \"xyz\")""#
     ]];

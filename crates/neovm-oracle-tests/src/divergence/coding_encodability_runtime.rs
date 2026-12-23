@@ -4,12 +4,9 @@
 //! (unencodable-char-position, find-coding-systems-string, check-coding-//! systems-region, define-coding-system-alias round-trip).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn coding_change_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (utf-8-dos utf-8-unix utf-8-mac utf-8-unix)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-change-eol-conversion 'utf-8 'dos)
@@ -22,8 +19,6 @@ fn coding_change_eol() {
 
 #[test]
 fn coding_change_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (iso-latin-1-dos utf-8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-change-text-conversion 'utf-8-dos 'latin-1)
@@ -34,8 +29,6 @@ fn coding_change_text() {
 
 #[test]
 fn coding_charset_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil (iso-8859-1) 85)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (memq 'ascii (coding-system-charset-list 'utf-8))
@@ -47,8 +40,6 @@ fn coding_charset_list() {
 
 #[test]
 fn decode_coding_region_dest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"héllo\" 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -62,8 +53,6 @@ fn decode_coding_region_dest() {
 
 #[test]
 fn find_cs_for_charsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (listp (find-coding-systems-for-charsets '(ascii)))
@@ -74,8 +63,6 @@ fn find_cs_for_charsets() {
 
 #[test]
 fn terminal_keyboard_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-p (or (keyboard-coding-system) 'undecided))
@@ -86,8 +73,6 @@ fn terminal_keyboard_coding() {
 
 #[test]
 fn divergence_unencodable_char_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 nil 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -101,8 +86,6 @@ fn divergence_unencodable_char_position() {
 
 #[test]
 fn divergence_find_coding_systems_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (> (length (find-coding-systems-string "héllo 日本語")) 10)
@@ -114,8 +97,6 @@ fn divergence_find_coding_systems_string() {
 
 #[test]
 fn divergence_check_coding_systems_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((us-ascii 4) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -128,8 +109,6 @@ fn divergence_check_coding_systems_region() {
 
 #[test]
 fn divergence_define_coding_system_alias_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t utf-8 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(define-coding-system-alias 'neo-utf8-alias-xyz 'utf-8)

@@ -5,8 +5,6 @@
 //! (LOAD_LOCAL, STORE_LOCAL), and complex programs (Fibonacci,
 //! string reverse, factorial).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_vm_advanced_stack_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; VM state: (stack pc locals call-stack)
   ;; stack: list (top at car)
@@ -262,8 +258,6 @@ fn oracle_prop_vm_advanced_stack_operations() {
 
 #[test]
 fn oracle_prop_vm_advanced_control_flow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--vm-make (lambda (&optional n) (list nil 0 (make-vector (or n 16) 0) nil)))
   (fset 'neovm--vm-stack (lambda (vm) (nth 0 vm)))
@@ -404,8 +398,6 @@ fn oracle_prop_vm_advanced_control_flow() {
 
 #[test]
 fn oracle_prop_vm_advanced_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--vm-make (lambda (&optional n) (list nil 0 (make-vector (or n 16) 0) nil)))
   (fset 'neovm--vm-stack (lambda (vm) (nth 0 vm)))
@@ -505,8 +497,6 @@ fn oracle_prop_vm_advanced_fibonacci() {
 
 #[test]
 fn oracle_prop_vm_advanced_factorial_with_call_ret() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--vm-make (lambda (&optional n) (list nil 0 (make-vector (or n 16) 0) nil)))
   (fset 'neovm--vm-stack (lambda (vm) (nth 0 vm)))
@@ -617,8 +607,6 @@ fn oracle_prop_vm_advanced_factorial_with_call_ret() {
 
 #[test]
 fn oracle_prop_vm_advanced_string_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--vm-make (lambda (&optional n) (list nil 0 (make-vector (or n 16) 0) nil)))
   (fset 'neovm--vm-stack (lambda (vm) (nth 0 vm)))
@@ -697,8 +685,6 @@ fn oracle_prop_vm_advanced_string_reverse() {
 
 #[test]
 fn oracle_prop_vm_advanced_gcd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--vm-make (lambda (&optional n) (list nil 0 (make-vector (or n 16) 0) nil)))
   (fset 'neovm--vm-stack (lambda (vm) (nth 0 vm)))
@@ -791,8 +777,6 @@ fn oracle_prop_vm_advanced_gcd() {
 
 #[test]
 fn oracle_prop_vm_advanced_power_and_expression() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--vm-make (lambda (&optional n) (list nil 0 (make-vector (or n 16) 0) nil)))
   (fset 'neovm--vm-stack (lambda (vm) (nth 0 vm)))

@@ -3,11 +3,8 @@
 //! gv-define-setter, and let-alist generalized access.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_gv_letplace_place_get_setf_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'gv)
 (let ((x (list 1 2 3))
@@ -30,7 +27,6 @@ fn div_v8_gv_letplace_place_get_setf_expansion() {
 
 #[test]
 fn div_v8_let_alist_generalized_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'let-alist)
 (let ((alist '((name . "alice") (age . 30) (nested . ((deep . "value"))))))
@@ -46,7 +42,6 @@ fn div_v8_let_alist_generalized_access() {
 
 #[test]
 fn div_v8_gv_define_simple_setter_macro_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'gv)
 (progn

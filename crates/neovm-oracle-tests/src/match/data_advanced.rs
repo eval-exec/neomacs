@@ -5,8 +5,6 @@
 //! match-data after string-match vs buffer re-search-forward, sequential
 //! matches, capture group pipelines, and template substitution.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_match_data_set_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set match-data manually, then retrieve it and verify roundtrip.
     let form = r#"(progn
                     (set-match-data '(10 20 12 15 16 19))
@@ -32,8 +28,6 @@ fn oracle_prop_match_data_set_roundtrip() {
 
 #[test]
 fn oracle_prop_match_data_set_then_search_overwrites() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Manually set match-data, then do a string-match. The search
     // should completely overwrite the manually set data.
     let form = r#"(progn
@@ -51,8 +45,6 @@ fn oracle_prop_match_data_set_then_search_overwrites() {
 
 #[test]
 fn oracle_prop_save_match_data_nested_searches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer search sets match-data. Inner save-match-data does another
     // search. After inner block, outer match-data is restored.
     let form = r#"(progn
@@ -73,8 +65,6 @@ fn oracle_prop_save_match_data_nested_searches() {
 
 #[test]
 fn oracle_prop_save_match_data_deeply_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of save-match-data, each with a different search.
     let form = r#"(progn
                     (string-match "\\(aaa\\)" "aaa")
@@ -99,8 +89,6 @@ fn oracle_prop_save_match_data_deeply_nested() {
 
 #[test]
 fn oracle_prop_match_beginning_end_multiple_subgroups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Regex with 4 capture groups, testing all positions.
     let form = r#"(progn
                     (string-match
@@ -118,8 +106,6 @@ fn oracle_prop_match_beginning_end_multiple_subgroups() {
 
 #[test]
 fn oracle_prop_match_beginning_end_optional_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Optional group that does not participate in the match.
     // match-beginning/match-end should return nil for unmatched groups.
     let form = r#"(progn
@@ -139,8 +125,6 @@ fn oracle_prop_match_beginning_end_optional_groups() {
 
 #[test]
 fn oracle_prop_match_string_all_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract multiple groups using match-string on a complex pattern.
     let form = r#"(let ((str "2026-03-02T15:30:45"))
                     (string-match
@@ -166,8 +150,6 @@ fn oracle_prop_match_string_all_groups() {
 
 #[test]
 fn oracle_prop_match_data_string_match_vs_buffer_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-match returns integer match-data positions.
     // re-search-forward in buffer also sets match-data with markers.
     // Both should agree on the logical positions.
@@ -200,8 +182,6 @@ fn oracle_prop_match_data_string_match_vs_buffer_search() {
 
 #[test]
 fn oracle_prop_match_data_sequential_overwrite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each string-match completely overwrites the previous match-data.
     let form = r#"(let ((results nil))
                     ;; First match: 3 groups
@@ -236,8 +216,6 @@ fn oracle_prop_match_data_sequential_overwrite() {
 
 #[test]
 fn oracle_prop_match_data_extraction_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse key=value pairs from a string using iterative string-match
     // with a start position, building an alist.
     let form = r#"(let ((str "name=Alice age=30 city=London country=UK")
@@ -259,8 +237,6 @@ fn oracle_prop_match_data_extraction_pipeline() {
 
 #[test]
 fn oracle_prop_match_data_collect_all_matches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Collect all occurrences of a pattern in a buffer using
     // re-search-forward in a loop.
     let form = r#"(with-temp-buffer
@@ -283,8 +259,6 @@ fn oracle_prop_match_data_collect_all_matches() {
 
 #[test]
 fn oracle_prop_match_data_template_substitution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use match-data to perform template-like substitution:
     // reformat "LAST, FIRST" -> "FIRST LAST" using captures.
     let form = r#"(let ((names '("Smith, John" "Doe, Jane" "Park, Alice"))
@@ -304,8 +278,6 @@ fn oracle_prop_match_data_template_substitution() {
 
 #[test]
 fn oracle_prop_match_data_replace_with_captures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Iteratively replace patterns in a buffer using match-data,
     // transforming "word123" into "WORD(123)".
     let form = r#"(with-temp-buffer
@@ -322,8 +294,6 @@ fn oracle_prop_match_data_replace_with_captures() {
 
 #[test]
 fn oracle_prop_match_data_with_replace_match_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use replace-match with subexpression replacement.
     // Swap two capture groups in place.
     let form = r#"(with-temp-buffer

@@ -2,12 +2,9 @@
 //! Tests all 9 subsystems together.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_nine_marker_overlay_textprop_buflocal_clone_narrow_setf_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -58,8 +55,6 @@ fn combo_nine_marker_overlay_textprop_buflocal_clone_narrow_setf_replace_undo() 
 
 #[test]
 fn combo_nine_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -114,8 +109,6 @@ fn combo_nine_multi_overlay_undo() {
 
 #[test]
 fn combo_nine_textprop_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -168,8 +161,6 @@ fn combo_nine_textprop_replace_undo() {
 
 #[test]
 fn combo_nine_setf_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -220,8 +211,6 @@ fn combo_nine_setf_replace_undo() {
 
 #[test]
 fn combo_nine_replace_setf_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

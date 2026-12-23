@@ -1,10 +1,8 @@
 /// Batch 481: speedbar, dframe, cedet, semantic, srecode, pulse, inversion.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx481_speedbar_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'speedbar)
@@ -16,7 +14,6 @@ fn div_cx481_speedbar_basic() {
 
 #[test]
 fn div_cx481_dfrane_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'dframe)
@@ -28,7 +25,6 @@ fn div_cx481_dfrane_basic() {
 
 #[test]
 fn div_cx481_cedet_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cedet)
@@ -40,7 +36,6 @@ fn div_cx481_cedet_basic() {
 
 #[test]
 fn div_cx481_semantic_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'semantic)
@@ -52,7 +47,6 @@ fn div_cx481_semantic_basic() {
 
 #[test]
 fn div_cx481_srecode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'srecode)
@@ -64,7 +58,6 @@ fn div_cx481_srecode_basic() {
 
 #[test]
 fn div_cx481_pulse_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'pulse)
@@ -76,7 +69,6 @@ fn div_cx481_pulse_basic() {
 
 #[test]
 fn div_cx481_inversion_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'inversion)
@@ -88,7 +80,6 @@ fn div_cx481_inversion_basic() {
 
 #[test]
 fn div_cx481_eieio_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -100,7 +91,6 @@ fn div_cx481_eieio_basic() {
 
 #[test]
 fn div_cx481_eieio_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -114,7 +104,6 @@ fn div_cx481_eieio_class() {
 
 #[test]
 fn div_cx481_eieio_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 42""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -130,7 +119,6 @@ fn div_cx481_eieio_method() {
 
 #[test]
 fn div_cx481_eieio_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 neo-cx481-child)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -145,7 +133,6 @@ fn div_cx481_eieio_inherit() {
 
 #[test]
 fn div_cx481_eieio_slot_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 99""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eieio)
@@ -160,7 +147,6 @@ fn div_cx481_eieio_slot_value() {
 
 #[test]
 fn div_cx481_eieio_object_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn (require 'eieio)
@@ -173,8 +159,6 @@ fn div_cx481_eieio_object_name() {
 
 #[test]
 fn div_cx481_eieio_object_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (neo-cx481-oc neo-cx481-oc)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn (require 'eieio)
@@ -188,7 +172,6 @@ fn div_cx481_eieio_object_class() {
 
 #[test]
 fn div_cx481_eieio_same_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument eieio--class #s(neo-cx481-sp) class)""#
     ]];

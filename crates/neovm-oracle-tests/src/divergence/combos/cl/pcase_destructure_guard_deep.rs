@@ -2,12 +2,9 @@
 //! Tests pattern matching with complex data structures and guards.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_pcase_basic_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-pcase)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -21,8 +18,6 @@ fn deficiency_pcase_basic_patterns() {
 
 #[test]
 fn deficiency_pcase_with_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-pcase)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -35,8 +30,6 @@ fn deficiency_pcase_with_destructuring() {
 
 #[test]
 fn deficiency_pcase_with_guard_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -51,8 +44,6 @@ fn deficiency_pcase_with_guard_predicates() {
 
 #[test]
 fn deficiency_pcase_with_app_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-pcase)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -65,8 +56,6 @@ fn deficiency_pcase_with_app_pattern() {
 
 #[test]
 fn deficiency_pcase_nested_list_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-pcase)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -79,8 +68,6 @@ fn deficiency_pcase_nested_list_pattern() {
 
 #[test]
 fn deficiency_pcase_with_string_match_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -94,8 +81,6 @@ fn deficiency_pcase_with_string_match_guard() {
 
 #[test]
 fn deficiency_pcase_on_vector_with_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-pcase)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -109,8 +94,6 @@ fn deficiency_pcase_on_vector_with_length() {
 
 #[test]
 fn deficiency_pcase_with_or_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -124,8 +107,6 @@ fn deficiency_pcase_with_or_pattern() {
 
 #[test]
 fn deficiency_pcase_on_alist_lookup_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -141,8 +122,6 @@ fn deficiency_pcase_on_alist_lookup_pattern() {
 
 #[test]
 fn deficiency_pcase_with_and_or_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

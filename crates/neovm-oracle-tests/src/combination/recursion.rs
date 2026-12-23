@@ -3,8 +3,6 @@
 //! accumulator-passing style, depth-limited flattening, Tower of Hanoi,
 //! and recursive glob-style pattern matching.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_recursion_mutual_even_odd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic mutual recursion plus using it to classify numbers
     let form = r#"(progn
                     (fset 'neovm--test-my-even-p
@@ -51,8 +47,6 @@ fn oracle_prop_recursion_mutual_even_odd() {
 
 #[test]
 fn oracle_prop_recursion_tree_traversals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Binary tree represented as (value left right) or leaf atoms
     let form = r#"(progn
                     (fset 'neovm--test-tree-val (lambda (t) (car t)))
@@ -118,8 +112,6 @@ fn oracle_prop_recursion_tree_traversals() {
 
 #[test]
 fn oracle_prop_recursion_arithmetic_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive descent parser that builds an AST then evaluates it
     let form = r#"(progn
                     (defvar neovm--test-tokens nil)
@@ -204,8 +196,6 @@ fn oracle_prop_recursion_arithmetic_parser() {
 
 #[test]
 fn oracle_prop_recursion_accumulator_passing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Several functions using accumulator-passing style
     let form = r#"(progn
                     ;; Reverse with accumulator
@@ -264,8 +254,6 @@ fn oracle_prop_recursion_accumulator_passing() {
 
 #[test]
 fn oracle_prop_recursion_flatten_depth_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Flatten nested lists to a specified depth, leaving deeper nesting intact
     let form = r#"(progn
                     (fset 'neovm--test-flatten-depth
@@ -309,8 +297,6 @@ fn oracle_prop_recursion_flatten_depth_limit() {
 
 #[test]
 fn oracle_prop_recursion_tower_of_hanoi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic Tower of Hanoi, recording each move as (from . to)
     let form = r#"(progn
                     (defvar neovm--test-hanoi-moves nil)
@@ -348,8 +334,6 @@ fn oracle_prop_recursion_tower_of_hanoi() {
 
 #[test]
 fn oracle_prop_recursion_glob_pattern_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive glob matcher: * matches zero or more chars, ? matches exactly one
     let form = r#"(progn
                     (fset 'neovm--test-glob-match
@@ -420,8 +404,6 @@ fn oracle_prop_recursion_glob_pattern_match() {
 
 #[test]
 fn oracle_prop_recursion_mergesort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full recursive mergesort implementation
     let form = r#"(progn
                     ;; Split list into two halves

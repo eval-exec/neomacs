@@ -12,12 +12,10 @@
 //! No particular hidden-root mechanism is inferred from a passing observation.
 
 use crate::common::{
-    assert_oracle_parity, oracle_mode_runs_live_gnu,
-    return_if_neovm_enable_oracle_proptest_not_set, run_neovm_eval, run_oracle_eval,
+    assert_oracle_parity, oracle_mode_runs_live_gnu, run_neovm_eval, run_oracle_eval,
 };
 
 fn compare_filename_identity(name: &str, form: &str, recorded_gnu: Option<&str>) {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     if !oracle_mode_runs_live_gnu() {
         if let Some(recorded) = recorded_gnu {
             let neomacs = run_neovm_eval(form).expect("Neomacs filename form should run");

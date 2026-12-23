@@ -3,11 +3,8 @@
 //! hl-line-mode toggles, and the buffer-local variables they set.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_display_line_numbers_mode_toggle_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-dln*")
   (insert "a\nb\nc")
@@ -25,7 +22,6 @@ fn div_v8_display_line_numbers_mode_toggle_config() {
 
 #[test]
 fn div_v8_hl_line_mode_toggle_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-hl*")
   (insert "line")
@@ -43,7 +39,6 @@ fn div_v8_hl_line_mode_toggle_face() {
 
 #[test]
 fn div_v8_display_line_numbers_width_format_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-dlw*")
   (insert "x")

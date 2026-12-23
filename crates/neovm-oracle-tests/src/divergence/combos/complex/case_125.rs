@@ -3,11 +3,9 @@
 //! and `with-syntax-table` scoping.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx125_with_syntax_table_local_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (95 119 nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx125_with_syntax_table_local_restore() {
 
 #[test]
 fn div_cx125_syntax_table_per_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -53,7 +50,6 @@ fn div_cx125_syntax_table_per_buffer_local() {
 
 #[test]
 fn div_cx125_category_table_define_and_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -79,7 +75,6 @@ fn div_cx125_category_table_define_and_query() {
 
 #[test]
 fn div_cx125_category_set_mnemonics_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +97,6 @@ fn div_cx125_category_set_mnemonics_string() {
 
 #[test]
 fn div_cx125_syntax_class_matrix_default_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((97 119) (122 119) (65 119) (90 119) (48 119) (57 119) (95 95) (45 95) (40 40) (41 41) (91 40) (93 41) (123 95) (125 95) (34 34) (39 39) (96 39) (59 60) (44 39) (46 95) (92 92) (63 95) (33 95) (35 39) (36 95) (37 95) (38 95) (42 95) (43 95) (60 95) (62 95) (64 95) (47 95) (124 95) (126 95))""#
     ]];
@@ -120,7 +114,6 @@ fn div_cx125_syntax_class_matrix_default_table() {
 
 #[test]
 fn div_cx125_modify_syntax_entry_string_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 95 46 34 60 62)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -146,7 +139,6 @@ fn div_cx125_modify_syntax_entry_string_form() {
 
 #[test]
 fn div_cx125_parse_partial_sexp_full_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 0 nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -166,7 +158,6 @@ fn div_cx125_parse_partial_sexp_full_state() {
 
 #[test]
 fn div_cx125_scan_lists_nested_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (35 8 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +175,6 @@ fn div_cx125_scan_lists_nested_parens() {
 
 #[test]
 fn div_cx125_forward_comment_line_and_block_styles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 8 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -204,7 +194,6 @@ fn div_cx125_forward_comment_line_and_block_styles() {
 
 #[test]
 fn div_cx125_syntax_ppss_cached_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0 nil nil nil nil nil 0 nil nil nil nil) (1 1 12 nil nil nil 0 nil nil (1) nil) (1 1 17 nil nil nil 0 nil nil (1) nil) (2 31 36 nil nil nil 0 nil nil (1 31) nil) (3 58 59 nil nil nil 0 nil nil (1 31 58) nil))""#
     ]];
@@ -224,7 +213,6 @@ fn div_cx125_syntax_ppss_cached_state() {
 
 #[test]
 fn div_cx125_word_motion_with_custom_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (15 31 16 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -247,7 +235,6 @@ fn div_cx125_word_motion_with_custom_syntax() {
 
 #[test]
 fn div_cx125_syntax_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

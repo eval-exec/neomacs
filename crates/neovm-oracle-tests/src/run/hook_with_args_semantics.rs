@@ -7,12 +7,9 @@
 //! hooks.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_run_hook_with_args_function_value_and_final_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil)
       (hook (lambda (x y)
@@ -29,8 +26,6 @@ fn oracle_run_hook_with_args_function_value_and_final_value() {
 
 #[test]
 fn oracle_run_hook_until_success_and_failure_stop_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((success-log nil)
       (failure-log nil)
@@ -60,8 +55,6 @@ fn oracle_run_hook_until_success_and_failure_stop_semantics() {
 
 #[test]
 fn oracle_run_hook_with_args_local_t_ordering_for_stop_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (defvar neovm--rhwa-success nil)

@@ -3,8 +3,6 @@
 //! abstract arithmetic, abstract comparison, transfer functions for assignments,
 //! abstract interpretation of loops with widening, and reaching definitions analysis.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_abstract_interp_sign_domain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sign domain: bot < {neg, zero, pos} < top
     // Test join (least upper bound) and meet (greatest lower bound)
     let form = r#"(progn
@@ -96,8 +92,6 @@ fn oracle_prop_abstract_interp_sign_domain() {
 
 #[test]
 fn oracle_prop_abstract_interp_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Abstract addition, subtraction, multiplication over sign domain
     let form = r#"(progn
   ;; Abstract addition
@@ -198,8 +192,6 @@ fn oracle_prop_abstract_interp_arithmetic() {
 
 #[test]
 fn oracle_prop_abstract_interp_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Abstract comparison operators: <, >, <=, >=, =, /=
     // Returns 'true, 'false, or 'maybe
     let form = r#"(progn
@@ -288,8 +280,6 @@ fn oracle_prop_abstract_interp_comparison() {
 
 #[test]
 fn oracle_prop_abstract_interp_transfer_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An abstract state maps variables to abstract values.
     // Transfer functions update the state for assignment statements.
     let form = r#"(progn
@@ -418,8 +408,6 @@ fn oracle_prop_abstract_interp_transfer_functions() {
 
 #[test]
 fn oracle_prop_abstract_interp_loop_widening() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate abstract interpretation of a simple loop with widening.
     // Program:
     //   x = 0
@@ -568,8 +556,6 @@ fn oracle_prop_abstract_interp_loop_widening() {
 
 #[test]
 fn oracle_prop_abstract_interp_reaching_defs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reaching definitions: track which definitions (assignment sites) can
     // reach each program point. Forward dataflow analysis.
     let form = r#"(progn
@@ -725,8 +711,6 @@ fn oracle_prop_abstract_interp_reaching_defs() {
 
 #[test]
 fn oracle_prop_abstract_interp_multi_var_program() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interpret a small program abstractly and check final state
     let form = r#"(progn
   ;; Abstract arithmetic

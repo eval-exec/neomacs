@@ -5,8 +5,6 @@
 //! FORCE creating spaces, combined with `current-column`, interactive
 //! column tracking, and practical column-based editing operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_move_to_column_tab_stop_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tabs expand to next tab stop. move-to-column without FORCE lands at
     // the nearest reachable column. Test all positions within a tab span.
     let form = r#"(with-temp-buffer
@@ -56,8 +52,6 @@ fn oracle_prop_move_to_column_tab_stop_interactions() {
 
 #[test]
 fn oracle_prop_move_to_column_force_pad_short_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When FORCE is non-nil and the line is shorter than the target column,
     // spaces are inserted to reach the target. Verify buffer modification,
     // returned value, and that other lines are not affected.
@@ -113,8 +107,6 @@ fn oracle_prop_move_to_column_force_pad_short_lines() {
 
 #[test]
 fn oracle_prop_move_to_column_col_vs_char_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate that column number differs from character position when
     // tabs and control characters are present. Build a detailed mapping.
     let form = r#"(with-temp-buffer
@@ -175,8 +167,6 @@ fn oracle_prop_move_to_column_col_vs_char_position() {
 
 #[test]
 fn oracle_prop_move_to_column_different_tab_widths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test move-to-column behavior with tab-width 2, 4, and 8 on the
     // same tab-containing text.
     let form = r#"(let ((results nil))
@@ -211,8 +201,6 @@ fn oracle_prop_move_to_column_different_tab_widths() {
 
 #[test]
 fn oracle_prop_move_to_column_rectangle_extract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use move-to-column to extract a "rectangle" of text (columns C1..C2)
     // from each line, simulating rectangle-kill.
     let form = r#"(progn
@@ -260,8 +248,6 @@ fn oracle_prop_move_to_column_rectangle_extract() {
 
 #[test]
 fn oracle_prop_move_to_column_force_then_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use FORCE to reach a column, then insert text there. Verify the
     // resulting buffer content and column positions.
     let form = r#"(with-temp-buffer
@@ -315,8 +301,6 @@ fn oracle_prop_move_to_column_force_then_insert() {
 
 #[test]
 fn oracle_prop_move_to_column_track_through_edits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track how current-column changes as we insert and delete characters,
     // and verify move-to-column finds the right position after edits.
     let form = r#"(with-temp-buffer
@@ -373,8 +357,6 @@ fn oracle_prop_move_to_column_track_through_edits() {
 
 #[test]
 fn oracle_prop_move_to_column_return_value_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The return value of move-to-column is the column actually reached.
     // Verify this carefully for: exact match, overshoot (tab), undershoot
     // (short line), FORCE cases.

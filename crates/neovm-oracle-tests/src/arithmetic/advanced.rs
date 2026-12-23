@@ -2,8 +2,6 @@
 //! division-by-zero semantics, mod vs %, ash edge cases, combined bitwise ops,
 //! expt edge cases, rounding functions, and near-fixnum-boundary arithmetic.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_arith_adv_mixed_int_float_promotion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Integer + float promotes to float; verify exact results and types
     let form = r#"(let ((results nil))
                     ;; int + float -> float
@@ -40,8 +36,6 @@ fn oracle_prop_arith_adv_mixed_int_float_promotion() {
 
 #[test]
 fn oracle_prop_arith_adv_float_integer_division_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Integer division truncates toward zero; float division gives exact result
     let form = "(list
                   (/ 7 2)       ;; 3 (truncated)
@@ -63,8 +57,6 @@ fn oracle_prop_arith_adv_float_integer_division_semantics() {
 
 #[test]
 fn oracle_prop_arith_adv_division_by_zero_integer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Integer division by zero signals arith-error
     let form = "(condition-case err
                   (/ 42 0)
@@ -76,8 +68,6 @@ fn oracle_prop_arith_adv_division_by_zero_integer() {
 
 #[test]
 fn oracle_prop_arith_adv_division_by_zero_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Float division by zero produces infinity, not an error
     // 1.0 / 0.0 -> 1.0e+INF; -1.0 / 0.0 -> -1.0e+INF
     let form = "(list
@@ -91,8 +81,6 @@ fn oracle_prop_arith_adv_division_by_zero_float() {
 
 #[test]
 fn oracle_prop_arith_adv_mod_by_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mod by zero signals arith-error; % by zero also
     let form = "(list
                   (condition-case err (% 10 0) (arith-error 'pct-caught))
@@ -108,8 +96,6 @@ fn oracle_prop_arith_adv_mod_by_zero() {
 
 #[test]
 fn oracle_prop_arith_adv_mod_vs_percent_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Key difference: % truncates toward zero, mod rounds toward -infinity
     // (% -7 3) = -1 but (mod -7 3) = 2
     // (% 7 -3) = 1 but (mod 7 -3) = -2
@@ -128,8 +114,6 @@ fn oracle_prop_arith_adv_mod_vs_percent_negative() {
 
 #[test]
 fn oracle_prop_arith_adv_mod_float_negative() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mod with floats follows same sign-of-divisor rule
     let form = "(list
                   (mod 7.5 3.0)
@@ -148,8 +132,6 @@ fn oracle_prop_arith_adv_mod_float_negative() {
 
 #[test]
 fn oracle_prop_arith_adv_ash_large_shifts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Large left shifts, negative value shifts, shift of zero
     let form = "(list
                   (ash 1 20)         ;; 1048576
@@ -168,8 +150,6 @@ fn oracle_prop_arith_adv_ash_large_shifts() {
 
 #[test]
 fn oracle_prop_arith_adv_ash_power_of_two() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ash 1 n == 2^n; verify with expt
     let form = "(let ((results nil))
                   (dolist (n '(0 1 2 3 4 5 8 10 16 20))
@@ -183,8 +163,6 @@ fn oracle_prop_arith_adv_ash_power_of_two() {
 
 #[test]
 fn oracle_prop_arith_adv_bignum_results_remain_integers_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU data.c arithmetic promotes overflow and large shifts to GMP-backed
     // bignums; those results are still integers and must be accepted by
     // integer primitives such as `logcount` and `number-to-string`.
@@ -209,8 +187,6 @@ fn oracle_prop_arith_adv_bignum_results_remain_integers_like_gnu() {
 
 #[test]
 fn oracle_prop_arith_adv_bitwise_combined_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex bitwise: implement a simple bit-field packer/unpacker
     let form = "(let ((pack (lambda (r g b)
                     ;; Pack RGB into single integer: R<<16 | G<<8 | B
@@ -234,8 +210,6 @@ fn oracle_prop_arith_adv_bitwise_combined_operations() {
 
 #[test]
 fn oracle_prop_arith_adv_bitwise_demorgan_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify De Morgan's laws in a chain and XOR properties
     let form = "(let ((a #xABCD) (b #x1234) (c #x5678))
                   (list
@@ -265,8 +239,6 @@ fn oracle_prop_arith_adv_bitwise_demorgan_chain() {
 
 #[test]
 fn oracle_prop_arith_adv_expt_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(list
                   ;; Integer base and exponent
                   (expt 2 10)       ;; 1024
@@ -288,8 +260,6 @@ fn oracle_prop_arith_adv_expt_combinations() {
 
 #[test]
 fn oracle_prop_arith_adv_expt_negative_exponent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Negative exponents with integer base require float result
     let form = "(list
                   (expt 2 -1)     ;; 0 (integer truncation!)
@@ -308,8 +278,6 @@ fn oracle_prop_arith_adv_expt_negative_exponent() {
 
 #[test]
 fn oracle_prop_arith_adv_rounding_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematic test of all four rounding modes on key values
     let form = "(let ((vals '(2.0 2.3 2.5 2.7 3.5 -2.0 -2.3 -2.5 -2.7 -3.5 0.0 0.5 -0.5)))
                   (mapcar (lambda (v)
@@ -327,8 +295,6 @@ fn oracle_prop_arith_adv_rounding_comprehensive() {
 
 #[test]
 fn oracle_prop_arith_adv_rounding_with_divisor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // floor/ceiling/round/truncate with two-argument form (divisor)
     let form = "(list
                   ;; floor(n, d) = floor(n/d)
@@ -356,8 +322,6 @@ fn oracle_prop_arith_adv_rounding_with_divisor() {
 
 #[test]
 fn oracle_prop_arith_adv_bankers_rounding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Banker's rounding (round half to even) is Emacs's behavior
     let form = "(list
                   (round 0.5)   ;; 0 (even)
@@ -380,8 +344,6 @@ fn oracle_prop_arith_adv_bankers_rounding() {
 
 #[test]
 fn oracle_prop_arith_adv_large_number_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Operations with large numbers near typical fixnum limits
     let form = "(let ((big 536870911)    ;; 2^29 - 1 (30-bit fixnum max)
                       (big2 1073741823)) ;; 2^30 - 1
@@ -403,8 +365,6 @@ fn oracle_prop_arith_adv_large_number_operations() {
 
 #[test]
 fn oracle_prop_arith_adv_complex_expression_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex nested arithmetic expression combining many operations
     let form = "(let ((a 17) (b 5) (c 3) (d 2.0))
                   (list

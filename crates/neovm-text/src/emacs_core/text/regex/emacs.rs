@@ -247,7 +247,8 @@ pub struct CompiledPattern {
 
     /// Fast rejection map: fastmap[c] is true if the pattern can start
     /// with byte c.  Used by `re_search` to skip non-matching positions.
-    pub fastmap: [bool; 256],
+    /// Paired with its lazy searcher inside [`ByteSetTable`].
+    pub fastmap: ByteSetTable,
 
     /// The fastmap a case-folded search over MULTIBYTE text consults, indexed
     /// by the leading code of the TRANSLATED character (GNU `re_search_2`).
@@ -263,9 +264,6 @@ pub struct CompiledPattern {
     /// The tiny ASCII candidate set used by memchr, derived on first use.
     /// Rebuilt with the fastmap, including syntax-table recomputation.
     sparse_ascii_fastmap: std::cell::OnceCell<Option<SparseAsciiFastmap>>,
-
-    /// Scans for the candidates of `fastmap`. Rebuilt with it.
-    fastmap_searcher: SmallSetSearcher,
 
     /// How a case-folded search finds its next candidate: `TRANSLATE` folded
     /// into the fastmap once, per text representation (see
@@ -399,7 +397,7 @@ pub struct CompiledPattern {
     /// ever match short strings, and building the scanner cost the byte
     /// compiler 6M instructions per file for 100 patterns that never
     /// searched a buffer.
-    pub(crate) prefilter: std::cell::OnceCell<Option<LiteralPrefilter>>,
+    pub(crate) prefilter: TickedCache<Option<std::rc::Rc<LiteralPrefilter>>>,
 
     /// Immutable whole-literal codes for bounded folded searches (CL2 knob).
     short_literal: Option<short_literal::Literal>,
@@ -437,7 +435,8 @@ pub struct CompiledPattern {
 
     /// Fast rejection map: fastmap[c] is true if the pattern can start
     /// with byte c.  Used by `re_search` to skip non-matching positions.
-    pub fastmap: [bool; 256],
+    /// Paired with its lazy searcher inside [`ByteSetTable`].
+    pub fastmap: ByteSetTable,
 
     /// The fastmap a case-folded search over MULTIBYTE text consults, indexed
     /// by the leading code of the TRANSLATED character (GNU `re_search_2`).
@@ -453,9 +452,6 @@ pub struct CompiledPattern {
     /// The tiny ASCII candidate set used by memchr, derived on first use.
     /// Rebuilt with the fastmap, including syntax-table recomputation.
     sparse_ascii_fastmap: std::cell::OnceCell<Option<SparseAsciiFastmap>>,
-
-    /// Scans for the candidates of `fastmap`. Rebuilt with it.
-    fastmap_searcher: SmallSetSearcher,
 
     /// How a case-folded search finds its next candidate: `TRANSLATE` folded
     /// into the fastmap once, per text representation (see
@@ -589,7 +585,7 @@ pub struct CompiledPattern {
     /// ever match short strings, and building the scanner cost the byte
     /// compiler 6M instructions per file for 100 patterns that never
     /// searched a buffer.
-    pub prefilter: std::cell::OnceCell<Option<LiteralPrefilter>>,
+    pub prefilter: TickedCache<Option<std::rc::Rc<LiteralPrefilter>>>,
 
     /// Immutable whole-literal codes for bounded folded searches (CL2 knob).
     short_literal: Option<short_literal::Literal>,
@@ -620,6 +616,23 @@ impl CompiledPattern {
         &self.buffer
     }
 
+    #[inline]
+    fn translation_cache_validity(&self) -> CacheValidity {
+        match self.translate.as_ref() {
+            Some(table) => table.cache_validity(),
+            None => CacheValidity::Permanent,
+        }
+    }
+
+    /// Clone this pattern with bytecode fusion disabled (`buffer_sealed = false`),
+    /// so benchmarks can cross-check fused matchers against the plain checked loop.
+    #[cfg(feature = "regex-bench")]
+    pub(crate) fn unsealed(&self) -> Self {
+        let mut plain = self.clone();
+        plain.buffer_sealed = false;
+        plain
+    }
+
     fn sparse_ascii_fastmap(&self) -> Option<SparseAsciiFastmap> {
         *self
             .sparse_ascii_fastmap
@@ -627,11 +640,21 @@ impl CompiledPattern {
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    /// The multi-literal prefilter, built now if it was not yet.
-    pub(crate) fn literal_prefilter(&self) -> Option<&LiteralPrefilter> {
-        self.prefilter
-            .get_or_init(|| build_literal_prefilter(self))
-            .as_ref()
+    /// The multi-literal prefilter, built now if it was not yet (or rebuilt if
+    /// a live char-table translation changed since it was derived).
+    pub(crate) fn literal_prefilter(&self) -> Option<std::rc::Rc<LiteralPrefilter>> {
+        let validity = self.translation_cache_validity();
+        self.prefilter.get_or_init_valid(validity, || {
+            build_literal_prefilter(self).map(std::rc::Rc::new)
+        })
+    }
+
+    /// The already-built multi-literal prefilter if still valid for the current
+    /// char-table write tick; never builds a new one.
+    #[inline]
+    fn cached_literal_prefilter(&self) -> Option<std::rc::Rc<LiteralPrefilter>> {
+        let validity = self.translation_cache_validity();
+        self.prefilter.get_valid(validity).flatten()
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -640,15 +663,25 @@ impl CompiledPattern {
     /// literal prefilter's policy).  `None`: not built yet and this search is
     /// short -- use the per-character loop.
     #[inline]
-    fn folded_scan(&self, table: &CaseTranslation, may_build: bool) -> Option<&FoldedScan> {
+    fn folded_scan(
+        &self,
+        table: &CaseTranslation,
+        may_build: bool,
+    ) -> Option<std::rc::Rc<FoldedScan>> {
+        let validity = table.cache_validity();
         let cell = match TextRepr::of(self.target_multibyte) {
             TextRepr::Unibyte => &self.folded_scans.unibyte,
             TextRepr::Multibyte => &self.folded_scans.multibyte,
         };
-        match cell.get() {
-            Some(scan) => Some(scan),
-            None if may_build => Some(cell.get_or_init(|| build_folded_scan(self, table))),
-            None => None,
+        if let Some(scan) = cell.get_valid(validity) {
+            return Some(scan);
+        }
+        if may_build {
+            Some(cell.get_or_init_valid(validity, || {
+                std::rc::Rc::new(build_folded_scan(self, table))
+            }))
+        } else {
+            None
         }
     }
 }
@@ -770,18 +803,102 @@ impl LiteralPrefilter {
     }
 }
 
+/// Validity stamp for a lazily derived search accelerator on [`CompiledPattern`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CacheValidity {
+    /// Derived from immutable data (no live char-table): valid forever.
+    Permanent,
+    /// Derived from a live Lisp char-table at this `char_table_write_tick()`.
+    CharTableTick(u64),
+}
+
+/// Lazily initialized accelerator that self-invalidates whenever a live
+/// char-table translation advances `char_table_write_tick()`.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) struct TickedCache<T> {
+    slot: std::cell::RefCell<Option<(CacheValidity, T)>>,
+}
+
+impl<T> Default for TickedCache<T> {
+    fn default() -> Self {
+        Self {
+            slot: std::cell::RefCell::new(None),
+        }
+    }
+}
+
+impl<T> TickedCache<T> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn from_permanent(value: T) -> Self {
+        Self {
+            slot: std::cell::RefCell::new(Some((CacheValidity::Permanent, value))),
+        }
+    }
+
+    #[inline]
+    fn get_valid(&self, expected: CacheValidity) -> Option<T>
+    where
+        T: Clone,
+    {
+        let borrow = self.slot.borrow();
+        let (validity, value) = borrow.as_ref()?;
+        (*validity == expected).then(|| value.clone())
+    }
+
+    #[inline]
+    fn get_or_init_valid(&self, expected: CacheValidity, build: impl FnOnce() -> T) -> T
+    where
+        T: Clone,
+    {
+        if let Some(existing) = self.get_valid(expected) {
+            return existing;
+        }
+        let built = build();
+        *self.slot.borrow_mut() = Some((expected, built.clone()));
+        built
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn peek_cached(&self) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.slot.borrow().as_ref().map(|(_, value)| value.clone())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CaseTranslation {
-    /// Translations for codes 0..256, filled ON DEMAND when backed by a
-    /// char-table (see [`CaseTranslation::from_char_table_with_symbols`]).
+    backing: CaseTranslationBacking,
+}
+
+#[derive(Clone, Debug)]
+enum CaseTranslationBacking {
+    /// Immutable standard case folding (`0..256` precomputed; never invalidated
+    /// by char-table writes).
+    Standard([u32; 256]),
+    /// Live Lisp char-table with write-tick-validated memos for both `0..256`
+    /// and `>= 256`.
+    CharTable(CharTableTranslation),
+}
+
+#[derive(Clone, Debug)]
+struct CharTableTranslation {
+    table: neovm_value::value::Value,
+    symbol_mode: SymbolMode,
+    /// `char_table_write_tick()` at which `byte` slots were last validated.
+    byte_tick: std::cell::Cell<u64>,
+    /// Translations for codes `0..256`, filled ON DEMAND and cleared whenever
+    /// `char_table_write_tick()` moves past `byte_tick`.
     /// [`CASE_TRANSLATION_UNFILLED`] marks a slot not yet computed.
     byte: [std::cell::Cell<u32>; 256],
-    table: Option<neovm_value::value::Value>,
-    symbol_mode: SymbolMode,
     /// Memo for codes from 256 up when backed by a char-table, allocated on
     /// the first such code (see [`WideTranslationMemo`]).
     wide: std::cell::OnceCell<Box<WideTranslationMemo>>,
-    /// [`CaseTranslation::ascii_preimage`] of a char-table, and the
+    /// [`CaseTranslation::ascii_preimage`] of this char-table, and the
     /// char-table write tick it was computed at.
     ascii_preimage_memo: std::cell::Cell<Option<(u64, AsciiPreimage)>>,
 }
@@ -863,23 +980,46 @@ impl CaseTranslation {
     /// Cached translators retain their Lisp table through the regexp root group.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn symbol_mode(&self) -> SymbolMode {
-        self.symbol_mode
+        match &self.backing {
+            CaseTranslationBacking::Standard(_) => SymbolMode::Bare,
+            CaseTranslationBacking::CharTable(ct) => ct.symbol_mode,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_char_table(&self) -> bool {
+        matches!(self.backing, CaseTranslationBacking::CharTable(_))
+    }
+
+    #[inline]
+    pub(super) fn char_table_value(&self) -> Option<neovm_value::value::Value> {
+        match &self.backing {
+            CaseTranslationBacking::Standard(_) => None,
+            CaseTranslationBacking::CharTable(ct) => Some(ct.table),
+        }
+    }
+
+    #[inline]
+    fn cache_validity(&self) -> CacheValidity {
+        match &self.backing {
+            CaseTranslationBacking::Standard(_) => CacheValidity::Permanent,
+            CaseTranslationBacking::CharTable(_) => {
+                CacheValidity::CharTableTick(crate::emacs_core::chartable::char_table_write_tick())
+            }
+        }
     }
 
     #[doc(hidden)]
     pub fn gc_root(&self) -> Option<Value> {
-        self.table
+        self.char_table_value()
     }
 
     /// Which characters this translation maps into ASCII, as the matcher
     /// and the per-character scans read it NOW.
     ///
-    /// A char-table translation reads its codes below 256 through the byte
-    /// memo, which freezes a slot at first use, and the rest through the wide
-    /// memo, which follows the char-table write tick; the table itself can be
-    /// edited in place.  So the answer holds until the next char-table write:
-    /// it is memoized by the write tick, and every search asks again.  Asking
-    /// fills the ASCII slots of the byte memo.
+    /// For a live char-table translation, both the `0..256` byte memo and the
+    /// `>= 256` wide memo follow `char_table_write_tick()`, so the answer holds
+    /// until the next char-table write and is memoized by that tick.
     #[inline]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn ascii_preimage(&self) -> AsciiPreimage {
@@ -901,16 +1041,16 @@ impl CaseTranslation {
 
     #[inline]
     fn ascii_preimage_for(&self, walk: CharTableWalk) -> AsciiPreimage {
-        if self.symbol_mode == SymbolMode::Positioned {
-            return AsciiPreimage::Unknown;
-        }
-        match self.table {
-            None => AsciiPreimage::AsciiOnly,
-            Some(table) => {
+        match &self.backing {
+            CaseTranslationBacking::Standard(_) => AsciiPreimage::AsciiOnly,
+            CaseTranslationBacking::CharTable(ct) => {
+                if ct.symbol_mode == SymbolMode::Positioned {
+                    return AsciiPreimage::Unknown;
+                }
                 let tick = crate::emacs_core::chartable::char_table_write_tick();
-                match self.ascii_preimage_memo.get() {
+                match ct.ascii_preimage_memo.get() {
                     Some((at, preimage)) if at == tick => preimage,
-                    _ => self.recheck_ascii_preimage(table, tick, walk),
+                    _ => self.recheck_ascii_preimage(ct, tick, walk),
                 }
             }
         }
@@ -920,23 +1060,16 @@ impl CaseTranslation {
     #[inline(never)]
     fn recheck_ascii_preimage(
         &self,
-        table: neovm_value::value::Value,
+        ct: &CharTableTranslation,
         tick: u64,
         walk: CharTableWalk,
     ) -> AsciiPreimage {
-        let Some(folds_into_ascii) = char_table_folds_into_ascii(&table, tick, walk) else {
+        let Some(folds_into_ascii) = char_table_folds_into_ascii(&ct.table, tick, walk) else {
             // Not worth a walk: answer for this search only.
             return AsciiPreimage::Unknown;
         };
         let ascii_escapes = (0..0x80u32).any(|c| self.translate(c) >= 0x80);
-        // A frozen slot is what the matcher reads for these codes; an unfilled
-        // one will be filled from the table as it is now, which the walk
-        // below covers.
-        let frozen_latin1_into_ascii = self.byte[0x80..].iter().any(|slot| {
-            let translated = slot.get();
-            translated != CASE_TRANSLATION_UNFILLED && translated < 0x80
-        });
-        let preimage = if ascii_escapes || frozen_latin1_into_ascii || folds_into_ascii {
+        let preimage = if ascii_escapes || folds_into_ascii {
             AsciiPreimage::Unknown
         } else {
             AsciiPreimage::AsciiOnly
@@ -947,7 +1080,7 @@ impl CaseTranslation {
             tick,
             "case-canon char-table ASCII preimage"
         );
-        self.ascii_preimage_memo.set(Some((tick, preimage)));
+        ct.ascii_preimage_memo.set(Some((tick, preimage)));
         preimage
     }
 }
@@ -1013,6 +1146,53 @@ fn char_table_folds_into_ascii(
     Some(folds)
 }
 
+impl CharTableTranslation {
+    #[cold]
+    #[inline(never)]
+    fn invalidate_byte_memo(&self, tick: u64) {
+        for slot in &self.byte {
+            slot.set(CASE_TRANSLATION_UNFILLED);
+        }
+        self.byte_tick.set(tick);
+    }
+
+    #[inline]
+    fn byte_slot(&self, c: usize) -> Option<u32> {
+        let slot = self.byte.get(c)?;
+        let tick = crate::emacs_core::chartable::char_table_write_tick();
+        if self.byte_tick.get() != tick {
+            self.invalidate_byte_memo(tick);
+        }
+        let cached = slot.get();
+        if cached != CASE_TRANSLATION_UNFILLED {
+            return Some(cached);
+        }
+        let translated = crate::emacs_core::chartable::translate_char_with_symbols(
+            &self.table,
+            c as i64,
+            self.symbol_mode,
+        ) as u32;
+        slot.set(translated);
+        Some(translated)
+    }
+
+    #[inline]
+    fn peek_byte_live(&self, byte: u8) -> u32 {
+        let tick = crate::emacs_core::chartable::char_table_write_tick();
+        if self.byte_tick.get() == tick {
+            let cached = self.byte[byte as usize].get();
+            if cached != CASE_TRANSLATION_UNFILLED {
+                return cached;
+            }
+        }
+        crate::emacs_core::chartable::translate_char_with_symbols(
+            &self.table,
+            byte as i64,
+            self.symbol_mode,
+        ) as u32
+    }
+}
+
 impl CaseTranslation {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn standard() -> Self {
@@ -1030,32 +1210,19 @@ impl CaseTranslation {
                 byte
             };
         }
-        let byte = STANDARD_BYTE.with(|b| std::array::from_fn(|i| std::cell::Cell::new(b[i])));
+        let byte = STANDARD_BYTE.with(|b| *b);
         Self {
-            byte,
-            table: None,
-            symbol_mode: SymbolMode::Bare,
-            wide: std::cell::OnceCell::new(),
-            ascii_preimage_memo: std::cell::Cell::new(None),
+            backing: CaseTranslationBacking::Standard(byte),
         }
     }
 
-    /// A translation backed by a buffer's case-canon char-table.
+    /// A translation backed by a live Lisp case-canon char-table.
     ///
-    /// Slots are filled ON DEMAND. Eagerly translating all 256 codes here cost
-    /// 256 `ct_lookup` calls per construction, and `buffer_search_translation`
-    /// builds one of these on EVERY case-folded `looking_at` /
-    /// `re-search-forward` -- which font-lock issues thousands of times, each
-    /// typically examining a handful of characters. A profile put
-    /// `ct_lookup` at 4.29% of a font-lock scroll with this its largest
-    /// single consumer.
-    ///
-    /// Filling on demand is strictly less work at every match length (k
-    /// distinct codes examined costs k lookups, never 256) and is exactly as
-    /// sound as the eager fill: the memo lives and dies with this instance, so
-    /// it cannot outlive the table the way an identity-keyed cache could.
-    /// `standard()` above already applied the same lesson to the constant
-    /// table; this path was simply missed.
+    /// Both the `0..256` byte memo and the `>= 256` wide memo are filled ON
+    /// DEMAND and invalidated whenever `char_table_write_tick()` advances, so
+    /// in-place mutations via `aset` / `set-char-table-range` are observed
+    /// immediately even when this `CaseTranslation` is reused across searches
+    /// in `LITERAL_TRT_CACHE` or `LISP_REGEX_PATTERN_CACHE`.
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_char_table(table: neovm_value::value::Value) -> Self {
@@ -1065,32 +1232,35 @@ impl CaseTranslation {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_char_table_with_symbols(table: Value, mode: SymbolMode) -> Self {
         Self {
-            byte: std::array::from_fn(|_| std::cell::Cell::new(CASE_TRANSLATION_UNFILLED)),
-            table: Some(table),
-            symbol_mode: mode,
-            wide: std::cell::OnceCell::new(),
-            ascii_preimage_memo: std::cell::Cell::new(None),
+            backing: CaseTranslationBacking::CharTable(CharTableTranslation {
+                table,
+                symbol_mode: mode,
+                byte_tick: std::cell::Cell::new(
+                    crate::emacs_core::chartable::char_table_write_tick(),
+                ),
+                byte: std::array::from_fn(|_| std::cell::Cell::new(CASE_TRANSLATION_UNFILLED)),
+                wide: std::cell::OnceCell::new(),
+                ascii_preimage_memo: std::cell::Cell::new(None),
+            }),
         }
     }
 
-    /// Translation for a code below 256, computing and memoizing it on a miss.
+    /// Read the live translation for `byte` without populating an unfilled
+    /// `0..256` memo slot.
     #[inline]
-    fn byte_slot(&self, c: usize) -> Option<u32> {
-        let slot = self.byte.get(c)?;
-        let cached = slot.get();
-        if cached != CASE_TRANSLATION_UNFILLED {
-            return Some(cached);
+    pub(super) fn peek_byte_live(&self, byte: u8) -> u32 {
+        match &self.backing {
+            CaseTranslationBacking::Standard(bytes) => bytes[byte as usize],
+            CaseTranslationBacking::CharTable(ct) => ct.peek_byte_live(byte),
         }
-        let translated = match self.table {
-            Some(table) => crate::emacs_core::chartable::translate_char_with_symbols(
-                &table,
-                c as i64,
-                self.symbol_mode,
-            ) as u32,
-            None => Self::canonicalize_char(c as u32),
-        };
-        slot.set(translated);
-        Some(translated)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn byte_slot_raw_for_test(&self, byte: u8) -> u32 {
+        match &self.backing {
+            CaseTranslationBacking::Standard(bytes) => bytes[byte as usize],
+            CaseTranslationBacking::CharTable(ct) => ct.byte[byte as usize].get(),
+        }
     }
 
     /// Inline for the codes below 256 (the per-byte search scans and the
@@ -1098,25 +1268,32 @@ impl CaseTranslation {
     #[inline]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn translate(&self, c: u32) -> u32 {
-        if let Some(translated) = self.byte_slot(c as usize) {
-            return translated;
+        match &self.backing {
+            CaseTranslationBacking::Standard(bytes) => {
+                if let Some(&translated) = bytes.get(c as usize) {
+                    return translated;
+                }
+                Self::canonicalize_char(c)
+            }
+            CaseTranslationBacking::CharTable(ct) => {
+                if let Some(translated) = ct.byte_slot(c as usize) {
+                    return translated;
+                }
+                self.translate_wide(ct, c)
+            }
         }
-        self.translate_wide(c)
     }
 
     #[inline(never)]
-    fn translate_wide(&self, c: u32) -> u32 {
-        if let Some(table) = self.table {
-            return self
-                .wide
-                .get_or_init(|| Box::new(WideTranslationMemo::new()))
-                .translate(&table, c, self.symbol_mode);
-        }
-        Self::canonicalize_char(c)
+    fn translate_wide(&self, ct: &CharTableTranslation, c: u32) -> u32 {
+        ct.wide
+            .get_or_init(|| Box::new(WideTranslationMemo::new()))
+            .translate(&ct.table, c, ct.symbol_mode)
     }
 
+    #[inline]
     fn translate_byte(&self, c: u8) -> u8 {
-        self.byte_slot(c as usize).unwrap_or(c as u32) as u8
+        self.translate(c as u32) as u8
     }
 
     fn canonicalize_char(c: u32) -> u32 {
@@ -1147,11 +1324,10 @@ impl CompiledPattern {
         Self {
             buffer: Vec::with_capacity(256),
             re_nsub: 0,
-            fastmap: [false; 256],
+            fastmap: ByteSetTable::default(),
             fastmap_translated: [false; 256],
             fastmap_accurate: false,
             sparse_ascii_fastmap: std::cell::OnceCell::new(),
-            fastmap_searcher: SmallSetSearcher::default(),
             folded_scans: FoldedScans::default(),
             suffix_literal: None,
             posix: false,
@@ -1168,7 +1344,7 @@ impl CompiledPattern {
             pike_eligible: false,
             buffer_sealed: false,
             rewind: RewindView::Buffer,
-            prefilter: std::cell::OnceCell::new(),
+            prefilter: TickedCache::default(),
             short_literal: None,
             simple_char_class_run: None,
             start_anchor: StartAnchor::None,
@@ -10113,34 +10289,34 @@ fn compile_fastmap(pattern: &mut CompiledPattern, syntax: &dyn SyntaxLookup) {
     // A cached skip set describes this exact map, including the active syntax
     // table. Leave it empty until a search actually needs the ASCII shortcut.
     pattern.sparse_ascii_fastmap.take();
-    pattern.fastmap_searcher = SmallSetSearcher::default();
     pattern.folded_scans = FoldedScans::default();
     let mut folded_multibyte_literal = false;
-    compile_fastmap_walk(pattern, syntax, &mut folded_multibyte_literal);
+    let mut fastmap = compile_fastmap_walk(pattern, syntax, &mut folded_multibyte_literal);
     // `fastmap_translated` is the walk's own map; the byte-indexed `fastmap`
     // additionally admits every non-ASCII leading byte when a leading
     // multibyte literal is case-folded (see the `Exactn` arm).
-    pattern.fastmap_translated = pattern.fastmap;
+    pattern.fastmap_translated = fastmap;
     if folded_multibyte_literal {
         for c in 128..256usize {
-            pattern.fastmap[c] = true;
+            fastmap[c] = true;
         }
     }
+    pattern.fastmap = ByteSetTable::new(fastmap);
 }
 
 fn compile_fastmap_walk(
     pattern: &mut CompiledPattern,
     syntax: &dyn SyntaxLookup,
     folded_multibyte_literal: &mut bool,
-) {
-    pattern.fastmap = [false; 256];
+) -> [bool; 256] {
+    let mut fastmap = [false; 256];
     pattern.can_be_null = false;
 
     let bytecode = &pattern.buffer;
     if bytecode.is_empty() {
         pattern.can_be_null = true;
         pattern.fastmap_accurate = true;
-        return;
+        return fastmap;
     }
 
     let case_fold = pattern.translate.is_some();
@@ -10186,14 +10362,14 @@ fn compile_fastmap_walk(
                         break;
                     }
                     let first = bytecode[pc];
-                    pattern.fastmap[first as usize] = true;
+                    fastmap[first as usize] = true;
                     // GNU `analyze_first': "Cover the case of matching a raw
                     // char in a multibyte regexp against unibyte" -- the
                     // eight-bit character's own byte is a candidate too.
                     if pattern.multibyte && (first == 0xC0 || first == 0xC1) {
                         let (c, _) = emacs_char::string_char(&bytecode[pc..]);
                         if emacs_char::char_byte8_p(c.code()) {
-                            pattern.fastmap[emacs_char::char_to_byte8(c.code()) as usize] = true;
+                            fastmap[emacs_char::char_to_byte8(c.code()) as usize] = true;
                         }
                     }
                     if !pattern.multibyte && first >= 0x80 {
@@ -10201,7 +10377,7 @@ fn compile_fastmap_walk(
                         // matches multibyte text as its eight-bit character,
                         // so its leading code is a candidate too.
                         let byte8 = emacs_char::byte8_to_char(first);
-                        pattern.fastmap[emacs_char::char_leading_code(byte8) as usize] = true;
+                        fastmap[emacs_char::char_leading_code(byte8) as usize] = true;
                     }
                     if case_fold {
                         if first >= 0x80 {
@@ -10220,7 +10396,7 @@ fn compile_fastmap_walk(
                                 *folded_multibyte_literal = true;
                             } else {
                                 for c in 128..256usize {
-                                    pattern.fastmap[c] = true;
+                                    fastmap[c] = true;
                                 }
                             }
                         } else {
@@ -10234,8 +10410,8 @@ fn compile_fastmap_walk(
                                 .next()
                                 .unwrap_or(first as char)
                                 as u8;
-                            pattern.fastmap[upper as usize] = true;
-                            pattern.fastmap[lower as usize] = true;
+                            fastmap[upper as usize] = true;
+                            fastmap[lower as usize] = true;
                         }
                     }
                     break; // This opcode consumes input — done on this path.
@@ -10245,7 +10421,7 @@ fn compile_fastmap_walk(
                     // Matches any character except newline.
                     for c in 0..256usize {
                         if c != b'\n' as usize {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                         }
                     }
                     break;
@@ -10263,14 +10439,13 @@ fn compile_fastmap_walk(
                             && pc + c / 8 < bytecode.len()
                             && (bytecode[pc + c / 8] >> (c % 8)) & 1 != 0
                         {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                             // GNU `analyze_first': "To match raw bytes (in
                             // the 80..ff range) against multibyte strings,
                             // add their leading bytes to the fastmap."
                             if c >= 0x80 {
                                 let byte8 = emacs_char::byte8_to_char(c as u8);
-                                pattern.fastmap[emacs_char::char_leading_code(byte8) as usize] =
-                                    true;
+                                fastmap[emacs_char::char_leading_code(byte8) as usize] = true;
                             }
                         }
                     }
@@ -10278,7 +10453,7 @@ fn compile_fastmap_walk(
                     // allow all non-ASCII leading bytes in the fastmap.
                     if pattern.multibyte_charsets.contains_key(&charset_op_pos) {
                         for c in 128..256usize {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                         }
                     }
                     // POSIX classes.  The bitmap only holds the fixed-set
@@ -10302,7 +10477,7 @@ fn compile_fastmap_walk(
                             // cache is not keyed on non-folded case tables; keep
                             // all ASCII candidates open for the match-time check.
                             for c in 0..0x80usize {
-                                pattern.fastmap[c] = true;
+                                fastmap[c] = true;
                             }
                         } else {
                             for c in 0u8..0x80 {
@@ -10313,15 +10488,15 @@ fn compile_fastmap_walk(
                                     syntax,
                                     PosixClassCaseMode::Sensitive,
                                 ) {
-                                    pattern.fastmap[c as usize] = true;
+                                    fastmap[c as usize] = true;
                                     if let Some(table) = &pattern.translate {
-                                        pattern.fastmap[table.translate_byte(c) as usize] = true;
+                                        fastmap[table.translate_byte(c) as usize] = true;
                                     }
                                 }
                             }
                         }
                         for c in 128..256usize {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                         }
                     }
                     break;
@@ -10340,7 +10515,7 @@ fn compile_fastmap_walk(
                             false
                         };
                         if !in_set {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                         }
                     }
                     // GNU `analyze_first_fastmap` treats any `charset_not`
@@ -10351,7 +10526,7 @@ fn compile_fastmap_walk(
                     // enough to avoid skipping candidates like `é` for
                     // `[^\x00-\xff]`.
                     for c in 128..256usize {
-                        pattern.fastmap[c] = true;
+                        fastmap[c] = true;
                     }
                     break;
                 }
@@ -10371,12 +10546,12 @@ fn compile_fastmap_walk(
                     // (regex-emacs.c:3483).
                     pattern.can_be_null = true;
                     pattern.fastmap_accurate = true;
-                    return;
+                    return fastmap;
                 }
 
                 RegexOp::CategorySpec | RegexOp::NotCategorySpec => {
                     // Categories are too dynamic to predict — allow all bytes.
-                    pattern.fastmap = [true; 256];
+                    fastmap = [true; 256];
                     break;
                 }
 
@@ -10404,7 +10579,7 @@ fn compile_fastmap_walk(
 
                 RegexOp::Duplicate => {
                     // Backreferences can match anything — set all.
-                    pattern.fastmap = [true; 256];
+                    fastmap = [true; 256];
                     break;
                 }
 
@@ -10489,6 +10664,7 @@ fn compile_fastmap_walk(
     }
 
     pattern.fastmap_accurate = true;
+    fastmap
 }
 
 // ---------------------------------------------------------------------------
@@ -10905,28 +11081,39 @@ enum FoldedScan {
     /// The candidates are exactly the positions holding one of 1-3 ASCII
     /// bytes: memchr finds them.
     Sparse(SparseAsciiFastmap),
-    /// The candidates are exactly the positions `p` with `accept[text[p]]`.
-    Table(Box<FoldedTable>),
+    /// The candidates are exactly the positions `p` with `table[text[p]]`.
+    Table(Box<ByteSetTable>),
     /// Candidacy needs a decoded character's translated leading code, or the
     /// translation is a char-table: keep the per-character loop.
     PerChar,
 }
 
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-/// A folded fastmap and the searcher over it; both are frozen when built.
-#[derive(Clone, Debug)]
-struct FoldedTable {
-    pub accept: [bool; 256],
-    searcher: SmallSetSearcher,
-}
-
 /// The case-folded candidate scans of one pattern, one per text
 /// representation: the multibyte scan is derived from `fastmap_translated`,
 /// the unibyte one from `fastmap`.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct FoldedScans {
-    unibyte: std::cell::OnceCell<FoldedScan>,
-    multibyte: std::cell::OnceCell<FoldedScan>,
+    unibyte: TickedCache<std::rc::Rc<FoldedScan>>,
+    multibyte: TickedCache<std::rc::Rc<FoldedScan>>,
+}
+
+impl Clone for FoldedScans {
+    fn clone(&self) -> Self {
+        let clone_slot = |slot: &TickedCache<std::rc::Rc<FoldedScan>>| {
+            let copied = slot
+                .slot
+                .borrow()
+                .as_ref()
+                .map(|(validity, rc)| (*validity, std::rc::Rc::new((**rc).clone())));
+            TickedCache {
+                slot: std::cell::RefCell::new(copied),
+            }
+        };
+        Self {
+            unibyte: clone_slot(&self.unibyte),
+            multibyte: clone_slot(&self.multibyte),
+        }
+    }
 }
 
 /// Fold `TRANSLATE` into the fastmap, once per pattern and representation.
@@ -10947,11 +11134,9 @@ struct FoldedScans {
 /// - The end of the text is tried by both, when in range.
 ///
 /// A case-canon char-table translation qualifies while it is `AsciiOnly`:
-/// asking fills its ASCII byte-memo slots, which the table then reads (and
-/// the matcher reads) as frozen from then on, exactly as the loops would
-/// after meeting those bytes; the unibyte table fills the other slots the
-/// same way.  A later char-table write can make it `Unknown`, so every
-/// search checks `ascii_preimage` before using a scan built here.
+/// both its `0..256` byte memo and the derived `FoldedScan` invalidate on
+/// `char_table_write_tick()`, and every search rechecks `ascii_preimage`
+/// before using a scan built here.
 #[cold]
 #[inline(never)]
 fn build_folded_scan(pattern: &CompiledPattern, table: &CaseTranslation) -> FoldedScan {
@@ -10960,7 +11145,7 @@ fn build_folded_scan(pattern: &CompiledPattern, table: &CaseTranslation) -> Fold
     match &scan {
         FoldedScan::Table(table) => tracing::debug!(
             target: "neovm::regex",
-            accepted_bytes = table.accept.iter().filter(|&&accepted| accepted).count(),
+            accepted_bytes = table.iter().filter(|&&accepted| accepted).count(),
             multibyte,
             "case-folded candidate scan: table"
         ),
@@ -10999,10 +11184,7 @@ fn fold_translation_into_fastmap(pattern: &CompiledPattern, table: &CaseTranslat
     }
     match sparse_ascii_fastmap(&accept) {
         Some(bytes) => FoldedScan::Sparse(bytes),
-        None => FoldedScan::Table(Box::new(FoldedTable {
-            accept,
-            searcher: SmallSetSearcher::default(),
-        })),
+        None => FoldedScan::Table(Box::new(ByteSetTable::new(accept))),
     }
 }
 
@@ -11426,16 +11608,17 @@ pub(crate) fn re_search_with_quit(
                         break 'scan None;
                     }
                     if pos == 0 || text[pos - 1] == b'\n' {
-                        let first_ok = !use_fastmap
-                            || pos >= text_len
-                            || match translate {
-                                Some(table) => {
-                                    pattern.fastmap[table.translate_byte(text[pos]) as usize]
-                                }
-                                None => pattern.fastmap[text[pos] as usize],
-                            };
-                        if first_ok && let Some(result) = try_candidate!(pos, end) {
-                            break 'scan Some((pos, result.1));
+                        if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                            if let Some(result) = try_candidate!(pos, end) {
+                                break 'scan Some((pos, result.1));
+                            }
+                        } else {
+                            candidate_polls = candidate_polls.wrapping_add(1);
+                            if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold()
+                            {
+                                *quit_ctrl = scratch.quit_ctrl;
+                                return None;
+                            }
                         }
                     }
                     let search_from = pos.min(text_len);
@@ -11468,7 +11651,7 @@ pub(crate) fn re_search_with_quit(
                 } else if long_span {
                     pattern.literal_prefilter()
                 } else {
-                    pattern.prefilter.get().and_then(Option::as_ref)
+                    pattern.cached_literal_prefilter()
                 };
                 if let Some(pref) = prefilter {
                     // SIMD multi-literal skip: jump straight to the next position
@@ -11541,10 +11724,11 @@ pub(crate) fn re_search_with_quit(
                     // fastmap (`build_folded_scan`), which leaves one table load
                     // per byte, or memchr when 1-3 ASCII bytes can start a
                     // match.  No per-byte `CaseTranslation::translate` remains.
-                    let folded = match translate {
+                    let folded_owned = match translate {
                         Some(table) if folds_exactly => pattern.folded_scan(table, long_span),
                         _ => None,
                     };
+                    let folded = folded_owned.as_deref();
                     let sparse = match (translate, folded) {
                         (None, _) => pattern.sparse_ascii_fastmap(),
                         (Some(_), Some(FoldedScan::Sparse(bytes))) => Some(*bytes),
@@ -11704,24 +11888,20 @@ pub(crate) fn re_search_with_quit(
                 // As forward: only position 0 and the byte after a newline can
                 // match, so visit those with memrchr. A newline at `start - 1`
                 // yields `start`; one at `end - 1` yields `end`.
-                let first_ok = |pos: usize| {
-                    !use_fastmap
-                        || pos >= text_len
-                        || match translate {
-                            Some(table) => {
-                                pattern.fastmap[table.translate_byte(text[pos]) as usize]
-                            }
-                            None => pattern.fastmap[text[pos] as usize],
-                        }
-                };
                 let base = end.saturating_sub(1);
                 let after_newline =
                     memchr::memrchr_iter(b'\n', &text[base..start]).map(|at| base + at + 1);
                 for pos in after_newline.chain((end == 0).then_some(0)) {
-                    if first_ok(pos)
-                        && let Some(result) = try_candidate!(pos, start)
-                    {
-                        break 'scan Some((pos, result.1));
+                    if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                        if let Some(result) = try_candidate!(pos, start) {
+                            break 'scan Some((pos, result.1));
+                        }
+                    } else {
+                        candidate_polls = candidate_polls.wrapping_add(1);
+                        if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
                     }
                 }
                 break 'scan None;
@@ -11729,7 +11909,7 @@ pub(crate) fn re_search_with_quit(
             if use_fastmap {
                 // A case-folded search scans with its folded table, as forward,
                 // built by the first search long enough to repay it.
-                let folded = match translate {
+                let folded_owned = match translate {
                     Some(table)
                         if start <= text_len
                             && table.ascii_preimage_for_span(start - end)
@@ -11739,6 +11919,7 @@ pub(crate) fn re_search_with_quit(
                     }
                     _ => None,
                 };
+                let folded = folded_owned.as_deref();
                 if let Some(scan @ (FoldedScan::Sparse(_) | FoldedScan::Table(_))) = folded {
                     // Candidates descend from `start` to `end`: GNU's backward
                     // `re_search_2` tests one position per step.  The end of the
@@ -11768,7 +11949,7 @@ pub(crate) fn re_search_with_quit(
                                 memchr::memrchr3(*b0, *b1, *b2, window)
                             }
                             FoldedScan::Table(table) => {
-                                window.iter().rposition(|&b| table.accept[b as usize])
+                                window.iter().rposition(|&b| table[b as usize])
                             }
                             FoldedScan::PerChar => unreachable!("excluded by the pattern above"),
                         };
@@ -12344,21 +12525,18 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 if pos > end {
                     break 'scan None;
                 }
-                let first_ok = |pos: usize| {
-                    !use_fastmap
-                        || pos >= text_len
-                        || match translate {
-                            Some(table) => {
-                                pattern.fastmap[table.translate_byte(text.byte(pos)) as usize]
-                            }
-                            None => pattern.fastmap[text.byte(pos) as usize],
+                if pos == 0 || text.byte(pos - 1) == b'\n' {
+                    if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                        if let Some(result) = try_candidate!(pos, end) {
+                            break 'scan Some((pos, result.1));
                         }
-                };
-                if (pos == 0 || text.byte(pos - 1) == b'\n')
-                    && first_ok(pos)
-                    && let Some(result) = try_candidate!(pos, end)
-                {
-                    break 'scan Some((pos, result.1));
+                    } else {
+                        candidate_polls = candidate_polls.wrapping_add(1);
+                        if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
+                    }
                 }
                 // Borrow the scan's chunks once, rather than rebuilding the
                 // remaining two-slice view at every newline. The iterator
@@ -12369,10 +12547,17 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 for (base, chunk) in [(start, first), (start + first.len(), second)] {
                     for at in memchr::memchr_iter(b'\n', chunk) {
                         let pos = base + at + 1;
-                        if first_ok(pos)
-                            && let Some(result) = try_candidate!(pos, end)
-                        {
-                            break 'scan Some((pos, result.1));
+                        if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                            if let Some(result) = try_candidate!(pos, end) {
+                                break 'scan Some((pos, result.1));
+                            }
+                        } else {
+                            candidate_polls = candidate_polls.wrapping_add(1);
+                            if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold()
+                            {
+                                *quit_ctrl = scratch.quit_ctrl;
+                                return None;
+                            }
                         }
                     }
                 }
@@ -12397,7 +12582,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 } else if long_span {
                     pattern.literal_prefilter()
                 } else {
-                    pattern.prefilter.get().and_then(Option::as_ref)
+                    pattern.cached_literal_prefilter()
                 };
                 if let Some(pref) = prefilter {
                     // SIMD multi-literal skip: jump straight to the next position
@@ -12464,10 +12649,11 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                     // fastmap (`build_folded_scan`), which leaves one table load
                     // per byte, or memchr when 1-3 ASCII bytes can start a
                     // match.  No per-byte `CaseTranslation::translate` remains.
-                    let folded = match translate {
+                    let folded_owned = match translate {
                         Some(table) if folds_exactly => pattern.folded_scan(table, long_span),
                         _ => None,
                     };
+                    let folded = folded_owned.as_deref();
                     let sparse = match (translate, folded) {
                         (None, _) => pattern.sparse_ascii_fastmap(),
                         (Some(_), Some(FoldedScan::Sparse(bytes))) => Some(*bytes),
@@ -12541,27 +12727,6 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                             }
                             pos += 1;
                         }
-                    } else {
-                        while pos <= end {
-                            if pos > text_len {
-                                break;
-                            }
-                            if pattern.target_multibyte
-                                && pos < text_len
-                                && (text.byte(pos) & 0xC0) == 0x80
-                            {
-                                pos += 1;
-                                continue;
-                            }
-                            if pos < text_len && !pattern.fastmap[text.byte(pos) as usize] {
-                                pos += 1;
-                                continue;
-                            }
-                            if let Some(result) = try_candidate!(pos, end) {
-                                break 'scan Some((pos, result.1));
-                            }
-                            pos += 1;
-                        }
                     }
                 }
             } else {
@@ -12588,16 +12753,6 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 // match, so visit those with memrchr, last chunk first. A
                 // newline at `start - 1` yields `start`; one at `end - 1`
                 // yields `end`.
-                let first_ok = |pos: usize| {
-                    !use_fastmap
-                        || pos >= text_len
-                        || match translate {
-                            Some(table) => {
-                                pattern.fastmap[table.translate_byte(text.byte(pos)) as usize]
-                            }
-                            None => pattern.fastmap[text.byte(pos) as usize],
-                        }
-                };
                 let base = end.saturating_sub(1);
                 let (first, second) = text.chunks(base, start);
                 let after_newline = [(base + first.len(), second), (base, first)]
@@ -12606,10 +12761,16 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                         memchr::memrchr_iter(b'\n', chunk).map(move |at| base + at + 1)
                     });
                 for pos in after_newline.chain((end == 0).then_some(0)) {
-                    if first_ok(pos)
-                        && let Some(result) = try_candidate!(pos, start)
-                    {
-                        break 'scan Some((pos, result.1));
+                    if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                        if let Some(result) = try_candidate!(pos, start) {
+                            break 'scan Some((pos, result.1));
+                        }
+                    } else {
+                        candidate_polls = candidate_polls.wrapping_add(1);
+                        if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
                     }
                 }
                 break 'scan None;
@@ -12617,7 +12778,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
             if use_fastmap {
                 // A case-folded search scans with its folded table, as forward,
                 // built by the first search long enough to repay it.
-                let folded = match translate {
+                let folded_owned = match translate {
                     Some(table)
                         if start <= text_len
                             && table.ascii_preimage_for_span(start - end)
@@ -12627,6 +12788,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                     }
                     _ => None,
                 };
+                let folded = folded_owned.as_deref();
                 let byte_scan = if start <= text_len {
                     match (folded, translate) {
                         (Some(FoldedScan::Sparse(bytes)), _) => {
@@ -12756,6 +12918,38 @@ fn re_search_haystack<H: Haystack + ?Sized>(
     result
 }
 
+/// Fastmap pre-check for a BOL-anchored candidate at `pos` (which is always a
+/// character boundary: position 0 or immediately after `\n`).
+///
+/// Mirrors GNU Emacs 31.1 `re_search_2` (`src/regex-emacs.c:3501-3513,
+/// 3553-3559`): under multibyte case-folding, translate the full character and
+/// index `fastmap_translated` by the translated character's leading code.
+#[inline]
+fn bol_first_byte_ok<H: Haystack + ?Sized>(
+    pattern: &CompiledPattern,
+    text: &H,
+    pos: usize,
+    use_fastmap: bool,
+    translate: Option<&CaseTranslation>,
+) -> bool {
+    if !use_fastmap || pos >= text.len() {
+        return true;
+    }
+    let byte = text.byte(pos);
+    match translate {
+        Some(table) if pattern.target_multibyte => {
+            let lead = if byte < 0x80 {
+                ascii_translated_leading_code(table, byte)
+            } else {
+                multibyte_translated_leading_code(table, text, pos).0
+            };
+            pattern.fastmap_translated[lead]
+        }
+        Some(table) => pattern.fastmap[table.translate_byte(byte) as usize],
+        None => pattern.fastmap[byte as usize],
+    }
+}
+
 /// A first-byte candidate predicate that can be applied to either half of a
 /// [`Segments`] text independently.  A match can start only where the first
 /// byte passes this predicate, and that byte belongs to exactly one half, so
@@ -12765,22 +12959,23 @@ fn re_search_haystack<H: Haystack + ?Sized>(
 enum AsciiScan<'a> {
     /// 1-3 ASCII first bytes: memchr/memrchr finds them SIMD-fast.
     Sparse(SparseAsciiFastmap),
-    /// Raw or folded `accept[byte]`, optionally on character boundaries only.
-    /// Raw maps may admit non-ASCII leading bytes, including Emacs five-byte heads.
-    Table(&'a [bool; 256], &'a SmallSetSearcher),
+    /// Raw or folded `table[byte]` paired with its lazy searcher, optionally on
+    /// character boundaries only. Raw maps may admit non-ASCII leading bytes,
+    /// including Emacs five-byte heads.
+    Table(&'a ByteSetTable),
 }
 
 impl CompiledPattern {
     #[inline]
     fn fastmap_scan(&self) -> AsciiScan<'_> {
-        AsciiScan::Table(&self.fastmap, &self.fastmap_searcher)
+        AsciiScan::Table(&self.fastmap)
     }
 }
 
-impl FoldedTable {
+impl ByteSetTable {
     #[inline]
     fn scan(&self) -> AsciiScan<'_> {
-        AsciiScan::Table(&self.accept, &self.searcher)
+        AsciiScan::Table(self)
     }
 }
 
@@ -12793,10 +12988,10 @@ fn scan_forward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Opt
         AsciiScan::Sparse(SparseAsciiFastmap::Three(b0, b1, b2)) => {
             memchr::memchr3(b0, b1, b2, hay)
         }
-        AsciiScan::Table(accept, searcher) => {
+        AsciiScan::Table(table) => {
             let mut from = 0;
             loop {
-                let at = from + searcher.find(&hay[from..], accept)?;
+                let at = from + table.find(&hay[from..])?;
                 if !skip_continuation || (hay[at] & 0xC0) != 0x80 {
                     return Some(at);
                 }
@@ -12814,9 +13009,9 @@ fn scan_backward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Op
         AsciiScan::Sparse(SparseAsciiFastmap::Three(b0, b1, b2)) => {
             memchr::memrchr3(b0, b1, b2, hay)
         }
-        AsciiScan::Table(accept, _) => hay
+        AsciiScan::Table(table) => hay
             .iter()
-            .rposition(|&b| (!skip_continuation || (b & 0xC0) != 0x80) && accept[b as usize]),
+            .rposition(|&b| (!skip_continuation || (b & 0xC0) != 0x80) && table[b as usize]),
     }
 }
 
@@ -12995,7 +13190,8 @@ pub mod dfa;
 
 #[path = "byte_set_scan.rs"]
 mod byte_set_scan;
-use byte_set_scan::SmallSetSearcher;
+#[doc(hidden)]
+pub use byte_set_scan::ByteSetTable;
 #[path = "suffix_literal.rs"]
 mod suffix_literal;
 

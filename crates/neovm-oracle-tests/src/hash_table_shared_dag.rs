@@ -8,8 +8,6 @@
 //! `Value`s identically with a 16-byte `IndexEntry { hash, slot }` and never
 //! materializes structural `HashKey` trees per entry.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity_expect;
 
 /// Build a `2^30`-node unfolded DAG out of 30 shared conses.
@@ -19,8 +17,6 @@ const SHARED_DAG: &str = r#"(let ((v 1))
 
 #[test]
 fn oracle_prop_hash_table_equal_shared_dag_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make (lambda ()
                                 (let ((v 1))
                                   (dotimes (_ 30) (setq v (cons v v)))
@@ -49,8 +45,6 @@ fn oracle_prop_hash_table_equal_shared_dag_membership() {
 
 #[test]
 fn oracle_prop_hash_table_equal_shared_dag_snapshot_helpers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The same object graph through the iteration helpers that walk every
     // stored entry, plus the table's reported test.
     let form = format!(
@@ -71,8 +65,6 @@ fn oracle_prop_hash_table_equal_shared_dag_snapshot_helpers() {
 
 #[test]
 fn oracle_prop_hash_table_equal_huge_vector_and_dag_590() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((dag 1)
                          (ht (make-hash-table :test 'equal))
                          (v (make-vector 50000 7))

@@ -3,8 +3,6 @@
 //! for-each-with-index via dotimes, nested cartesian products, and
 //! reduce/fold implementations using while.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_while_multiple_termination_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process a stream of values until:
     //   1) the list is exhausted, OR
     //   2) we've accumulated a sum >= 100, OR
@@ -65,8 +61,6 @@ fn oracle_prop_while_multiple_termination_conditions() {
 
 #[test]
 fn oracle_prop_dolist_result_form_complex_aggregation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use dolist result form to compute statistics after iteration.
     // The result form accesses the accumulated state to produce
     // min, max, mean, and a histogram.
@@ -104,8 +98,6 @@ fn oracle_prop_dolist_result_form_complex_aggregation() {
 
 #[test]
 fn oracle_prop_dotimes_result_form_sieve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use dotimes to implement sieve of Eratosthenes,
     // returning collected primes via the result form.
     let form = r#"(let* ((limit 50)
@@ -138,8 +130,6 @@ fn oracle_prop_dotimes_result_form_sieve() {
 
 #[test]
 fn oracle_prop_dolist_destructuring_via_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Iterate over a list of records (represented as lists), destructure
     // each record using let, compute derived values, and accumulate results.
     let form = r#"(let ((students '(("Alice" 90 85 92)
@@ -186,8 +176,6 @@ fn oracle_prop_dolist_destructuring_via_let() {
 
 #[test]
 fn oracle_prop_dotimes_foreach_with_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use dotimes to iterate a list by index, simulating enumerate().
     // Process pairs of adjacent elements and track even/odd index items.
     let form = r#"(let* ((items '(alpha beta gamma delta epsilon zeta eta theta))
@@ -223,8 +211,6 @@ fn oracle_prop_dotimes_foreach_with_index() {
 
 #[test]
 fn oracle_prop_nested_dolist_dotimes_cartesian() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute a multiplication table using dotimes x dotimes,
     // then use dolist x dolist for set intersection/union on lists.
     let form = r#"(list
@@ -287,8 +273,6 @@ fn oracle_prop_nested_dolist_dotimes_cartesian() {
 
 #[test]
 fn oracle_prop_while_reduce_fold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement foldl and foldr using while loops, then test them
     // with various operations: sum, product, list reversal,
     // max, string concatenation.
@@ -356,8 +340,6 @@ fn oracle_prop_while_reduce_fold() {
 
 #[test]
 fn oracle_prop_while_stack_calculator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process a sequence of tokens (numbers and operators) using
     // a while loop with a stack, implementing RPN evaluation.
     let form = r#"(progn
@@ -423,8 +405,6 @@ fn oracle_prop_while_stack_calculator() {
 
 #[test]
 fn oracle_prop_dotimes_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test dotimes with boundary counts: 0, 1, and with result forms
     // that reference the loop variable at its final value.
     let form = r#"(list

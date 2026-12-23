@@ -9,7 +9,6 @@ use crate::common;
 
 #[test]
 fn quote_alias_arity_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'cf-qa (symbol-function 'quote))
   (defalias 'cf-qd 'quote)
@@ -30,7 +29,6 @@ fn quote_alias_arity_oracle() {
 
 #[test]
 fn quit_at_quoted_catch_fixnum_body_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((rec nil))
   (let ((debugger (lambda (&rest args) (setq rec (cons args rec)) (setq quit-flag t) nil)))
     (list (condition-case e2
@@ -46,7 +44,6 @@ fn quit_at_quoted_catch_fixnum_body_oracle() {
 
 #[test]
 fn throw_on_input_at_quoted_catch_fixnum_body_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((rec nil))
   (let ((debugger (lambda (&rest args) (setq rec (cons args rec)) (setq quit-flag 'toi) nil)))
     (list (catch 'toi
@@ -67,7 +64,6 @@ fn throw_on_input_at_quoted_catch_fixnum_body_oracle() {
 /// succeed one level deeper than `progn 'tag` and break the first equality.
 #[test]
 fn quoted_catch_and_progn_share_the_depth_boundary_oracle() {
-    common::return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defun tw-nest (n form) (if (= n 0) (eval form t) (tw-nest (1- n) form)))
   (defun tw-max-ok (form)

@@ -1,10 +1,8 @@
 //! Portable font-name parsing controls from the pinned GNU implementation.
 use super::common;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn xlfd_abbreviations_family_dashes_and_sizes_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(mapcar
              (lambda (name)
@@ -38,7 +36,6 @@ fn xlfd_abbreviations_family_dashes_and_sizes_match_gnu() {
 
 #[test]
 fn xlfd_replacement_clears_wildcards_and_preserves_other_properties_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(mapcar
               (lambda (name)
@@ -56,7 +53,6 @@ fn xlfd_replacement_clears_wildcards_and_preserves_other_properties_like_gnu() {
 
 #[test]
 fn xlfd_representable_point_prefixes_and_forced_symbols_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(list
   (condition-case err
@@ -86,7 +82,6 @@ fn xlfd_representable_point_prefixes_and_forced_symbols_match_gnu() {
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn xlfd_numeric_overflow_and_complete_point_match_64_bit_glibc_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(list
   (mapcar

@@ -4,11 +4,8 @@
 //! after output, and process-list membership filtering.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_call_process_synchronous_exit_stdout() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (let ((code (call-process "printf" nil t nil "line1\nline2\nline3\n")))
@@ -24,7 +21,6 @@ fn div_v8_call_process_synchronous_exit_stdout() {
 
 #[test]
 fn div_v8_make_process_filter_accumulate_status() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((buf (generate-new-buffer " *probe-mpf*"))
        (acc (list))
@@ -55,7 +51,6 @@ fn div_v8_make_process_filter_accumulate_status() {
 
 #[test]
 fn div_v8_call_process_error_exit_stderr_separate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((stdout (generate-new-buffer " *probe-cpe-out*"))
       (stderr (generate-new-buffer " *probe-cpe-err*")))

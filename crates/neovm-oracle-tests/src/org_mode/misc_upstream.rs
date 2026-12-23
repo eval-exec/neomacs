@@ -5,13 +5,11 @@
 //! test-org-archive, test-org-datetree, test-org-macro, test-oc.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ── Clock: org-clock-into-drawer ─────────────────────────────────────
 
 #[test]
 fn upstream_org_clock_into_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-clock-into-drawer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -41,7 +39,6 @@ fn upstream_org_clock_into_drawer() {
 
 #[test]
 fn upstream_org_list_ending() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -66,7 +63,6 @@ fn upstream_org_list_ending() {
 
 #[test]
 fn upstream_org_cycle_list_bullet_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"  + item\" \"1. item\" \"+ item\" \"- item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -98,7 +94,6 @@ fn upstream_org_cycle_list_bullet_spec() {
 
 #[test]
 fn upstream_org_footnote_new() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Test[fn:1]\\n\\n[fn:1] \\n\" \"Test[fn::]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -124,7 +119,6 @@ fn upstream_org_footnote_new() {
 
 #[test]
 fn upstream_org_footnote_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Don’t know which footnote to remove\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -154,7 +148,6 @@ fn upstream_org_footnote_delete() {
 
 #[test]
 fn upstream_org_timer_secs_to_hms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"0:00:30\" \"0:02:10\" \"1:01:30\" \"-1:01:30\" 30 130 3690)""#
     ]];
@@ -178,7 +171,6 @@ fn upstream_org_timer_secs_to_hms() {
 
 #[test]
 fn upstream_org_timer_fix_incomplete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1:02:03\" \"0:02:03\" \"0:00:03\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -195,7 +187,6 @@ fn upstream_org_timer_fix_incomplete() {
 
 #[test]
 fn upstream_org_timer_change_times() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"\\n1:31:15\\n4:00:55\" \"\\n-1:30:25\\n0:59:15\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -221,7 +212,6 @@ fn upstream_org_timer_change_times() {
 
 #[test]
 fn upstream_org_duration_to_minutes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (61.0 80.5 130.0 1502.0 150.0 2.0 0.0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -243,7 +233,6 @@ fn upstream_org_duration_to_minutes() {
 
 #[test]
 fn upstream_org_duration_from_minutes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"1:00\" \"1:01:30\" \"1:01\" \"1h\" \"1h 0min\" \"50min\" \"0h 50min\")""#
     ]];
@@ -266,7 +255,6 @@ fn upstream_org_duration_from_minutes() {
 
 #[test]
 fn upstream_org_duration_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0 0 0 0 0 0 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -291,7 +279,6 @@ fn upstream_org_duration_p() {
 
 #[test]
 fn upstream_org_colview_compile_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"ITEM\" \"ITEM\" nil nil nil)) ((\"ITEM\" \"ITEM\" nil nil nil) (\"TODO\" \"TODO\" nil nil nil)) ((\"ITEM\" \"ITEM\" 10 nil nil)) ((\"ITEM\" \"some title\" nil nil nil)) ((\"ITEM\" \"ITEM\" nil \"+\" nil)) ((\"ITEM\" \"ITEM\" nil \"+\" \"%.1f\")))""#
     ]];
@@ -317,7 +304,6 @@ fn upstream_org_colview_compile_format() {
 
 #[test]
 fn upstream_org_colview_uncompile_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"%ITEM\" \"%ITEM %TODO\" \"%10ITEM\" \"%ITEM(some title)\" \"%ITEM{+}\" \"%ITEM{+;%.1f}\")""#
     ]];
@@ -345,7 +331,6 @@ fn upstream_org_colview_uncompile_format() {
 
 #[test]
 fn upstream_org_macro_replace_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -383,7 +368,6 @@ fn upstream_org_macro_replace_all() {
 
 #[test]
 fn upstream_org_archive_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"No file associated to buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -403,7 +387,6 @@ fn upstream_org_archive_subtree() {
 
 #[test]
 fn upstream_org_datetree_find_date_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* 2012\\n\\n** 2012-03 March\\n\\n*** 2012-03-29 Thursday\" \"* 2012\\n\\n** 2012-03 March\\n\\n*** 2012-03-29 Thursday\")""#
     ]];
@@ -431,7 +414,6 @@ fn upstream_org_datetree_find_date_create() {
 
 #[test]
 fn upstream_oc_register_processor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 1 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -459,7 +441,6 @@ fn upstream_oc_register_processor() {
 
 #[test]
 fn upstream_org_fold_hide_drawer_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -493,7 +474,6 @@ fn upstream_org_fold_hide_drawer_toggle() {
 
 #[test]
 fn upstream_org_fold_hide_block_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -529,7 +509,6 @@ fn upstream_org_fold_hide_block_toggle() {
 
 #[test]
 fn upstream_org_num_max_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"1 \" 0 2 (face org-level-1)) #(\"1.1 \" 0 4 (face org-level-2)))""#
     ]];
@@ -552,7 +531,6 @@ fn upstream_org_num_max_level() {
 
 #[test]
 fn upstream_org_edit_special() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];

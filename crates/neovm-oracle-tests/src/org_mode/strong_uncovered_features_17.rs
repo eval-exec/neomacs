@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-cycle at various visibility states
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf17_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:overview \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\") (:content \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\") (:all \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"))""#
     ]];
@@ -37,7 +36,6 @@ fn uf17_cycle() {
 
 #[test]
 fn uf17_cycle_single() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"H2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -60,7 +58,6 @@ fn uf17_cycle_single() {
 
 #[test]
 fn uf17_global() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:first \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\") (:second \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\") (:third \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\\n** H2b\"))""#
     ]];
@@ -86,7 +83,6 @@ fn uf17_global() {
 
 #[test]
 fn uf17_startup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK \"#+STARTUP: overview\\n* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""##
     ]];
@@ -106,7 +102,6 @@ fn uf17_startup() {
 
 #[test]
 fn uf17_context() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -127,7 +122,6 @@ fn uf17_context() {
 
 #[test]
 fn uf17_set_vis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H1\\n** H2\\n*** H3\\nBody\\n* H1b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -148,7 +142,6 @@ fn uf17_set_vis() {
 
 #[test]
 fn uf17_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:hidden org-hide-block) (:shown nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -170,7 +163,6 @@ fn uf17_flag() {
 
 #[test]
 fn uf17_block_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:hidden nil) (:shown nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -193,7 +185,6 @@ fn uf17_block_toggle() {
 
 #[test]
 fn uf17_drawer_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"nil@1: Not at a drawer\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -216,7 +207,6 @@ fn uf17_drawer_toggle() {
 
 #[test]
 fn uf17_heading_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 \"item1\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -237,7 +227,6 @@ fn uf17_heading_list() {
 
 #[test]
 fn uf17_heading_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (headline headline)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -258,7 +247,6 @@ fn uf17_heading_heading() {
 
 #[test]
 fn uf17_item_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (1 . 1) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -278,7 +266,6 @@ fn uf17_item_heading() {
 
 #[test]
 fn uf17_checkbox() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:1 \"- [ ] a\") (:2 \"- [X] b\") (:3 \"- [X] c\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -306,7 +293,6 @@ fn uf17_checkbox() {
 
 #[test]
 fn uf17_radio() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (user-error \"Cannot toggle checkbox outside of a list\")""#
     ]];
@@ -327,7 +313,6 @@ fn uf17_radio() {
 
 #[test]
 fn uf17_todo_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"H1\" \"TODO\") (\"H2\" \"DONE\") (\"New\" \"TODO\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -350,7 +335,6 @@ fn uf17_todo_insert() {
 
 #[test]
 fn uf17_todo_respect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"H1\" \"TODO\") (\"New\" \"TODO\") (\"H2\" \"DONE\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -374,7 +358,6 @@ fn uf17_todo_respect() {
 
 #[test]
 fn uf17_heading_respect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"New\" \"H2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -396,7 +379,6 @@ fn uf17_heading_respect() {
 
 #[test]
 fn uf17_prop_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\\n:PROPERTIES:\\n:END:\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -415,7 +397,6 @@ fn uf17_prop_insert() {
 
 #[test]
 fn uf17_drawer_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\\n:MYDRAWER:\\n\\n:END:\\n\\nBody\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -435,7 +416,6 @@ fn uf17_drawer_insert() {
 
 #[test]
 fn uf17_comment_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK \"# \\n* H\\nBody\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -455,7 +435,6 @@ fn uf17_comment_insert() {
 
 #[test]
 fn uf17_src_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"* H\\n#+begin_src \\n#+end_src\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -474,7 +453,6 @@ fn uf17_src_insert() {
 
 #[test]
 fn uf17_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"This is a very long paragraph that\\nshould be wrapped at some point because\\nit exceeds the fill column width\"""#
     ]];
@@ -496,7 +474,6 @@ fn uf17_fill() {
 
 #[test]
 fn uf17_fill_item() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-fill-item)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -516,7 +493,6 @@ fn uf17_fill_item() {
 
 #[test]
 fn uf17_fill_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-fill-heading)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -536,7 +512,6 @@ fn uf17_fill_heading() {
 
 #[test]
 fn uf17_auto_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"This is a very long paragraph that\\nshould be wrapped at some point because\\nit exceeds the fill column width\"""#
     ]];
@@ -559,7 +534,6 @@ fn uf17_auto_fill() {
 
 #[test]
 fn uf17_ctrlc_src() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer
   (org-mode)
@@ -576,7 +550,6 @@ fn uf17_ctrlc_src() {
 
 #[test]
 fn uf17_ctrlc_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"- [ ] a\\n- [ ] b\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -595,7 +568,6 @@ fn uf17_ctrlc_check() {
 
 #[test]
 fn uf17_ctrlc_keyword() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r##""OK #(\"#+STARTUP: overview\\n* H\" 0 23 (fontified nil))""##]];
     crate::common::assert_oracle_parity_expect(

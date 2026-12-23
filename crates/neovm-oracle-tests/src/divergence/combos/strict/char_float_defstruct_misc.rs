@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_e2_char_width_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 8 0 1 2 0 2 2 10 2 6 2 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -34,7 +32,6 @@ fn div_e2_char_width_special_chars() {
 
 #[test]
 fn div_e2_float_string_printing_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"1.0\" \"-0.0\" \"0.0\" \"0.1\" \"1.5\" \"3.14159\" \"1e+20\" \"1e+16\" \"1e+15\" \"1e-05\" \"0.0001\" \"1.5e+300\" \"123456789.0\" \"100.0\" \"100.0\")""#
     ]];
@@ -62,7 +59,6 @@ fn div_e2_float_string_printing_edge() {
 
 #[test]
 fn div_e2_fixnum_bignum_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0 2305843009213693952 nil t 0 -2305843009213693953 t \"2305843009213693951\" \"2305843009213693952\" 4611686018427387902)""#
     ]];
@@ -85,7 +81,6 @@ fn div_e2_fixnum_bignum_boundary() {
 
 #[test]
 fn div_e2_cl_defstruct_print_and_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +102,6 @@ fn div_e2_cl_defstruct_print_and_slots() {
 
 #[test]
 fn div_e2_overlay_priority_and_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 10 5) 3 (c b a) (1 10 5) 2 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +129,6 @@ fn div_e2_overlay_priority_and_boundaries() {
 
 #[test]
 fn div_e2_abbrev_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (foo \"bar\" \"foo\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +148,6 @@ fn div_e2_abbrev_expand() {
 
 #[test]
 fn div_e2_char_table_range_and_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (zero lower lower nil syntax-table #^[nil nil syntax-table nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil] lower)""#
     ]];
@@ -179,7 +171,6 @@ fn div_e2_char_table_range_and_parent() {
 
 #[test]
 fn div_e2_keymap_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function map-keymap-prompt)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -204,7 +195,6 @@ fn div_e2_keymap_introspection() {
 
 #[test]
 fn div_e2_window_edges_geometry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 0 80 24) (0 0 80 23) 80 23 80 24 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -230,7 +220,6 @@ fn div_e2_window_edges_geometry() {
 
 #[test]
 fn div_e2_frame_char_metrics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 1 1 nil 1 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -249,7 +238,6 @@ fn div_e2_frame_char_metrics() {
 
 #[test]
 fn div_e2_frame_parameter_numeric_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 nil nil nil nil)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (0 nil nil nil nil)

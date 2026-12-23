@@ -4,8 +4,6 @@
 //! rank behavior, connected component counting, Kruskal's MST, and
 //! equivalence class enumeration.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_disjoint_set_core_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full disjoint set with path compression and union by rank.
     // Verify basic operations: make-set creates singletons, find returns
     // representative, union merges sets.
@@ -147,8 +143,6 @@ fn oracle_prop_disjoint_set_core_operations() {
 
 #[test]
 fn oracle_prop_disjoint_set_path_compression_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a long chain via targeted unions, then verify path compression
     // flattens the tree after find operations.
     let form = r#"(progn
@@ -261,8 +255,6 @@ fn oracle_prop_disjoint_set_path_compression_verification() {
 
 #[test]
 fn oracle_prop_disjoint_set_union_by_rank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that union by rank keeps trees balanced by attaching
     // shorter tree under taller tree's root.
     let form = r#"(progn
@@ -360,8 +352,6 @@ fn oracle_prop_disjoint_set_union_by_rank() {
 
 #[test]
 fn oracle_prop_disjoint_set_component_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track number of connected components as edges are added incrementally
     let form = r#"(progn
   (fset 'neovm--ds4-create
@@ -449,8 +439,6 @@ fn oracle_prop_disjoint_set_component_counting() {
 
 #[test]
 fn oracle_prop_disjoint_set_kruskal_mst() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Kruskal's minimum spanning tree algorithm using disjoint set
     let form = r#"(progn
   (fset 'neovm--ds5-create
@@ -568,8 +556,6 @@ fn oracle_prop_disjoint_set_kruskal_mst() {
 
 #[test]
 fn oracle_prop_disjoint_set_equivalence_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Enumerate all equivalence classes and their members
     let form = r#"(progn
   (fset 'neovm--ds6-create
@@ -679,8 +665,6 @@ fn oracle_prop_disjoint_set_equivalence_classes() {
 
 #[test]
 fn oracle_prop_disjoint_set_mixed_key_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use both symbols and integers as keys in the same disjoint set
     let form = r#"(progn
   (fset 'neovm--ds7-create

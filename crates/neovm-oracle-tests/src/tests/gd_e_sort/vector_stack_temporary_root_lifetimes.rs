@@ -12,7 +12,6 @@ use super::*;
 
 #[test]
 fn oracle_sort_vector_stack_temporary_root_lifetimes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
       (defvar neovm--gde-stack-v nil)
       (defvar neovm--gde-stack-h nil)

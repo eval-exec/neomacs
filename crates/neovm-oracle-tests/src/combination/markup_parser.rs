@@ -5,8 +5,6 @@
 //! nested lists, renders AST back to plain text, and implements a
 //! visitor pattern over the AST.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_markup_parse_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse inline markup elements: **bold**, *italic*, `code`.
     // Returns an AST of (text ...) | (bold ...) | (italic ...) | (code ...) nodes.
     let form = r####"(progn
@@ -130,8 +126,6 @@ fn oracle_prop_markup_parse_inline() {
 
 #[test]
 fn oracle_prop_markup_parse_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse block-level elements from a multi-line string:
     // # Header, - List item, blank-line-separated paragraphs.
     let form = r####"(progn
@@ -227,8 +221,6 @@ fn oracle_prop_markup_parse_blocks() {
 
 #[test]
 fn oracle_prop_markup_parse_links() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse Markdown-style links [text](url) from inline text.
     let form = r####"(progn
   (fset 'neovm--test-mp-parse-links
@@ -313,8 +305,6 @@ fn oracle_prop_markup_parse_links() {
 
 #[test]
 fn oracle_prop_markup_full_document_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a complete document with headers, paragraphs, lists.
     // Each block's text content is further parsed for inline markup.
     let form = r####"(progn
@@ -456,8 +446,6 @@ fn oracle_prop_markup_full_document_parse() {
 
 #[test]
 fn oracle_prop_markup_render_plaintext() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given an AST, render it back to plain text: strip bold/italic/code
     // markers, print headers with indentation, format list items with bullets.
     let form = r####"(progn
@@ -538,8 +526,6 @@ fn oracle_prop_markup_render_plaintext() {
 
 #[test]
 fn oracle_prop_markup_visitor_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a visitor that walks the AST and collects statistics:
     // count of each node type, total text length, list of headers,
     // all code snippets.
@@ -651,8 +637,6 @@ fn oracle_prop_markup_visitor_pattern() {
 
 #[test]
 fn oracle_prop_markup_ast_transformer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Transform an AST: (1) convert all headers to bold paragraphs,
     // (2) convert unordered list items to numbered items,
     // (3) wrap all code nodes in brackets.
@@ -738,8 +722,6 @@ fn oracle_prop_markup_ast_transformer() {
 
 #[test]
 fn oracle_prop_markup_end_to_end_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full pipeline: raw markup -> parse to AST -> transform AST ->
     // render to plain text. Verify each stage produces expected results.
     let form = r####"(progn

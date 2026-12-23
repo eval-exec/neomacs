@@ -3,11 +3,9 @@
 //! `read-circle` interaction with `prin1` escaping.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx121_print_read_roundtrip_nested_hash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#s(hash-table test equal data (\\\"inner\\\" #s(hash-table test equal data (\\\"a\\\" 1 \\\"b\\\" 2)) \\\"scalar\\\" :val))\" t 2)""##
     ]];
@@ -31,7 +29,6 @@ fn div_cx121_print_read_roundtrip_nested_hash() {
 
 #[test]
 fn div_cx121_print_read_roundtrip_plist_inside_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"((name . \\\"alpha\\\") (props :a 1 :b 2 :c 3) (tags \\\"x\\\" \\\"y\\\" \\\"z\\\"))\" ((name . \"alpha\") (props :a 1 :b 2 :c 3) (tags \"x\" \"y\" \"z\")) t)""#
     ]];
@@ -50,7 +47,6 @@ fn div_cx121_print_read_roundtrip_plist_inside_alist() {
 
 #[test]
 fn div_cx121_print_with_print_length_truncates_long_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)\" \"(1 2 3 ...)\" \"(...)\")""#
     ]];
@@ -67,7 +63,6 @@ fn div_cx121_print_with_print_length_truncates_long_lists() {
 
 #[test]
 fn div_cx121_print_with_print_level_truncates_deep_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"((((\\\"level4\\\"))))\" \"(...)\" \"((...))\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -83,7 +78,6 @@ fn div_cx121_print_with_print_level_truncates_deep_nesting() {
 
 #[test]
 fn div_cx121_pp_to_string_with_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"((a . 1) (b . 2) (c sub (deep nested)))\\n\" \"((a . 1) (b . 2) (c sub (deep nested)))\" 2 t)""#
     ]];
@@ -102,7 +96,6 @@ fn div_cx121_pp_to_string_with_indent() {
 
 #[test]
 fn div_cx121_print_escape_nonascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\"café 世界\\\"\" \"\\\"café 世界\\\"\" \"\\\"line\\\\nbreak\\\"\")""#
     ]];
@@ -119,7 +112,6 @@ fn div_cx121_print_escape_nonascii() {
 
 #[test]
 fn div_cx121_print_quoted_false_for_special_quotes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function princ-to-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +127,6 @@ fn div_cx121_print_quoted_false_for_special_quotes() {
 
 #[test]
 fn div_cx121_read_with_integers_floats_and_bignums() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK ((\"42\" 42 integer) (\"-42\" -42 integer) (\"1.5\" 1.5 float) (\"1/3\" 1/3 symbol) (\"0.001\" 0.001 float) (\"1000000000000000000000\" 1000000000000000000000 integer) (\"#x10\" 16 integer) (\"#o17\" 15 integer) (\"#b1010\" 10 integer) (\"1e10\" 10000000000.0 float))""##
     ]];
@@ -163,7 +154,6 @@ fn div_cx121_read_with_integers_floats_and_bignums() {
 
 #[test]
 fn div_cx121_print_charset_qualified_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (invalid-read-syntax \"?\" 2 37)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +166,6 @@ fn div_cx121_print_charset_qualified_chars() {
 
 #[test]
 fn div_cx121_print_objects_via_format_spec_S() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable 1/2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -194,7 +183,6 @@ fn div_cx121_print_objects_via_format_spec_S() {
 
 #[test]
 fn div_cx121_princ_vs_prin1_string_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function princ-to-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -210,7 +198,6 @@ fn div_cx121_princ_vs_prin1_string_with_props() {
 
 #[test]
 fn div_cx121_print_read_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

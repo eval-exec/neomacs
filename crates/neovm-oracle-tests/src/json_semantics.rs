@@ -5,12 +5,9 @@
 //! keyword values that appear first take precedence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_json_duplicate_keyword_options_use_first_value_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -38,8 +35,6 @@ fn oracle_json_duplicate_keyword_options_use_first_value_like_gnu() {
 
 #[test]
 fn oracle_json_serialize_default_null_and_false_sentinels_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -68,8 +63,6 @@ fn oracle_json_serialize_default_null_and_false_sentinels_like_gnu() {
 /// symbol is not interned at boot.
 #[test]
 fn oracle_json_serialize_error_conditions_match_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((nested (lambda (n) (let ((v 1)) (dotimes (_ n) (setq v (vector v))) v))))
   (list
@@ -105,7 +98,6 @@ fn oracle_json_serialize_error_conditions_match_gnu() {
 
 #[test]
 fn oracle_prop_json_parse_string_hash_table_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((pairs (mapconcat (lambda (i) (format "\"k%d\":%d" i i))
                              (number-sequence 1 20) ","))
        (json20 (concat "{" pairs "}")))

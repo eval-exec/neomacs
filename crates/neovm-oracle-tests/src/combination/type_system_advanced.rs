@@ -4,8 +4,6 @@
 //! record types with structural subtyping, union/intersection types,
 //! and generic instantiation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_type_system_adv_bidirectional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bidirectional type system: synthesize types bottom-up, check types top-down.
     // Expressions: (lit value type), (var name), (app fn arg), (lam param body),
     //              (ann expr type) for type annotations.
@@ -108,8 +104,6 @@ fn oracle_prop_type_system_adv_bidirectional() {
 
 #[test]
 fn oracle_prop_type_system_adv_unification_occurs_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Type unification: find a substitution that makes two types equal.
     // Occurs check prevents infinite types (e.g., T = T -> int).
     let form = r#"(progn
@@ -205,8 +199,6 @@ fn oracle_prop_type_system_adv_unification_occurs_check() {
 
 #[test]
 fn oracle_prop_type_system_adv_subtype_variance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Subtype lattice: int <: number, string <: any, number <: any, bool <: any
     // Function types: (-> A B) <: (-> C D) iff C <: A (contravariant) and B <: D (covariant)
     let form = r#"(progn
@@ -271,8 +263,6 @@ fn oracle_prop_type_system_adv_subtype_variance() {
 
 #[test]
 fn oracle_prop_type_system_adv_record_structural_subtyping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Record types: (record (field1 . type1) (field2 . type2) ...)
     // Structural subtyping: A <: B if A has all fields of B with subtype-compatible types.
     // Width subtyping: extra fields are allowed.
@@ -341,8 +331,6 @@ Each field is (name . type)."
 
 #[test]
 fn oracle_prop_type_system_adv_union_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Union types: (union type1 type2 ...) -- value can be any of the listed types
     // Intersection types: (inter type1 type2 ...) -- value must satisfy all types
     // Subtype rules: T <: (union ... T ...), (inter ... T ...) <: T
@@ -421,8 +409,6 @@ fn oracle_prop_type_system_adv_union_intersection() {
 
 #[test]
 fn oracle_prop_type_system_adv_generic_instantiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generic types: (forall (T0 T1 ...) body-type)
     // Instantiation: substitute type variables with concrete types.
     let form = r#"(progn
@@ -493,8 +479,6 @@ fn oracle_prop_type_system_adv_generic_instantiation() {
 
 #[test]
 fn oracle_prop_type_system_adv_hm_let_generalization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Hindley-Milner style: let-bound definitions are generalized to polymorphic types.
     // Simulates type inference for a small expression language with let-polymorphism.
     let form = r#"(progn

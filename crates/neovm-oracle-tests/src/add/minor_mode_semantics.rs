@@ -1,12 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` `add-minor-mode` semantics.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_add_minor_mode_inserts_after_and_replaces_existing_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((map-a (make-sparse-keymap))
        (map-anchor (make-sparse-keymap))

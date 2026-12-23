@@ -3,8 +3,6 @@
 //! searches to find all occurrences, combined with substring extraction,
 //! and comparison with `string-match` behavior.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_search_adv_start_pos_systematic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exhaustively test START-POS at every position in a string with
     // multiple occurrences, verifying each successive find.
     let form = r#"(let ((haystack "abcabcabc"))
@@ -44,8 +40,6 @@ fn oracle_prop_string_search_adv_start_pos_systematic() {
 
 #[test]
 fn oracle_prop_string_search_adv_bignum_start_pos_error_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs fns.c:Fstring_search validates START-POS with CHECK_FIXNUM,
     // so bignums signal `fixnump` before range checks.
     let form = r#"(string-search "x" "xyz" 1000000000000000000000000000000)"#;
@@ -57,8 +51,6 @@ fn oracle_prop_string_search_adv_bignum_start_pos_error_like_gnu() {
 
 #[test]
 fn oracle_string_search_start_pos_range_signal_data_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs src/fns.c:Fstring_search signals `args-out-of-range` with
     // exactly START-POS as the signal datum when START-POS is negative or past
     // the haystack length.
@@ -83,8 +75,6 @@ fn oracle_string_search_start_pos_range_signal_data_like_gnu() {
 
 #[test]
 fn oracle_prop_string_search_text_properties_ignored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((plain "alpha beta alpha")
        (haystack (copy-sequence plain))
        (needle (copy-sequence "beta"))
@@ -113,8 +103,6 @@ fn oracle_prop_string_search_text_properties_ignored() {
 
 #[test]
 fn oracle_prop_string_search_adv_case_sensitivity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-search is always case-sensitive (unlike string-match which
     // respects case-fold-search). Verify this thoroughly.
     let form = r#"(list
@@ -146,8 +134,6 @@ fn oracle_prop_string_search_adv_case_sensitivity() {
 
 #[test]
 fn oracle_prop_string_search_adv_empty_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty needle in non-empty haystack: returns START-POS (default 0)
   (string-search "" "hello")
@@ -175,8 +161,6 @@ fn oracle_prop_string_search_adv_empty_strings() {
 
 #[test]
 fn oracle_prop_string_search_adv_raw_byte_multibyte_conversion_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU fns.c:Fstring_search has dedicated conversion branches for
     // unibyte non-ASCII needles in multibyte haystacks and multibyte raw-byte
     // needles in unibyte haystacks; these are not plain byte-slice searches.
@@ -205,8 +189,6 @@ fn oracle_prop_string_search_adv_raw_byte_multibyte_conversion_like_gnu() {
 
 #[test]
 fn oracle_prop_string_search_adv_find_all_occurrences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a while loop to find all positions of a substring, collecting
     // positions into a list, mimicking a simple tokenizer.
     let form = r#"(let ((find-all
@@ -249,8 +231,6 @@ fn oracle_prop_string_search_adv_find_all_occurrences() {
 
 #[test]
 fn oracle_prop_string_search_adv_with_substring_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use string-search + substring to implement split, field extraction,
     // and a simple URL parser.
     let form = r#"(let ((split-by
@@ -300,8 +280,6 @@ fn oracle_prop_string_search_adv_with_substring_extraction() {
 
 #[test]
 fn oracle_prop_string_search_adv_vs_string_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare string-search (literal substring) with string-match (regexp).
     // They should agree on position for literal patterns, but string-match
     // treats special chars as regex.
@@ -347,8 +325,6 @@ fn oracle_prop_string_search_adv_vs_string_match() {
 
 #[test]
 fn oracle_prop_string_search_adv_boundary_conditions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Needle at the very start
   (string-search "abc" "abcdef")

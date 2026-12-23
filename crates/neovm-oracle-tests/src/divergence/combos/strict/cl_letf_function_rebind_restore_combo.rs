@@ -3,11 +3,8 @@
 //! a builtin (symbol-function), and nested cl-letf.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_letf_function_mock_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defun probe-clf () 'original)
@@ -26,7 +23,6 @@ fn div_v8_cl_letf_function_mock_restore() {
 
 #[test]
 fn div_v8_cl_letf_variable_value_builtin_mock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((x 5))
   (list x
@@ -47,7 +43,6 @@ fn div_v8_cl_letf_variable_value_builtin_mock() {
 
 #[test]
 fn div_v8_cl_letf_unwind_restore_on_nonlocal_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defun probe-letf-unwind () 'orig)

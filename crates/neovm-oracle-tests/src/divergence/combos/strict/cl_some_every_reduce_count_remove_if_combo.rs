@@ -4,11 +4,8 @@
 //! intersection/set-difference.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_some_every_notany_notevery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (cl-some #'cl-oddp '(2 4 5 6))
       (cl-some #'cl-oddp '(2 4 6))
@@ -25,7 +22,6 @@ fn div_v8_cl_some_every_notany_notevery() {
 
 #[test]
 fn div_v8_cl_reduce_count_find_position_remove_if() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (cl-reduce #'+ '(1 2 3 4 5))
       (cl-reduce #'+ '(1 2 3 4 5) :start 1 :end 4)
@@ -46,7 +42,6 @@ fn div_v8_cl_reduce_count_find_position_remove_if() {
 
 #[test]
 fn div_v8_cl_setops_subsetp_union_intersection_difference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (cl-subsetp '(1 2) '(1 2 3 4))
       (cl-subsetp '(1 5) '(1 2 3 4))

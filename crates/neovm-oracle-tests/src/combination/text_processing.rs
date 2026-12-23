@@ -3,8 +3,6 @@
 //! word-boundary text wrapping, search-and-replace with counting,
 //! and multi-buffer content merge.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_textproc_rot13_cipher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement ROT13 by iterating buffer chars, applying the transform,
     // and verify that double-ROT13 is identity
     let form = r#"(let ((rot13-buffer
@@ -74,8 +70,6 @@ fn oracle_prop_textproc_rot13_cipher() {
 
 #[test]
 fn oracle_prop_textproc_line_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract lines from buffer, sort them by various criteria,
     // and reconstruct
     let form = r#"(with-temp-buffer
@@ -126,8 +120,6 @@ fn oracle_prop_textproc_line_sort() {
 
 #[test]
 fn oracle_prop_textproc_transpose_regions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Swap two non-overlapping regions in a buffer, preserving
     // everything else. This mimics transpose-regions logic.
     let form = r#"(with-temp-buffer
@@ -176,8 +168,6 @@ fn oracle_prop_textproc_transpose_regions() {
 
 #[test]
 fn oracle_prop_textproc_word_wrap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement word-wrap: break a long string into lines of at most
     // `width` columns, breaking at word boundaries when possible
     let form = r#"(let ((word-wrap
@@ -234,8 +224,6 @@ fn oracle_prop_textproc_word_wrap() {
 
 #[test]
 fn oracle_prop_textproc_search_replace_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Perform multiple search-and-replace operations in a buffer,
     // counting occurrences and tracking positions
     let form = r#"(with-temp-buffer
@@ -302,8 +290,6 @@ fn oracle_prop_textproc_search_replace_count() {
 
 #[test]
 fn oracle_prop_textproc_multi_buffer_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create multiple temp buffers with different content, then merge
     // their contents into a final buffer with section headers
     let form = r#"(let ((sections nil))
@@ -387,8 +373,6 @@ fn oracle_prop_textproc_multi_buffer_merge() {
 
 #[test]
 fn oracle_prop_textproc_csv_field_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse simple CSV (no quoted fields with commas), extract specific
     // columns, compute summary statistics on numeric columns
     let form = r#"(with-temp-buffer

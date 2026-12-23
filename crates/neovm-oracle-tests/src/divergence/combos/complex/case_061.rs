@@ -3,11 +3,9 @@
 //! and display margins / fringes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx61_line_prefix_wrap_prefix_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"L1> \" \"  \" \"L2> \" nil 8 #(\"line one\\nline two\\nline three\\n\" 0 7 (wrap-prefix \"  \" line-prefix \"L1> \") 9 16 (line-prefix \"L2> \")))""#
     ]];
@@ -31,7 +29,6 @@ fn div_cx61_line_prefix_wrap_prefix_display() {
 
 #[test]
 fn div_cx61_intangible_text_and_constrain_to_field() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 nil nil t 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_cx61_intangible_text_and_constrain_to_field() {
 
 #[test]
 fn div_cx61_cursor_intangible_overlay_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +69,6 @@ fn div_cx61_cursor_intangible_overlay_property() {
 
 #[test]
 fn div_cx61_display_property_inline_image_placeholder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil (image :type xpm :file \"pic.xpm\") nil \"IMG\" 8 21)""#
     ]];
@@ -96,7 +91,6 @@ fn div_cx61_display_property_inline_image_placeholder() {
 
 #[test]
 fn div_cx61_window_text_height_and_pixel_dimensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (80 24 80 23 80 23 1 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +110,6 @@ fn div_cx61_window_text_height_and_pixel_dimensions() {
 
 #[test]
 fn div_cx61_window_edges_and_pixel_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +129,6 @@ fn div_cx61_window_edges_and_pixel_edges() {
 
 #[test]
 fn div_cx61_set_window_margins_fringes_scroll() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil) (0 0 nil nil) (12 . 4) (0 0 nil nil) 5 (nil) (0 0 nil nil))""#
     ]];
@@ -164,7 +156,6 @@ fn div_cx61_set_window_margins_fringes_scroll() {
 
 #[test]
 fn div_cx61_line_spacing_and_line_height_text_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 nil nil 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +177,6 @@ fn div_cx61_line_spacing_and_line_height_text_height() {
 
 #[test]
 fn div_cx61_posn_at_point_and_pixel_col_row() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil (0 . 0) nil nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -209,7 +199,6 @@ fn div_cx61_posn_at_point_and_pixel_col_row() {
 
 #[test]
 fn div_cx61_window_scroll_functions_and_redisplay_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -233,7 +222,6 @@ fn div_cx61_window_scroll_functions_and_redisplay_hooks() {
 
 #[test]
 fn div_cx61_temp_buffer_resize_and_window_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -257,7 +245,6 @@ fn div_cx61_temp_buffer_resize_and_window_combination() {
 
 #[test]
 fn div_cx61_window_point_marker_and_special_window_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (20 1 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -282,7 +269,6 @@ fn div_cx61_window_point_marker_and_special_window_point() {
 
 #[test]
 fn div_cx61_window_display_table_buffer_display_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([88] [124 10] t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -305,7 +291,6 @@ fn div_cx61_window_display_table_buffer_display_table() {
 
 #[test]
 fn div_cx61_selective_display_and_invisible_text_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"visible\thidden\\nvisib\" \"visible\thidden\\nvisib\" \"visible\thidden\\nvisible2\thidden2\\n\" 0)""#
     ]];
@@ -325,7 +310,6 @@ fn div_cx61_selective_display_and_invisible_text_property() {
 
 #[test]
 fn div_cx61_overlay_invisibility_spec_buffer_local_combination_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"01234567890123456789\" \"01234567890123456789\" \"01234567890123456789\" t ((border . t) t) 2 hide border)""#
     ]];

@@ -5,8 +5,6 @@
 //! `multibyte-char-to-unibyte`, byte-level substring operations,
 //! encoding/decoding edge cases.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_byte_ops_unibyte_string_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic ASCII bytes
   (unibyte-string 72 101 108 108 111)
@@ -50,8 +46,6 @@ fn oracle_prop_byte_ops_unibyte_string_basic() {
 
 #[test]
 fn oracle_prop_byte_ops_multibyte_string_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII string literal is unibyte
   (multibyte-string-p "hello")
@@ -82,8 +76,6 @@ fn oracle_prop_byte_ops_multibyte_string_p() {
 
 #[test]
 fn oracle_prop_byte_ops_string_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII: bytes = chars
   (string-bytes "hello")
@@ -112,8 +104,6 @@ fn oracle_prop_byte_ops_string_bytes() {
 
 #[test]
 fn oracle_prop_byte_ops_get_byte_empty_string_position_validation_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU character.c:Fget_byte special-cases nil POSITION by reading the
     // string data pointer, so an empty string yields the terminating NUL.
     // Non-nil POSITION is still validated against SCHARS and signals
@@ -146,8 +136,6 @@ fn oracle_prop_byte_ops_get_byte_empty_string_position_validation_like_gnu() {
 
 #[test]
 fn oracle_prop_byte_ops_buffer_byte_position_boundaries_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/editfns.c:Fposition_bytes/Fbyte_to_position use whole-buffer
     // BEG/Z bounds.  byte-to-position also backs up from a byte offset inside a
     // multibyte character to that character's start before converting.
@@ -182,8 +170,6 @@ fn oracle_prop_byte_ops_buffer_byte_position_boundaries_like_gnu() {
 
 #[test]
 fn oracle_prop_byte_ops_string_to_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Convert ASCII unibyte to multibyte (identity for ASCII range)
   (let ((s (unibyte-string 72 101 108 108 111)))
@@ -220,8 +206,6 @@ fn oracle_prop_byte_ops_string_to_multibyte() {
 
 #[test]
 fn oracle_prop_byte_ops_string_as_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII string: as-unibyte just changes the flag
   (let* ((s "hello")
@@ -254,8 +238,6 @@ fn oracle_prop_byte_ops_string_as_unibyte() {
 
 #[test]
 fn oracle_prop_byte_ops_char_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; ASCII chars: identity mapping
   (unibyte-char-to-multibyte 65)
@@ -289,8 +271,6 @@ fn oracle_prop_byte_ops_char_conversions() {
 
 #[test]
 fn oracle_prop_byte_ops_char_conversion_errors_and_raw_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/character.c uses CHECK_CHARACTER for both functions.
     // `unibyte-char-to-multibyte` then rejects valid characters above 255,
     // while `multibyte-char-to-unibyte` passes characters below 256 through,
@@ -337,8 +317,6 @@ fn oracle_prop_byte_ops_char_conversion_errors_and_raw_bytes() {
 
 #[test]
 fn oracle_prop_byte_ops_unibyte_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Substring of unibyte string
   (let ((s (unibyte-string 65 66 67 68 69)))
@@ -376,8 +354,6 @@ fn oracle_prop_byte_ops_unibyte_substring() {
 
 #[test]
 fn oracle_prop_byte_ops_encoding_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; string-to-unibyte on pure ASCII multibyte -> unibyte
   (let* ((m "hello")
@@ -410,8 +386,6 @@ fn oracle_prop_byte_ops_encoding_edge_cases() {
 
 #[test]
 fn oracle_prop_byte_ops_boundary_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--byte-analyze
     (lambda (s)
@@ -457,8 +431,6 @@ fn oracle_prop_byte_ops_boundary_analysis() {
 
 #[test]
 fn oracle_prop_byte_ops_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--byte-xor-encrypt
     (lambda (data key)

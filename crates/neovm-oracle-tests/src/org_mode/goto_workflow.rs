@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_goto_local_search_keymap_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"** TODO Deep Target :tag:\\n\") (5 \"* Beta Deep Target\\n\") nil ((\"q\" org-goto-quit) (\"n\" outline-next-visible-heading) (\"p\" outline-previous-visible-heading) (\"f\" outline-forward-same-level) (\"b\" outline-backward-same-level) (\"u\" outline-up-heading) (\"/\" org-occur) (\"\\r\" org-goto-ret)) t)""#
     ]];
@@ -54,8 +51,6 @@ fn org_goto_local_search_keymap_combo() {
 
 #[test]
 fn org_goto_location_indirect_return_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (invalid-function (symbol-function 'pop-to-buffer))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -104,8 +99,6 @@ fn org_goto_location_indirect_return_combo() {
 
 #[test]
 fn org_goto_outline_path_completion_command_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (1 (3 \"*** Target\\n\" ((nil :maxlevel . 4)) (10 nil nil nil)) 6 3 \"*** Target\\n\" (56 10 nil nil))""#
     ]];
@@ -168,8 +161,6 @@ fn org_goto_outline_path_completion_command_combo() {
 
 #[test]
 fn org_goto_exit_commands_and_tag_search_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((org-goto-local-auto-isearch nil nil org-goto-ret) (nil digit-argument org-goto-quit outline-next-visible-heading org-goto-ret) ((1 \"* Match in title\") (4 \"** Nested Match\") (4 \"** Nested Match\")) ((4 \"** Nested Match\")) (nil (org-goto-left left 4) nil (org-goto-right right 4) nil (org-goto-quit quit nil)) ((user-error \"Not on a heading\") (user-error \"Not on a heading\")))""#
     ]];
@@ -259,8 +250,6 @@ fn org_goto_exit_commands_and_tag_search_combo() {
 
 #[test]
 fn org_heading_navigation_level_position_tracking_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((3 \"** B\") (3 \"** B\") (3 \"** B\") (1 \"* A\") (1 \"* A\") 1 (15 \"* H\") (15 \"* H\") (1 \"* A\") 1 16 nil (10 \"body E\") 1 43 nil (5 \"*** C\") (5 \"*** C\") 1 92 nil (13 \"*** G\") 1 ((\"*\" 1 1) (\"**\" 2 3) (\"***\" 3 5) (\"****\" 4 7) (\"***\" 3 9) (\"**\" 2 11) (\"***\" 3 13) (\"*\" 1 15) (\"**\" 2 17)))""#
     ]];

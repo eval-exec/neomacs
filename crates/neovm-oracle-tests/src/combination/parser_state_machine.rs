@@ -5,8 +5,6 @@
 //! an HTML tag parser supporting opening, closing, self-closing tags,
 //! and attributes.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_parser_sm_dfa_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a DFA with explicit state transitions:
     // States: start, in-ident, in-number, in-operator, done
     let form = r#"(progn
@@ -112,8 +108,6 @@ fn oracle_prop_parser_sm_dfa_tokenizer() {
 
 #[test]
 fn oracle_prop_parser_sm_transition_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Represent a DFA as a transition table (hash of hash) and execute
     // it to match patterns: integer literals, identifiers, and operators.
     let form = r#"(progn
@@ -228,8 +222,6 @@ Inputs: alpha, digit, op, ws, other."
 
 #[test]
 fn oracle_prop_parser_sm_structured_lexer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A lexer that tracks position (offset, length) per token and
     // categorizes into keywords, identifiers, numbers, strings, and ops.
     let form = r#"(progn
@@ -333,8 +325,6 @@ fn oracle_prop_parser_sm_structured_lexer() {
 
 #[test]
 fn oracle_prop_parser_sm_csv_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse CSV with proper handling of:
     // - Quoted fields with embedded commas
     // - Escaped quotes ("" inside quoted fields)
@@ -451,8 +441,6 @@ fn oracle_prop_parser_sm_csv_parser() {
 
 #[test]
 fn oracle_prop_parser_sm_html_tag_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse HTML tags extracting:
     // - Tag type (opening, closing, self-closing)
     // - Tag name
@@ -564,8 +552,6 @@ fn oracle_prop_parser_sm_html_tag_parser() {
 
 #[test]
 fn oracle_prop_parser_sm_html_stream() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract all HTML tags from a document, producing a structured
     // list of tags with their types, names, and attributes.
     let form = r#"(progn

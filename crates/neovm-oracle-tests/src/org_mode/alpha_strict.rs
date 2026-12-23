@@ -1,7 +1,6 @@
 //! Alpha-strict combo tests for org-mode extreme edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Alpha: org-element with all org-element-create spec
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn alpha_all_create_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t 1 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -42,7 +40,6 @@ fn alpha_all_create_spec() {
 
 #[test]
 fn alpha_all_put_property_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -84,7 +81,6 @@ fn alpha_all_put_property_spec() {
 
 #[test]
 fn alpha_all_set_contents_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"b\" (italic nil \"a\")) (\"b\") ((italic nil \"b\")) nil)""#
     ]];
@@ -134,7 +130,6 @@ fn alpha_all_set_contents_spec() {
 
 #[test]
 fn alpha_all_adopt_elements_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((plain-text italic) (#(\"a\" 0 1 (:parent (bold (:standard-properties [13 nil 14 15 16 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (paragraph (:standard-properties [12 12 12 16 16 0 nil planning nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [12 12 12 16 16 0 nil section nil nil nil 12 16 nil #<killed buffer> nil nil (headline (:standard-properties [1 1 12 16 16 0 (:title) first-section nil nil nil nil nil 1 #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 16 16 0 nil org-data nil nil nil 3 16 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #13)] :pre-blank 0 :raw-value \"Headline\" :title (#(\"Headline\" 0 8 (:parent #13))) :level 1 :priority nil :tags nil :todo-keyword nil :todo-type nil :footnote-section-p nil :archivedp nil :commentedp nil) #10)]) #7)]) #(\" \" 0 1 (:parent #7)) #4)]) #(\"a\" 0 1 (:parent #4)) #(\"b\" 0 1 (:parent #4))))) #(\"b\" 0 1 (:parent (bold (:standard-properties [13 nil 14 15 16 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (paragraph (:standard-properties [12 12 12 16 16 0 nil planning nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [12 12 12 16 16 0 nil section nil nil nil 12 16 nil #<killed buffer> nil nil (headline (:standard-properties [1 1 12 16 16 0 (:title) first-section nil nil nil nil nil 1 #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 16 16 0 nil org-data nil nil nil 3 16 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #13)] :pre-blank 0 :raw-value \"Headline\" :title (#(\"Headline\" 0 8 (:parent #13))) :level 1 :priority nil :tags nil :todo-keyword nil :todo-type nil :footnote-section-p nil :archivedp nil :commentedp nil) #10)]) #7)]) #(\" \" 0 1 (:parent #7)) #4)]) #(\"a\" 0 1 (:parent #4)) #(\"b\" 0 1 (:parent #4)))))))""#
     ]];
@@ -171,7 +166,6 @@ fn alpha_all_adopt_elements_spec() {
 
 #[test]
 fn alpha_all_extract_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (org-data nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -223,7 +217,6 @@ fn alpha_all_extract_spec() {
 
 #[test]
 fn alpha_all_insert_before_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((italic entity bold) (entity italic))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -258,7 +251,6 @@ fn alpha_all_insert_before_spec() {
 
 #[test]
 fn alpha_all_set_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((italic (:standard-properties [nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (paragraph (:standard-properties [12 12 12 15 15 0 nil planning nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [12 12 12 15 15 0 nil section nil nil nil 12 15 nil #<killed buffer> nil nil (headline (:standard-properties [1 1 12 15 15 0 (:title) first-section nil nil nil nil nil 1 #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 15 15 0 nil org-data nil nil nil 3 15 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #11)] :pre-blank 0 :raw-value \"Headline\" :title (#(\"Headline\" 0 8 (:parent (headline (:standard-properties [1 1 12 15 15 0 (:title) first-section nil nil nil nil nil 1 #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 15 15 0 nil org-data nil nil nil 3 15 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #16)] :pre-blank 0 :raw-value \"Headline\" :title (#(\"Headline\" 0 8 (:parent #16))) :level 1 :priority nil :tags nil :todo-keyword nil :todo-type nil :footnote-section-p nil :archivedp nil :commentedp nil) (section (:standard-properties [12 12 12 15 15 0 nil section nil nil nil 12 15 nil #<killed buffer> nil nil #16]) (paragraph (:standard-properties [12 12 12 15 15 0 nil planning nil nil nil nil nil nil #<killed buffer> nil nil #17]) (italic (:standard-properties [nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil #18]) #(\"b\" 0 1 (:parent #19))))))))) :level 1 :priority nil :tags nil :todo-keyword nil :todo-type nil :footnote-section-p nil :archivedp nil :commentedp nil) #8)]) #5)]) #2)]) #(\"b\" 0 1 (:parent (italic (:standard-properties [nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil (paragraph (:standard-properties [12 12 12 15 15 0 nil planning nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [12 12 12 15 15 0 nil section nil nil nil 12 15 nil #<killed buffer> nil nil (headline (:standard-properties [1 1 12 15 15 0 (:title) first-section nil nil nil nil nil 1 #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 15 15 0 nil org-data nil nil nil 3 15 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #14)] :pre-blank 0 :raw-value \"Headline\" :title (#(\"Headline\" 0 8 (:parent #14))) :level 1 :priority nil :tags nil :todo-keyword nil :todo-type nil :footnote-section-p nil :archivedp nil :commentedp nil) #11)]) #8)]) #5)]) #(\"b\" 0 1 (:parent #5))))))) nil paragraph (\"b\") #(\"a\" 0 1 (:parent (headline (:standard-properties [1 1 nil nil 13 0 (:title) first-section nil nil nil nil nil 1 #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 13 13 0 nil org-data nil nil nil 3 13 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #3)] :pre-blank 0 :raw-value \"=verbatim=\" :title (#(\"a\" 0 1 (:parent #3))) :level 1 :priority nil :tags nil :todo-keyword nil :todo-type nil :footnote-section-p nil :archivedp nil :commentedp nil)))) #(\"b\" 0 1 (:parent (paragraph (:standard-properties [1 1 1 2 2 0 nil top-comment nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 2 2 0 nil first-section nil nil nil 1 2 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 2 2 0 nil org-data nil nil nil nil 2 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #6)]) #3)]) #(\"b\" 0 1 (:parent #3))))) bar)""#
     ]];
@@ -329,7 +321,6 @@ fn alpha_all_set_spec() {
 
 #[test]
 fn alpha_all_copy_spec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (bold plain-text 7 nil nil t nil (nil (paragraph (:standard-properties [1 1 1 7 7 0 nil top-comment element t nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 7 7 0 nil first-section element t nil 1 7 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 7 7 0 nil org-data nil t nil 3 7 nil #<killed buffer> [org-element-deferred org-element--get-global-node-properties nil t] nil nil] :pre-blank 0 :path nil))]))]))))""#
     ]];
@@ -380,7 +371,6 @@ fn alpha_all_copy_spec() {
 
 #[test]
 fn alpha_all_affiliated_keywords_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"para\" 1 (\"line1\" \"line2\") ((#(\"caption\" 0 7 (:parent (#(\"caption\" 0 7 (:parent #5))))))) (((#(\"long\" 0 4 (:parent (#(\"long\" 0 4 (:parent #6)))))) #(\"short\" 0 5 (:parent (#(\"short\" 0 5 (:parent #5))))))) (((#(\"l1\" 0 2 (:parent (#(\"l1\" 0 2 (:parent #6)))))) #(\"s1\" 0 2 (:parent (#(\"s1\" 0 2 (:parent #5)))))) ((#(\"l2\" 0 2 (:parent (#(\"l2\" 0 2 (:parent #6)))))) #(\"s2\" 0 2 (:parent (#(\"s2\" 0 2 (:parent #5))))))) keyword nil)""#
     ]];
@@ -429,7 +419,6 @@ fn alpha_all_affiliated_keywords_parser() {
 
 #[test]
 fn alpha_all_babel_call_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (babel-call babel-call \"test\" \":results output\" \"n=4\" \"test()\" \":results html\")""#
     ]];
@@ -470,7 +459,6 @@ fn alpha_all_babel_call_parser() {
 
 #[test]
 fn alpha_all_bold_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((bold (:standard-properties [1 nil 2 6 7 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (paragraph (:standard-properties [1 1 1 7 7 0 nil top-comment nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 7 7 0 nil first-section nil nil nil 1 7 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 7 7 0 nil org-data nil nil nil 3 7 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #7)]) #4)]) #1)]) #(\"bold\" 0 4 (:parent (bold (:standard-properties [1 nil 2 6 7 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (paragraph (:standard-properties [1 1 1 7 7 0 nil top-comment nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 7 7 0 nil first-section nil nil nil 1 7 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 7 7 0 nil org-data nil nil nil 3 7 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #10)]) #7)]) #4)]) #(\"bold\" 0 4 (:parent #4)))))) (#(\"first line\\nsecond line\" 0 22 (:parent (bold (:standard-properties [1 nil 2 24 25 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (paragraph (:standard-properties [1 1 1 25 25 0 nil top-comment nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 25 25 0 nil first-section nil nil nil 1 25 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 25 25 0 nil org-data nil nil nil 3 25 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #10)]) #7)]) #4)]) #(\"first line\\nsecond line\" 0 22 (:parent #4)))))))""#
     ]];
@@ -499,7 +487,6 @@ fn alpha_all_bold_parser() {
 
 #[test]
 fn alpha_all_center_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((center-block (:standard-properties [1 1 16 21 33 0 nil top-comment nil nil nil 16 21 nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 33 33 0 nil first-section nil nil nil 1 33 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 33 33 0 nil org-data nil nil nil 3 33 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #5)]) #2)]) (paragraph (:standard-properties [16 16 16 21 21 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #2]) #(\"Text\\n\" 0 5 (:parent (paragraph (:standard-properties [16 16 16 21 21 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (center-block (:standard-properties [1 1 16 21 33 0 nil top-comment nil nil nil 16 21 nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 33 33 0 nil first-section nil nil nil 1 33 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 33 33 0 nil org-data nil nil nil 3 33 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #12)]) #9)]) #6)]) #(\"Text\\n\" 0 5 (:parent #6)))))))) ((center-block (:standard-properties [1 1 16 21 33 0 nil top-comment nil nil nil 16 21 nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 33 33 0 nil first-section nil nil nil 1 33 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 33 33 0 nil org-data nil nil nil 3 33 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #5)]) #2)]) (paragraph (:standard-properties [16 16 16 21 21 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil #2]) #(\"Text\\n\" 0 5 (:parent (paragraph (:standard-properties [16 16 16 21 21 0 nil nil nil nil nil nil nil nil #<killed buffer> nil nil (center-block (:standard-properties [1 1 16 21 33 0 nil top-comment nil nil nil 16 21 nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 33 33 0 nil first-section nil nil nil 1 33 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 33 33 0 nil org-data nil nil nil 3 33 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #12)]) #9)]) #6)]) #(\"Text\\n\" 0 5 (:parent #6)))))))) nil)""#
     ]];
@@ -531,7 +518,6 @@ fn alpha_all_center_block_parser() {
 
 #[test]
 fn alpha_all_citation_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (citation paragraph citation \"style\" citation)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -565,7 +551,6 @@ fn alpha_all_citation_parser() {
 
 #[test]
 fn alpha_all_clock_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (clock (timestamp (:standard-properties [8 nil nil nil 55 1 nil nil nil nil nil nil nil nil nil nil nil nil] :type inactive-range :range-type daterange :raw-value \"[2023-10-13 Fri 14:40]--[2023-10-13 Fri 14:51]\" :year-start 2023 :month-start 10 :day-start 13 :hour-start 14 :minute-start 40 :year-end 2023 :month-end 10 :day-end 13 :hour-end 14 :minute-end 51)) \"0:11\")""#
     ]];
@@ -597,7 +582,6 @@ fn alpha_all_clock_parser() {
 
 #[test]
 fn alpha_all_comment_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (comment comment-block)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -621,7 +605,6 @@ fn alpha_all_comment_parser() {
 
 #[test]
 fn alpha_all_comment_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((comment-block (:standard-properties [1 1 nil nil 43 0 nil top-comment nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 43 43 0 nil first-section nil nil nil 1 43 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 43 43 0 nil org-data nil nil nil 3 43 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #5)]) #2)] :value \"Some comment\\n\"))) ((comment-block (:standard-properties [1 1 nil nil 43 0 nil top-comment nil nil nil nil nil nil #<killed buffer> nil nil (section (:standard-properties [1 1 1 43 43 0 nil first-section nil nil nil 1 43 nil #<killed buffer> nil nil (org-data (:standard-properties [1 1 1 43 43 0 nil org-data nil nil nil 3 43 nil #<killed buffer> nil nil nil] :pre-blank 0 :path nil :CATEGORY nil) #5)]) #2)] :value \"Some comment\\n\"))))""#
     ]];
@@ -649,7 +632,6 @@ fn alpha_all_comment_block_parser() {
 
 #[test]
 fn alpha_all_diary_sexp_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK diary-sexp""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -670,7 +652,6 @@ fn alpha_all_diary_sexp_parser() {
 
 #[test]
 fn alpha_all_entity_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (entity \"alpha\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -699,7 +680,6 @@ fn alpha_all_entity_parser() {
 
 #[test]
 fn alpha_all_example_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (example-block \"-n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -723,7 +703,6 @@ fn alpha_all_example_block_parser() {
 
 #[test]
 fn alpha_all_export_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (export-block \"HTML\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -747,7 +726,6 @@ fn alpha_all_export_block_parser() {
 
 #[test]
 fn alpha_all_fixed_width_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK fixed-width""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -766,7 +744,6 @@ fn alpha_all_fixed_width_parser() {
 
 #[test]
 fn alpha_all_footnote_ref_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (footnote-reference footnote-reference)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -794,7 +771,6 @@ fn alpha_all_footnote_ref_parser() {
 
 #[test]
 fn alpha_all_headline_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (headline 3 \"TODO\" (\"tag1\" \"tag2\") 65 \"Headline\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -833,7 +809,6 @@ fn alpha_all_headline_parser() {
 
 #[test]
 fn alpha_all_horizontal_rule_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK horizontal-rule""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -852,7 +827,6 @@ fn alpha_all_horizontal_rule_parser() {
 
 #[test]
 fn alpha_all_inline_src_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (inline-src-block \"emacs-lisp\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -881,7 +855,6 @@ fn alpha_all_inline_src_block_parser() {
 
 #[test]
 fn alpha_all_inlinetask_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (inlinetask 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -907,7 +880,6 @@ fn alpha_all_inlinetask_parser() {
 
 #[test]
 fn alpha_all_item_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (plain-list nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -937,7 +909,6 @@ fn alpha_all_item_parser() {
 
 #[test]
 fn alpha_all_keyword_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (keyword \"TITLE\" \"My Title\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -964,7 +935,6 @@ fn alpha_all_keyword_parser() {
 
 #[test]
 fn alpha_all_latex_environment_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (latex-environment \"\\\\begin{equation}\\nx^2 + y^2 = z^2\\n\\\\end{equation}\")""#
     ]];
@@ -992,7 +962,6 @@ fn alpha_all_latex_environment_parser() {
 
 #[test]
 fn alpha_all_latex_fragment_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (latex-fragment latex-fragment)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1020,7 +989,6 @@ fn alpha_all_latex_fragment_parser() {
 
 #[test]
 fn alpha_all_line_break_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK line-break""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1041,7 +1009,6 @@ fn alpha_all_line_break_parser() {
 
 #[test]
 fn alpha_all_link_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (link link \"https\" \"//example.org\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1081,7 +1048,6 @@ fn alpha_all_link_parser() {
 
 #[test]
 fn alpha_all_node_property_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"KEY\" \"val\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1105,7 +1071,6 @@ fn alpha_all_node_property_parser() {
 
 #[test]
 fn alpha_all_paragraph_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK paragraph""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1124,7 +1089,6 @@ fn alpha_all_paragraph_parser() {
 
 #[test]
 fn alpha_all_planning_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((timestamp (:standard-properties [15 nil nil nil 31 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2023-10-13 Fri>\" :year-start 2023 :month-start 10 :day-start 13 :hour-start nil :minute-start nil :year-end 2023 :month-end 10 :day-end 13 :hour-end nil :minute-end nil)) (timestamp (:standard-properties [16 nil nil nil 32 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2023-10-13 Fri>\" :year-start 2023 :month-start 10 :day-start 13 :hour-start nil :minute-start nil :year-end 2023 :month-end 10 :day-end 13 :hour-end nil :minute-end nil)))""#
     ]];
@@ -1156,7 +1120,6 @@ fn alpha_all_planning_parser() {
 
 #[test]
 fn alpha_all_property_drawer_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1178,7 +1141,6 @@ fn alpha_all_property_drawer_parser() {
 
 #[test]
 fn alpha_all_quote_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (quote-block quote-block)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1202,7 +1164,6 @@ fn alpha_all_quote_block_parser() {
 
 #[test]
 fn alpha_all_section_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1223,7 +1184,6 @@ fn alpha_all_section_parser() {
 
 #[test]
 fn alpha_all_special_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (special-block \"someblock\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1247,7 +1207,6 @@ fn alpha_all_special_block_parser() {
 
 #[test]
 fn alpha_all_src_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (src-block \"emacs-lisp\" \"-n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1274,7 +1233,6 @@ fn alpha_all_src_block_parser() {
 
 #[test]
 fn alpha_all_table_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (table org)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1298,7 +1256,6 @@ fn alpha_all_table_parser() {
 
 #[test]
 fn alpha_all_table_cell_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\" a |\" \" b |\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1323,7 +1280,6 @@ fn alpha_all_table_cell_parser() {
 
 #[test]
 fn alpha_all_table_row_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (standard rule standard)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1345,7 +1301,6 @@ fn alpha_all_table_row_parser() {
 
 #[test]
 fn alpha_all_timestamp_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (timestamp timestamp active)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1379,7 +1334,6 @@ fn alpha_all_timestamp_parser() {
 
 #[test]
 fn alpha_all_underline_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK underline""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1400,7 +1354,6 @@ fn alpha_all_underline_parser() {
 
 #[test]
 fn alpha_all_verbatim_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK verbatim""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1421,7 +1374,6 @@ fn alpha_all_verbatim_parser() {
 
 #[test]
 fn alpha_all_verse_block_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK verse-block""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

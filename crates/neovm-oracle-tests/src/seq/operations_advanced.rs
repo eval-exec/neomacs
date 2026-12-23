@@ -3,8 +3,6 @@
 //! seq-partition, seq-subseq, complex data analysis pipelines,
 //! and set operations with custom equality.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_seq_mapn_multiple_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-mapn maps a function over corresponding elements of N sequences.
     // Stops at the shortest sequence.
     let form = r#"(progn (require (quote cl-lib)) (list
@@ -36,8 +32,6 @@ fn oracle_prop_seq_mapn_multiple_sequences() {
 
 #[test]
 fn oracle_prop_seq_mapn_truncation_strings_and_error_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-mapn first converts every input with seq-into 'list, then maps
     // until any converted sequence is nil.  This pins truncation, string char
     // handling, single-sequence behavior, call order, and non-sequence errors.
@@ -76,8 +70,6 @@ fn oracle_prop_seq_mapn_truncation_strings_and_error_contracts() {
 
 #[test]
 fn oracle_prop_seq_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-group-by returns an alist of (key . elements).
     // We sort the result for deterministic comparison.
     let form = r#"((require (quote cl-lib)) let ((result (seq-group-by #'cl-evenp '(1 2 3 4 5 6 7 8))))
@@ -90,8 +82,6 @@ fn oracle_prop_seq_group_by() {
 
 #[test]
 fn oracle_prop_seq_group_by_complex_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group words by their length
     let form = r#"((require (quote cl-lib)) let ((words '("a" "bb" "ccc" "dd" "e" "fff" "gg")))
                     (let ((groups (seq-group-by #'length words)))
@@ -107,8 +97,6 @@ fn oracle_prop_seq_group_by_complex_key() {
 
 #[test]
 fn oracle_prop_seq_sort_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-sort-by sorts a sequence by comparing extracted keys.
     let form = r#"(progn (require (quote cl-lib)) (list
                     ;; Sort strings by length
@@ -131,8 +119,6 @@ fn oracle_prop_seq_sort_by() {
 
 #[test]
 fn oracle_prop_seq_min_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-min and seq-max return the minimum/maximum element.
     let form = r#"(progn (require (quote cl-lib)) (list
                     (seq-min '(3 1 4 1 5 9 2 6))
@@ -155,8 +141,6 @@ fn oracle_prop_seq_min_max() {
 
 #[test]
 fn oracle_prop_seq_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-partition returns a list of two lists: (matching non-matching)
     let form = r#"(progn (require (quote cl-lib)) (list
                     ;; Partition by evenness
@@ -181,8 +165,6 @@ fn oracle_prop_seq_partition() {
 
 #[test]
 fn oracle_prop_seq_subseq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // seq-subseq extracts a portion of a sequence.
     let form = r#"(progn (require (quote cl-lib)) (list
                     ;; List subseq with start and end
@@ -212,8 +194,6 @@ fn oracle_prop_seq_subseq() {
 
 #[test]
 fn oracle_prop_seq_data_analysis_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-step data analysis: students with grades across subjects.
     // Compute per-student averages, find top performers, group by tier.
     let form = r#"((require (quote cl-lib)) let ((students
@@ -277,8 +257,6 @@ fn oracle_prop_seq_data_analysis_pipeline() {
 
 #[test]
 fn oracle_prop_seq_custom_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set operations on structured data using custom equality (by 'id field).
     let form = r#"((require (quote cl-lib)) let ((set-a '((:id 1 :name "Alice")
                                   (:id 2 :name "Bob")

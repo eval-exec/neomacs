@@ -5,8 +5,6 @@
 //! propagation, map coloring with backtracking, cryptarithmetic partial
 //! solver, and constraint network with domain filtering.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_constraint_solver_ac3_domain_reduction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement AC-3 arc consistency as domain reduction, then solve
     // a coloring problem where some nodes are pre-assigned.
     let form = r#"
@@ -105,8 +101,6 @@ fn oracle_prop_constraint_solver_ac3_domain_reduction() {
 
 #[test]
 fn oracle_prop_constraint_solver_forward_checking_mrv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve all-different constraint with forward checking + MRV.
     let form = r#"
 (progn
@@ -213,8 +207,6 @@ fn oracle_prop_constraint_solver_forward_checking_mrv() {
 
 #[test]
 fn oracle_prop_constraint_solver_sudoku4x4_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve multiple 4x4 puzzles and verify solutions.
     let form = r#"
 (progn
@@ -349,8 +341,6 @@ fn oracle_prop_constraint_solver_sudoku4x4_propagation() {
 
 #[test]
 fn oracle_prop_constraint_solver_nqueens_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // N-queens where each column has a domain of possible rows.
     // Propagation removes attacked rows after each placement.
     let form = r#"
@@ -440,8 +430,6 @@ fn oracle_prop_constraint_solver_nqueens_propagation() {
 
 #[test]
 fn oracle_prop_constraint_solver_map_coloring_degree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Color a graph using fewest colors, with degree ordering heuristic
     // (process nodes with most constraints first).
     let form = r#"
@@ -542,8 +530,6 @@ fn oracle_prop_constraint_solver_map_coloring_degree() {
 
 #[test]
 fn oracle_prop_constraint_solver_cryptarithmetic_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve AB + CD = EF where each letter is a distinct digit,
     // A >= 1, C >= 1, E >= 1 (no leading zeros).
     let form = r#"
@@ -625,8 +611,6 @@ fn oracle_prop_constraint_solver_cryptarithmetic_exhaustive() {
 
 #[test]
 fn oracle_prop_constraint_solver_constraint_network() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a constraint network with unary (domain) and binary constraints,
     // apply node consistency then arc consistency, then solve.
     let form = r#"

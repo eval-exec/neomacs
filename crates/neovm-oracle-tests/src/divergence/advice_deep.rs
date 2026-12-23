@@ -1,12 +1,9 @@
 //! Divergence tests: advice-deep, nadvice, and function recomposition edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_advice_add_remove() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -25,8 +22,6 @@ fn divergence_advice_add_remove() {
 
 #[test]
 fn divergence_advice_before_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((after 5) (before 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -49,8 +44,6 @@ fn divergence_advice_before_after() {
 
 #[test]
 fn divergence_advice_filter_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 10""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -67,8 +60,6 @@ fn divergence_advice_filter_args() {
 
 #[test]
 fn divergence_advice_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (overridden original)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -83,8 +74,6 @@ fn divergence_advice_override() {
 
 #[test]
 fn divergence_nadvice_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -97,8 +86,6 @@ fn divergence_nadvice_functions() {
 
 #[test]
 fn divergence_function_advice_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -111,8 +98,6 @@ fn divergence_function_advice_p() {
 
 #[test]
 fn divergence_multiple_advice_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (original a b)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -128,8 +113,6 @@ fn divergence_multiple_advice_ordering() {
 
 #[test]
 fn divergence_advice_interactive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t (interactive nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

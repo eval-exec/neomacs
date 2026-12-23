@@ -4,8 +4,6 @@
 //! merging, vector growth simulation, vector as bitmap, vector-based
 //! binary heap, and vector-based disjoint set (union-find).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_make_vector_various_init() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test make-vector with different types of init values:
     // nil, t, integer, float, string, cons, lambda, keyword, symbol.
     let form = r#"(let ((v-nil    (make-vector 3 nil))
@@ -54,8 +50,6 @@ fn oracle_prop_make_vector_various_init() {
 
 #[test]
 fn oracle_prop_vector_function_multi_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The `vector` function creates a vector from its arguments.
     let form = r#"(list
                     (vector)
@@ -84,8 +78,6 @@ fn oracle_prop_vector_function_multi_args() {
 
 #[test]
 fn oracle_prop_vconcat_sequence_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // vconcat can merge vectors, lists, and strings (as char sequences).
     // Test chaining, empty inputs, and type mixing.
     let form = r#"(list
@@ -118,8 +110,6 @@ fn oracle_prop_vconcat_sequence_merge() {
 
 #[test]
 fn oracle_prop_vector_growth_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a dynamic array: start small, grow by doubling when full.
     let form = "(let ((buf (make-vector 2 nil))
                       (len 0)
@@ -169,8 +159,6 @@ fn oracle_prop_vector_growth_simulation() {
 
 #[test]
 fn oracle_prop_vector_bitmap_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a vector of integers as a bitmap. Each integer stores 30 bits
     // (safe for Elisp fixnums). Implement set-bit, clear-bit, test-bit.
     let form = "(let ((bits-per-word 30)\n                      (bitmap (make-vector 4 0)))\n                  (let ((set-bit\n                         (lambda (n)\n                           (let ((word (/ n bits-per-word))\n                                 (bit (% n bits-per-word)))\n                             (aset bitmap word\n                                   (logior (aref bitmap word)\n                                           (ash 1 bit))))))\n                        (clear-bit\n                         (lambda (n)\n                           (let ((word (/ n bits-per-word))\n                                 (bit (% n bits-per-word)))\n                             (aset bitmap word\n                                   (logand (aref bitmap word)\n                                           (lognot (ash 1 bit)))))))\n                        (test-bit\n                         (lambda (n)\n                           (let ((word (/ n bits-per-word))\n                                 (bit (% n bits-per-word)))\n                             (not (= 0 (logand (aref bitmap word)\n                                               (ash 1 bit))))))))\n                    ;; Set bits 0, 5, 29, 30, 60, 90\n                    (funcall set-bit 0)\n                    (funcall set-bit 5)\n                    (funcall set-bit 29)\n                    (funcall set-bit 30)\n                    (funcall set-bit 60)\n                    (funcall set-bit 90)\n                    (let ((results-before\n                           (list\n                             (funcall test-bit 0)\n                             (funcall test-bit 5)\n                             (funcall test-bit 6)\n                             (funcall test-bit 29)\n                             (funcall test-bit 30)\n                             (funcall test-bit 31)\n                             (funcall test-bit 60)\n                             (funcall test-bit 90))))\n                      ;; Clear bits 5 and 30\n                      (funcall clear-bit 5)\n                      (funcall clear-bit 30)\n                      (let ((results-after\n                             (list\n                               (funcall test-bit 5)\n                               (funcall test-bit 30)\n                               ;; Neighbors unaffected\n                               (funcall test-bit 0)\n                               (funcall test-bit 29)\n                               (funcall test-bit 60)\n                               (funcall test-bit 90))))\n                        (list results-before results-after)))))";
@@ -184,8 +172,6 @@ fn oracle_prop_vector_bitmap_operations() {
 
 #[test]
 fn oracle_prop_vector_binary_heap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Min-heap stored in a flat vector. heap[0] = min.
     // parent(i) = (i-1)/2, left(i) = 2*i+1, right(i) = 2*i+2.
     let form = "(let ((heap (make-vector 20 nil))
@@ -289,8 +275,6 @@ fn oracle_prop_vector_binary_heap() {
 
 #[test]
 fn oracle_prop_vector_union_find() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Union-Find with path compression and union by rank.
     // parent[i] and rank[i] stored in vectors.
     let form = "(let ((n 10)

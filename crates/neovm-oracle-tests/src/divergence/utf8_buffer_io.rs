@@ -7,13 +7,11 @@
 //! which can diverge from GNU's internal multibyte byte layout.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- char-position <-> byte-position ----------------------------------------
 
 #[test]
 fn div_utf8_position_bytes_multibyte_mapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 12 4 6 9 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -32,7 +30,6 @@ fn div_utf8_position_bytes_multibyte_mapping() {
 
 #[test]
 fn div_utf8_byte_to_position_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 2 4 5 7 8) (1 2 2 3 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -47,7 +44,6 @@ fn div_utf8_byte_to_position_round_trip() {
 
 #[test]
 fn div_utf8_position_bytes_at_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 5 1 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -65,7 +61,6 @@ fn div_utf8_position_bytes_at_boundaries() {
 
 #[test]
 fn div_utf8_char_after_before_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (98 97 233 233 233 98)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -81,7 +76,6 @@ fn div_utf8_char_after_before_multibyte() {
 
 #[test]
 fn div_utf8_char_after_supplementary_plane() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (97 128512 98 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -97,7 +91,6 @@ fn div_utf8_char_after_supplementary_plane() {
 
 #[test]
 fn div_utf8_encode_coding_region_latin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"caf\\351\" 4 (99 97 102 4194281))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -112,7 +105,6 @@ fn div_utf8_encode_coding_region_latin1() {
 
 #[test]
 fn div_utf8_decode_coding_region_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café\" 6 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -130,7 +122,6 @@ fn div_utf8_decode_coding_region_utf8() {
 
 #[test]
 fn div_utf8_narrow_to_region_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 5 \"ébç\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -145,7 +136,6 @@ fn div_utf8_narrow_to_region_multibyte() {
 
 #[test]
 fn div_utf8_narrow_then_position_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 5 \"café\" 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -163,7 +153,6 @@ fn div_utf8_narrow_then_position_bytes() {
 
 #[test]
 fn div_utf8_buffer_substring_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"él\" \"o世\" 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -179,7 +168,6 @@ fn div_utf8_buffer_substring_multibyte() {
 
 #[test]
 fn div_utf8_insert_then_char_position_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 7 \"aé世界bc\" 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -198,7 +186,6 @@ fn div_utf8_insert_then_char_position_consistency() {
 
 #[test]
 fn div_utf8_file_roundtrip_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café世界😀\" 8 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -219,7 +206,6 @@ fn div_utf8_file_roundtrip_utf8() {
 
 #[test]
 fn div_utf8_file_roundtrip_latin1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"caf�\" 5 (99 97 102 233))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

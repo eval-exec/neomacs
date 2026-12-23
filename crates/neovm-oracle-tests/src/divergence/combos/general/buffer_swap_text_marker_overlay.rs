@@ -2,12 +2,9 @@
 //! Tests swapping buffer text between two buffers.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_buffer_swap_text_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments buffer-swap-text 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -53,8 +50,6 @@ fn combo_buffer_swap_text_marker_overlay() {
 
 #[test]
 fn combo_buffer_swap_text_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments buffer-swap-text 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -95,8 +90,6 @@ fn combo_buffer_swap_text_undo() {
 
 #[test]
 fn combo_buffer_swap_text_overlay_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments buffer-swap-text 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -137,8 +130,6 @@ fn combo_buffer_swap_text_overlay_narrow() {
 
 #[test]
 fn combo_buffer_swap_text_clone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments buffer-swap-text 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -175,8 +166,6 @@ fn combo_buffer_swap_text_clone() {
 
 #[test]
 fn combo_buffer_swap_text_multi_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments put-text-property 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

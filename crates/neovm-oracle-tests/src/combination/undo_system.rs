@@ -3,8 +3,6 @@
 //! compound commands (group multiple ops), undo history traversal,
 //! selective undo, and undo limit management.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_undo_system_basic_execute_undo_redo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simple undo system operating on a list-based "document".
     // Commands are (type . data) and know how to execute and undo themselves.
     let form = r#"(progn
@@ -178,8 +174,6 @@ fn oracle_prop_undo_system_basic_execute_undo_redo() {
 
 #[test]
 fn oracle_prop_undo_system_compound_commands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A compound command groups multiple primitive operations so that
     // a single undo reverses all of them at once.
     let form = r#"(progn
@@ -305,8 +299,6 @@ fn oracle_prop_undo_system_compound_commands() {
 
 #[test]
 fn oracle_prop_undo_system_history_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Maintain a linear history with a cursor. Navigate back and forth
     // through the history, showing the state at each point.
     let form = r#"(progn
@@ -403,8 +395,6 @@ fn oracle_prop_undo_system_history_traversal() {
 
 #[test]
 fn oracle_prop_undo_system_limit_management() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Undo history with a maximum size. When the limit is reached,
     // the oldest entries are evicted. Track eviction events.
     let form = r#"(progn
@@ -504,8 +494,6 @@ fn oracle_prop_undo_system_limit_management() {
 
 #[test]
 fn oracle_prop_undo_system_selective_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement selective undo where you can undo a specific past operation
     // rather than just the most recent one. Uses an operation log.
     let form = r#"(progn
@@ -609,8 +597,6 @@ fn oracle_prop_undo_system_selective_undo() {
 
 #[test]
 fn oracle_prop_undo_system_calculator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // RPN calculator with undo: push, pop, add, mul, and undo/redo.
     let form = r#"(progn
   (defvar neovm--calc-stack nil)
@@ -726,8 +712,6 @@ fn oracle_prop_undo_system_calculator() {
 
 #[test]
 fn oracle_prop_undo_system_branching_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Instead of a linear undo, maintain a tree where branches represent
     // alternate "futures" after undo+new-edit. Track total nodes and depth.
     let form = r#"(progn

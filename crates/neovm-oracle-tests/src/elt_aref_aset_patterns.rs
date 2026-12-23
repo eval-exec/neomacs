@@ -3,8 +3,6 @@
 //! bool-vectors, char-tables; combined mutation patterns, building data
 //! structures element-by-element, matrix access patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_elt_polymorphic_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // elt works uniformly on lists, vectors, and strings.
     // Build a dispatch table that accesses different sequence types,
     // then aggregate results.
@@ -48,8 +44,6 @@ fn oracle_prop_elt_polymorphic_access() {
 
 #[test]
 fn oracle_prop_aref_aset_bool_vector_sieve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a small Sieve of Eratosthenes using a bool-vector.
     // Mark composites as nil, primes remain t.
     let form = r#"(let* ((limit 50)
@@ -83,8 +77,6 @@ fn oracle_prop_aref_aset_bool_vector_sieve() {
 
 #[test]
 fn oracle_prop_aref_aset_char_table_category_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a char-table that classifies characters into categories,
     // then classify a string character by character.
     let form = r#"(let ((ct (make-char-table 'classification nil)))
@@ -130,8 +122,6 @@ fn oracle_prop_aref_aset_char_table_category_map() {
 
 #[test]
 fn oracle_prop_aref_aset_sparse_matrix_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a small sparse matrix using a hash-table of (row . col) -> value,
     // then convert to a dense vector-of-vectors, perform matrix-vector multiply.
     let form = r#"(let ((sparse (make-hash-table :test 'equal)))
@@ -182,8 +172,6 @@ fn oracle_prop_aref_aset_sparse_matrix_ops() {
 
 #[test]
 fn oracle_prop_elt_aset_frequency_table_with_sorting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count word lengths in a sentence using elt to walk a list of words,
     // store counts in a vector indexed by length, then find the mode.
     let form = r#"(let ((words '("the" "quick" "brown" "fox" "jumps" "over"
@@ -221,8 +209,6 @@ fn oracle_prop_elt_aset_frequency_table_with_sorting() {
 
 #[test]
 fn oracle_prop_aref_aset_game_of_life_step() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // One step of Game of Life on a small grid using vector-of-vectors.
     // Grid is 6x6 with a glider pattern.
     let form = r#"(let* ((rows 6) (cols 6)
@@ -293,8 +279,6 @@ fn oracle_prop_aref_aset_game_of_life_step() {
 
 #[test]
 fn oracle_prop_aref_aset_string_caesar_rot13() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement Caesar cipher with arbitrary shift using aref/aset on strings.
     // Verify ROT13 roundtrip property: applying twice yields original.
     let form = r#"(let ((caesar
@@ -344,8 +328,6 @@ fn oracle_prop_aref_aset_string_caesar_rot13() {
 
 #[test]
 fn oracle_prop_elt_nested_path_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a tree as nested lists, then access nodes via path indices.
     // path-get: given a tree and a list of indices, traverse using elt.
     let form = r#"(let ((tree '((("a" "b" "c")

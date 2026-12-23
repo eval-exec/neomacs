@@ -2,12 +2,9 @@
 //! Tests sort, seq-filter, seq-map, seq-group-by with EIEIO object comparators on buffer content.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_sort_buffer_lines_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 29 35)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -66,8 +63,6 @@ fn combo_eieio_sort_buffer_lines_with_objects() {
 
 #[test]
 fn combo_eieio_seq_filter_map_with_buffer_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 80 96)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -129,8 +124,6 @@ fn combo_eieio_seq_filter_map_with_buffer_state() {
 
 #[test]
 fn combo_eieio_sort_substring_by_object_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -192,8 +185,6 @@ fn combo_eieio_sort_substring_by_object_slot() {
 
 #[test]
 fn combo_eieio_sort_with_buffer_narrow_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -266,8 +257,6 @@ fn combo_eieio_sort_with_buffer_narrow_marker() {
 
 #[test]
 fn combo_eieio_seq_reduce_accumulate_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 21 26)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

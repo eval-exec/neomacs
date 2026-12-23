@@ -3,11 +3,8 @@
 //! cl-cddddr, and cl-list* / cl-list.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_caar_cadr_cdar_cddr_two_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((data '((1 2 3) (4 5 6) (7 8 9))))
@@ -22,7 +19,6 @@ fn div_v8_cl_caar_cadr_cdar_cddr_two_level() {
 
 #[test]
 fn div_v8_cl_caaar_caddr_cdddr_cddddr_three_four() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((deep '(((1 2) (3 4)) ((5 6))))
@@ -43,7 +39,6 @@ fn div_v8_cl_caaar_caddr_cdddr_cddddr_three_four() {
 
 #[test]
 fn div_v8_cl_list_star_rest_last_nth_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-list* 1 2 3)

@@ -6,12 +6,9 @@
 //! behavior around the value cell.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_symbol_value_void_and_default_void_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sym (make-symbol "neomacs--oracle-void-symbol")))
   (list
@@ -44,8 +41,6 @@ fn oracle_symbol_value_void_and_default_void_errors() {
 
 #[test]
 fn oracle_set_and_set_default_protect_nil_and_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -82,8 +77,6 @@ fn oracle_set_and_set_default_protect_nil_and_t() {
 
 #[test]
 fn oracle_keyword_value_cell_can_only_be_set_to_self() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((kw :neomacs-oracle-keyword-edge))
   (list
@@ -124,8 +117,6 @@ fn oracle_keyword_value_cell_can_only_be_set_to_self() {
 
 #[test]
 fn oracle_set_default_uses_default_cell_not_current_let_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sym (make-symbol "neomacs--oracle-default-cell")))
   (set sym 'global-1)
@@ -155,8 +146,6 @@ fn oracle_set_default_uses_default_cell_not_current_let_binding() {
 
 #[test]
 fn oracle_default_toplevel_value_ignores_active_let_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (setq neomacs--oracle-top-default 'global)
@@ -189,8 +178,6 @@ fn oracle_default_toplevel_value_ignores_active_let_binding() {
 
 #[test]
 fn oracle_default_toplevel_value_errors_and_constant_protection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((sym (make-symbol "neomacs--oracle-top-void")))
   (list
@@ -220,8 +207,6 @@ fn oracle_default_toplevel_value_errors_and_constant_protection() {
 
 #[test]
 fn oracle_variable_binding_locus_default_let_local_and_alias_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((buf (generate-new-buffer " *neomacs-oracle-locus*")))
   (unwind-protect

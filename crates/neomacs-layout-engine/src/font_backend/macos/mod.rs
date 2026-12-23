@@ -28,7 +28,9 @@ use super::{
     FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
     PlatformFontMatch, PlatformFontMetadata, RequiredFontCoverage,
 };
-use neomacs_display_protocol::font::{FontBackendKind, FontSynthesis, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, FontFilePath, FontSynthesis, ResolvedFontIdentity,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -36,7 +38,7 @@ use std::sync::{Arc, Mutex};
 /// Coverage cache key for CoreText fonts. Character coverage is determined by
 /// the exact file/face/PostScript identity and does not depend on variation
 /// coordinates.
-type CoreTextCoverageKey = (Option<String>, u32, Option<String>);
+type CoreTextCoverageKey = (Option<FontFilePath>, u32, Option<String>);
 
 /// Cached face-index table for a local font file read by `CoreTextBackend`.
 ///

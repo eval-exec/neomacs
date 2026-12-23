@@ -1,10 +1,8 @@
 /// Batch 531: face-attribute, face-all-attributes, face-font, color-related deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx531_face_attribute_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-attribute 'bold :weight nil 'default)
@@ -16,7 +14,6 @@ fn div_cx531_face_attribute_basic() {
 
 #[test]
 fn div_cx531_face_all_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:family . unspecified)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(car (face-all-attributes 'bold))
@@ -27,7 +24,6 @@ fn div_cx531_face_all_attributes() {
 
 #[test]
 fn div_cx531_face_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"Basic bold face.\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(face-documentation 'bold)
@@ -38,7 +34,6 @@ fn div_cx531_face_documentation() {
 
 #[test]
 fn div_cx531_face_font() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(face-font 'default)
@@ -49,7 +44,6 @@ fn div_cx531_face_font() {
 
 #[test]
 fn div_cx531_color_name_to_rgb() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1.0 0.0 0.0) (0.0 0.0 1.0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (color-name-to-rgb "red") (color-name-to-rgb "blue"))
@@ -60,7 +54,6 @@ fn div_cx531_color_name_to_rgb() {
 
 #[test]
 fn div_cx531_color_rgb_to_hex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK (\"#ffff00000000\" \"#0000ffff0000\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (color-rgb-to-hex 1.0 0 0) (color-rgb-to-hex 0 1.0 0))
@@ -71,7 +64,6 @@ fn div_cx531_color_rgb_to_hex() {
 
 #[test]
 fn div_cx531_color_distance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (327669 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (color-distance "red" "blue") (color-distance "red" "#ff0000"))
@@ -82,7 +74,6 @@ fn div_cx531_color_distance() {
 
 #[test]
 fn div_cx531_color_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((65535 0 0) (65535 0 0) (65535 65535 65535))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (color-values "red") (color-values "#ff0000") (color-values "alice blue"))
@@ -93,7 +84,6 @@ fn div_cx531_color_values() {
 
 #[test]
 fn div_cx531_color_gray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (color-gray-p "gray50") (color-gray-p "red"))
@@ -104,7 +94,6 @@ fn div_cx531_color_gray() {
 
 #[test]
 fn div_cx531_color_supported() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument framep t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (color-supported-p "red" nil t) (color-supported-p "#ff0000" t nil))
@@ -115,7 +104,6 @@ fn div_cx531_color_supported() {
 
 #[test]
 fn div_cx531_defined_colors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((colors (defined-colors))) (list (listp colors) (> (length colors) 10)))
@@ -126,7 +114,6 @@ fn div_cx531_defined_colors() {
 
 #[test]
 fn div_cx531_face_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"red\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-face 'cx531-test-face)))
@@ -139,7 +126,6 @@ fn div_cx531_face_inherit() {
 
 #[test]
 fn div_cx531_face_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"green\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-face 'cx531-set-face)))
@@ -152,7 +138,6 @@ fn div_cx531_face_set() {
 
 #[test]
 fn div_cx531_face_reset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"unspecified-fg\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-face 'cx531-reset-face)))
@@ -166,7 +151,6 @@ fn div_cx531_face_reset() {
 
 #[test]
 fn div_cx531_color_name_to_rgb_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1.0 0.0 0.0) (1.0 1.0 1.0) nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (color-name-to-rgb "red") (color-name-to-rgb "gainsboro") (color-name-to-rgb "teal"))

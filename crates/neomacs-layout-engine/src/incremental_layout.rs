@@ -825,6 +825,43 @@ impl RetainedWindowKey {
             && !delta.other_changed
     }
 
+    /// Whether a window may take the combined bottom-edit + forward-scroll /
+    /// GUI `vscroll` replay path (mutually exclusive with [`Self::edit_eligible`]
+    /// and [`Self::scroll_eligible`]).
+    ///
+    /// Returns `Some(vscroll_shift)` when text/properties changed alongside a
+    /// `window_start` move and/or `VscrollChange::ContentShift` on a GUI
+    /// `ShiftContentUp` window with no other key changes, no trailing
+    /// whitespace, no `selective-display`, no `display-line-numbers`, and zero
+    /// `scroll-margin`.
+    pub(crate) fn edit_scroll_eligible(
+        prev: &Self,
+        curr: &Self,
+    ) -> Option<Option<std::num::NonZeroI64>> {
+        if curr.show_trailing_whitespace
+            || curr.selective_display != 0
+            || !curr.scroll_margin.is_zero()
+            || curr.display_line_numbers.enabled()
+            || matches!(curr.vscroll, VscrollMode::ShrinkViewport { .. })
+        {
+            return None;
+        }
+        let delta = WindowDelta::between(prev, curr);
+        let vscroll_shift = match delta.vscroll_change {
+            VscrollChange::Unchanged => None,
+            VscrollChange::ContentShift(shift) => Some(shift),
+            VscrollChange::ViewportGeometryChanged => return None,
+        };
+        if !(delta.text_changed || delta.properties_changed)
+            || delta.overlays_changed
+            || delta.other_changed
+            || !(delta.window_start_moved || vscroll_shift.is_some())
+        {
+            return None;
+        }
+        Some(vscroll_shift)
+    }
+
     /// The names of every field that differs between two keys — the
     /// diagnostic behind a declined fast path (`RUST_LOG=neomacs_layout_engine=debug`).
     pub(crate) fn differing_fields(&self, other: &Self) -> Vec<&'static str> {
@@ -2423,16 +2460,25 @@ impl RetainedWindowMatrix {
     /// top. The engine limits that optimization to small moves. Vscroll, line
     /// numbers, and unsafe continuation/truncation rows bail conservatively.
     pub fn scroll_replay(&self, curr: &RetainedWindowKey) -> Option<ScrollReplay> {
-        self.scroll_replay_for_placement(curr, None, None)
+        self.scroll_replay_for_placement(curr, None, None, None)
+    }
+
+    pub(crate) fn scroll_replay_with_buffer(
+        &self,
+        curr: &RetainedWindowKey,
+        live_buffer: Option<&neovm_core::buffer::Buffer>,
+    ) -> Option<ScrollReplay> {
+        self.scroll_replay_for_placement(curr, None, None, live_buffer)
     }
 
     /// Reuse only rows outside both generations of face-overlay coverage.
     /// Forward scrolling keeps a clean prefix; backward scrolling walks to a
     /// clean suffix. Faces can change row heights and box-run boundaries, not
     /// just colors, so every affected row must be measured again.
-    pub(crate) fn face_overlay_scroll_replay(
+    pub(crate) fn face_overlay_scroll_replay_with_buffer(
         &self,
         curr: &RetainedWindowKey,
+        live_buffer: Option<&neovm_core::buffer::Buffer>,
     ) -> Option<ScrollReplay> {
         if !RetainedWindowKey::trailing_whitespace_unchanged_by_point_motion(&self.key, curr) {
             return None;
@@ -2450,7 +2496,7 @@ impl RetainedWindowMatrix {
             .key
             .face_overlay_coverage
             .damage(curr.face_overlay_coverage, self.key.window_start)?;
-        self.scroll_replay_for_placement(curr, None, Some(damage))
+        self.scroll_replay_for_placement(curr, None, Some(damage), live_buffer)
     }
 
     /// A shifted prefix for joining with prepared coverage. It is not a
@@ -2460,7 +2506,7 @@ impl RetainedWindowMatrix {
         curr: &RetainedWindowKey,
         text_y: f32,
     ) -> Option<ScrollReplay> {
-        self.scroll_replay_for_placement(curr, Some(text_y), None)
+        self.scroll_replay_for_placement(curr, Some(text_y), None, None)
     }
 
     fn scroll_replay_for_placement(
@@ -2468,6 +2514,7 @@ impl RetainedWindowMatrix {
         curr: &RetainedWindowKey,
         projected_y: Option<f32>,
         face_damage: Option<(i64, i64)>,
+        live_buffer: Option<&neovm_core::buffer::Buffer>,
     ) -> Option<ScrollReplay> {
         if self.validity != MatrixValidity::Valid {
             return None;
@@ -2663,13 +2710,39 @@ impl RetainedWindowMatrix {
             return None;
         }
         let last = reuse_end - 1;
-        let last_row = body[last].1;
-        let walk_start_pos = body
-            .get(reuse_end)
-            .map_or(last_row.end_charpos as i64 + 1, |(_, row)| {
-                row.start_charpos as i64
-            });
+        let (last_idx, last_row) = body[last];
         let exposed_text_y = last_row.pixel_y + dvpos + last_row.height_px;
+        let walk_start_pos = match body.get(reuse_end) {
+            Some((_, row)) => row.start_charpos as i64,
+            None => {
+                // Without a following retained row to supply `start_charpos`,
+                // resuming a partial tail walk at `last_row.end_charpos + 1` is
+                // only sound when `last_row` ended cleanly on a literal buffer
+                // newline (not right-truncated, not a string newline, not an
+                // ellipsis, not selective-display-skipped) and `end_charpos`
+                // points to `'\n'` in the live buffer.
+                if projected_y.is_none() && !last_row.ends_at_zv {
+                    if curr.selective_display != 0
+                        || last_row.continued
+                        || last_row.ends_in_ellipsis
+                        || last_row.ends_in_newline_from_string
+                    {
+                        return None;
+                    }
+                    if !self.display_snapshot.rows.is_empty()
+                        && !self.row_has_clean_buffer_newline_boundary(last_idx, last_row)
+                    {
+                        return None;
+                    }
+                    if let Some(buffer) = live_buffer
+                        && !Self::row_ends_at_live_buffer_newline(last_row, buffer)
+                    {
+                        return None;
+                    }
+                }
+                last_row.end_charpos as i64 + 1
+            }
+        };
         if vscroll_shift.is_some() && projected_y.is_none() {
             // 1. If the last reused row already rendered ZV (e.g. an EOB
             //    `after-string` overlay or a buffer without a trailing newline),
@@ -2704,11 +2777,46 @@ impl RetainedWindowMatrix {
                 return None;
             }
         }
+        self.build_shifted_prefix_replay(
+            curr,
+            &body,
+            s,
+            last,
+            dvpos,
+            walk_start_pos,
+            exposed_text_y,
+            vscroll_shift.is_some()
+                && projected_y.is_none()
+                && exposed_text_y < visible_bottom - 0.001,
+            visible_bottom,
+            false,
+        )
+    }
+
+    /// Materialize a shifted leading prefix `body[s..=last]` into a
+    /// [`ScrollReplay`], remapping matrix row indices and snapshot coordinates
+    /// uniformly by `dvpos`. Shared by [`Self::scroll_replay_for_placement`]
+    /// and [`Self::edit_scroll_replay`].
+    #[allow(clippy::too_many_arguments)]
+    fn build_shifted_prefix_replay(
+        &self,
+        curr: &RetainedWindowKey,
+        body: &[(usize, &MatrixRow)],
+        s: usize,
+        last: usize,
+        dvpos: f32,
+        walk_start_pos: i64,
+        exposed_text_y: f32,
+        extend_exposed_tail_count: bool,
+        visible_bottom: f32,
+        edit: bool,
+    ) -> Option<ScrollReplay> {
+        let reused_count = last - s + 1;
         let dvpos_i64 = dvpos.round() as i64;
-        // old matrix row index → new matrix row index for each reused row.
+        // old matrix row index -> new matrix row index for each reused row.
         let mut remap: rustc_hash::FxHashMap<i64, i64> =
-            rustc_hash::FxHashMap::with_capacity_and_hasher(last - s + 1, Default::default());
-        let mut reused_rows = Vec::with_capacity(last - s + 1);
+            rustc_hash::FxHashMap::with_capacity_and_hasher(reused_count, Default::default());
+        let mut reused_rows = Vec::with_capacity(reused_count);
         for p in s..=last {
             // A shift mutates placement (pixel_y), so this reuse is a real
             // copy; verbatim reuse elsewhere is a refcount bump.
@@ -2765,22 +2873,14 @@ impl RetainedWindowMatrix {
                     glyph.row = *remap.get(&glyph.row)?;
                     Some(glyph)
                 });
-        let mut exposed_row_count = body.len() - (reuse_end - s);
-        if vscroll_shift.is_some()
-            && projected_y.is_none()
-            && exposed_text_y < visible_bottom - 0.001
-        {
-            // On pure downward `vscroll` shifts (`s == 0, dvpos < 0`), all
-            // prior rows may be reused while still exposing one or more new
-            // rows below `exposed_text_y`. Report their count so automatic
-            // composition resolution/coverage covers the full newly exposed
-            // span rather than capping to `(0 + 2) * cols`.
+        let mut exposed_row_count = body.len().saturating_sub(reused_count);
+        if extend_exposed_tail_count {
             let remaining_rows = ((visible_bottom - exposed_text_y) / curr.char_height.max(1.0))
                 .ceil()
                 .max(1.0) as usize;
             exposed_row_count = exposed_row_count
                 .max(remaining_rows)
-                .max(curr.viewport_rows.saturating_sub(reuse_end - s));
+                .max(curr.viewport_rows.saturating_sub(reused_count));
         }
         Some(ScrollReplay {
             dvpos,
@@ -2801,10 +2901,41 @@ impl RetainedWindowMatrix {
             chrome_memo: None,
             one_line_contract: None,
             sync: None,
-            edit: false,
+            edit,
             face_generation: self.face_generation,
             reused_line_number_pixel_width: self.display_snapshot.line_number_pixel_width,
         })
+    }
+
+    /// True when `row.end_charpos` points to a literal `'\n'` character in
+    /// `buffer` (so `row.end_charpos + 1` is the exact start of the next source
+    /// line, never mid-line, on an unconsumed `'\n'`, or past a right-truncated
+    /// tail).
+    fn row_ends_at_live_buffer_newline(
+        row: &GlyphRow,
+        buffer: &neovm_core::buffer::Buffer,
+    ) -> bool {
+        let byte = buffer
+            .char_pos_to_emacs_byte_pos_clamped(neovm_core::buffer::CharPos0::new(row.end_charpos));
+        buffer.char_at_emacs_byte_pos(byte) == Some('\n')
+    }
+
+    /// True when retained row `matrix_row_idx` ends cleanly on a literal
+    /// buffer newline (no continuation, no right truncation, no ellipsis, no
+    /// string-supplied newline), so `next_buffer_row_start()` is the exact
+    /// source boundary of the following display line.
+    fn row_has_clean_buffer_newline_boundary(&self, matrix_row_idx: usize, row: &GlyphRow) -> bool {
+        if row.continued || row.ends_in_ellipsis || row.ends_in_newline_from_string {
+            return false;
+        }
+        self.display_snapshot
+            .rows
+            .iter()
+            .find(|snap| snap.row == matrix_row_idx as i64)
+            .is_some_and(|snap| {
+                snap.end_source == neovm_core::window::DisplayRowEndSource::BufferNewline
+                    && snap.truncated_end_buffer_pos.is_none()
+            })
     }
 
     /// Build an edit replay (Phase 3 `try_window_id` analog) reusing the rows
@@ -2881,6 +3012,212 @@ impl RetainedWindowMatrix {
             return None;
         }
         self.localized_replay_with_source_proof(curr, damage, below, source_proof)
+    }
+
+    /// Reuse unchanged leading rows when a localized bottom edit occurs
+    /// together with a forward `window_start` shift and/or a GUI `vscroll`
+    /// shift (e.g. a terminal redraw appending lines at EOB and re-anchoring
+    /// the bottom of the window).
+    ///
+    /// Aligned with GNU `try_window_id` (`src/xdisp.c:22585-22835`): when all
+    /// edits lie strictly after `curr.window_start` (`GIVE_UP (15)`), retained
+    /// rows `[s..reuse_end)` whose source extents and pointer identities sit
+    /// strictly before `damage.start()` are shifted by `dvpos` and kept, while
+    /// the partial walk only relays the dirty/newly-exposed tail from
+    /// `walk_start`.
+    pub(crate) fn edit_scroll_replay(
+        &self,
+        curr: &RetainedWindowKey,
+        damage: EditReplayPositions,
+        live_buffer: Option<&neovm_core::buffer::Buffer>,
+    ) -> Option<ScrollReplay> {
+        if self.validity != MatrixValidity::Valid || !self.display_snapshot.regions_materialized {
+            return None;
+        }
+        let vscroll_shift = RetainedWindowKey::edit_scroll_eligible(&self.key, curr)?;
+        let dirty_start = damage.start();
+        // GNU `try_window_id` GIVE_UP (15): decline if window start lies at or
+        // past the beginning of the changed area.
+        if curr.window_start >= dirty_start {
+            return None;
+        }
+        let mut body: Vec<(usize, &MatrixRow)> = Vec::new();
+        for (idx, row) in self.matrix.rows.iter().enumerate() {
+            if !row.enabled || Self::is_chrome_role(row.role) {
+                continue;
+            }
+            if !row.glyphs[GlyphArea::LeftMargin.index()].is_empty()
+                || row.continued
+                || row.truncated_left
+            {
+                return None;
+            }
+            if (row.left_fringe_bitmap.is_some() || row.right_fringe_bitmap.is_some())
+                && row.displays_text
+            {
+                return None;
+            }
+            body.push((idx, row));
+        }
+        if body.len() < 2 {
+            return None;
+        }
+        let s = body.iter().position(|(_, row)| {
+            row.displays_text && row.start_charpos as i64 == curr.window_start
+        })?;
+        // When shifting forward past earlier rows, prove `body[s - 1]` ended
+        // cleanly at a literal buffer newline right before `curr.window_start`
+        // so `body[s]` is not the continuation of an `after-string` / display
+        // string owned by an overlay ending at `curr.window_start`.
+        if s > 0 {
+            let (prev_idx, prev_row) = body[s - 1];
+            if !self.row_has_clean_buffer_newline_boundary(prev_idx, prev_row)
+                || prev_row.next_buffer_row_start() != Some(curr.window_start as usize)
+            {
+                return None;
+            }
+        }
+        let row_extent_end = |index: usize| -> i64 {
+            let row = body[index].1;
+            let end = row.end_charpos as i64;
+            if row.ends_at_zv && row.displays_text {
+                return end.max(self.key.buffer_size);
+            }
+            match body.get(index + 1) {
+                Some((_, next)) if next.start_charpos > row.start_charpos => {
+                    end.max(next.start_charpos as i64 - 1)
+                }
+                _ => end,
+            }
+        };
+        let damage_first_by_charpos = (0..body.len())
+            .position(|index| row_extent_end(index) >= dirty_start)
+            .unwrap_or(body.len());
+        let topology_dirty_start = dirty_start.saturating_sub(1);
+        let mut first_dirty_by_charpos = (0..body.len())
+            .position(|index| row_extent_end(index) >= topology_dirty_start)
+            .unwrap_or(body.len());
+        if first_dirty_by_charpos < damage_first_by_charpos
+            && !edit_sync::row_has_boxed_glyph(body[first_dirty_by_charpos].1)
+        {
+            first_dirty_by_charpos = damage_first_by_charpos;
+        }
+        if first_dirty_by_charpos <= s {
+            return None;
+        }
+        let row_pointers_stable = |row: &GlyphRow| {
+            row.pointer_appearances().iter().all(|appearance| {
+                let identity = appearance.source;
+                let range_ok = identity.kind != GlyphPointerSourceKind::Buffer
+                    || (identity.range_end as i64) < dirty_start;
+                let anchor_ok = match identity.occurrence {
+                    GlyphPointerOccurrenceIdentity::BufferDisplayReplacement { anchor, .. } => {
+                        (anchor as i64) < dirty_start
+                    }
+                    _ => true,
+                };
+                range_ok && anchor_ok
+            })
+        };
+        let stable_len = body[s..first_dirty_by_charpos]
+            .iter()
+            .take_while(|(_, row)| row_pointers_stable(row))
+            .count();
+        let mut reuse_end = s + stable_len;
+
+        // Trim any trailing `!displays_text` empty-line fillers so the partial
+        // walk regenerates them accurately up to `visible_bottom`.
+        let before_trim = reuse_end;
+        while reuse_end > s && !body[reuse_end - 1].1.displays_text {
+            reuse_end -= 1;
+        }
+        if reuse_end < before_trim
+            && (!curr.line_prefix.is_empty()
+                || curr.prefixes.is_any_active()
+                || body[reuse_end..before_trim]
+                    .iter()
+                    .any(|(_, row)| row.total_glyphs() > 0))
+        {
+            return None;
+        }
+
+        let vscroll_delta = vscroll_shift.map_or(0.0, |shift| shift.get() as f32);
+        let dvpos = (body[0].1.pixel_y + vscroll_delta) - body[s].1.pixel_y;
+        // Integer snapshot y coordinates (`row.y + dvpos.round()`) can drift by
+        // 1px from `shifted.pixel_y` when `dvpos` is fractional; fail closed.
+        if dvpos.fract() != 0.0 {
+            return None;
+        }
+        let visible_bottom = self.display_snapshot.regions.text_body.bottom()
+            - self.display_snapshot.regions.outer.y;
+        if dvpos > 0.0 {
+            while reuse_end > s && body[reuse_end - 1].1.pixel_y + dvpos >= visible_bottom - 0.001 {
+                reuse_end -= 1;
+            }
+        }
+        if reuse_end <= s {
+            return None;
+        }
+        let last = reuse_end - 1;
+        let (last_idx, last_row) = body[last];
+        if last_row.ends_at_zv || !self.row_has_clean_buffer_newline_boundary(last_idx, last_row) {
+            return None;
+        }
+        let expected_next_start = last_row.next_buffer_row_start()?;
+        let walk_start_pos = match body.get(reuse_end) {
+            Some((_, next_row)) => {
+                if next_row.start_charpos != expected_next_start {
+                    return None;
+                }
+                next_row.start_charpos as i64
+            }
+            None => {
+                // Verify `last_row.end_charpos` is a real newline in the live
+                // buffer so neither a right-truncated tail nor an invisible /
+                // replaced suffix past `end_charpos` can be skipped or double-walked.
+                let ends_at_real_newline = live_buffer
+                    .is_some_and(|buffer| Self::row_ends_at_live_buffer_newline(last_row, buffer));
+                if !ends_at_real_newline {
+                    return None;
+                }
+                expected_next_start as i64
+            }
+        };
+        let exposed_text_y = last_row.pixel_y + dvpos + last_row.height_px;
+        let top_chrome = body[0].0;
+        let bottom_chrome = usize::from(self.display_snapshot.regions.mode_line.is_some());
+        let matrix_body_rows = curr
+            .smallest_opened_font_height
+            .and_then(|_| curr.glyph_matrix_rows)
+            .map(|cap| {
+                cap.saturating_sub(top_chrome.saturating_add(bottom_chrome))
+                    .max(curr.viewport_rows)
+            })
+            .unwrap_or(curr.viewport_rows);
+        let reused_count = reuse_end - s;
+        let exposes_tail = exposed_text_y < visible_bottom - 0.001;
+        let capacity_exceeded = if exposes_tail {
+            reused_count >= matrix_body_rows
+        } else {
+            reused_count > matrix_body_rows
+        };
+        let prefix_at_zv = walk_start_pos >= curr.buffer_size
+            && (!curr.line_prefix.is_empty() || curr.prefixes.is_any_active());
+        if prefix_at_zv || capacity_exceeded {
+            return None;
+        }
+        self.build_shifted_prefix_replay(
+            curr,
+            &body,
+            s,
+            last,
+            dvpos,
+            walk_start_pos,
+            exposed_text_y,
+            exposes_tail,
+            visible_bottom,
+            true,
+        )
     }
 
     /// The text and its properties are unchanged. Rewalk the union of ALL old

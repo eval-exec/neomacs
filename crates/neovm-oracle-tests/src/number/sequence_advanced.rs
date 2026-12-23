@@ -3,8 +3,6 @@
 //! edge cases (FROM=TO, zero step, non-divisible ranges), and complex
 //! compositions with mapcar and filtering.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_number_sequence_from_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5)""#]];
     // When TO is nil, number-sequence returns a list containing just FROM
     crate::common::assert_oracle_parity_expect("(number-sequence 5)", expect);
@@ -37,8 +33,6 @@ fn oracle_prop_number_sequence_from_only() {
 
 #[test]
 fn oracle_prop_number_sequence_from_to_ascending() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 4 5)""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 1 5)", expect);
     let expect = expect_test::expect![[r#""OK (0 1 2 3 4 5 6 7 8 9 10)""#]];
@@ -65,8 +59,6 @@ fn oracle_prop_number_sequence_from_to_ascending() {
 
 #[test]
 fn oracle_prop_number_sequence_positive_incr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 5 10 15 20)""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 0 20 5)", expect);
     let expect = expect_test::expect![[r#""OK (1 4 7 10 13)""#]];
@@ -92,8 +84,6 @@ fn oracle_prop_number_sequence_positive_incr() {
 
 #[test]
 fn oracle_prop_number_sequence_descending_negative_incr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 9 8 7 6 5 4 3 2 1)""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 10 1 -1)", expect);
     let expect = expect_test::expect![[r#""OK (100 90 80 70 60 50 40 30 20 10 0)""#]];
@@ -119,8 +109,6 @@ fn oracle_prop_number_sequence_descending_negative_incr() {
 
 #[test]
 fn oracle_prop_number_sequence_float_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0.0 0.25 0.5 0.75 1.0)""#]];
     crate::common::assert_oracle_parity_expect("(number-sequence 0.0 1.0 0.25)", expect);
     let expect = expect_test::expect![[r#""OK (1.0 1.5 2.0 2.5 3.0)""#]];
@@ -150,8 +138,6 @@ fn oracle_prop_number_sequence_float_args() {
 
 #[test]
 fn oracle_prop_number_sequence_non_divisible_incr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 4 7 10)""#]];
     // 1 to 10 by 3: 1, 4, 7, 10 (10 is included since 7+3=10)
     crate::common::assert_oracle_parity_expect("(number-sequence 1 10 3)", expect);
@@ -182,8 +168,6 @@ fn oracle_prop_number_sequence_non_divisible_incr() {
 
 #[test]
 fn oracle_prop_number_sequence_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7)""#]];
     // FROM = TO: single element regardless of INCR
     crate::common::assert_oracle_parity_expect("(number-sequence 7 7)", expect);
@@ -231,8 +215,6 @@ fn oracle_prop_number_sequence_edge_cases() {
 
 #[test]
 fn oracle_number_sequence_zero_increment_error_payload() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el:number-sequence returns (FROM) before consulting INC
     // when TO is nil or numerically equal to FROM.  Only a non-equal endpoint
     // with zero INC signals this exact `error' payload.
@@ -256,8 +238,6 @@ fn oracle_number_sequence_zero_increment_error_payload() {
 
 #[test]
 fn oracle_number_sequence_fixnum_boundary_lengths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (length (number-sequence (1- most-positive-fixnum) most-positive-fixnum))
@@ -276,8 +256,6 @@ fn oracle_number_sequence_fixnum_boundary_lengths() {
 
 #[test]
 fn oracle_prop_number_sequence_arithmetic_progressions_filtered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate arithmetic progressions, then filter for various properties
     let form = r#"(let* ((seq1 (number-sequence 1 100 3))    ;; 1, 4, 7, ..., 100
                          (seq2 (number-sequence 2 100 5))    ;; 2, 7, 12, ..., 97
@@ -325,8 +303,6 @@ fn oracle_prop_number_sequence_arithmetic_progressions_filtered() {
 
 #[test]
 fn oracle_prop_number_sequence_mapcar_compositions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; Fibonacci-like: use number-sequence as index, accumulate
                          (fib-indices (number-sequence 0 15))
                          (fibs (let ((memo (make-hash-table)))
@@ -389,8 +365,6 @@ fn oracle_prop_number_sequence_mapcar_compositions() {
 
 #[test]
 fn oracle_prop_number_sequence_matrix_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; Generate a 4x4 identity-like matrix using number-sequence
                          (rows (number-sequence 0 3))
                          (cols (number-sequence 0 3))
@@ -437,8 +411,6 @@ fn oracle_prop_number_sequence_matrix_generation() {
 
 #[test]
 fn oracle_prop_number_sequence_reduce_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--nsadv-fold-left
     (lambda (fn init seq)

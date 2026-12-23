@@ -4,8 +4,6 @@
 //! construction, SSA-based constant propagation, SSA-based dead code
 //! elimination, SSA destruction (phi elimination), and copy propagation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ssa_variable_renaming() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert a sequence of assignments into SSA form by appending
     // subscripts to each variable definition. Each definition gets
     // a unique subscript; uses reference the most recent definition.
@@ -111,8 +107,6 @@ fn oracle_prop_ssa_variable_renaming() {
 
 #[test]
 fn oracle_prop_ssa_phi_insertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Given a CFG with variable definitions in different blocks,
     // insert phi functions at join points (dominance frontiers).
     let form = r#"(progn
@@ -217,8 +211,6 @@ fn oracle_prop_ssa_phi_insertion() {
 
 #[test]
 fn oracle_prop_ssa_dominance_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute the dominator tree for a CFG using iterative data-flow.
     // dom(n) = {n} union intersection(dom(p) for p in preds(n))
     let form = r#"(progn
@@ -328,8 +320,6 @@ fn oracle_prop_ssa_dominance_tree() {
 
 #[test]
 fn oracle_prop_ssa_constant_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sparse conditional constant propagation on SSA form:
     // Track lattice values (top, constant, bottom) for each SSA variable.
     // Propagate constants through assignments and phi functions.
@@ -451,8 +441,6 @@ fn oracle_prop_ssa_constant_propagation() {
 
 #[test]
 fn oracle_prop_ssa_dead_code_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In SSA, dead code elimination is simpler because each variable
     // has exactly one definition. If a variable is never used, its
     // definition (and phi) can be removed.
@@ -546,8 +534,6 @@ fn oracle_prop_ssa_dead_code_elimination() {
 
 #[test]
 fn oracle_prop_ssa_destruction_phi_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert out of SSA by replacing phi functions with copy instructions.
     // Each phi (phi x_2 (x_0 x_1)) in block B with predecessors P1, P2
     // becomes: insert "x_2 = x_0" at end of P1, "x_2 = x_1" at end of P2.
@@ -643,8 +629,6 @@ fn oracle_prop_ssa_destruction_phi_elimination() {
 
 #[test]
 fn oracle_prop_ssa_copy_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In SSA, copy propagation replaces uses of a variable defined as
     // a simple copy (x = y) with the source variable y.
     // This simplifies the code after phi elimination.

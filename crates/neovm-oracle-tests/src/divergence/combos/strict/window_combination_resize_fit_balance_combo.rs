@@ -3,11 +3,8 @@
 //! variable inheritance with make-variable-frame-local.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v6_window_combination_limit_resize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-wcl*")))
   (unwind-protect
@@ -38,7 +35,6 @@ fn div_v6_window_combination_limit_resize() {
 
 #[test]
 fn div_v6_buffer_local_var_frame_local_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defvar probe-blfi 'global)
@@ -67,7 +63,6 @@ fn div_v6_buffer_local_var_frame_local_inheritance() {
 
 #[test]
 fn div_v6_read_from_string_partial_and_trailing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (read-from-string "42 extra")
       (read-from-string "(a b c) trailing")
@@ -86,7 +81,6 @@ fn div_v6_read_from_string_partial_and_trailing() {
 
 #[test]
 fn div_v6_text_property_stickiness_edge_with_deletion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAABBBCCC")
@@ -112,7 +106,6 @@ fn div_v6_text_property_stickiness_edge_with_deletion() {
 
 #[test]
 fn div_v6_cl_loop_maximize_minimize_into_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (cl-loop for x in '(3 1 4 1 5 9 2 6)
                maximize x into max-v

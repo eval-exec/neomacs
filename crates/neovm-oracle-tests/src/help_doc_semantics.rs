@@ -6,12 +6,9 @@
 //! `lisp/help.el`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_help_split_and_add_fundoc_usage() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'help)
@@ -37,8 +34,6 @@ fn oracle_prop_help_split_and_add_fundoc_usage() {
 
 #[test]
 fn oracle_prop_help_function_arglist_symbols_functions_and_autoloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'help)
@@ -70,8 +65,6 @@ fn oracle_prop_help_function_arglist_symbols_functions_and_autoloads() {
 
 #[test]
 fn oracle_prop_documentation_property_eval_raw_and_substitution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'help)
@@ -102,8 +95,6 @@ fn oracle_prop_documentation_property_eval_raw_and_substitution() {
 
 #[test]
 fn oracle_prop_documentation_property_value_evaluation_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((p (cons 'neomacs-oracle-doc-key nil)))
   (put 'neomacs-oracle-doc-string 'function-documentation "Static doc")
@@ -147,8 +138,6 @@ fn oracle_prop_documentation_property_value_evaluation_edges() {
 
 #[test]
 fn oracle_prop_documentation_property_variable_alias_fallback_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -189,8 +178,6 @@ fn oracle_prop_documentation_property_variable_alias_fallback_edges() {
 
 #[test]
 fn oracle_prop_substitute_command_keys_keymap_quote_and_faces() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'help)

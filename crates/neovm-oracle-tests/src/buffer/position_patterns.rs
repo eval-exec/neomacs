@@ -4,8 +4,6 @@
 //! `line-beginning-position`, `line-end-position` with N argument,
 //! position tracking through multiple operations, position arithmetic with narrowing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_buffer_position_patterns_basic_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "abcdefghij\nklmnopqrst\nuvwxyz")
   (let ((results nil))
@@ -51,8 +47,6 @@ fn oracle_prop_buffer_position_patterns_basic_positions() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_goto_char_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Hello, World!\nSecond line\nThird line")
   (let ((results nil))
@@ -93,8 +87,6 @@ fn oracle_prop_buffer_position_patterns_goto_char_range() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "first\nsecond\nthird")
   (let ((results nil))
@@ -135,8 +127,6 @@ fn oracle_prop_buffer_position_patterns_predicates() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_predicates_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "aaaa\nbbbb\ncccc\ndddd")
   (save-restriction
@@ -168,8 +158,6 @@ fn oracle_prop_buffer_position_patterns_predicates_narrowed() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_line_positions_with_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Line one\nLine two\nLine three\nLine four\nLine five\n")
   (let ((results nil))
@@ -230,8 +218,6 @@ fn oracle_prop_buffer_position_patterns_line_positions_with_n() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_tracking_through_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (let ((results nil))
     ;; Start with some text
@@ -276,8 +262,6 @@ fn oracle_prop_buffer_position_patterns_tracking_through_ops() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_narrowing_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789\nabcdefghij\nKLMNOPQRST\nuvwxyz!@#$")
   (let ((results nil))
@@ -330,8 +314,6 @@ fn oracle_prop_buffer_position_patterns_narrowing_arithmetic() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_line_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a complete index mapping line numbers to their start/end positions
     // and lengths, then verify random access into the index
     let form = r#"(with-temp-buffer
@@ -390,8 +372,6 @@ fn oracle_prop_buffer_position_patterns_line_index() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_manipulation_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A pipeline that uses position functions to indent, prefix, and transform text
     let form = r#"(with-temp-buffer
   (insert "alpha\nbeta\ngamma\ndelta\nepsilon")
@@ -443,8 +423,6 @@ fn oracle_prop_buffer_position_patterns_manipulation_pipeline() {
 
 #[test]
 fn oracle_prop_buffer_position_patterns_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; Single character buffer
   (with-temp-buffer

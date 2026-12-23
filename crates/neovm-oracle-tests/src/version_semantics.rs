@@ -6,12 +6,9 @@
 //! letter suffixes, and trailing zeroes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_version_to_list_valid_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (version-to-list ".5")
@@ -35,8 +32,6 @@ fn oracle_prop_version_to_list_valid_forms() {
 
 #[test]
 fn oracle_prop_version_to_list_invalid_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar
  (lambda (ver)
@@ -54,8 +49,6 @@ fn oracle_prop_version_to_list_invalid_forms() {
 
 #[test]
 fn oracle_prop_version_list_comparison_trailing_zeroes_and_prereleases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (version-list-= '(1) '(1 0))
@@ -77,8 +70,6 @@ fn oracle_prop_version_list_comparison_trailing_zeroes_and_prereleases() {
 
 #[test]
 fn oracle_prop_version_string_comparison_wrappers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (version= "1" "1.0.0")
@@ -99,8 +90,6 @@ fn oracle_prop_version_string_comparison_wrappers() {
 
 #[test]
 fn oracle_prop_version_dynamic_separator_regexp_and_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((version-separator "-"))

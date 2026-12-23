@@ -1,12 +1,9 @@
 //! Divergence tests: network, socket, TLS, URL deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_network_options() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -19,8 +16,6 @@ fn divergence_network_options() {
 
 #[test]
 fn divergence_socket_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -34,8 +29,6 @@ fn divergence_socket_functions() {
 
 #[test]
 fn divergence_tls_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable gnutls-trustfiles)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -50,8 +43,6 @@ fn divergence_tls_vars() {
 
 #[test]
 fn divergence_url_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -65,8 +56,6 @@ fn divergence_url_vars() {
 
 #[test]
 fn divergence_dns_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -80,8 +69,6 @@ fn divergence_dns_functions() {
 
 #[test]
 fn divergence_network_lookup_numeric_hint() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (([127 0 0 1 0]) nil (error error \"Unsupported hints value\"))""#
     ]];
@@ -98,8 +85,6 @@ fn divergence_network_lookup_numeric_hint() {
 
 #[test]
 fn divergence_http_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -113,8 +98,6 @@ fn divergence_http_functions() {
 
 #[test]
 fn divergence_ldap_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -128,8 +111,6 @@ fn divergence_ldap_functions() {
 
 #[test]
 fn divergence_mime_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -143,8 +124,6 @@ fn divergence_mime_functions() {
 
 #[test]
 fn divergence_mail_utils() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -158,8 +137,6 @@ fn divergence_mail_utils() {
 
 #[test]
 fn divergence_news_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

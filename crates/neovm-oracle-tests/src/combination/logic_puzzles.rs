@@ -3,8 +3,6 @@
 //! Tests constraint satisfaction, state-space search, graph coloring,
 //! cryptarithmetic solving, SAT checking, and logic gate simulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_sudoku_constraint_checker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a Sudoku validator that checks rows, columns, and 3x3 boxes.
     // The board is a 9-element vector of 9-element vectors (0 = empty).
     let form = r#"
@@ -105,8 +101,6 @@ fn oracle_prop_sudoku_constraint_checker() {
 
 #[test]
 fn oracle_prop_eight_puzzle_moves() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Represent the 8-puzzle as a vector of 9 elements (0 = blank).
     // Implement move generation and goal checking.
     let form = r#"
@@ -194,8 +188,6 @@ fn oracle_prop_eight_puzzle_moves() {
 
 #[test]
 fn oracle_prop_map_coloring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve a small map coloring problem: given a graph of regions and
     // their adjacencies, find a valid 3-coloring.
     let form = r#"
@@ -268,8 +260,6 @@ fn oracle_prop_map_coloring() {
 
 #[test]
 fn oracle_prop_cryptarithmetic_solver() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve a simpler cryptarithmetic: AB + CD = EF (2-digit version)
     // where each letter is a unique digit 0-9, and leading digits != 0.
     // Find all solutions to: AB + BA = CC (A*10+B + B*10+A = C*10+C = C*11)
@@ -324,8 +314,6 @@ fn oracle_prop_cryptarithmetic_solver() {
 
 #[test]
 fn oracle_prop_sat_checker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a brute-force SAT checker for CNF formulas.
     // A clause is a list of literals (positive = variable, negative = negated).
     // A formula is a list of clauses. Check all 2^n assignments.
@@ -408,8 +396,6 @@ fn oracle_prop_sat_checker() {
 
 #[test]
 fn oracle_prop_logic_gate_simulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a circuit simulator. Gates are represented as lists:
     // (gate-type input1 input2) or (not input).
     // Inputs are either symbols (looked up in environment) or nested gates.

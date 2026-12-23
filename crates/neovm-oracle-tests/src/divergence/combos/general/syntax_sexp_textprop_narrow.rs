@@ -1,12 +1,9 @@
 //! Divergence tests: syntax + sexp nav + text property syntax + narrow combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_forward_sexp_across_syntax_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 13 18 t nil \"(foo bar|baz quux)\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -29,8 +26,6 @@ fn divergence_forward_sexp_across_syntax_property() {
 
 #[test]
 fn divergence_scan_lists_with_textprop_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (16 nil nil \"(a (b (c) d) e)\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -48,8 +43,6 @@ fn divergence_scan_lists_with_textprop_syntax() {
 
 #[test]
 fn divergence_narrowed_forward_sexp_with_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (7 20 \"(alpha (beta gamma) delta)\" 8 12 bold nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -75,8 +68,6 @@ fn divergence_narrowed_forward_sexp_with_overlays() {
 
 #[test]
 fn divergence_backward_sexp_from_mid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 6 2 t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -97,8 +88,6 @@ fn divergence_backward_sexp_from_mid() {
 
 #[test]
 fn divergence_kill_sexp_with_undo_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"( beta gamma delta)\" 2 15 \"(alpha beta gamma delta)\" t 2 20)""#
     ]];
@@ -125,8 +114,6 @@ fn divergence_kill_sexp_with_undo_markers() {
 
 #[test]
 fn divergence_transpose_sexps_with_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"(aaa ccc bbb ddd)\" 1 4 (group aaa) 9 12 (group bbb)) 6 9 bbb aaa t nil nil)""#
     ]];
@@ -152,8 +139,6 @@ fn divergence_transpose_sexps_with_overlays() {
 
 #[test]
 fn divergence_mark_sexp_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"oneXXX two three four fiv\" 9 \"(one two three four five)\" nil 6)""#
     ]];
@@ -180,8 +165,6 @@ fn divergence_mark_sexp_narrow_undo() {
 
 #[test]
 fn divergence_parse_partial_sexp_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 3 1 t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -200,8 +183,6 @@ fn divergence_parse_partial_sexp_depth() {
 
 #[test]
 fn divergence_syntax_property_string_fence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (20 25 t t \"before\\\"quoted text\\\"after\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -222,8 +203,6 @@ fn divergence_syntax_property_string_fence() {
 
 #[test]
 fn divergence_insert_parentheses_balancing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"alpha () beta gamma\" \"(alpha () beta) gamma\" nil 40 t 97 nil)""#
     ]];

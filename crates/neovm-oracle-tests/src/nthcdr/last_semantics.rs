@@ -5,12 +5,9 @@
 //! GNU implements `last` in `lisp/subr.el`, where negative N returns nil.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_nthcdr_negative_and_oversized_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((lst '(a b c)))
   (list (nthcdr -3 lst)
@@ -27,8 +24,6 @@ fn oracle_nthcdr_negative_and_oversized_counts() {
 
 #[test]
 fn oracle_nthcdr_improper_list_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -56,8 +51,6 @@ fn oracle_nthcdr_improper_list_error_payloads() {
 
 #[test]
 fn oracle_nthcdr_argument_type_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -79,8 +72,6 @@ fn oracle_nthcdr_argument_type_error_payloads() {
 
 #[test]
 fn oracle_nthcdr_circular_large_and_bignum_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((x (list 'a 'b 'c))
        (_ (setcdr (last x) x)))
@@ -98,8 +89,6 @@ fn oracle_nthcdr_circular_large_and_bignum_counts() {
 
 #[test]
 fn oracle_last_negative_zero_and_improper_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (last '(a b c) -1)

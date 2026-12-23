@@ -3,12 +3,10 @@
 //! interface functions that are likely stubbed or simplified.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// display-pixel-width / display-pixel-height: screen dimensions.
 #[test]
 fn div_cx416_display_pixel_dimensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (80 25 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx416_display_pixel_dimensions() {
 /// display-screens / display-backing-store: display capabilities.
 #[test]
 fn div_cx416_display_screens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 not-useful not-useful static-gray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_cx416_display_screens() {
 /// x-display-color-p / x-display-grayscale-p: color capability.
 #[test]
 fn div_cx416_x_display_color() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"X windows are not in use or not initialized\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -56,7 +52,6 @@ fn div_cx416_x_display_color() {
 /// display-monitor-attributes-list: monitor info.
 #[test]
 fn div_cx416_display_monitor_attrs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +66,6 @@ fn div_cx416_display_monitor_attrs() {
 /// x-server-vendor / x-server-version: X server info.
 #[test]
 fn div_cx416_x_server_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +79,6 @@ fn div_cx416_x_server_info() {
 /// x-list-fonts: enumerating available fonts.
 #[test]
 fn div_cx416_x_list_fonts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +96,6 @@ fn div_cx416_x_list_fonts() {
 /// image-type-available-p: checking image format support.
 #[test]
 fn div_cx416_image_type_available() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +111,6 @@ fn div_cx416_image_type_available() {
 /// image-size / image-mask-p: image properties.
 #[test]
 fn div_cx416_image_size_mask() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (wrong-type-argument error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +129,6 @@ fn div_cx416_image_size_mask() {
 /// gui-get-selection / gui-set-selection: selection access.
 #[test]
 fn div_cx416_gui_selection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -152,7 +142,6 @@ fn div_cx416_gui_selection() {
 /// selection-coding-system: encoding for selections.
 #[test]
 fn div_cx416_selection_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function next-selection-coding-system)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +156,6 @@ fn div_cx416_selection_coding_system() {
 /// x-parse-geometry: parsing X geometry strings.
 #[test]
 fn div_cx416_x_parse_geometry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((height . 24) (width . 80)) ((height . 600) (width . 800) (top . 20) (left . 10)))""#
     ]];
@@ -183,7 +171,6 @@ fn div_cx416_x_parse_geometry() {
 /// x-get-resource: X resources database.
 #[test]
 fn div_cx416_x_get_resource() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -197,7 +184,6 @@ fn div_cx416_x_get_resource() {
 /// tool-bar-mode / menu-bar-mode: UI chrome modes.
 #[test]
 fn div_cx416_tool_menu_bar_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -211,7 +197,6 @@ fn div_cx416_tool_menu_bar_mode() {
 /// frame-parameter deeper queries.
 #[test]
 fn div_cx416_frame_parameter_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (mono dark nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -228,7 +213,6 @@ fn div_cx416_frame_parameter_deep() {
 /// frame-list / frame-live-p / frame-selected-window.
 #[test]
 fn div_cx416_frame_list_live() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -244,7 +228,6 @@ fn div_cx416_frame_list_live() {
 /// terminal-name / terminal-live-p.
 #[test]
 fn div_cx416_terminal_name_live() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"initial_terminal\" t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -260,7 +243,6 @@ fn div_cx416_terminal_name_live() {
 /// device-class: terminal device classification.
 #[test]
 fn div_cx416_device_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -274,7 +256,6 @@ fn div_cx416_device_class() {
 /// color-rgb-to-hex / color-name-to-rgb deeper.
 #[test]
 fn div_cx416_color_rgb_to_hex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"#ffff00000000\" \"#0000ffff0000\" \"#00000000ffff\" (1.0 0.0 0.0) (1.0 1.0 1.0))""##
     ]];
@@ -293,7 +274,6 @@ fn div_cx416_color_rgb_to_hex() {
 /// color-srgb-to-xyz / color-xyz-to-srgb: color space conversion.
 #[test]
 fn div_cx416_color_space_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0.4124564 0.21266729 0.0193339) (0.7991526701664677 0.7180676680115904 0.7044985157025838))""#
     ]];
@@ -310,7 +290,6 @@ fn div_cx416_color_space_conversion() {
 /// tty-display-color-p / tty-display-color-cells.
 #[test]
 fn div_cx416_tty_display_color() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

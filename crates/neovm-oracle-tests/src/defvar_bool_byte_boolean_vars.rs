@@ -17,12 +17,8 @@
 //! these tests pin on purpose, because "more correct than GNU" is still a
 //! divergence.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_delete_frame_selection_is_a_lisp_object_not_a_boolean() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU 31.1 frame.c changes the declaration from DEFVAR_BOOL to
     // DEFVAR_LISP.  Test both its public value and byte-compiled assignment.
     let form = r##"
@@ -48,8 +44,6 @@ fn oracle_delete_frame_selection_is_a_lisp_object_not_a_boolean() {
 /// Membership and shape of the list itself.
 #[test]
 fn oracle_byte_boolean_vars_matches_gnus_declaration_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (length byte-boolean-vars)
       (car byte-boolean-vars)
@@ -76,8 +70,6 @@ fn oracle_byte_boolean_vars_matches_gnus_declaration_set() {
 /// holds `t'.
 #[test]
 fn oracle_byte_compiled_varset_varref_folds_only_off_the_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; On the list: the optimizer substitutes t rather than the stored value.
@@ -101,8 +93,6 @@ fn oracle_byte_compiled_varset_varref_folds_only_off_the_list() {
 /// `make_blv' copies it (`src/data.c:2112-2140').
 #[test]
 fn oracle_defvar_bool_coerces_through_every_assignment_spelling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list (list (setq visible-bell 5) visible-bell)
       (list (setq create-lockfiles nil) create-lockfiles)
@@ -129,8 +119,6 @@ fn oracle_defvar_bool_coerces_through_every_assignment_spelling() {
 /// assigning 4 to a buffer-local `indent-tabs-mode' still reads back `t'.
 #[test]
 fn oracle_defvar_bool_variables_that_gnu_also_makes_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (mapcar (lambda (s) (set s (default-value s)) (and (local-variable-p s) s))
@@ -179,8 +167,6 @@ fn oracle_defvar_bool_variables_that_gnu_also_makes_buffer_local() {
 /// its Boolean coercion were correct all along and are untouched.
 #[test]
 fn oracle_every_defvar_bool_variable_is_bound_and_canonical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
   (let ((names '(attempt-orderly-shutdown-on-fatal-signal attempt-stack-overflow-recovery
                  auto-raise-tab-bar-buttons auto-raise-tool-bar-buttons

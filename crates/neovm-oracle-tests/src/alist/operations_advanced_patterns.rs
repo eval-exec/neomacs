@@ -5,8 +5,6 @@
 //! lookup chains), alist merge/override patterns, destructive vs non-destructive
 //! alist operations, and converting between alists and hash tables and plists.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_assoc_test_param_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((num-al '((1 . "one") (2 . "two") (3 . "three") (1.0 . "one-float")))
                         (str-al '(("FOO" . 1) ("bar" . 2) ("Baz" . 3) ("quux" . 4)))
                         (sym-al '((a . 10) (b . 20) (c . 30)))
@@ -66,8 +62,6 @@ fn oracle_prop_assoc_test_param_exhaustive() {
 
 #[test]
 fn oracle_prop_rassoc_test_param_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((al '((a . "hello") (b . "world") (c . "HELLO") (d . (1 2 3)) (e . (1 2 3)))))
                     (list
                      ;; rassoc with default (equal)
@@ -100,8 +94,6 @@ fn oracle_prop_rassoc_test_param_exhaustive() {
 
 #[test]
 fn oracle_prop_assq_vs_assoc_identity_differences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((shared-list (list 1 2 3))
                           (al (list (cons shared-list "shared")
                                     (cons (list 1 2 3) "copy")
@@ -145,8 +137,6 @@ fn oracle_prop_assq_vs_assoc_identity_differences() {
 
 #[test]
 fn oracle_prop_alist_get_exhaustive_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((al '((name . "Alice") (age . 30) (score . nil)
                               (active . t) (tags . (x y z)))))
                     (list
@@ -195,8 +185,6 @@ fn oracle_prop_alist_get_exhaustive_params() {
 
 #[test]
 fn oracle_prop_nested_alist_tree_shaped() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((config
                           '((server . ((host . "localhost")
                                        (port . 8080)
@@ -255,8 +243,6 @@ fn oracle_prop_nested_alist_tree_shaped() {
 
 #[test]
 fn oracle_prop_alist_environment_lookup_chains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simulate lexical environment frames using alist chains
   (fset 'neovm--env-lookup
@@ -327,8 +313,6 @@ fn oracle_prop_alist_environment_lookup_chains() {
 
 #[test]
 fn oracle_prop_alist_merge_override_strategies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((base '((a . 1) (b . 2) (c . 3) (d . 4)))
                         (patch1 '((b . 20) (d . 40) (e . 50)))
                         (patch2 '((a . 100) (c . 300) (f . 600))))
@@ -389,8 +373,6 @@ fn oracle_prop_alist_merge_override_strategies() {
 
 #[test]
 fn oracle_prop_alist_destructive_vs_nondestructive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; setcdr on assq result mutates in-place
   (let ((al (list (cons 'a 1) (cons 'b 2) (cons 'c 3))))
@@ -447,8 +429,6 @@ fn oracle_prop_alist_destructive_vs_nondestructive() {
 
 #[test]
 fn oracle_prop_alist_conversion_hashtable_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Alist -> hash table -> alist roundtrip
   (let* ((original '((name . "Alice") (age . 30) (city . "Boston")))
@@ -515,8 +495,6 @@ fn oracle_prop_alist_conversion_hashtable_plist() {
 
 #[test]
 fn oracle_prop_assoc_string_advanced_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((al '(("Content-Type" . "text/html")
                               ("X-Custom-Header" . "value")
                               ("content-length" . "1024")
@@ -558,8 +536,6 @@ fn oracle_prop_assoc_string_advanced_patterns() {
 
 #[test]
 fn oracle_assoc_string_matches_atom_string_and_symbol_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/minibuf.c:Fassoc_string uses the element itself when an alist
     // item is not a cons cell.  Single string and symbol entries can therefore
     // match and are returned directly, before any later cons entry.
@@ -577,8 +553,6 @@ fn oracle_assoc_string_matches_atom_string_and_symbol_entries() {
 
 #[test]
 fn oracle_assoc_string_strict_edge_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/minibuf.c:Fassoc_string only converts symbol keys up front.
     // Other key types are accepted until compare-strings is reached; non-string
     // alist cars are skipped, and non-cons LIST tails terminate the scan.
@@ -616,8 +590,6 @@ fn oracle_assoc_string_strict_edge_semantics() {
 
 #[test]
 fn oracle_prop_alist_dedup_and_canonicalize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Remove duplicate keys, keeping first occurrence
   (let ((al '((a . 1) (b . 2) (a . 3) (c . 4) (b . 5) (a . 6))))
@@ -676,8 +648,6 @@ fn oracle_prop_alist_dedup_and_canonicalize() {
 
 #[test]
 fn oracle_prop_alist_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((al1 '((a . 1) (b . 2) (c . 3) (d . 4)))
                         (al2 '((b . 20) (d . 40) (e . 50) (f . 60))))
                     (list
@@ -737,8 +707,6 @@ fn oracle_prop_alist_set_operations() {
 
 #[test]
 fn oracle_prop_alist_zip_and_unzip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -793,8 +761,6 @@ fn oracle_prop_alist_zip_and_unzip() {
 
 #[test]
 fn oracle_prop_setf_alist_get_generalized_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; setf existing key
   (let ((al (list (cons 'a 1) (cons 'b 2) (cons 'c 3))))
@@ -840,8 +806,6 @@ fn oracle_prop_setf_alist_get_generalized_variable() {
 
 #[test]
 fn oracle_prop_alist_with_atom_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((mixed '((a . 1) foo (b . 2) nil (c . 3) 42)))
                     (list
                      ;; assq skips non-cons elements
@@ -867,8 +831,6 @@ fn oracle_prop_alist_with_atom_elements() {
 
 #[test]
 fn oracle_copy_alist_shallow_copy_and_malformed_inputs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fcopy_alist checks LISTP first, then copies the alist
     // spine via Fcopy_sequence, then copies only cons elements one level deep.
     // Non-cons elements remain shared, and improper-tail errors come from

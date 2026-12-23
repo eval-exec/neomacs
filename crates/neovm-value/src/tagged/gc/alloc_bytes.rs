@@ -86,7 +86,12 @@ impl super::TaggedHeap {
         size_of::<FontObj>()
             .saturating_add(Self::lisp_value_vec_storage_bytes(&obj.data.fields))
             .saturating_add(identity.stable_key.capacity())
-            .saturating_add(identity.file_path.as_ref().map_or(0, String::capacity))
+            .saturating_add(
+                identity
+                    .file_path
+                    .as_ref()
+                    .map_or(0, neovm_display_identity::font::FontFilePath::capacity),
+            )
             .saturating_add(
                 identity
                     .postscript_name

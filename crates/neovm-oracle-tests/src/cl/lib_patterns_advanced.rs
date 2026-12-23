@@ -4,8 +4,6 @@
 //! Covers: dotimes with result forms, dolist with accumulation,
 //! nested iteration, manual cl-loop/reduce/mapcan/remove-if emulations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cl_adv_dotimes_result_accumulates_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a vector of factorials via dotimes result form that
     // returns the accumulated vector.
     let form = r#"(let ((v (make-vector 8 0))
@@ -33,8 +29,6 @@ fn oracle_prop_cl_adv_dotimes_result_accumulates_vector() {
 
 #[test]
 fn oracle_prop_cl_adv_dolist_result_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Partition a list into (evens . odds) via dolist result form.
     let form = r#"(let ((evens nil) (odds nil))
                     (dolist (x '(1 2 3 4 5 6 7 8 9 10)
@@ -53,8 +47,6 @@ fn oracle_prop_cl_adv_dolist_result_partition() {
 
 #[test]
 fn oracle_prop_cl_adv_nested_iteration_matrix_multiply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // 2x3 times 3x2 matrix multiplication using nested dotimes.
     // A = [[1,2,3],[4,5,6]], B = [[7,8],[9,10],[11,12]]
     // Result should be [[58,64],[139,154]]
@@ -79,8 +71,6 @@ fn oracle_prop_cl_adv_nested_iteration_matrix_multiply() {
 
 #[test]
 fn oracle_prop_cl_adv_nested_dolist_cartesian_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Cartesian product of two lists filtered to pairs summing > 7.
     let form = r#"(let ((result nil))
                     (dolist (a '(1 3 5 7))
@@ -100,8 +90,6 @@ fn oracle_prop_cl_adv_nested_dolist_cartesian_filter() {
 
 #[test]
 fn oracle_prop_cl_adv_loop_collect_when_with_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Emulate (cl-loop for x in list for i from 0 when (pred x) collect (list i x))
     let form = r#"(let ((result nil)
                         (idx 0))
@@ -120,8 +108,6 @@ fn oracle_prop_cl_adv_loop_collect_when_with_index() {
 
 #[test]
 fn oracle_prop_cl_adv_reduce_nested_alist_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reduce a list of alists into one by merging, later entries override.
     // This is the cl-reduce pattern: fold left with initial value.
     let form = r#"(let ((alists '(((a . 1) (b . 2))
@@ -149,8 +135,6 @@ fn oracle_prop_cl_adv_reduce_nested_alist_merge() {
 
 #[test]
 fn oracle_prop_cl_adv_mapcan_flatten_and_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapcan-like: for each element, produce 0-N outputs, flatten.
     // Here: expand each number n into (n n*10 n*100) if n > 2, else skip.
     let form = r#"(let ((result nil))
@@ -170,8 +154,6 @@ fn oracle_prop_cl_adv_mapcan_flatten_and_transform() {
 
 #[test]
 fn oracle_prop_cl_adv_remove_if_not_chained_filters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chain of filters: keep numbers that are positive, even, and < 20.
     // Implements remove-if-not three times in sequence.
     let form = r#"(let ((data '(-5 2 -3 4 6 15 18 22 -8 10 0 14 21 16)))

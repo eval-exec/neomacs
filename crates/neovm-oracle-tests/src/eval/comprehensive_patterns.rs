@@ -3,8 +3,6 @@
 //! symbol evaluation, function calls, special forms, quoted forms,
 //! lexical environment alists, nested eval, eval with constructed forms.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_eval_comp_lexical_parameter_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; eval with LEXICAL=nil (dynamic binding): lambda cannot capture let-bound vars
   (condition-case err
@@ -52,8 +48,6 @@ fn oracle_prop_eval_comp_lexical_parameter_modes() {
 
 #[test]
 fn oracle_prop_eval_comp_self_evaluating_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Integers
   (eval 0)
@@ -97,8 +91,6 @@ fn oracle_prop_eval_comp_self_evaluating_forms() {
 
 #[test]
 fn oracle_prop_eval_comp_symbol_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Bound symbol via let
   (let ((x 42)) (eval 'x))
@@ -132,8 +124,6 @@ fn oracle_prop_eval_comp_symbol_evaluation() {
 
 #[test]
 fn oracle_prop_eval_comp_function_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Built-in functions
   (eval '(+ 1 2 3 4 5))
@@ -163,8 +153,6 @@ fn oracle_prop_eval_comp_function_calls() {
 
 #[test]
 fn oracle_eval_dotted_function_form_checks_raw_argument_list_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -189,8 +177,6 @@ fn oracle_eval_dotted_function_form_checks_raw_argument_list_first() {
 
 #[test]
 fn oracle_prop_eval_comp_special_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; if
   (eval '(if t 'yes 'no))
@@ -238,8 +224,6 @@ fn oracle_prop_eval_comp_special_forms() {
 
 #[test]
 fn oracle_prop_eval_comp_quoted_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; quote returns unevaluated
   (eval '(quote hello))
@@ -274,8 +258,6 @@ fn oracle_prop_eval_comp_quoted_forms() {
 
 #[test]
 fn oracle_prop_eval_comp_nested_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Double eval: outer evaluates result of inner
   (eval (eval '(quote (+ 1 2))))
@@ -308,8 +290,6 @@ fn oracle_prop_eval_comp_nested_eval() {
 
 #[test]
 fn oracle_prop_eval_comp_constructed_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Build and eval arithmetic expression
   (let ((op '+) (args '(1 2 3 4 5)))
@@ -367,8 +347,6 @@ fn oracle_prop_eval_comp_constructed_forms() {
 
 #[test]
 fn oracle_prop_eval_comp_errors_and_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Wrong number of arguments to eval
   (condition-case err (eval) (wrong-number-of-arguments 'caught-no-args))

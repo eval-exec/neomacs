@@ -95,8 +95,8 @@ pub mod font;
 pub mod video_webview;
 
 pub use font::{
-    BackendFontSelector, FontBackendKind, FontFileKey, FontSynthesis, FontVariationCoord,
-    FontVariationSet, PathComparison, ResolvedFontIdentity,
+    BackendFontSelector, FontBackendKind, FontFileKey, FontFilePath, FontSynthesis,
+    FontVariationCoord, FontVariationSet, PathComparison, ResolvedFontIdentity,
 };
 pub use video_webview::{VideoId, WebViewId};
 

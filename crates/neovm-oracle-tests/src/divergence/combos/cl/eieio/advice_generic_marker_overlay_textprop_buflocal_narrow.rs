@@ -2,12 +2,9 @@
 //! Tests advice-add/advice-remove on EIEIO generic functions with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_advice_before_after_generic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -75,8 +72,6 @@ fn combo_eieio_advice_before_after_generic() {
 
 #[test]
 fn combo_eieio_advice_around_generic_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -139,8 +134,6 @@ fn combo_eieio_advice_around_generic_buffer() {
 
 #[test]
 fn combo_eieio_advice_filter_generic_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -204,8 +197,6 @@ fn combo_eieio_advice_filter_generic_narrow() {
 
 #[test]
 fn combo_eieio_advice_override_undo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -267,8 +258,6 @@ fn combo_eieio_advice_override_undo_chain() {
 
 #[test]
 fn combo_eieio_advice_multi_generic_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

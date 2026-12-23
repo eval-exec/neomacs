@@ -2,12 +2,9 @@
 //! Tests command hooks with EIEIO objects tracking buffer state changes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_post_command_hook_point_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -74,8 +71,6 @@ fn combo_eieio_post_command_hook_point_tracking() {
 
 #[test]
 fn combo_eieio_post_command_overlay_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -145,8 +140,6 @@ fn combo_eieio_post_command_overlay_state() {
 
 #[test]
 fn combo_eieio_command_hook_narrow_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -212,8 +205,6 @@ fn combo_eieio_command_hook_narrow_save_excursion() {
 
 #[test]
 fn combo_eieio_command_hook_textprop_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -273,8 +264,6 @@ fn combo_eieio_command_hook_textprop_changes() {
 
 #[test]
 fn combo_eieio_command_hook_marker_relocation_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

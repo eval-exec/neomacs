@@ -4,11 +4,9 @@
 //! backquote deeply nested splicing chains.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx332_pcase_pred_app_quote_let_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:int :str :cons :vec :nil :sym)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx332_pcase_pred_app_quote_let_patterns() {
 
 #[test]
 fn div_cx332_pcase_or_and_not_guard_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments mapcar 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_cx332_pcase_or_and_not_guard_combined() {
 
 #[test]
 fn div_cx332_pcase_map_pattern_with_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx332_pcase_map_pattern_with_hash_table() {
 
 #[test]
 fn div_cx332_pcase_destructuring_complex_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:start-pattern 1 2 3) (:mid-pattern 1 (2 3) 4) (:end-pattern (one two three)))""#
     ]];
@@ -86,7 +81,6 @@ fn div_cx332_pcase_destructuring_complex_nested() {
 
 #[test]
 fn div_cx332_rx_construction_with_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Unknown rx symbol ‘identifier’\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +96,6 @@ fn div_cx332_rx_construction_with_eval() {
 
 #[test]
 fn div_cx332_gv_setf_expander_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK [100 2 3 4 5]""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +116,6 @@ fn div_cx332_gv_setf_expander_custom() {
 
 #[test]
 fn div_cx332_backquote_deeply_nested_splicing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((start (a b c) 1 2 3 (d e f) 11 21 (g h i) end) ((a b c d e f g h i)) (nested (deep ((a b c))) d e f g h i))""#
     ]];
@@ -142,7 +134,6 @@ fn div_cx332_backquote_deeply_nested_splicing() {
 
 #[test]
 fn div_cx332_cl_letf_with_symbol_function_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +148,6 @@ fn div_cx332_cl_letf_with_symbol_function_override() {
 
 #[test]
 fn div_cx332_pcase_let_destructuring_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +161,6 @@ fn div_cx332_pcase_let_destructuring_multiple() {
 
 #[test]
 fn div_cx332_pcase_rx_gv_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -2,8 +2,6 @@
 //! build from array, range sum queries, point updates, range minimum queries,
 //! lazy propagation for range updates, and merge operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_segment_tree_build_and_range_sum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Segment tree stored as a vector. For n elements, we need 4n space.
   ;; tree[1] = root, tree[2i] = left child, tree[2i+1] = right child.
@@ -86,8 +82,6 @@ fn oracle_prop_segment_tree_build_and_range_sum() {
 
 #[test]
 fn oracle_prop_segment_tree_point_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--st2-build
     (lambda (arr)
@@ -177,8 +171,6 @@ fn oracle_prop_segment_tree_point_update() {
 
 #[test]
 fn oracle_prop_segment_tree_range_minimum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--stmin-build
     (lambda (arr)
@@ -269,8 +261,6 @@ fn oracle_prop_segment_tree_range_minimum() {
 
 #[test]
 fn oracle_prop_segment_tree_lazy_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Lazy segment tree: supports range-add and range-sum.
   ;; tree = sum values, lazy = pending additions.
@@ -392,8 +382,6 @@ fn oracle_prop_segment_tree_lazy_propagation() {
 
 #[test]
 fn oracle_prop_segment_tree_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two segment trees by summing corresponding elements
     let form = r#"(progn
   (fset 'neovm--stm-build
@@ -479,8 +467,6 @@ fn oracle_prop_segment_tree_merge() {
 
 #[test]
 fn oracle_prop_segment_tree_range_max_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--stmax-build
     (lambda (arr)
@@ -566,8 +552,6 @@ fn oracle_prop_segment_tree_range_max_query() {
 
 #[test]
 fn oracle_prop_segment_tree_frequency_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use segment tree as a frequency array: index = value, tree stores count
     let form = r#"(progn
   (fset 'neovm--stf-create

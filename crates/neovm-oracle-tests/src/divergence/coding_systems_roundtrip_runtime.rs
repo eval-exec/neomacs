@@ -4,12 +4,9 @@
 //! coding-system-priority-list HIGHESTP divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn big5_hkscs_gb18030() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-p 'big5-hkscs) (coding-system-p 'gb18030)
@@ -21,8 +18,6 @@ fn big5_hkscs_gb18030() {
 
 #[test]
 fn charset_after_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 (unicode-bmp))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((d (decode-coding-string (encode-coding-string "日" 'euc-jp) 'euc-jp)))
@@ -33,8 +28,6 @@ fn charset_after_decode() {
 
 #[test]
 fn coding_aliases_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((utf-8 mule-utf-8 cp65001) (iso-latin-1 iso-8859-1 latin-1) iso-2022-jp 0)""#
     ]];
@@ -47,8 +40,6 @@ fn coding_aliases_full() {
 
 #[test]
 fn cp_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "café €"))
@@ -60,8 +51,6 @@ fn cp_variants() {
 
 #[test]
 fn ctext_compound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "hello"))
@@ -73,8 +62,6 @@ fn ctext_compound() {
 
 #[test]
 fn euc_tw_cn_kr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-p 'euc-tw) (coding-system-p 'euc-cn) (coding-system-p 'euc-kr)
@@ -86,8 +73,6 @@ fn euc_tw_cn_kr() {
 
 #[test]
 fn iso2022_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "日本ABC"))
@@ -100,8 +85,6 @@ fn iso2022_variants() {
 
 #[test]
 fn mac_roman_viscii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-p 'mac-roman) (coding-system-p 'viscii)
@@ -112,8 +95,6 @@ fn mac_roman_viscii() {
 
 #[test]
 fn utf7_utf8_auto() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t \"x\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-p 'utf-7) (coding-system-p 'utf-8-auto)
@@ -125,8 +106,6 @@ fn utf7_utf8_auto() {
 
 #[test]
 fn divergence_coding_priority_list_highestp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (utf-8 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (coding-system-priority-list t)

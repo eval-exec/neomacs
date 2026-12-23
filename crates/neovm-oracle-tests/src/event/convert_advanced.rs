@@ -1,8 +1,6 @@
 //! Advanced oracle parity tests for event-convert-list, key-description,
 //! single-key-description, and internal-event-symbol-parse-modifiers.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,8 +9,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_event_convert_advanced_all_modifier_combos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test every single modifier and multi-modifier combination
     let form = r#"(list
       (event-convert-list '(control ?a))
@@ -42,8 +38,6 @@ fn oracle_prop_event_convert_advanced_all_modifier_combos() {
 
 #[test]
 fn oracle_prop_event_convert_advanced_mouse_events() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mouse button symbols with modifiers
     let form = r#"(list
       (event-convert-list '(mouse-1))
@@ -68,8 +62,6 @@ fn oracle_prop_event_convert_advanced_mouse_events() {
 
 #[test]
 fn oracle_prop_event_convert_advanced_key_description_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // key-description on vectors and strings with various key events
     let form = r#"(list
       (key-description [?a])
@@ -99,8 +91,6 @@ fn oracle_prop_event_convert_advanced_key_description_sequences() {
 
 #[test]
 fn oracle_prop_event_convert_advanced_single_key_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (single-key-description ?a)
       (single-key-description ?A)
@@ -126,8 +116,6 @@ fn oracle_prop_event_convert_advanced_single_key_description() {
 
 #[test]
 fn oracle_prop_event_convert_advanced_parse_modifiers_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
       (internal-event-symbol-parse-modifiers 'C-x)
       (internal-event-symbol-parse-modifiers 'M-x)
@@ -153,8 +141,6 @@ fn oracle_prop_event_convert_advanced_parse_modifiers_various() {
 
 #[test]
 fn oracle_prop_event_convert_advanced_roundtrip_describe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build key sequences from event-convert-list and describe them
     let form = r#"(list
       (key-description
@@ -183,8 +169,6 @@ fn oracle_prop_event_convert_advanced_roundtrip_describe() {
 
 #[test]
 fn oracle_prop_event_convert_advanced_keymap_multi_key_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Define a multi-key binding using event-convert-list and look it up
     let form = r#"(let ((m (make-sparse-keymap))
                         (prefix-map (make-sparse-keymap)))
@@ -221,8 +205,6 @@ fn oracle_prop_event_convert_advanced_keymap_multi_key_binding() {
 
 #[test]
 fn oracle_prop_event_convert_advanced_modifier_bit_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify modifier encoding is consistent across the API
     let form = r#"(let ((ctl-a (event-convert-list '(control ?a)))
                         (meta-a (event-convert-list '(meta ?a)))

@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo75_babel_ob_forth_screen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:ob-forth ob-forth :ob-screen ob-screen)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (list
@@ -13,7 +12,6 @@ fn combo75_babel_ob_forth_screen() {
 }
 #[test]
 fn combo75_agenda_check_deadline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:deadline-entries 2) (:urgent-deadline 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-agenda)
@@ -29,7 +27,6 @@ fn combo75_agenda_check_deadline() {
 }
 #[test]
 fn combo75_element_create_radio_target() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:type radio-target) (:value \"my-target\") (:interpreted nil))""#
     ]];
@@ -47,7 +44,6 @@ fn combo75_element_create_radio_target() {
 }
 #[test]
 fn combo75_org_publish_sitemap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:sitemap-fbound t :sitemap-sort-folders-bound t :sitemap-date-format-bound nil)""#
     ]];
@@ -62,7 +58,6 @@ fn combo75_org_publish_sitemap() {
 }
 #[test]
 fn combo75_babel_with_headers_var_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -75,7 +70,6 @@ fn combo75_babel_with_headers_var_override() {
 }
 #[test]
 fn combo75_element_full_interpret_roundtrip_3x() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -91,7 +85,6 @@ fn combo75_element_full_interpret_roundtrip_3x() {
 }
 #[test]
 fn combo75_org_shift_right_left_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"** B\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -111,7 +104,6 @@ fn combo75_org_shift_right_left_heading() {
 }
 #[test]
 fn combo75_org_table_analyze() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:analyze-fbound t) (:analyzed t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -126,7 +118,6 @@ fn combo75_org_table_analyze() {
 }
 #[test]
 fn combo75_org_agenda_entry_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:entry-text-fbound nil :get-priority-fbound nil :format-fbound t)""#
     ]];
@@ -141,7 +132,6 @@ fn combo75_org_agenda_entry_text() {
 }
 #[test]
 fn combo75_org_export_to_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:to-buffer-fbound t :export-ok t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox) (require 'ox-ascii)

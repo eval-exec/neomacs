@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_html_export_drawer_special_footnote_filter_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (nil nil nil nil t t \"<div id=\\\"outline-container-org-id\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"org-id\\\"><span class=\\\"section-number-2\\\">1.</span> Kept</h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-1\\\">\\n<div class=\\\"callout aside\\\" data-x=\\\"yes\\\" id=\\\"org-id\\\">\\n<p>\\nAside with <sup><a id=\\\"fnr.a\\\" class=\\\"footref\\\" href=\\\"#fn.a\\\" role=\\\"doc-backlink\\\">1</a></sup><sup>, </sup><sup><a id=\\\"fnr.b\\\" class=\\\"footref\\\" href=\\\"#fn.b\\\" role=\\\"doc-backlink\\\">2</a></sup> and <a href=\\\"https://example.org\\\">link</a>.\\n</p>\\n\\n</div>\\n</div>\\n</div>\\n<div id=\\\"footnotes\\\">\\n<h2 class=\\\"footnotes\\\">Footnotes: </h2>\\n<div id=\\\"text-footnotes\\\">\\n\\n<div class=\\\"footdef\\\"><sup><a id=\\\"fn.a\\\" class=\\\"footnum\\\" href=\\\"#fnr.a\\\" role=\\\"doc-backlink\\\">1</a></sup> <div class=\\\"footpara\\\" role=\\\"doc-footnote\\\"><p class=\\\"footpara\\\">\\nAlpha footnote.\\n</p></div></div>\\n\\n<div class=\\\"footdef\\\"><sup><a id=\\\"fn.b\\\" class=\\\"footnum\\\" href=\\\"#fnr.b\\\" role=\\\"doc-backlink\\\">2</a></sup> <div class=\\\"footpara\\\" role=\\\"doc-footnote\\\"><p class=\\\"footpara\\\">\\nBeta footnote.\\n</p></div></div>\\n\\n\\n</div>\\n</div>\")""##
     ]];
@@ -54,8 +51,6 @@ fn org_html_export_drawer_special_footnote_filter_combo() {
 
 #[test]
 fn org_html_export_visible_subtree_planning_filter_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (user-error \"Org export aborted.  Unable to resolve link: \\\"export-me\\\"\\nSee ‘org-export-with-broken-links’\")""#
     ]];
@@ -159,8 +154,6 @@ fn org_html_export_visible_subtree_planning_filter_combo() {
 
 #[test]
 fn org_export_multi_backend_resolution_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""ERR (user-error \"Definition not found for footnote a\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -250,8 +243,6 @@ fn org_export_multi_backend_resolution_combo() {
 
 #[test]
 fn org_latex_export_entities_footnotes_special_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t t t t \"\\\\section{H}\\n\\\\label{sec:org-id}\\nText \\\\(\\\\alpha\\\\) and \\\\(\\\\rightarrow\\\\) with \\\\footnote{First footnote.}\\\\textsuperscript{,}\\\\,\\\\footnote{Second footnote with \\\\emph{italic}.}.\\n\\\\begin{tcolorbox}frametitle={Box}\\nInside \\\\textbf{bold} and \\\\(x^2\\\\).\\n\\\\end{tcolorbox}\\n\")""#
     ]];
@@ -291,8 +282,6 @@ fn org_latex_export_entities_footnotes_special_combo() {
 
 #[test]
 fn org_export_data_entities_footnote_numbers_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument hash-table-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -328,8 +317,6 @@ fn org_export_data_entities_footnote_numbers_combo() {
 
 #[test]
 fn org_export_filter_pipeline_order_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((plain html t) (plain html nil) (link html t) (plain html nil) (plain html nil) (plain html nil) (plain html nil) (plain html nil) (headline html (#(\"Filters\" 0 7 (:parent (#(\"Filters\" 0 7 (:parent #6))))))) (final html t)) t t t \"<div id=\\\"outline-container-org-id\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"org-id\\\"><span class=\\\"section-number-2\\\">1.</span> Alpha</h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-1\\\">\\n<p>\\nPLAIN <a href=\\\"https://example.org\\\">link</a> <!--link-filter-->and <i>italic</i> text.\\n</p>\\n<blockquote>\\n<p>\\nquoted text\\n</p>\\n</blockquote>\\n</div>\\n</div>\\n\\n<!--final-filter-->\")""#
     ]];
@@ -388,8 +375,6 @@ fn org_export_filter_pipeline_order_combo() {
 
 #[test]
 fn org_export_collect_options_references_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument hash-table-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -439,8 +424,6 @@ fn org_export_collect_options_references_combo() {
 
 #[test]
 fn org_export_derived_backend_transcoder_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t t t \"<div id=\\\"outline-container-org-id\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"org-id\\\"><span class=\\\"section-number-2\\\">1.</span> H</h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-1\\\">\\n<p class=\\\"oracle-p\\\">Text <strong data-oracle=\\\"yes\\\">bold</strong> and <a href=\\\"https://example.org\\\">link</a>.\\n</p>\\n</div>\\n</div>\\n\\n<!--oracle-html-->\")""#
     ]];
@@ -483,8 +466,6 @@ fn org_export_derived_backend_transcoder_combo() {
 
 #[test]
 fn org_export_headline_number_tags_todo_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (6 3 1 2 2 5 0 t t \"<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"orgHASH\\\"><span class=\\\"section-number-2\\\">1.</span> <span class=\\\"todo TODO\\\">TODO</span> Alpha&nbsp;&nbsp;&nbsp<span class=\\\"tag\\\"><span class=\\\"work\\\">work</span></span></h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-1\\\">\\n<p>\\nAlpha body.\\n</p>\\n</div>\\n<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-3\\\">\\n<h3 id=\\\"orgHASH\\\"><span class=\\\"section-number-3\\\">1.1.</span> <span class=\\\"done DONE\\\">DONE</span> Sub Alpha</h3>\\n<div class=\\\"outline-text-3\\\" id=\\\"text-1-1\\\">\\n<p>\\nSub alpha body.\\n</p>\\n</div>\\n</div>\\n<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-3\\\">\\n<h3 id=\\\"orgHASH\\\"><span class=\\\"section-number-3\\\">1.2.</span> WAIT Sub Alpha2</h3>\\n<div class=\\\"outline-text-3\\\" id=\\\"text-1-2\\\">\\n<p>\\nSub alpha2 body.\\n</p>\\n</div>\\n</div>\\n</div>\\n<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"orgHASH\\\"><span class=\\\"section-number-2\\\">2.</span> Beta&nbsp;&nbsp;&nbsp<span class=\\\"tag\\\"><span class=\\\"home\\\">home</span></span></h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-2\\\">\\n<p>\\nBeta body.\\n</p>\\n</div>\\n<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-3\\\">\\n<h3 id=\\\"orgHASH\\\"><span class=\\\"section-number-3\\\">2.1.</span> <span class=\\\"todo TODO\\\">TODO</span> Sub Beta</h3>\\n<div class=\\\"outline-text-3\\\" id=\\\"text-2-1\\\">\\n<p>\\nSub beta body.\\n</p>\\n</div>\\n</div>\\n</div>\\n\")""#
     ]];
@@ -533,8 +514,6 @@ fn org_export_headline_number_tags_todo_deep_state_combo() {
 
 #[test]
 fn org_export_latex_math_table_footnote_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (1 1 1 0 1 nil t t \"\\\\section{Section}\\n\\\\label{sec:org-id}\\nFormula \\\\(x^2 + y^2 = z^2\\\\) inline.\\n\\nDisplay equation:\\n\\\\[E = mc^2\\\\]\\n\\n\\\\begin{center}\\n\\\\begin{tabular}{rrr}\\nA & B & Sum\\\\\\\\\\n\\\\hline\\n1 & 2 & 3\\\\\\\\\\n4 & 5 & 9\\\\\\\\\\n\\\\end{tabular}\\n\\\\end{center}\\n\\nFootnote\\\\footnote{Definition with \\\\(\\\\alpha\\\\) math.} reference.\\n\")""#
     ]];
@@ -579,8 +558,6 @@ fn org_export_latex_math_table_footnote_deep_state_combo() {
 
 #[test]
 fn org_export_options_tags_toc_num_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (3 nil 151 154 264 206 842 \"<div id=\\\"table-of-contents\\\" role=\\\"doc-toc\\\">\\n<h2>Table of Contents</h2>\\n<div id=\\\"text-table-of-contents\\\" role=\\\"doc-toc\\\">\\n<ul>\\n<li><a href=\\\"#orgHASH\\\">1. Section One</a>\\n<ul>\\n<li><a href=\\\"#orgHASH\\\">1.1. Sub 1.1</a></li>\\n</ul>\\n</li>\\n<li><a href=\\\"#orgHASH\\\">2. Section Two</a></li>\\n</ul>\\n</div>\\n</div>\\n<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"orgHASH\\\"><span class=\\\"section-number-2\\\">1.</span> Section One</h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-1\\\">\\n<p>\\nFirst section.\\n</p>\\n</div>\\n<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-3\\\">\\n<h3 id=\\\"orgHASH\\\"><span class=\\\"section-number-3\\\">1.1.</span> Sub 1.1</h3>\\n<div class=\\\"outline-text-3\\\" id=\\\"text-1-1\\\">\\n<p>\\nSub content.\\n</p>\\n</div>\\n<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-4\\\">\\n<h4 id=\\\"orgHASH\\\"><span class=\\\"section-number-4\\\">1.1.1.</span> Sub 1.1.1</h4>\\n<div class=\\\"outline-text-4\\\" id=\\\"text-1-1-1\\\">\\n<p>\\nDeep content.\\n</p>\\n</div>\\n</div>\\n</div>\\n</div>\\n<div id=\\\"outline-container-orgHASH\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"orgHASH\\\"><span class=\\\"section-number-2\\\">2.</span> Section Two</h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-2\\\">\\n<p>\\nSecond section.\\n</p>\\n</div>\\n</div>\\n\")""##
     ]];
@@ -635,8 +612,6 @@ fn org_export_options_tags_toc_num_deep_state_combo() {
 
 #[test]
 fn org_export_filter_babel_call_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (nil ((\"emacs-lisp\" \"(+ 1 2)\\n\")) (\"Quoted.\\n\") 154 502 380 \"<div id=\\\"table-of-contents\\\" role=\\\"doc-toc\\\">\\n<h2>Table of Contents</h2>\\n<div id=\\\"text-table-of-contents\\\" role=\\\"doc-toc\\\">\\n<ul>\\n<li><a href=\\\"#org-id\\\">1. Section</a></li>\\n</ul>\\n</div>\\n</div>\\n<div id=\\\"outline-container-org-id\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"org-id\\\"><span class=\\\"section-number-2\\\">1.</span> Section</h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-1\\\">\\n<div class=\\\"org-src-container\\\">\\n<pre class=\\\"src src-emacs-lisp\\\"><code>(+ 1 2)\\n</code></pre>\\n</div>\\n\\n<p>\\nParagraph.\\n</p>\\n\\n<blockquote>\\n<p>\\nQuoted.\\n</p>\\n</blockquote>\\n</div>\\n</div>\\n\")""##
     ]];
@@ -691,8 +666,6 @@ fn org_export_filter_babel_call_deep_state_combo() {
 
 #[test]
 fn org_org_export_native_planning_macro_footnote_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((#(\"Native\" 0 6 (:parent (#(\"Native\" 0 6 (:parent #4)))))) t t t nil ((planning \"<2026-05-27 Wed 09:00>\" \"<2026-05-28 Thu>\") (drawer \"LOGBOOK\") (macro \"badge\" (\"ok\")) (link \"https://example.org\" \"https\" \"//example.org\") (footnote \"n\")) t t t t t \"#+macro: badge Badge-$1\\n* TODO Keep                                                            :work:\\nDEADLINE: <2026-05-28 Thu> SCHEDULED: <2026-05-27 Wed 09:00>\\n:PROPERTIES:\\n:Owner:    Ada\\n:Score:    7\\n:END:\\n:LOGBOOK:\\n- State \\\"TODO\\\" from \\\"\\\" [2026-05-26 Tue]\\n:END:\\nParagraph Badge-ok with [[https://example.org][link]] and footnote[fn:n].\\n#+begin_quote\\nQuoted *bold* text.\\n#+end_quote\\n\\n[fn:n] Note body with /italic/.\\n\")""##
     ]];
@@ -774,8 +747,6 @@ fn org_org_export_native_planning_macro_footnote_combo() {
 
 #[test]
 fn org_export_hooks_parse_tree_navigation_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (((processing html \"#+TITLE: Hooked\") (parsing html \"#+TITLE: Hooked\") (options html (#(\"Hooked\" 0 6 (:parent (#(\"Hooked\" 0 6 (:parent #6)))))) t) (tree html (\"Keep\" \"Added\") 0)) nil nil \"???\" \"???\" t t t t t t \"<div id=\\\"outline-container-org-id\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"org-id\\\"><span class=\\\"section-number-2\\\">1.</span> Keep</h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-1\\\">\\n<p>\\nFirst paragraph with Before-macro.\\nSecond paragraph inserted before parsing.\\n</p>\\n\\n<strong>raw html</strong>\\n</div>\\n</div>\\n<div id=\\\"outline-container-org-id\\\" class=\\\"outline-2\\\">\\n<h2 id=\\\"org-id\\\"><span class=\\\"section-number-2\\\">2.</span> Added</h2>\\n<div class=\\\"outline-text-2\\\" id=\\\"text-2\\\">\\n<p>\\nAdded paragraph with <a href=\\\"https://example.org\\\">link</a>.\\n</p>\\n</div>\\n</div>\\n\")""##
     ]];

@@ -5,12 +5,10 @@
 //! temporary output buffer is current and before the buffer is split into
 //! lines; handlers can inspect or mutate that buffer.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_process_lines_splits_trailing_newlines_like_temp_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (process-lines "sh" "-c" "printf 'alpha\nbeta\n'")
@@ -25,8 +23,6 @@ fn oracle_prop_gnu_process_lines_splits_trailing_newlines_like_temp_buffer() {
 
 #[test]
 fn oracle_prop_gnu_process_lines_status_handler_sees_output_buffer_before_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let (handler-current-buffer handler-buffer-string handler-point)
   (list
@@ -52,8 +48,6 @@ fn oracle_prop_gnu_process_lines_status_handler_sees_output_buffer_before_collec
 
 #[test]
 fn oracle_prop_gnu_process_lines_nil_status_handler_errors_after_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (condition-case err
     (process-lines-handling-status "sh" nil "-c" "printf 'bad\n'; exit 9")

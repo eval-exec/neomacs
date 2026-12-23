@@ -4,11 +4,8 @@
 //! process-adaptive-read-buffering with large output.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v7_map_merge_into_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((h1 (make-hash-table :test 'equal))
       (h2 (make-hash-table :test 'equal)))
@@ -30,7 +27,6 @@ fn div_v7_map_merge_into_hash_table() {
 
 #[test]
 fn div_v7_text_property_remove_overlapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "0123456789")
@@ -60,7 +56,6 @@ fn div_v7_text_property_remove_overlapping() {
 
 #[test]
 fn div_v7_alist_get_default_and_assoc_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((al '(("a" . 1) ("b" . 2) (c . 3))))
   (list (alist-get "a" al)
@@ -80,7 +75,6 @@ fn div_v7_alist_get_default_and_assoc_variants() {
 
 #[test]
 fn div_v7_setq_local_default_kill_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (generate-new-buffer " *probe-sldk*")))
   (unwind-protect
@@ -110,7 +104,6 @@ fn div_v7_setq_local_default_kill_combo() {
 
 #[test]
 fn div_v7_process_large_output_buffering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((buf (generate-new-buffer " *probe-plo*")))
   (let ((proc (make-process :name "probe-plo"

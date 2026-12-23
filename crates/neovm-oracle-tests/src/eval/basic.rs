@@ -1,7 +1,5 @@
 //! Oracle parity tests for `eval`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 use std::sync::OnceLock;
 
@@ -22,8 +20,6 @@ fn oracle_eval_proptest_failure_path() -> &'static str {
 
 #[test]
 fn oracle_prop_eval_lexical_flag_controls_closure_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable x)""#]];
     let (oracle_default, neovm_default) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((f (eval '(let ((x 1)) (lambda () x))))) (funcall f))",
@@ -48,8 +44,6 @@ fn oracle_prop_eval_lexical_flag_controls_closure_capture() {
 
 #[test]
 fn oracle_prop_eval_nil_resets_dynamic_mode_after_lexical_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((_ (eval '(let ((x 7)) (lambda () x)) t))) (condition-case nil (let ((f (eval '(let ((x 9)) (lambda () x)) nil))) (funcall f)) (void-variable 'dynamic)))";
     let expect = expect_test::expect![[r#""OK dynamic""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -58,8 +52,6 @@ fn oracle_prop_eval_nil_resets_dynamic_mode_after_lexical_eval() {
 
 #[test]
 fn oracle_prop_eval_wrong_arity_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments eval 0)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(eval)", expect);
     assert_err_kind(&oracle, &neovm, "wrong-number-of-arguments");
@@ -67,8 +59,6 @@ fn oracle_prop_eval_wrong_arity_error() {
 
 #[test]
 fn oracle_prop_eval_lexenv_list_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(eval '(list x y) '((x . 1) (y . 2)))",
@@ -79,8 +69,6 @@ fn oracle_prop_eval_lexenv_list_basics() {
 
 #[test]
 fn oracle_prop_eval_lexenv_shadowing_outer_dynamic_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 3""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(let ((x 10)) (eval 'x '((x . 3))))", expect);
@@ -89,8 +77,6 @@ fn oracle_prop_eval_lexenv_shadowing_outer_dynamic_binding() {
 
 #[test]
 fn oracle_prop_eval_lexenv_duplicate_binding_first_wins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 1""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(eval 'x '((x . 1) (x . 2)))", expect);
@@ -99,8 +85,6 @@ fn oracle_prop_eval_lexenv_duplicate_binding_first_wins() {
 
 #[test]
 fn oracle_prop_eval_lexenv_binding_with_implicit_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(eval 'x '((x)))", expect);
     assert_ok_eq("nil", &oracle, &neovm);
@@ -108,8 +92,6 @@ fn oracle_prop_eval_lexenv_binding_with_implicit_nil() {
 
 #[test]
 fn oracle_prop_eval_lexenv_captured_by_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 99""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((f (eval '(lambda () x) '((x . 99))))) (funcall f))",
@@ -124,8 +106,6 @@ fn oracle_prop_eval_lexenv_captured_by_lambda() {
 
 #[test]
 fn oracle_prop_eval_macro_expansion_with_lexenv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 9""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(eval '(when x y) '((x . t) (y . 9)))",
@@ -136,8 +116,6 @@ fn oracle_prop_eval_macro_expansion_with_lexenv() {
 
 #[test]
 fn oracle_prop_eval_lexenv_argument_shape_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp (x . 1))""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect("(eval 'x '(x . 1))", expect);
     assert_err_kind(&oracle, &neovm, "wrong-type-argument");
@@ -145,8 +123,6 @@ fn oracle_prop_eval_lexenv_argument_shape_error() {
 
 #[test]
 fn oracle_prop_eval_error_does_not_leak_lexical_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((_ (condition-case nil (eval '(+ 1 \"x\") t) (error 'err)))) (let ((f (eval '(let ((x 9)) (lambda () x)) nil))) (condition-case nil (funcall f) (void-variable 'dynamic))))";
     let expect = expect_test::expect![[r#""OK dynamic""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -155,8 +131,6 @@ fn oracle_prop_eval_error_does_not_leak_lexical_mode() {
 
 #[test]
 fn oracle_prop_eval_nested_mode_switch_with_inner_lexical_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 7""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((f (eval '(eval '(let ((x 7)) (lambda () x)) t) nil))) (funcall f))",
@@ -167,8 +141,6 @@ fn oracle_prop_eval_nested_mode_switch_with_inner_lexical_eval() {
 
 #[test]
 fn oracle_prop_eval_dynamic_setq_side_effect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 1""#]];
     // Under lexical binding, `(eval '(setq x 2))` evaluates in a null lexical
     // environment, so `setq` sets the global/dynamic `x`, not the lexical `x`.
@@ -181,8 +153,6 @@ fn oracle_prop_eval_dynamic_setq_side_effect() {
 
 #[test]
 fn oracle_prop_eval_quote_and_function_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK x""#]];
     let (oracle_quote, neovm_quote) =
         crate::common::eval_oracle_and_neovm_expect("(let ((x 1)) (eval '(quote x)))", expect);
@@ -198,8 +168,6 @@ fn oracle_prop_eval_quote_and_function_forms() {
 
 #[test]
 fn oracle_prop_eval_error_passthrough_via_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK caught""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(condition-case nil (eval '(car 1)) (wrong-type-argument 'caught))",
@@ -224,8 +192,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(eval '(+ x y) '((x . {}) (y . {})))", a, b);
         let expected = (a + b).to_string();
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
@@ -237,8 +203,6 @@ proptest! {
         outer in -100_000i64..100_000i64,
         inner in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(let ((x {})) (eval 'x '((x . {}))))", outer, inner);
         let expected = inner.to_string();
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
@@ -250,8 +214,6 @@ proptest! {
         a in -100_000i64..100_000i64,
         b in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!("(eval (list '+ {} {}))", a, b);
         let expected = (a + b).to_string();
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
@@ -263,8 +225,6 @@ proptest! {
         initial in -100_000i64..100_000i64,
         updated in -100_000i64..100_000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         // Under lexical binding, (eval '(setq x ...)) sets the dynamic x,
         // not the lexical x from the outer let.  The result is `initial`.
         let form = format!("(let ((x {})) (eval '(setq x {})) x)", initial, updated);

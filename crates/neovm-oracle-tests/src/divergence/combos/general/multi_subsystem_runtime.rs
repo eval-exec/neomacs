@@ -5,12 +5,9 @@
 //! string split->encode->upcase->sort->join, textprop->overlay->field.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn buffer_marker_narrow_undo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"AB1234567CD\" \"0AB1234567CD89\" 5 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -30,8 +27,6 @@ fn buffer_marker_narrow_undo_chain() {
 
 #[test]
 fn hash_closure_loop_sort_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((\"apple\" . 3) (\"banana\" . 2) (\"cherry\" . 1))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -47,8 +42,6 @@ fn hash_closure_loop_sort_pipeline() {
 
 #[test]
 fn org_table_clock_property_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (user-error \"Not at a table\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (require 'org-clock)
@@ -68,8 +61,6 @@ fn org_table_clock_property_combo() {
 
 #[test]
 fn proc_buffer_textprop_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"X alpha beta gamma\\nProcess neo-cb1-xxx finished\\n\" 2 48 (face bold)) 9 bold nil)""#
     ]];
@@ -98,8 +89,6 @@ fn proc_buffer_textprop_marker_undo() {
 
 #[test]
 fn proc_decode_search_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"one\\nTwo\\nThree\" 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((acc ""))
@@ -121,8 +110,6 @@ fn proc_decode_search_replace() {
 
 #[test]
 fn string_pipeline_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"Café\" \"Zürich\" \"Ños\") (5 7 4) (\"CAFÉ\" \"ZÜRICH\" \"ÑOS\") \"CAFÉ|ZÜRICH|ÑOS\")""#
     ]];
@@ -139,8 +126,6 @@ fn string_pipeline_coding() {
 
 #[test]
 fn textprop_overlay_field_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"bbbb\" 6 10 (#<overlay in no buffer>) italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -158,8 +143,6 @@ fn textprop_overlay_field_combo() {
 
 #[test]
 fn timer_buffer_overlay_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello world test!\" 1 6 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((buf (generate-new-buffer " neo-cb2-xxx")) (fired nil))

@@ -8,13 +8,10 @@
 //! file-load path, so eval-buffer of gptel-openrouter.el left the package's
 //! `oi-` symbols unexpanded (issue #658).
 
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn eval_buffer_and_region_apply_read_symbol_shorthands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"(list
   (with-temp-buffer
     (setq-local read-symbol-shorthands '(("oi-" . "gptel-openrouter-")))

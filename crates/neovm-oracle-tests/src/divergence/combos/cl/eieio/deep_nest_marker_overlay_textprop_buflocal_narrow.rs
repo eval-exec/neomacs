@@ -3,12 +3,9 @@
 //! + markers + textprop + buflocal + narrow + undo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_deep_excursion_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -83,8 +80,6 @@ fn combo_eieio_deep_excursion_nesting() {
 
 #[test]
 fn combo_eieio_deep_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -163,8 +158,6 @@ fn combo_eieio_deep_unwind_protect() {
 
 #[test]
 fn combo_eieio_deep_dynamic_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -238,8 +231,6 @@ fn combo_eieio_deep_dynamic_binding() {
 
 #[test]
 fn combo_eieio_deep_condition_case_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -323,8 +314,6 @@ fn combo_eieio_deep_condition_case_chain() {
 
 #[test]
 fn combo_eieio_deep_mixed_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

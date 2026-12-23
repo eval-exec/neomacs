@@ -1,13 +1,9 @@
 //! Oracle parity tests for `cond`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cond_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK yes""#]];
     // first clause matches
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(cond (t 'yes))", expect);

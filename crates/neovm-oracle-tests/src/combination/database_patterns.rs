@@ -4,8 +4,6 @@
 //! aggregation (group-by with sum/count/avg), transaction log with undo,
 //! and composable query builder predicates.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_db_table_crud() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Represent a table as a list of alists (rows).
     // Each row is ((col1 . val1) (col2 . val2) ...).
     let form = r#"(let ((table nil)
@@ -80,8 +76,6 @@ fn oracle_prop_db_table_crud() {
 
 #[test]
 fn oracle_prop_db_index_based_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a primary key index (hash table mapping id -> row)
     // and a secondary index (hash table mapping name -> list of ids).
     let form = r#"(let ((rows '(((id . 1) (name . "Alice") (dept . "eng"))
@@ -124,8 +118,6 @@ fn oracle_prop_db_index_based_lookup() {
 
 #[test]
 fn oracle_prop_db_join_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inner join employees with departments on dept-id.
     let form = r#"(let ((employees '(((id . 1) (name . "Alice") (dept-id . 10))
                                      ((id . 2) (name . "Bob") (dept-id . 20))
@@ -162,8 +154,6 @@ fn oracle_prop_db_join_tables() {
 
 #[test]
 fn oracle_prop_db_group_by_aggregation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group sales records by product, compute count, sum, and average.
     let form = r#"(let ((sales '(((product . "A") (amount . 100))
                                   ((product . "B") (amount . 200))
@@ -207,8 +197,6 @@ fn oracle_prop_db_group_by_aggregation() {
 
 #[test]
 fn oracle_prop_db_transaction_log_with_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Maintain a key-value store with a transaction log.
     // Each mutation is logged with an undo entry. Rollback replays
     // undo entries in reverse.
@@ -268,8 +256,6 @@ fn oracle_prop_db_transaction_log_with_undo() {
 
 #[test]
 fn oracle_prop_db_query_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build composable query predicates that can be combined with
     // AND/OR/NOT and applied to a dataset.
     let form = r#"(let ((data '(((name . "Alice") (age . 30) (dept . "eng"))

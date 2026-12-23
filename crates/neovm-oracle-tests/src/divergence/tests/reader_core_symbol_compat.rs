@@ -1,10 +1,9 @@
 //! Core-symbol reader fast lookup: GNU lread.c:4188-4255,4858-4922.
 //! Removal cases run only in editor subprocesses, never in the Rust test heap.
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn reader_core_symbols_keep_shorthand_and_quoting_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Empty expectations are intentionally refreshed FROM GNU before verify.
     let expected = expect_test::expect![[
         r#""OK (((((nil 3 t nil (110 105 108)) (nil 1 nil t (116)) (nil 4 t nil (110 105 108)) (nil 2 nil t (116)) (nil 4 t nil (110 105 108))) ((t 3 t nil (110 105 108)) (t 1 nil t (116)) (t 4 t nil (110 105 108)) (t 2 nil t (116)) (t 4 t nil (110 105 108)))) (((nil 3 nil nil (103 100 106 45 99 111 114 101 45 110 105 108 45)) (nil 1 nil nil (103 100 106 45 99 111 114 101 45 116 114 117 116 104 45)) (nil 4 nil nil (103 100 106 45 99 111 114 101 45 110 105 108 45)) (nil 2 nil nil (103 100 106 45 99 111 114 101 45 116 114 117 116 104 45)) (nil 4 nil nil (103 100 106 45 99 111 114 101 45 110 105 108 45))) ((t 3 nil nil (103 100 106 45 99 111 114 101 45 110 105 108 45)) (t 1 nil nil (103 100 106 45 99 111 114 101 45 116 114 117 116 104 45)) (t 4 nil nil (103 100 106 45 99 111 114 101 45 110 105 108 45)) (t 2 nil nil (103 100 106 45 99 111 114 101 45 116 114 117 116 104 45)) (t 4 nil nil (103 100 106 45 99 111 114 101 45 110 105 108 45)))) (((nil 3 t nil (110 105 108)) (nil 1 nil t (116)) (nil 4 t nil (110 105 108)) (nil 2 nil t (116)) (nil 4 t nil (110 105 108))) ((t 3 t nil (110 105 108)) (t 1 nil t (116)) (t 4 t nil (110 105 108)) (t 2 nil t (116)) (t 4 t nil (110 105 108))))) ((103 100 106 45 108 105 118 101 45 110 105 108 45) (103 100 106 45 108 105 118 101 45 116 114 117 116 104 45) (103 100 106 45 108 105 118 101 45 110 105 108 45) (103 100 106 45 108 105 118 101 45 116 114 117 116 104 45)))""#
@@ -64,7 +63,6 @@ fn core_reintern_form(spelling: &str, source_conversion: &str) -> String {
 
 #[test]
 fn reader_core_symbols_revalidate_identity_after_unintern_and_reintern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Every helper call starts NEW GNU and Neo editor subprocesses. A core
     // removal cannot leak into another case or concurrently executing test.
     let cases = [
@@ -96,7 +94,6 @@ fn reader_core_symbols_revalidate_identity_after_unintern_and_reintern() {
 
 #[test]
 fn reader_core_symbol_lookup_keeps_binding_and_checked_obarray_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Each form starts independent editor subprocesses. Alias state and the
     // legacy checked-obarray mutation do not escape into another test.
     let binding_expected =

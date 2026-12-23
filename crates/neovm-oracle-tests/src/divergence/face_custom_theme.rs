@@ -1,12 +1,9 @@
 //! Divergence tests: faces deep - face remapping, face inheritance, theme.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_face_all_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -19,8 +16,6 @@ fn divergence_face_all_attributes() {
 
 #[test]
 fn divergence_face_remapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -33,8 +28,6 @@ fn divergence_face_remapping() {
 
 #[test]
 fn divergence_face_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((default) (bold default) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -47,8 +40,6 @@ fn divergence_face_list() {
 
 #[test]
 fn divergence_face_underline_colors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t unspecified)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -60,8 +51,6 @@ fn divergence_face_underline_colors() {
 
 #[test]
 fn divergence_face_realized() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -74,8 +63,6 @@ fn divergence_face_realized() {
 
 #[test]
 fn divergence_make_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] unspecified)""#
     ]];
@@ -90,8 +77,6 @@ fn divergence_make_face() {
 
 #[test]
 fn divergence_face_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] nil)""#
     ]];
@@ -106,8 +91,6 @@ fn divergence_face_inheritance() {
 
 #[test]
 fn divergence_custom_theme_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -123,8 +106,6 @@ fn divergence_custom_theme_functions() {
 
 #[test]
 fn divergence_custom_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -139,8 +120,6 @@ fn divergence_custom_variables() {
 
 #[test]
 fn divergence_defcustom_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (((funcall #'(closure (t) nil 42))) 42 integer)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

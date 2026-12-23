@@ -5,8 +5,6 @@
 //! last-result reference (ans), multiple statements per line separated by
 //! semicolons, and error messages for bad input.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_calc_repl_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenize calculator input into tokens: numbers, identifiers, operators,
     // parentheses, equals, semicolons.
     let form = r#"(progn
@@ -94,8 +90,6 @@ fn oracle_prop_calc_repl_tokenizer() {
 
 #[test]
 fn oracle_prop_calc_repl_parser_evaluator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full recursive descent parser for: assignment, arithmetic with
     // precedence (^, then */, then +-), unary minus, parentheses, variables.
     let form = r#"(progn
@@ -310,8 +304,6 @@ fn oracle_prop_calc_repl_parser_evaluator() {
 
 #[test]
 fn oracle_prop_calc_repl_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that the calculator properly reports errors for various bad inputs.
     let form = r#"(progn
   ;; Minimal inlined tokenizer + evaluator for error testing
@@ -468,8 +460,6 @@ fn oracle_prop_calc_repl_error_handling() {
 
 #[test]
 fn oracle_prop_calc_repl_history_and_ans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Track expression history and support 'ans' to reference the last result.
     let form = r#"(progn
   (defvar neovm--cr4-toks nil)
@@ -623,8 +613,6 @@ fn oracle_prop_calc_repl_history_and_ans() {
 
 #[test]
 fn oracle_prop_calc_repl_multi_statement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process lines with multiple semicolon-separated statements,
     // where each statement can use variables defined earlier in the same line.
     let form = r#"(progn
@@ -778,8 +766,6 @@ fn oracle_prop_calc_repl_multi_statement() {
 
 #[test]
 fn oracle_prop_calc_repl_builtin_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extend the calculator with built-in function calls: abs(x), max(a,b),
     // min(a,b). Function calls are id followed by '(' args ')'.
     let form = r#"(progn

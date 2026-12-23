@@ -3,8 +3,6 @@
 //! `delete` (equal-based list removal), `delq` vs `delete` semantics,
 //! `delete-and-extract-region`, and complex text-editor command pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_delete_char_positive_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "abcdefghij")
       (goto-char (point-min))
@@ -38,8 +34,6 @@ fn oracle_prop_delete_char_positive_counts() {
 
 #[test]
 fn oracle_prop_delete_char_negative_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
       (insert "0123456789")
       (goto-char (point-max))
@@ -64,8 +58,6 @@ fn oracle_prop_delete_char_negative_counts() {
 
 #[test]
 fn oracle_prop_delete_char_boundary_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Attempting to delete past buffer boundaries signals an error.
     // We verify both that the error is raised and that partial-success
     // semantics are correct (buffer unchanged on error).
@@ -101,8 +93,6 @@ fn oracle_prop_delete_char_boundary_errors() {
 
 #[test]
 fn oracle_prop_delete_list_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `delete` uses `equal` for comparison, so it can remove
     // structurally matching elements including strings and sub-lists.
     let form = r#"(let ((original (list "foo" "bar" "baz" "foo" "quux")))
@@ -127,8 +117,6 @@ fn oracle_prop_delete_list_equal() {
 
 #[test]
 fn oracle_delete_mutates_before_improper_tail_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fdelete uses the same list traversal shape as Fdelq:
     // it removes equal elements destructively before CHECK_LIST_END validates
     // the final tail.  A later improper tail therefore preserves earlier
@@ -151,8 +139,6 @@ fn oracle_delete_mutates_before_improper_tail_error() {
 
 #[test]
 fn oracle_prop_delq_vs_delete_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate that delq uses eq (identity) while delete uses equal.
     // For symbols and fixnums, eq and equal agree.  For strings, they differ.
     let form = r#"(let ((str1 "hello")
@@ -189,8 +175,6 @@ fn oracle_prop_delq_vs_delete_semantics() {
 
 #[test]
 fn oracle_prop_delete_and_extract_region_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use delete-and-extract-region to implement a "cut" operation
     // that collects multiple extracted regions into a kill-ring-like list.
     let form = r#"(with-temp-buffer
@@ -228,8 +212,6 @@ fn oracle_prop_delete_and_extract_region_advanced() {
 
 #[test]
 fn oracle_prop_delete_matching_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a simplified `delete-matching-lines` (flush-lines) and
     // `keep-matching-lines` (keep-lines) from scratch.  Uses unwind-protect
     // with fmakunbound for cleanup.
@@ -295,8 +277,6 @@ fn oracle_prop_delete_matching_lines() {
 
 #[test]
 fn oracle_prop_delete_editor_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a sequence of text-editor deletion commands:
     // delete-word-forward, delete-word-backward, delete-to-end-of-line,
     // delete-whole-line, and undo-all (reconstruct from kill ring).
@@ -367,8 +347,6 @@ fn oracle_prop_delete_editor_pipeline() {
 
 #[test]
 fn oracle_prop_delete_duplicate_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Remove duplicate lines from a buffer, keeping only the first
     // occurrence of each unique line.  Uses a hash table for O(1) lookup.
     let form = r#"(progn

@@ -10,11 +10,8 @@
 //! counter moves between the two reads. Every printed element is a boolean, so
 //! the oracle comparison is exact on both editors.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_consed_counters_are_live_and_match_memory_use_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((index 0) (same nil) (advanced nil))
   (dolist (sym '(cons-cells-consed floats-consed vector-cells-consed

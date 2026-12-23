@@ -2,8 +2,6 @@
 //! the callee (src/bytecode.c:795-814). Signal handlers inspect those records
 //! before signal_or_quit unwinds them (src/eval.c:2016-2066).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const FORM: &str = r#"
 (progn
   (defalias 'delete-dups (byte-compile (symbol-function 'delete-dups)))
@@ -27,7 +25,6 @@ const FORM: &str = r#"
 
 #[test]
 fn oracle_gd_b_backtrace_delete_dups_default_jit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((wrong-type-argument sequencep 5) ((delete-dups (5)) (neovm--gd-b-frame-caller (5))) (t delete-dups 5))""#
     ]];
@@ -40,7 +37,6 @@ fn oracle_gd_b_backtrace_delete_dups_default_jit() {
 
 #[test]
 fn oracle_gd_b_backtrace_delete_dups_threshold_one() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((wrong-type-argument sequencep 5) ((delete-dups (5)) (neovm--gd-b-frame-caller (5))) (t delete-dups 5))""#
     ]];
@@ -58,7 +54,6 @@ fn oracle_gd_b_backtrace_delete_dups_threshold_one() {
 
 #[test]
 fn oracle_gd_b_backtrace_delete_dups_vm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((wrong-type-argument sequencep 5) ((delete-dups (5)) (neovm--gd-b-frame-caller (5))) (t delete-dups 5))""#
     ]];

@@ -2,11 +2,8 @@
 //! undo, undo-only, undo-redo, primitive-undo, and buffer-undo-list shape.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_undo_boundary_undo_redo_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (buffer-enable-undo)
@@ -27,7 +24,6 @@ fn div_v8_undo_boundary_undo_redo_sequence() {
 
 #[test]
 fn div_v8_undo_only_primitive_undo_stepwise() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (buffer-enable-undo)
@@ -48,7 +44,6 @@ fn div_v8_undo_only_primitive_undo_stepwise() {
 
 #[test]
 fn div_v8_undo_list_structure_after_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (buffer-enable-undo)

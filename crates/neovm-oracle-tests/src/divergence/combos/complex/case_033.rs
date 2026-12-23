@@ -2,11 +2,9 @@
 //! range post-fix, remaining process/coding/timer combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx33_char_width_high_codepoint_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 1 2 2 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -20,7 +18,6 @@ fn div_cx33_char_width_high_codepoint_unibyte() {
 
 #[test]
 fn div_cx33_format_c_sentinel_range_post_fix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (57472 57504 57599 58112 58367)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +33,6 @@ fn div_cx33_format_c_sentinel_range_post_fix() {
 
 #[test]
 fn div_cx33_syntax_after_in_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((2) (2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +47,6 @@ fn div_cx33_syntax_after_in_unibyte() {
 
 #[test]
 fn div_cx33_string_make_unibyte_data_loss_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((3 (97 98 99)) (4 (99 97 102 233)) (2 (22 76)) (1 (0)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -67,7 +62,6 @@ fn div_cx33_string_make_unibyte_data_loss_patterns() {
 
 #[test]
 fn div_cx33_process_kill_query_off_then_kill_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t nil signal)""#]];
     // `kill-buffer' sends SIGHUP to a buffer's process (GNU buffer.c:
     // kill_buffer_processes -> process.c).  The status update is asynchronous
@@ -95,7 +89,6 @@ fn div_cx33_process_kill_query_off_then_kill_buffer() {
 
 #[test]
 fn div_cx33_coding_system_for_write_doesnt_propagate_to_subprocess() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café\\r\\n\" 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +103,6 @@ fn div_cx33_coding_system_for_write_doesnt_propagate_to_subprocess() {
 
 #[test]
 fn div_cx33_timer_cancel_all_after_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 2 0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -128,7 +120,6 @@ fn div_cx33_timer_cancel_all_after_multiple() {
 
 #[test]
 fn div_cx33_overlay_before_string_with_display_and_face_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (nil nil #(\">>\" 0 2 (face bold display \"XX\")))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -148,7 +139,6 @@ fn div_cx33_overlay_before_string_with_display_and_face_combined() {
 
 #[test]
 fn div_cx33_cl_defstruct_with_reader_writer_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -167,7 +157,6 @@ fn div_cx33_cl_defstruct_with_reader_writer_custom() {
 
 #[test]
 fn div_cx33_decode_coding_string_then_set_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café\" (face bold) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +170,6 @@ fn div_cx33_decode_coding_string_then_set_text_properties() {
 
 #[test]
 fn div_cx33_undo_after_delete_then_insert_text_prop_overlay_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"04XYZ56789\" 0 1 (face bold)) 3 2 7 (face bold)) #(\"0123456789\" 0 1 (face bold) 1 4 (face bold)) 6 2 (face bold))""#
     ]];
@@ -210,7 +198,6 @@ fn div_cx33_undo_after_delete_then_insert_text_prop_overlay_marker() {
 
 #[test]
 fn div_cx33_window_text_height_and_body_after_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (23 11 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +216,6 @@ fn div_cx33_window_text_height_and_body_after_split() {
 
 #[test]
 fn div_cx33_process_output_with_explicit_coding_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"café世界\\n\" 1 \"02fca083f0cb33c491b610f4366f9ef1a1ef007dff6f5e6d02af4fdcf901b9eb\")""#
     ]];
@@ -247,7 +233,6 @@ fn div_cx33_process_output_with_explicit_coding_round_trip() {
 
 #[test]
 fn div_cx33_set_match_data_vector_then_search_again() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp [0 2 0 1 1 2])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -264,7 +249,6 @@ fn div_cx33_set_match_data_vector_then_search_again() {
 
 #[test]
 fn div_cx33_coding_system_priority_list_contains_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 iso-2022-7bit iso-latin-1 iso-2022-7bit-lock iso-2022-8bit-ss2 emacs-mule raw-text iso-2022-jp in-is13194-devanagari chinese-iso-8bit utf-8-auto utf-8-with-signature utf-16 utf-16be-with-signature utf-16le-with-signature utf-16be utf-16le japanese-shift-jis chinese-big5 undecided) (utf-8-auto utf-8-with-signature utf-16 utf-16be-with-signature utf-16le-with-signature utf-16be utf-16le japanese-shift-jis chinese-big5 undecided) (emacs-mule raw-text iso-2022-jp in-is13194-devanagari chinese-iso-8bit utf-8-auto utf-8-with-signature utf-16 utf-16be-with-signature utf-16le-with-signature utf-16be utf-16le japanese-shift-jis chinese-big5 undecided))""#
     ]];
@@ -281,7 +265,6 @@ fn div_cx33_coding_system_priority_list_contains_utf8() {
 
 #[test]
 fn div_cx33_char_category_in_multibyte_for_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-category)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -295,7 +278,6 @@ fn div_cx33_char_category_in_multibyte_for_cjk() {
 
 #[test]
 fn div_cx33_print_escape_nonascii_with_eight_bit_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"\\\"\\\\310\\\\311A\\\"\" 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -309,7 +291,6 @@ fn div_cx33_print_escape_nonascii_with_eight_bit_chars() {
 
 #[test]
 fn div_cx33_overlay_evaporate_delete_undo_text_prop_all_restored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 2 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -333,7 +314,6 @@ fn div_cx33_overlay_evaporate_delete_undo_text_prop_all_restored() {
 
 #[test]
 fn div_cx33_format_c_with_codepoint_then_concat_then_string_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 3 1 4 2 7 (12354 128512))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -351,7 +331,6 @@ fn div_cx33_format_c_with_codepoint_then_concat_then_string_bytes() {
 
 #[test]
 fn div_cx33_buffer_local_then_let_shadow_then_setq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:local :shadowed :set-in-shadow :local :global)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -2,12 +2,9 @@
 //! Tests change-class with buffer state manipulation across multiple classes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_change_class_with_buffer_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -72,8 +69,6 @@ fn combo_eieio_change_class_with_buffer_ops() {
 
 #[test]
 fn combo_eieio_change_class_setf_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -124,8 +119,6 @@ fn combo_eieio_change_class_setf_marker_overlay() {
 
 #[test]
 fn combo_eieio_change_class_multi_instance_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -192,8 +185,6 @@ fn combo_eieio_change_class_multi_instance_overlay() {
 
 #[test]
 fn combo_eieio_change_class_with_hash_and_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -254,8 +245,6 @@ fn combo_eieio_change_class_with_hash_and_plist() {
 
 #[test]
 fn combo_eieio_change_class_setf_replace_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

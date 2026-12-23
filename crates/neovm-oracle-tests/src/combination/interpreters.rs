@@ -3,8 +3,6 @@
 //! Tests implementation of mini-languages, pattern matchers,
 //! state machines, and rule engines using Elisp primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interp_pattern_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple pattern matcher: match values against patterns
     let form = "(progn
   (fset 'neovm--test-pmatch
@@ -60,8 +56,6 @@ fn oracle_prop_interp_pattern_match() {
 
 #[test]
 fn oracle_prop_interp_rule_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Apply rules to facts, derive new facts
     let form = "(let ((facts (make-hash-table :test 'equal))
                       (rules
@@ -107,8 +101,6 @@ fn oracle_prop_interp_rule_engine() {
 
 #[test]
 fn oracle_prop_interp_fsm_with_actions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FSM for parsing a simple number: optional sign, digits, optional dot, digits
     let form = r#"(let ((transitions (make-hash-table :test 'equal))
                         (accept (make-hash-table)))
@@ -161,8 +153,6 @@ fn oracle_prop_interp_fsm_with_actions() {
 
 #[test]
 fn oracle_prop_interp_arithmetic_evaluator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Evaluate arithmetic expressions represented as S-expressions
     let form = "(progn
   (fset 'neovm--test-arith-eval
@@ -230,8 +220,6 @@ fn oracle_prop_interp_arithmetic_evaluator() {
 
 #[test]
 fn oracle_prop_interp_event_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple pub-sub event system
     let form = "(let ((handlers (make-hash-table))
                       (log nil))
@@ -273,8 +261,6 @@ fn oracle_prop_interp_event_system() {
 
 #[test]
 fn oracle_prop_interp_visitor_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Visit a tree of different node types
     let form = "(progn
   (fset 'neovm--test-visit

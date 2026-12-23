@@ -2,12 +2,9 @@
 //! Tests transpose-chars/words/lines/sexps with EIEIO objects tracking state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_transpose_chars_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -69,8 +66,6 @@ fn combo_eieio_transpose_chars_with_markers() {
 
 #[test]
 fn combo_eieio_transpose_words_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -131,8 +126,6 @@ fn combo_eieio_transpose_words_with_props() {
 
 #[test]
 fn combo_eieio_transpose_lines_with_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 28 33)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -194,8 +187,6 @@ fn combo_eieio_transpose_lines_with_overlays() {
 
 #[test]
 fn combo_eieio_transpose_sexps_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -259,8 +250,6 @@ fn combo_eieio_transpose_sexps_narrow() {
 
 #[test]
 fn combo_eieio_transpose_undo_marker_integrity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

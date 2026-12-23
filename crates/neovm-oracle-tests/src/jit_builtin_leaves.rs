@@ -10,8 +10,6 @@
 //! records none for any inline opcode: design §1.6, commit 13), so the
 //! opcode form compares error data, not frames.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Every leaf part on, every function compiled at its first call.
 const LEAF_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1"), ("NEOVM_JIT_LEAF", "all")];
 
@@ -21,7 +19,6 @@ const LEAF_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1"), ("NEOVM_JIT_LE
 /// arguments, as `handler-bind` + `mapbacktrace` see it (GNU `Bcall`).
 #[test]
 fn oracle_jit_leaf_bcall_values_errors_and_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--leaf-frames
     (lambda (thunk)
@@ -79,7 +76,6 @@ fn oracle_jit_leaf_bcall_values_errors_and_frames() {
 /// exact error data, including `Bnth`'s and `Belt`'s tail datum.
 #[test]
 fn oracle_jit_leaf_opcode_error_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--leaf-try
     (lambda (thunk)
@@ -131,7 +127,6 @@ fn oracle_jit_leaf_opcode_error_data() {
 /// exact `args-out-of-range`/`wrong-type-argument` data.
 #[test]
 fn oracle_jit_leaf_string_aref_aset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--leaf-aref (byte-compile (lambda (s i) (aref s i))))
   (defalias 'neovm--leaf-aset (byte-compile (lambda (s i c) (aset s i c))))
@@ -175,7 +170,6 @@ fn oracle_jit_leaf_string_aref_aset() {
 /// and restoring the definitions restores the answers.
 #[test]
 fn oracle_jit_leaf_redefinition_and_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--leaf-pg (byte-compile (lambda (p k) (plist-get p k))))
   (defalias 'neovm--leaf-gh (byte-compile (lambda (k h) (gethash k h))))

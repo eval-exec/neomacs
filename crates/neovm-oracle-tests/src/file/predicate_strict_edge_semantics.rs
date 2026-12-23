@@ -6,12 +6,9 @@
 //! symlinks and therefore treat dangling links as missing targets.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_file_predicates_symlink_and_missing_targets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-file-pred-" t))
        (file (expand-file-name "plain" dir))
@@ -74,8 +71,6 @@ fn oracle_file_predicates_symlink_and_missing_targets() {
 
 #[test]
 fn oracle_file_predicates_dispatch_after_default_directory_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (setq neomacs--oracle-file-predicate-calls nil)

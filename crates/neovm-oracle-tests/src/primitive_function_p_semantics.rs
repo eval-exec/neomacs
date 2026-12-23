@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` primitive function predicates.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_subr_primitive_and_primitive_function_p_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:subr-primitive-p accepts primitive function and special-form
     // subrs, while primitive-function-p excludes unevalled special forms.
     let form = r#"(mapcar

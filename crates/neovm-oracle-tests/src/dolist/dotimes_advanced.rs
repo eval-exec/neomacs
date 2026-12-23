@@ -2,8 +2,6 @@
 //! result forms, nested loops, fibonacci, cartesian products,
 //! matrix operations, dynamic list construction, and early return via catch/throw.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dolist_result_form_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Result form can reference the loop variable (nil after loop) and accumulator.
     // Also tests that the result form is evaluated in the same lexical scope.
     let form = r#"(let ((acc nil)
@@ -33,8 +29,6 @@ fn oracle_prop_dolist_result_form_complex() {
 
 #[test]
 fn oracle_prop_dolist_nested_cartesian_filtered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Cartesian product of three lists, keeping only triples that satisfy a constraint
     let form = r#"(let ((result nil))
                     (dolist (x '(1 2 3 4 5))
@@ -54,8 +48,6 @@ fn oracle_prop_dolist_nested_cartesian_filtered() {
 
 #[test]
 fn oracle_prop_dotimes_result_accumulating_factorial_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a table of (n . n!) using dotimes, return via result form
     let form = r#"(let ((table nil)
                         (fact 1))
@@ -76,8 +68,6 @@ fn oracle_prop_dotimes_result_accumulating_factorial_table() {
 
 #[test]
 fn oracle_prop_dotimes_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate first 15 Fibonacci numbers using dotimes with shifting accumulators
     let form = r#"(let ((fibs nil)
                         (a 0)
@@ -98,8 +88,6 @@ fn oracle_prop_dotimes_fibonacci() {
 
 #[test]
 fn oracle_prop_dolist_dotimes_matrix_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a 3x4 matrix, then transpose it to 4x3 using mixed iteration
     let form = r#"(let* ((rows 3)
                          (cols 4)
@@ -131,8 +119,6 @@ fn oracle_prop_dolist_dotimes_matrix_transpose() {
 
 #[test]
 fn oracle_prop_dolist_dynamic_list_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a list dynamically, iterate it while modifying an external state (hash table),
     // then use hash table to compute final result
     let form = r#"(let ((freq (make-hash-table :test 'equal))
@@ -169,8 +155,6 @@ fn oracle_prop_dolist_dynamic_list_side_effects() {
 
 #[test]
 fn oracle_prop_dolist_early_return_catch_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Search a nested structure for a target using dolist + catch/throw for early exit
     let form = r#"(let ((data '((group-a (alice 90) (bob 85) (carol 72))
                                  (group-b (dave 95) (eve 88) (frank 60))
@@ -197,8 +181,6 @@ fn oracle_prop_dolist_early_return_catch_throw() {
 
 #[test]
 fn oracle_prop_dotimes_pascals_triangle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build first 7 rows of Pascal's triangle using dotimes
     let form = r#"(let ((triangle nil)
                         (prev-row '(1)))
@@ -226,8 +208,6 @@ fn oracle_prop_dotimes_pascals_triangle() {
 
 #[test]
 fn oracle_prop_dolist_unwind_protect_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process items while maintaining a global processing log,
     // ensure cleanup happens even if an error occurs mid-iteration
     let form = r#"(progn

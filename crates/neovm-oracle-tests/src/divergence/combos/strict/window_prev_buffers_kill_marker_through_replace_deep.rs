@@ -4,11 +4,8 @@
 //! independence.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_prev_next_bury_kill_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((a (get-buffer-create " *probe-pnb-a*"))
       (b (get-buffer-create " *probe-pnb-b*"))
@@ -38,7 +35,6 @@ fn div_v8_window_prev_next_bury_kill_combo() {
 
 #[test]
 fn div_v8_marker_through_complex_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "The QUICK brown FOX jumps LAZY dog")
@@ -63,7 +59,6 @@ fn div_v8_marker_through_complex_replace() {
 
 #[test]
 fn div_v8_with_temp_message_message_log() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create "*Messages*")
   (let ((inhibit-read-only t))
@@ -79,7 +74,6 @@ fn div_v8_with_temp_message_message_log() {
 
 #[test]
 fn div_v8_indirect_buffer_undo_independence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((base (generate-new-buffer " *probe-ibu-base*"))
        (ind (make-indirect-buffer base " *probe-ibu-ind*")))
@@ -109,7 +103,6 @@ fn div_v8_indirect_buffer_undo_independence() {
 
 #[test]
 fn div_v8_char_table_extra_slot_range_and_parent_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((parent (make-char-table 'syntax-table 'parent-val))
        (child (make-char-table 'syntax-table 'child-val)))

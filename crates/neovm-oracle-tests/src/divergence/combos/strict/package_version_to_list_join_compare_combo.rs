@@ -3,11 +3,8 @@
 //! and version< / version<= / version= string comparison.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_version_to_list_join_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'package)
 (list (version-to-list "1.2.3")
@@ -26,7 +23,6 @@ fn div_v8_version_to_list_join_roundtrip() {
 
 #[test]
 fn div_v8_version_list_compare_string_version_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'package)
 (list (version-list-< '(1 2) '(1 3))
@@ -46,7 +42,6 @@ fn div_v8_version_list_compare_string_version_predicates() {
 
 #[test]
 fn div_v8_package_desc_construct_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'package)
 (let ((desc (package-desc-create :name 'probe-pkg

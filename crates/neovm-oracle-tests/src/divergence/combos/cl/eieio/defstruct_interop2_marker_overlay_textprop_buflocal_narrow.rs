@@ -4,12 +4,9 @@
 //! sharing state through editing operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_defstruct_bridge_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -99,8 +96,6 @@ fn combo_eieio_defstruct_bridge_objects() {
 
 #[test]
 fn combo_eieio_defstruct_shared_state_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -182,8 +177,6 @@ fn combo_eieio_defstruct_shared_state_transform() {
 
 #[test]
 fn combo_eieio_defstruct_class_hierarchy_mix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -279,8 +272,6 @@ fn combo_eieio_defstruct_class_hierarchy_mix() {
 
 #[test]
 fn combo_eieio_defstruct_copy_merge_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -368,8 +359,6 @@ fn combo_eieio_defstruct_copy_merge_objects() {
 
 #[test]
 fn combo_eieio_defstruct_method_dispatch_across_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

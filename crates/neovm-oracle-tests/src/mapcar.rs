@@ -1,15 +1,11 @@
 //! Oracle parity tests for `mapcar`, `mapc`, and `mapconcat`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_mapcar_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 3 4 5 6)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(mapcar '1+ '(1 2 3 4 5))", expect);
     assert_ok_eq("(2 3 4 5 6)", &o, &n);
@@ -27,8 +23,6 @@ fn oracle_prop_mapcar_basic() {
 
 #[test]
 fn oracle_prop_mapcar_empty_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect("(mapcar '1+ nil)", expect);
     assert_ok_eq("nil", &o, &n);
@@ -36,8 +30,6 @@ fn oracle_prop_mapcar_empty_list() {
 
 #[test]
 fn oracle_prop_mapcar_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 4 9 16 25)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(mapcar (lambda (x) (* x x)) '(1 2 3 4 5))",
@@ -56,8 +48,6 @@ fn oracle_prop_mapcar_lambda() {
 
 #[test]
 fn oracle_prop_mapcar_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((2 3) (4 5) (6 7))""#]];
     // mapcar inside mapcar
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
@@ -69,8 +59,6 @@ fn oracle_prop_mapcar_nested() {
 
 #[test]
 fn oracle_prop_mapcar_with_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapcar where lambda uses condition-case
     let form = "(mapcar (lambda (x)
                   (condition-case nil
@@ -83,8 +71,6 @@ fn oracle_prop_mapcar_with_condition_case() {
 
 #[test]
 fn oracle_prop_mapcar_string_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 42)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(mapcar 'string-to-number '(\"1\" \"2\" \"42\"))",
@@ -95,8 +81,6 @@ fn oracle_prop_mapcar_string_operations() {
 
 #[test]
 fn oracle_prop_mapcar_preserves_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 . a) (2 . b) (3 . c) (4 . d))""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         "(let ((counter 0))
@@ -109,8 +93,6 @@ fn oracle_prop_mapcar_preserves_order() {
 
 #[test]
 fn oracle_prop_mapcar_with_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build accumulator through mapcar side effects
     let form = "(let ((acc nil))
                   (mapcar (lambda (x) (setq acc (cons x acc))) '(1 2 3))
@@ -121,8 +103,6 @@ fn oracle_prop_mapcar_with_side_effects() {
 
 #[test]
 fn oracle_prop_mapc_returns_original_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     // mapc returns its second argument, not mapped results
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
@@ -134,8 +114,6 @@ fn oracle_prop_mapc_returns_original_list() {
 
 #[test]
 fn oracle_prop_mapc_side_effects_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((sum 0))
                   (mapc (lambda (x) (setq sum (+ sum x))) '(10 20 30))
                   sum)";
@@ -146,8 +124,6 @@ fn oracle_prop_mapc_side_effects_only() {
 
 #[test]
 fn oracle_prop_mapconcat_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"1, 2, 3\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(mapconcat 'number-to-string '(1 2 3) ", ")"#,
@@ -166,8 +142,6 @@ fn oracle_prop_mapconcat_basic() {
 
 #[test]
 fn oracle_prop_mapconcat_empty_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(mapconcat 'symbol-name nil "-")"#, expect);
@@ -176,8 +150,6 @@ fn oracle_prop_mapconcat_empty_list() {
 
 #[test]
 fn oracle_prop_mapconcat_with_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"1-4-9-16\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(mapconcat (lambda (x) (format "%d" (* x x))) '(1 2 3 4) "-")"#,
@@ -195,8 +167,6 @@ proptest! {
         b in -1000i64..1000i64,
         c in -1000i64..1000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(mapcar (lambda (x) (* x 2)) '({} {} {}))",
             a, b, c

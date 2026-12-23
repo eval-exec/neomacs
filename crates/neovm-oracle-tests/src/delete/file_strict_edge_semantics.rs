@@ -6,12 +6,9 @@
 //! `move-file-to-trash` only when both trash flags are active.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_delete_file_wrapper_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-delete-file-" t))
        (default-directory (file-name-as-directory dir))

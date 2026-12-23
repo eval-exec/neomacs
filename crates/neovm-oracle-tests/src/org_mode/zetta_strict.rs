@@ -1,7 +1,6 @@
 //! Zetta-strict combo tests for org-mode extreme edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Zetta: org-element with all org-deadline combinations
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn zetta_all_deadline_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H\\nDEADLINE: <2012-03-29 Thu>\" \"* H\\nDEADLINE: <2014-03-04 Tue>\" \"* H\\nDEADLINE: <2012-03-29 Thu +2y>\" \"* H\\n\")""#
     ]];
@@ -41,7 +39,6 @@ fn zetta_all_deadline_combinations() {
 
 #[test]
 fn zetta_all_schedule_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* H\\nSCHEDULED: <2012-03-29 Thu>\" \"* H\\nSCHEDULED: <2014-03-04 Tue>\" \"* H\\nSCHEDULED: <2012-03-29 Thu +2y>\" \"* H\\n\")""#
     ]];
@@ -73,7 +70,6 @@ fn zetta_all_schedule_combinations() {
 
 #[test]
 fn zetta_all_set_property_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\":PROPERTIES:\\n:TEST: t\\n:END:\\n\" \"* H\\n:PROPERTIES:\\n:TEST: t\\n:END:\\n\")""#
     ]];
@@ -102,7 +98,6 @@ fn zetta_all_set_property_combinations() {
 
 #[test]
 fn zetta_all_delete_property_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"\" \":PROPERTIES:\\n:TEST1: t\\n:END:\" \"* H\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -129,7 +124,6 @@ fn zetta_all_delete_property_combinations() {
 
 #[test]
 fn zetta_all_entry_get_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1\" \"1\" \"1\" \"1 2 3\" \"\" nil \"1\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -170,7 +164,6 @@ fn zetta_all_entry_get_combinations() {
 
 #[test]
 fn zetta_all_entry_put_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"* TODO H\" 0 8 (org-todo-head \"TODO\")) #(\"* H\" 0 3 (org-todo-head nil)) \"* [#A] H\" \"* H\\n:PROPERTIES:\\n:A:        2\\n:END:\" \"* H\\n:PROPERTIES:\\n:A:        1\\n:END:\\n\")""#
     ]];
@@ -204,7 +197,6 @@ fn zetta_all_entry_put_combinations() {
 
 #[test]
 fn zetta_all_refile_get_targets_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Project A\" \"Design\" \"UI\" \"Implementation\" \"Project B\" \"Testing\" \"Unit tests\" \"Integration tests\" \"Archive\")""#
     ]];
@@ -229,7 +221,6 @@ fn zetta_all_refile_get_targets_combinations() {
 
 #[test]
 fn zetta_all_clock_table_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK #<killed buffer>""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -251,7 +242,6 @@ fn zetta_all_clock_table_combinations() {
 
 #[test]
 fn zetta_all_footnote_action_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"Text[fn:1]\\n\\n* Footnotes\\n\\n[fn:1] \\n\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -277,7 +267,6 @@ fn zetta_all_footnote_action_combinations() {
 
 #[test]
 fn zetta_all_list_struct_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -298,7 +287,6 @@ fn zetta_all_list_struct_combinations() {
 
 #[test]
 fn zetta_all_toggle_checkbox_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"- item\" \"- [ ] item\" \"- [ ] item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -324,7 +312,6 @@ fn zetta_all_toggle_checkbox_combinations() {
 
 #[test]
 fn zetta_all_cycle_list_bullet_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"  + item\" \"1. item\" \"+ item\" \"- item\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -354,7 +341,6 @@ fn zetta_all_cycle_list_bullet_combinations() {
 
 #[test]
 fn zetta_all_timer_secs_to_hms_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"0:00:30\" \"0:02:10\" \"1:01:30\" \"-1:01:30\" 30 130 3690)""#
     ]];
@@ -380,7 +366,6 @@ fn zetta_all_timer_secs_to_hms_combinations() {
 
 #[test]
 fn zetta_all_timer_fix_incomplete_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1:02:03\" \"0:02:03\" \"0:00:03\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -399,7 +384,6 @@ fn zetta_all_timer_fix_incomplete_combinations() {
 
 #[test]
 fn zetta_all_duration_to_minutes_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (61.0 80.5 130.0 1502.0 150.0 2.0 0.0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -423,7 +407,6 @@ fn zetta_all_duration_to_minutes_combinations() {
 
 #[test]
 fn zetta_all_duration_from_minutes_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"1:00\" \"1:01:30\" \"1:01\" \"1h\" \"1h 0min\" \"50min\" \"0h 50min\")""#
     ]];
@@ -448,7 +431,6 @@ fn zetta_all_duration_from_minutes_combinations() {
 
 #[test]
 fn zetta_all_duration_p_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0 0 0 0 0 0 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -475,7 +457,6 @@ fn zetta_all_duration_p_combinations() {
 
 #[test]
 fn zetta_all_columns_compile_format_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((\"ITEM\" \"ITEM\" nil nil nil)) ((\"ITEM\" \"ITEM\" nil nil nil) (\"TODO\" \"TODO\" nil nil nil)) ((\"ITEM\" \"ITEM\" 10 nil nil)) ((\"ITEM\" \"some title\" nil nil nil)) ((\"ITEM\" \"ITEM\" nil \"+\" nil)) ((\"ITEM\" \"ITEM\" nil \"+\" \"%.1f\")))""#
     ]];
@@ -505,7 +486,6 @@ fn zetta_all_columns_compile_format_combinations() {
 
 #[test]
 fn zetta_all_columns_uncompile_format_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"%ITEM\" \"%ITEM %TODO\" \"%10ITEM\" \"%ITEM(some title)\" \"%ITEM{+}\" \"%ITEM{+;%.1f}\")""#
     ]];
@@ -535,7 +515,6 @@ fn zetta_all_columns_uncompile_format_combinations() {
 
 #[test]
 fn zetta_all_macro_replace_all_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" org-mode-hook)""#
     ]];
@@ -569,7 +548,6 @@ fn zetta_all_macro_replace_all_combinations() {
 
 #[test]
 fn zetta_all_archive_subtree_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"No file associated to buffer\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -589,7 +567,6 @@ fn zetta_all_archive_subtree_combinations() {
 
 #[test]
 fn zetta_all_datetree_find_date_create_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"* 2012\\n\\n** 2012-03 March\\n\\n*** 2012-03-29 Thursday\" \"* 2012\\n\\n** 2012-03 March\\n\\n*** 2012-03-29 Thursday\")""#
     ]];

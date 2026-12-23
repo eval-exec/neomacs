@@ -4,8 +4,6 @@
 //! differences between copy-alist and copy-sequence on alists, recursive
 //! deep copy, snapshot-and-modify undo pattern, and structural sharing.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_copy_alist_vs_copy_sequence_on_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // copy-alist copies the top-level pairs (each (key . val) cons is new),
     // while copy-sequence copies only the spine (the list cells).
     // This means setcdr on a copy-alist entry is independent,
@@ -58,8 +54,6 @@ fn oracle_prop_copy_alist_vs_copy_sequence_on_alist() {
 
 #[test]
 fn oracle_prop_copy_sequence_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((lst (list 1 2 3 4 5))
        (vec (vector 10 20 30 40 50))
@@ -105,8 +99,6 @@ fn oracle_prop_copy_sequence_all_types() {
 
 #[test]
 fn oracle_prop_copy_alist_complex_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // copy-alist copies the top-level cons cells but values can be anything:
     // lists, vectors, nested alists, etc.
     let form = r#"
@@ -152,8 +144,6 @@ fn oracle_prop_copy_alist_complex_values() {
 
 #[test]
 fn oracle_prop_deep_copy_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a deep copy that recursively copies all cons cells, vectors, and strings.
     let form = r#"
 (progn
@@ -214,8 +204,6 @@ fn oracle_prop_deep_copy_recursive() {
 
 #[test]
 fn oracle_prop_snapshot_undo_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an undo system: take snapshots (copy-alist) before each change,
     // then undo by restoring from the snapshot stack.
     let form = r#"
@@ -278,8 +266,6 @@ fn oracle_prop_snapshot_undo_pattern() {
 
 #[test]
 fn oracle_prop_copy_sequence_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Empty list
@@ -321,8 +307,6 @@ fn oracle_prop_copy_sequence_edge_cases() {
 
 #[test]
 fn oracle_prop_copy_alist_non_symbol_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // copy-alist works with any key type, not just symbols
     let form = r#"
 (let* ((orig (list (cons 1 "one")
@@ -360,8 +344,6 @@ fn oracle_prop_copy_alist_non_symbol_keys() {
 
 #[test]
 fn oracle_prop_structural_sharing_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a DAG-like structure with shared subtrees, then copy it
     // and verify which parts are shared vs independent.
     let form = r#"

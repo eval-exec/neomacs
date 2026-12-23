@@ -1,12 +1,9 @@
 //! Divergence tests: real list manipulation behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_list_manipulation_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 (2 3) 2 3 1 3 nil (3) 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((l '(1 2 3)))
@@ -26,8 +23,6 @@ fn divergence_list_manipulation_real() {
 
 #[test]
 fn divergence_push_pop_nreverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((2) 3 (1 2))""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((l nil))
@@ -42,8 +37,6 @@ fn divergence_push_pop_nreverse() {
 
 #[test]
 fn divergence_append_nconc_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function copy-list)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((a '(1 2)) (b '(3 4)))
@@ -60,8 +53,6 @@ fn divergence_append_nconc_concat() {
 
 #[test]
 fn divergence_mapcar_mapc_mapconcat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((2 3 4 5) (\"a\" \"b\" \"c\") (1 2 3) \"1-2-3\" (1 4 9 16 25))""#
     ]];
@@ -78,8 +69,6 @@ fn divergence_mapcar_mapc_mapconcat() {
 
 #[test]
 fn divergence_member_assoc_assq_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((b . 2) (c . 3) 2 (3 4 5) (2 3 4 5) (4 5) (b . 2))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -98,8 +87,6 @@ fn divergence_member_assoc_assq_real() {
 
 #[test]
 fn divergence_destructuring_bind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-destructuring-bind)""#]];
     crate::common::assert_oracle_parity_expect(
         "(cl-destructuring-bind (a (b c) &rest d) '(1 (2 3) 4 5)
@@ -110,8 +97,6 @@ fn divergence_destructuring_bind() {
 
 #[test]
 fn divergence_tree_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function tree-equal)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((tree '(1 (2 (3 4)) (5 6))))
@@ -126,8 +111,6 @@ fn divergence_tree_operations() {
 
 #[test]
 fn divergence_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-intersection)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((a '(1 2 3 4))
@@ -143,8 +126,6 @@ fn divergence_set_operations() {
 
 #[test]
 fn deficiency_subseq_butlast() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-subseq)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -160,8 +141,6 @@ fn deficiency_subseq_butlast() {
 
 #[test]
 fn divergence_number_sequencing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 3 4 5) (0 2 4 6 8 10) (5 4 3 2 1) 100 (3))""#]];
     crate::common::assert_oracle_parity_expect(
         "(list

@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_h6_avl_tree_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_h6_avl_tree_ops() {
 
 #[test]
 fn div_h6_generator_iter_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function letiter)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -48,7 +45,6 @@ fn div_h6_generator_iter_basic() {
 
 #[test]
 fn div_h6_generator_iter_do_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function iter-gen)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_h6_generator_iter_do_list() {
 
 #[test]
 fn div_h6_radix_tree_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_h6_radix_tree_ops() {
 
 #[test]
 fn div_h6_avl_tree_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"

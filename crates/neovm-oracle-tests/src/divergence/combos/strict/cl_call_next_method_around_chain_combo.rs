@@ -3,11 +3,8 @@
 //! :around, and cl-next-method-p predicate.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_call_next_method_around_multi_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-generic)
 (cl-defgeneric probe-cnm-chain (x))
@@ -26,7 +23,6 @@ fn div_v8_cl_call_next_method_around_multi_level() {
 
 #[test]
 fn div_v8_cl_next_method_p_before_after_with_around() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-generic)
 (defvar probe-cnm-log nil)
@@ -54,7 +50,6 @@ fn div_v8_cl_next_method_p_before_after_with_around() {
 
 #[test]
 fn div_v8_cl_no_next_method_predicate_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-generic)
 (cl-defgeneric probe-nnm (x))

@@ -3,11 +3,9 @@
 //! languages.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx104_treesit_available_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx104_treesit_available_p() {
 
 #[test]
 fn div_cx104_treesit_language_availability_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((python nil) (c nil) (c++ nil) (javascript nil) (typescript nil) (rust nil) (go nil) (bash nil) (html nil) (css nil) (json nil) (yaml nil) (toml nil) (dockerfile nil))""#
     ]];
@@ -43,7 +40,6 @@ fn div_cx104_treesit_language_availability_matrix() {
 
 #[test]
 fn div_cx104_treesit_parser_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_cx104_treesit_parser_lifecycle() {
 
 #[test]
 fn div_cx104_treesit_node_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_cx104_treesit_node_at_point() {
 
 #[test]
 fn div_cx104_treesit_query_language_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -103,7 +97,6 @@ fn div_cx104_treesit_query_language_basics() {
 
 #[test]
 fn div_cx104_treesit_thing_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +116,6 @@ fn div_cx104_treesit_thing_at_point() {
 
 #[test]
 fn div_cx104_treesit_search_forward_gop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx104_treesit_search_forward_gop() {
 
 #[test]
 fn div_cx104_treesit_explore_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -160,7 +151,6 @@ fn div_cx104_treesit_explore_mode_availability() {
 
 #[test]
 fn div_cx104_treesit_parser_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -178,7 +168,6 @@ fn div_cx104_treesit_parser_list() {
 
 #[test]
 fn div_cx104_treesit_node_field_names() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -196,7 +185,6 @@ fn div_cx104_treesit_node_field_names() {
 
 #[test]
 fn div_cx104_treesit_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +217,6 @@ fn div_cx104_treesit_with_marker_overlay_undo_narrow_mega() {
 
 #[test]
 fn div_cx104_treesit_node_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -248,7 +235,6 @@ fn div_cx104_treesit_node_predicates() {
 
 #[test]
 fn div_cx104_treesit_install_language() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

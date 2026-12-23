@@ -7,7 +7,6 @@
 //! eval_sub 2634-2691 and apply_lambda 3315-3333.
 //! Every pointer loaded before child evaluation stays frozen; reads after
 //! that evaluation must observe mutations. ITU is off in every test arm.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 const MODES: &[&[(&str, &str)]] = &[
     &[("NEOVM_ITU", "off"), ("NEOVM_JIT", "off")],
     &[("NEOVM_ITU", "off"), ("NEOVM_JIT", "on")],
@@ -19,7 +18,6 @@ fn check_named(form: &str, _target: &str, expected: expect_test::Expect) {
 
 #[test]
 fn oracle_source_mutation_running_next_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -37,7 +35,6 @@ fn oracle_source_mutation_running_next_body() {
 
 #[test]
 fn oracle_source_mutation_running_next_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -55,7 +52,6 @@ fn oracle_source_mutation_running_next_argument() {
 
 #[test]
 fn oracle_source_mutation_running_while_interior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -73,7 +69,6 @@ fn oracle_source_mutation_running_while_interior() {
 
 #[test]
 fn oracle_source_mutation_frozen_append_after_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -91,7 +86,6 @@ fn oracle_source_mutation_frozen_append_after_current() {
 
 #[test]
 fn oracle_source_mutation_frozen_while_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -109,7 +103,6 @@ fn oracle_source_mutation_frozen_while_test() {
 
 #[test]
 fn oracle_source_mutation_frozen_while_body_head() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -127,7 +120,6 @@ fn oracle_source_mutation_frozen_while_body_head() {
 
 #[test]
 fn oracle_source_mutation_frozen_splice_after_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -145,7 +137,6 @@ fn oracle_source_mutation_frozen_splice_after_current() {
 
 #[test]
 fn oracle_source_mutation_live_handler_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -163,7 +154,6 @@ fn oracle_source_mutation_live_handler_body() {
 
 #[test]
 fn oracle_source_mutation_frozen_handler_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -181,7 +171,6 @@ fn oracle_source_mutation_frozen_handler_clause() {
 
 #[test]
 fn oracle_source_mutation_frozen_cleanup_head() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -199,7 +188,6 @@ fn oracle_source_mutation_frozen_cleanup_head() {
 
 #[test]
 fn oracle_source_mutation_watcher_next_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -217,7 +205,6 @@ fn oracle_source_mutation_watcher_next_body() {
 
 #[test]
 fn oracle_source_mutation_callee_frozen_before_argument_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -235,7 +222,6 @@ fn oracle_source_mutation_callee_frozen_before_argument_zero() {
 
 #[test]
 fn oracle_source_mutation_callee_void_before_argument_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -253,7 +239,6 @@ fn oracle_source_mutation_callee_void_before_argument_zero() {
 
 #[test]
 fn oracle_source_mutation_running_special_declaration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -271,7 +256,6 @@ fn oracle_source_mutation_running_special_declaration() {
 
 #[test]
 fn oracle_source_mutation_and_frozen_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -289,7 +273,6 @@ fn oracle_source_mutation_and_frozen_next() {
 
 #[test]
 fn oracle_source_mutation_and_live_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -307,7 +290,6 @@ fn oracle_source_mutation_and_live_next() {
 
 #[test]
 fn oracle_source_mutation_or_frozen_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -325,7 +307,6 @@ fn oracle_source_mutation_or_frozen_next() {
 
 #[test]
 fn oracle_source_mutation_or_live_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -343,7 +324,6 @@ fn oracle_source_mutation_or_live_next() {
 
 #[test]
 fn oracle_source_mutation_prog1_live_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -361,7 +341,6 @@ fn oracle_source_mutation_prog1_live_first() {
 
 #[test]
 fn oracle_source_mutation_prog1_frozen_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -379,7 +358,6 @@ fn oracle_source_mutation_prog1_frozen_body() {
 
 #[test]
 fn oracle_source_mutation_if_live_then() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -397,7 +375,6 @@ fn oracle_source_mutation_if_live_then() {
 
 #[test]
 fn oracle_source_mutation_if_live_else() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -415,7 +392,6 @@ fn oracle_source_mutation_if_live_else() {
 
 #[test]
 fn oracle_source_mutation_cond_frozen_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -433,7 +409,6 @@ fn oracle_source_mutation_cond_frozen_clause() {
 
 #[test]
 fn oracle_source_mutation_cond_live_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -451,7 +426,6 @@ fn oracle_source_mutation_cond_live_body() {
 
 #[test]
 fn oracle_source_mutation_cond_live_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -469,7 +443,6 @@ fn oracle_source_mutation_cond_live_next() {
 
 #[test]
 fn oracle_source_mutation_setq_frozen_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -487,7 +460,6 @@ fn oracle_source_mutation_setq_frozen_tail() {
 
 #[test]
 fn oracle_source_mutation_let_frozen_nvars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -505,7 +477,6 @@ fn oracle_source_mutation_let_frozen_nvars() {
 
 #[test]
 fn oracle_source_mutation_let_live_binder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -523,7 +494,6 @@ fn oracle_source_mutation_let_live_binder() {
 
 #[test]
 fn oracle_source_mutation_let_live_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -541,7 +511,6 @@ fn oracle_source_mutation_let_live_body() {
 
 #[test]
 fn oracle_source_mutation_let_star_frozen_binder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -559,7 +528,6 @@ fn oracle_source_mutation_let_star_frozen_binder() {
 
 #[test]
 fn oracle_source_mutation_let_star_live_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -577,7 +545,6 @@ fn oracle_source_mutation_let_star_live_next() {
 
 #[test]
 fn oracle_source_mutation_let_star_live_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -595,7 +562,6 @@ fn oracle_source_mutation_let_star_live_body() {
 
 #[test]
 fn oracle_source_mutation_catch_live_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -613,7 +579,6 @@ fn oracle_source_mutation_catch_live_body() {
 
 #[test]
 fn oracle_source_mutation_catch_throw_landing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -631,7 +596,6 @@ fn oracle_source_mutation_catch_throw_landing() {
 
 #[test]
 fn oracle_source_mutation_cleanup_live_interior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -649,7 +613,6 @@ fn oracle_source_mutation_cleanup_live_interior() {
 
 #[test]
 fn oracle_source_mutation_cleanup_mutates_outer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -667,7 +630,6 @@ fn oracle_source_mutation_cleanup_mutates_outer() {
 
 #[test]
 fn oracle_source_mutation_many_call_frozen_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -685,7 +647,6 @@ fn oracle_source_mutation_many_call_frozen_count() {
 
 #[test]
 fn oracle_source_mutation_many_call_frozen_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -703,7 +664,6 @@ fn oracle_source_mutation_many_call_frozen_next() {
 
 #[test]
 fn oracle_source_mutation_fixed_call_live_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-active nil)
@@ -721,7 +681,6 @@ fn oracle_source_mutation_fixed_call_live_next() {
 
 #[test]
 fn oracle_source_mutation_let_splice_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-a 0)
@@ -744,7 +703,6 @@ fn oracle_source_mutation_let_splice_current() {
 
 #[test]
 fn oracle_source_mutation_let_mutate_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-a 0)
@@ -767,7 +725,6 @@ fn oracle_source_mutation_let_mutate_next() {
 
 #[test]
 fn oracle_source_mutation_let_star_splice_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-a 0)
@@ -790,7 +747,6 @@ fn oracle_source_mutation_let_star_splice_current() {
 
 #[test]
 fn oracle_source_mutation_let_star_mutate_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-mutation-a 0)
@@ -813,7 +769,6 @@ fn oracle_source_mutation_let_star_mutate_next() {
 
 #[test]
 fn oracle_source_mutation_many_shortened_future_tail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-arg-active nil)
@@ -831,7 +786,6 @@ fn oracle_source_mutation_many_shortened_future_tail() {
 
 #[test]
 fn oracle_source_mutation_lambda_shortened_tail_nil_padding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-arg-active nil)
@@ -849,7 +803,6 @@ fn oracle_source_mutation_lambda_shortened_tail_nil_padding() {
 
 #[test]
 fn oracle_source_mutation_fixed_optional_slot_appended_during_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-arg-active nil)
@@ -867,7 +820,6 @@ fn oracle_source_mutation_fixed_optional_slot_appended_during_argument() {
 
 #[test]
 fn oracle_source_mutation_fixed_wrong_arity_before_argument_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-arg-active nil)
@@ -885,7 +837,6 @@ fn oracle_source_mutation_fixed_wrong_arity_before_argument_effects() {
 
 #[test]
 fn oracle_source_mutation_and_frozen_tail_survives_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-gc-active nil)
@@ -902,7 +853,6 @@ fn oracle_source_mutation_and_frozen_tail_survives_gc() {
 
 #[test]
 fn oracle_source_mutation_or_frozen_tail_survives_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-gc-active nil)
@@ -919,7 +869,6 @@ fn oracle_source_mutation_or_frozen_tail_survives_gc() {
 
 #[test]
 fn oracle_source_mutation_cond_frozen_clause_survives_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-gc-active nil)
@@ -936,7 +885,6 @@ fn oracle_source_mutation_cond_frozen_clause_survives_gc() {
 
 #[test]
 fn oracle_source_mutation_many_frozen_next_survives_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-gc-active nil)
@@ -953,7 +901,6 @@ fn oracle_source_mutation_many_frozen_next_survives_gc() {
 
 #[test]
 fn oracle_source_mutation_fixed_current_args_survive_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-gc-active nil)
@@ -970,7 +917,6 @@ fn oracle_source_mutation_fixed_current_args_survive_gc() {
 
 #[test]
 fn oracle_source_mutation_let_staged_environment_survives_watcher_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-gc-active nil)
@@ -987,7 +933,6 @@ fn oracle_source_mutation_let_staged_environment_survives_watcher_gc() {
 
 #[test]
 fn oracle_source_mutation_unlet_watcher_mutates_next_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar source-gc-active nil)
@@ -1004,7 +949,6 @@ fn oracle_source_mutation_unlet_watcher_mutates_next_form() {
 
 #[test]
 fn oracle_source_mutation_fixed_subr_backtrace_original_argument_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (eval '(defun source-bt-command ()
@@ -1027,7 +971,6 @@ fn oracle_source_mutation_fixed_subr_backtrace_original_argument_count() {
 // the parent's raw form and the inner call's evaluated argument.
 #[test]
 fn oracle_source_mutation_backtrace_frames_survive_park_and_resume() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defun tw-frame-parent (value) value)
@@ -1069,7 +1012,6 @@ fn oracle_source_mutation_backtrace_frames_survive_park_and_resume() {
 
 #[test]
 fn oracle_source_mutation_debugger_can_replace_a_cached_source_head() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r#"(let* ((source '(tw-frame-cache-target 41))
         (armed (list 'progn '(setq debug-on-next-call t) source))
@@ -1097,7 +1039,6 @@ fn oracle_source_mutation_debugger_can_replace_a_cached_source_head() {
 
 #[test]
 fn oracle_source_mutation_fixed_zero_subr_backtrace_is_evaluated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r#"(let ((seen 'missing))
   (let ((post-gc-hook
@@ -1115,7 +1056,6 @@ fn oracle_source_mutation_fixed_zero_subr_backtrace_is_evaluated() {
 
 #[test]
 fn oracle_source_mutation_fixed_optional_padding_keeps_native_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(list (car (read-from-string "(1 2)")) (car (read-from-string "x" 0 1)))"###,
         "read-from-string",
@@ -1134,7 +1074,6 @@ fn oracle_source_mutation_fixed_optional_padding_keeps_native_defaults() {
 // it allocated; a single unowned key made that control GNU-build dependent.
 #[test]
 fn oracle_source_mutation_atom_carrier_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
 ;;; -*- lexical-binding: t; -*-
@@ -1183,7 +1122,6 @@ fn oracle_source_mutation_atom_carrier_many() {
 
 #[test]
 fn oracle_source_mutation_atom_carrier_fixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
 ;;; -*- lexical-binding: t; -*-
@@ -1232,7 +1170,6 @@ fn oracle_source_mutation_atom_carrier_fixed() {
 
 #[test]
 fn oracle_source_mutation_atom_carrier_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
 ;;; -*- lexical-binding: t; -*-
@@ -1281,7 +1218,6 @@ fn oracle_source_mutation_atom_carrier_lambda() {
 
 #[test]
 fn oracle_source_mutation_atom_lookup_controls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(eval '(progn
 ;;; -*- lexical-binding: t; -*-
@@ -1311,7 +1247,6 @@ fn oracle_source_mutation_atom_lookup_controls() {
 // at most two, since GNU's conservative stack marking can keep a single key.
 #[test]
 fn oracle_source_mutation_fixed_one_argument_frame_preserves_source() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(list
 (progn
@@ -1370,7 +1305,6 @@ fn oracle_source_mutation_fixed_one_argument_frame_preserves_source() {
 // GNU FletX reads the diagnostic head after binding callbacks.
 #[test]
 fn oracle_source_mutation_let_star_live_original_error_datum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (setq itu-error-form
@@ -1387,7 +1321,6 @@ fn oracle_source_mutation_let_star_live_original_error_datum() {
 
 #[test]
 fn oracle_source_mutation_let_star_improper_error_datum_controls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(list
   (condition-case err
@@ -1405,7 +1338,6 @@ fn oracle_source_mutation_let_star_improper_error_datum_controls() {
 
 #[test]
 fn oracle_source_mutation_let_star_live_error_datum_survives_unlet_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (defvar itu-error-dynamic 0)
@@ -1442,7 +1374,6 @@ fn oracle_source_mutation_let_star_live_error_datum_survives_unlet_gc() {
 // GNU FletX reads the diagnostic head after binding callbacks.
 #[test]
 fn oracle_source_mutation_let_star_live_error_datum_value_kinds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(list
 (progn
@@ -1480,7 +1411,6 @@ fn oracle_source_mutation_let_star_live_error_datum_value_kinds() {
 
 #[test]
 fn oracle_source_mutation_let_star_watcher_error_datum_before_unlet_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check_named(
         r###"(progn
   (setq gc-cons-threshold most-positive-fixnum gc-cons-percentage 1000

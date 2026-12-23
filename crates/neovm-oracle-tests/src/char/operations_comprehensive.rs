@@ -4,8 +4,6 @@
 //! following-char / preceding-char, char-syntax with syntax tables, downcase / upcase
 //! on characters, char-table-p / char-table-range / set-char-table-range, max-char.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Basic ASCII roundtrip
@@ -56,8 +52,6 @@ fn oracle_prop_char_ops_comprehensive_roundtrip() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_char_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; ASCII chars all width 1
@@ -99,8 +93,6 @@ fn oracle_prop_char_ops_comprehensive_char_width() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_char_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Default case-fold-search (usually t in Emacs)
@@ -145,8 +137,6 @@ fn oracle_prop_char_ops_comprehensive_char_equal() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_characterp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Characters (valid char values)
@@ -191,8 +181,6 @@ fn oracle_prop_char_ops_comprehensive_characterp() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_buffer_char_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (insert "Hello, World! 日本語")
@@ -248,8 +236,6 @@ fn oracle_prop_char_ops_comprehensive_buffer_char_access() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_char_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Standard syntax table entries
@@ -300,8 +286,6 @@ fn oracle_prop_char_ops_comprehensive_char_syntax() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_downcase_upcase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; Basic ASCII upcase/downcase
@@ -353,8 +337,6 @@ fn oracle_prop_char_ops_comprehensive_downcase_upcase() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_char_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((ct (make-char-table 'test-table nil)))
   (list
@@ -411,8 +393,6 @@ fn oracle_prop_char_ops_comprehensive_char_table() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_max_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  ;; max-char returns an integer
@@ -449,8 +429,6 @@ fn oracle_prop_char_ops_comprehensive_max_char() {
 
 #[test]
 fn oracle_prop_char_ops_comprehensive_caesar_cipher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (fset 'neovm--caesar-shift

@@ -4,11 +4,9 @@
 //! interactions across `with-current-buffer`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx88_default_toplevel_value_with_buffer_local_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:local :default :default :default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_cx88_default_toplevel_value_with_buffer_local_override() {
 
 #[test]
 fn div_cx88_kill_local_variable_in_indirect_buffer_does_not_affect_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable neo-cx88-ind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +54,6 @@ fn div_cx88_kill_local_variable_in_indirect_buffer_does_not_affect_base() {
 
 #[test]
 fn div_cx88_buffer_local_value_with_non_local_returns_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (42 42 nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +72,6 @@ fn div_cx88_buffer_local_value_with_non_local_returns_default() {
 
 #[test]
 fn div_cx88_frame_parameter_round_trip_for_custom_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"value-1\" \"value-2\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +90,6 @@ fn div_cx88_frame_parameter_round_trip_for_custom_keys() {
 
 #[test]
 fn div_cx88_display_pixel_dimensions_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function display-pixel-dimensions)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -114,7 +108,6 @@ fn div_cx88_display_pixel_dimensions_query() {
 
 #[test]
 fn div_cx88_with_current_buffer_chain_does_not_leak() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"in a\" \"in b\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -138,7 +131,6 @@ fn div_cx88_with_current_buffer_chain_does_not_leak() {
 
 #[test]
 fn div_cx88_buffer_local_face_remapping_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil ((default :foreground \"blue\") (bold :height 2.0)) (default :foreground \"blue\") (bold :height 2.0))""#
     ]];
@@ -159,7 +151,6 @@ fn div_cx88_buffer_local_face_remapping_in_buffer() {
 
 #[test]
 fn div_cx88_set_buffer_then_with_temp_buffer_does_not_propagate_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +174,6 @@ fn div_cx88_set_buffer_then_with_temp_buffer_does_not_propagate_point() {
 
 #[test]
 fn div_cx88_buffer_locals_with_let_shadowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:let-shadowed t :global) :buffer-local)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +197,6 @@ fn div_cx88_buffer_locals_with_let_shadowing() {
 
 #[test]
 fn div_cx88_buffer_local_undo_boundary_with_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -247,7 +236,6 @@ fn div_cx88_buffer_local_undo_boundary_with_marker_overlay_narrow_mega() {
 
 #[test]
 fn div_cx88_buffer_local_default_value_after_setq_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:a 99 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

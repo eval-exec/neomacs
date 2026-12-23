@@ -5,8 +5,6 @@
 //! (via apply), `append`, circular list detection via `safe-length`,
 //! dotted pair operations, `cl-list*`, and `cl-pairlis`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_list_creation_list_cons_and_list_star() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty list
   (list)
@@ -48,8 +44,6 @@ fn oracle_prop_list_creation_list_cons_and_list_star() {
 
 #[test]
 fn oracle_prop_list_creation_make_list_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Zero-length list
   (make-list 0 'x)
@@ -81,8 +75,6 @@ fn oracle_prop_list_creation_make_list_comprehensive() {
 
 #[test]
 fn oracle_prop_list_creation_number_sequence_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic ascending
   (number-sequence 1 5)
@@ -116,8 +108,6 @@ fn oracle_prop_list_creation_number_sequence_params() {
 
 #[test]
 fn oracle_prop_list_creation_nthcdr_nth_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lst '(a b c d e f g h)))
   (list
     ;; nth at each position
@@ -152,8 +142,6 @@ fn oracle_prop_list_creation_nthcdr_nth_boundaries() {
 
 #[test]
 fn oracle_prop_list_creation_last_butlast_nbutlast() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lst '(1 2 3 4 5 6 7)))
   (list
     ;; last: returns last cons cell
@@ -195,8 +183,6 @@ fn oracle_prop_list_creation_last_butlast_nbutlast() {
 
 #[test]
 fn oracle_prop_list_creation_take_ntake() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((lst '(a b c d e f)))
   (list
     ;; take: first n elements (non-destructive)
@@ -229,8 +215,6 @@ fn oracle_prop_list_creation_take_ntake() {
 
 #[test]
 fn oracle_prop_list_creation_proper_list_and_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; proper-list-p on proper lists
   (proper-list-p nil)
@@ -262,8 +246,6 @@ fn oracle_prop_list_creation_proper_list_and_circular() {
 
 #[test]
 fn oracle_prop_list_creation_dotted_pair_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic dotted pairs
   (car '(a . b))
@@ -298,8 +280,6 @@ fn oracle_prop_list_creation_dotted_pair_operations() {
 
 #[test]
 fn oracle_prop_list_creation_append_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; No arguments
   (append)
@@ -337,8 +317,6 @@ fn oracle_prop_list_creation_append_comprehensive() {
 
 #[test]
 fn oracle_prop_list_creation_cl_list_star_pairlis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -372,8 +350,6 @@ fn oracle_prop_list_creation_cl_list_star_pairlis() {
 
 #[test]
 fn oracle_prop_list_creation_loop_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Build list with push + nreverse idiom
   (let ((result nil))
@@ -421,8 +397,6 @@ fn oracle_prop_list_creation_loop_building() {
 
 #[test]
 fn oracle_prop_list_creation_operation_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((seq (number-sequence 1 10)))
   (list
     ;; take + last

@@ -2,12 +2,9 @@
 //! re-search + replace-match, narrow/widen, line/column ops, looking-at/back.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn line_column_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 6 3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -22,8 +19,6 @@ fn line_column_ops() {
 
 #[test]
 fn looking_at_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -37,8 +32,6 @@ fn looking_at_back() {
 
 #[test]
 fn narrow_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"3456\" 3 7 \"1234567890\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -52,8 +45,6 @@ fn narrow_widen() {
 
 #[test]
 fn replace_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"aXbXcXdX\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -67,8 +58,6 @@ fn replace_in_buffer() {
 
 #[test]
 fn replace_string_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"the cAT sAT on the mAT\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -82,8 +71,6 @@ fn replace_string_region() {
 
 #[test]
 fn search_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 12 17 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -98,8 +85,6 @@ fn search_forward_backward() {
 
 #[test]
 fn undo_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello world\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -113,8 +98,6 @@ fn undo_basic() {
 
 #[test]
 fn undo_redo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"AAABBB\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

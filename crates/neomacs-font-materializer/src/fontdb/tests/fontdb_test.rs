@@ -495,3 +495,28 @@ fn production_code_discovers_system_fonts_in_one_place() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_font_system_over_a_read_snapshot_ranks_faces_without_reading_them() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut catalog = fontdb::Database::new();
+    catalog.load_font_source(fontdb::Source::Binary(Arc::new(CountedFont {
+        bytes: standalone_spleen_sfnt(),
+        reads: Arc::clone(&reads),
+    })));
+    let changes = crate::native_catalog::FontCatalogChangeCounter::new();
+    let snapshots = crate::native_catalog::CatalogSnapshots::new(&changes);
+    let snapshot = snapshots
+        .snapshot(|| Ok::<_, ()>(catalog))
+        .expect("discovered");
+    snapshot.weight_axes.sweep(&snapshot.database);
+    let read_by_the_snapshot = reads.load(Ordering::Relaxed);
+
+    let mut system = font_system_over(&snapshot, "en-US".into());
+    let _ = system.get_font_matches(&cosmic_text::Attrs::new().weight(fontdb::Weight::BOLD));
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        read_by_the_snapshot,
+        "weight matching must take the axes the snapshot read"
+    );
+}

@@ -7,12 +7,9 @@
 //! exact contract without substituting a different output path.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_with_output_to_temp_buffer_body_not_current() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((name " *neovm-output-body-not-current*")
       (outer (current-buffer)))
@@ -48,8 +45,6 @@ fn oracle_prop_with_output_to_temp_buffer_body_not_current() {
 
 #[test]
 fn oracle_prop_with_output_to_temp_buffer_clears_existing_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((name " *neovm-output-clears-existing*"))
   (unwind-protect
@@ -80,8 +75,6 @@ fn oracle_prop_with_output_to_temp_buffer_clears_existing_buffer() {
 
 #[test]
 fn oracle_prop_with_output_to_temp_buffer_setup_hook_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((name " *neovm-output-setup-hook*")
       (seen nil))
@@ -115,8 +108,6 @@ fn oracle_prop_with_output_to_temp_buffer_setup_hook_current_buffer() {
 
 #[test]
 fn oracle_prop_with_output_to_temp_buffer_no_show_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((name " *neovm-output-error*")
       (show-called nil))

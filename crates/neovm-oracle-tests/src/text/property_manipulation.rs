@@ -4,12 +4,10 @@
 //! `next-single-property-change`, `previous-single-property-change`,
 //! and property interval manipulation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_tpm_insert_before_markers_copies_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (let ((s (make-string 3 ?x)))
     (put-text-property 0 1 'face 'foo s)
@@ -26,7 +24,6 @@ fn oracle_prop_tpm_insert_before_markers_copies_string_properties() {
 
 #[test]
 fn oracle_prop_tpm_add_text_properties_overlapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s (copy-sequence "0123456789ABCDEF")))
   ;; Layer 1: face on 0..8
   (add-text-properties 0 8 '(face bold) s)
@@ -59,7 +56,6 @@ fn oracle_prop_tpm_add_text_properties_overlapping() {
 
 #[test]
 fn oracle_prop_tpm_set_text_properties_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s (copy-sequence (propertize "abcdefghij" 'face 'bold 'help-echo "old" 'priority 10))))
   ;; set-text-properties with nil clears ALL properties in region
   (set-text-properties 2 5 nil s)
@@ -92,7 +88,6 @@ fn oracle_prop_tpm_set_text_properties_edge_cases() {
 
 #[test]
 fn oracle_prop_tpm_text_property_not_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s (copy-sequence "abcdefghij")))
   ;; Set face to bold for 0..5, italic for 5..8, nil for 8..10
   (put-text-property 0 5 'face 'bold s)
@@ -123,7 +118,6 @@ fn oracle_prop_tpm_text_property_not_all() {
 
 #[test]
 fn oracle_prop_tpm_single_property_change_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s (copy-sequence "abcdefghijklmnop")))
   ;; Create multiple property intervals
   (put-text-property 0 4 'face 'bold s)
@@ -172,7 +166,6 @@ fn oracle_prop_tpm_single_property_change_traversal() {
 
 #[test]
 fn oracle_prop_tpm_remove_return_value_and_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s (copy-sequence (propertize "abcdefghij" 'face 'bold 'help-echo "tip"))))
   ;; remove-text-properties returns t if any property was actually removed
   (let ((r1 (remove-text-properties 0 5 '(face nil) s))
@@ -199,7 +192,6 @@ fn oracle_prop_tpm_remove_return_value_and_partial() {
 
 #[test]
 fn oracle_prop_tpm_malformed_plist_validation_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU textprop.c validates add/set plists before mutation, but
     // remove-text-properties first looks for candidate intervals and can
     // return nil without validating an odd plist when no property exists.
@@ -225,7 +217,6 @@ fn oracle_prop_tpm_malformed_plist_validation_order() {
 
 #[test]
 fn oracle_prop_tpm_string_range_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU textprop.c validate_interval_range keeps both original BEGIN and
     // END values for args-out-of-range, even for point queries where the same
     // Lisp_Object is passed as both BEGIN and END.
@@ -254,7 +245,6 @@ fn oracle_prop_tpm_string_range_error_payloads() {
 
 #[test]
 fn oracle_prop_tpm_buffer_range_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU textprop.c uses the same validate_interval_range path for buffers,
     // with buffer positions being 1-based and the end position accepted.
     let form = r#"(with-temp-buffer
@@ -286,7 +276,6 @@ fn oracle_prop_tpm_buffer_range_error_payloads() {
 
 #[test]
 fn oracle_prop_tpm_buffer_text_property_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(with-temp-buffer
   (insert "The quick brown fox jumps over the lazy dog")
   ;; Buffer positions are 1-based
@@ -327,7 +316,6 @@ fn oracle_prop_tpm_buffer_text_property_operations() {
 
 #[test]
 fn oracle_prop_tpm_interval_merge_annotator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-collect-intervals
     (lambda (s prop)
@@ -384,7 +372,6 @@ fn oracle_prop_tpm_interval_merge_annotator() {
 
 #[test]
 fn oracle_prop_tpm_token_stream_intervals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-tokenize-annotate
     (lambda (code)

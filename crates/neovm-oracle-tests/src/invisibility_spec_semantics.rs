@@ -5,12 +5,10 @@
 //! buffer-local `buffer-invisibility-spec` using exact `t`/list conversion and
 //! `delete` semantics.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_invisibility_spec_helpers_preserve_exact_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   (dolist (initial '(t nil (t) (alpha beta alpha) ((outline . t) t)))
@@ -41,8 +39,6 @@ fn oracle_prop_gnu_invisibility_spec_helpers_preserve_exact_state() {
 
 #[test]
 fn oracle_prop_gnu_remove_from_invisibility_spec_converts_non_lists_to_t_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   (dolist (initial '(t nil hidden 42 "hidden"))

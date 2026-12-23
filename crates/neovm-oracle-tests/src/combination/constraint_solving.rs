@@ -4,8 +4,6 @@
 //! map coloring (graph coloring), 2-SAT with implication graphs,
 //! and cryptarithmetic puzzle solving.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_constraint_n_queens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Place N queens on an NxN board so no two attack each other.
     // Return the number of solutions for N=1..7 and one explicit solution for N=5.
     let form = r#"
@@ -109,8 +105,6 @@ fn oracle_prop_constraint_n_queens() {
 
 #[test]
 fn oracle_prop_constraint_sudoku_solver() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve a 4x4 mini-Sudoku using constraint propagation.
     // Grid uses 1-4, 0 = empty. 2x2 boxes.
     let form = r#"
@@ -288,8 +282,6 @@ fn oracle_prop_constraint_sudoku_solver() {
 
 #[test]
 fn oracle_prop_constraint_map_coloring_ac3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement arc consistency (AC-3) for graph coloring.
     // Use it to solve Australia map coloring and a Petersen graph coloring.
     let form = r#"
@@ -423,8 +415,6 @@ fn oracle_prop_constraint_map_coloring_ac3() {
 
 #[test]
 fn oracle_prop_constraint_2sat_implication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement 2-SAT: each clause has exactly 2 literals.
     // Build implication graph and use BFS to detect contradictions.
     // A clause (a OR b) implies (NOT a => b) and (NOT b => a).
@@ -549,8 +539,6 @@ fn oracle_prop_constraint_2sat_implication() {
 
 #[test]
 fn oracle_prop_constraint_cryptarithmetic_puzzle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve: EAT + THAT = APPLE
     // Too many digits — use a smaller puzzle: AB + B = CA
     // (A*10+B) + B = C*10+A => A*10 + 2*B = C*10 + A => 9*A + 2*B = 10*C
@@ -670,8 +658,6 @@ fn oracle_prop_constraint_cryptarithmetic_puzzle() {
 
 #[test]
 fn oracle_prop_constraint_general_csp_framework() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A generic CSP framework: variables with domains, binary constraints,
     // and a propagation + backtracking solver. Test it on a magic square
     // problem (3x3 with digits 1-9 summing to 15 in each row/col/diag).

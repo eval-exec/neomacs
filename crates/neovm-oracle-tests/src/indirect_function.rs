@@ -2,8 +2,6 @@
 //! `fset`, `fmakunbound`, `fboundp`, `defalias`, and function
 //! indirection chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_indirect_function_direct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // indirect-function on a lambda returns the lambda itself
     let form = r#"(let ((f (lambda (x) (* x x))))
                     (eq f (indirect-function f)))"#;
@@ -23,8 +19,6 @@ fn oracle_prop_indirect_function_direct() {
 
 #[test]
 fn oracle_prop_indirect_function_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // indirect-function follows symbol-function chain
     let form = r#"(progn
                     (fset 'neovm--test-indf-a (lambda (x) (+ x 1)))
@@ -38,8 +32,6 @@ fn oracle_prop_indirect_function_symbol() {
 
 #[test]
 fn oracle_prop_indirect_function_alias_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // indirect-function resolves a chain of aliases: a -> b -> c -> lambda
     let form = r#"(progn
                     (fset 'neovm--test-chain-c (lambda (x) (* x 2)))
@@ -62,8 +54,6 @@ fn oracle_prop_indirect_function_alias_chain() {
 
 #[test]
 fn oracle_prop_symbol_function_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (fset 'neovm--test-sf (lambda (a b) (+ a b)))
                     (unwind-protect
@@ -76,8 +66,6 @@ fn oracle_prop_symbol_function_lambda() {
 
 #[test]
 fn oracle_prop_symbol_function_builtin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // symbol-function on built-in returns the subr
     let form = r#"(list (functionp (symbol-function '+))
                         (functionp (symbol-function 'car))
@@ -92,8 +80,6 @@ fn oracle_prop_symbol_function_builtin() {
 
 #[test]
 fn oracle_prop_fboundp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (fset 'neovm--test-fbp (lambda () t))
                     (unwind-protect
@@ -109,8 +95,6 @@ fn oracle_prop_fboundp_basic() {
 
 #[test]
 fn oracle_prop_fboundp_builtins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (fboundp '+)
                         (fboundp 'car)
                         (fboundp 'mapcar)
@@ -125,8 +109,6 @@ fn oracle_prop_fboundp_builtins() {
 
 #[test]
 fn oracle_prop_defalias_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (fset 'neovm--test-original (lambda (x) (1+ x)))
                     (defalias 'neovm--test-alias 'neovm--test-original)
@@ -143,8 +125,6 @@ fn oracle_prop_defalias_basic() {
 
 #[test]
 fn oracle_prop_defalias_to_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
                     (defalias 'neovm--test-da-lambda
                               (lambda (a b) (format "%s-%s" a b)))
@@ -161,8 +141,6 @@ fn oracle_prop_defalias_to_lambda() {
 
 #[test]
 fn oracle_prop_indirect_function_dispatch_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a dispatch table mapping operation names to functions
     let form = r#"(progn
                     (fset 'neovm--test-op-add (lambda (a b) (+ a b)))
@@ -194,8 +172,6 @@ fn oracle_prop_indirect_function_dispatch_table() {
 
 #[test]
 fn oracle_prop_indirect_function_advice_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Wrap an existing function to add logging (advice pattern)
     let form = r#"(progn
                     (fset 'neovm--test-base-fn (lambda (x) (* x x)))
@@ -224,8 +200,6 @@ fn oracle_prop_indirect_function_advice_wrapper() {
 
 #[test]
 fn oracle_prop_indirect_function_conditional_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate method dispatch: resolve function based on type tag
     let form = r#"(progn
                     (fset 'neovm--test-format-int

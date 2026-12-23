@@ -4,8 +4,6 @@
 //! macroexpand verification, macro generating defun, gensym-like hygiene,
 //! anaphoric macros (aif, awhen, aand), and loop macro with break/continue.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_defmacro_simple_transformation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macros that transform expressions: negate, square, swap-args
     let form = r#"(progn
                     (defmacro neovm--pat-negate (expr)
@@ -47,8 +43,6 @@ fn oracle_prop_defmacro_simple_transformation() {
 
 #[test]
 fn oracle_prop_defmacro_rest_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // with-timing: wraps body in let + progn, returns (elapsed . result)
     let form = r#"(progn
                     (require 'cl-lib)
@@ -89,8 +83,6 @@ fn oracle_prop_defmacro_rest_body() {
 
 #[test]
 fn oracle_prop_defmacro_optional_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro with optional default value and optional else-clause.
     let form = r#"(progn
                     (defmacro neovm--pat-with-default (var expr &optional default)
@@ -119,8 +111,6 @@ fn oracle_prop_defmacro_optional_params() {
 
 #[test]
 fn oracle_prop_defmacro_macroexpand_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that macroexpand produces the expected expansion,
     // and that evaluating the expansion gives the correct result.
     let form = r#"(progn
@@ -154,8 +144,6 @@ fn oracle_prop_defmacro_macroexpand_verification() {
 
 #[test]
 fn oracle_prop_defmacro_generates_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro that generates getter/setter function pairs.
     let form = r#"(progn
                     (defmacro neovm--pat-defprop (name)
@@ -183,8 +171,6 @@ fn oracle_prop_defmacro_generates_defun() {
 
 #[test]
 fn oracle_prop_defmacro_generates_defun_with_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macro that defines a memoized function.
     let form = r#"(progn
                     (defmacro neovm--pat-defmemo (name args &rest body)
@@ -226,8 +212,6 @@ fn oracle_prop_defmacro_generates_defun_with_body() {
 
 #[test]
 fn oracle_prop_defmacro_gensym_hygiene() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Without make-symbol, the macro would capture the user's variable.
     // With make-symbol, hygiene is preserved.
     let form = r#"(progn
@@ -269,8 +253,6 @@ fn oracle_prop_defmacro_gensym_hygiene() {
 
 #[test]
 fn oracle_prop_defmacro_anaphoric_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Anaphoric macros bind the test result to `it`.
     // Note: using dynamic binding, `it` is available in body.
     let form = r#"(progn
@@ -326,8 +308,6 @@ fn oracle_prop_defmacro_anaphoric_macros() {
 
 #[test]
 fn oracle_prop_defmacro_loop_with_break_continue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A simple loop macro that supports (break VAL) and (continue).
     // Implemented via catch/throw under the hood.
     let form = r#"(progn
@@ -365,8 +345,6 @@ fn oracle_prop_defmacro_loop_with_break_continue() {
 
 #[test]
 fn oracle_prop_defmacro_loop_collect_and_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A more sophisticated loop: collect into result list,
     // with when-clause filtering and until-clause termination.
     let form = r#"(progn

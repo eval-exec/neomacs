@@ -3,8 +3,6 @@
 //! dl-cons (prepend), dl-append, dl-to-list conversion,
 //! building lists from streams, and tree flattening.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_difference_list_core_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A difference list is represented as a function that takes a tail
     // and prepends its contents: (lambda (tail) (cons ... tail))
     // dl-empty: (lambda (tail) tail)
@@ -105,8 +101,6 @@ fn oracle_prop_difference_list_core_operations() {
 
 #[test]
 fn oracle_prop_difference_list_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dl2-empty (lambda () (lambda (tail) tail)))
   (fset 'neovm--dl2-singleton (lambda (x) (lambda (tail) (cons x tail))))
@@ -187,8 +181,6 @@ fn oracle_prop_difference_list_append() {
 
 #[test]
 fn oracle_prop_difference_list_stream_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dl3-empty (lambda () (lambda (tail) tail)))
   (fset 'neovm--dl3-to-list (lambda (dl) (funcall dl nil)))
@@ -284,8 +276,6 @@ fn oracle_prop_difference_list_stream_building() {
 
 #[test]
 fn oracle_prop_difference_list_tree_flatten() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dl4-empty (lambda () (lambda (tail) tail)))
   (fset 'neovm--dl4-to-list (lambda (dl) (funcall dl nil)))
@@ -366,8 +356,6 @@ fn oracle_prop_difference_list_tree_flatten() {
 
 #[test]
 fn oracle_prop_difference_list_vs_regular_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--dl5-empty (lambda () (lambda (tail) tail)))
   (fset 'neovm--dl5-to-list (lambda (dl) (funcall dl nil)))
@@ -441,8 +429,6 @@ fn oracle_prop_difference_list_vs_regular_append() {
 
 #[test]
 fn oracle_prop_difference_list_string_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Use difference lists to build a list of characters, then concat to string
   ;; This simulates an efficient string builder

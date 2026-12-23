@@ -6,8 +6,6 @@
 //! leading zeros), hex/octal/binary literal parsing, `format` with numeric
 //! specifiers, and mixed int/float arithmetic coercion.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_numconv_string_to_number_bases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Binary (base 2)
   (string-to-number "1010" 2)
@@ -52,8 +48,6 @@ fn oracle_prop_numconv_string_to_number_bases() {
 
 #[test]
 fn oracle_prop_numconv_number_to_string_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (number-to-string 0)
   (number-to-string 1)
@@ -82,8 +76,6 @@ fn oracle_prop_numconv_number_to_string_comprehensive() {
 
 #[test]
 fn oracle_prop_numconv_float_to_int_conversions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((vals '(3.7 3.2 3.5 -3.7 -3.2 -3.5 0.0 0.5 -0.5
                        4.5 5.5 100.9 -100.9 1.0 -1.0)))
   (list
@@ -103,8 +95,6 @@ fn oracle_prop_numconv_float_to_int_conversions() {
 
 #[test]
 fn oracle_prop_numconv_string_to_number_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty string
   (string-to-number "")
@@ -145,8 +135,6 @@ fn oracle_prop_numconv_string_to_number_edge_cases() {
 
 #[test]
 fn oracle_prop_numconv_literal_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Hex literals
   #xff
@@ -182,8 +170,6 @@ fn oracle_prop_numconv_literal_parsing() {
 
 #[test]
 fn oracle_prop_numconv_format_numeric_specifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; %d decimal
   (format "%d" 42)
@@ -224,8 +210,6 @@ fn oracle_prop_numconv_format_numeric_specifiers() {
 
 #[test]
 fn oracle_prop_numconv_mixed_arithmetic_coercion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; int + float -> float
   (+ 1 1.5)
@@ -265,8 +249,6 @@ fn oracle_prop_numconv_mixed_arithmetic_coercion() {
 
 #[test]
 fn oracle_prop_numconv_base_invalid_digits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Binary with invalid digit '2'
   (string-to-number "1012" 2)
@@ -296,8 +278,6 @@ fn oracle_prop_numconv_base_invalid_digits() {
 
 #[test]
 fn oracle_prop_numconv_roundtrip_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((integers '(0 1 -1 42 -42 999 -999 100000 -100000))
       (test-roundtrip-int
        (lambda (n)
@@ -329,8 +309,6 @@ fn oracle_prop_numconv_roundtrip_comprehensive() {
 
 #[test]
 fn oracle_prop_numconv_rounding_edge_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Exact integers passed to rounding functions
   (truncate 5)
@@ -371,8 +349,6 @@ fn oracle_prop_numconv_rounding_edge_values() {
 
 #[test]
 fn oracle_prop_numconv_type_predicates_after_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; string-to-number returns integer for integer strings
   (integerp (string-to-number "42"))
@@ -405,8 +381,6 @@ fn oracle_prop_numconv_type_predicates_after_conversion() {
 
 #[test]
 fn oracle_prop_numconv_format_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Width and precision
   (format "%10.2f" 3.14159)

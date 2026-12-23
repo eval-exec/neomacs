@@ -5,8 +5,6 @@
 //! `string-version-lessp`, `string-prefix-p`/`string-suffix-p` with IGNORE-CASE,
 //! locale-dependent comparisons, and mixed case comparisons.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_comparison_equal_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic equal strings
   (string= "hello" "hello")
@@ -50,8 +46,6 @@ fn oracle_prop_string_comparison_equal_variants() {
 
 #[test]
 fn oracle_prop_string_equal_ignore_case_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; GNU subr.el defines this via compare-strings with IGNORE-CASE non-nil.
   (string-equal-ignore-case "Hello" "hello")
@@ -81,8 +75,6 @@ fn oracle_prop_string_equal_ignore_case_semantics() {
 
 #[test]
 fn oracle_prop_string_comparison_lessp_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic ordering
   (string< "abc" "abd")
@@ -117,8 +109,6 @@ fn oracle_prop_string_comparison_lessp_ordering() {
 
 #[test]
 fn oracle_prop_string_comparison_greaterp_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic ordering
   (string> "xyz" "abc")
@@ -146,8 +136,6 @@ fn oracle_prop_string_comparison_greaterp_ordering() {
 
 #[test]
 fn oracle_string_greaterp_symbol_and_error_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el defines string-greaterp by reversing the arguments to
     // string-lessp.  GNU src/fns.c:string-lessp accepts symbols by their print
     // names and rejects non-symbol, non-string inputs before comparison.
@@ -175,8 +163,6 @@ fn oracle_string_greaterp_symbol_and_error_contract() {
 
 #[test]
 fn oracle_prop_string_comparison_compare_strings_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Full strings match: returns t
   (compare-strings "hello" nil nil "hello" nil nil)
@@ -214,8 +200,6 @@ fn oracle_prop_string_comparison_compare_strings_all_params() {
 
 #[test]
 fn oracle_prop_string_comparison_version_lessp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Numeric parts compared numerically
   (string-version-lessp "file1" "file2")
@@ -248,8 +232,6 @@ fn oracle_prop_string_comparison_version_lessp() {
 
 #[test]
 fn oracle_prop_string_comparison_prefix_suffix_ignore_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; string-prefix-p basic
   (string-prefix-p "hel" "hello")
@@ -285,8 +267,6 @@ fn oracle_prop_string_comparison_prefix_suffix_ignore_case() {
 
 #[test]
 fn oracle_string_prefix_suffix_strict_edge_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el:string-prefix-p and string-suffix-p call `length`
     // before `compare-strings`.  Sequence-like non-strings can therefore
     // return nil when the affix is too long, but signal once compare-strings
@@ -322,8 +302,6 @@ fn oracle_string_prefix_suffix_strict_edge_semantics() {
 
 #[test]
 fn oracle_prop_string_comparison_mixed_case_locale() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Case-folding: downcase comparison
   (string= (downcase "Hello World") (downcase "hello world"))
@@ -362,8 +340,6 @@ crate::common::platform_twin_test!(
     TwinHost::Linux,
     oracle_prop_string_comparison_collate_functions,
     {
-        return_if_neovm_enable_oracle_proptest_not_set!();
-
         let form = r#"(list
   ;; string-collate-lessp uses locale-aware ordering
   ;; With nil locale, uses current locale
@@ -390,8 +366,6 @@ crate::common::platform_twin_test!(
     TwinHost::Linux,
     oracle_prop_string_collate_argument_semantics,
     {
-        return_if_neovm_enable_oracle_proptest_not_set!();
-
         let form = r#"(list
   ;; GNU accepts symbols for S1/S2 by comparing their print names.
   (string-collate-lessp 'alpha 'beta "POSIX")
@@ -414,8 +388,6 @@ crate::common::platform_twin_test!(
     TwinHost::Linux,
     oracle_prop_string_collate_invalid_locale_semantics,
     {
-        return_if_neovm_enable_oracle_proptest_not_set!();
-
         let form = r#"(list
   ;; GNU's str_collate opens explicit locale strings with newlocale.
   ;; Invalid locale names signal `error' instead of falling back to byte comparison.
@@ -436,8 +408,6 @@ crate::common::platform_twin_test!(
 
 #[test]
 fn oracle_prop_string_comparison_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Null bytes in strings
   (string< "a\0b" "a\0c")
@@ -479,8 +449,6 @@ fn oracle_prop_string_comparison_edge_cases() {
 
 #[test]
 fn oracle_prop_string_comparison_sort_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((words '("banana" "Apple" "cherry" "date" "ELDERBERRY" "fig")))
   (list
    ;; Sort case-sensitive (uppercase < lowercase in ASCII)
@@ -518,8 +486,6 @@ crate::common::platform_twin_test!(
     TwinHost::Macos,
     oracle_prop_string_comparison_collate_functions_macos,
     {
-        return_if_neovm_enable_oracle_proptest_not_set!();
-
         let form = r#"(list
   ;; string-collate-lessp uses locale-aware ordering
   ;; With nil locale, uses current locale
@@ -546,8 +512,6 @@ crate::common::platform_twin_test!(
     TwinHost::Macos,
     oracle_prop_string_collate_argument_semantics_macos,
     {
-        return_if_neovm_enable_oracle_proptest_not_set!();
-
         let form = r#"(list
   ;; GNU accepts symbols for S1/S2 by comparing their print names.
   (string-collate-lessp 'alpha 'beta "POSIX")
@@ -568,8 +532,6 @@ crate::common::platform_twin_test!(
     TwinHost::Macos,
     oracle_prop_string_collate_invalid_locale_semantics_macos,
     {
-        return_if_neovm_enable_oracle_proptest_not_set!();
-
         let form = r#"(list
   ;; GNU's str_collate opens explicit locale strings with newlocale.
   ;; Invalid locale names signal `error' instead of falling back to byte comparison.

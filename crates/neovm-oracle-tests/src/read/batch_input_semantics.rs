@@ -10,8 +10,6 @@
 //! With stdin `/dev/null`, unbounded `(read-char)`, `(read-event)`, and
 //! `(read-key)` block rather than returning synthetic EOF.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[cfg(test)]
 fn probe_batch_reader(engine: &str, binary: &std::path::Path, form: &str) -> BatchReaderProbe {
     use crate::common::oracle_sandbox::{OracleSandbox, project_root};
@@ -55,8 +53,6 @@ enum BatchReaderProbe {
 
 #[test]
 fn oracle_batch_read_char_event_key_wait_for_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Probe each reader independently so all three are actually exercised
     // (putting all three in one form would stop at the first blocking call).
     let cases = [

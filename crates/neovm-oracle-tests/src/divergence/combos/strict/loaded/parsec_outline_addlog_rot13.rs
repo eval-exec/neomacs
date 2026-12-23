@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_h8_parsec_collect_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/parsec.el\")""#
     ]];
@@ -28,7 +26,6 @@ fn div_h8_parsec_collect_regexp() {
 
 #[test]
 fn div_h8_parsec_choice_and_many() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/parsec.el\")""#
     ]];
@@ -48,7 +45,6 @@ fn div_h8_parsec_choice_and_many() {
 
 #[test]
 fn div_h8_outline_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 0 4)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -67,7 +63,6 @@ fn div_h8_outline_levels() {
 
 #[test]
 fn div_h8_add_log_current_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"[ORACLE-LOAD-ROOT]/progmodes/add-log.el\")""#
     ]];
@@ -86,7 +81,6 @@ fn div_h8_add_log_current_defun() {
 
 #[test]
 fn div_h8_rot13_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"Uryyb, Jbeyq!\" \"Round trip 123\" 3)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"

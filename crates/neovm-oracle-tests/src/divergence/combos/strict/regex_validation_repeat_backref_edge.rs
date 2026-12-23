@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r5_regex_repeat_interval_edge_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (0 0 0 \"Invalid content of \\\\{\\\\}\" \"Invalid content of \\\\{\\\\}\" \"Invalid content of \\\\{\\\\}\")""#
     ]];
@@ -37,7 +35,6 @@ fn div_r5_regex_repeat_interval_edge_validation() {
 
 #[test]
 fn div_r5_regex_backref_to_nonexistent_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Invalid back reference\" \"Invalid back reference\" \"Invalid back reference\" nil)""#
     ]];

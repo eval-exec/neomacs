@@ -5,8 +5,6 @@
 //! (inter-field dependencies), form validation with error collection,
 //! and type coercion with validation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_validation_email_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate email addresses using a regex-based validator.
     // Returns an alist of (email . valid-p) for each test case.
     let form = r#"(unwind-protect
@@ -75,8 +71,6 @@ fn oracle_prop_validation_email_format() {
 
 #[test]
 fn oracle_prop_validation_date_leap_year() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate dates including leap year rules:
     // - Year divisible by 4 is leap, except centuries
     // - Centuries divisible by 400 are leap
@@ -151,8 +145,6 @@ fn oracle_prop_validation_date_leap_year() {
 
 #[test]
 fn oracle_prop_validation_nested_schema_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate nested alist structures against a schema.
     // Schema is an alist of (key . validator) where validator is a function.
     // Nested schemas are supported via recursive validation.
@@ -244,8 +236,6 @@ fn oracle_prop_validation_nested_schema_check() {
 
 #[test]
 fn oracle_prop_validation_constraint_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate a record where fields have inter-dependencies:
     // - If role=admin, must have mfa_enabled=t
     // - If age < 18, cannot have role=admin
@@ -332,8 +322,6 @@ fn oracle_prop_validation_constraint_propagation() {
 
 #[test]
 fn oracle_prop_validation_form_error_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate all fields of a "registration form", collecting ALL errors
     // rather than stopping at the first one. Returns (:ok data) or
     // (:errors error-list).
@@ -423,8 +411,6 @@ Returns (:ok form-data) or (:errors error-list)."
 
 #[test]
 fn oracle_prop_validation_type_coercion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse and validate typed values from string representations:
     // coerce strings to numbers/booleans, validate ranges, collect results.
     let form = r#"(unwind-protect
@@ -519,8 +505,6 @@ Returns (ok . coerced-value) or (error . message)."
 
 #[test]
 fn oracle_prop_validation_chained_validators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build composable validators that can be chained: each validator
     // either passes (returning transformed value) or fails (returning error).
     // Validators: trim, non-empty, max-length, matches-pattern, transform.

@@ -5,8 +5,6 @@
 //! strings, multibyte characters, multi-encoding comparisons, and
 //! encoding detection heuristics.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_coding_string_advanced_encode_various_codings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; UTF-8 encoding of ASCII produces same bytes
   (string= (encode-coding-string "hello" 'utf-8) "hello")
@@ -46,8 +42,6 @@ fn oracle_prop_coding_string_advanced_encode_various_codings() {
 
 #[test]
 fn oracle_prop_coding_string_advanced_decode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Roundtrip: encode then decode should be identity
   (let* ((orig "Hello, World!")
@@ -86,8 +80,6 @@ fn oracle_prop_coding_string_advanced_decode_roundtrip() {
 
 #[test]
 fn oracle_prop_coding_string_advanced_empty_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty string with utf-8
   (encode-coding-string "" 'utf-8)
@@ -117,8 +109,6 @@ fn oracle_prop_coding_string_advanced_empty_string() {
 
 #[test]
 fn oracle_prop_coding_string_advanced_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Multibyte chars: compare byte counts across UTF-8 encoding
   ;; 1-byte (ASCII): A = 0x41
@@ -153,8 +143,6 @@ fn oracle_prop_coding_string_advanced_multibyte() {
 
 #[test]
 fn oracle_prop_coding_string_advanced_no_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; no-conversion treats input as raw bytes
   (encode-coding-string "abc" 'no-conversion)
@@ -187,8 +175,6 @@ fn oracle_prop_coding_string_advanced_no_conversion() {
 
 #[test]
 fn oracle_prop_coding_string_advanced_multi_encoding_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare how the same string looks when encoded with different systems
     let form = r#"(progn
   (fset 'neovm--csa-compare-encodings
@@ -230,8 +216,6 @@ fn oracle_prop_coding_string_advanced_multi_encoding_comparison() {
 
 #[test]
 fn oracle_prop_coding_string_advanced_byte_pattern_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Analyze encoded byte patterns to detect encoding characteristics
     let form = r#"(progn
   (fset 'neovm--csa-byte-stats
@@ -286,8 +270,6 @@ fn oracle_prop_coding_string_advanced_byte_pattern_analysis() {
 
 #[test]
 fn oracle_prop_coding_string_advanced_nocopy_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The NOCOPY flag: if the result would be identical, may return the same string
     let form = r#"(list
   ;; With NOCOPY=t, encoding ASCII with utf-8 may skip copy

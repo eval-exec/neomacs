@@ -1,13 +1,9 @@
 //! Oracle parity tests for `string-match-p` (non-modifying match).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_match_p_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-match-p "foo" "foobar")"#, expect);
@@ -21,8 +17,6 @@ fn oracle_prop_string_match_p_basic() {
 
 #[test]
 fn oracle_prop_string_match_p_no_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(string-match-p "xyz" "foobar")"#, expect);
@@ -31,8 +25,6 @@ fn oracle_prop_string_match_p_no_match() {
 
 #[test]
 fn oracle_prop_string_match_p_with_start() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 2""#]];
     // Start searching from position 3
     let (o, n) =
@@ -47,8 +39,6 @@ fn oracle_prop_string_match_p_with_start() {
 
 #[test]
 fn oracle_prop_string_match_p_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(string-match-p "^[0-9]+$" "12345")"#,
@@ -66,8 +56,6 @@ fn oracle_prop_string_match_p_regex() {
 
 #[test]
 fn oracle_prop_string_match_p_does_not_modify_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string-match-p should NOT modify match data
     let form = r####"(progn
                     (string-match "\\(foo\\)" "foobar")
@@ -81,8 +69,6 @@ fn oracle_prop_string_match_p_does_not_modify_match_data() {
 
 #[test]
 fn oracle_prop_string_match_p_character_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(string-match-p "[[:alpha:]]+" "hello")"#,
@@ -102,8 +88,6 @@ fn oracle_prop_string_match_p_character_classes() {
 
 #[test]
 fn oracle_prop_string_match_p_in_conditional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common pattern: use string-match-p as a predicate
     let form = r####"(mapcar (lambda (s)
                             (if (string-match-p "^test-" s) 'test 'other))

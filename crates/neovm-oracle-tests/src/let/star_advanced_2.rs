@@ -3,8 +3,6 @@
 //! computed bindings, accumulator patterns, side-effectful bindings,
 //! nested cross-scope references, and condition-case integration.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_let_star2_deep_dependency_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each binding depends on all previous bindings, not just the last one.
     // This tests that all prior bindings are visible in each init form.
     let form = r#"(let* ((a 2)
@@ -40,8 +36,6 @@ fn oracle_prop_let_star2_deep_dependency_chain() {
 
 #[test]
 fn oracle_prop_let_star2_destructure_nested_alists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a complex nested alist structure step by step
     let form = r#"(let* ((data '((name . "Alice")
                                   (address . ((street . "123 Main")
@@ -75,8 +69,6 @@ fn oracle_prop_let_star2_destructure_nested_alists() {
 
 #[test]
 fn oracle_prop_let_star2_shadow_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer bindings are shadowed by inner let*, then restored after
     let form = r#"(let ((x 100)
                         (y 200)
@@ -114,8 +106,6 @@ fn oracle_prop_let_star2_shadow_restore() {
 
 #[test]
 fn oracle_prop_let_star2_computed_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Binding values come from function calls, inline lambdas, and apply
     let form = r#"(let* ((make-pair (lambda (a b) (cons a b)))
                          (pair (funcall make-pair 'hello 'world))
@@ -143,8 +133,6 @@ fn oracle_prop_let_star2_computed_bindings() {
 
 #[test]
 fn oracle_prop_let_star2_accumulator_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process a dataset step by step, each binding refining the result
     let form = r#"(let* ((raw-data '(("Alice" 95) ("Bob" 72)
                                       ("Carol" 88) ("Dave" 45)
@@ -190,8 +178,6 @@ fn oracle_prop_let_star2_accumulator_pipeline() {
 
 #[test]
 fn oracle_prop_let_star2_side_effects_in_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each binding performs a side effect (buffer insert), and later
     // bindings depend on the buffer state left by earlier ones
     let form = r#"(with-temp-buffer
@@ -229,8 +215,6 @@ fn oracle_prop_let_star2_side_effects_in_bindings() {
 
 #[test]
 fn oracle_prop_let_star2_nested_cross_scope_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Outer let* creates closures, inner let* calls them and creates
     // new closures that reference outer scope
     let form = r#"(let* ((x 10)
@@ -262,8 +246,6 @@ fn oracle_prop_let_star2_nested_cross_scope_closures() {
 
 #[test]
 fn oracle_prop_let_star2_condition_case_in_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Some bindings might fail; use condition-case to provide fallbacks.
     // Later bindings use the (possibly fallback) values from earlier ones.
     let form = r#"(let* ((safe-div (lambda (a b)

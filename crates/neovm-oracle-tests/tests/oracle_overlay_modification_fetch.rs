@@ -5,7 +5,6 @@
 //! A before-hook that inserts two characters at the start moves a deletion
 //! of positions 2..5 to 4..7. Attested on the pinned oracle.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 include!("change_hook_contract.rs");
 
@@ -26,7 +25,6 @@ fn attested(ok: &'static str) -> expect_test::Expect {
 
 #[test]
 fn overlay_modification_hooks_see_positions_after_before_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         OVERLAY_FETCH_AFTER_INSERT,
         attested(OVERLAY_FETCH_AFTER_INSERT_OK),

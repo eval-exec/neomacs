@@ -3,8 +3,6 @@
 //! (\1, \2), function-as-replacement (lambda), complex regexp groups,
 //! chaining multiple replacements, and interaction between parameters.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_replace_regexp_adv_backreferences_multiple_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test \1 and \2 backreferences with multiple capture groups,
     // swapping group order, repeating groups, and nested groups.
     let form = r####"(list
@@ -55,8 +51,6 @@ fn oracle_prop_replace_regexp_adv_backreferences_multiple_groups() {
 
 #[test]
 fn oracle_prop_replace_regexp_adv_fixedcase_literal_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematic testing of all FIXEDCASE x LITERAL combinations
     let form = r####"(let ((text "Hello World HELLO world"))
   (list
@@ -84,8 +78,6 @@ fn oracle_prop_replace_regexp_adv_fixedcase_literal_combinations() {
 
 #[test]
 fn oracle_prop_replace_regexp_adv_subexp_group_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // SUBEXP parameter (5th arg) specifies which group to replace,
     // leaving the rest of the match intact.
     let form = r####"(list
@@ -118,8 +110,6 @@ fn oracle_prop_replace_regexp_adv_subexp_group_replacement() {
 
 #[test]
 fn oracle_prop_replace_regexp_adv_start_with_other_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // START parameter interacts with FIXEDCASE, LITERAL, and function replacement
     let form = r####"(list
   ;; START=10 skips initial matches, FIXEDCASE=nil
@@ -151,8 +141,6 @@ fn oracle_prop_replace_regexp_adv_start_with_other_params() {
 
 #[test]
 fn oracle_prop_replace_regexp_adv_lambda_with_match_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When REP is a function, match-data is set before the function is called,
     // so the function can use match-string to access groups.
     let form = r####"(list
@@ -195,8 +183,6 @@ fn oracle_prop_replace_regexp_adv_lambda_with_match_data() {
 
 #[test]
 fn oracle_prop_replace_regexp_adv_chained_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-step transformation: CSV-like input -> structured output
     let form = r####"(let* ((input "  John,Doe,30;  Jane,Smith,25; Bob,Brown,40  ")
        ;; Step 1: trim leading/trailing whitespace
@@ -221,8 +207,6 @@ fn oracle_prop_replace_regexp_adv_chained_pipeline() {
 
 #[test]
 fn oracle_prop_replace_regexp_adv_complex_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Character class with quantifier
   (replace-regexp-in-string "[[:digit:]]+" "#" "abc123def456ghi")
@@ -253,8 +237,6 @@ fn oracle_prop_replace_regexp_adv_complex_patterns() {
 
 #[test]
 fn oracle_prop_replace_regexp_adv_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; Empty match pattern (matches everywhere)
   (replace-regexp-in-string "" "-" "abc")

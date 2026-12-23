@@ -7,18 +7,15 @@
 //! char correctly — only the format/princ print paths break.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_fp_format_c_pua_e0a0() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 57504""#]];
     crate::common::assert_oracle_parity_expect(r##"(aref (format "%c" #xe0a0) 0)"##, expect);
 }
 
 #[test]
 fn div_fp_format_s_of_glyph_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 57504""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (string #xe0a0))) (aref (format "%s" s) 0))"##,
@@ -28,7 +25,6 @@ fn div_fp_format_s_of_glyph_string() {
 
 #[test]
 fn div_fp_princ_glyph_then_char_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 57504""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +36,6 @@ fn div_fp_princ_glyph_then_char_after() {
 
 #[test]
 fn div_fp_controls_char_to_string_etc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (57504 57504 57504 57504)""#]];
     // These paths handle U+E0A0 correctly (both engines) — control.
     crate::common::assert_oracle_parity_expect(
@@ -56,7 +51,6 @@ fn div_fp_controls_char_to_string_etc() {
 
 #[test]
 fn div_fp_format_c_range_probe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (256 9472 12354 57344 57504 63743 65533 128512 65536)""#]];
     // Characterize which codepoints format %c mis-encodes.
@@ -71,7 +65,6 @@ fn div_fp_format_c_range_probe() {
 
 #[test]
 fn div_fp_princ_range_probe_char_after() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (57344 57504 63743 65536 128512)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -87,7 +80,6 @@ fn div_fp_princ_range_probe_char_after() {
 
 #[test]
 fn div_fp_format_c_multiple_pua() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (57344 57504 63743)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -101,7 +93,6 @@ fn div_fp_format_c_multiple_pua() {
 
 #[test]
 fn div_fp_format_c_supplementary_plane() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (128512 65536 1114111)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -115,7 +106,6 @@ fn div_fp_format_c_supplementary_plane() {
 
 #[test]
 fn div_fp_prin1_to_string_of_glyph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function princ-to-string)""#]];
     // prin1 (with quotes) vs princ (without) — both print paths.
     crate::common::assert_oracle_parity_expect(

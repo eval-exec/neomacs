@@ -7,12 +7,9 @@
 //! and `upcase` changes it.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_posix_upper_lower_follows_case_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((case-fold-search nil))
   (list (string-match "[[:upper:]]" "ǅ")
         (string-match "[[:upper:]]" "ᾈ")
@@ -25,8 +22,6 @@ fn oracle_posix_upper_lower_follows_case_table() {
 
 #[test]
 fn oracle_posix_upper_lower_follows_custom_buffer_case_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"(let ((case-fold-search nil))
   (with-temp-buffer
     (let ((ct (copy-case-table (standard-case-table))))

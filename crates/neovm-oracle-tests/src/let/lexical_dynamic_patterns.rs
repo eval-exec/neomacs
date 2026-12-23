@@ -3,8 +3,6 @@
 //! dynamic bindings, sequential let* references, nested shadowing,
 //! closure factories, configuration patterns, and condition-case scope.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_let_lexical_closure_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A closure captures a lexically-scoped let variable and retains
     // its value even after the let form has exited.
     let form = r#"(progn
@@ -40,8 +36,6 @@ fn oracle_prop_let_lexical_closure_capture() {
 
 #[test]
 fn oracle_prop_let_lexical_closure_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two closures share a lexical variable; one mutates it, the other reads it.
     let form = r#"(let ((state 0))
   (let ((inc (lambda (n) (setq state (+ state n)) state))
@@ -63,8 +57,6 @@ fn oracle_prop_let_lexical_closure_mutation() {
 
 #[test]
 fn oracle_prop_let_dynamic_defvar_deep_call_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar creates a special variable; let rebinds it dynamically,
     // visible through multiple levels of function calls.
     let form = r#"(progn
@@ -103,8 +95,6 @@ fn oracle_prop_let_dynamic_defvar_deep_call_stack() {
 
 #[test]
 fn oracle_prop_let_star_sequential_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // let* allows each binding to reference all preceding bindings,
     // including complex computed chains.
     let form = r#"(let* ((a 2)
@@ -127,8 +117,6 @@ fn oracle_prop_let_star_sequential_chain() {
 
 #[test]
 fn oracle_prop_let_nested_shadowing_lexical_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mix lexical (regular) and dynamic (defvar) variables with nested
     // shadowing to verify that each follows its own scoping rules.
     let form = r#"(progn
@@ -170,8 +158,6 @@ fn oracle_prop_let_nested_shadowing_lexical_dynamic() {
 
 #[test]
 fn oracle_prop_let_closure_factory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A factory function returns a closure that has captured its parameter.
     // Multiple calls to the factory produce independent closures.
     let form = r#"(let ((make-scaler
@@ -200,8 +186,6 @@ fn oracle_prop_let_closure_factory() {
 
 #[test]
 fn oracle_prop_let_dynamic_configuration_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common Elisp pattern: defvar for config, let-bind around operations
     // to temporarily change behavior, then restore automatically.
     let form = r#"(progn
@@ -260,8 +244,6 @@ fn oracle_prop_let_dynamic_configuration_pattern() {
 
 #[test]
 fn oracle_prop_let_condition_case_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that let-bound variables (both lexical and dynamic) are
     // accessible in condition-case handlers, and that dynamic bindings
     // are properly restored after errors.
@@ -327,8 +309,6 @@ fn oracle_prop_let_condition_case_scope() {
 
 #[test]
 fn oracle_prop_let_star_closure_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // let* creates chained bindings; closures capture intermediate results
     let form = r#"(let* ((history nil)
        (log (lambda (msg)
@@ -364,8 +344,6 @@ fn oracle_prop_let_star_closure_accumulator() {
 
 #[test]
 fn oracle_prop_let_dynamic_unwind_protect_nesting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that dynamic bindings are restored through nested
     // unwind-protect forms even with multiple error paths.
     let form = r#"(progn

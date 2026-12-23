@@ -4,8 +4,6 @@
 //! filter, merge, scan), event streams, reactive counter with
 //! increment/decrement, and reactive form validation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_frp_signals_as_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A signal is a closure that returns the current value.
     // Signals support get, set, and watch (callback on change).
     let form = r#"
@@ -107,8 +103,6 @@ fn oracle_prop_frp_signals_as_closures() {
 
 #[test]
 fn oracle_prop_frp_derived_signals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Derived signals auto-update when their source signals change
     let form = r#"
 (progn
@@ -213,8 +207,6 @@ fn oracle_prop_frp_derived_signals() {
 
 #[test]
 fn oracle_prop_frp_signal_combinators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement signal combinators that operate on event lists
     // (batch processing simulation of FRP)
     let form = r#"
@@ -325,8 +317,6 @@ fn oracle_prop_frp_signal_combinators() {
 
 #[test]
 fn oracle_prop_frp_event_streams() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Event system with named channels, subscribe/emit, and processing pipeline
     let form = r#"
 (progn
@@ -425,8 +415,6 @@ fn oracle_prop_frp_event_streams() {
 
 #[test]
 fn oracle_prop_frp_reactive_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A reactive counter system with multiple counters, derived totals,
     // min/max tracking, and history
     let form = r#"
@@ -553,8 +541,6 @@ fn oracle_prop_frp_reactive_counter() {
 
 #[test]
 fn oracle_prop_frp_reactive_form_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reactive form with fields, validators, and derived validity state.
     // Changing any field triggers re-validation of that field and the
     // overall form validity.

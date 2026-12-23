@@ -2,12 +2,9 @@
 //! Tests numeric precision, overflow, and type interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_bignum_multiplication_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -19,8 +16,6 @@ fn deficiency_bignum_multiplication_precision() {
 
 #[test]
 fn deficiency_float_integer_mixed_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (float float integer float 3.3333333333333335)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -35,8 +30,6 @@ fn deficiency_float_integer_mixed_arithmetic() {
 
 #[test]
 fn deficiency_comparison_with_mixed_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -52,8 +45,6 @@ fn deficiency_comparison_with_mixed_types() {
 
 #[test]
 fn deficiency_float_special_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function isnan?)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -68,8 +59,6 @@ fn deficiency_float_special_values() {
 
 #[test]
 fn deficiency_ash_with_negative_shift() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 4 1 0 4)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -84,8 +73,6 @@ fn deficiency_ash_with_negative_shift() {
 
 #[test]
 fn deficiency_logand_logior_logxor_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 14 6 -1 15 255)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -101,8 +88,6 @@ fn deficiency_logand_logior_logxor_patterns() {
 
 #[test]
 fn deficiency_abs_mod_round_trunc_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 3.14 1 2 4 4 -3 -4 -3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -121,8 +106,6 @@ fn deficiency_abs_mod_round_trunc_edge_cases() {
 
 #[test]
 fn deficiency_number_to_string_formatting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"42\" \"-3.14\" 42 3.14 255 10)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -138,8 +121,6 @@ fn deficiency_number_to_string_formatting() {
 
 #[test]
 fn deficiency_expt_sqrt_with_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1024 1 0.5 2.0 1.4142135623730951 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -155,8 +136,6 @@ fn deficiency_expt_sqrt_with_edge_cases() {
 
 #[test]
 fn deficiency_gcd_lcm_with_multiple_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function gcd)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

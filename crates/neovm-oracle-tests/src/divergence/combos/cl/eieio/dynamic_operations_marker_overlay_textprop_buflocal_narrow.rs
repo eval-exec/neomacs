@@ -2,12 +2,9 @@
 //! Tests runtime class introspection, slot manipulation via symbols, dynamic generic function dispatch.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_dynamic_slot_value_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 14 22)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -62,8 +59,6 @@ fn combo_eieio_dynamic_slot_value_access() {
 
 #[test]
 fn combo_eieio_class_slots_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 18 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -124,8 +119,6 @@ fn combo_eieio_class_slots_introspection() {
 
 #[test]
 fn combo_eieio_apply_funcall_generic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -182,8 +175,6 @@ fn combo_eieio_apply_funcall_generic() {
 
 #[test]
 fn combo_eieio_setf_slot_via_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 22 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -235,8 +226,6 @@ fn combo_eieio_setf_slot_via_symbol() {
 
 #[test]
 fn combo_eieio_dynamic_dispatch_apply_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

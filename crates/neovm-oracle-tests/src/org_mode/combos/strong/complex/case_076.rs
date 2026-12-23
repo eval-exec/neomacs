@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo76_org_babel_check_evaluate_confirm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:confirm-eval-fbound t :eval-when-compare-fbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -13,7 +12,6 @@ fn combo76_org_babel_check_evaluate_confirm() {
 }
 #[test]
 fn combo76_element_create_target_and_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:target-type target) (:link-type link) (:link-path \"my-target\"))""#
     ]];
@@ -31,7 +29,6 @@ fn combo76_element_create_target_and_link() {
 }
 #[test]
 fn combo76_org_macro_replacement_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -46,7 +43,6 @@ fn combo76_org_macro_replacement_order() {
 }
 #[test]
 fn combo76_org_table_with_named_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:to-lisp ((\"!\" \"Name\" \"Age\") hline (\"\" \"Alice\" \"30\") (\"\" \"Bob\" \"25\"))))""#
     ]];
@@ -61,7 +57,6 @@ fn combo76_org_table_with_named_column() {
 }
 #[test]
 fn combo76_org_agenda_sort_user_defined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:sort-strategy-bound t :cmp-user-fbound t :entry-type-bound t)""#
     ]];
@@ -76,7 +71,6 @@ fn combo76_org_agenda_sort_user_defined() {
 }
 #[test]
 fn combo76_org_babel_with_header_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:default-header-bound t :default-header-keys (:session :results :exports :cache :noweb :hlines :tangle) :default-header-emacs nil)""#
     ]];
@@ -93,7 +87,6 @@ fn combo76_org_babel_with_header_defaults() {
 }
 #[test]
 fn combo76_org_cycle_content_optimization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:cycle-include-plain-lists-fbound t :cycle-separator-lines-fbound t :cycle-max-level-fbound t)""#
     ]];
@@ -108,7 +101,6 @@ fn combo76_org_cycle_content_optimization() {
 }
 #[test]
 fn combo76_org_timestamp_with_delay_warning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org) (let ((ts (org-timestamp-from-string "<2024-01-15 Mon -3d>")))
@@ -120,7 +112,6 @@ fn combo76_org_timestamp_with_delay_warning() {
 }
 #[test]
 fn combo76_org_export_latex_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:class-fbound t :class-length 3 :default-class \"article\")""#
     ]];
@@ -135,7 +126,6 @@ fn combo76_org_export_latex_class() {
 }
 #[test]
 fn combo76_org_footnote_normalize_sort_only() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ref-labels (\"z\" \"a\" \"m\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)

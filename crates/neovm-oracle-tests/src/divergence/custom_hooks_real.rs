@@ -1,12 +1,9 @@
 //! Divergence tests: real custom/hook/feature behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_defcustom_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (42 ((funcall #'(closure (t) nil 42))) ((funcall #'(closure (t) nil 42))) integer 42)""#
     ]];
@@ -27,8 +24,6 @@ fn divergence_defcustom_real() {
 
 #[test]
 fn divergence_custom_set_and_save() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function customize-get-value)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -45,8 +40,6 @@ fn divergence_custom_set_and_save() {
 
 #[test]
 fn divergence_add_remove_hook() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 2)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -62,8 +55,6 @@ fn divergence_add_remove_hook() {
 
 #[test]
 fn divergence_hook_depth_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 4) 5)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -79,8 +70,6 @@ fn divergence_hook_depth_ordering() {
 
 #[test]
 fn divergence_run_hooks_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 1)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -96,8 +85,6 @@ fn divergence_run_hooks_real() {
 
 #[test]
 fn divergence_provide_require_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t test-feature-a-xxx)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -111,8 +98,6 @@ fn divergence_provide_require_cycle() {
 
 #[test]
 fn divergence_autoload_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(list
@@ -127,8 +112,6 @@ fn divergence_autoload_detection() {
 
 #[test]
 fn deficiency_obarray_intern_soft() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((sym (intern-soft \"car\" obarray)))
@@ -143,8 +126,6 @@ fn deficiency_obarray_intern_soft() {
 
 #[test]
 fn divergence_defvar_real() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 \"Doc string.\" t 10)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -159,8 +140,6 @@ fn divergence_defvar_real() {
 
 #[test]
 fn divergence_buffer_local_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 2)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn

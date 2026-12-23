@@ -4,8 +4,6 @@
 //! `append`, `nconc`, multiple `for` clauses, `for ... on`,
 //! `for ... across`, `for ... being hash-keys/hash-values`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cl_loop_basic_for_in_collect_sum_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -47,8 +43,6 @@ fn oracle_prop_cl_loop_basic_for_in_collect_sum_count() {
 
 #[test]
 fn oracle_prop_cl_loop_for_from_to_maximize_minimize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -83,8 +77,6 @@ fn oracle_prop_cl_loop_for_from_to_maximize_minimize() {
 
 #[test]
 fn oracle_prop_cl_loop_multiple_for_with_do_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -128,8 +120,6 @@ fn oracle_prop_cl_loop_multiple_for_with_do_finally() {
 
 #[test]
 fn oracle_prop_cl_loop_for_on_append_nconc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -166,8 +156,6 @@ fn oracle_prop_cl_loop_for_on_append_nconc() {
 
 #[test]
 fn oracle_prop_cl_loop_for_across() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -201,8 +189,6 @@ fn oracle_prop_cl_loop_for_across() {
 
 #[test]
 fn oracle_prop_cl_loop_hash_table_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (let ((ht (make-hash-table :test 'equal)))
@@ -240,8 +226,6 @@ fn oracle_prop_cl_loop_hash_table_iteration() {
 
 #[test]
 fn oracle_prop_cl_loop_combined_complex_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (let ((students '(("Alice" . ((math . 95) (sci . 88) (eng . 92)))
@@ -300,8 +284,6 @@ fn oracle_prop_cl_loop_combined_complex_patterns() {
 
 #[test]
 fn oracle_prop_cl_loop_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list

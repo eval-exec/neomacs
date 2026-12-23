@@ -2,11 +2,8 @@
 //! nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_abbrev_mode_table_name_list_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'abbrev-mode)
       (boundp 'global-abbrev-table)
@@ -27,7 +24,6 @@ fn div_v8_abbrev_mode_table_name_list_var_sweep() {
 
 #[test]
 fn div_v8_abbrev_local_table_editing_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'local-abbrev-table)
       (boundp 'abbrev-minor-mode-table-alist)

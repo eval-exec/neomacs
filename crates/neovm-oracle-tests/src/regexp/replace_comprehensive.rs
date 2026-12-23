@@ -3,8 +3,6 @@
 //! back-references (\& and \N), replacement functions, case-preserving
 //! replacement, empty match handling, and nested group replacements.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_regexp_replace_comp_backref_whole_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // \& in the replacement expands to the entire matched text.
     // Test multiple matches, each with different content.
     let form = r#"(list
@@ -34,8 +30,6 @@ fn oracle_prop_regexp_replace_comp_backref_whole_match() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_backref_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // \1, \2 etc. expand to the corresponding capture group.
     // Test reordering groups, multiple groups, and nested groups.
     let form = r#"(list
@@ -66,8 +60,6 @@ fn oracle_prop_regexp_replace_comp_backref_groups() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_function_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When REP is a function, it receives the entire matched string
     // and returns the replacement. Test with various transformations.
     let form = r#"(list
@@ -108,8 +100,6 @@ fn oracle_prop_regexp_replace_comp_function_replacement() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_fixedcase_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FIXEDCASE=nil: Emacs tries to preserve the case pattern of the match.
     // FIXEDCASE=t: replacement inserted verbatim.
     // Test edge cases: all-caps, title-case, mixed case.
@@ -140,8 +130,6 @@ fn oracle_prop_regexp_replace_comp_fixedcase_interactions() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_literal_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LITERAL=t: backslashes in replacement are NOT special.
     // LITERAL=nil (default): \&, \1 etc. are expanded.
     let form = r#"(list
@@ -169,8 +157,6 @@ fn oracle_prop_regexp_replace_comp_literal_mode() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_subexp_group_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // SUBEXP specifies which group to replace (default 0 = whole match).
     // Only the text matched by that group is replaced; the rest of the
     // match is kept intact.
@@ -199,8 +185,6 @@ fn oracle_prop_regexp_replace_comp_subexp_group_replacement() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_start_offset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // START specifies the character position from which to begin matching.
     // Characters before START are kept unchanged in the result.
     let form = r#"(list
@@ -226,8 +210,6 @@ fn oracle_prop_regexp_replace_comp_start_offset() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_empty_matches() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Regexps that can match empty strings need special handling
     // to avoid infinite loops. Test various zero-width match scenarios.
     let form = r#"(list
@@ -249,8 +231,6 @@ fn oracle_prop_regexp_replace_comp_empty_matches() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_nested_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deeply nested capture groups and complex back-reference patterns.
     let form = r#"(list
       ;; Nested groups: \1 is outer, \2 is inner
@@ -277,8 +257,6 @@ fn oracle_prop_regexp_replace_comp_nested_groups() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_case_preserving_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a multi-step text transformation pipeline using
     // replace-regexp-in-string with various parameter combinations.
     let form = r#"(let* ((text "  Hello_World  FOO_BAR  baz_quux  123  ")
@@ -310,8 +288,6 @@ fn oracle_prop_regexp_replace_comp_case_preserving_pipeline() {
 
 #[test]
 fn oracle_prop_regexp_replace_comp_all_params_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exercise all 7 parameters simultaneously in a single call,
     // then verify the result with string-match.
     let form = r#"(list

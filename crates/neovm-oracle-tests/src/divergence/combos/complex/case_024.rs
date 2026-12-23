@@ -4,11 +4,9 @@
 //! format %c encoding ranges, map-char-table range+parent.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx24_process_output_to_narrowed_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"PREoutput\\n\\nProcess neo-cx24-pn finished\\n\" \"PREoutput\\n\\nProcess neo-cx24-pn finished\\n-\")""#
     ]];
@@ -46,7 +44,6 @@ fn div_cx24_process_output_to_narrowed_buffer() {
 
 #[test]
 fn div_cx24_insert_file_contents_under_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"AAfile-contentB\" 3 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +63,6 @@ fn div_cx24_insert_file_contents_under_narrowing() {
 
 #[test]
 fn div_cx24_char_table_extra_slot_standard_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4194304 args-out-of-range args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +77,6 @@ fn div_cx24_char_table_extra_slot_standard_syntax() {
 
 #[test]
 fn div_cx24_read_eval_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((a b c) invalid-read-syntax invalid-read-syntax)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -98,7 +93,6 @@ fn div_cx24_read_eval_interactions() {
 
 #[test]
 fn div_cx24_format_c_encoding_range_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (128 127 255 256 4194303 57344 63743)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +110,6 @@ fn div_cx24_format_c_encoding_range_chars() {
 
 #[test]
 fn div_cx24_set_multibyte_aref_buffer_string_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 4194208 4194209 4194248 eight-bit eight-bit)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +128,6 @@ fn div_cx24_set_multibyte_aref_buffer_string_chain() {
 
 #[test]
 fn div_cx24_map_char_table_range_with_parent_filtered() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((99 . :child-override) (122 . :parent-single))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +149,6 @@ fn div_cx24_map_char_table_range_with_parent_filtered() {
 
 #[test]
 fn div_cx24_coding_system_decode_then_char_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((1 1) 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -171,7 +162,6 @@ fn div_cx24_coding_system_decode_then_char_width() {
 
 #[test]
 fn div_cx24_overlay_before_string_with_display_glyph_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 13 \"23456789AB\" nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -193,7 +183,6 @@ fn div_cx24_overlay_before_string_with_display_glyph_narrow() {
 
 #[test]
 fn div_cx24_cl_defgeneric_argument_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :b-first""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -216,7 +205,6 @@ fn div_cx24_cl_defgeneric_argument_precedence() {
 
 #[test]
 fn div_cx24_buffer_local_variable_persistence_after_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -236,7 +224,6 @@ fn div_cx24_buffer_local_variable_persistence_after_undo() {
 
 #[test]
 fn div_cx24_print_readably_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (\"(lambda (x) (* x 2))\" \"(lambda (x) (* x 2))\" \"#:g0\" \"#s(hash-table test eq)\")""##
     ]];
@@ -253,7 +240,6 @@ fn div_cx24_print_readably_default() {
 
 #[test]
 fn div_cx24_process_send_region_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"send-meB\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -275,7 +261,6 @@ fn div_cx24_process_send_region_narrowed() {
 
 #[test]
 fn div_cx24_decode_coding_string_coding_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 iso-latin-1 emacs-mule in-is13194-devanagari utf-8-auto utf-8-with-signature japanese-shift-jis chinese-big5 iso-2022-8bit-ss2) \"\u{feff}café\" (65279 99 97 102 233))""#
     ]];
@@ -292,7 +277,6 @@ fn div_cx24_decode_coding_string_coding_detection() {
 
 #[test]
 fn div_cx24_text_property_sticky_after_multiple_inserts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil italic italic 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -316,7 +300,6 @@ fn div_cx24_text_property_sticky_after_multiple_inserts() {
 
 #[test]
 fn div_cx24_cl_loop_maximize_minimize_into() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -332,7 +315,6 @@ fn div_cx24_cl_loop_maximize_minimize_into() {
 
 #[test]
 fn div_cx24_string_bytes_vs_length_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((5 5) (4 5) (2 6) (1 4) (4 5) (8 16))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -345,7 +327,6 @@ fn div_cx24_string_bytes_vs_length_various() {
 
 #[test]
 fn div_cx24_overlay_invisible_narrow_buffer_substring_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"visible1\\nhidden1\\nhidden2\\nv\" 9 17 (invisible t)) \"visible1\\nhidden1\\nhidden2\\nv\" 4 nil)""#
     ]];
@@ -367,7 +348,6 @@ fn div_cx24_overlay_invisible_narrow_buffer_substring_display() {
 
 #[test]
 fn div_cx24_window_parameter_window_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:window-val ((neo-cx24-wp . :window-val)) nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -385,7 +365,6 @@ fn div_cx24_window_parameter_window_combination() {
 
 #[test]
 fn div_cx24_process_coding_system_round_trip_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"café世界😀\" 7 15 \"c330814a9a47c252806bdcf58f1a7365165dcd21e8c9e73eea2515e8721fc769\")""#
     ]];

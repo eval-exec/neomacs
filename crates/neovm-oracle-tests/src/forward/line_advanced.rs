@@ -4,8 +4,6 @@
 //! interaction with narrowing, empty lines, very large N values,
 //! and combined usage with beginning-of-line / end-of-line.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_forward_line_return_value_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "line1\nline2\nline3\nline4\nline5\n")
   (let ((results nil))
@@ -57,8 +53,6 @@ fn oracle_prop_forward_line_return_value_semantics() {
 
 #[test]
 fn oracle_prop_forward_line_accepts_bignum_n_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU cmds.c uses CHECK_INTEGER for forward-line.  For bignums it
     // saturates the movement count to the accessible buffer size, moves as far
     // as possible, and returns the arithmetic remainder relative to N.
@@ -85,8 +79,6 @@ fn oracle_prop_forward_line_accepts_bignum_n_like_gnu() {
 
 #[test]
 fn oracle_prop_forward_line_negative_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "first\nsecond\nthird\nfourth\nfifth\n")
   (let ((results nil))
@@ -140,8 +132,6 @@ fn oracle_prop_forward_line_negative_backward() {
 
 #[test]
 fn oracle_prop_forward_line_buffer_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
   ;; Empty buffer
   (with-temp-buffer
@@ -196,8 +186,6 @@ fn oracle_prop_forward_line_buffer_boundaries() {
 
 #[test]
 fn oracle_prop_forward_line_with_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "line-A\nline-B\nline-C\nline-D\nline-E\nline-F\nline-G\n")
   (let ((results nil))
@@ -250,8 +238,6 @@ fn oracle_prop_forward_line_with_narrowing() {
 
 #[test]
 fn oracle_prop_forward_line_empty_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "header\n\n\ndata1\n\ndata2\n\n\n\nfooter")
   (let ((results nil))
@@ -305,8 +291,6 @@ fn oracle_prop_forward_line_empty_lines() {
 
 #[test]
 fn oracle_prop_forward_line_large_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   ;; Build a buffer with 20 lines
   (let ((i 0))
@@ -359,8 +343,6 @@ fn oracle_prop_forward_line_large_n() {
 
 #[test]
 fn oracle_prop_forward_line_with_bol_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "short\na much longer line here\nx\n\nmedium line\n")
   (let ((results nil))

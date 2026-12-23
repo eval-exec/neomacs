@@ -4,8 +4,6 @@
 //! nested multi-level closures, closures as higher-order function arguments,
 //! and lexical binding interaction with defvar special variables.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lexical_binding_vs_dynamic_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In lexical binding, a function sees its defining environment, not the
     // caller's environment.  Here `reader` is defined where `x` is 10 in the
     // lexical scope, and calling it from a context where a new `x` is 99
@@ -32,8 +28,6 @@ fn oracle_prop_lexical_binding_vs_dynamic_basic() {
 
 #[test]
 fn oracle_prop_lexical_binding_file_local_cookie_shapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `lisp_file_lexical_cookie` (`src/lread.c`) reads a `;`-delimited
     // value token after `lexical-binding:`, ending at `;`, line end, or the
     // closing `-*-` marker, compares the variable name and value as C strings up
@@ -70,8 +64,6 @@ fn oracle_prop_lexical_binding_file_local_cookie_shapes() {
 
 #[test]
 fn oracle_prop_lexical_binding_closure_survives_scope_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The closure captures the lexical binding of `val` even after the let
     // that created `val` has returned.  Calling the closure later still works.
     let form = r#"(let ((make-getter
@@ -91,8 +83,6 @@ fn oracle_prop_lexical_binding_closure_survives_scope_exit() {
 
 #[test]
 fn oracle_prop_lexical_binding_shared_env_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three closures (increment, decrement, read) all share the same
     // lexical variable `count`.  Mutations from one are visible to all.
     let form = r#"(let ((count 0))
@@ -114,8 +104,6 @@ fn oracle_prop_lexical_binding_shared_env_counter() {
 
 #[test]
 fn oracle_prop_lexical_binding_shared_env_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closure-based stack: push, pop, peek, and size all share `items`.
     let form = r#"(let ((items nil))
   (let ((push-fn  (lambda (x) (setq items (cons x items)) x))
@@ -152,8 +140,6 @@ fn oracle_prop_lexical_binding_shared_env_stack() {
 
 #[test]
 fn oracle_prop_lexical_binding_setq_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Accumulator pattern: each call to the returned closure adds to a running
     // total.  Multiple independent accumulators from the same factory.
     let form = r#"(let ((make-acc
@@ -184,8 +170,6 @@ fn oracle_prop_lexical_binding_setq_accumulator() {
 
 #[test]
 fn oracle_prop_lexical_binding_let_star_sequential_refs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // let* allows sequential references: each binding sees the previous ones.
     // Closures capture the final values of those bindings.
     let form = r#"(let* ((a 1)
@@ -208,8 +192,6 @@ fn oracle_prop_lexical_binding_let_star_sequential_refs() {
 
 #[test]
 fn oracle_prop_lexical_binding_let_parallel_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In parallel `let`, all bindings see the *outer* scope, not each other.
     // This is different from `let*`.
     let form = r#"(let ((x 1) (y 2))
@@ -227,8 +209,6 @@ fn oracle_prop_lexical_binding_let_parallel_bindings() {
 
 #[test]
 fn oracle_prop_lexical_binding_nested_closure_three_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three levels of closure nesting: outermost captures `a`, middle captures
     // `a` and `b`, innermost captures `a`, `b`, and `c`.  Each independently
     // functional after all let scopes have exited.
@@ -254,8 +234,6 @@ fn oracle_prop_lexical_binding_nested_closure_three_levels() {
 
 #[test]
 fn oracle_prop_lexical_binding_closure_returning_closure_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A closure that returns a new closure on each call, but all returned
     // closures share the same mutable state from the outermost let.
     let form = r#"(let ((history nil))
@@ -286,8 +264,6 @@ fn oracle_prop_lexical_binding_closure_returning_closure_mutation() {
 
 #[test]
 fn oracle_prop_lexical_binding_closure_with_mapcar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build closures in a loop, then pass them to mapcar/funcall.
     // Each closure captures a unique lexical binding.
     let form = r#"(let ((multipliers nil))
@@ -313,8 +289,6 @@ fn oracle_prop_lexical_binding_closure_with_mapcar() {
 
 #[test]
 fn oracle_prop_lexical_binding_closure_compose_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a composition chain using closures and reduce-like fold.
     let form = r#"(let ((compose (lambda (f g) (lambda (x) (funcall f (funcall g x))))))
   ;; Compose a chain: add1, double, square, negate
@@ -346,8 +320,6 @@ fn oracle_prop_lexical_binding_closure_compose_chain() {
 
 #[test]
 fn oracle_prop_lexical_binding_defvar_special_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar makes a variable special (dynamically scoped) even within
     // lexical-binding mode.  Verify that let-binding a special variable
     // is visible through the call stack (dynamic), while a non-special
@@ -382,8 +354,6 @@ fn oracle_prop_lexical_binding_defvar_special_override() {
 
 #[test]
 fn oracle_prop_lexical_binding_defvar_mixed_with_lexical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mix special (dynamic) and lexical variables in the same let form.
     // The special variable propagates dynamically; the lexical one does not.
     let form = r#"(progn
@@ -423,8 +393,6 @@ fn oracle_prop_lexical_binding_defvar_mixed_with_lexical() {
 
 #[test]
 fn oracle_prop_lexical_binding_closure_object_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate object-oriented dispatch using closures.  A "bank account"
     // object with deposit, withdraw, balance, and transaction-history methods.
     let form = r#"(let ((make-account
@@ -476,8 +444,6 @@ fn oracle_prop_lexical_binding_closure_object_dispatch() {
 
 #[test]
 fn oracle_prop_lexical_binding_loop_independent_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic "closures in a loop" test.  Each iteration's `let` creates a
     // fresh lexical binding, so each closure captures its own value.
     let form = r#"(let ((fns nil))
@@ -506,8 +472,6 @@ fn oracle_prop_lexical_binding_loop_independent_closures() {
 
 #[test]
 fn oracle_prop_defvar_declare_from_compiled_frame_under_interpreted_lexical_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defun neovm--oracle-dv-declare ()
     (internal--define-uninitialized-variable 'neovm--oracle-dv-foo))
@@ -530,8 +494,6 @@ fn oracle_prop_defvar_declare_from_compiled_frame_under_interpreted_lexical_let(
 
 #[test]
 fn oracle_prop_defvar_declare_from_interpreted_frame_under_lexical_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interpreted-caller control for the compiled-frame case above: the
     // interpreter's own LexicalEnv entries (eval/lambda scopes) are untouched
     // by the bytecode-frame change and must keep GNU's behavior.

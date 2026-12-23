@@ -2,11 +2,8 @@
 //! variable sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_fringe_indicator_cursor_bell_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'fringe-mode)
       (boundp 'default-fringe-indicators)
@@ -27,7 +24,6 @@ fn div_v8_fringe_indicator_cursor_bell_var_sweep() {
 
 #[test]
 fn div_v8_indicator_whitespace_line_wrap_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'show-trailing-whitespace)
       (boundp 'indicate-empty-lines)
@@ -48,7 +44,6 @@ fn div_v8_indicator_whitespace_line_wrap_var_sweep() {
 
 #[test]
 fn div_v8_glyph_table_face_remapping_inverse_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'glyph-table)
       (boundp 'glyphless-char-display)

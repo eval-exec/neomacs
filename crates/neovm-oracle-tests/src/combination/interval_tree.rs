@@ -4,8 +4,6 @@
 //! overlap query (find all intervals overlapping a given interval),
 //! merge overlapping intervals, and calendar/scheduling with interval tree.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interval_tree_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Node: (low high data max-high left right) or nil
     // max-high = max of this interval's high and children's max-high
     let form = r#"(progn
@@ -107,8 +103,6 @@ fn oracle_prop_interval_tree_insert() {
 
 #[test]
 fn oracle_prop_interval_tree_point_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--itree-low    (lambda (n) (nth 0 n)))
   (fset 'neovm--itree-high   (lambda (n) (nth 1 n)))
@@ -216,8 +210,6 @@ fn oracle_prop_interval_tree_point_query() {
 
 #[test]
 fn oracle_prop_interval_tree_overlap_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--itree-low    (lambda (n) (nth 0 n)))
   (fset 'neovm--itree-high   (lambda (n) (nth 1 n)))
@@ -334,8 +326,6 @@ fn oracle_prop_interval_tree_overlap_query() {
 
 #[test]
 fn oracle_prop_interval_tree_merge_overlapping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Merge overlapping intervals from a flat list
   ;; Input: list of (low high) pairs, possibly unsorted and overlapping
@@ -421,8 +411,6 @@ fn oracle_prop_interval_tree_merge_overlapping() {
 
 #[test]
 fn oracle_prop_interval_tree_scheduling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple scheduling system using intervals (times as integers for simplicity)
   ;; Each event: (start end title)
@@ -534,8 +522,6 @@ fn oracle_prop_interval_tree_scheduling() {
 
 #[test]
 fn oracle_prop_interval_tree_count_and_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Utility functions operating on flat interval lists
   (fset 'neovm--iv-total-span

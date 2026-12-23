@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_r3_error_condition_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (wrong-type-argument args-out-of-range args-out-of-range arith-error wrong-type-argument)""#
     ]];
@@ -27,7 +25,6 @@ fn div_r3_error_condition_consistency() {
 
 #[test]
 fn div_r3_malformed_regex_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil nil \"Premature end of regular expression\" \"Unmatched ( or \\\\(\" \"Unmatched ) or \\\\)\")""#
     ]];
@@ -52,7 +49,6 @@ fn div_r3_malformed_regex_error_handling() {
 
 #[test]
 fn div_r3_buffer_read_only_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (buffer-read-only buffer-read-only buffer-read-only)""#]];
     crate::common::assert_oracle_parity_expect(

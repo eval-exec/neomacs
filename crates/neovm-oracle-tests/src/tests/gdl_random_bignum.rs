@@ -1,8 +1,7 @@
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 
 #[test]
 fn oracle_gdl_random_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list (condition-case e (random (- (expt 2 100))) (error e)) (mapcar (lambda (lim) (let ((bad nil)) (dotimes (_ 128) (let ((r (random lim))) (unless (and (integerp r) (>= r 0) (< r lim)) (setq bad t)))) bad)) (list (expt 2 61) (expt 2 100) (* 3 (expt 2 64)))))"#;
     assert_oracle_parity_expect(
         form,
@@ -14,7 +13,6 @@ fn oracle_gdl_random_bignum() {
 
 #[test]
 fn oracle_gdl_random_bignum_seeded_limb_sampling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (random "gdl-random")

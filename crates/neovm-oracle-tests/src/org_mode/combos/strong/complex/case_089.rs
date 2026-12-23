@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo89_combined_props_clock_archive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:effort \"1:00\") (:clock-count 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-clock) (require 'org-archive)
@@ -15,7 +14,6 @@ fn combo89_combined_props_clock_archive() {
 }
 #[test]
 fn combo89_combined_babel_props_recalc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (30)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -28,7 +26,6 @@ fn combo89_combined_babel_props_recalc() {
 }
 #[test]
 fn combo89_combined_timestamp_export_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -40,7 +37,6 @@ fn combo89_combined_timestamp_export_list() {
 }
 #[test]
 fn combo89_combined_footnote_export_cite() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -52,7 +48,6 @@ fn combo89_combined_footnote_export_cite() {
 }
 #[test]
 fn combo89_combined_dblock_macro_entity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (user-error \"Before first headline at position 1 in buffer  *temp*\")""#
     ]];
@@ -68,7 +63,6 @@ fn combo89_combined_dblock_macro_entity() {
 }
 #[test]
 fn combo89_combined_src_block_list_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -81,7 +75,6 @@ fn combo89_combined_src_block_list_table() {
 }
 #[test]
 fn combo89_combined_link_timestamp_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -95,7 +88,6 @@ fn combo89_combined_link_timestamp_prop() {
 }
 #[test]
 fn combo89_combined_checkbox_update_clock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:cookie \"* Task [1/3]\\n:LOGBOOK:\\nCLOCK: [2026-06-15 Mon 12:00]--[2026-06-15 Mon 12:00] =>  0:00\\n:END:\\n- [X] a\\n- [ ] b\\n- [ ] c\\n\") (:clock 1))""#
     ]];
@@ -111,7 +103,6 @@ fn combo89_combined_checkbox_update_clock() {
 }
 #[test]
 fn combo89_combined_columnview_sort_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -124,7 +115,6 @@ fn combo89_combined_columnview_sort_property() {
 }
 #[test]
 fn combo89_combined_babel_noweb_export() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 (:export-ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp) (require 'ox-ascii)

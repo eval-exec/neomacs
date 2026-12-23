@@ -3,11 +3,8 @@
 //! button-put, buttonp, and forward-button navigation.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_button_make_at_start_end_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'button)
 (with-temp-buffer
@@ -28,7 +25,6 @@ fn div_v8_button_make_at_start_end_get() {
 
 #[test]
 fn div_v8_button_insert_forward_navigation_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'button)
 (with-temp-buffer
@@ -54,7 +50,6 @@ fn div_v8_button_insert_forward_navigation_put() {
 
 #[test]
 fn div_v8_button_overlay_properties_and_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'button)
 (with-temp-buffer

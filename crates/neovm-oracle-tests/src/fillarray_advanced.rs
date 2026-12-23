@@ -3,8 +3,6 @@
 //! algorithm building blocks with fillarray, pattern construction, and
 //! large-array operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_fillarray_advanced_diverse_element_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Fill vectors with various Lisp types and verify that all elements
     // become the fill value, regardless of what was there before.
     let form = r#"
@@ -75,8 +71,6 @@ fn oracle_prop_fillarray_advanced_diverse_element_types() {
 
 #[test]
 fn oracle_prop_fillarray_advanced_string_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   ;; Fill with ASCII character
@@ -116,8 +110,6 @@ fn oracle_prop_fillarray_advanced_string_chars() {
 
 #[test]
 fn oracle_fillarray_multibyte_string_preserves_byte_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((ascii (copy-sequence "abc"))
       (multi (copy-sequence "ééé")))
@@ -143,8 +135,6 @@ fn oracle_fillarray_multibyte_string_preserves_byte_length() {
 
 #[test]
 fn oracle_fillarray_char_table_rewrites_top_level_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Ffillarray sets the 64 top-level char-table contents and
     // the default slot.  It does not recursively overwrite already allocated
     // subtables, so an ASCII subtable created before fillarray keeps its
@@ -167,8 +157,6 @@ fn oracle_fillarray_char_table_rewrites_top_level_like_gnu() {
 
 #[test]
 fn oracle_fillarray_type_and_character_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Ffillarray accepts vectors, strings, char-tables, and
     // bool-vectors.  Strings check ITEM with CHECK_CHARACTER before testing
     // whether the string is empty; unsupported arrays such as records signal
@@ -207,8 +195,6 @@ fn oracle_fillarray_type_and_character_error_edges() {
 
 #[test]
 fn oracle_prop_fillarray_advanced_bool_vector_sizes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   ;; Size 1 bool-vector
@@ -264,8 +250,6 @@ fn oracle_prop_fillarray_advanced_bool_vector_sizes() {
 
 #[test]
 fn oracle_prop_fillarray_advanced_return_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   ;; Vector: return value is eq to argument
@@ -307,8 +291,6 @@ fn oracle_prop_fillarray_advanced_return_identity() {
 
 #[test]
 fn oracle_prop_fillarray_advanced_pattern_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   ;; Checkerboard pattern: fillarray to 0, then set odd indices to 1
@@ -373,8 +355,6 @@ fn oracle_prop_fillarray_advanced_pattern_building() {
 
 #[test]
 fn oracle_prop_fillarray_advanced_algorithm_clearing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   ;; Sieve of Eratosthenes using fillarray for initialization
@@ -445,8 +425,6 @@ fn oracle_prop_fillarray_advanced_algorithm_clearing() {
 
 #[test]
 fn oracle_prop_fillarray_advanced_large_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   ;; Large vector fill and spot-check
@@ -515,8 +493,6 @@ fn oracle_prop_fillarray_advanced_large_operations() {
 
 #[test]
 fn oracle_prop_fillarray_advanced_shared_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((results nil))
   ;; Two variables pointing to same vector

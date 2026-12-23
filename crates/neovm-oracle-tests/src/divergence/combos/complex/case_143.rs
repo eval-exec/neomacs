@@ -2,11 +2,9 @@
 //! `ebrowse` indexing of buffer symbols.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx143_imenu_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx143_imenu_availability() {
 
 #[test]
 fn div_cx143_speedbar_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx143_speedbar_availability() {
 
 #[test]
 fn div_cx143_cscope_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored file-missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_cx143_cscope_availability() {
 
 #[test]
 fn div_cx143_ebrowse_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_cx143_ebrowse_availability() {
 
 #[test]
 fn div_cx143_imenu_basic_emacs_lisp_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +92,6 @@ fn div_cx143_imenu_basic_emacs_lisp_index() {
 
 #[test]
 fn div_cx143_imenu_jump_to_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 21 \"(defun beta () :b)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -118,7 +111,6 @@ fn div_cx143_imenu_jump_to_function() {
 
 #[test]
 fn div_cx143_which_func_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -136,7 +128,6 @@ fn div_cx143_which_func_mode_availability() {
 
 #[test]
 fn div_cx143_imenu_add_to_menubar_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -152,7 +143,6 @@ fn div_cx143_imenu_add_to_menubar_availability() {
 
 #[test]
 fn div_cx143_gtags_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +158,6 @@ fn div_cx143_gtags_availability() {
 
 #[test]
 fn div_cx143_imenu_rescan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +178,6 @@ fn div_cx143_imenu_rescan() {
 
 #[test]
 fn div_cx143_which_function_in_emacs_lisp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +195,6 @@ fn div_cx143_which_function_in_emacs_lisp() {
 
 #[test]
 fn div_cx143_imenu_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -1,10 +1,8 @@
 /// Batch 475: gud, gdb, etags, ebrowse, ccmode, cflow, emerge, compile deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx475_gud_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'gud)
@@ -16,7 +14,6 @@ fn div_cx475_gud_basic() {
 
 #[test]
 fn div_cx475_gdb_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'gdb-mi)
@@ -28,7 +25,6 @@ fn div_cx475_gdb_basic() {
 
 #[test]
 fn div_cx475_etags_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'etags)
@@ -40,7 +36,6 @@ fn div_cx475_etags_basic() {
 
 #[test]
 fn div_cx475_ebrowse_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ebrowse)
@@ -52,7 +47,6 @@ fn div_cx475_ebrowse_basic() {
 
 #[test]
 fn div_cx475_ccmode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cc-mode)
@@ -64,7 +58,6 @@ fn div_cx475_ccmode_basic() {
 
 #[test]
 fn div_cx475_cflow_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"cflow\")""#
     ]];
@@ -78,7 +71,6 @@ fn div_cx475_cflow_basic() {
 
 #[test]
 fn div_cx475_emerge_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'emerge)
@@ -90,7 +82,6 @@ fn div_cx475_emerge_basic() {
 
 #[test]
 fn div_cx475_compile_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'compile)
@@ -102,7 +93,6 @@ fn div_cx475_compile_deep() {
 
 #[test]
 fn div_cx475_grep_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'grep)
@@ -114,7 +104,6 @@ fn div_cx475_grep_basic() {
 
 #[test]
 fn div_cx475_python_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'python)
@@ -126,7 +115,6 @@ fn div_cx475_python_basic() {
 
 #[test]
 fn div_cx475_ruby_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ruby-mode)
@@ -138,7 +126,6 @@ fn div_cx475_ruby_basic() {
 
 #[test]
 fn div_cx475_perl_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cperl-mode)
@@ -150,7 +137,6 @@ fn div_cx475_perl_basic() {
 
 #[test]
 fn div_cx475_tcl_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'tcl)
@@ -162,7 +148,6 @@ fn div_cx475_tcl_basic() {
 
 #[test]
 fn div_cx475_fortran_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'fortran)
@@ -174,7 +159,6 @@ fn div_cx475_fortran_basic() {
 
 #[test]
 fn div_cx475_pascal_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'pascal)

@@ -4,12 +4,9 @@
 //! string-to-number roundtrip; plus the %E/%G uppercase-conversion divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn ff_float_to_string_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-every)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((vals '(0.1 0.2 0.3 1.5 3.14159265358979 1e100 1e-100)))
@@ -20,8 +17,6 @@ fn ff_float_to_string_roundtrip() {
 
 #[test]
 fn ff_format_d_bignum() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1180591620717411303424\" \"-1180591620717411303424\" \"10000000000000000\" \"10000000000\")""#
     ]];
@@ -34,8 +29,6 @@ fn ff_format_d_bignum() {
 
 #[test]
 fn ff_format_e_exponent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1.000000e+00\" \"1.234568e+04\" \"1.230000e-04\" \"1.00e+03\")""#
     ]];
@@ -47,8 +40,6 @@ fn ff_format_e_exponent() {
 
 #[test]
 fn ff_format_f_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"2\" \"4\" \"3.142\" \"0.100000\" \"0.3333333333\" \"0\")""#
     ]];
@@ -61,8 +52,6 @@ fn ff_format_f_precision() {
 
 #[test]
 fn ff_format_f_width_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"      3.14\" \"3.14      |\" \"0000003.14\" \"+3.14\" \" 3.14\")""#
     ]];
@@ -75,8 +64,6 @@ fn ff_format_f_width_pad() {
 
 #[test]
 fn ff_format_g_trailing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1\" \"1.5\" \"100000\" \"1e+06\" \"0.0001\" \"1e-05\" \"1.23457\")""#
     ]];
@@ -89,8 +76,6 @@ fn ff_format_g_trailing() {
 
 #[test]
 fn ff_format_large_small_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1e+308\" \"1e-308\" \"100000000000000000000.000000\" \"1.80e+308\")""#
     ]];
@@ -103,8 +88,6 @@ fn ff_format_large_small_float() {
 
 #[test]
 fn ff_format_negative_zero() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"-0.000000\" \"-0\" \"-0.000000e+00\" \"-0.0\" \"0\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -116,8 +99,6 @@ fn ff_format_negative_zero() {
 
 #[test]
 fn ff_format_percent_combos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\" 95.5%\" \"3/4\" \"+0042\" \"ff FF\" \"0b101\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -129,8 +110,6 @@ fn ff_format_percent_combos() {
 
 #[test]
 fn ff_number_to_string_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1.0\" \"0.1\" \"1e+20\" \"0.6666666666666666\" \"-0.0\")""#
     ]];
@@ -143,8 +122,6 @@ fn ff_number_to_string_float() {
 
 #[test]
 fn divergence_format_uppercase_e_g() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (err err)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case e (format "%E" 1.0) (error 'err))

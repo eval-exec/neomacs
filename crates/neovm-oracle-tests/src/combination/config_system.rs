@@ -4,8 +4,6 @@
 //! computed/derived config values, config diff, config serialization
 //! to alist, and config inheritance.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_config_hierarchical_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Config is an alist of (key . value) pairs.
   ;; Merge: later layers override earlier layers.
@@ -110,8 +106,6 @@ fn oracle_prop_config_hierarchical_merge() {
 
 #[test]
 fn oracle_prop_config_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Schema entry: (key type required min max allowed-values)
   ;; type: 'integer, 'string, 'boolean, 'symbol
@@ -218,8 +212,6 @@ fn oracle_prop_config_validation() {
 
 #[test]
 fn oracle_prop_config_computed_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Derived config: some values are computed from others
   ;; A derivation is (target-key . (lambda (config) ...))
@@ -304,8 +296,6 @@ fn oracle_prop_config_computed_values() {
 
 #[test]
 fn oracle_prop_config_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compute diff between old and new config
   ;; Returns: ((added . alist) (removed . alist) (changed . alist))
@@ -388,8 +378,6 @@ fn oracle_prop_config_diff() {
 
 #[test]
 fn oracle_prop_config_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-config-profiles nil)
 
@@ -499,8 +487,6 @@ fn oracle_prop_config_inheritance() {
 
 #[test]
 fn oracle_prop_config_serialization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Serialize config alist to a sorted, deterministic string representation
   (fset 'neovm--test-config-serialize
@@ -574,8 +560,6 @@ fn oracle_prop_config_serialization() {
 
 #[test]
 fn oracle_prop_config_watcher_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--test-cw-config nil)
   (defvar neovm--test-cw-watchers nil)

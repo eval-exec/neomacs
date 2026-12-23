@@ -4,8 +4,6 @@
 //! functions, empty separators, empty sequences, vectors, CSV/TSV building,
 //! nested mapconcat for 2D data, and multi-byte string handling.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_mapconcat_patterns_identity_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Single-char separators
   (mapconcat #'identity '("a" "b" "c") ",")
@@ -49,8 +45,6 @@ fn oracle_prop_mapconcat_patterns_identity_separators() {
 
 #[test]
 fn oracle_prop_mapconcat_patterns_transformations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; upcase transformation
   (mapconcat #'upcase '("hello" "world" "test") " ")
@@ -90,8 +84,6 @@ fn oracle_prop_mapconcat_patterns_transformations() {
 
 #[test]
 fn oracle_prop_mapconcat_patterns_empty_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic concatenation
   (mapconcat #'identity '("a" "b" "c" "d" "e") "")
@@ -129,8 +121,6 @@ fn oracle_prop_mapconcat_patterns_empty_separator() {
 
 #[test]
 fn oracle_prop_mapconcat_patterns_empty_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Empty list with various separators
   (mapconcat #'identity '() ",")
@@ -162,8 +152,6 @@ fn oracle_prop_mapconcat_patterns_empty_sequences() {
 
 #[test]
 fn oracle_prop_mapconcat_patterns_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic vector of strings
   (mapconcat #'identity ["hello" "from" "a" "vector"] " ")
@@ -199,8 +187,6 @@ fn oracle_prop_mapconcat_patterns_vectors() {
 
 #[test]
 fn oracle_prop_mapconcat_patterns_csv_tsv_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; CSV: quote fields containing commas, newlines, or double-quotes
   (fset 'neovm--mc-csv-escape
@@ -285,8 +271,6 @@ fn oracle_prop_mapconcat_patterns_csv_tsv_builder() {
 
 #[test]
 fn oracle_prop_mapconcat_patterns_nested_2d_formatting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Matrix display: nested mapconcat for rows and columns
   (fset 'neovm--mc-format-matrix
@@ -396,8 +380,6 @@ fn oracle_prop_mapconcat_patterns_nested_2d_formatting() {
 
 #[test]
 fn oracle_prop_mapconcat_patterns_multibyte_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Multi-byte strings as elements
   (mapconcat #'identity '("\u4e16\u754c" "\u4f60\u597d" "\u4e2d\u6587") ", ")

@@ -1,13 +1,9 @@
 //! Oracle parity tests for dynamic binding via `let` with `defvar`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_let_dynamic_basic_rebinding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // defvar makes a special/dynamic variable; let rebinds it dynamically
     let form = "(progn
                   (defvar neovm--test-dyn-var 10)
@@ -20,8 +16,6 @@ fn oracle_prop_let_dynamic_basic_rebinding() {
 
 #[test]
 fn oracle_prop_let_dynamic_restore_after_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defvar neovm--test-dyn-v2 'original)
                   (let ((neovm--test-dyn-v2 'rebound))
@@ -34,8 +28,6 @@ fn oracle_prop_let_dynamic_restore_after_let() {
 
 #[test]
 fn oracle_prop_let_dynamic_visible_in_called_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dynamic binding is visible in called functions
     let form = "(progn
                   (defvar neovm--test-dyn-v3 'global)
@@ -53,8 +45,6 @@ fn oracle_prop_let_dynamic_visible_in_called_function() {
 
 #[test]
 fn oracle_prop_let_dynamic_nested_rebinding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defvar neovm--test-dyn-v4 0)
                   (let ((neovm--test-dyn-v4 1))
@@ -68,8 +58,6 @@ fn oracle_prop_let_dynamic_nested_rebinding() {
 
 #[test]
 fn oracle_prop_let_dynamic_unwind_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dynamic binding is restored even when error occurs
     let form = "(progn
                   (defvar neovm--test-dyn-v5 'safe)
@@ -85,8 +73,6 @@ fn oracle_prop_let_dynamic_unwind_on_error() {
 
 #[test]
 fn oracle_prop_let_dynamic_setq_affects_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defvar neovm--test-dyn-v6 'initial)
                   (let ((neovm--test-dyn-v6 'rebound))

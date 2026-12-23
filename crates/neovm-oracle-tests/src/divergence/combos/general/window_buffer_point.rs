@@ -1,12 +1,9 @@
 //! Divergence tests: window + buffer + point + marker spatial combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_window_point_sync_across_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 t 8 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -29,8 +26,6 @@ fn divergence_window_point_sync_across_buffers() {
 
 #[test]
 fn divergence_temporary_buffer_set_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -49,8 +44,6 @@ fn divergence_temporary_buffer_set_marker() {
 
 #[test]
 fn divergence_marker_insertion_type_across_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 2 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -78,8 +71,6 @@ fn divergence_marker_insertion_type_across_buffers() {
 
 #[test]
 fn divergence_save_excursion_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 nil \"BCDXXEFGHI\" 3 9 test)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -101,8 +92,6 @@ fn divergence_save_excursion_marker_overlay() {
 
 #[test]
 fn divergence_buffer_list_order_after_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t (#<killed buffer> #<killed buffer>) (#<killed buffer>) t t t)""#
     ]];
@@ -127,8 +116,6 @@ fn divergence_buffer_list_order_after_switch() {
 
 #[test]
 fn divergence_point_min_max_after_multiple_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 8 4 7 1 11 t t t t t nil 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -151,8 +138,6 @@ fn divergence_point_min_max_after_multiple_narrow() {
 
 #[test]
 fn divergence_kill_buffer_undo_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((5 . 7) 9 nil (1 . 9) (t . 0)) ((5 . 7) 9 nil (1 . 9) (t . 0)) t 10 10 t)""#
     ]];
@@ -178,8 +163,6 @@ fn divergence_kill_buffer_undo_list() {
 
 #[test]
 fn divergence_get_buffer_create_existing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t \" test-gbc-xxx\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -200,8 +183,6 @@ fn divergence_get_buffer_create_existing() {
 
 #[test]
 fn divergence_marker_after_revert_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 1 \"XYZ\" t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -222,8 +203,6 @@ fn divergence_marker_after_revert_buffer() {
 
 #[test]
 fn divergence_window_buffer_swap_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 5 nil nil t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

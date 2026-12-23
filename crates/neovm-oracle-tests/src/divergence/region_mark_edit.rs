@@ -1,12 +1,9 @@
 //! Divergence tests: region, mark, transient-mark-mode deep.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_mark_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 6 1 6 \"Hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -21,8 +18,6 @@ fn divergence_mark_region() {
 
 #[test]
 fn divergence_use_region_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -35,8 +30,6 @@ fn divergence_use_region_p() {
 
 #[test]
 fn divergence_mark_ring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -51,8 +44,6 @@ fn divergence_mark_ring() {
 
 #[test]
 fn divergence_exchange_point_and_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((11 1) 1 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -68,8 +59,6 @@ fn divergence_exchange_point_and_mark() {
 
 #[test]
 fn divergence_kill_region_yank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -88,8 +77,6 @@ fn divergence_kill_region_yank() {
 
 #[test]
 fn divergence_rectangle_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -106,8 +93,6 @@ fn divergence_rectangle_functions() {
 
 #[test]
 fn divergence_delete_extract_rectangle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"lin\") 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -120,8 +105,6 @@ fn divergence_delete_extract_rectangle() {
 
 #[test]
 fn divergence_indent_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -135,8 +118,6 @@ fn divergence_indent_region() {
 
 #[test]
 fn divergence_comment_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -151,8 +132,6 @@ fn divergence_comment_region() {
 
 #[test]
 fn divergence_fill_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

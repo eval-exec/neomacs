@@ -1,12 +1,9 @@
 //! Divergence tests: mega undo stress — marker + textprop + overlay + narrow + regex.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_undo_replace_with_props_and_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"AA-XXXXXX-CC-DD-YYYYYY-FF-GG-HH-II-JJ\" 0 2 (section a) 10 12 (section c) 13 15 (section d) 23 25 (section f) 26 28 (section g) 29 31 (section h) 32 34 (section i) 35 36 (section j)) 4 25 a nil #(\"AA-BB-CC-DD-EE-FF-GG-HH-II-JJ\" 0 2 (section a) 3 5 (section b) 6 8 (section c) 9 11 (section d) 12 14 (section e) 15 17 (section f) 18 20 (section g) 21 23 (section h) 24 26 (section i) 27 28 (section j)) t 1 t 6 nil 10 t 17 t 24 t active t a t b t c t d t e t f t g t h t i t j t)""#
     ]];
@@ -69,8 +66,6 @@ fn divergence_undo_replace_with_props_and_markers() {
 
 #[test]
 fn divergence_undo_narrow_insert_replace_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"ZZCC-WWWW-EE-FF-GG-HH\" 2 5 (region a) 10 21 (region b)) #(\"AA-BB-CC-DD-EE-FF-GG-HH-II-JJ-KK-LL\" 0 6 (region a) 6 9 (region a) 9 11 (region a) 12 23 (region b) 24 34 (region c)) t 1 t 7 t 13 t 19 t 25 t first t second t third t a t b t c t)""#
     ]];
@@ -122,8 +117,6 @@ fn divergence_undo_narrow_insert_replace_chain() {
 
 #[test]
 fn divergence_undo_kill_yank_with_overlay_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 34 39)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -171,8 +164,6 @@ fn divergence_undo_kill_yank_with_overlay_tracking() {
 
 #[test]
 fn divergence_undo_multiple_overlays_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"LINE1\\nLINE2\\nLINE3\\nLINE4\\nLINE5\" 0 4 (line 1) 6 10 (line 2) 12 16 (line 3) 18 22 (line 4) 24 28 (line 5)) t 1 t 2 t 3 t 4 t 5 t 1 t 2 t 3 t 4 t 5 t)""#
     ]];
@@ -224,8 +215,6 @@ fn divergence_undo_multiple_overlays_with_props() {
 
 #[test]
 fn divergence_undo_with_overlay_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -274,8 +263,6 @@ fn divergence_undo_with_overlay_evaporate() {
 
 #[test]
 fn divergence_undo_regex_replace_preserve_intervals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"tok1-SEPARATOR-tok2-SEPARATOR-tok3-SEPARATOR-tok4-SEPARATOR-tok5\" 0 3 (tok 1) 4 5 (tok 2) 14 17 (tok 3) 18 20 (tok 4) 29 31 (tok 5) 32 35 (sep s1) 44 45 (sep s2) 46 49 (sep s3)) 1 nil #(\"tok1-sep-tok2-sep-tok3-sep-tok4-sep-tok5\" 0 3 (tok 1) 4 5 (tok 2) 5 7 (tok 2) 8 11 (tok 3) 12 14 (tok 4) 14 15 (tok 4) 16 17 (tok 5) 17 19 (tok 5) 20 23 (sep s1) 24 26 (sep s2) 26 27 (sep s2) 28 31 (sep s3) 32 35 (sep s4)) t 1 t 2 t 3 t 4 t 5 t s1 t s2 t 1 t 5 t 9 t 13 t 18 nil 21 t)""#
     ]];
@@ -327,8 +314,6 @@ fn divergence_undo_regex_replace_preserve_intervals() {
 
 #[test]
 fn divergence_undo_insert_delete_with_prop_transitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"AAAABBBBCCCCDDDDEEEE\" 0 3 (color red) 4 7 (color blue) 8 11 (color green) 12 15 (color yellow) 16 19 (color purple)) t 5 t all t red t blue t green t yellow t purple t)""#
     ]];

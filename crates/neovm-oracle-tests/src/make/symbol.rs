@@ -1,7 +1,5 @@
 //! Oracle parity tests for `make-symbol` (uninterned symbols).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -10,8 +8,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_make_symbol_creates_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(symbolp (make-symbol "test"))"#, expect);
@@ -20,8 +16,6 @@ fn oracle_prop_make_symbol_creates_symbol() {
 
 #[test]
 fn oracle_prop_make_symbol_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"my-sym\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(symbol-name (make-symbol "my-sym"))"#,
@@ -32,8 +26,6 @@ fn oracle_prop_make_symbol_name() {
 
 #[test]
 fn oracle_prop_make_symbol_reuses_name_string_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
       (let* ((name (copy-sequence "abc"))
              (sym (make-symbol name)))
@@ -48,8 +40,6 @@ fn oracle_prop_make_symbol_reuses_name_string_object() {
 
 #[test]
 fn oracle_prop_make_symbol_not_interned() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // make-symbol creates uninterned symbols - not eq to interned ones
     let form = r####"(let ((s (make-symbol "hello")))
                     (list (symbolp s)
@@ -61,8 +51,6 @@ fn oracle_prop_make_symbol_not_interned() {
 
 #[test]
 fn oracle_prop_make_symbol_each_unique() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two calls with same name produce different symbols
     let form = r####"(let ((a (make-symbol "test"))
                         (b (make-symbol "test")))
@@ -74,8 +62,6 @@ fn oracle_prop_make_symbol_each_unique() {
 
 #[test]
 fn oracle_prop_make_symbol_set_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Can set value on uninterned symbol
     let form = r####"(let ((s (make-symbol "counter")))
                     (set s 0)
@@ -88,8 +74,6 @@ fn oracle_prop_make_symbol_set_value() {
 
 #[test]
 fn oracle_prop_make_symbol_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Uninterned symbols can have plists
     let form = r####"(let ((s (make-symbol "tagged")))
                     (put s 'type 'integer)
@@ -106,8 +90,6 @@ fn oracle_prop_make_symbol_plist() {
 
 #[test]
 fn oracle_prop_make_symbol_gensym_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement gensym-like counter with uninterned symbols
     let form = r####"(let ((counter 0))
                     (let ((gen (lambda (prefix)
@@ -128,8 +110,6 @@ fn oracle_prop_make_symbol_gensym_pattern() {
 
 #[test]
 fn oracle_prop_gensym_counter_prefix_and_uninterned_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:gensym formats PREFIX with %s, defaults nil to "g", and
     // increments the global gensym-counter after every generated symbol.
     let form = r#"(let ((gensym-counter 7))
@@ -155,8 +135,6 @@ fn oracle_prop_gensym_counter_prefix_and_uninterned_contracts() {
 
 #[test]
 fn oracle_prop_make_symbol_as_unique_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use uninterned symbols as unique keys in an alist
     let form = r####"(let ((k1 (make-symbol "key"))
                         (k2 (make-symbol "key"))

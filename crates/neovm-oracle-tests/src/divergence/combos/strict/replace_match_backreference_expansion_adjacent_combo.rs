@@ -5,11 +5,8 @@
 //! the exact surface of the replace backreference expansion bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_replace_match_backref_reorder_adjacent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (let ((s "abc")) (string-match "\\(.\\)\\(.\\)\\(.\\)" s)
         (replace-match "\\3\\2\\1" nil nil nil s))
@@ -34,7 +31,6 @@ fn div_v8_replace_match_backref_reorder_adjacent() {
 
 #[test]
 fn div_v8_replace_match_whole_amp_reuse_literal_mix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (let ((s "hello")) (string-match "ell" s)
         (replace-match "[\\&]" nil nil nil s))
@@ -57,7 +53,6 @@ fn div_v8_replace_match_whole_amp_reuse_literal_mix() {
 
 #[test]
 fn div_v8_match_substitute_replacement_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "a1b2c3")

@@ -3,8 +3,6 @@
 //! find-minimum, delete-minimum. Complex tests: priority queue with
 //! insert-many/extract-min sequence, and heap sort.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_binomial_heap_core() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A binomial heap is a list of binomial trees in increasing rank order.
     // A binomial tree of rank k: (rank key children)
     //   where children is a list of binomial trees of ranks k-1, k-2, ..., 0
@@ -127,8 +123,6 @@ fn oracle_prop_binomial_heap_core() {
 
 #[test]
 fn oracle_prop_binomial_heap_delete_min() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bhd-rank (lambda (node) (car node)))
   (fset 'neovm--bhd-key (lambda (node) (cadr node)))
@@ -251,8 +245,6 @@ fn oracle_prop_binomial_heap_delete_min() {
 
 #[test]
 fn oracle_prop_binomial_heap_merge_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bhm-rank (lambda (n) (car n)))
   (fset 'neovm--bhm-key (lambda (n) (cadr n)))
@@ -356,8 +348,6 @@ fn oracle_prop_binomial_heap_merge_property() {
 
 #[test]
 fn oracle_prop_binomial_heap_priority_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bhq-rank (lambda (n) (car n)))
   (fset 'neovm--bhq-key (lambda (n) (cadr n)))
@@ -496,8 +486,6 @@ fn oracle_prop_binomial_heap_priority_queue() {
 
 #[test]
 fn oracle_prop_binomial_heap_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bhs-rank (lambda (n) (car n)))
   (fset 'neovm--bhs-key (lambda (n) (cadr n)))
@@ -614,8 +602,6 @@ fn oracle_prop_binomial_heap_sort() {
 
 #[test]
 fn oracle_prop_binomial_heap_structural_invariants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bhi-rank (lambda (n) (car n)))
   (fset 'neovm--bhi-key (lambda (n) (cadr n)))
@@ -727,8 +713,6 @@ fn oracle_prop_binomial_heap_structural_invariants() {
 
 #[test]
 fn oracle_prop_binomial_heap_empty_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--bhe-rank (lambda (n) (car n)))
   (fset 'neovm--bhe-key (lambda (n) (cadr n)))

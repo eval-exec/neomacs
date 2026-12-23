@@ -1,12 +1,9 @@
 //! Divergence tests: narrow + marker + overlay + text-property + regex + undo mega.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_narrow_undo_replace_with_nested_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"QQBBB-ZZZZZZ-DDD-YYYYYY-FFF-GGG-HHH\" 2 4 (group g2) 13 15 (group g4) 24 26 (group g6) 28 30 (group g7) 32 34 (group g8)) #(\"AAA-BBB-CCC-DDD-EEE-FFF-GGG-HHH-III-JJJ\" 0 2 (group g1) 4 6 (group g2) 8 10 (group g3) 12 14 (group g4) 16 18 (group g5) 20 22 (group g6) 24 26 (group g7) 28 30 (group g8) 32 34 (group g9) 36 38 (group g10)) t 1 t 5 t 13 t 21 t 29 t 37 t 0 t 1 t 2 t g1 t g2 t g3 t g4 t g5 t g6 t g7 t g8 t g9 t g10 t)""#
     ]];
@@ -78,8 +75,6 @@ fn divergence_narrow_undo_replace_with_nested_overlays() {
 
 #[test]
 fn divergence_kill_yank_preserve_props_across_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (s1 t s2 t s3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -109,8 +104,6 @@ fn divergence_kill_yank_preserve_props_across_buffers() {
 
 #[test]
 fn divergence_insert_buffer_substring_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (head t body t tail t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -141,8 +134,6 @@ fn divergence_insert_buffer_substring_with_props() {
 
 #[test]
 fn divergence_undo_after_multiple_narrow_cycles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];
@@ -211,8 +202,6 @@ fn divergence_undo_after_multiple_narrow_cycles() {
 
 #[test]
 fn divergence_overlay_priority_ordering_after_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((10 20 30) t (10 20 30) t #(\"ABCDEFGHIJ\" 0 2 (layer outer) 3 4 (layer middle) 4 6 (layer middle) 7 9 (layer inner)) t outer t middle t inner t outer t middle t inner t)""#
     ]];
@@ -265,8 +254,6 @@ fn divergence_overlay_priority_ordering_after_undo() {
 
 #[test]
 fn divergence_text_property_merge_after_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (red nil nil blue #(\"XXXX\" 0 1 (color red) 2 3 (color blue)) t red t nil t blue t bold t)""#
     ]];
@@ -298,8 +285,6 @@ fn divergence_text_property_merge_after_insert() {
 
 #[test]
 fn divergence_replace_match_preserve_adjacent_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable s)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -330,8 +315,6 @@ fn divergence_replace_match_preserve_adjacent_props() {
 
 #[test]
 fn divergence_undo_with_display_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (nil t \"(hidden)\" t show t show t display-test t #(\"SHOW-HIDE-SHOW\" 0 3 (vis show) 5 8 (vis hidden display \"(hidden)\") 10 13 (vis show)) t)""#
     ]];
@@ -364,8 +347,6 @@ fn divergence_undo_with_display_property() {
 
 #[test]
 fn divergence_overlay_before_after_string_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"CONTEN---T-THERE\" 0 6 (half first) 10 11 (half second)) #(\"CONTENT-HERE\" 0 6 (half first) 7 8 (half second) 8 11 (half second)) t 1 t 8 t \"[\" t \"]\" t underline t first t second t)""#
     ]];
@@ -405,8 +386,6 @@ fn divergence_overlay_before_after_string_undo() {
 
 #[test]
 fn divergence_multiple_replace_in_sequence_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"XX-BB-YY-DD-ZZ-FF-GG-HH\" 3 4 (id 2) 9 10 (id 4) 15 16 (id 6) 18 19 (id 7) 21 22 (id 8)) #(\"AA-BB-CC-DD-EE-FF-GG-HH\" 0 1 (id 1) 3 4 (id 2) 6 7 (id 3) 9 10 (id 4) 12 13 (id 5) 15 16 (id 6) 18 19 (id 7) 21 22 (id 8)) t 3 nil 4 t 9 nil 10 t 15 nil 16 t 19 t 22 t 1 t 2 t 3 t 4 t 5 t 6 t 7 t 8 t)""#
     ]];

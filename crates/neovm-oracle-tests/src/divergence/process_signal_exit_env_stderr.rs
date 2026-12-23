@@ -2,12 +2,9 @@
 //! parity coverage.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_signal_process_symbolic_sigkill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (signal 9 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((msg nil) (proc (start-process "neo-ip-xxx" nil "sleep" "30")))
@@ -23,8 +20,6 @@ fn divergence_signal_process_symbolic_sigkill() {
 
 #[test]
 fn divergence_signal_process_symbolic_sigterm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (signal 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-ses-xxx" nil "sleep" "30")))
@@ -38,8 +33,6 @@ fn divergence_signal_process_symbolic_sigterm() {
 
 #[test]
 fn divergence_process_exit_status_nonzero_collapses() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 42""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-es-xxx" nil "sh" "-c" "exit 42")))
@@ -52,8 +45,6 @@ fn divergence_process_exit_status_nonzero_collapses() {
 
 #[test]
 fn divergence_setenv_not_exported_to_subprocess() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"value42\" \"value42\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((process-environment (copy-sequence process-environment)))
@@ -66,8 +57,6 @@ fn divergence_setenv_not_exported_to_subprocess() {
 
 #[test]
 fn divergence_make_process_stderr_buffer_ignored() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"OUT\\n\\nProcess neo-se2-xxx finished\\n\" \"ERR\\n\\nProcess neo-se2-xxx stderr finished\\n\")""#
     ]];

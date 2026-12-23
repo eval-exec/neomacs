@@ -3,8 +3,6 @@
 //! configuration file generation, undo/redo system, ring buffer
 //! (kill-ring), and auto-completion candidate scoring.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_rwe_mode_line_format_processing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate mode-line format processing with %-sequences,
     // conditional sections, and padding.
     let form = r#"(let ((state '(:buffer "init.el"
@@ -83,8 +79,6 @@ fn oracle_prop_rwe_mode_line_format_processing() {
 
 #[test]
 fn oracle_prop_rwe_package_dependency_resolver() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full topological sort with cycle detection for package dependencies.
     let form = r#"(progn
   (fset 'neovm--test-resolve-deps
@@ -150,8 +144,6 @@ fn oracle_prop_rwe_package_dependency_resolver() {
 
 #[test]
 fn oracle_prop_rwe_config_generator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate INI-style configuration file from nested alist structure.
     let form = r#"(let ((config
                          '((general . ((user . "alice")
@@ -201,8 +193,6 @@ fn oracle_prop_rwe_config_generator() {
 
 #[test]
 fn oracle_prop_rwe_undo_redo_text_editor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A text editor undo/redo system that tracks insert/delete operations
     // and can reconstruct document state.
     let form = r#"(let ((doc "")
@@ -312,8 +302,6 @@ fn oracle_prop_rwe_undo_redo_text_editor() {
 
 #[test]
 fn oracle_prop_rwe_ring_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a ring buffer like Emacs kill-ring with fixed capacity,
     // push, pop, rotate, and yank-pop operations.
     let form = r#"(let ((ring-data nil)
@@ -379,8 +367,6 @@ fn oracle_prop_rwe_ring_buffer() {
 
 #[test]
 fn oracle_prop_rwe_completion_scoring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Score completion candidates against a query using multiple factors:
     // prefix match, substring match, word boundary bonus, length penalty.
     let form = r#"(let ((candidates

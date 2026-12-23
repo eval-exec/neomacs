@@ -5,8 +5,6 @@
 //! nesting, state-saving patterns, setup+compute+cleanup, and
 //! pipeline combinations of all three.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_prog1_returns_first_evaluates_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((trace nil))
   ;; prog1 returns the first form but evaluates all subsequent forms
   (let ((r1 (prog1
@@ -45,8 +41,6 @@ fn oracle_prop_prog1_returns_first_evaluates_all() {
 
 #[test]
 fn oracle_prop_prog2_returns_second_evaluates_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((trace nil))
   ;; prog2 returns the second form
   (let ((r1 (prog2
@@ -76,8 +70,6 @@ fn oracle_prop_prog2_returns_second_evaluates_all() {
 
 #[test]
 fn oracle_prop_prog_side_effects_in_non_returned() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that mutation happens even in forms whose values are discarded
     let form = r#"(let ((counter 0)
                         (accum nil))
@@ -113,8 +105,6 @@ fn oracle_prop_prog_side_effects_in_non_returned() {
 
 #[test]
 fn oracle_prop_prog_nested_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((log nil))
   ;; prog1 containing prog2 containing progn
   (let ((outer
@@ -161,8 +151,6 @@ fn oracle_prop_prog_nested_combinations() {
 
 #[test]
 fn oracle_prop_prog1_save_state_during_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The classic use of prog1: capture a value before mutating it
     let form = r#"(let ((stack '(a b c d e)))
   ;; Pop: return the top element, then mutate the stack
@@ -191,8 +179,6 @@ fn oracle_prop_prog1_save_state_during_mutation() {
 
 #[test]
 fn oracle_prop_prog2_setup_compute_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // prog2 is ideal for: (prog2 setup-form compute-form cleanup-forms...)
     let form = r#"(let ((resource-log nil)
                         (resources-held nil))
@@ -242,8 +228,6 @@ fn oracle_prop_prog2_setup_compute_cleanup() {
 
 #[test]
 fn oracle_prop_prog_pipeline_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a data processing pipeline where each stage uses different prog forms
     let form = r#"(let ((pipeline-log nil)
                         (data '(5 3 8 1 9 2 7 4 6)))

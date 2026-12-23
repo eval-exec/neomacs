@@ -20,8 +20,6 @@
 
 use std::path::PathBuf;
 
-use super::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Root of the emacsorphanage org mirror. Override with `EMACSORPHANAGE_ROOT`.
 fn emacsorphanage_root() -> PathBuf {
     if let Ok(root) = std::env::var("EMACSORPHANAGE_ROOT") {
@@ -71,7 +69,6 @@ macro_rules! return_if_corpus_missing {
 
 #[test]
 fn div_ov_loads_cleanly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     let expect = expect_test::expect![[r#""OK ov""#]];
@@ -87,7 +84,6 @@ fn div_ov_loads_cleanly() {
 
 #[test]
 fn div_ov_create_with_properties_reads_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     let expect = expect_test::expect![[r#""OK (5 1 6 bold 5 \"hello\")""#]];
@@ -113,7 +109,6 @@ fn div_ov_create_with_properties_reads_back() {
 
 #[test]
 fn div_ov_match_creates_overlays_per_occurrence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     let expect =
@@ -137,7 +132,6 @@ fn div_ov_match_creates_overlays_per_occurrence() {
 
 #[test]
 fn div_ov_regexp_creates_overlays_for_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     let expect = expect_test::expect![[r#""OK (2 ((1 4 \"abc\") (8 11 \"axc\")))""#]];
@@ -160,7 +154,6 @@ fn div_ov_regexp_creates_overlays_for_groups() {
 
 #[test]
 fn div_ov_in_filters_by_property_and_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     let expect = expect_test::expect![[r#""OK (2 1 1 2 2)""#]];
@@ -186,7 +179,6 @@ fn div_ov_in_filters_by_property_and_value() {
 
 #[test]
 fn div_ov_priority_orders_overlays_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     // overlays-at returns overlays sorted by priority (highest first).
@@ -210,7 +202,6 @@ fn div_ov_priority_orders_overlays_at_point() {
 
 #[test]
 fn div_ov_clear_removes_all_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     let expect = expect_test::expect![[r#""OK (2 0)""#]];
@@ -233,7 +224,6 @@ fn div_ov_clear_removes_all_overlays() {
 
 #[test]
 fn div_ov_before_after_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     let expect = expect_test::expect![[r#""OK (\"[\" \"]\")""#]];
@@ -254,7 +244,6 @@ fn div_ov_before_after_string_properties() {
 
 #[test]
 fn div_ov_line_spans_current_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     let expect = expect_test::expect![[r#""OK (7 13 \"line2\\n\")""#]];
@@ -276,7 +265,6 @@ fn div_ov_line_spans_current_line() {
 
 #[test]
 fn div_ov_edit_inside_overlay_resizes_span() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     return_if_corpus_missing!();
 
     // ov sets front-advance=t, rear-advance=nil by default. Inserting at the

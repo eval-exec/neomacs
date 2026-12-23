@@ -3,11 +3,9 @@
 //! after-string, window-local, modification-hooks, insert-in-front/behind.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx197_overlay_create_move_delete_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 3 7 #<overlay in no buffer> 5 10 nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx197_overlay_create_move_delete_lifecycle() {
 
 #[test]
 fn div_cx197_overlay_evaporate_on_delete_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 1 t 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_cx197_overlay_evaporate_on_delete_region() {
 
 #[test]
 fn div_cx197_overlay_priority_and_face_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold italic italic italic 2 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +72,6 @@ fn div_cx197_overlay_priority_and_face_merge() {
 
 #[test]
 fn div_cx197_overlay_before_after_string_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"middl\" #(\"[BEFORE]\" 0 8 (face bold)) #(\"[AFTER]\" 0 7 (face italic)))""#
     ]];
@@ -97,7 +92,6 @@ fn div_cx197_overlay_before_after_string_properties() {
 
 #[test]
 fn div_cx197_overlay_window_local_filtering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (region nil #<window 1 on *scratch*>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +110,6 @@ fn div_cx197_overlay_window_local_filtering() {
 
 #[test]
 fn div_cx197_overlay_modification_hooks_fire() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:before 4 6 nil) (:after 4 4 2))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +130,6 @@ fn div_cx197_overlay_modification_hooks_fire() {
 
 #[test]
 fn div_cx197_overlay_insert_in_front_and_behind_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:front :front :behind :behind)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +153,6 @@ fn div_cx197_overlay_insert_in_front_and_behind_hooks() {
 
 #[test]
 fn div_cx197_overlay_invisible_buffer_substring_visibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 1 19)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +172,6 @@ fn div_cx197_overlay_invisible_buffer_substring_visibility() {
 
 #[test]
 fn div_cx197_overlay_category_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-cx197-cat bold 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +191,6 @@ fn div_cx197_overlay_category_properties() {
 
 #[test]
 fn div_cx197_overlay_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

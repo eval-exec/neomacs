@@ -3,8 +3,6 @@
 //! Huffman tree construction and encoding, base64-like encoding,
 //! delta encoding/decoding, and dictionary-based compression.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_compression_rle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // RLE: consecutive runs of the same character are encoded as (count . char).
     // Decode reconstructs the original string. Roundtrip verification.
     let form = r#"(progn
@@ -72,8 +68,6 @@ fn oracle_prop_compression_rle() {
 
 #[test]
 fn oracle_prop_compression_huffman() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a Huffman tree from character frequencies, generate prefix codes,
     // encode a string, verify prefix-free property.
     let form = r#"(progn
@@ -190,8 +184,6 @@ fn oracle_prop_compression_huffman() {
 
 #[test]
 fn oracle_prop_compression_base64_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement encode and decode with a custom 64-char alphabet.
     // Roundtrip verification for multiple inputs.
     let form = r#"(progn
@@ -290,8 +282,6 @@ fn oracle_prop_compression_base64_custom() {
 
 #[test]
 fn oracle_prop_compression_delta_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Delta encoding stores the first value, then differences between
     // consecutive values. For sorted sequences, all deltas are non-negative.
     // Verify roundtrip and compression properties.
@@ -357,8 +347,6 @@ fn oracle_prop_compression_delta_encoding() {
 
 #[test]
 fn oracle_prop_compression_lz77_like() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplified LZ77: scan input left-to-right, find longest match in
     // a sliding window of size W. Encode as either (offset length) for
     // matches or (0 0 literal-char) for unmatched characters.
@@ -440,8 +428,6 @@ fn oracle_prop_compression_lz77_like() {
 
 #[test]
 fn oracle_prop_compression_bwt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplified BWT: append sentinel '$' (guaranteed smallest), generate all
     // rotations, sort them, take last column. Also record the index of the
     // original string in the sorted rotation list for inverse transform.

@@ -2394,6 +2394,7 @@ impl WgpuRenderer {
     fn refresh_frame_animation_state(&mut self, frame_glyphs: &FrameGlyphBuffer) {
         // Reset animated borders flag (set during box rendering if any fancy style is used).
         self.fx.has_animated_borders = false;
+        self.styled_borders.poll();
 
         self.refresh_line_animation_state();
         self.refresh_mode_line_transition_state(frame_glyphs);

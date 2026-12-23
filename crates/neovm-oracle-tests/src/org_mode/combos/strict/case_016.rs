@@ -6,11 +6,9 @@
 //! org-element-normalize-contents on verse/example/fixed-width.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_entity_get_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:alpha \"α\") (:Alpha \"Α\") (:beta \"β\") (:sum \"∑\") (:int \"∫\") (:pi \"π\") (:pm \"±\") (:rarr \"→\") (:larr \"←\") (:harr \"↔\") (:hellip \"…\") (:frac12 \"½\") (:bogus nil) (:total 436))""#
     ]];
@@ -45,7 +43,6 @@ fn strict_entity_get_all_types() {
 
 #[test]
 fn strict_macro_initialize_templates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:init-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -66,7 +63,6 @@ fn strict_macro_initialize_templates() {
 
 #[test]
 fn strict_cycle_internal_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:cycle-local-fbound t) (:after-fold-invis nil) (:after-show-headlines 2))""#
     ]];
@@ -93,7 +89,6 @@ fn strict_cycle_internal_local() {
 
 #[test]
 fn strict_return_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:return-indent-fbound t) (:after-return \"* A\\n** B\\nBody B.\\n\\n\"))""#
     ]];
@@ -121,7 +116,6 @@ fn strict_return_indent() {
 
 #[test]
 fn strict_timer_change_times_in_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:change-times-fbound t :timer-start-fbound t :timer-secs-fbound nil)""#
     ]];
@@ -139,7 +133,6 @@ fn strict_timer_change_times_in_region() {
 
 #[test]
 fn strict_refile_cache_clear() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:refile-fbound t :cache-clear-fbound t :cleared)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -158,7 +151,6 @@ fn strict_refile_cache_clear() {
 
 #[test]
 fn strict_babel_confirm_evaluate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:confirm-fbound t) (:confirm-var-bound t) (:info-p t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -185,7 +177,6 @@ fn strict_babel_confirm_evaluate() {
 
 #[test]
 fn strict_export_data_low_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:org-export-data-fbound t) (:export-data-error t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -214,7 +205,6 @@ fn strict_export_data_low_level() {
 
 #[test]
 fn strict_normalize_contents_all_blocks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((fixed-width nil \": line1\\n: line2\") (verse-block nil \"verse line1\\n verse indented\\n\\nverse line2\") (example-block nil \"example1\\n  example2\\nexample3\") (center-block nil \"centered\\ncentered2\") (quote-block nil \"quoted\\n  more quoted\\nback\"))""#
     ]];
@@ -244,7 +234,6 @@ fn strict_normalize_contents_all_blocks() {
 
 #[test]
 fn strict_org_prettify_entity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:pretty-fbound t) (:sub-fbound t) (:use-sub-fbound t))""#]];
     crate::common::assert_oracle_parity_expect(

@@ -7,12 +7,9 @@
 //! `integer-or-marker-p`.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_skip_syntax_forward_accepts_marker_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (with-temp-buffer
     (insert "abc def")

@@ -3,11 +3,8 @@
 //! mapcan/mapcar with multiple sequences; and seq-map over vector/string.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_mapcar_mapc_over_string_vector_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (mapcar #'identity "abc")
       (mapcar #'1+ [1 2 3])
@@ -25,7 +22,6 @@ fn div_v8_mapcar_mapc_over_string_vector_list() {
 
 #[test]
 fn div_v8_mapconcat_mapcan_multiple_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (mapconcat #'identity '("a" "b" "c") "-")
       (mapconcat #'char-to-string "abcdef" "-")
@@ -42,7 +38,6 @@ fn div_v8_mapconcat_mapcan_multiple_sequences() {
 
 #[test]
 fn div_v8_seq_map_map_index_filter_string_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'seq)
 (list (seq-map #'1+ [1 2 3])

@@ -3,11 +3,8 @@
 //! custom key extractor.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_sort_lines_lexicographic_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (insert "banana\napple\ncherry\ndate\n")
@@ -30,7 +27,6 @@ fn div_v8_sort_lines_lexicographic_reverse() {
 
 #[test]
 fn div_v8_sort_numeric_fields_columns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (insert "10 alpha\n2 beta\n100 gamma\n1 delta\n")
@@ -49,7 +45,6 @@ fn div_v8_sort_numeric_fields_columns() {
 
 #[test]
 fn div_v8_sort_subr_custom_key_extractor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (with-temp-buffer
         (insert "banana:3\napple:1\ncherry:2\n")

@@ -5,12 +5,10 @@
 //! various character ranges.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// Non-greedy quantifiers: *? +? ?? with multibyte.
 #[test]
 fn div_cx417_regex_non_greedy_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"X\" 0 \"X\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx417_regex_non_greedy_multibyte() {
 /// Shy (non-capturing) groups: \\(?: ... \\)
 #[test]
 fn div_cx417_regex_shy_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"foo42\" \"42\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -44,7 +41,6 @@ fn div_cx417_regex_shy_group() {
 /// Interval quantifiers: \\{N,M\\} exact and bounded.
 #[test]
 fn div_cx417_regex_interval_quantifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"aaa\" 0 \"aaaa\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_cx417_regex_interval_quantifiers() {
 /// Backreferences: \\1 \\2 within the same regex.
 #[test]
 fn div_cx417_regex_backreference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"hello hello\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +70,6 @@ fn div_cx417_regex_backreference() {
 /// Word boundaries: \\b \\B with multibyte characters.
 #[test]
 fn div_cx417_regex_word_boundary_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 1 \"αβγ \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +87,6 @@ fn div_cx417_regex_word_boundary_multibyte() {
 /// Character classes with multibyte ranges: [[:alpha:]] etc.
 #[test]
 fn div_cx417_regex_char_class_multibyte_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"αβγ\" 0 \"αβγ123\" 0 \"ΑΒΓabc\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -112,7 +105,6 @@ fn div_cx417_regex_char_class_multibyte_deep() {
 /// Alternation with multibyte alternatives.
 #[test]
 fn div_cx417_regex_alternation_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"café\" 0 \"世界\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -129,7 +121,6 @@ fn div_cx417_regex_alternation_multibyte() {
 /// Bracket ranges with multibyte endpoints.
 #[test]
 fn div_cx417_regex_bracket_range_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 nil 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -146,7 +137,6 @@ fn div_cx417_regex_bracket_range_multibyte() {
 /// Case-insensitive regex with multibyte bracketed ranges.
 #[test]
 fn div_cx417_regex_case_fold_bracket() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"ABCdef\" 0 \"abcDEF\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -163,7 +153,6 @@ fn div_cx417_regex_case_fold_bracket() {
 /// Lazy quantifier vs greedy at end of string.
 #[test]
 fn div_cx417_regex_lazy_vs_greedy_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"aXbYb\" 0 \"aXb\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -180,7 +169,6 @@ fn div_cx417_regex_lazy_vs_greedy_end() {
 /// Empty string matching: regex that matches zero-length.
 #[test]
 fn div_cx417_regex_empty_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -195,7 +183,6 @@ fn div_cx417_regex_empty_match() {
 /// Nested groups with alternation.
 #[test]
 fn div_cx417_regex_nested_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"ac\" \"ac\" \"a\" \"c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -212,7 +199,6 @@ fn div_cx417_regex_nested_groups() {
 /// Anchored regex: ^ and $ with multibyte.
 #[test]
 fn div_cx417_regex_anchored_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 2 0 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -228,7 +214,6 @@ fn div_cx417_regex_anchored_multibyte() {
 /// Dot (.) with multibyte: should match any character including multibyte.
 #[test]
 fn div_cx417_regex_dot_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0 0 \"αβγ\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -245,7 +230,6 @@ fn div_cx417_regex_dot_multibyte() {
 /// Character range inversion: [^...] with multibyte.
 #[test]
 fn div_cx417_regex_inverted_range_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"12345\" 0 \"abc\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -261,7 +245,6 @@ fn div_cx417_regex_inverted_range_multibyte() {
 /// Named character classes: [[:digit:]], [[:punct:]], etc.
 #[test]
 fn div_cx417_regex_named_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 \"123\" 5 \"!!!\" 1 \"   \")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -279,7 +262,6 @@ fn div_cx417_regex_named_classes() {
 /// Multibyte character in bracket: single char char class.
 #[test]
 fn div_cx417_regex_single_char_class_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 \"é\" 0 \"世\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -295,7 +277,6 @@ fn div_cx417_regex_single_char_class_multibyte() {
 /// Regex with optional newline and dotall behavior.
 #[test]
 fn div_cx417_regex_dot_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil 0 \"axb\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -310,7 +291,6 @@ fn div_cx417_regex_dot_newline() {
 /// Complex alternation with shared prefix.
 #[test]
 fn div_cx417_regex_complex_alternation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"forget\" 0 \"forgive\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

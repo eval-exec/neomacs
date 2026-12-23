@@ -4,8 +4,6 @@
 //! advice on lambda functions, argument/return modification, and
 //! unwind-protect cleanup patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_advice_comp_all_six_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exercise every advice type (:before, :after, :around, :override,
     // :filter-args, :filter-return) on the same base function, one at a
     // time, verifying each type's semantics independently.
@@ -112,8 +108,6 @@ fn oracle_prop_advice_comp_all_six_types() {
 
 #[test]
 fn oracle_prop_advice_comp_stacking_order_four_before() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Add 4 :before advisors in sequence. Last added runs first (LIFO).
     // Verify execution order by logging.
     let form = r#"(progn
@@ -161,8 +155,6 @@ fn oracle_prop_advice_comp_stacking_order_four_before() {
 
 #[test]
 fn oracle_prop_advice_comp_remove_and_member_p_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Add multiple advice of different types, selectively remove them,
     // checking advice-member-p at each stage.
     let form = r#"(progn
@@ -238,8 +230,6 @@ fn oracle_prop_advice_comp_remove_and_member_p_lifecycle() {
 
 #[test]
 fn oracle_prop_advice_comp_filter_args_return_chaining() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Stack multiple :filter-args and :filter-return advisors and verify
     // they compose correctly (args filters applied outer-to-inner to the
     // arg list, return filters applied inner-to-outer on the result).
@@ -313,8 +303,6 @@ fn oracle_prop_advice_comp_filter_args_return_chaining() {
 
 #[test]
 fn oracle_prop_advice_comp_around_modify_args_and_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :around advice that transforms arguments before calling original,
     // transforms the return value after, and stacks two such transforms.
     let form = r#"(progn
@@ -381,8 +369,6 @@ fn oracle_prop_advice_comp_around_modify_args_and_return() {
 
 #[test]
 fn oracle_prop_advice_comp_unwind_protect_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :around advice that uses unwind-protect internally to guarantee
     // cleanup even if the original function signals an error.
     let form = r#"(progn
@@ -441,8 +427,6 @@ fn oracle_prop_advice_comp_unwind_protect_cleanup() {
 
 #[test]
 fn oracle_prop_advice_comp_advice_on_named_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // advice-add works on symbol-function. Test with fset to a lambda,
     // then advise, call via funcall of the symbol, and verify behavior.
     // Also test re-advising after fset replaces the function.
@@ -486,8 +470,6 @@ fn oracle_prop_advice_comp_advice_on_named_lambda() {
 
 #[test]
 fn oracle_prop_advice_comp_input_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use :filter-args to validate/coerce arguments and :around to
     // catch validation errors, implementing a type-checked function wrapper.
     let form = r#"(progn
@@ -543,8 +525,6 @@ fn oracle_prop_advice_comp_input_validation() {
 
 #[test]
 fn oracle_prop_advice_comp_mixed_types_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combine :before, :after, :around, :filter-args, :filter-return
     // all on the same function and verify the complete execution order
     // and data flow.

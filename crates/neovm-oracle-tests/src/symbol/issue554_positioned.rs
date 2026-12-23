@@ -1,7 +1,5 @@
 //! GNU SYMBOLP / XSYMBOL / EQ boundaries, including real byte-compiler inputs.
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 fn check(form: &str, expected: &str) {
     let (oracle, neomacs) = eval_oracle_and_neovm(form);
@@ -10,7 +8,6 @@ fn check(form: &str, expected: &str) {
 
 #[test]
 fn issue554_oracle_positioned_builtin_hash_designators_and_keywords_follow_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(let ((symbols-with-pos-enabled t))
                (let ((table (make-hash-table
@@ -30,7 +27,6 @@ fn issue554_oracle_positioned_builtin_hash_designators_and_keywords_follow_flag(
 
 #[test]
 fn issue554_oracle_positioned_builtin_char_table_subtype_check_follows_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(let ((subtype (position-symbol 'issue554-chartable 0)))
                (list (let ((symbols-with-pos-enabled t))
@@ -45,7 +41,6 @@ fn issue554_oracle_positioned_builtin_char_table_subtype_check_follows_flag() {
 
 #[test]
 fn issue554_oracle_positioned_builtin_charset_names_follow_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(let ((charset (position-symbol 'ascii 0)))
                (list (let ((symbols-with-pos-enabled t))
@@ -58,7 +53,6 @@ fn issue554_oracle_positioned_builtin_charset_names_follow_flag() {
 
 #[test]
 fn issue554_oracle_positioned_builtin_json_keys_options_and_sentinels_follow_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(let ((symbols-with-pos-enabled t))
                (list (json-serialize (list (cons (position-symbol 'key 0) 1)))
@@ -73,7 +67,6 @@ fn issue554_oracle_positioned_builtin_json_keys_options_and_sentinels_follow_fla
 
 #[test]
 fn issue554_oracle_positioned_builtin_hash_algorithms_and_md5_coding_follow_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(let ((symbols-with-pos-enabled t))
                (list (equal (secure-hash (position-symbol 'sha256 0) \"x\")
@@ -86,7 +79,6 @@ fn issue554_oracle_positioned_builtin_hash_algorithms_and_md5_coding_follow_flag
 
 #[test]
 fn issue554_oracle_positioned_builtin_ccl_program_registration_and_lookup_follow_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(let ((name (position-symbol 'issue554-ccl-program 0)))
                (let ((symbols-with-pos-enabled t))
@@ -99,7 +91,6 @@ fn issue554_oracle_positioned_builtin_ccl_program_registration_and_lookup_follow
 
 #[test]
 fn issue554_oracle_positioned_builtin_treesit_symbol_language_and_pattern_selectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(let ((symbols-with-pos-enabled t))
                (list (treesit-pattern-expand (position-symbol :anchor 0))
@@ -113,7 +104,6 @@ fn issue554_oracle_positioned_builtin_treesit_symbol_language_and_pattern_select
 
 #[test]
 fn issue554_oracle_coding_and_lexical_repros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(let ((symbols-with-pos-enabled t))
       (list (coding-system-p (position-symbol 'utf-8-unix 0))
@@ -126,7 +116,6 @@ fn issue554_oracle_coding_and_lexical_repros() {
 
 #[test]
 fn issue554_oracle_type_and_symbol_identity_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(let ((sp (position-symbol 'issue554-symbol 3)))
       (list (let ((symbols-with-pos-enabled nil))
@@ -160,7 +149,6 @@ fn compile_roundtrip(source: &str, function: &str, expected: &str) {
 
 #[test]
 fn issue554_oracle_compile_load_coding_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     compile_roundtrip(
         "(defmacro issue554-m (x) (list 'quote (eval x)))\n(defun issue554-f () (issue554-m (coding-system-p 'utf-8-unix)))\n",
         "issue554-f",
@@ -170,7 +158,6 @@ fn issue554_oracle_compile_load_coding_predicate() {
 
 #[test]
 fn issue554_oracle_compile_load_markdown_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Offline markdown-mode:2172-2179 and its invocation:2187-2199.
     compile_roundtrip(
         r#"(defmacro markdown--dotimes-when-compile (i-n body)
@@ -186,7 +173,6 @@ fn issue554_oracle_compile_load_markdown_macro() {
 
 #[test]
 fn issue554_oracle_compile_load_sly_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Offline sly-tests:178 and utf8-source:744-753, without its test framework.
     compile_roundtrip(
         r#"(defmacro issue554-sly-inputs (inputs) (list 'quote (eval inputs)))
@@ -200,7 +186,6 @@ fn issue554_oracle_compile_load_sly_macro() {
 
 #[test]
 fn issue554_positioned_feature_membership_and_original_storage_oracle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // Exercise dynamic binding explicitly inside the lexical oracle wrapper.
     check(
         "(eval '(let ((features nil) (sp (position-symbol 'issue554-feature 0)))
@@ -216,7 +201,6 @@ fn issue554_positioned_feature_membership_and_original_storage_oracle() {
 
 #[test]
 fn issue554_intern_soft_preserves_position_and_exact_symbol_identity_oracle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(let* ((oa (obarray-make 2)) (s (intern \"issue554-intern\" oa))
                 (sp (position-symbol s 0)) (other (make-symbol \"issue554-intern\")))
@@ -231,7 +215,6 @@ fn issue554_intern_soft_preserves_position_and_exact_symbol_identity_oracle() {
 
 #[test]
 fn issue554_functionp_rejects_non_nil_autoload_type_in_both_modes_oracle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         "(progn (fset 'issue554-autoload-function
                    (list 'autoload \"issue554-missing\" nil nil (position-symbol 'macro 0)))

@@ -2,12 +2,9 @@
 //! Tests paragraph navigation with fill-prefix and buffer state interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_paragraph_nav_fill_prefix_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -42,8 +39,6 @@ fn combo_paragraph_nav_fill_prefix_marker_overlay() {
 
 #[test]
 fn combo_paragraph_narrow_overlay_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -79,8 +74,6 @@ fn combo_paragraph_narrow_overlay_marker_undo() {
 
 #[test]
 fn combo_paragraph_fill_prefix_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 31 41)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -117,8 +110,6 @@ fn combo_paragraph_fill_prefix_textprop() {
 
 #[test]
 fn combo_paragraph_undo_marker_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -156,8 +147,6 @@ fn combo_paragraph_undo_marker_overlay() {
 
 #[test]
 fn combo_paragraph_fill_prefix_narrow_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

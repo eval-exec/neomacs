@@ -1,12 +1,9 @@
 //! Divergence tests: abbrev + completion + syntax + text-property + buffer combo.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_abbrev_table_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument obarrayp test-ato-xxx)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -30,8 +27,6 @@ fn divergence_abbrev_table_operations() {
 
 #[test]
 fn divergence_syntax_table_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments char-syntax 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -54,8 +49,6 @@ fn divergence_syntax_table_manipulation() {
 
 #[test]
 fn divergence_syntax_class_with_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 t nil t nil t 1 t 34 nil 0 t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -83,8 +76,6 @@ fn divergence_syntax_class_with_parse() {
 
 #[test]
 fn divergence_completion_try_completion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"alp\" t \"alpha\" t \"beta\" t nil t \"\" nil (\"alpha\" \"alphabet\" \"alpine\") t t t)""#
     ]];
@@ -112,8 +103,6 @@ fn divergence_completion_try_completion() {
 
 #[test]
 fn divergence_completion_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t (\"test-co-alpha-xxx\" \"test-co-beta-xxx\" \"test-co-charlie-xxx\") (\"test-co-beta-xxx\" \"test-co-charlie-xxx\") (\"test-co-charlie-xxx\") \"test-co-\" t test-co-alpha-xxx t)""#
     ]];
@@ -139,8 +128,6 @@ fn divergence_completion_obarray() {
 
 #[test]
 fn divergence_abbrev_expand_in_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument obarrayp test-aeb-xxx)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -165,8 +152,6 @@ fn divergence_abbrev_expand_in_buffer() {
 
 #[test]
 fn divergence_syntax_forward_backward() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (27 nil t t nil 1 42 41 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -189,8 +174,6 @@ fn divergence_syntax_forward_backward() {
 
 #[test]
 fn divergence_syntax_properties_with_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((1) t nil t nil t (1) t #(\"AAA.BBB.CCC.DDD\" 3 4 (syntax-table (1)) 7 8 (syntax-table (1)) 11 12 (syntax-table (1))) t)""#
     ]];
@@ -216,8 +199,6 @@ fn divergence_syntax_properties_with_text() {
 
 #[test]
 fn divergence_completion_regexps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"ap\" t (\"apple\" \"application\" \"apricot\") t (\"apple\" \"application\" \"apricot\") (\"application\" \"apricot\") (\"apricot\") t t t t (\"banana\") t)""#
     ]];
@@ -243,8 +224,6 @@ fn divergence_completion_regexps() {
 
 #[test]
 fn divergence_syntax_comment_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t nil t t nil 0 t 1 nil 0 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

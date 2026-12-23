@@ -5,12 +5,10 @@
 //! `shell-file-name` and `shell-command-switch`, then passing the command plus
 //! legacy rest args joined with spaces to `call-process` / `process-file`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_call_process_shell_command_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((shell-file-name "printf")
       (shell-command-switch "cmd:%s"))
@@ -29,8 +27,6 @@ fn oracle_prop_gnu_call_process_shell_command_contracts() {
 
 #[test]
 fn oracle_prop_gnu_process_file_shell_command_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((shell-file-name "printf")
       (shell-command-switch "pf:%s"))
@@ -47,8 +43,6 @@ fn oracle_prop_gnu_process_file_shell_command_contracts() {
 
 #[test]
 fn oracle_prop_gnu_call_process_shell_command_mixes_stderr_when_requested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (with-temp-buffer
   (list

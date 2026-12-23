@@ -1,12 +1,9 @@
 //! Runtime NUL-byte detection policy and definition attributes.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// GNU's C-level NUL flag follows dynamic bindings even when eval supplies an
 /// opposing lexical binding of the same symbol.
 #[test]
 fn coding_null_byte_inhibition_ignores_lexical_eval_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(mapcar
              (lambda (dynamic)
@@ -37,7 +34,6 @@ fn coding_null_byte_inhibition_ignores_lexical_eval_environment() {
 /// the decoder, for both direct output and region input.
 #[test]
 fn coding_null_byte_inhibition_synchronous_process_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(mapcar
              (lambda (flag)
@@ -72,7 +68,6 @@ fn coding_null_byte_inhibition_synchronous_process_output() {
 /// nested bindings restore the enclosing decision.
 #[test]
 fn coding_null_byte_inhibition_scopes_string_region_and_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((bytes (unibyte-string 0 231 161 172 10))
                   (wanted "\0硬\n")
@@ -106,7 +101,6 @@ fn coding_null_byte_inhibition_scopes_string_region_and_decode() {
 /// aliases and explicit EOL variants retain that definition's attributes.
 #[test]
 fn coding_null_byte_inhibition_definition_overrides_and_aliases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
              (dolist (entry '((neovm-null-never . nil)
@@ -144,7 +138,6 @@ fn coding_null_byte_inhibition_definition_overrides_and_aliases() {
 /// read, rather than the opposite binding used when the process was created.
 #[test]
 fn coding_null_byte_inhibition_asynchronous_process_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(mapcar
              (lambda (use-filter)
@@ -189,7 +182,6 @@ fn coding_null_byte_inhibition_asynchronous_process_output() {
 /// compiled, definition-time undecided detection attributes.
 #[test]
 fn coding_null_byte_inhibition_ignores_plist_only_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
              (define-coding-system
@@ -225,7 +217,6 @@ fn coding_null_byte_inhibition_ignores_plist_only_mutation() {
 /// aliases, EOL variants, definition attributes, and explicit decoders agree.
 #[test]
 fn coding_custom_undecided_process_output_preserves_null_selected_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(let ((rows (progn
   (dolist (entry '((neovm-process-null-follow . 0)
@@ -296,7 +287,6 @@ fn coding_custom_undecided_process_output_preserves_null_selected_bytes() {
 /// including aliases and EOL subsidiaries, across sync output and async sinks.
 #[test]
 fn coding_process_bom_detection_uses_registered_aliases_and_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(let ((rows (progn
   (define-coding-system-alias 'neovm-bom-u8 'utf-8-auto)
@@ -387,7 +377,6 @@ fn coding_process_bom_detection_uses_registered_aliases_and_definitions() {
 /// aliases and custom names that carry no descriptive EOL suffix.
 #[test]
 fn coding_process_detection_preserves_registered_preference_and_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(let ((rows (progn
   (define-coding-system-alias 'neovm-prefer-alias 'prefer-utf-8)
@@ -468,7 +457,6 @@ fn coding_process_detection_preserves_registered_preference_and_eol() {
 /// before carryover is computed, including aliases with explicit EOL.
 #[test]
 fn coding_process_bom_alias_detection_preserves_partial_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (define-coding-system-alias 'neovm-partial-u8 'utf-8-auto)
@@ -511,7 +499,6 @@ fn coding_process_bom_alias_detection_preserves_partial_output() {
 /// after plist edits.
 #[test]
 fn coding_priority_detection_preserves_compiled_bom_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (define-coding-system 'neovm-priority-u8 "Compiled UTF-8 auto category"
@@ -550,7 +537,6 @@ fn coding_priority_detection_preserves_compiled_bom_attributes() {
 /// result; string identity fast paths and concrete rebases still skip hooks.
 #[test]
 fn coding_unchanged_detection_preserves_custom_hook_and_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (defvar neovm-detection-hook-calls nil)
@@ -608,7 +594,6 @@ fn coding_unchanged_detection_preserves_custom_hook_and_eol() {
 /// and fixed EOL attributes govern decoding and requested EOL inheritance.
 #[test]
 fn coding_bom_target_aliases_keep_codec_identity_and_fixed_eol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (define-coding-system-alias 'neovm-target-u8-sig 'utf-8-with-signature)
@@ -668,7 +653,6 @@ fn coding_bom_target_aliases_keep_codec_identity_and_fixed_eol() {
 
 #[test]
 fn coding_utf8_bom_detection_requires_a_following_byte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (define-coding-system 'neovm-three-auto "Exact BOM length"
@@ -720,7 +704,6 @@ fn coding_utf8_bom_detection_requires_a_following_byte() {
 
 #[test]
 fn coding_bom_target_aliases_keep_partial_output_and_raw_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(progn
  (define-coding-system-alias 'neovm-partial-target-u8 'utf-8-with-signature)

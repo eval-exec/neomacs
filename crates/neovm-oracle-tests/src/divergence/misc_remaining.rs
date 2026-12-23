@@ -1,12 +1,9 @@
 //! Divergence tests: remaining edge cases - random, counter, format edge.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_buffer_modified_tick() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -23,8 +20,6 @@ fn divergence_buffer_modified_tick() {
 
 #[test]
 fn divergence_buffer_chars_modified_tick() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -38,8 +33,6 @@ fn divergence_buffer_chars_modified_tick() {
 
 #[test]
 fn divergence_format_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"hello world\" \"‘foo’ and ‘bar’\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -52,8 +45,6 @@ fn divergence_format_message() {
 
 #[test]
 fn divergence_propertize_buffer_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function buffer-substring-propertized)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -68,8 +59,6 @@ fn divergence_propertize_buffer_string() {
 
 #[test]
 fn divergence_minibuffer_prompt_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -82,8 +71,6 @@ fn divergence_minibuffer_prompt_properties() {
 
 #[test]
 fn divergence_resize_mini_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t (grow-only) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -96,8 +83,6 @@ fn divergence_resize_mini_windows() {
 
 #[test]
 fn divergence_enable_recursive_minibuffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -109,8 +94,6 @@ fn divergence_enable_recursive_minibuffers() {
 
 #[test]
 fn divergence_visible_bell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -123,8 +106,6 @@ fn divergence_visible_bell() {
 
 #[test]
 fn divergence_wait_delayed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -137,8 +118,6 @@ fn divergence_wait_delayed() {
 
 #[test]
 fn divergence_track_mouse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

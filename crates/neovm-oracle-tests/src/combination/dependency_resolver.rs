@@ -3,8 +3,6 @@
 //! version constraint checking, dependency resolution order, conflict
 //! detection, optional dependencies, and build order computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_depresolver_topological_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement Kahn's algorithm for topological sorting. Detects cycles
     // by checking if all nodes were visited.
     let form = r#"(progn
@@ -109,8 +105,6 @@ fn oracle_prop_depresolver_topological_sort() {
 
 #[test]
 fn oracle_prop_depresolver_version_constraints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement version comparison and constraint satisfaction.
     // Versions are (major minor patch) lists. Constraints are
     // (op version) where op is >=, <=, =.
@@ -187,8 +181,6 @@ fn oracle_prop_depresolver_version_constraints() {
 
 #[test]
 fn oracle_prop_depresolver_full_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A package registry with version info and dependencies. Resolve
     // a target package's full dependency set with version checking.
     let form = r#"(progn
@@ -269,8 +261,6 @@ fn oracle_prop_depresolver_full_resolution() {
 
 #[test]
 fn oracle_prop_depresolver_conflict_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple packages require different version ranges of the same dependency.
     // Detect conflicts where ranges don't overlap.
     let form = r#"(progn
@@ -363,8 +353,6 @@ fn oracle_prop_depresolver_conflict_detection() {
 
 #[test]
 fn oracle_prop_depresolver_optional_deps_build_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Handle optional dependencies: only include them if available.
     // Compute a parallel build order (layers of independent packages).
     let form = r#"(progn
@@ -481,8 +469,6 @@ fn oracle_prop_depresolver_optional_deps_build_order() {
 
 #[test]
 fn oracle_prop_depresolver_reverse_deps_impact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute reverse dependencies (who depends on me?) and assess
     // the impact of removing a package (all transitively affected).
     let form = r#"(progn
@@ -549,8 +535,6 @@ fn oracle_prop_depresolver_reverse_deps_impact() {
 
 #[test]
 fn oracle_prop_depresolver_install_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate installing packages: resolve deps, check already-installed,
     // compute install plan, track install log.
     let form = r#"(progn

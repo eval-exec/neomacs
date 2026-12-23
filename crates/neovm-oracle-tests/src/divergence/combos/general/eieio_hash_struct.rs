@@ -1,12 +1,9 @@
 //! Divergence tests: EIEIO + buffer local + advice + cl-struct + hash deep combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_eieio_buffer_local_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"alpha-42\" 0 4 (owner #s(test-bl-slot \"alpha\" 99))) t 99 nil 99 t)""#
     ]];
@@ -34,8 +31,6 @@ fn divergence_eieio_buffer_local_slot() {
 
 #[test]
 fn divergence_cl_struct_with_textprops_and_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defstruct)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -75,8 +70,6 @@ fn divergence_cl_struct_with_textprops_and_undo() {
 
 #[test]
 fn divergence_hash_table_as_text_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (t t t t t t #(\"AAA-BBB-CCC-DDD-EEE\" 0 2 (meta #s(hash-table test equal data (\"a\" 1 \"b\" 2 \"c\" 3)))) t)""#
     ]];
@@ -101,8 +94,6 @@ fn divergence_hash_table_as_text_prop() {
 
 #[test]
 fn divergence_advice_around_text_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"X X X X X\" 5 t #(\"hello world foo bar baz\" 0 4 (word w1) 6 10 (word w2) 12 14 (word w3) 16 18 (word w4) 20 22 (word w5)) t w1 t w2 t w3 t w4 t w5 t)""#
     ]];
@@ -144,8 +135,6 @@ fn divergence_advice_around_text_edit() {
 
 #[test]
 fn divergence_buffer_local_closure_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Attempting to set a non-symbol: 'my-test-counter\")""#
     ]];
@@ -167,8 +156,6 @@ fn divergence_buffer_local_closure_chain() {
 
 #[test]
 fn divergence_eieio_polymorphic_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((a 42) t (b \"hello\") t x t y t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -196,8 +183,6 @@ fn divergence_eieio_polymorphic_dispatch() {
 
 #[test]
 fn divergence_cl_loop_with_buffer_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -225,8 +210,6 @@ fn divergence_cl_loop_with_buffer_ops() {
 
 #[test]
 fn divergence_nested_undo_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1111 2222 3333 4444 5555\" #(\"AAAA BBBB CCCC DDDD EEEE\" 0 3 (g 1) 5 8 (g 2) 10 13 (g 3) 15 18 (g 4) 20 23 (g 5)) t nil nil nil nil nil 1 t 2 t 3 t 4 t 5 t)""#
     ]];
@@ -272,8 +255,6 @@ fn divergence_nested_undo_groups() {
 
 #[test]
 fn divergence_hash_table_eieio_interop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -303,8 +284,6 @@ fn divergence_hash_table_eieio_interop() {
 
 #[test]
 fn divergence_multi_buffer_undo_with_shared_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

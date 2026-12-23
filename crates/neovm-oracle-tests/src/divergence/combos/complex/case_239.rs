@@ -3,11 +3,9 @@
 //! interaction with weak-hash and buffer-local state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx239_garbage_collect_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (t t (conses symbols strings) (16 48 32) (t t t))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -34,7 +32,6 @@ fn div_cx239_garbage_collect_return_value() {
 
 #[test]
 fn div_cx239_memory_use_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_cx239_memory_use_counts() {
 
 #[test]
 fn div_cx239_memory_limit_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -64,7 +60,6 @@ fn div_cx239_memory_limit_query() {
 
 #[test]
 fn div_cx239_gc_cons_threshold_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_cx239_gc_cons_threshold_query() {
 
 #[test]
 fn div_cx239_weak_hash_after_gc_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 0 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +91,6 @@ fn div_cx239_weak_hash_after_gc_consistency() {
 
 #[test]
 fn div_cx239_purecopy_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +103,6 @@ fn div_cx239_purecopy_availability() {
 
 #[test]
 fn div_cx239_gc_elapsed_time_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -125,7 +117,6 @@ fn div_cx239_gc_elapsed_time_query() {
 
 #[test]
 fn div_cx239_buffer_resources_after_create_kill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +141,6 @@ fn div_cx239_buffer_resources_after_create_kill() {
 
 #[test]
 fn div_cx239_float_pairs_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +154,6 @@ fn div_cx239_float_pairs_availability() {
 
 #[test]
 fn div_cx239_gc_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

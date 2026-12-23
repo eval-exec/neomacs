@@ -2,8 +2,6 @@
 //! complex patterns: tail semantics, nil vs missing key distinction,
 //! multi-level nested plists, record systems, merge/diff operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_plist_member_tail_returns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((pl '(:a 1 :b 2 :c 3 :d 4 :e 5)))
   (list
     ;; Returns tail from first key
@@ -50,8 +46,6 @@ fn oracle_prop_plist_member_tail_returns() {
 
 #[test]
 fn oracle_prop_plist_get_various_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Keyword keys (most common)
   (plist-get '(:name "Alice" :age 30) :name)
@@ -84,8 +78,6 @@ fn oracle_prop_plist_get_various_keys() {
 
 #[test]
 fn oracle_prop_plist_nil_vs_missing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // plist-get returns nil for BOTH missing keys and keys with nil value.
     // plist-member distinguishes: nil for missing, non-nil for present-with-nil-value.
     let form = r#"(let ((pl '(:exists-nil nil :exists-val 42 :exists-zero 0 :exists-empty "")))
@@ -134,8 +126,6 @@ fn oracle_prop_plist_nil_vs_missing() {
 
 #[test]
 fn oracle_prop_plist_put_create_and_update() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Create from nil
   (plist-put nil :a 1)
@@ -177,8 +167,6 @@ fn oracle_prop_plist_put_create_and_update() {
 
 #[test]
 fn oracle_prop_plist_nested_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Nested plist access and update helpers
   (fset 'neovm--plist-get-in
@@ -247,8 +235,6 @@ fn oracle_prop_plist_nested_operations() {
 
 #[test]
 fn oracle_prop_plist_record_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Define a record type with schema, constructor, and validators
   (fset 'neovm--make-person
@@ -334,8 +320,6 @@ fn oracle_prop_plist_record_system() {
 
 #[test]
 fn oracle_prop_plist_merge_diff_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--plist-merge
     (lambda (base overlay)

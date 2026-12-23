@@ -4,8 +4,6 @@
 //! frame management, Fibonacci and factorial in register VM, instruction
 //! encoding/decoding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_regvm_register_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Register file: vector of N registers, all initialized to 0
   (fset 'neovm--regvm-make-regs
@@ -86,8 +82,6 @@ fn oracle_prop_regvm_register_file() {
 
 #[test]
 fn oracle_prop_regvm_alu_instructions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; VM state: (vector-of-regs pc flag-register)
   ;; Registers: R0-R7 (indices 0-7)
@@ -183,8 +177,6 @@ fn oracle_prop_regvm_alu_instructions() {
 
 #[test]
 fn oracle_prop_regvm_conditional_jumps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Full VM with program vector and execution loop
   (fset 'neovm--regvm2-run
@@ -280,8 +272,6 @@ fn oracle_prop_regvm_conditional_jumps() {
 
 #[test]
 fn oracle_prop_regvm_call_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; VM with call stack for function calls
   ;; CALL addr: push (pc+1, regs-snapshot) onto call stack, jump to addr
@@ -397,8 +387,6 @@ fn oracle_prop_regvm_call_stack() {
 
 #[test]
 fn oracle_prop_regvm_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--regvm-fib-run
     (lambda (n)
@@ -477,8 +465,6 @@ fn oracle_prop_regvm_fibonacci() {
 
 #[test]
 fn oracle_prop_regvm_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--regvm-fact-run
     (lambda (n)
@@ -540,8 +526,6 @@ fn oracle_prop_regvm_factorial() {
 
 #[test]
 fn oracle_prop_regvm_instruction_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Instruction format (32-bit integer):
   ;; Bits 0-7:   opcode (0-255)

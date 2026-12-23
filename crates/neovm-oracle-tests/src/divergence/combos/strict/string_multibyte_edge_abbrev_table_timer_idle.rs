@@ -3,11 +3,8 @@
 //! timer, and with-current-buffer on killed buffer edge.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u7_string_multibyte_surrogate_and_invalid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (condition-case err (string 55296) (error (car err)))
       (condition-case err (string 1114112) (error (car err)))
@@ -27,7 +24,6 @@ fn div_u7_string_multibyte_surrogate_and_invalid() {
 
 #[test]
 fn div_u7_abbrev_table_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((table (make-abbrev-table)))
   (define-abbrev table "foo" "bar")
@@ -48,7 +44,6 @@ fn div_u7_abbrev_table_operations() {
 
 #[test]
 fn div_u7_idle_timer_and_timer_idle_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((tm (run-with-idle-timer 1000 nil (lambda () nil))))
   (list (timerp tm)
@@ -66,7 +61,6 @@ fn div_u7_idle_timer_and_timer_idle_list() {
 
 #[test]
 fn div_u7_with_current_buffer_killed_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (generate-new-buffer " *probe-wcbk*")))
   (with-current-buffer b (insert "test"))
@@ -85,7 +79,6 @@ fn div_u7_with_current_buffer_killed_edge() {
 
 #[test]
 fn div_u7_map_concat_mapcan_filter_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (mapcan (lambda (x) (if (cl-evenp x) (list x) nil)) '(1 2 3 4 5 6))
       (mapcan #'list '((1 2) (3 4) (5 6)))

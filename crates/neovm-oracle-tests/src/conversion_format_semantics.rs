@@ -5,12 +5,9 @@
 //! edge behavior and error payloads rather than broad formatting examples.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_char_string_conversion_edges_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (char-to-string ?é)
@@ -37,8 +34,6 @@ fn oracle_char_string_conversion_edges_and_errors() {
 
 #[test]
 fn oracle_string_to_number_base_and_error_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (string-to-number " \t+ffrest" 16)
@@ -70,8 +65,6 @@ fn oracle_string_to_number_base_and_error_edges() {
 
 #[test]
 fn oracle_number_to_string_float_and_type_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (number-to-string 1000000000000000000000001)
@@ -96,8 +89,6 @@ fn oracle_number_to_string_float_and_type_edges() {
 
 #[test]
 fn oracle_format_numbered_and_unnumbered_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (format "%2$s %1$s %2$s" "one" "two")
@@ -122,8 +113,6 @@ fn oracle_format_numbered_and_unnumbered_arguments() {
 
 #[test]
 fn oracle_format_precision_properties_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((fmt (propertize "[%.3s|%S]" 'face 'bold))
        (out (format fmt "abcdef" "x")))
@@ -151,8 +140,6 @@ fn oracle_format_precision_properties_and_errors() {
 
 #[test]
 fn oracle_format_argument_text_property_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU `styled_format` in src/editfns.c records each substituted span
     // and then copies text properties from both the format string and string
     // arguments, extending argument properties across right padding.

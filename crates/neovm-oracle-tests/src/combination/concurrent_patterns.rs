@@ -4,8 +4,6 @@
 //! simulation with continuation passing, event loop dispatch, and
 //! pipeline transformers.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_concurrent_generator_protocol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A generator that yields Fibonacci numbers on demand, with reset capability
     let form = r#"(let ((make-fib-gen
            (lambda ()
@@ -65,8 +61,6 @@ fn oracle_prop_concurrent_generator_protocol() {
 
 #[test]
 fn oracle_prop_concurrent_round_robin_scheduler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate round-robin scheduling: each "task" runs for a slice then yields
     let form = r#"(let ((tasks nil)
       (log nil)
@@ -116,8 +110,6 @@ fn oracle_prop_concurrent_round_robin_scheduler() {
 
 #[test]
 fn oracle_prop_concurrent_producer_consumer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Producer generates items, consumer processes them, using a shared queue
     let form = r#"(let ((queue nil)
       (processed nil)
@@ -178,8 +170,6 @@ fn oracle_prop_concurrent_producer_consumer() {
 
 #[test]
 fn oracle_prop_concurrent_coroutine_cps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate coroutines via CPS: each step takes a continuation
     let form = r#"(progn
   (defvar neovm--cps-log nil)
@@ -234,8 +224,6 @@ fn oracle_prop_concurrent_coroutine_cps() {
 
 #[test]
 fn oracle_prop_concurrent_event_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate an event loop: events scheduled at specific ticks, dispatched in order
     let form = r#"(let ((events nil)
       (handlers (make-hash-table :test 'eq))
@@ -288,8 +276,6 @@ fn oracle_prop_concurrent_event_loop() {
 
 #[test]
 fn oracle_prop_concurrent_pipeline_transformers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chain of transform stages, each with its own buffer, push-based
     let form = r#"(let ((make-stage nil)
       (connect-stages nil))
@@ -351,8 +337,6 @@ fn oracle_prop_concurrent_pipeline_transformers() {
 
 #[test]
 fn oracle_prop_concurrent_actor_model() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Actors with mailboxes, processing messages in order
     let form = r#"(let ((make-actor nil)
       (send nil)
@@ -418,8 +402,6 @@ fn oracle_prop_concurrent_actor_model() {
 
 #[test]
 fn oracle_prop_concurrent_work_stealing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate work-stealing: workers with local deques, stealing from others when idle
     let form = r#"(let ((make-worker nil)
       (log nil))

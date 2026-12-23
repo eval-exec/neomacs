@@ -5,8 +5,6 @@
 //! operations (composition, inverse), set theory operations (power set,
 //! Cartesian product), and interval arithmetic.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_math_rational_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Rational: (num . den), always simplified, den > 0
   (fset 'neovm--test-gcd
@@ -111,8 +107,6 @@ fn oracle_prop_math_rational_arithmetic() {
 
 #[test]
 fn oracle_prop_math_complex_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use integer-scaled arithmetic (x1000) to avoid float precision issues
     let form = r#"(progn
   ;; Complex: (real . imag), both integers (scaled by 1000)
@@ -194,8 +188,6 @@ fn oracle_prop_math_complex_arithmetic() {
 
 #[test]
 fn oracle_prop_math_polynomial_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Polynomial: list of coefficients, index = degree
   ;; e.g., (1 2 3) = 1 + 2x + 3x^2
@@ -326,8 +318,6 @@ fn oracle_prop_math_polynomial_operations() {
 
 #[test]
 fn oracle_prop_math_permutation_group() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Permutation represented as a vector: perm[i] = where i goes
   ;; e.g., [1 0 2] means 0->1, 1->0, 2->2 (swap first two)
@@ -446,8 +436,6 @@ fn oracle_prop_math_permutation_group() {
 
 #[test]
 fn oracle_prop_math_set_theory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Sets as sorted lists (no duplicates)
   (fset 'neovm--test-set-make
@@ -553,8 +541,6 @@ fn oracle_prop_math_set_theory() {
 
 #[test]
 fn oracle_prop_math_interval_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Interval: (lo . hi) where lo <= hi, integer-valued
   (fset 'neovm--test-iv-make
@@ -653,8 +639,6 @@ fn oracle_prop_math_interval_arithmetic() {
 
 #[test]
 fn oracle_prop_math_matrix_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Matrix: vector of row vectors
   ;; Access: (aref (aref mat row) col)

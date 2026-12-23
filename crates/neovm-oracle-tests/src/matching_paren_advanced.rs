@@ -5,8 +5,6 @@
 //! `char-syntax`, nil return for non-bracket characters, and behavior across
 //! different buffer-local syntax tables.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_matching_paren_all_standard_brackets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test matching-paren for all six standard bracket characters
     // in the default syntax table, verify each returns its matching partner
     let form = r#"(with-temp-buffer
@@ -48,8 +44,6 @@ fn oracle_prop_matching_paren_all_standard_brackets() {
 
 #[test]
 fn oracle_prop_matching_paren_nil_for_non_brackets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Various non-bracket characters should return nil from matching-paren:
     // letters, digits, whitespace, punctuation, string delimiters, etc.
     let form = r#"(with-temp-buffer
@@ -95,8 +89,6 @@ fn oracle_prop_matching_paren_nil_for_non_brackets() {
 
 #[test]
 fn oracle_prop_matching_paren_custom_brackets_via_modify_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a custom syntax table, add angle brackets and guillemets
     // as paired delimiters, verify matching-paren reflects changes
     let form = r#"(with-temp-buffer
@@ -136,8 +128,6 @@ fn oracle_prop_matching_paren_custom_brackets_via_modify_syntax() {
 
 #[test]
 fn oracle_prop_matching_paren_combined_with_char_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For every character that matching-paren returns non-nil,
     // char-syntax should return either ?\( (open) or ?\) (close).
     // Build a comprehensive verification across many characters.
@@ -194,8 +184,6 @@ fn oracle_prop_matching_paren_combined_with_char_syntax() {
 
 #[test]
 fn oracle_prop_matching_paren_buffer_local_syntax_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create two buffers with different syntax tables:
     // Buffer A: < > are brackets
     // Buffer B: < > are punctuation (default)
@@ -248,8 +236,6 @@ fn oracle_prop_matching_paren_buffer_local_syntax_tables() {
 
 #[test]
 fn oracle_prop_matching_paren_unicode_brackets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Register Unicode characters as bracket pairs and test matching-paren
     // Uses guillemets and CJK brackets
     let form = r#"(with-temp-buffer
@@ -291,8 +277,6 @@ fn oracle_prop_matching_paren_unicode_brackets() {
 
 #[test]
 fn oracle_prop_matching_paren_bracket_matcher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use matching-paren to implement a bracket-matching validator
     // that checks if a string has properly balanced brackets
     let form = r#"(progn

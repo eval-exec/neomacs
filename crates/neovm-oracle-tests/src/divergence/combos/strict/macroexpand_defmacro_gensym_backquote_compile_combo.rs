@@ -4,11 +4,8 @@
 //! push to their expansions.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_macroexpand_builtin_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (macroexpand '(when t 'yes))
       (macroexpand '(unless nil 'yes))
@@ -27,7 +24,6 @@ fn div_v8_macroexpand_builtin_macros() {
 
 #[test]
 fn div_v8_defmacro_custom_gensym_hygiene() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defmacro probe-swap (a b)
@@ -45,7 +41,6 @@ fn div_v8_defmacro_custom_gensym_hygiene() {
 
 #[test]
 fn div_v8_defmacro_backquote_splice_and_rest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (progn
   (defmacro probe-unless-verbose (cond &rest body)

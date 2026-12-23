@@ -4,8 +4,6 @@
 //! nested unwind-protect LIFO ordering, error inside cleanup, return value
 //! preservation, RAII-like patterns, and dynamic binding restoration.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_unwind_protect_multiple_cleanup_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // unwind-protect takes ONE body form and MULTIPLE cleanup forms.
     // All cleanup forms run and their return values are ignored.
     let form = r#"(let ((log nil))
@@ -31,8 +27,6 @@ fn oracle_prop_unwind_protect_multiple_cleanup_forms() {
 
 #[test]
 fn oracle_prop_unwind_protect_cleanup_values_discarded() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The return value of unwind-protect is the body form's value,
     // even though cleanup forms return different values.
     let form = r#"(unwind-protect
@@ -51,8 +45,6 @@ fn oracle_prop_unwind_protect_cleanup_values_discarded() {
 
 #[test]
 fn oracle_prop_unwind_protect_cleanup_on_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When throw unwinds the stack, unwind-protect cleanup still runs.
     let form = r#"(let ((log nil))
                     (catch 'bail
@@ -70,8 +62,6 @@ fn oracle_prop_unwind_protect_cleanup_on_throw() {
 
 #[test]
 fn oracle_prop_unwind_protect_throw_preserves_value_through_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // The throw's value is preserved as the catch result, even though
     // unwind-protect cleanup forms execute in between.
     let form = r#"(let ((cleanup-ran nil))
@@ -91,8 +81,6 @@ fn oracle_prop_unwind_protect_throw_preserves_value_through_cleanup() {
 
 #[test]
 fn oracle_prop_unwind_protect_cleanup_on_signal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // signal propagation: cleanup runs, then error continues to handler
     let form = r#"(let ((log nil))
                     (condition-case err
@@ -116,8 +104,6 @@ fn oracle_prop_unwind_protect_cleanup_on_signal() {
 
 #[test]
 fn oracle_prop_unwind_protect_nested_lifo_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested unwind-protect forms should run cleanup in LIFO order
     // (innermost first, outermost last).
     let form = r#"(let ((log nil))
@@ -139,8 +125,6 @@ fn oracle_prop_unwind_protect_nested_lifo_ordering() {
 
 #[test]
 fn oracle_prop_unwind_protect_nested_lifo_with_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Same LIFO ordering but triggered by throw instead of error.
     let form = r#"(let ((log nil))
                     (catch 'exit
@@ -165,8 +149,6 @@ fn oracle_prop_unwind_protect_nested_lifo_with_throw() {
 
 #[test]
 fn oracle_prop_unwind_protect_error_in_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // If the body succeeds but a cleanup form signals an error,
     // that error propagates (the body's return value is lost).
     let form = r#"(condition-case err
@@ -180,8 +162,6 @@ fn oracle_prop_unwind_protect_error_in_cleanup() {
 
 #[test]
 fn oracle_prop_unwind_protect_error_in_cleanup_overrides_body_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When body signals an error AND cleanup also signals an error,
     // the cleanup error replaces the body error.
     let form = r#"(condition-case err
@@ -195,8 +175,6 @@ fn oracle_prop_unwind_protect_error_in_cleanup_overrides_body_error() {
 
 #[test]
 fn oracle_prop_unwind_protect_partial_cleanup_on_cleanup_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple cleanup forms: if second cleanup errors, first already ran
     // but third does NOT run (error aborts remaining cleanup forms).
     let form = r#"(let ((log nil))
@@ -218,8 +196,6 @@ fn oracle_prop_unwind_protect_partial_cleanup_on_cleanup_error() {
 
 #[test]
 fn oracle_prop_unwind_protect_preserves_body_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex body expression: its value is returned, not the cleanup value.
     let form = r#"(let ((counter 0))
                     (let ((result
@@ -236,8 +212,6 @@ fn oracle_prop_unwind_protect_preserves_body_return_value() {
 
 #[test]
 fn oracle_prop_unwind_protect_preserves_nil_body_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Body returning nil: cleanup must not accidentally override it.
     let form = r#"(let ((side nil))
                     (let ((result
@@ -255,8 +229,6 @@ fn oracle_prop_unwind_protect_preserves_nil_body_value() {
 
 #[test]
 fn oracle_prop_unwind_protect_raii_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate resource management: acquire -> use -> release.
     // Even if "use" throws, "release" must happen.
     let form = r#"(let ((resources nil)
@@ -297,8 +269,6 @@ fn oracle_prop_unwind_protect_raii_pattern() {
 
 #[test]
 fn oracle_prop_unwind_protect_dynamic_binding_restoration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate save/restore of dynamic state using unwind-protect.
     // This is how save-excursion, save-match-data, etc. work internally.
     let form = r#"(let ((state-stack nil)
@@ -336,8 +306,6 @@ fn oracle_prop_unwind_protect_dynamic_binding_restoration() {
 
 #[test]
 fn oracle_prop_unwind_protect_condition_case_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Complex interplay: condition-case inside unwind-protect,
     // with re-signaling from handler.
     let form = r#"(let ((log nil))
@@ -363,8 +331,6 @@ fn oracle_prop_unwind_protect_condition_case_interaction() {
 
 #[test]
 fn oracle_prop_unwind_protect_loop_with_early_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // unwind-protect inside a loop with catch/throw for early exit.
     // Each iteration's cleanup must run.
     let form = r#"(let ((log nil))

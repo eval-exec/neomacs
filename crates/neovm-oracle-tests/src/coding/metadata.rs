@@ -1,7 +1,5 @@
 //! Oracle parity tests for coding-system metadata and query primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -10,8 +8,6 @@ use crate::common::{assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_or
 
 #[test]
 fn oracle_prop_coding_system_p_standard_systems() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test coding-system-p for utf-8, latin-1, raw-text, undecided, and
     // their EOL variants, plus a non-existent system.
     let form = r#"(list
@@ -35,8 +31,6 @@ fn oracle_prop_coding_system_p_standard_systems() {
 
 #[test]
 fn oracle_prop_coding_system_base_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extracting the base coding system from EOL variants.
     // utf-8-unix -> utf-8, latin-1-dos -> iso-latin-1 (or latin-1), etc.
     let form = r#"(list
@@ -61,8 +55,6 @@ fn oracle_prop_coding_system_base_variants() {
 
 #[test]
 fn oracle_prop_coding_system_eol_type_all_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // EOL type: 0=unix, 1=dos, 2=mac, or a vector of 3 sub-systems for undecided
     let form = r#"(list
   (coding-system-eol-type 'utf-8-unix)
@@ -87,8 +79,6 @@ fn oracle_prop_coding_system_eol_type_all_variants() {
 
 #[test]
 fn oracle_prop_coding_system_aliases_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that aliases of utf-8 include known variants,
     // and that the base name is always in the alias list.
     let form = r#"(let ((aliases (coding-system-aliases 'utf-8)))
@@ -112,8 +102,6 @@ fn oracle_prop_coding_system_aliases_membership() {
 
 #[test]
 fn oracle_prop_coding_system_plist_detailed_inspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inspect several properties of coding system plists and verify
     // structural consistency across multiple systems.
     let form = r#"(let ((utf8-pl (coding-system-plist 'utf-8))
@@ -142,8 +130,6 @@ fn oracle_prop_coding_system_plist_detailed_inspection() {
 
 #[test]
 fn oracle_prop_check_coding_system_valid_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // check-coding-system returns the coding system for valid ones,
     // signals coding-system-error for invalid.
     let form = r#"(list
@@ -160,8 +146,6 @@ fn oracle_prop_check_coding_system_valid_and_errors() {
 
 #[test]
 fn oracle_prop_check_coding_system_error_on_invalid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (coding-system-error totally-bogus-coding-xyz)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(
         "(check-coding-system 'totally-bogus-coding-xyz)",
@@ -176,8 +160,6 @@ fn oracle_prop_check_coding_system_error_on_invalid() {
 
 #[test]
 fn oracle_prop_coding_system_priority_list_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Priority list should be non-empty, all entries should be valid coding systems,
     // and we can verify a few structural properties.
     let form = r#"(let ((plist (coding-system-priority-list)))
@@ -208,8 +190,6 @@ fn oracle_prop_coding_system_priority_list_structure() {
 
 #[test]
 fn oracle_prop_coding_metadata_roundtrip_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For each of several coding systems, verify that:
     // 1. coding-system-p returns t
     // 2. coding-system-base of the base returns itself
@@ -242,8 +222,6 @@ fn oracle_prop_coding_metadata_roundtrip_consistency() {
 
 #[test]
 fn oracle_prop_coding_metadata_classification_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classify coding systems by their :coding-type and :charset-list properties.
     // Build an alist mapping coding-type -> count.
     let form = r#"(let ((systems '(utf-8 utf-8-unix utf-8-dos utf-8-mac
@@ -267,7 +245,6 @@ fn oracle_prop_coding_metadata_classification_table() {
 
 #[test]
 fn oracle_prop_stacked_eol_suffixes_are_not_coding_systems() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU derives `-unix`/`-dos`/`-mac` names only from a base whose eol-type
     // is undecided. Stacking another suffix on a base that already carries a
     // concrete EOL (`utf-8-unix-dos`) names no coding system: the predicate
@@ -294,7 +271,6 @@ fn oracle_prop_stacked_eol_suffixes_are_not_coding_systems() {
 /// t to nil (attested GNU: (t t)).
 #[test]
 fn oracle_prop_charset_coding_ascii_compat_is_fixed_at_define_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (define-charset-internal 'f2-memo-ch 1 [33 126 0 0 0 0 0 0]
     nil nil nil nil nil t nil nil 0 nil nil nil nil nil)
@@ -317,7 +293,6 @@ fn oracle_prop_charset_coding_ascii_compat_is_fixed_at_define_time() {
 /// existing coding system's answer.  Attested GNU: ((t t) (t t)).
 #[test]
 fn oracle_prop_big5_and_shift_jis_ascii_compat_are_fixed_at_define_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (define-charset-internal 'pb-ch1 1 [33 126 0 0 0 0 0 0]
     nil nil nil nil nil t nil nil 0 nil nil nil nil nil)
@@ -353,7 +328,6 @@ fn oracle_prop_big5_and_shift_jis_ascii_compat_are_fixed_at_define_time() {
 /// (src/coding.c:11044-11049).
 #[test]
 fn oracle_prop_shift_jis_and_big5_charset_list_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (define-charset-internal 'f3-ch1 1 [33 126 0 0 0 0 0 0]
     nil nil nil nil nil t nil nil 0 nil nil nil nil nil)

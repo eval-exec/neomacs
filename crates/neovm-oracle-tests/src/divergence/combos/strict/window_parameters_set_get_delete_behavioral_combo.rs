@@ -3,11 +3,8 @@
 //! and window-parameter deletion via set-nil.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_window_parameter_set_get_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -28,7 +25,6 @@ fn div_v8_window_parameter_set_get_list() {
 
 #[test]
 fn div_v8_window_parameter_override_delete_survive_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)
@@ -46,7 +42,6 @@ fn div_v8_window_parameter_override_delete_survive_config() {
 
 #[test]
 fn div_v8_window_parameters_in_window_state_get_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((w (selected-window)))
   (delete-other-windows)

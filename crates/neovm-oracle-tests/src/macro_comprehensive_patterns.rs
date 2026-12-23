@@ -3,8 +3,6 @@
 //! nested macros, macro-generating macros, backquote with , and ,@ in
 //! macro bodies, gensym for hygiene, macrop predicate, complex DSL macros.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_macro_parameter_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test defmacro with &optional, &rest, mixed params, and destructuring.
     let form = r#"(progn
   ;; Simple no-args macro
@@ -93,8 +89,6 @@ fn oracle_prop_macro_parameter_patterns() {
 
 #[test]
 fn oracle_prop_macroexpand_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test macroexpand (full), macroexpand-1 (single step),
     // and the difference between them with nested macros.
     let form = r#"(progn
@@ -141,8 +135,6 @@ fn oracle_prop_macroexpand_comprehensive() {
 
 #[test]
 fn oracle_prop_nested_macro_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macros defined inside progn, let, and other macros.
     // Test that inner macros work correctly and can reference outer context.
     let form = r#"(progn
@@ -185,8 +177,6 @@ fn oracle_prop_nested_macro_definitions() {
 
 #[test]
 fn oracle_prop_macro_generating_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A meta-macro that generates families of related macros.
     let form = r#"(progn
   ;; Meta-macro: define-predicate-macro creates macros like (when-positive x body...)
@@ -257,8 +247,6 @@ fn oracle_prop_macro_generating_macros() {
 
 #[test]
 fn oracle_prop_backquote_in_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive test of backquote features inside macro definitions:
     // unquote, splice, nested backquote, backquote in data structures.
     let form = r#"(progn
@@ -336,8 +324,6 @@ fn oracle_prop_backquote_in_macros() {
 
 #[test]
 fn oracle_prop_macro_gensym_hygiene() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use make-symbol (gensym) to avoid variable capture in macros.
     let form = r#"(progn
   ;; Unhygienic: would capture 'tmp' from user code
@@ -414,8 +400,6 @@ fn oracle_prop_macro_gensym_hygiene() {
 
 #[test]
 fn oracle_prop_macrop_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test macrop for macros, non-macros, and edge cases.
     let form = r#"(progn
   (defmacro neovm--mcp-test-mac (x) x)
@@ -462,8 +446,6 @@ fn oracle_prop_macrop_predicate() {
 
 #[test]
 fn oracle_prop_macro_control_flow_dsl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a pipeline macro and a pattern-matching-like cond macro.
     let form = r#"(progn
   (require 'cl-lib)
@@ -564,8 +546,6 @@ fn oracle_prop_macro_control_flow_dsl() {
 
 #[test]
 fn oracle_prop_macro_data_transform_dsl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a mini DSL with macros for defining and composing data transforms.
     let form = r#"(progn
   ;; Define a named transform (stored as a lambda)
@@ -644,8 +624,6 @@ fn oracle_prop_macro_data_transform_dsl() {
 
 #[test]
 fn oracle_prop_macro_compile_time_computation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macros that perform computation at expansion time to generate
     // optimized code (compile-time factorial, unrolled loops, lookup tables).
     let form = r#"(progn

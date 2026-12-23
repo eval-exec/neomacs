@@ -1,13 +1,9 @@
 //! Oracle parity tests for closure semantics and lexical binding.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_closure_captures_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((x 10))
                   (let ((f (lambda () x)))
                     (funcall f)))";
@@ -18,8 +14,6 @@ fn oracle_prop_closure_captures_variable() {
 
 #[test]
 fn oracle_prop_closure_mutation_through_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A closure that mutates a captured variable
     let form = "(let ((counter 0))
                   (let ((inc (lambda () (setq counter (1+ counter))))
@@ -35,8 +29,6 @@ fn oracle_prop_closure_mutation_through_closure() {
 
 #[test]
 fn oracle_prop_closure_shared_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two closures sharing the same captured variable
     let form = "(let ((x 0))
                   (let ((add (lambda (n) (setq x (+ x n))))
@@ -51,8 +43,6 @@ fn oracle_prop_closure_shared_state() {
 
 #[test]
 fn oracle_prop_closure_independent_captures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each closure captures its own copy of the variable
     let form = "(let ((fns nil))
                   (let ((i 0))
@@ -67,8 +57,6 @@ fn oracle_prop_closure_independent_captures() {
 
 #[test]
 fn oracle_prop_closure_over_function_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((make-adder (lambda (n) (lambda (x) (+ n x)))))
                   (let ((add5 (funcall make-adder 5))
                         (add10 (funcall make-adder 10)))
@@ -80,8 +68,6 @@ fn oracle_prop_closure_over_function_arg() {
 
 #[test]
 fn oracle_prop_closure_nested_lets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((a 1))
                   (let ((b 2))
                     (let ((c 3))
@@ -94,8 +80,6 @@ fn oracle_prop_closure_nested_lets() {
 
 #[test]
 fn oracle_prop_closure_with_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closure that wraps error handling
     let form = "(let ((safe-div (lambda (a b)
                                   (condition-case nil
@@ -110,8 +94,6 @@ fn oracle_prop_closure_with_condition_case() {
 
 #[test]
 fn oracle_prop_closure_as_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pass a closure as a callback
     let form = "(let ((apply-twice (lambda (f x) (funcall f (funcall f x)))))
                   (funcall apply-twice (lambda (x) (* x 2)) 3))";
@@ -122,8 +104,6 @@ fn oracle_prop_closure_as_callback() {
 
 #[test]
 fn oracle_prop_closure_accumulator_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closure-based accumulator
     let form = "(let ((acc nil))
                   (let ((push (lambda (x) (setq acc (cons x acc))))
@@ -139,8 +119,6 @@ fn oracle_prop_closure_accumulator_pattern() {
 
 #[test]
 fn oracle_prop_closure_compose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Function composition through closures
     let form = "(let ((compose (lambda (f g) (lambda (x) (funcall f (funcall g x))))))
                   (let ((double-then-add1 (funcall compose '1+ (lambda (x) (* x 2)))))
@@ -154,8 +132,6 @@ fn oracle_prop_closure_compose() {
 
 #[test]
 fn oracle_prop_closure_memoize_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple memoization via closure + hash table
     let form = "(let ((cache (make-hash-table :test 'equal)))
                   (let ((memoized-square
@@ -173,8 +149,6 @@ fn oracle_prop_closure_memoize_pattern() {
 
 #[test]
 fn oracle_prop_closure_with_rest_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((sum-all (lambda (&rest args)
                                  (let ((total 0))
                                    (while args
@@ -191,8 +165,6 @@ fn oracle_prop_closure_with_rest_args() {
 
 #[test]
 fn oracle_prop_closure_with_optional_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((greet (lambda (name &optional greeting)
                                (concat (or greeting \"Hello\") \", \" name \"!\"))))
                   (list (funcall greet \"World\")

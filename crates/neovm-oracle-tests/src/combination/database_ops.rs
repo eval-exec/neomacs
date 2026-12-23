@@ -3,8 +3,6 @@
 //! rows), ORDER BY, GROUP BY with aggregation (COUNT, SUM, AVG, MAX, MIN),
 //! JOIN (inner join on key), INSERT, UPDATE, DELETE.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_db_ops_insert_select_where_project() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--db-tables (make-hash-table :test 'equal))
   (defvar neovm--db-next-ids (make-hash-table :test 'equal))
@@ -100,8 +96,6 @@ fn oracle_prop_db_ops_insert_select_where_project() {
 
 #[test]
 fn oracle_prop_db_ops_update_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((table (list
                    '((id . 1) (name . "Alice") (status . active) (score . 85))
                    '((id . 2) (name . "Bob") (status . active) (score . 72))
@@ -178,8 +172,6 @@ fn oracle_prop_db_ops_update_delete() {
 
 #[test]
 fn oracle_prop_db_ops_order_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((table (list
                    '((id . 1) (name . "Charlie") (dept . "B") (salary . 80000))
                    '((id . 2) (name . "Alice") (dept . "A") (salary . 90000))
@@ -245,8 +237,6 @@ fn oracle_prop_db_ops_order_by() {
 
 #[test]
 fn oracle_prop_db_ops_group_by_aggregation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((sales (list
                    '((id . 1) (product . "Widget") (region . "East") (amount . 100) (qty . 5))
                    '((id . 2) (product . "Gadget") (region . "West") (amount . 200) (qty . 3))
@@ -337,8 +327,6 @@ fn oracle_prop_db_ops_group_by_aggregation() {
 
 #[test]
 fn oracle_prop_db_ops_inner_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((employees (list
                    '((emp-id . 1) (name . "Alice") (dept-id . 100))
                    '((emp-id . 2) (name . "Bob") (dept-id . 200))
@@ -412,8 +400,6 @@ fn oracle_prop_db_ops_inner_join() {
 
 #[test]
 fn oracle_prop_db_ops_full_query_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((orders (list
                    '((oid . 1) (customer . "Alice") (product . "A") (amount . 100) (date . 1))
                    '((oid . 2) (customer . "Bob") (product . "B") (amount . 200) (date . 1))
@@ -541,8 +527,6 @@ fn oracle_prop_db_ops_full_query_pipeline() {
 
 #[test]
 fn oracle_prop_db_ops_having_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((transactions (list
                    '((tid . 1) (account . "A001") (type . credit) (amount . 500))
                    '((tid . 2) (account . "A002") (type . debit) (amount . 200))
@@ -608,8 +592,6 @@ fn oracle_prop_db_ops_having_clause() {
 
 #[test]
 fn oracle_prop_db_ops_subquery_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((products (list
                    '((pid . 1) (pname . "Laptop") (category . "Electronics") (price . 1200))
                    '((pid . 2) (pname . "Phone") (category . "Electronics") (price . 800))

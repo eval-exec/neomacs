@@ -1,12 +1,9 @@
 //! Divergence tests: milestone batch 100 — comprehensive integration stress tests.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_full_text_editing_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"The quick brown cat jumps over the sleepy dog\" 0 9 (category sentence-start)) 16 35 5 10 1 46 t sentence-start t 45)""#
     ]];
@@ -49,8 +46,6 @@ fn divergence_full_text_editing_pipeline() {
 
 #[test]
 fn divergence_eieio_lifecycle_with_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"test\" (created modified saved) nil 6 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -87,8 +82,6 @@ fn divergence_eieio_lifecycle_with_closures() {
 
 #[test]
 fn divergence_buffer_churn_with_overlays_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -120,8 +113,6 @@ fn divergence_buffer_churn_with_overlays_markers() {
 
 #[test]
 fn divergence_nested_macro_eval_apply() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 t 21 t t t 22 t 12 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -147,8 +138,6 @@ fn divergence_nested_macro_eval_apply() {
 
 #[test]
 fn divergence_error_recovery_full_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((body1 cleanup body2 cleanup \"error: error\" body3 cleanup \"error: arith-error\") (body1 cleanup body2 cleanup \"error: error\" body3 cleanup \"error: arith-error\") (cleanup body2 cleanup \"error: error\" body3 cleanup \"error: arith-error\") nil (\"error: arith-error\") (body3 cleanup \"error: arith-error\") t)""#
     ]];
@@ -179,8 +168,6 @@ fn divergence_error_recovery_full_stack() {
 
 #[test]
 fn divergence_keymap_hierarchy_command_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (test-cmd-c-xxx test-cmd-b-xxx test-cmd-c-xxx t t t nil t)""#
     ]];
@@ -213,8 +200,6 @@ fn divergence_keymap_hierarchy_command_lookup() {
 
 #[test]
 fn divergence_textprop_overlay_undo_full_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"AAAAXXX-BBBB-CCCC-DDDD-EEEEYYY\" 0 3 (face italic) 12 16 (face underline)) #(\"AAAAXXX-BBBB-CCCC-DDDD-EEEE\" 0 3 (face italic) 12 16 (face underline)) #(\"AAAAXXX-BBBB-CCCC-DDDD-EEEE\" 0 3 (face italic) 12 16 (face underline)) 5 12 5 5 12 italic t bold)""#
     ]];
@@ -250,8 +235,6 @@ fn divergence_textprop_overlay_undo_full_cycle() {
 
 #[test]
 fn divergence_closure_eval_obarray_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function every)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -279,8 +262,6 @@ fn divergence_closure_eval_obarray_deep() {
 
 #[test]
 fn divergence_multibyte_regex_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable s1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -309,8 +290,6 @@ fn divergence_multibyte_regex_replace_undo() {
 
 #[test]
 fn divergence_condition_case_with_overlays_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 25)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -2,12 +2,9 @@
 //! Tests register operations with EIEIO objects, markers, and text property preservation.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_copy_to_register_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer rg1> 6 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -65,8 +62,6 @@ fn combo_eieio_copy_to_register_with_props() {
 
 #[test]
 fn combo_eieio_register_rectangle_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -132,8 +127,6 @@ fn combo_eieio_register_rectangle_with_markers() {
 
 #[test]
 fn combo_eieio_register_narrow_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -202,8 +195,6 @@ fn combo_eieio_register_narrow_interaction() {
 
 #[test]
 fn combo_eieio_register_marker_point_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -264,8 +255,6 @@ fn combo_eieio_register_marker_point_restore() {
 
 #[test]
 fn combo_eieio_register_window_config_save_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer rg5> 3 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

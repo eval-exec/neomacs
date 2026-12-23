@@ -1,15 +1,11 @@
 //! Oracle parity tests for `format` with thorough parameter coverage.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_format_percent_d_integers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"42\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%d" 42)"#, expect);
     let expect = expect_test::expect![[r#""OK \"-42\"""#]];
@@ -20,8 +16,6 @@ fn oracle_prop_format_percent_d_integers() {
 
 #[test]
 fn oracle_prop_format_percent_s_various_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%s" "hello")"#, expect);
     let expect = expect_test::expect![[r#""OK \"42\"""#]];
@@ -38,8 +32,6 @@ fn oracle_prop_format_percent_s_various_types() {
 
 #[test]
 fn oracle_prop_format_percent_S_prin1_style() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"\\\"hello\\\"\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%S" "hello")"#, expect);
     let expect = expect_test::expect![[r#""OK \"42\"""#]];
@@ -50,8 +42,6 @@ fn oracle_prop_format_percent_S_prin1_style() {
 
 #[test]
 fn oracle_prop_format_padding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"        42\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%10d" 42)"#, expect);
     let expect = expect_test::expect![[r#""OK \"42        |\"""#]];
@@ -66,8 +56,6 @@ fn oracle_prop_format_padding() {
 
 #[test]
 fn oracle_prop_format_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"3.140000\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%f" 3.14)"#, expect);
     let expect = expect_test::expect![[r#""OK \"3.14\"""#]];
@@ -82,8 +70,6 @@ fn oracle_prop_format_float() {
 
 #[test]
 fn oracle_prop_format_hex_octal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"ff\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%x" 255)"#, expect);
     let expect = expect_test::expect![[r#""OK \"FF\"""#]];
@@ -98,8 +84,6 @@ fn oracle_prop_format_hex_octal() {
 
 #[test]
 fn oracle_prop_format_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"A\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "%c" 65)"#, expect);
     let expect = expect_test::expect![[r#""OK \"A\"""#]];
@@ -110,8 +94,6 @@ fn oracle_prop_format_char() {
 
 #[test]
 fn oracle_prop_format_multiple_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"Name: Alice, Age: 30, Score: 95.5\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(format "Name: %s, Age: %d, Score: %.1f" "Alice" 30 95.5)"#,
@@ -126,8 +108,6 @@ fn oracle_prop_format_multiple_args() {
 
 #[test]
 fn oracle_prop_format_percent_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"100%\"""#]];
     crate::common::assert_oracle_parity_expect(r#"(format "100%%")"#, expect);
     let expect = expect_test::expect![[r#""OK \"50%\"""#]];
@@ -136,8 +116,6 @@ fn oracle_prop_format_percent_literal() {
 
 #[test]
 fn oracle_prop_format_no_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"plain text\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(format "plain text")"#, expect);
     assert_ok_eq(r#""plain text""#, &o, &n);
@@ -145,8 +123,6 @@ fn oracle_prop_format_no_args() {
 
 #[test]
 fn oracle_prop_format_complex_template() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(format "[%04d] %-15s %+8.2f (%s)"
                           7 "transaction" -42.5 "pending")"####;
     let expect = expect_test::expect![[r#""OK \"[0007] transaction       -42.50 (pending)\"""#]];
@@ -160,8 +136,6 @@ proptest! {
     fn oracle_prop_format_d_proptest(
         n in -10000i64..10000i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(r#"(format "%d" {})"#, n);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
         prop_assert_eq!(neovm.as_str(), oracle.as_str());
@@ -171,8 +145,6 @@ proptest! {
     fn oracle_prop_format_x_proptest(
         n in 0u32..65536u32,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(r#"(format "%x" {})"#, n);
         let (oracle, neovm) = eval_oracle_and_neovm(&form);
         prop_assert_eq!(neovm.as_str(), oracle.as_str());

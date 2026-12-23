@@ -25,8 +25,11 @@
 //!   center (process scope) and the distributed center (session and user
 //!   scopes), publishes directly.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+use cosmic_text::{WeightAxis, WeightAxisLookup};
 
 #[cfg(any(target_os = "linux", windows, test))]
 mod tracker;
@@ -118,8 +121,75 @@ enum SnapshotSlot {
     Unbuilt,
     Built {
         publication: Publication,
-        database: Arc<fontdb::Database>,
+        snapshot: CatalogSnapshot,
     },
+}
+
+/// One publication's catalog, with what is known about its faces.
+///
+/// The weight axes describe exactly this database's face ids, so the two
+/// travel together: a font system copies the database and answers weight
+/// axes from the same snapshot.
+#[derive(Clone)]
+pub(crate) struct CatalogSnapshot {
+    pub(crate) database: Arc<fontdb::Database>,
+    pub(crate) weight_axes: Arc<CatalogWeightAxes>,
+}
+
+/// The `wght` axis of every face of one snapshot, read once for the snapshot.
+///
+/// Weight matching ranks every face by weight distance, and a face's
+/// distance depends on its axis. Unanswered, each font system reads each face
+/// on its first ranking: one open, map and parse of every font file, per font
+/// system. A snapshot's axes are instead read once, on a background thread
+/// started when the snapshot is built. Until that sweep finishes this answers
+/// nothing, and a font system reads the faces it needs as before.
+#[derive(Debug, Default)]
+pub(crate) struct CatalogWeightAxes(OnceLock<HashMap<fontdb::ID, WeightAxis>>);
+
+impl CatalogWeightAxes {
+    /// Read every face's axis, unless that has been done. A call made while
+    /// another thread reads waits for that reading.
+    pub(crate) fn sweep(&self, database: &fontdb::Database) {
+        self.0.get_or_init(|| {
+            let started = std::time::Instant::now();
+            let axes: HashMap<_, _> = database
+                .faces()
+                .map(|face| {
+                    let axis = database
+                        .with_face_data(face.id, WeightAxis::of_face_data)
+                        .unwrap_or(WeightAxis::Fixed);
+                    (face.id, axis)
+                })
+                .collect();
+            tracing::debug!(
+                target: "font_catalog",
+                faces = axes.len(),
+                elapsed_us = started.elapsed().as_micros(),
+                "font catalog weight axes read"
+            );
+            axes
+        });
+    }
+
+    /// Read the axes on a new thread. If the thread cannot start, font
+    /// systems read the faces they need themselves.
+    fn sweep_in_background(self: &Arc<Self>, database: &Arc<fontdb::Database>) {
+        let axes = Arc::clone(self);
+        let database = Arc::clone(database);
+        if let Err(error) = std::thread::Builder::new()
+            .name("font-catalog-axes".into())
+            .spawn(move || axes.sweep(&database))
+        {
+            tracing::debug!(target: "font_catalog", %error, "font catalog weight axes thread unavailable");
+        }
+    }
+}
+
+impl WeightAxisLookup for CatalogWeightAxes {
+    fn weight_axis(&self, id: fontdb::ID) -> Option<WeightAxis> {
+        self.0.get()?.get(&id).copied()
+    }
 }
 
 /// One discovered catalog per change publication.
@@ -142,26 +212,39 @@ impl<'a> CatalogSnapshots<'a> {
         }
     }
 
-    /// The catalog of the current publication, discovering it at most once.
-    pub(crate) fn database<E>(
+    /// The snapshot of the current publication, discovering it at most once.
+    /// Building a snapshot starts reading its faces' weight axes.
+    pub(crate) fn snapshot<E>(
         &self,
         discover: impl FnOnce() -> Result<fontdb::Database, E>,
-    ) -> Result<Arc<fontdb::Database>, E> {
+    ) -> Result<CatalogSnapshot, E> {
         let mut slot = self.lock();
         let publication = self.changes.current();
         match &*slot {
             SnapshotSlot::Built {
                 publication: built,
-                database,
-            } if *built == publication => return Ok(Arc::clone(database)),
+                snapshot,
+            } if *built == publication => return Ok(snapshot.clone()),
             SnapshotSlot::Built { .. } | SnapshotSlot::Unbuilt => {}
         }
-        let database = Arc::new(discover()?);
+        let snapshot = CatalogSnapshot {
+            database: Arc::new(discover()?),
+            weight_axes: Arc::default(),
+        };
+        snapshot.weight_axes.sweep_in_background(&snapshot.database);
         *slot = SnapshotSlot::Built {
             publication,
-            database: Arc::clone(&database),
+            snapshot: snapshot.clone(),
         };
-        Ok(database)
+        Ok(snapshot)
+    }
+
+    /// The catalog of the current publication, discovering it at most once.
+    pub(crate) fn database<E>(
+        &self,
+        discover: impl FnOnce() -> Result<fontdb::Database, E>,
+    ) -> Result<Arc<fontdb::Database>, E> {
+        self.snapshot(discover).map(|snapshot| snapshot.database)
     }
 
     fn lock(&self) -> MutexGuard<'_, SnapshotSlot> {
@@ -170,6 +253,32 @@ impl<'a> CatalogSnapshots<'a> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// Discover the current publication into SNAPSHOTS on a new thread.
+///
+/// The thread takes the slot like any owner, so an owner that arrives while
+/// it runs waits for this discovery instead of starting its own, and every
+/// later owner of the same publication shares the result. The handle yields
+/// what [`CatalogSnapshots::database`] returned; dropping it detaches the
+/// thread.
+pub(crate) fn spawn_discovery_ahead<E: Send + 'static>(
+    snapshots: &'static CatalogSnapshots<'static>,
+    discover: impl FnOnce() -> Result<fontdb::Database, E> + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<Result<Arc<fontdb::Database>, E>>> {
+    std::thread::Builder::new()
+        .name("font-catalog-ahead".into())
+        .spawn(move || {
+            let started = std::time::Instant::now();
+            let database = snapshots.database(discover);
+            tracing::debug!(
+                target: "font_catalog",
+                faces = database.as_ref().map(|database| database.len()).ok(),
+                elapsed_us = started.elapsed().as_micros(),
+                "font catalog discovered ahead of its first owner"
+            );
+            database
+        })
 }
 
 /// The process's change counter. Its only publisher is the monitor inside
@@ -212,13 +321,22 @@ impl NativeCatalog {
         CHANGES.current()
     }
 
-    /// The current publication's catalog, discovered at most once per
+    /// The current publication's snapshot, discovered at most once per
     /// publication for the whole process.
-    pub(crate) fn database<E>(
+    pub(crate) fn snapshot<E>(
         &self,
         discover: impl FnOnce() -> Result<fontdb::Database, E>,
-    ) -> Result<Arc<fontdb::Database>, E> {
-        SNAPSHOTS.database(discover)
+    ) -> Result<CatalogSnapshot, E> {
+        SNAPSHOTS.snapshot(discover)
+    }
+
+    /// Start discovering the current publication's catalog on a background
+    /// thread; see [`spawn_discovery_ahead`].
+    pub(crate) fn discover_ahead<E: Send + 'static>(
+        &self,
+        discover: impl FnOnce() -> Result<fontdb::Database, E> + Send + 'static,
+    ) -> std::io::Result<std::thread::JoinHandle<Result<Arc<fontdb::Database>, E>>> {
+        spawn_discovery_ahead(&SNAPSHOTS, discover)
     }
 
     /// Check the native catalog now instead of at the monitor's next

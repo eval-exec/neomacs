@@ -2,12 +2,10 @@
 //! Refresh only via NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1 in the PID sandbox.
 
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 const GREEN: &[(&str, &str)] = &[("NEOVM_THREADS", "green")];
 
 #[test]
 fn forwarded_integer_alias_accepts_a_valid_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"
 (progn
@@ -39,7 +37,6 @@ fn forwarded_integer_alias_accepts_a_valid_binding() {
 
 #[test]
 fn forwarded_boolean_alias_normalizes_a_truthy_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"
 (progn
@@ -71,7 +68,6 @@ fn forwarded_boolean_alias_normalizes_a_truthy_binding() {
 
 #[test]
 fn forwarded_alias_reports_its_native_type_error_on_resume() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"
 (progn
@@ -105,7 +101,6 @@ fn forwarded_alias_reports_its_native_type_error_on_resume() {
 
 #[test]
 fn an_alias_retargeted_by_its_running_owner_keeps_gnu_saved_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"
 (progn
@@ -147,7 +142,6 @@ fn an_alias_retargeted_by_its_running_owner_keeps_gnu_saved_values() {
 // and crash evidence are recorded in tmp/3e-oracles-turn2/results.json.
 #[test]
 fn a_caught_constant_alias_error_allows_repeated_yields_without_a_peer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"
 (progn
@@ -186,7 +180,6 @@ fn a_caught_constant_alias_error_allows_repeated_yields_without_a_peer() {
 
 #[test]
 fn a_caught_constant_alias_failure_repeats_across_real_handoffs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"
 (progn

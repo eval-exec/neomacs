@@ -3,8 +3,6 @@
 //! nested scope capture, complex init expressions,
 //! state encapsulation, and mutual references through closures.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_let_many_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // 15 bindings, using arithmetic on them
     let form = r#"(let ((a 1) (b 2) (c 3) (d 4) (e 5)
                         (f 6) (g 7) (h 8) (i 9) (j 10)
@@ -40,8 +36,6 @@ fn oracle_prop_let_many_bindings() {
 
 #[test]
 fn oracle_prop_let_parallel_binding_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate that let bindings are computed in parallel from outer scope.
     // Swap values using let (impossible with let* without a temp):
     let form = r#"(let ((x 10) (y 20))
@@ -55,8 +49,6 @@ fn oracle_prop_let_parallel_binding_order() {
 
 #[test]
 fn oracle_prop_let_parallel_binding_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple cascading swaps and the outer values remain intact
     let form = r#"(let ((a 1) (b 2) (c 3))
       (let ((new-a (+ b c))    ;; 5
@@ -75,8 +67,6 @@ fn oracle_prop_let_parallel_binding_complex() {
 
 #[test]
 fn oracle_prop_let_nil_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Bare symbol in let binding list binds to nil
     let form = r#"(let (a b c (d 42) e)
       (list a b c d e
@@ -88,8 +78,6 @@ fn oracle_prop_let_nil_bindings() {
 
 #[test]
 fn oracle_prop_let_nil_binding_then_setq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Start as nil, mutate within body
     let form = r#"(let (result count)
       (setq count 0)
@@ -107,8 +95,6 @@ fn oracle_prop_let_nil_binding_then_setq() {
 
 #[test]
 fn oracle_prop_let_shadowing_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three-level shadowing: each level sees its own x
     let form = r#"(let ((x 'outer)
                         (log nil))
@@ -134,8 +120,6 @@ fn oracle_prop_let_shadowing_deep() {
 
 #[test]
 fn oracle_prop_let_closure_scope_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each closure captures a different value of 'val'
     let form = r#"(let ((makers nil))
       ;; Build a list of closures, each capturing a different val
@@ -156,8 +140,6 @@ fn oracle_prop_let_closure_scope_capture() {
 
 #[test]
 fn oracle_prop_let_adder_factory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Factory pattern: each let level creates an adder with captured offset
     let form = r#"(let ((adders nil))
       (dolist (offset '(1 5 10 100))
@@ -179,8 +161,6 @@ fn oracle_prop_let_adder_factory() {
 
 #[test]
 fn oracle_prop_let_complex_init_expressions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Init expressions involve mapcar, apply, funcall, conditionals
     let form = r#"(let ((data '(3 1 4 1 5 9 2 6)))
       (let ((sorted (sort (copy-sequence data) #'<))
@@ -216,8 +196,6 @@ fn oracle_prop_let_complex_init_expressions() {
 
 #[test]
 fn oracle_prop_let_state_encapsulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Emulate an object with private state using let-over-lambda
     let form = r#"(let ((make-counter
                    (lambda (initial)

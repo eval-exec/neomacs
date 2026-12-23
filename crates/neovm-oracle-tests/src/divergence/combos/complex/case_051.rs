@@ -1,11 +1,9 @@
 //! Complex combo batch 51 — continued fresh subsystem edges + MEGA combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx51_ibuffer_format_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx51_ibuffer_format_basic() {
 
 #[test]
 fn div_cx51_view_mode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_cx51_view_mode_basic() {
 
 #[test]
 fn div_cx51_bookmark_set_jump_with_annotation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Buffer not visiting a file or directory\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -66,7 +62,6 @@ fn div_cx51_bookmark_set_jump_with_annotation() {
 
 #[test]
 fn div_cx51_with_temp_message_format_args_extends() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -81,7 +76,6 @@ fn div_cx51_with_temp_message_format_args_extends() {
 
 #[test]
 fn div_cx51_abbrev_expansion_count_persist_across_expansions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function abbrev-expansion-count)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +99,6 @@ fn div_cx51_abbrev_expansion_count_persist_across_expansions() {
 
 #[test]
 fn div_cx51_cl_loop_complex_accumulators_into_finally() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +117,6 @@ fn div_cx51_cl_loop_complex_accumulators_into_finally() {
 
 #[test]
 fn div_cx51_format_spec_with_complex_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +133,6 @@ fn div_cx51_format_spec_with_complex_values() {
 
 #[test]
 fn div_cx51_elide_head() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -159,7 +150,6 @@ fn div_cx51_elide_head() {
 
 #[test]
 fn div_cx51_refill_mode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"the quick brown fox\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +167,6 @@ fn div_cx51_refill_mode_basic() {
 
 #[test]
 fn div_cx51_subword_forward_word_multiple_with_marker_tracking_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((3 1) (8 1) (12 1) (15 1) (20 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +189,6 @@ fn div_cx51_subword_forward_word_multiple_with_marker_tracking_mega() {
 
 #[test]
 fn div_cx51_superword_backward_word_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (errored . args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -224,7 +212,6 @@ fn div_cx51_superword_backward_word_marker_overlay_narrow_mega() {
 
 #[test]
 fn div_cx51_process_output_decode_encode_narrow_buffer_hash_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"PREcafé世界\\n\" 15 \"PREcafé世界\\n\" t \"995fb302062d04e724e608f29185652d\")""#
     ]];
@@ -265,7 +252,6 @@ fn div_cx51_process_output_decode_encode_narrow_buffer_hash_mega() {
 
 #[test]
 fn div_cx51_undo_redo_textprop_overlay_evaporate_display_marker_narrow_full_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -302,7 +288,6 @@ fn div_cx51_undo_redo_textprop_overlay_evaporate_display_marker_narrow_full_mega
 
 #[test]
 fn div_cx51_weak_hash_key_eviction_multiple_types_gc_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -320,7 +305,6 @@ fn div_cx51_weak_hash_key_eviction_multiple_types_gc_mega() {
 
 #[test]
 fn div_cx51_cl_defmethod_combination_and_or_progn_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Unsupported qualifiers in function neo-cx51-and-fn: (and)\")""#
     ]];
@@ -349,7 +333,6 @@ fn div_cx51_cl_defmethod_combination_and_or_progn_mega() {
 
 #[test]
 fn div_cx51_json_null_true_false_encoding_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"{\\\"null_val\\\":\\\"null\\\",\\\"true_val\\\":true,\\\"false_val\\\":\\\"json-false\\\"}\" ((a) (b . t) (c . :json-false)))""#
     ]];
@@ -367,7 +350,6 @@ fn div_cx51_json_null_true_false_encoding_mega() {
 
 #[test]
 fn div_cx51_read_from_string_nested_quote_backquote_comma_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (('a 'b) ``x #'sym (1 5 6) (1 2 3 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -384,7 +366,6 @@ fn div_cx51_read_from_string_nested_quote_backquote_comma_mega() {
 
 #[test]
 fn div_cx51_coding_system_base_all_common_codings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (utf-8 utf-8 utf-8 utf-8 utf-8-auto utf-8-with-signature utf-8-with-signature iso-latin-1 iso-latin-1 iso-latin-1 utf-16 utf-16be utf-16le utf-16be-with-signature no-conversion raw-text emacs-mule undecided)""#
     ]];
@@ -403,7 +384,6 @@ fn div_cx51_coding_system_base_all_common_codings() {
 
 #[test]
 fn div_cx51_window_margins_fringes_vscroll_hscroll_combined_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((3 . 2) (0 0 nil nil) 2 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -428,7 +408,6 @@ fn div_cx51_window_margins_fringes_vscroll_hscroll_combined_mega() {
 
 #[test]
 fn div_cx51_process_kill_then_buffer_content_preserved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"PREEXISToutput\\n\\nProcess neo-cx51-pk finished\\n\" \"PREEXISToutput\\n\\nProcess neo-cx51-pk finished\\n\" nil)""#
     ]];

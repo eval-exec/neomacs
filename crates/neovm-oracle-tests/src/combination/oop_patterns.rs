@@ -3,8 +3,6 @@
 //! method dispatch tables, mixin composition, and observer/event
 //! emitter pattern.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_oop_plist_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // "Objects" are plists; "methods" are functions that take a plist as self.
     // Demonstrates constructor, field access, and immutable update.
     let form = r#"(let ((make-point
@@ -54,8 +50,6 @@ fn oracle_prop_oop_plist_objects() {
 
 #[test]
 fn oracle_prop_oop_closure_encapsulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A bank account: balance is truly private, only accessible via
     // deposit/withdraw/balance closures.
     let form = r#"(let ((make-account
@@ -101,8 +95,6 @@ fn oracle_prop_oop_closure_encapsulation() {
 
 #[test]
 fn oracle_prop_oop_prototype_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Objects are alists with a special __proto__ key pointing to parent.
     // Lookup walks the chain. Demonstrates property shadowing.
     let form = r#"(let ((obj-get nil)
@@ -169,8 +161,6 @@ fn oracle_prop_oop_prototype_chain() {
 
 #[test]
 fn oracle_prop_oop_method_dispatch_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A class-like system: methods stored in a hash table keyed by
     // (class . method-name). Dispatch finds method for object's class.
     let form = r#"(let ((methods (make-hash-table :test 'equal))
@@ -226,8 +216,6 @@ fn oracle_prop_oop_method_dispatch_table() {
 
 #[test]
 fn oracle_prop_oop_mixin_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mixins as alists of (method-name . function).
     // Composing mixins merges their methods. Last mixin wins on conflict.
     let form = r#"(let ((make-mixin
@@ -303,8 +291,6 @@ fn oracle_prop_oop_mixin_pattern() {
 
 #[test]
 fn oracle_prop_oop_event_emitter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Event emitter: register listeners for named events, emit events
     // with data, listeners called in registration order.
     let form = r#"(let ((make-emitter

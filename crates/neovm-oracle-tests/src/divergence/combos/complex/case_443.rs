@@ -9,12 +9,10 @@
 //! extreme year edge, process-connection-type pipe vs pty exit.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// eight-bit: decode then recode roundtrip.
 #[test]
 fn div_cx443_eightbit_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 10 5 t t 5 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((raw (unibyte-string 128 129 130 200 255))
@@ -30,7 +28,6 @@ fn div_cx443_eightbit_roundtrip() {
 /// display column: multiple adjacent display props.
 #[test]
 fn div_cx443_display_column_multiple_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (13 1 4 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -49,7 +46,6 @@ fn div_cx443_display_column_multiple_props() {
 /// overlay-lists after undo operations.
 #[test]
 fn div_cx443_overlay_lists_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -69,7 +65,6 @@ fn div_cx443_overlay_lists_undo() {
 /// case-fold: char-range regex with Greek lowercase.
 #[test]
 fn div_cx443_casefold_char_range_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"ΠΡΣΤΥΦΧΨΩ\" nil 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -85,7 +80,6 @@ fn div_cx443_casefold_char_range_regex() {
 /// string-collate: all ASCII chars in various orders.
 #[test]
 fn div_cx443_string_collate_all_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"0\" \"1\" \"a\" \"A\" \"b\" \"B\" \"z\" \"Z\") (\"0\" \"1\" \"A\" \"B\" \"Z\" \"a\" \"b\" \"z\"))""#
     ]];
@@ -100,7 +94,6 @@ fn div_cx443_string_collate_all_ascii() {
 /// time-add large duration (overflow edge).
 #[test]
 fn div_cx443_time_add_large() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4857685200 33240085200)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((t1 (encode-time 0 0 0 1 1 2024 nil)))
@@ -113,7 +106,6 @@ fn div_cx443_time_add_large() {
 /// process stubs: make-process-nw, make-serial-process (likely stubs).
 #[test]
 fn div_cx443_process_stub_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (#<process cx443-p> #<process cx443-n>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case e (make-pipe-process :name "cx443-p") (error (car e)))
@@ -125,7 +117,6 @@ fn div_cx443_process_stub_variants() {
 /// detect-coding-string on binary/random bytes.
 #[test]
 fn div_cx443_detect_coding_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((undecided) (no-conversion) (utf-8 iso-latin-1 emacs-mule in-is13194-devanagari utf-8-auto utf-8-with-signature japanese-shift-jis chinese-big5 iso-2022-8bit-ss2))""#
     ]];
@@ -140,7 +131,6 @@ fn div_cx443_detect_coding_binary() {
 /// features: check if common features are present.
 #[test]
 fn div_cx443_features_common() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (featurep 'emacs) (featurep 'regexp-opt) (featurep 'font-lock)
@@ -152,7 +142,6 @@ fn div_cx443_features_common() {
 /// split-char on each ASCII character.
 #[test]
 fn div_cx443_split_char_all_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((ascii 65) (ascii 66) (ascii 48))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -165,7 +154,6 @@ fn div_cx443_split_char_all_ascii() {
 /// frame parameters after frame deletion.
 #[test]
 fn div_cx443_frame_parameter_after_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK mono""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -179,7 +167,6 @@ fn div_cx443_frame_parameter_after_delete() {
 /// pos-visible-in-window-p with partially scrolled window.
 #[test]
 fn div_cx443_pos_visible_scrolled() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -193,7 +180,6 @@ fn div_cx443_pos_visible_scrolled() {
 /// encode-time extreme year edge.
 #[test]
 fn div_cx443_encode_time_extreme_year() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((0 18000) (32744 24016) (62598 40272) (3866131 21584))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -208,7 +194,6 @@ fn div_cx443_encode_time_extreme_year() {
 /// pipe vs pty process exit status.
 #[test]
 fn div_cx443_process_pipe_pty_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case e
@@ -226,7 +211,6 @@ fn div_cx443_process_pipe_pty_exit() {
 /// replace-regexp with complex backreference.
 #[test]
 fn div_cx443_replace_regexp_backref_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"123_abc 456_def\" \"123_αβγ\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))

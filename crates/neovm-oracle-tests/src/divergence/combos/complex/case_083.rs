@@ -3,11 +3,9 @@
 //! time-less-p, time-to-days, and parse-time-string edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx83_encode_decode_time_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (30 45 12 15 6 2024 6 t -14400)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_cx83_encode_decode_time_roundtrip() {
 
 #[test]
 fn div_cx83_format_time_string_various_formats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"2024-01-01\" \"00:00:00\" \"2024-01-01T00:00:00-0500\" \"Monday, January 01, 2024\" \"001\" \"00\" \"01\")""#
     ]];
@@ -50,7 +47,6 @@ fn div_cx83_format_time_string_various_formats() {
 
 #[test]
 fn div_cx83_time_arithmetic_add_subtract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((0 0 13 15 6 2024 6 t -14400) (0 0 11 15 6 2024 6 t -14400) (0 30 12 15 6 2024 6 t -14400) t t t)""#
     ]];
@@ -73,7 +69,6 @@ fn div_cx83_time_arithmetic_add_subtract() {
 
 #[test]
 fn div_cx83_parse_time_string_formats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((2024 6 15 nil nil nil) (2024 6 15 12 30 0) (2024 6 15 12 30 45) (2024 6 15 12 30 45) (2024 6 15 nil nil nil) (2024 6 15 nil nil nil) (2024 6 15 nil nil nil))""#
     ]];
@@ -103,7 +98,6 @@ fn div_cx83_parse_time_string_formats() {
 
 #[test]
 fn div_cx83_time_to_days_and_to_seconds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (738886 1704085200.0 1704085200.0 738888)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -119,7 +113,6 @@ fn div_cx83_time_to_days_and_to_seconds() {
 
 #[test]
 fn div_cx83_current_time_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -137,7 +130,6 @@ fn div_cx83_current_time_structure() {
 
 #[test]
 fn div_cx83_format_time_string_with_zone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = crate::common::host_expect!(
         LinuxGnu => r#""OK (\"12:00 GMT\" \"12:00 +0000\" \"07:00 -05\" \"13:00 +0100\")""#,
         MacosDarwin => r#""OK (\"12:00 UTC\" \"12:00 +0000\" \"07:00 -05\" \"13:00 +0100\")""#,
@@ -156,7 +148,6 @@ fn div_cx83_format_time_string_with_zone() {
 
 #[test]
 fn div_cx83_iso8601_parse_and_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +174,6 @@ fn div_cx83_iso8601_parse_and_format() {
 
 #[test]
 fn div_cx83_time_difference_in_units() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2775600.0 46260.0 771.0 32.125)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -201,7 +191,6 @@ fn div_cx83_time_difference_in_units() {
 
 #[test]
 fn div_cx83_time_with_fractional_seconds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((t t t t t) (0 . 1000000) \"00.000\" \"00.000000\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -226,7 +215,6 @@ fn div_cx83_time_with_fractional_seconds() {
 
 #[test]
 fn div_cx83_format_time_with_padding_and_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"5\" \" 5\" \"05\" \"5\" \" 5\" \"MAY\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -244,7 +232,6 @@ fn div_cx83_format_time_with_padding_and_flags() {
 
 #[test]
 fn div_cx83_time_loop_arithmetic_with_marker_overlay_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

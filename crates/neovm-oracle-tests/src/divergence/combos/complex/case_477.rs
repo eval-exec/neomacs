@@ -1,10 +1,8 @@
 /// Batch 477: yaml, toml, json-mode, xml, nxml, markdown, rst, reStructuredText.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx477_yaml_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"yaml-mode\")""#
     ]];
@@ -18,7 +16,6 @@ fn div_cx477_yaml_basic() {
 
 #[test]
 fn div_cx477_toml_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"toml-mode\")""#
     ]];
@@ -32,7 +29,6 @@ fn div_cx477_toml_basic() {
 
 #[test]
 fn div_cx477_json_mode_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"json-mode\")""#
     ]];
@@ -46,7 +42,6 @@ fn div_cx477_json_mode_basic() {
 
 #[test]
 fn div_cx477_nxml_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'nxml-mode)
@@ -58,7 +53,6 @@ fn div_cx477_nxml_basic() {
 
 #[test]
 fn div_cx477_xml_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"xml-mode\")""#
     ]];
@@ -72,7 +66,6 @@ fn div_cx477_xml_basic() {
 
 #[test]
 fn div_cx477_markdown_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"markdown-mode\")""#
     ]];
@@ -86,7 +79,6 @@ fn div_cx477_markdown_basic() {
 
 #[test]
 fn div_cx477_rst_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'rst)
@@ -98,7 +90,6 @@ fn div_cx477_rst_basic() {
 
 #[test]
 fn div_cx477_prolog_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'prolog)
@@ -110,7 +101,6 @@ fn div_cx477_prolog_basic() {
 
 #[test]
 fn div_cx477_sql_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'sql)
@@ -122,7 +112,6 @@ fn div_cx477_sql_basic() {
 
 #[test]
 fn div_cx477_scheme_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'cmuscheme)
@@ -134,7 +123,6 @@ fn div_cx477_scheme_basic() {
 
 #[test]
 fn div_cx477_lisp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'lisp-mode)
@@ -146,7 +134,6 @@ fn div_cx477_lisp_basic() {
 
 #[test]
 fn div_cx477_racket_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"racket-mode\")""#
     ]];
@@ -160,7 +147,6 @@ fn div_cx477_racket_basic() {
 
 #[test]
 fn div_cx477_haskell_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"haskell-mode\")""#
     ]];
@@ -174,7 +160,6 @@ fn div_cx477_haskell_basic() {
 
 #[test]
 fn div_cx477_ocaml_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"ocaml-mode\")""#
     ]];
@@ -188,7 +173,6 @@ fn div_cx477_ocaml_basic() {
 
 #[test]
 fn div_cx477_fsharp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"fsharp-mode\")""#
     ]];

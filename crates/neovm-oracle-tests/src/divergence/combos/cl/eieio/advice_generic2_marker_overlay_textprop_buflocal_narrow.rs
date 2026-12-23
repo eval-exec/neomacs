@@ -4,12 +4,9 @@
 //! with complex multi-method dispatch and buffer editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_adv2_before_after_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -96,8 +93,6 @@ fn combo_eieio_adv2_before_after_chain() {
 
 #[test]
 fn combo_eieio_adv2_around_wrapper() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -181,8 +176,6 @@ fn combo_eieio_adv2_around_wrapper() {
 
 #[test]
 fn combo_eieio_adv2_override_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -254,8 +247,6 @@ fn combo_eieio_adv2_override_restore() {
 
 #[test]
 fn combo_eieio_adv2_multi_fn_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -345,8 +336,6 @@ fn combo_eieio_adv2_multi_fn_chain() {
 
 #[test]
 fn combo_eieio_adv2_filter_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

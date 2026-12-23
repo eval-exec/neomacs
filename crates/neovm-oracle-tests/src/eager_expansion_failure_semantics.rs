@@ -8,14 +8,10 @@
 //! error aborts the load at the failing form.  A `throw` out of an expander
 //! is not an error and reaches the enclosing `catch`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// T1.1: a macro signals while a `defun` body is eagerly expanded, in a
 /// loaded file and in `eval-buffer` of a plain buffer.
 #[test]
 fn oracle_eager_expansion_failure_aborts_load_and_eval_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (let* ((dir (make-temp-file "neo-eager-" t))
        (file (expand-file-name "bad-expand.el" dir)))
@@ -51,8 +47,6 @@ fn oracle_eager_expansion_failure_aborts_load_and_eval_buffer() {
 /// the cycle and the outer expansion wraps the cycle error.
 #[test]
 fn oracle_eager_expansion_cycle_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (let* ((dir (make-temp-file "neo-eager-cycle-" t))
        (file (expand-file-name "cyc-a.el" dir)))
@@ -87,8 +81,6 @@ fn oracle_eager_expansion_cycle_error() {
 /// rest of the file never runs.
 #[test]
 fn oracle_eager_expansion_throw_reaches_enclosing_catch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (let* ((dir (make-temp-file "neo-eager-throw-" t))
        (file (expand-file-name "thr.el" dir)))

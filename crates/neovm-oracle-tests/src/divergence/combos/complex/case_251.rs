@@ -3,11 +3,9 @@
 //! `mapbacktrace` frame iteration in signal handlers.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx251_profiler_cpu_start_stop_sample() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx251_profiler_cpu_start_stop_sample() {
 
 #[test]
 fn div_cx251_profiler_memory_start_stop_sample() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -48,7 +45,6 @@ fn div_cx251_profiler_memory_start_stop_sample() {
 
 #[test]
 fn div_cx251_trace_function_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -67,7 +63,6 @@ fn div_cx251_trace_function_availability() {
 
 #[test]
 fn div_cx251_backtrace_frame_extraction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:outer-enter 42) (:mid-enter 42) (:inner 42) (:mid-exit 42) (:outer-exit 42))""#
     ]];
@@ -86,7 +81,6 @@ fn div_cx251_backtrace_frame_extraction() {
 
 #[test]
 fn div_cx251_mapbacktrace_in_signal_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +102,6 @@ fn div_cx251_mapbacktrace_in_signal_handler() {
 
 #[test]
 fn div_cx251_debug_on_entry_setup_cleanup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :ran""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +119,6 @@ fn div_cx251_debug_on_entry_setup_cleanup() {
 
 #[test]
 fn div_cx251_backtrace_buffer_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx251_backtrace_buffer_availability() {
 
 #[test]
 fn div_cx251_profiler_log_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +153,6 @@ fn div_cx251_profiler_log_functions() {
 
 #[test]
 fn div_cx251_ert_should_error_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((error \"boom\") (wrong-type-argument integerp \"x\") :no-error)""#
     ]];
@@ -182,7 +172,6 @@ fn div_cx251_ert_should_error_dispatch() {
 
 #[test]
 fn div_cx251_profiler_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

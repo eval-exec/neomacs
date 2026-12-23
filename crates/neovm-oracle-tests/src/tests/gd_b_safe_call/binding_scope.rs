@@ -1,9 +1,7 @@
 use super::ENVS;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_gd_b_safe_call_its_own_binding_is_outside_the_condition_handler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((old (symbol-function 'substitute-command-keys)) out)
   (unwind-protect
       (progn

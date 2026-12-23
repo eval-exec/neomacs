@@ -1,5 +1,5 @@
 //! Regexp passes over a generated 100 KB Emacs Lisp buffer: forward, folded,
-//! backward and `looking-at`.
+//! numbers, backward and `looking-at`.
 //!
 //! `search_shape` times one search of a seven-character buffer; these rows
 //! time the scanning between matches and the matcher itself, with the gap in

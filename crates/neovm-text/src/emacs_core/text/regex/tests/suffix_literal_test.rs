@@ -132,16 +132,16 @@ fn suffix_literal_scan_keeps_unencountered_ascii_translations_unfilled() {
     let baseline_warm = run(&baseline, &warm);
     assert_eq!(run(&cp, &warm), baseline_warm);
     assert_eq!(
-        cp.translate.as_ref().unwrap().byte[b'Q' as usize].get(),
+        cp.translate.as_ref().unwrap().byte_slot_raw_for_test(b'Q'),
         CASE_TRANSLATION_UNFILLED,
-        "a failed suffix scan must not freeze Q"
+        "a failed suffix scan must not populate Q's byte memo"
     );
     fold(table, 'Q', 'z');
     let changed = format!("{warm}ЖQ{}", "q".repeat(300));
     assert_eq!(run(&cp, &changed), run(&baseline, &changed));
     fold(table, 'Q', 'q');
-    // The baseline has now encountered Q and frozen its old translation;
-    // this assertion uses the exhaustive matcher of this pattern instead.
+    // Both `cp` and `baseline` invalidate their byte memos on char-table writes.
+    assert_eq!(run(&cp, &changed), run(&baseline, &changed));
     assert_exhaustive(&cp, changed.as_bytes(), 0, changed.len());
 }
 

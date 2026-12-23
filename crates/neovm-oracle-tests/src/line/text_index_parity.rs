@@ -10,11 +10,8 @@
 //! thresholds at zero to exercise small texts and every query. Expectations
 //! are populated by GNU with NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_text_index_forward_line_endpoints_and_shortages() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (mapcar
  (lambda (text)
@@ -38,7 +35,6 @@ fn oracle_prop_text_index_forward_line_endpoints_and_shortages() {
 
 #[test]
 fn oracle_prop_text_index_selective_counts_narrowed_multibyte_and_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (mapcar
  (lambda (multibyte)
@@ -79,7 +75,6 @@ fn oracle_prop_text_index_selective_counts_narrowed_multibyte_and_unibyte() {
 
 #[test]
 fn oracle_prop_text_index_queries_after_insertion_and_deletion_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (dotimes (_ 80) (insert "é\n中\rx\n"))
@@ -118,7 +113,6 @@ fn oracle_prop_text_index_queries_after_insertion_and_deletion_undo() {
 
 #[test]
 fn oracle_prop_text_index_queries_after_insert_file_contents_and_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((file (make-temp-file "neovm-line-index-gnu")))
   (unwind-protect
@@ -164,7 +158,6 @@ fn oracle_prop_text_index_queries_after_insert_file_contents_and_replace() {
 
 #[test]
 fn oracle_prop_text_index_queries_after_replace_buffer_contents() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((source (generate-new-buffer " *neovm-line-index-source*")))
   (unwind-protect

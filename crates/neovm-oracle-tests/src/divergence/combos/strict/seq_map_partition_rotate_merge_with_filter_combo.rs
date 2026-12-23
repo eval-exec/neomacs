@@ -4,11 +4,8 @@
 //! map-elt with default over list and hash-table maps.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_seq_partition_rotate_take_drop_keep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'seq)
 (list (seq-partition '(1 2 3 4 5 6 7) 3)
@@ -27,7 +24,6 @@ fn div_v8_seq_partition_rotate_take_drop_keep() {
 
 #[test]
 fn div_v8_map_merge_with_filter_keys_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'map)
 (let ((m1 (list (cons 'a 1) (cons 'b 2)))
@@ -53,7 +49,6 @@ fn div_v8_map_merge_with_filter_keys_values() {
 
 #[test]
 fn div_v8_map_apply_pairs_do_map_resize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'map)
 (let ((m (list (cons 'a 1) (cons 'b 2) (cons 'c 3))))

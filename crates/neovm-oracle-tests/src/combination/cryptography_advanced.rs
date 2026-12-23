@@ -5,8 +5,6 @@
 //! DJB2 and FNV-1a hash functions, HMAC construction, base64
 //! encode/decode, and hex encode/decode.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_crypto_adv_caesar_cipher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((caesar-encrypt
          (lambda (text shift)
            (let ((result nil))
@@ -75,8 +71,6 @@ fn oracle_prop_crypto_adv_caesar_cipher() {
 
 #[test]
 fn oracle_prop_crypto_adv_vigenere() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((vigenere-process
          (lambda (text key encrypt-p)
            (let ((result nil)
@@ -128,8 +122,6 @@ fn oracle_prop_crypto_adv_vigenere() {
 
 #[test]
 fn oracle_prop_crypto_adv_substitution_cipher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-cipher-alphabet
          ;; Build substitution alphabet from keyword:
          ;; keyword letters first (unique), then remaining letters
@@ -199,8 +191,6 @@ fn oracle_prop_crypto_adv_substitution_cipher() {
 
 #[test]
 fn oracle_prop_crypto_adv_xor_stream() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((xor-crypt
          (lambda (data key)
            (let ((result nil)
@@ -247,8 +237,6 @@ fn oracle_prop_crypto_adv_xor_stream() {
 
 #[test]
 fn oracle_prop_crypto_adv_hash_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((djb2
          (lambda (str)
            (let ((h 5381) (mask (1- (ash 1 28))))
@@ -297,8 +285,6 @@ fn oracle_prop_crypto_adv_hash_functions() {
 
 #[test]
 fn oracle_prop_crypto_adv_hmac_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((djb2
          (lambda (str)
            (let ((h 5381) (mask (1- (ash 1 28))))
@@ -346,8 +332,6 @@ fn oracle_prop_crypto_adv_hmac_construction() {
 
 #[test]
 fn oracle_prop_crypto_adv_base64() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use Emacs built-in base64-encode-string / base64-decode-string
     let form = r#"(list
   ;; Encode known values
@@ -384,8 +368,6 @@ fn oracle_prop_crypto_adv_base64() {
 
 #[test]
 fn oracle_prop_crypto_adv_hex_codec() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((hex-encode
          (lambda (str)
            (let ((result nil)
@@ -446,8 +428,6 @@ fn oracle_prop_crypto_adv_hex_codec() {
 
 #[test]
 fn oracle_prop_crypto_adv_stream_cipher_lcg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((stream-cipher
          ;; XOR plaintext with pseudo-random keystream from LCG
          (lambda (text seed)

@@ -1095,7 +1095,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.18.2"
-source = "git+https://github.com/neomacs-deps/cosmic-text?rev=5951ae9b0a4c794e594c56f596ba04e5f57416a1#5951ae9b0a4c794e594c56f596ba04e5f57416a1"
+source = "git+https://github.com/neomacs-deps/cosmic-text?rev=4d03b839bfbaf87c1a8426059b17208826c88b7f#4d03b839bfbaf87c1a8426059b17208826c88b7f"
 dependencies = [
  "bitflags 2.13.1",
  "fontdb",
@@ -3827,6 +3827,7 @@ dependencies = [
  "neomacs-diagnostics",
  "neomacs-display-protocol",
  "neomacs-display-runtime",
+ "neomacs-font-materializer",
  "neomacs-infra",
  "neomacs-layout-engine",
  "neomacs-terminfo",
@@ -4177,6 +4178,7 @@ dependencies = [
  "jpeg-encoder",
  "libc",
  "naga",
+ "neomacs-atomic-publish",
  "neomacs-display-protocol",
  "neomacs-font-materializer",
  "neomacs-infra",
@@ -4191,7 +4193,9 @@ dependencies = [
  "pollster",
  "resvg",
  "rustc-hash 2.1.3",
+ "sha2",
  "simplecss",
+ "strum",
  "svgtypes",
  "swash",
  "tempfile",
@@ -8633,7 +8637,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/neomacs-deps/wgpu?rev=d530b8adff7949b25674db58ec3fb8aab6ea8a96#d530b8adff7949b25674db58ec3fb8aab6ea8a96"
+source = "git+https://github.com/neomacs-deps/wgpu?rev=2bee14621e8ed55eb96bd44ffbe1bbe8ba1ea0c4#2bee14621e8ed55eb96bd44ffbe1bbe8ba1ea0c4"
 dependencies = [
  "android_system_properties",
  "arrayvec",

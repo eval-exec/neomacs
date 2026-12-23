@@ -4,8 +4,6 @@
 //! `maximize`, `minimize`, `while`, `until`, `when`, `unless`, `with`,
 //! `finally`, multiple `for` clauses (parallel iteration), destructuring.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_cl_loop_for_eq_then() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -56,8 +52,6 @@ fn oracle_prop_cl_loop_for_eq_then() {
 
 #[test]
 fn oracle_prop_cl_loop_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -95,8 +89,6 @@ fn oracle_prop_cl_loop_destructuring() {
 
 #[test]
 fn oracle_prop_cl_loop_while_until() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -145,8 +137,6 @@ fn oracle_prop_cl_loop_while_until() {
 
 #[test]
 fn oracle_prop_cl_loop_multiple_accumulators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -200,8 +190,6 @@ fn oracle_prop_cl_loop_multiple_accumulators() {
 
 #[test]
 fn oracle_prop_cl_loop_parallel_iteration_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -246,8 +234,6 @@ fn oracle_prop_cl_loop_parallel_iteration_complex() {
 
 #[test]
 fn oracle_prop_cl_loop_finally_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -289,8 +275,6 @@ fn oracle_prop_cl_loop_finally_clause() {
 
 #[test]
 fn oracle_prop_cl_loop_nconc_append_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list
@@ -329,8 +313,6 @@ fn oracle_prop_cl_loop_nconc_append_advanced() {
 
 #[test]
 fn oracle_prop_cl_loop_data_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (let ((transactions '((1 "Alice" "buy"  100)
@@ -397,8 +379,6 @@ fn oracle_prop_cl_loop_data_pipeline() {
 
 #[test]
 fn oracle_prop_cl_loop_nested_and_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'cl-lib)
   (list

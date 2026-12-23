@@ -5,8 +5,6 @@
 //! `abbrev-put`. Covers complex abbrev tables, nested lookups, properties,
 //! system abbrev tables, and edge cases.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,7 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_abbrev_table_creation_and_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--test-abbrev-tbl1 nil)
   (defvar neovm--test-abbrev-tbl2 nil)
@@ -47,7 +44,6 @@ fn oracle_prop_abbrev_table_creation_and_predicates() {
 
 #[test]
 fn oracle_prop_abbrev_define_abbrev_table_and_name_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn
@@ -79,7 +75,6 @@ fn oracle_prop_abbrev_define_abbrev_table_and_name_list() {
 
 #[test]
 fn oracle_prop_abbrev_define_and_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn
@@ -118,7 +113,6 @@ fn oracle_prop_abbrev_define_and_lookup() {
 
 #[test]
 fn oracle_prop_abbrev_get_put_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn
@@ -155,7 +149,6 @@ fn oracle_prop_abbrev_get_put_properties() {
 
 #[test]
 fn oracle_prop_abbrev_clear_abbrev_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn
@@ -189,7 +182,6 @@ fn oracle_prop_abbrev_clear_abbrev_table() {
 
 #[test]
 fn oracle_prop_abbrev_parent_table_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn
@@ -230,7 +222,6 @@ fn oracle_prop_abbrev_parent_table_chain() {
 
 #[test]
 fn oracle_prop_abbrev_system_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn
@@ -268,7 +259,6 @@ fn oracle_prop_abbrev_system_flag() {
 
 #[test]
 fn oracle_prop_abbrev_insert_abbrev_table_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn
@@ -301,7 +291,6 @@ fn oracle_prop_abbrev_insert_abbrev_table_description() {
 
 #[test]
 fn oracle_prop_abbrev_lifecycle_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn
@@ -343,7 +332,6 @@ fn oracle_prop_abbrev_lifecycle_operations() {
 
 #[test]
 fn oracle_prop_abbrev_table_with_initial_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (unwind-protect
       (progn

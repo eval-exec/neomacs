@@ -2,8 +2,6 @@
 //! `condition-case`, `signal`, `error`, `unwind-protect` in
 //! realistic combinations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_error_retry_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Retry pattern: try up to N times, recover from error
     let form = "(let ((attempt 0)
                       (max-retries 3)
@@ -33,8 +29,6 @@ fn oracle_prop_error_retry_pattern() {
 
 #[test]
 fn oracle_prop_error_cleanup_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple unwind-protect layers with cleanup tracking
     let form = "(let ((cleanup-log nil))
                   (condition-case nil
@@ -57,8 +51,6 @@ fn oracle_prop_error_cleanup_chain() {
 
 #[test]
 fn oracle_prop_error_selective_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Handle different error types differently
     let form = "(let ((handle-error
                        (lambda (err-type msg)
@@ -85,8 +77,6 @@ fn oracle_prop_error_selective_handling() {
 
 #[test]
 fn oracle_prop_error_in_mapcar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Collect errors while processing a list
     let form = "(let ((errors nil)
                       (results nil))
@@ -105,8 +95,6 @@ fn oracle_prop_error_in_mapcar() {
 
 #[test]
 fn oracle_prop_error_with_resource_management() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate resource acquire/release with error handling
     let form = "(let ((resources nil)
                       (log nil))
@@ -142,8 +130,6 @@ fn oracle_prop_error_with_resource_management() {
 
 #[test]
 fn oracle_prop_error_wrap_and_rethrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Wrap error with additional context
     let form = "(condition-case outer-err
                     (condition-case inner-err
@@ -159,8 +145,6 @@ fn oracle_prop_error_wrap_and_rethrow() {
 
 #[test]
 fn oracle_prop_error_accumulate_in_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Accumulate all errors from a processing loop
     let form = r#"(let ((items '("42" "bad" "7" "nope" "13"))
                         (successes nil)
@@ -185,8 +169,6 @@ fn oracle_prop_error_accumulate_in_loop() {
 
 #[test]
 fn oracle_prop_error_safe_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // State machine that handles errors at each transition
     let form = "(let ((state 'init)
                       (history nil)
@@ -225,8 +207,6 @@ fn oracle_prop_error_safe_state_machine() {
 
 #[test]
 fn oracle_prop_unwind_protect_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // unwind-protect returns the body value, not cleanup value
     let form = "(let ((log nil))
                   (let ((result

@@ -1,10 +1,8 @@
 /// Batch 459: eldoc, mode-line, header-line, paren, electric, visual-line deep.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx459_eldoc_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'eldoc)
@@ -18,7 +16,6 @@ fn div_cx459_eldoc_documentation() {
 
 #[test]
 fn div_cx459_mode_line_construct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -31,7 +28,6 @@ fn div_cx459_mode_line_construct() {
 
 #[test]
 fn div_cx459_show_paren_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified] [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -48,7 +44,6 @@ fn div_cx459_show_paren_match() {
 
 #[test]
 fn div_cx459_electric_pair_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"([\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'elec-pair)
@@ -63,7 +58,6 @@ fn div_cx459_electric_pair_insert() {
 
 #[test]
 fn div_cx459_visual_line_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -78,7 +72,6 @@ fn div_cx459_visual_line_fill() {
 
 #[test]
 fn div_cx459_electric_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"(defun foo ()\\n  \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -92,7 +85,6 @@ fn div_cx459_electric_indent() {
 
 #[test]
 fn div_cx459_global_display_line_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'display-line-numbers)
@@ -106,7 +98,6 @@ fn div_cx459_global_display_line_numbers() {
 
 #[test]
 fn div_cx459_font_lock_fontify_keywords() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (font-lock-keyword-face font-lock-function-name-face)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -123,7 +114,6 @@ fn div_cx459_font_lock_fontify_keywords() {
 
 #[test]
 fn div_cx459_subword_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subword)
@@ -139,7 +129,6 @@ fn div_cx459_subword_mode() {
 
 #[test]
 fn div_cx459_whitespace_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'whitespace)
@@ -154,7 +143,6 @@ fn div_cx459_whitespace_mode() {
 
 #[test]
 fn div_cx459_align_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a\t1\\nbb\t22\\nccc\t333\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -167,7 +155,6 @@ fn div_cx459_align_ops() {
 
 #[test]
 fn div_cx459_sort_regexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a 2\\nb 1\\nc 3\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -180,7 +167,6 @@ fn div_cx459_sort_regexp() {
 
 #[test]
 fn div_cx459_repeat_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'repeat)
@@ -191,7 +177,6 @@ fn div_cx459_repeat_mode() {
 
 #[test]
 fn div_cx459_close_tab_bar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'tab-bar)
@@ -203,7 +188,6 @@ fn div_cx459_close_tab_bar() {
 
 #[test]
 fn div_cx459_display_cursor_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

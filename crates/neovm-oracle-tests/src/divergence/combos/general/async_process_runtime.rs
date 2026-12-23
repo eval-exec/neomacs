@@ -3,12 +3,9 @@
 //! Goal: surface unknown divergences at the process/timer boundary.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn async_proc_accept_output_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-apo-xxx" nil "sleep" "0.05")))
@@ -22,8 +19,6 @@ fn async_proc_accept_output_return() {
 
 #[test]
 fn async_proc_async_filter_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 9 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((acc "") (done nil))
@@ -42,8 +37,6 @@ fn async_proc_async_filter_accumulate() {
 
 #[test]
 fn async_proc_call_process_exit_codes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 1 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (call-process "true") (call-process "false")
@@ -54,8 +47,6 @@ fn async_proc_call_process_exit_codes() {
 
 #[test]
 fn async_proc_call_process_string_return() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 \"result-data\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -67,8 +58,6 @@ fn async_proc_call_process_string_return() {
 
 #[test]
 fn async_proc_delete_process_status() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (signal nil (signal exit))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-dp-xxx" nil "sleep" "10")))
@@ -82,8 +71,6 @@ fn async_proc_delete_process_status() {
 
 #[test]
 fn async_proc_process_contact_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"sleep\" \"5\") \"neo-pc-xxx\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-pc-xxx" nil "sleep" "5")))
@@ -97,8 +84,6 @@ fn async_proc_process_contact_command() {
 
 #[test]
 fn async_proc_process_filter_default_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"XMIDY\\nProcess neo-pfd-xxx finished\\n\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((buf (generate-new-buffer " neo-pfd-xxx")))
@@ -120,8 +105,6 @@ fn async_proc_process_filter_default_buffer() {
 
 #[test]
 fn async_proc_process_get_buffer_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((buf (generate-new-buffer " neo-pm-xxx")))
@@ -137,8 +120,6 @@ fn async_proc_process_get_buffer_marker() {
 
 #[test]
 fn async_proc_process_plist_get_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (42 \"baz\" nil 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-pp-xxx" nil "sleep" "5")))
@@ -153,8 +134,6 @@ fn async_proc_process_plist_get_put() {
 
 #[test]
 fn async_proc_process_send_string_cat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((acc ""))
@@ -173,8 +152,6 @@ fn async_proc_process_send_string_cat() {
 
 #[test]
 fn async_proc_sentinel_normal_exit_msg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"finished\\n\" 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((msg nil))
@@ -190,8 +167,6 @@ fn async_proc_sentinel_normal_exit_msg() {
 
 #[test]
 fn async_proc_shell_command_status_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (shell-command-to-string "true")
@@ -203,8 +178,6 @@ fn async_proc_shell_command_status_var() {
 
 #[test]
 fn async_proc_call_process_dest_buffer_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (0 \"PRE\\nX\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (insert "PRE\n")
@@ -216,8 +189,6 @@ fn async_proc_call_process_dest_buffer_point() {
 
 #[test]
 fn async_proc_call_process_missing_program() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (error file-missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case err
@@ -229,8 +200,6 @@ fn async_proc_call_process_missing_program() {
 
 #[test]
 fn async_proc_current_time_string_fixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"Mon Apr 22 14:32:48 2024\" \"Monday April 22\" \"113\")""#
     ]];
@@ -244,8 +213,6 @@ fn async_proc_current_time_string_fixed() {
 
 #[test]
 fn async_proc_make_pipe_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t open (open listen connect stop))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((p (make-pipe-process :name "neo-pipe-xxx" :noquery t)))
@@ -258,8 +225,6 @@ fn async_proc_make_pipe_process() {
 
 #[test]
 fn async_proc_process_chunked_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"line1\" \"line2\" \"line3\" \"line4\" \"line5\") 1 \"\")""#
     ]];
@@ -283,8 +248,6 @@ fn async_proc_process_chunked_lines() {
 
 #[test]
 fn async_proc_process_inside_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"nested\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((result nil))
@@ -298,8 +261,6 @@ fn async_proc_process_inside_timer() {
 
 #[test]
 fn async_proc_process_send_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"REGION-DATA-123\" 15)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((acc ""))
@@ -319,8 +280,6 @@ fn async_proc_process_send_region() {
 
 #[test]
 fn async_proc_process_utf8_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 14 18)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((acc ""))
@@ -339,8 +298,6 @@ fn async_proc_process_utf8_roundtrip() {
 
 #[test]
 fn async_proc_sentinel_status_in_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((exit) t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((seen nil))
@@ -356,8 +313,6 @@ fn async_proc_sentinel_status_in_callback() {
 
 #[test]
 fn async_proc_start_process_shell_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK \"hi\\nbye\\n\\nProcess neo-spsc-xxx finished\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -386,8 +341,6 @@ fn async_proc_start_process_shell_command() {
 
 #[test]
 fn async_proc_timer_fires_during_wait() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (yes t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((fired nil))
@@ -402,8 +355,6 @@ fn async_proc_timer_fires_during_wait() {
 
 #[test]
 fn async_proc_timer_list_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let* ((before (length timer-list)) (timer (run-at-time 1000 nil #'ignore)) (mid (length timer-list)))
@@ -415,8 +366,6 @@ fn async_proc_timer_list_membership() {
 
 #[test]
 fn async_proc_process_sort_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"apple\\nbanana\\ncherry\\n\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((acc ""))
@@ -435,8 +384,6 @@ fn async_proc_process_sort_roundtrip() {
 
 #[test]
 fn async_proc_repeat_timer_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((n 0) (timer nil))
@@ -449,8 +396,6 @@ fn async_proc_repeat_timer_counts() {
 
 #[test]
 fn async_proc_accept_output_nil_timeout() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (accept-process-output nil 0.05) (booleanp (accept-process-output nil 0.05)))"##,
@@ -460,8 +405,6 @@ fn async_proc_accept_output_nil_timeout() {
 
 #[test]
 fn async_proc_process_filter_t_discard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (make-process :name "neo-ft-xxx" :command '("echo" "discarded") :filter t)))
@@ -475,8 +418,6 @@ fn async_proc_process_filter_t_discard() {
 
 #[test]
 fn async_proc_process_coding_system_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (make-process :name "neo-pcs-xxx" :command '("cat")
@@ -491,8 +432,6 @@ fn async_proc_process_coding_system_shape() {
 
 #[test]
 fn async_proc_processes_ordered_sentinels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"a\" \"b\" \"c\") 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((order nil) (left 3))
@@ -509,8 +448,6 @@ fn async_proc_processes_ordered_sentinels() {
 
 #[test]
 fn async_proc_call_process_region_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK \"keep1\\nDELME\\nkeep2\\nkeep1\\nDELME\\nkeep2\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -522,8 +459,6 @@ fn async_proc_call_process_region_delete() {
 
 #[test]
 fn async_proc_combo_timer_then_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"fromtimer\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((result nil) (done nil))

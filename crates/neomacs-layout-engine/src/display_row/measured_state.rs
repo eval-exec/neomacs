@@ -193,7 +193,11 @@ impl MeasuredDisplayRow {
     }
 
     pub(crate) fn row_height(&self) -> f32 {
-        self.bounds.height.max(1.0)
+        if self.bounds.height > 0.0 {
+            self.bounds.height
+        } else {
+            1.0
+        }
     }
 
     pub(crate) fn row_ascent(&self) -> f32 {
@@ -223,6 +227,14 @@ impl MeasuredDisplayRow {
 
     pub(crate) fn reanchor_y(&mut self, y: f32) {
         self.bounds.y = y;
+    }
+
+    /// Constrain this measured row vertically so it remains strictly inside
+    /// an already-committed semantic chrome band when retry is impossible
+    /// (`ExhaustionSnapshot`, issue #1317).
+    pub(crate) fn clamp_vertical_band(&mut self, y: f32, height: f32) {
+        self.bounds.y = y;
+        self.bounds.height = height.max(0.0);
     }
 
     pub(crate) fn output_progress(&self) -> DisplayRowOutputProgress {

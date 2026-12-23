@@ -3,11 +3,9 @@
 //! unwind-protect cleanup ordering, define-error hierarchy, ignore-errors.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx343_error_hierarchy_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:caught-as-a (neo-cx343-c \"detail\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx343_error_hierarchy_propagation() {
 
 #[test]
 fn div_cx343_signal_vs_error_vs_user_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (error \"via error fn\" :caught-user-error :caught-as-error)""#
     ]];
@@ -45,7 +42,6 @@ fn div_cx343_signal_vs_error_vs_user_error() {
 
 #[test]
 fn div_cx343_unwind_protect_cleanup_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:cleanup-start (:outer . error))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_cx343_unwind_protect_cleanup_ordering() {
 
 #[test]
 fn div_cx343_catch_throw_through_nested_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :caught""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +87,6 @@ fn div_cx343_catch_throw_through_nested_unwind() {
 
 #[test]
 fn div_cx343_ignore_errors_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 nil nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +103,6 @@ fn div_cx343_ignore_errors_variants() {
 
 #[test]
 fn div_cx343_signal_nil_and_empty_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((error \"Invalid error symbol\" neo-cx343-err) (error \"Invalid error symbol\" neo-cx343-err) (error \"Invalid error symbol\" neo-cx343-err) (error \"Invalid error symbol\" neo-cx343-err))""#
     ]];
@@ -127,7 +120,6 @@ fn div_cx343_signal_nil_and_empty_data() {
 
 #[test]
 fn div_cx343_with_demoted_errors_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +135,6 @@ fn div_cx343_with_demoted_errors_conversion() {
 
 #[test]
 fn div_cx343_quit_signal_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:caught-quit (:quit-detail (quit \"detail\")))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -157,7 +148,6 @@ fn div_cx343_quit_signal_handling() {
 
 #[test]
 fn div_cx343_condition_case_no_handler_match_propagates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:caught-outer (wrong-type-argument integerp \"x\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -175,7 +165,6 @@ fn div_cx343_condition_case_no_handler_match_propagates() {
 
 #[test]
 fn div_cx343_error_chain_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

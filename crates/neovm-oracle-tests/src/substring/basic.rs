@@ -1,15 +1,11 @@
 //! Oracle parity tests for `substring`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{
     assert_err_kind, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm, run_neovm_eval,
 };
 
 #[test]
 fn oracle_prop_substring_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(substring "hello world" 0 5)"#, expect);
@@ -23,8 +19,6 @@ fn oracle_prop_substring_basic() {
 
 #[test]
 fn oracle_prop_substring_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"hello\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(substring "hello" 0)"#, expect);
     assert_ok_eq(r#""hello""#, &o, &n);
@@ -32,8 +26,6 @@ fn oracle_prop_substring_full() {
 
 #[test]
 fn oracle_prop_substring_empty_result() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(substring "hello" 3 3)"#, expect);
     assert_ok_eq(r#""""#, &o, &n);
@@ -41,8 +33,6 @@ fn oracle_prop_substring_empty_result() {
 
 #[test]
 fn oracle_prop_substring_negative_index() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"world\"""#]];
     // Negative indices count from end
     let (o, n) =
@@ -57,8 +47,6 @@ fn oracle_prop_substring_negative_index() {
 
 #[test]
 fn oracle_prop_substring_single_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"e\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(substring "hello" 1 2)"#, expect);
     assert_ok_eq(r#""e""#, &o, &n);
@@ -66,8 +54,6 @@ fn oracle_prop_substring_single_char() {
 
 #[test]
 fn oracle_prop_substring_out_of_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(substring "hello" 0 100)"####;
     let (oracle, neovm) = eval_oracle_and_neovm(form);
     assert_err_kind(&oracle, &neovm, "args-out-of-range");
@@ -75,8 +61,6 @@ fn oracle_prop_substring_out_of_range() {
 
 #[test]
 fn oracle_prop_substring_with_concat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(concat (substring "hello" 0 2) (substring "world" 3))"####;
     let expect = expect_test::expect![[r#""OK \"held\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -85,8 +69,6 @@ fn oracle_prop_substring_with_concat() {
 
 #[test]
 fn oracle_prop_substring_on_empty_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(substring "" 0)"#, expect);
     assert_ok_eq(r#""""#, &o, &n);
@@ -94,8 +76,6 @@ fn oracle_prop_substring_on_empty_string() {
 
 #[test]
 fn oracle_substring_rejects_non_vector_arraylikes_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fsubstring uses CHECK_VECTOR_OR_STRING: strings and
     // ordinary vectors are accepted, but records, byte-code objects,
     // bool-vectors, and char-tables are rejected with `arrayp`.

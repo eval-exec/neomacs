@@ -4,8 +4,6 @@
 //! template expansion, reflective property systems, and macroexpand
 //! inspection.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_meta_defun_generator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A macro that generates a family of predicate functions from a spec
     let form = r#"(progn
                     (defmacro neovm--test-defpredicates (prefix &rest specs)
@@ -71,8 +67,6 @@ Each spec is (NAME PRED-BODY)."
 
 #[test]
 fn oracle_prop_meta_struct_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full struct system: constructor, accessors, predicate, copier
     let form = r#"(progn
                     (defmacro neovm--test-defrecord (name &rest fields)
@@ -169,8 +163,6 @@ fn oracle_prop_meta_struct_system() {
 
 #[test]
 fn oracle_prop_meta_state_machine_dsl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // State machine DSL: define states, transitions, and run inputs
     let form = r#"(let ((make-sm nil)
                         (sm-step nil)
@@ -244,8 +236,6 @@ fn oracle_prop_meta_state_machine_dsl() {
 
 #[test]
 fn oracle_prop_meta_template_expansion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Template engine: replace $var placeholders in s-expression templates
     let form = r#"(let ((template-expand nil)
                         (template-subst nil))
@@ -315,8 +305,6 @@ fn oracle_prop_meta_template_expansion() {
 
 #[test]
 fn oracle_prop_meta_reflective_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Object system with runtime-inspectable properties using plists
     let form = r#"(let ((make-object nil)
                         (obj-get nil)
@@ -411,8 +399,6 @@ fn oracle_prop_meta_reflective_properties() {
 
 #[test]
 fn oracle_prop_meta_macroexpand_inspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test macroexpand and macroexpand-all on various macro forms
     let form = r#"(progn
                     (defmacro neovm--test-my-when (cond &rest body)
@@ -455,8 +441,6 @@ fn oracle_prop_meta_macroexpand_inspection() {
 
 #[test]
 fn oracle_prop_meta_code_walker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk an s-expression tree and apply transformations
     let form = r#"(let ((walk nil)
                         (transform nil))
@@ -527,8 +511,6 @@ fn oracle_prop_meta_code_walker() {
 
 #[test]
 fn oracle_prop_meta_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple method dispatch using alist-based vtable
     let form = r#"(let ((make-class nil)
                         (instantiate nil)

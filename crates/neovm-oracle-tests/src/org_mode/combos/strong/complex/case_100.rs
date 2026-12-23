@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn combo100_org_full_circle_create_parse_edit_export() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:export-ok t) (:headline-count 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -18,7 +17,6 @@ fn combo100_org_full_circle_create_parse_edit_export() {
 }
 #[test]
 fn combo100_org_babel_full_pipeline_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"AB\" \"AB\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ob-emacs-lisp)
@@ -34,7 +32,6 @@ fn combo100_org_babel_full_pipeline_output() {
 }
 #[test]
 fn combo100_org_agenda_complete_workflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todos 2) (:dones 2) (:work 2) (:urgent 1) (:scheduled 1))""#
     ]];
@@ -55,7 +52,6 @@ fn combo100_org_agenda_complete_workflow() {
 }
 #[test]
 fn combo100_org_element_create_document_from_scratch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:has-TODO 16) (:has-star nil) (:has-table 107) (:stable t))""#
     ]];
@@ -89,7 +85,6 @@ fn combo100_org_element_create_document_from_scratch() {
 }
 #[test]
 fn combo100_org_export_all_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((ascii t) (html t) (latex t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox)
@@ -104,7 +99,6 @@ fn combo100_org_export_all_to_string() {
 }
 #[test]
 fn combo100_org_table_eval_and_export_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -116,7 +110,6 @@ fn combo100_org_table_eval_and_export_combined() {
 }
 #[test]
 fn combo100_org_clock_effort_export_totals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-clock) (require 'ox-ascii)
@@ -133,7 +126,6 @@ fn combo100_org_clock_effort_export_totals() {
 }
 #[test]
 fn combo100_org_mixed_all_elements_soup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (setting-constant t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -149,7 +141,6 @@ fn combo100_org_mixed_all_elements_soup() {
 }
 #[test]
 fn combo100_org_property_with_inheritance_deep_3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:color-direct nil) (:color-inherit \"red\") (:color-select nil))""#
     ]];
@@ -167,7 +158,6 @@ fn combo100_org_property_with_inheritance_deep_3() {
 }
 #[test]
 fn combo100_org_sort_all_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)

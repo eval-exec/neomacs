@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_n3_checkdoc_clean_defun() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_n3_checkdoc_clean_defun() {
 
 #[test]
 fn div_n3_custom_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument symbolp \"probe-cust-var\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
@@ -48,7 +45,6 @@ fn div_n3_custom_introspection() {
 
 #[test]
 fn div_n3_eldoc_argstring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function eldoc-function-argstring)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -65,7 +61,6 @@ fn div_n3_eldoc_argstring() {
 
 #[test]
 fn div_n3_find_func_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Don’t know where ‘car’ is defined\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -80,7 +75,6 @@ fn div_n3_find_func_search() {
 
 #[test]
 fn div_n3_help_split_string_and_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (nil #(\"C-c C-d\" 0 7 (font-lock-face help-key-binding face help-key-binding)) t)""#
     ]];

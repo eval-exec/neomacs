@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_t1_ash_overflow_and_rounding_nil_divisor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (ash 1 63)
@@ -31,7 +29,6 @@ fn div_t1_ash_overflow_and_rounding_nil_divisor() {
 
 #[test]
 fn div_t1_call_process_working_dir_infile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let* ((dir (make-temp-file "neo-wd-probe" t))
@@ -53,7 +50,6 @@ fn div_t1_call_process_working_dir_infile() {
 
 #[test]
 fn div_t1_keymap_edge_cases_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (let ((map (make-keymap)))
@@ -76,7 +72,6 @@ fn div_t1_keymap_edge_cases_deep() {
 
 #[test]
 fn div_t1_dynamic_lexical_binding_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (progn
@@ -98,7 +93,6 @@ fn div_t1_dynamic_lexical_binding_interaction() {
 
 #[test]
 fn div_t1_cl_macrolet_recursive_and_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity(
         r####"
 (list (cl-macrolet ((my-if (c t e)

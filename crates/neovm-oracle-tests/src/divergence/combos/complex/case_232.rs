@@ -3,11 +3,9 @@
 //! `display-line-numbers` pixel-width queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx232_posn_at_point_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil (0 . 0) nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx232_posn_at_point_basic() {
 
 #[test]
 fn div_cx232_posn_at_x_y_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx232_posn_at_x_y_availability() {
 
 #[test]
 fn div_cx232_posn_string_object_decomposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -61,7 +57,6 @@ fn div_cx232_posn_string_object_decomposition() {
 
 #[test]
 fn div_cx232_child_frame_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +72,6 @@ fn div_cx232_child_frame_availability() {
 
 #[test]
 fn div_cx232_display_fill_column_indicator_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -91,7 +85,6 @@ fn div_cx232_display_fill_column_indicator_availability() {
 
 #[test]
 fn div_cx232_display_line_numbers_pixel_width_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +99,6 @@ fn div_cx232_display_line_numbers_pixel_width_query() {
 
 #[test]
 fn div_cx232_posn_col_row_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -127,7 +119,6 @@ fn div_cx232_posn_col_row_consistency() {
 
 #[test]
 fn div_cx232_frame_parameters_pixel_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -144,7 +135,6 @@ fn div_cx232_frame_parameters_pixel_query() {
 
 #[test]
 fn div_cx232_window_text_pixel_dimensions_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function window-text-pixel-width)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +151,6 @@ fn div_cx232_window_text_pixel_dimensions_query() {
 
 #[test]
 fn div_cx232_posn_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

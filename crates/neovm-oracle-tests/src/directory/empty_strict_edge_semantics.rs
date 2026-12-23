@@ -5,12 +5,9 @@
 //! Symlinks to directories count as directories.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_directory_empty_p_regular_missing_symlink_and_type_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((dir (make-temp-file "neomacs-oracle-directory-empty-" t))
        (empty (expand-file-name "empty" dir))

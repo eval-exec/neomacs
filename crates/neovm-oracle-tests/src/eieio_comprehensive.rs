@@ -5,8 +5,6 @@
 //! cl-defmethod, method dispatch, :before/:after/:around methods,
 //! inheritance, slot-boundp, initialize-instance.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_eieio_basic_class_and_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defclass neovm--test-point ()
@@ -54,8 +50,6 @@ fn oracle_prop_eieio_basic_class_and_slots() {
 
 #[test]
 fn oracle_prop_eieio_slot_value_and_boundp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defclass neovm--test-container ()
@@ -93,8 +87,6 @@ fn oracle_prop_eieio_slot_value_and_boundp() {
 
 #[test]
 fn oracle_prop_eieio_basic_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defclass neovm--test-shape ()
@@ -143,8 +135,6 @@ fn oracle_prop_eieio_basic_method_dispatch() {
 
 #[test]
 fn oracle_prop_eieio_inheritance_and_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defclass neovm--test-animal ()
@@ -205,8 +195,6 @@ fn oracle_prop_eieio_inheritance_and_override() {
 
 #[test]
 fn oracle_prop_eieio_method_qualifiers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defvar neovm--test-method-log nil)
@@ -245,8 +233,6 @@ fn oracle_prop_eieio_method_qualifiers() {
 
 #[test]
 fn oracle_prop_eieio_around_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defvar neovm--test-around-log nil)
@@ -300,8 +286,6 @@ fn oracle_prop_eieio_around_method() {
 
 #[test]
 fn oracle_prop_eieio_initialize_instance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defclass neovm--test-validated-range ()
@@ -338,8 +322,6 @@ fn oracle_prop_eieio_initialize_instance() {
 
 #[test]
 fn oracle_prop_eieio_multiple_inheritance_mixin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defclass neovm--test-named ()
@@ -408,8 +390,6 @@ fn oracle_prop_eieio_multiple_inheritance_mixin() {
 
 #[test]
 fn oracle_prop_eieio_deep_hierarchy_method_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defclass neovm--test-base ()
@@ -459,8 +439,6 @@ fn oracle_prop_eieio_deep_hierarchy_method_resolution() {
 
 #[test]
 fn oracle_prop_eieio_class_info_and_slot_names() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'eieio)
   (defclass neovm--test-record ()

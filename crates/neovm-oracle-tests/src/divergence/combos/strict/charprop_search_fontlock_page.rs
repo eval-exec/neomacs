@@ -5,11 +5,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_k2_char_property_search_overlay_aware() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-property-search-forward)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -31,7 +29,6 @@ fn div_k2_char_property_search_overlay_aware() {
 
 #[test]
 fn div_k2_font_lock_fontify_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (font-lock-keyword-face font-lock-function-name-face nil font-lock-doc-face)""#
     ]];
@@ -52,7 +49,6 @@ fn div_k2_font_lock_fontify_buffer() {
 
 #[test]
 fn div_k2_page_motion_and_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (13 26 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

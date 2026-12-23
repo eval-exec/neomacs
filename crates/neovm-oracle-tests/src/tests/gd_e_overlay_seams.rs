@@ -1,7 +1,5 @@
 //! GNU 31.1 overlay semantics, refreshed with UPDATE_EXPECT=1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[cfg(test)]
 #[path = "gd_e_overlay_seams/cycle_and_property_filtering.rs"]
 mod cycle_and_property_filtering;

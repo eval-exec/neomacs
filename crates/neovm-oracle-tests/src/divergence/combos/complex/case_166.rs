@@ -2,11 +2,9 @@
 //! `bytecomp-load-repurposed` / `with-no-warnings` / `with-suppressed-warnings`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx166_byte_compile_warnings_var_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable byte-compile-warnings)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx166_byte_compile_warnings_var_query() {
 
 #[test]
 fn div_cx166_byte_compile_log_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -37,7 +34,6 @@ fn div_cx166_byte_compile_log_functions() {
 
 #[test]
 fn div_cx166_byte_compile_simple_lambda_no_warnings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Defining as dynamic an already lexical var\" byte-compile-error-on-warn)""#
     ]];
@@ -57,7 +53,6 @@ fn div_cx166_byte_compile_simple_lambda_no_warnings() {
 
 #[test]
 fn div_cx166_byte_compile_with_no_warnings_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +68,6 @@ fn div_cx166_byte_compile_with_no_warnings_macro() {
 
 #[test]
 fn div_cx166_with_suppressed_warnings_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +83,6 @@ fn div_cx166_with_suppressed_warnings_query() {
 
 #[test]
 fn div_cx166_byte_compile_dest_file_extension_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +100,6 @@ fn div_cx166_byte_compile_dest_file_extension_check() {
 
 #[test]
 fn div_cx166_byte_compile_function_make_byte_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 257 \"��_�\" [2] 3 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +118,6 @@ fn div_cx166_byte_compile_function_make_byte_code() {
 
 #[test]
 fn div_cx166_byte_compile_error_on_warn_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable byte-compile-error-on-warn)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -140,7 +131,6 @@ fn div_cx166_byte_compile_error_on_warn_query() {
 
 #[test]
 fn div_cx166_byte_compile_dynamic_flag_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +145,6 @@ fn div_cx166_byte_compile_dynamic_flag_query() {
 
 #[test]
 fn div_cx166_native_comp_async_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -172,7 +161,6 @@ fn div_cx166_native_comp_async_availability() {
 
 #[test]
 fn div_cx166_byte_compile_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

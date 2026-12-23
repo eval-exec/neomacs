@@ -4,8 +4,6 @@
 //! (binomial coefficient, Poisson), cumulative distribution, z-score, percentile
 //! computation, correlation coefficient, chi-square statistic, Fisher-Yates shuffle.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_stats_descriptive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--stat-mean
     (lambda (xs)
@@ -110,8 +106,6 @@ fn oracle_prop_stats_descriptive() {
 
 #[test]
 fn oracle_prop_stats_binomial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--stat-factorial
     (lambda (n)
@@ -198,8 +192,6 @@ Uses integer C(n,k) and float p."
 
 #[test]
 fn oracle_prop_stats_poisson() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--stat-factorial
     (lambda (n)
@@ -268,8 +260,6 @@ fn oracle_prop_stats_poisson() {
 
 #[test]
 fn oracle_prop_stats_zscore_percentile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--stat-mean
     (lambda (xs) (/ (apply '+ (mapcar 'float xs)) (float (length xs)))))
@@ -347,8 +337,6 @@ fn oracle_prop_stats_zscore_percentile() {
 
 #[test]
 fn oracle_prop_stats_correlation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--stat-mean
     (lambda (xs) (/ (apply '+ (mapcar 'float xs)) (float (length xs)))))
@@ -413,8 +401,6 @@ fn oracle_prop_stats_correlation() {
 
 #[test]
 fn oracle_prop_stats_chi_square() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--stat-chi-square
     (lambda (observed expected)
@@ -473,8 +459,6 @@ fn oracle_prop_stats_chi_square() {
 
 #[test]
 fn oracle_prop_stats_fisher_yates_shuffle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple linear congruential generator for deterministic "random"
   (defvar neovm--stat-rng-state 12345)

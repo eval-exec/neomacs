@@ -4,11 +4,8 @@
 //! hash-table + multiple accumulators.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u4_variable_watcher_buffer_local_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (defvar probe-vw-var 0)
@@ -40,7 +37,6 @@ fn div_u4_variable_watcher_buffer_local_combo() {
 
 #[test]
 fn div_u4_narrow_undo_textprop_marker_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (generate-new-buffer " *probe-nutm*"))
       (m (make-marker)))
@@ -72,7 +68,6 @@ fn div_u4_narrow_undo_textprop_marker_combo() {
 
 #[test]
 fn div_u4_cl_loop_destructure_hash_accumulator_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((h (make-hash-table :test 'equal)))
   (puthash "a" 1 h)
@@ -105,7 +100,6 @@ fn div_u4_cl_loop_destructure_hash_accumulator_combo() {
 
 #[test]
 fn div_u4_save_excursion_restriction_with_insert_and_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (buffer-enable-undo)
@@ -132,7 +126,6 @@ fn div_u4_save_excursion_restriction_with_insert_and_undo() {
 
 #[test]
 fn div_u4_face_remapping_and_text_scale_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-frc*")))
   (unwind-protect

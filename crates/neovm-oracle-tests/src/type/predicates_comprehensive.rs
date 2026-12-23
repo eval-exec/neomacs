@@ -7,8 +7,6 @@
 //! special predicates (`characterp`, `char-table-p`, `hash-table-p`,
 //! `markerp`, `bufferp`), and complex type checking on mixed data.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_type_of_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test type-of on every fundamental Elisp type.
     let form = r####"(list
   (type-of 0)
@@ -58,8 +54,6 @@ fn oracle_prop_type_of_all_types() {
 
 #[test]
 fn oracle_prop_numeric_predicates_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test all numeric predicates across boundary values, floats, non-numbers.
     let form = r####"(let ((values (list 0 1 -1 42 -42
                            most-positive-fixnum
@@ -85,8 +79,6 @@ fn oracle_prop_numeric_predicates_comprehensive() {
 
 #[test]
 fn oracle_prop_numeric_predicates_edge_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Edge case: natnump on zero and negative, fixnump boundaries,
     // numberp on chars (chars are integers in Elisp).
     let form = r####"(list
@@ -121,8 +113,6 @@ fn oracle_prop_numeric_predicates_edge_values() {
 
 #[test]
 fn oracle_prop_collection_predicates_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test stringp, symbolp, consp, listp, nlistp, atom across all types.
     let form = r####"(let ((values (list nil t 'foo :kw
                            0 3.14
@@ -145,8 +135,6 @@ fn oracle_prop_collection_predicates_comprehensive() {
 
 #[test]
 fn oracle_prop_list_predicate_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // listp: nil is a list, consp: nil is NOT a cons, nlistp: nil is not nlist
     let form = r####"(list
   ;; nil is special: list but not cons
@@ -181,8 +169,6 @@ fn oracle_prop_list_predicate_edge_cases() {
 
 #[test]
 fn oracle_prop_sequence_array_predicates_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // sequencep = list OR vector OR string OR bool-vector
     // arrayp = vector OR string OR bool-vector OR char-table
     // vectorp = only vectors
@@ -208,8 +194,6 @@ fn oracle_prop_sequence_array_predicates_comprehensive() {
 
 #[test]
 fn oracle_prop_function_predicates_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // functionp: lambdas, closures, subrps, byte-compiled
     // subrp: only C-level built-in functions
     // commandp: interactive commands
@@ -254,8 +238,6 @@ fn oracle_prop_function_predicates_comprehensive() {
 
 #[test]
 fn oracle_prop_boolean_keyword_predicates_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // null = same as (eq x nil), booleanp = (or (eq x nil) (eq x t)),
     // keywordp: symbols starting with :
     let form = r####"(let ((values (list nil t 0 1 -1 "" "nil" 'nil 'foo
@@ -289,8 +271,6 @@ fn oracle_prop_boolean_keyword_predicates_comprehensive() {
 
 #[test]
 fn oracle_prop_special_type_predicates_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // characterp: valid character (integer in valid range)
     // char-table-p: char-tables
     // hash-table-p: hash-tables
@@ -334,8 +314,6 @@ fn oracle_prop_special_type_predicates_comprehensive() {
 
 #[test]
 fn oracle_prop_type_safe_container_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a type-safe container that stores values with type tags and
     // provides type-checked access, using all predicates for validation.
     let form = r####"(progn
@@ -433,8 +411,6 @@ fn oracle_prop_type_safe_container_complex() {
 
 #[test]
 fn oracle_prop_type_pattern_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a multi-method dispatch system that selects implementation
     // based on argument types.
     let form = r####"(progn

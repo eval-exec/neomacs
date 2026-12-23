@@ -3,12 +3,10 @@
 //! debug, ert, and benchmark systems for additional divergence surface.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// process-send-string / process-status after sending.
 #[test]
 fn div_cx412_process_send_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK exit""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx412_process_send_string() {
 /// process property list storage.
 #[test]
 fn div_cx412_process_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -52,7 +49,6 @@ fn div_cx412_process_plist() {
 /// process-connection / process-type: querying process connection.
 #[test]
 fn div_cx412_process_connection_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -71,7 +67,6 @@ fn div_cx412_process_connection_type() {
 /// make-network-process: creating a network connection (may be stubbed).
 #[test]
 fn div_cx412_make_network_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK #<process neo-cx412-net>""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -88,7 +83,6 @@ fn div_cx412_make_network_process() {
 /// json-read-from-string with various JSON types.
 #[test]
 fn div_cx412_json_read_from_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function json-read-from-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -107,7 +101,6 @@ fn div_cx412_json_read_from_string() {
 /// json-encode with hash-table, vector, alist, plist outputs.
 #[test]
 fn div_cx412_json_encode_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function json-encode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +119,6 @@ fn div_cx412_json_encode_all_types() {
 /// dired-get-filename: extracting filenames in dired buffer.
 #[test]
 fn div_cx412_dired_get_filename() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"test.txt\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -147,7 +139,6 @@ fn div_cx412_dired_get_filename() {
 /// dired-mark / dired-mark-files / dired-get-marked-files.
 #[test]
 fn div_cx412_dired_mark_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 1""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -169,7 +160,6 @@ fn div_cx412_dired_mark_ops() {
 /// shell-command / shell-command-to-string deeper.
 #[test]
 fn div_cx412_shell_command() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"line1\\nline2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -183,7 +173,6 @@ fn div_cx412_shell_command() {
 /// compile / compilation-mode: starting compilation.
 #[test]
 fn div_cx412_compile_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (buffer-read-only #<buffer *neo-cx412-compile*>)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -205,7 +194,6 @@ fn div_cx412_compile_mode() {
 /// next-error / previous-error: error navigation.
 #[test]
 fn div_cx412_next_error_func() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (buffer-read-only #<buffer *neo-cx412-next*>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +217,6 @@ fn div_cx412_next_error_func() {
 /// pp-to-string / pp-display-expression: pretty printing.
 #[test]
 fn div_cx412_pp_to_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"(a (b c) d (e (f g)))\\n\" \"((lambda (x) (* x 2)) 5)\\n\")""#
     ]];
@@ -245,7 +232,6 @@ fn div_cx412_pp_to_string() {
 /// backtrace / backtrace-frame: backtrace introspection.
 #[test]
 fn div_cx412_backtrace_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t backtrace-frames setq)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -265,7 +251,6 @@ fn div_cx412_backtrace_frame() {
 /// debug-on-entry / cancel-debug-on-entry: debugger control.
 #[test]
 fn div_cx412_debug_on_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-cx412-debug neo-cx412-debug)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -281,7 +266,6 @@ fn div_cx412_debug_on_entry() {
 /// ert-run-tests-batch: running ERT tests programmatically.
 #[test]
 fn div_cx412_ert_run_tests_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"No clause matching ‘passed’\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -298,7 +282,6 @@ fn div_cx412_ert_run_tests_batch() {
 /// benchmark-run / benchmark-run-compiled: benchmarking.
 #[test]
 fn div_cx412_benchmark_run() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -316,7 +299,6 @@ fn div_cx412_benchmark_run() {
 /// encode-time / decode-time roundtrip with timezone.
 #[test]
 fn div_cx412_encode_decode_time_zone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 0 6 16 6 2026 2 t -14400) (27185 33040))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -331,7 +313,6 @@ fn div_cx412_encode_decode_time_zone() {
 /// string-to-number with different radix and multibyte.
 #[test]
 fn div_cx412_string_to_number_radix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (255 10 63 123 0 123)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -349,7 +330,6 @@ fn div_cx412_string_to_number_radix() {
 /// number-to-string / format with different number bases.
 #[test]
 fn div_cx412_number_to_string_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"42\" \"ff\" \"377\" \"FF\" \"1010\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

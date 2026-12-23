@@ -5,12 +5,9 @@
 //! lists it stops early if the list is shortened as a side effect.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_mapcar_mapc_sequence_types_and_char_table_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((bv (make-bool-vector 3 nil)))
   (aset bv 1 t)
@@ -37,8 +34,6 @@ fn oracle_mapcar_mapc_sequence_types_and_char_table_error() {
 
 #[test]
 fn oracle_map_functions_accept_byte_code_sequence_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:mapcar1 accepts CLOSUREP sequences, which includes
     // byte-code functions.  The byte-code object is traversed as its vector of
     // slots, while char-tables still take the explicit `listp' error path.
@@ -63,8 +58,6 @@ fn oracle_map_functions_accept_byte_code_sequence_like_gnu() {
 
 #[test]
 fn oracle_mapcar_stops_when_list_shortened_by_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((seq (list 1 2 3 4))
       (seen nil))
@@ -85,8 +78,6 @@ fn oracle_mapcar_stops_when_list_shortened_by_callback() {
 
 #[test]
 fn oracle_mapcar_follows_callback_rewritten_cdr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:mapcar1 reads XCDR after FUNCTION returns.  This control
     // case pins that traversal rule for mapcar, not only mapc/mapcan.
     let form = r#"
@@ -111,8 +102,6 @@ fn oracle_mapcar_follows_callback_rewritten_cdr() {
 
 #[test]
 fn oracle_mapc_stops_when_list_shortened_by_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:mapcar1 reads XCDR after calling FUNCTION, so destructive
     // shortening by FUNCTION stops `mapc` at the new end of the list.
     let form = r#"
@@ -135,8 +124,6 @@ fn oracle_mapc_stops_when_list_shortened_by_callback() {
 
 #[test]
 fn oracle_mapc_follows_callback_rewritten_cdr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:mapcar1 reads XCDR after FUNCTION returns, so replacing
     // the current cons cdr changes which element the next iteration sees.
     let form = r#"
@@ -161,8 +148,6 @@ fn oracle_mapc_follows_callback_rewritten_cdr() {
 
 #[test]
 fn oracle_mapconcat_separator_and_return_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapconcat #'identity '("a" nil "c") nil)
@@ -184,8 +169,6 @@ fn oracle_mapconcat_separator_and_return_validation() {
 
 #[test]
 fn oracle_mapconcat_follows_callback_rewritten_cdr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fmapconcat maps through mapcar1.  mapcar1 reads XCDR
     // after FUNCTION returns, so rewiring the current cons cdr changes the
     // next mapped element before concat assembles the string.
@@ -212,8 +195,6 @@ fn oracle_mapconcat_follows_callback_rewritten_cdr() {
 
 #[test]
 fn oracle_mapcan_destructive_nconc_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((first (list 'a))
        (second (list 'b))
@@ -239,8 +220,6 @@ fn oracle_mapcan_destructive_nconc_semantics() {
 
 #[test]
 fn oracle_mapcan_stops_when_list_shortened_by_callback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fmapcan maps with mapcar1 before calling nconc, so a
     // callback that shortens the input list should limit the mapped lists too.
     let form = r#"
@@ -263,8 +242,6 @@ fn oracle_mapcan_stops_when_list_shortened_by_callback() {
 
 #[test]
 fn oracle_mapcan_follows_callback_rewritten_cdr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:Fmapcan shares mapcar1 traversal, then nconcs the mapped
     // result lists.  Rewiring the current cons cdr should change the next
     // mapped element before nconc runs.
@@ -290,8 +267,6 @@ fn oracle_mapcan_follows_callback_rewritten_cdr() {
 
 #[test]
 fn oracle_mapping_dotted_and_circular_input_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((cycle (list 'a 'b))
        (_ (setcdr (last cycle) cycle)))

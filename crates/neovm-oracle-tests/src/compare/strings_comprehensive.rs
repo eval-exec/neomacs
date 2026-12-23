@@ -3,8 +3,6 @@
 //! Tests partial comparisons, return value semantics, Unicode, edge cases,
 //! and algorithmic usage patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_compare_strings_comprehensive_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; All nils (full string comparison)
       (push (compare-strings "abc" nil nil "abc" nil nil) results)
@@ -64,8 +60,6 @@ fn oracle_prop_compare_strings_comprehensive_all_params() {
 
 #[test]
 fn oracle_prop_compare_strings_comprehensive_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Equal -> t
       (push (compare-strings "hello" nil nil "hello" nil nil) results)
@@ -107,8 +101,6 @@ fn oracle_prop_compare_strings_comprehensive_return_values() {
 
 #[test]
 fn oracle_prop_compare_strings_comprehensive_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Case-sensitive: uppercase < lowercase in ASCII
       (push (compare-strings "A" nil nil "a" nil nil nil) results)
@@ -150,8 +142,6 @@ fn oracle_prop_compare_strings_comprehensive_case() {
 
 #[test]
 fn oracle_prop_compare_strings_comprehensive_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Both empty strings
       (push (compare-strings "" nil nil "" nil nil) results)
@@ -197,8 +187,6 @@ fn oracle_prop_compare_strings_comprehensive_boundaries() {
 
 #[test]
 fn oracle_prop_compare_strings_comprehensive_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((results nil))
       ;; Same Unicode strings
       (push (compare-strings "\u00e9" nil nil "\u00e9" nil nil) results)
@@ -236,8 +224,6 @@ fn oracle_prop_compare_strings_comprehensive_unicode() {
 
 #[test]
 fn oracle_prop_compare_strings_comprehensive_sort_algorithm() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a radix-like sort that compares character by character
     // using compare-strings with single-char subranges
     let form = r#"(progn
@@ -316,8 +302,6 @@ fn oracle_prop_compare_strings_comprehensive_sort_algorithm() {
 
 #[test]
 fn oracle_prop_compare_strings_comprehensive_pattern_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement substring search using compare-strings as the comparison primitive
     let form = r#"(progn
   ;; Find all positions where pattern appears in text using compare-strings

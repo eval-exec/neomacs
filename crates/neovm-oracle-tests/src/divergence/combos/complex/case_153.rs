@@ -2,11 +2,9 @@
 //! state, `isearch-filter-predicate`, and `multi-occur`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx153_isearch_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx153_isearch_availability() {
 
 #[test]
 fn div_cx153_isearch_lax_whitespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +33,6 @@ fn div_cx153_isearch_lax_whitespace() {
 
 #[test]
 fn div_cx153_occur_basic_buffer_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"alpha line\\nbeta line\\ngamma line\\nalpha again\\n\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -57,7 +53,6 @@ fn div_cx153_occur_basic_buffer_collection() {
 
 #[test]
 fn div_cx153_query_replace_count_interactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"ALPHA ALPHA ALPHA ALPHA ALPHA\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +71,6 @@ fn div_cx153_query_replace_count_interactions() {
 
 #[test]
 fn div_cx153_perform_replace_with_regex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"let foo = bar; let baz = qux;\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +87,6 @@ fn div_cx153_perform_replace_with_regex() {
 
 #[test]
 fn div_cx153_multi_isearch_buffers_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -111,7 +104,6 @@ fn div_cx153_multi_isearch_buffers_availability() {
 
 #[test]
 fn div_cx153_occur_edit_mode_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored file-missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -129,7 +121,6 @@ fn div_cx153_occur_edit_mode_availability() {
 
 #[test]
 fn div_cx153_replace_string_preserves_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +134,6 @@ fn div_cx153_replace_string_preserves_case() {
 
 #[test]
 fn div_cx153_word_search_forward_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"\\\\<the\\\\>\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +152,6 @@ fn div_cx153_word_search_forward_basic() {
 
 #[test]
 fn div_cx153_search_ring_save_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"alpha\" \"beta\" \"gamma\") (\"\\\\balpha\\\\b\" \"\\\\bbeta\\\\b\") \"alpha\" \"\\\\balpha\\\\b\" t)""#
     ]];
@@ -182,7 +171,6 @@ fn div_cx153_search_ring_save_restore() {
 
 #[test]
 fn div_cx153_isearch_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

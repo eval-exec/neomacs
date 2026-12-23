@@ -6,12 +6,9 @@
 //! observable in real configurations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_format_spec_missing_and_quoted_percent_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'format-spec)
@@ -33,8 +30,6 @@ fn oracle_prop_format_spec_missing_and_quoted_percent_semantics() {
 
 #[test]
 fn oracle_prop_format_spec_flags_width_precision_and_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'format-spec)
@@ -58,8 +53,6 @@ fn oracle_prop_format_spec_flags_width_precision_and_case() {
 
 #[test]
 fn oracle_prop_format_spec_split_and_lazy_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'format-spec)
@@ -84,8 +77,6 @@ fn oracle_prop_format_spec_split_and_lazy_functions() {
 
 #[test]
 fn oracle_prop_format_spec_make_and_invalid_inputs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (require 'format-spec)

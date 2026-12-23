@@ -4,8 +4,6 @@
 //! mapcan (destructive mapcar+nconc), map with index tracking,
 //! map with early termination via catch/throw, and nested maps.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_map_adv_mapcan_flatmap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapcan applies function that returns a list, then nconc's all results
     // Use it as a filter+transform (flatMap) pattern
     let form = r####"(progn
@@ -72,8 +68,6 @@ fn oracle_prop_map_adv_mapcan_flatmap() {
 
 #[test]
 fn oracle_prop_map_adv_maphash_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(let ((scores (make-hash-table :test 'equal)))
   ;; Populate: student -> list of scores
   (puthash "alice" '(95 87 92 88) scores)
@@ -134,8 +128,6 @@ fn oracle_prop_map_adv_maphash_patterns() {
 
 #[test]
 fn oracle_prop_map_adv_index_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; enumerate: mapcar with index via closure
   (fset 'neovm--map-adv-enumerate
@@ -219,8 +211,6 @@ fn oracle_prop_map_adv_index_tracking() {
 
 #[test]
 fn oracle_prop_map_adv_early_termination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; find-first: mapcar-like but stops at first match
   (fset 'neovm--map-adv-find-first
@@ -320,8 +310,6 @@ fn oracle_prop_map_adv_early_termination() {
 
 #[test]
 fn oracle_prop_map_adv_nested_maps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Matrix transpose via nested mapcar
   (fset 'neovm--map-adv-transpose
@@ -424,8 +412,6 @@ fn oracle_prop_map_adv_nested_maps() {
 
 #[test]
 fn oracle_prop_map_adv_mapc_return_and_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // mapc always returns its input list, not collected results
     let form = r####"(let ((input '(1 2 3 4 5)))
   ;; Verify mapc return value is eq to input
@@ -472,8 +458,6 @@ fn oracle_prop_map_adv_mapc_return_and_accumulate() {
 
 #[test]
 fn oracle_prop_map_adv_list_mutation_shortens_traversal_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs `src/fns.c` computes the list length before mapping, but
     // `mapcar1` reads each cons cdr after invoking FUNCTION.  If FUNCTION
     // shortens the original list, `mapc` and `mapcan` only visit the remaining
@@ -504,8 +488,6 @@ fn oracle_prop_map_adv_list_mutation_shortens_traversal_like_gnu() {
 
 #[test]
 fn oracle_prop_map_adv_list_mutation_replaces_tail_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs `src/fns.c:mapcar1` reads XCDR(tail) after the callback.  If
     // FUNCTION replaces the current cons tail, mapc/mapcan/mapconcat traverse
     // the newly installed tail, not a cdr value captured before the callback.
@@ -548,8 +530,6 @@ fn oracle_prop_map_adv_list_mutation_replaces_tail_like_gnu() {
 
 #[test]
 fn oracle_prop_map_adv_vector_mutation_reads_live_slots_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs `src/fns.c:mapcar1` reads each vector element with AREF during
     // traversal.  If FUNCTION mutates a later slot, mapcar/mapc/mapcan and
     // mapconcat observe the new slot value; they must not traverse a cloned
@@ -603,8 +583,6 @@ fn oracle_prop_map_adv_vector_mutation_reads_live_slots_like_gnu() {
 
 #[test]
 fn oracle_prop_map_adv_string_mutation_reads_live_chars_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs `src/fns.c:mapcar1` fetches string characters during
     // traversal.  If FUNCTION mutates a later character with aset, subsequent
     // mapcar/mapc/mapconcat callbacks see the new character, not a snapshot
@@ -648,8 +626,6 @@ fn oracle_prop_map_adv_string_mutation_reads_live_chars_like_gnu() {
 
 #[test]
 fn oracle_prop_map_adv_bool_vector_maps_logical_bits_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs `src/fns.c:mapcar1` has a BOOL_VECTOR_P branch that maps
     // logical bits with bool_vector_ref.  A bool-vector maps to t/nil values
     // and later callbacks observe aset mutations to later bits.
@@ -699,8 +675,6 @@ fn oracle_prop_map_adv_bool_vector_maps_logical_bits_like_gnu() {
 
 #[test]
 fn oracle_prop_map_adv_mapconcat_mutation_uses_original_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs `src/fns.c:Fmapconcat` computes SEQUENCE's length before
     // mapping and fills a fixed-size argument vector with `mapcar1`.  The
     // previous form shortened the list inside the callback, which leaves the
@@ -728,8 +702,6 @@ fn oracle_prop_map_adv_mapconcat_mutation_uses_original_length() {
 
 #[test]
 fn oracle_prop_map_adv_mapconcat_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(list
   ;; CSV row generation
   (mapconcat (lambda (row)
@@ -797,8 +769,6 @@ fn oracle_prop_map_adv_mapconcat_complex() {
 
 #[test]
 fn oracle_prop_map_adv_etl_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn
   ;; Simulate ETL: raw log lines -> parsed records -> aggregated stats
   (fset 'neovm--map-adv-parse-log

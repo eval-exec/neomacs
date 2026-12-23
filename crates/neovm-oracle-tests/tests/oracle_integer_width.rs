@@ -1,10 +1,8 @@
 //! Arithmetic result limits, dynamic bindings, and bytecode against GNU.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn integer_width_result_boundaries_and_restoration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((x (expt 2 200)))
              (list

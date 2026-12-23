@@ -3,12 +3,9 @@
 //! year boundary, far future) parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn insert_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -22,8 +19,6 @@ fn insert_inherit() {
 
 #[test]
 fn prop_field_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 4 #(\"aaa\" 0 3 (field f1)))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -38,8 +33,6 @@ fn prop_field_ops() {
 
 #[test]
 fn propertize_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold 1 (face bold help-echo \"hi\" x 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (propertize "hello" 'face 'bold 'help-echo "hi" 'x 1)))
@@ -51,8 +44,6 @@ fn propertize_multiple() {
 
 #[test]
 fn stickiness_get() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (bold bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -66,8 +57,6 @@ fn stickiness_get() {
 
 #[test]
 fn time_far_future() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"2100-01-01\" \"001\" 2100)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (format-time-string "%Y-%m-%d" 4102444800 t)
@@ -79,8 +68,6 @@ fn time_far_future() {
 
 #[test]
 fn time_pre_epoch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"1969-12-31 05:47:44\" \"1969\" \"1969-12-31\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -93,8 +80,6 @@ fn time_pre_epoch() {
 
 #[test]
 fn time_year_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"1970-01-01 19:20:20\" \"1970-01-01\" (0 0 0 1 1 1970 4 nil 0))""#
     ]];

@@ -29,8 +29,6 @@
 //! margin-realization (per-window `top_line` decoupled from layout +
 //! vertical-root overflow).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -39,8 +37,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_side_window_main_window_no_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((main (window-main-window))
        (root (frame-root-window))
@@ -53,8 +49,6 @@ fn oracle_side_window_main_window_no_side_windows() {
 
 #[test]
 fn oracle_side_window_main_window_after_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((side (display-buffer-in-side-window
               (get-buffer-create "*side-main-test*")
@@ -76,8 +70,6 @@ fn oracle_side_window_main_window_after_side_window() {
 
 #[test]
 fn oracle_side_window_display_buffer_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*side-left*"))
        (side (display-buffer-in-side-window
@@ -100,8 +92,6 @@ fn oracle_side_window_display_buffer_left() {
 
 #[test]
 fn oracle_side_window_display_buffer_right() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*side-right*"))
        (side (display-buffer-in-side-window
@@ -120,8 +110,6 @@ fn oracle_side_window_display_buffer_right() {
 
 #[test]
 fn oracle_side_window_display_buffer_top() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*side-top*"))
        (side (display-buffer-in-side-window
@@ -140,8 +128,6 @@ fn oracle_side_window_display_buffer_top() {
 
 #[test]
 fn oracle_side_window_display_buffer_bottom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*side-bottom*"))
        (side (display-buffer-in-side-window
@@ -164,8 +150,6 @@ fn oracle_side_window_display_buffer_bottom() {
 
 #[test]
 fn oracle_side_window_invalid_side_signals_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An invalid side should signal an error
     let form = r#"
 (condition-case err
@@ -182,8 +166,6 @@ fn oracle_side_window_invalid_side_signals_error() {
 
 #[test]
 fn oracle_side_window_invalid_slot_signals_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (condition-case err
     (progn
@@ -204,8 +186,6 @@ fn oracle_side_window_invalid_slot_signals_error() {
 
 #[test]
 fn oracle_side_window_multiple_slots_same_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf0 (get-buffer-create "*slot-0*"))
        (buf1 (get-buffer-create "*slot-1*"))
@@ -234,8 +214,6 @@ fn oracle_side_window_multiple_slots_same_side() {
 
 #[test]
 fn oracle_side_window_slot_reuse_same_slot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf-a (get-buffer-create "*reuse-a*"))
        (buf-b (get-buffer-create "*reuse-b*"))
@@ -256,8 +234,6 @@ fn oracle_side_window_slot_reuse_same_slot() {
 
 #[test]
 fn oracle_side_window_dedicated_by_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*dedicated-side*"))
        (side (display-buffer-in-side-window
@@ -272,8 +248,6 @@ fn oracle_side_window_dedicated_by_default() {
 
 #[test]
 fn oracle_side_window_dedicated_explicit_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*side-dedicated-nil*"))
        (side (display-buffer-in-side-window
@@ -291,8 +265,6 @@ fn oracle_side_window_dedicated_explicit_nil() {
 
 #[test]
 fn oracle_side_window_toggle_no_side_windows_signals_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (condition-case err
     (progn
@@ -306,8 +278,6 @@ fn oracle_side_window_toggle_no_side_windows_signals_error() {
 
 #[test]
 fn oracle_side_window_toggle_after_create_deletes_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*toggle-test*"))
        (_side (display-buffer-in-side-window
@@ -330,8 +300,6 @@ fn oracle_side_window_toggle_after_create_deletes_side_windows() {
 
 #[test]
 fn oracle_side_window_sides_vertical_left_occupies_full_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((window-sides-vertical t)
        (buf (get-buffer-create "*vert-left*"))
@@ -351,8 +319,6 @@ fn oracle_side_window_sides_vertical_left_occupies_full_height() {
 
 #[test]
 fn oracle_side_window_sides_vertical_right_occupies_full_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((window-sides-vertical t)
        (buf (get-buffer-create "*vert-right*"))
@@ -376,8 +342,6 @@ fn oracle_side_window_sides_vertical_right_occupies_full_height() {
 
 #[test]
 fn oracle_side_window_delete_side_window_removes_it() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*delete-side-test*"))
        (side (display-buffer-in-side-window
@@ -399,8 +363,6 @@ fn oracle_side_window_delete_side_window_removes_it() {
 
 #[test]
 fn oracle_side_window_sides_shown_set_on_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sides-shown-test*"))
        (_side (display-buffer-in-side-window
@@ -419,8 +381,6 @@ fn oracle_side_window_sides_shown_set_on_display() {
 
 #[test]
 fn oracle_side_window_explicit_width_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*explicit-width*"))
        (side (display-buffer-in-side-window
@@ -435,8 +395,6 @@ fn oracle_side_window_explicit_width_left() {
 
 #[test]
 fn oracle_side_window_explicit_height_top() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*explicit-height*"))
        (side (display-buffer-in-side-window
@@ -455,8 +413,6 @@ fn oracle_side_window_explicit_height_top() {
 
 #[test]
 fn oracle_side_window_sides_slots_zero_prevents_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((window-sides-slots '(0 0 0 0))
        (result (display-buffer-in-side-window
@@ -474,8 +430,6 @@ fn oracle_side_window_sides_slots_zero_prevents_creation() {
 
 #[test]
 fn oracle_side_window_split_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*split-side*"))
        (side (display-buffer-in-side-window
@@ -501,8 +455,6 @@ fn oracle_side_window_split_side_window() {
 
 #[test]
 fn oracle_side_window_other_window_skips_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((main (selected-window))
        (side-buf (get-buffer-create "*other-win-side*"))
@@ -527,8 +479,6 @@ fn oracle_side_window_other_window_skips_side_windows() {
 
 #[test]
 fn oracle_side_window_window_state_after_toggle_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*state-restore*"))
        (_side (display-buffer-in-side-window
@@ -554,8 +504,6 @@ fn oracle_side_window_window_state_after_toggle_restore() {
 
 #[test]
 fn oracle_side_window_all_four_sides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf-l (get-buffer-create "*all-l*"))
        (buf-r (get-buffer-create "*all-r*"))
@@ -584,8 +532,6 @@ fn oracle_side_window_all_four_sides() {
 
 #[test]
 fn oracle_side_window_default_side_is_bottom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*default-side*"))
        (side (display-buffer-in-side-window
@@ -604,8 +550,6 @@ fn oracle_side_window_default_side_is_bottom() {
 
 #[test]
 fn oracle_side_window_parameters_are_persistent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*persist-params*"))
        (side (display-buffer-in-side-window
@@ -628,8 +572,6 @@ fn oracle_side_window_parameters_are_persistent() {
 
 #[test]
 fn oracle_side_window_same_buffer_same_side_reuses() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*reuse-buf*"))
        (w1 (display-buffer-in-side-window buf '((side . left) (slot . 0))))
@@ -647,8 +589,6 @@ fn oracle_side_window_same_buffer_same_side_reuses() {
 
 #[test]
 fn oracle_side_window_sides_check_no_crash_after_all_sides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf-l (get-buffer-create "*check-l*"))
        (buf-r (get-buffer-create "*check-r*"))
@@ -680,8 +620,6 @@ fn oracle_side_window_sides_check_no_crash_after_all_sides() {
 
 #[test]
 fn oracle_side_window_combo_quit_restore_prev_next_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf-a (get-buffer-create "*sw-qr-a*"))
        (buf-b (get-buffer-create "*sw-qr-b*"))
@@ -710,8 +648,6 @@ fn oracle_side_window_combo_quit_restore_prev_next_buffers() {
 
 #[test]
 fn oracle_side_window_combo_delete_other_windows_preserves_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-del-other*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -733,8 +669,6 @@ fn oracle_side_window_combo_delete_other_windows_preserves_side() {
 
 #[test]
 fn oracle_side_window_combo_buffer_kill_window_live() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-kill-buf*"))
        (sw (display-buffer-in-side-window buf '((side . right))))
@@ -753,8 +687,6 @@ fn oracle_side_window_combo_buffer_kill_window_live() {
 
 #[test]
 fn oracle_side_window_combo_switch_to_buffer_dedicated_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-switch-1*"))
        (buf2 (get-buffer-create "*sw-switch-2*"))
@@ -781,8 +713,6 @@ fn oracle_side_window_combo_switch_to_buffer_dedicated_side() {
 
 #[test]
 fn oracle_side_window_combo_resize_and_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-resize*"))
        (sw (display-buffer-in-side-window
@@ -815,8 +745,6 @@ fn oracle_side_window_combo_resize_and_split() {
 
 #[test]
 fn oracle_side_window_combo_balance_windows_ignores_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-balance*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -845,8 +773,6 @@ fn oracle_side_window_combo_balance_windows_ignores_side() {
 
 #[test]
 fn oracle_side_window_combo_window_state_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-state-round*"))
        (sw (display-buffer-in-side-window
@@ -879,8 +805,6 @@ fn oracle_side_window_combo_window_state_round_trip() {
 
 #[test]
 fn oracle_side_window_combo_narrow_widen_in_side_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-narrow*"))
        (_ (with-current-buffer buf
@@ -908,8 +832,6 @@ fn oracle_side_window_combo_narrow_widen_in_side_buffer() {
 
 #[test]
 fn oracle_side_window_combo_config_change_hook_fires() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((hook-fired nil))
   (let* ((buf (get-buffer-create "*sw-hook*"))
@@ -929,8 +851,6 @@ fn oracle_side_window_combo_config_change_hook_fires() {
 
 #[test]
 fn oracle_side_window_combo_fit_window_to_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-fit*"))
        (_ (with-current-buffer buf
@@ -954,8 +874,6 @@ fn oracle_side_window_combo_fit_window_to_buffer() {
 
 #[test]
 fn oracle_side_window_combo_replace_buffer_in_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-replace-1*"))
        (buf2 (get-buffer-create "*sw-replace-2*"))
@@ -975,8 +893,6 @@ fn oracle_side_window_combo_replace_buffer_in_windows() {
 
 #[test]
 fn oracle_side_window_combo_change_dedication_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-ded-change*"))
        (sw (display-buffer-in-side-window buf '((side . top))))
@@ -995,8 +911,6 @@ fn oracle_side_window_combo_change_dedication_value() {
 
 #[test]
 fn oracle_side_window_combo_other_window_cycle_skips_sides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf-l (get-buffer-create "*sw-ow-l*"))
        (buf-r (get-buffer-create "*sw-ow-r*"))
@@ -1031,8 +945,6 @@ fn oracle_side_window_combo_other_window_cycle_skips_sides() {
 
 #[test]
 fn oracle_side_window_combo_minibuffer_window_never_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((mini (minibuffer-window))
        (mini-side (window-parameter mini 'window-side))
@@ -1055,8 +967,6 @@ fn oracle_side_window_combo_minibuffer_window_never_side() {
 // Deep probes: y-offset-1 divergence investigation
 // ===========================================================================
 fn oracle_side_window_deep_mode_line_height_effect_on_offset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-offset*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1078,8 +988,6 @@ fn oracle_side_window_deep_mode_line_height_effect_on_offset() {
 
 #[test]
 fn oracle_side_window_deep_all_four_sides_edges_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((bl (get-buffer-create "*edges-l*"))
        (br (get-buffer-create "*edges-r*"))
@@ -1105,8 +1013,6 @@ fn oracle_side_window_deep_all_four_sides_edges_compare() {
 
 #[test]
 fn oracle_side_window_deep_minibuffer_window_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((mini (minibuffer-window))
        (mini-edges (window-edges mini))
@@ -1130,8 +1036,6 @@ fn oracle_side_window_deep_minibuffer_window_edges() {
 
 #[test]
 fn oracle_side_window_deep_display_buffer_mark_dedicated_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((val display-buffer-mark-dedicated)
        (buf (get-buffer-create "*sw-ded-mark*"))
@@ -1145,8 +1049,6 @@ fn oracle_side_window_deep_display_buffer_mark_dedicated_default() {
 
 #[test]
 fn oracle_side_window_deep_dedicated_explicit_soft() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-ded-soft*"))
        (sw (display-buffer-in-side-window
@@ -1160,8 +1062,6 @@ fn oracle_side_window_deep_dedicated_explicit_soft() {
 
 #[test]
 fn oracle_side_window_deep_dedicated_blocks_switch_to_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-ded-block-1*"))
        (buf2 (get-buffer-create "*sw-ded-block-2*"))
@@ -1185,8 +1085,6 @@ fn oracle_side_window_deep_dedicated_blocks_switch_to_buffer() {
 
 #[test]
 fn oracle_side_window_deep_bury_buffer_in_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-bury-1*"))
        (buf2 (get-buffer-create "*sw-bury-2*"))
@@ -1206,8 +1104,6 @@ fn oracle_side_window_deep_bury_buffer_in_side_window() {
 
 #[test]
 fn oracle_side_window_deep_switch_to_prev_buffer_after_bury() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf-a (get-buffer-create "*sw-spb-a*"))
        (buf-b (get-buffer-create "*sw-spb-b*"))
@@ -1233,8 +1129,6 @@ fn oracle_side_window_deep_switch_to_prev_buffer_after_bury() {
 
 #[test]
 fn oracle_side_window_deep_config_change_hook_delete_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((hook-fired 0))
   (let* ((buf (get-buffer-create "*sw-hook-del*"))
@@ -1252,8 +1146,6 @@ fn oracle_side_window_deep_config_change_hook_delete_side_window() {
 
 #[test]
 fn oracle_side_window_deep_config_change_hook_toggle_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((hook-count 0))
   (let* ((buf (get-buffer-create "*sw-hook-tog*"))
@@ -1277,8 +1169,6 @@ fn oracle_side_window_deep_config_change_hook_toggle_side_windows() {
 
 #[test]
 fn oracle_side_window_deep_sides_vertical_vs_horizontal_dimensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((window-sides-vertical t)
        (buf-l (get-buffer-create "*sw-dim-l*"))
@@ -1300,8 +1190,6 @@ fn oracle_side_window_deep_sides_vertical_vs_horizontal_dimensions() {
 
 #[test]
 fn oracle_side_window_deep_sides_vertical_nil_left_not_full_height() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((window-sides-vertical nil)
        (buf (get-buffer-create "*sw-vert-nil*"))
@@ -1323,8 +1211,6 @@ fn oracle_side_window_deep_sides_vertical_nil_left_not_full_height() {
 
 #[test]
 fn oracle_side_window_get_buffer_window_returns_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-gbw*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1339,8 +1225,6 @@ fn oracle_side_window_get_buffer_window_returns_side_window() {
 
 #[test]
 fn oracle_side_window_walk_windows_filters_with_side_param() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf-l (get-buffer-create "*sw-walk-l*"))
        (buf-r (get-buffer-create "*sw-walk-r*"))
@@ -1364,8 +1248,6 @@ fn oracle_side_window_walk_windows_filters_with_side_param() {
 
 #[test]
 fn oracle_side_window_delete_other_windows_from_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-del-other-from-side*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1386,8 +1268,6 @@ fn oracle_side_window_delete_other_windows_from_side_window() {
 
 #[test]
 fn oracle_side_window_set_window_buffer_directly() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-setbuf-1*"))
        (buf2 (get-buffer-create "*sw-setbuf-2*"))
@@ -1407,8 +1287,6 @@ fn oracle_side_window_set_window_buffer_directly() {
 
 #[test]
 fn oracle_side_window_display_buffer_reuse_window_over_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-reuse-ovr-1*"))
        (buf2 (get-buffer-create "*sw-reuse-ovr-2*"))
@@ -1429,8 +1307,6 @@ fn oracle_side_window_display_buffer_reuse_window_over_side() {
 
 #[test]
 fn oracle_side_window_scroll_bars_fringes_margins() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-scroll*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1445,8 +1321,6 @@ fn oracle_side_window_scroll_bars_fringes_margins() {
 
 #[test]
 fn oracle_side_window_split_with_explicit_side_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((main (window-main-window))
        (_ (select-window main))
@@ -1461,8 +1335,6 @@ fn oracle_side_window_split_with_explicit_side_parameter() {
 
 #[test]
 fn oracle_side_window_set_window_parameter_side_manually() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((main (window-main-window))
        (orig-side (window-parameter main 'window-side))
@@ -1479,8 +1351,6 @@ fn oracle_side_window_set_window_parameter_side_manually() {
 
 #[test]
 fn oracle_side_window_window_list_with_different_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-wl*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1498,8 +1368,6 @@ fn oracle_side_window_window_list_with_different_args() {
 
 #[test]
 fn oracle_side_window_display_buffer_in_side_window_with_extra_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-extra-params*"))
        (sw (display-buffer-in-side-window
@@ -1526,8 +1394,6 @@ fn oracle_side_window_display_buffer_in_side_window_with_extra_params() {
 
 #[test]
 fn oracle_side_window_deep_set_window_buffer_on_dedicated_nil_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-setbuf-nil-1*"))
        (buf2 (get-buffer-create "*sw-setbuf-nil-2*"))
@@ -1545,8 +1411,6 @@ fn oracle_side_window_deep_set_window_buffer_on_dedicated_nil_side() {
 
 #[test]
 fn oracle_side_window_deep_display_buffer_reuse_window_with_side_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-reuse-alist-1*"))
        (buf2 (get-buffer-create "*sw-reuse-alist-2*"))
@@ -1570,8 +1434,6 @@ fn oracle_side_window_deep_display_buffer_reuse_window_with_side_alist() {
 
 #[test]
 fn oracle_side_window_deep_window_atom_root_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-atom*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1585,8 +1447,6 @@ fn oracle_side_window_deep_window_atom_root_side_window() {
 
 #[test]
 fn oracle_side_window_deep_delete_main_window_with_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-del-main*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1609,8 +1469,6 @@ fn oracle_side_window_deep_delete_main_window_with_side_windows() {
 
 #[test]
 fn oracle_side_window_deep_window_use_time_side_vs_main() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-use-time*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1627,8 +1485,6 @@ fn oracle_side_window_deep_window_use_time_side_vs_main() {
 
 #[test]
 fn oracle_side_window_deep_window_resize_with_side_window_present() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-resize-main*"))
        (sw (display-buffer-in-side-window buf '((side . right) (window-width . 25))))
@@ -1648,8 +1504,6 @@ fn oracle_side_window_deep_window_resize_with_side_window_present() {
 
 #[test]
 fn oracle_side_window_deep_set_window_start_in_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-start*"))
        (_ (with-current-buffer buf
@@ -1668,8 +1522,6 @@ fn oracle_side_window_deep_set_window_start_in_side_window() {
 
 #[test]
 fn oracle_side_window_deep_split_window_below_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-split-below*"))
        (sw (display-buffer-in-side-window buf '((side . top))))
@@ -1692,8 +1544,6 @@ fn oracle_side_window_deep_split_window_below_side_window() {
 
 #[test]
 fn oracle_side_window_deep_window_body_vs_total_dimensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-body*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1713,8 +1563,6 @@ fn oracle_side_window_deep_window_body_vs_total_dimensions() {
 
 #[test]
 fn oracle_side_window_deep_two_side_windows_opposite_sides_vertical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((window-sides-vertical t)
        (buf-l (get-buffer-create "*sw-opp-l*"))
@@ -1741,8 +1589,6 @@ fn oracle_side_window_deep_two_side_windows_opposite_sides_vertical() {
 
 #[test]
 fn oracle_side_window_deep_pos_visible_in_window_p_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-visible*"))
        (_ (with-current-buffer buf
@@ -1766,8 +1612,6 @@ fn oracle_side_window_deep_pos_visible_in_window_p_side() {
 
 #[test]
 fn oracle_side_window_deep_recenter_in_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-recenter*"))
        (_ (with-current-buffer buf
@@ -1791,8 +1635,6 @@ fn oracle_side_window_deep_recenter_in_side_window() {
 
 #[test]
 fn oracle_side_window_deep_scroll_up_down_in_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-scroll*"))
        (_ (with-current-buffer buf
@@ -1814,8 +1656,6 @@ fn oracle_side_window_deep_scroll_up_down_in_side_window() {
 
 #[test]
 fn oracle_side_window_deep_window_end_on_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-end*"))
        (_ (with-current-buffer buf
@@ -1834,8 +1674,6 @@ fn oracle_side_window_deep_window_end_on_side_window() {
 
 #[test]
 fn oracle_side_window_deep_window_absolute_pixel_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-abs-pixel*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -1849,8 +1687,6 @@ fn oracle_side_window_deep_window_absolute_pixel_edges() {
 
 #[test]
 fn oracle_side_window_deep_move_to_window_line_in_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-move-line*"))
        (_ (with-current-buffer buf
@@ -1874,8 +1710,6 @@ fn oracle_side_window_deep_move_to_window_line_in_side_window() {
 
 #[test]
 fn oracle_side_window_deep_quit_window_on_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-quit*"))
        (sw (display-buffer-in-side-window buf '((side . bottom))))
@@ -1896,8 +1730,6 @@ fn oracle_side_window_deep_quit_window_on_side_window() {
 
 #[test]
 fn oracle_side_window_deep_display_buffer_same_window_with_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-same-1*"))
        (buf2 (get-buffer-create "*sw-same-2*"))
@@ -1916,8 +1748,6 @@ fn oracle_side_window_deep_display_buffer_same_window_with_side() {
 
 #[test]
 fn oracle_side_window_deep_same_buffer_two_different_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-same-buf*"))
        (wl (display-buffer-in-side-window buf '((side . left) (slot . 0))))
@@ -1934,8 +1764,6 @@ fn oracle_side_window_deep_same_buffer_two_different_side_windows() {
 
 #[test]
 fn oracle_side_window_deep_window_state_get_with_writable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-state-wr*"))
        (sw (display-buffer-in-side-window buf '((side . left) (slot . 3))))
@@ -1952,8 +1780,6 @@ fn oracle_side_window_deep_window_state_get_with_writable() {
 
 #[test]
 fn oracle_side_window_deep_frame_parameter_window_state_after_toggle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-fpws*"))
        (_sw (display-buffer-in-side-window buf '((side . left) (slot . 0))))
@@ -1969,8 +1795,6 @@ fn oracle_side_window_deep_frame_parameter_window_state_after_toggle() {
 
 #[test]
 fn oracle_side_window_deep_unbury_buffer_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-unbury-1*"))
        (buf2 (get-buffer-create "*sw-unbury-2*"))
@@ -1989,8 +1813,6 @@ fn oracle_side_window_deep_unbury_buffer_side_window() {
 
 #[test]
 fn oracle_side_window_deep_window_parameters_in_alist_preserved() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-alist-params*"))
        (sw (display-buffer-in-side-window
@@ -2011,8 +1833,6 @@ fn oracle_side_window_deep_window_parameters_in_alist_preserved() {
 
 #[test]
 fn oracle_side_window_deep_display_buffer_no_window_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-no-win*"))
        (result (display-buffer
@@ -2032,8 +1852,6 @@ fn oracle_side_window_deep_display_buffer_no_window_side_window() {
 
 #[test]
 fn oracle_side_window_deep_window_tree_parent_child_sibling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-tree*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -2061,8 +1879,6 @@ fn oracle_side_window_deep_window_tree_parent_child_sibling() {
 
 #[test]
 fn oracle_side_window_deep_window_tree_after_multi_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((bl (get-buffer-create "*sw-tree-l*"))
        (br (get-buffer-create "*sw-tree-r*"))
@@ -2090,8 +1906,6 @@ fn oracle_side_window_deep_window_tree_after_multi_side() {
 
 #[test]
 fn oracle_side_window_deep_window_resizable_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-resizable*"))
        (sw (display-buffer-in-side-window buf '((side . left) (window-width . 20))))
@@ -2106,8 +1920,6 @@ fn oracle_side_window_deep_window_resizable_side_window() {
 
 #[test]
 fn oracle_side_window_deep_set_window_configuration_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-config*"))
        (sw (display-buffer-in-side-window buf '((side . left) (slot . 1))))
@@ -2132,8 +1944,6 @@ fn oracle_side_window_deep_set_window_configuration_round_trip() {
 
 #[test]
 fn oracle_side_window_deep_window_minimum_size_enforcement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-minsize*"))
        (sw (display-buffer-in-side-window
@@ -2150,8 +1960,6 @@ fn oracle_side_window_deep_window_minimum_size_enforcement() {
 
 #[test]
 fn oracle_side_window_deep_window_combination_limit_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-comb-limit*"))
        (sw (display-buffer-in-side-window buf '((side . bottom))))
@@ -2170,8 +1978,6 @@ fn oracle_side_window_deep_window_combination_limit_side() {
 
 #[test]
 fn oracle_side_window_deep_pixel_level_positioning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-pixel*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -2190,8 +1996,6 @@ fn oracle_side_window_deep_pixel_level_positioning() {
 
 #[test]
 fn oracle_side_window_deep_all_four_sides_pixel_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((bl (get-buffer-create "*sw-pix-l*"))
        (br (get-buffer-create "*sw-pix-r*"))
@@ -2222,8 +2026,6 @@ fn oracle_side_window_deep_all_four_sides_pixel_position() {
 
 #[test]
 fn oracle_side_window_deep_walk_window_tree_with_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-walktree*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -2248,8 +2050,6 @@ fn oracle_side_window_deep_walk_window_tree_with_side_windows() {
 
 #[test]
 fn oracle_side_window_deep_delete_and_recreate_side_window_on_same_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-recreate-1*"))
        (buf2 (get-buffer-create "*sw-recreate-2*"))
@@ -2268,8 +2068,6 @@ fn oracle_side_window_deep_delete_and_recreate_side_window_on_same_side() {
 
 #[test]
 fn oracle_side_window_deep_window_normal_size_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-normal*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -2285,8 +2083,6 @@ fn oracle_side_window_deep_window_normal_size_side_window() {
 
 #[test]
 fn oracle_side_window_deep_display_buffer_in_previous_window_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf1 (get-buffer-create "*sw-prev-1*"))
        (buf2 (get-buffer-create "*sw-prev-2*"))
@@ -2309,8 +2105,6 @@ fn oracle_side_window_deep_display_buffer_in_previous_window_side() {
 
 #[test]
 fn oracle_side_window_deep_window_parameters_all_after_create() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-params-all*"))
        (sw (display-buffer-in-side-window buf '((side . right) (slot . 5))))
@@ -2330,8 +2124,6 @@ fn oracle_side_window_deep_window_parameters_all_after_create() {
 
 #[test]
 fn oracle_side_window_deep_window_inside_edges_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-inside*"))
        (sw (display-buffer-in-side-window buf '((side . left) (window-width . 18))))
@@ -2353,8 +2145,6 @@ fn oracle_side_window_deep_window_inside_edges_comparison() {
 
 #[test]
 fn oracle_side_window_deep_get_lru_window_with_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-lru*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -2370,8 +2160,6 @@ fn oracle_side_window_deep_get_lru_window_with_side_windows() {
 
 #[test]
 fn oracle_side_window_deep_get_largest_window_with_side_windows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-largest*"))
        (sw (display-buffer-in-side-window buf '((side . bottom))))
@@ -2388,8 +2176,6 @@ fn oracle_side_window_deep_get_largest_window_with_side_windows() {
 
 #[test]
 fn oracle_side_window_deep_count_windows_with_side() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-count*"))
        (count-before (count-windows nil 'nominibuf))
@@ -2409,8 +2195,6 @@ fn oracle_side_window_deep_count_windows_with_side() {
 
 #[test]
 fn oracle_side_window_deep_full_toggle_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-lifecycle*"))
        ;; Phase 1: create side window
@@ -2447,8 +2231,6 @@ fn oracle_side_window_deep_full_toggle_lifecycle() {
 
 #[test]
 fn oracle_side_window_deep_window_first_last_child_with_sides() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((bl (get-buffer-create "*sw-fl-child-l*"))
        (br (get-buffer-create "*sw-fl-child-r*"))
@@ -2473,8 +2255,6 @@ fn oracle_side_window_deep_window_first_last_child_with_sides() {
 
 #[test]
 fn oracle_side_window_deep_delete_other_windows_from_side_window_in_detail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-del-other-side*"))
        (sw (display-buffer-in-side-window buf '((side . left))))
@@ -2505,8 +2285,6 @@ fn oracle_side_window_deep_delete_other_windows_from_side_window_in_detail() {
 
 #[test]
 fn oracle_side_window_deep_enlarge_main_window_into_side_space() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-enlarge-main*"))
        (sw (display-buffer-in-side-window buf '((side . left) (window-width . 20))))
@@ -2531,8 +2309,6 @@ fn oracle_side_window_deep_enlarge_main_window_into_side_space() {
 
 #[test]
 fn oracle_side_window_deep_shrink_main_window_side_window_grows() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-shrink-main*"))
        (sw (display-buffer-in-side-window buf '((side . right) (window-width . 20))))
@@ -2552,8 +2328,6 @@ fn oracle_side_window_deep_shrink_main_window_side_window_grows() {
 
 #[test]
 fn oracle_side_window_deep_enlarge_window_horizontally_in_side_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-enlarge-self*"))
        (sw (display-buffer-in-side-window buf '((side . right) (window-width . 15))))
@@ -2572,8 +2346,6 @@ fn oracle_side_window_deep_enlarge_window_horizontally_in_side_window() {
 
 #[test]
 fn oracle_side_window_deep_window_pixel_width_after_resize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((buf (get-buffer-create "*sw-pix-resize*"))
        (sw (display-buffer-in-side-window buf '((side . left) (window-width . 12))))

@@ -1,10 +1,8 @@
 //! Preserve GNU's intentionally separate batch/compute-motion engine.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn batch_eob_overlay_motion_preserves_accessible_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let (results)
              (dolist (narrowed '(nil t))

@@ -2,11 +2,9 @@
 //! combine all subsystems for maximum divergence surface coverage.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx220_mega_all_subsystem_ultimate_stress_1() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function enc)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +80,6 @@ fn div_cx220_mega_all_subsystem_ultimate_stress_1() {
 
 #[test]
 fn div_cx220_mega_all_subsystem_ultimate_stress_2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +127,6 @@ fn div_cx220_mega_all_subsystem_ultimate_stress_2() {
 
 #[test]
 fn div_cx220_mega_all_subsystem_ultimate_stress_3() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

@@ -3,11 +3,8 @@
 //! and kmacro-counter insertion.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_execute_kbd_macro_vector_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (execute-kbd-macro (vconcat "hello"))
@@ -21,7 +18,6 @@ fn div_v8_execute_kbd_macro_vector_insert() {
 
 #[test]
 fn div_v8_kmacro_counter_call_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'kmacro)
 (with-temp-buffer
@@ -38,7 +34,6 @@ fn div_v8_kmacro_counter_call_macro() {
 
 #[test]
 fn div_v8_execute_kbd_macro_keys_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (execute-kbd-macro (vconcat "ab") 3)

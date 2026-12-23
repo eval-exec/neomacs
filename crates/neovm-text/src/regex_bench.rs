@@ -75,6 +75,12 @@ impl BenchPattern {
     pub fn match_at(&self, text: &[u8], at: usize, stop: usize) -> Option<usize> {
         re_match(&self.0, text, at, stop, &DefaultSyntaxLookup, NO_POINT).map(|(end, _)| end)
     }
+
+    /// Clone this pattern with loop fusion disabled (`buffer_sealed = false`),
+    /// for cross-checking fused matchers against the plain checked loop.
+    pub fn unsealed(&self) -> Self {
+        Self(self.0.unsealed())
+    }
 }
 
 fn whole_match((_, registers): (usize, MatchRegisters)) -> Span {

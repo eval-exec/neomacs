@@ -6,13 +6,11 @@
 //! (Unicode folding tables, separate from the general-category tables).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- char-syntax over multibyte ---------------------------------------------
 
 #[test]
 fn div_utf8_char_syntax_non_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 119 119 119 119 119 32 62 95 119)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -29,7 +27,6 @@ fn div_utf8_char_syntax_non_ascii() {
 
 #[test]
 fn div_utf8_forward_word_multibyte_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 8 14)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -46,7 +43,6 @@ fn div_utf8_forward_word_multibyte_boundaries() {
 
 #[test]
 fn div_utf8_skip_syntax_forward_word_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 8""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -61,7 +57,6 @@ fn div_utf8_skip_syntax_forward_word_multibyte() {
 
 #[test]
 fn div_utf8_backward_word_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -79,7 +74,6 @@ fn div_utf8_backward_word_multibyte() {
 
 #[test]
 fn div_utf8_current_column_wide_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 8""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -93,7 +87,6 @@ fn div_utf8_current_column_wide_chars() {
 
 #[test]
 fn div_utf8_indent_to_and_column_with_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 10 \"café\t  \")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -112,7 +105,6 @@ fn div_utf8_indent_to_and_column_with_multibyte() {
 
 #[test]
 fn div_utf8_word_boundary_regex_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -128,7 +120,6 @@ fn div_utf8_word_boundary_regex_multibyte() {
 
 #[test]
 fn div_utf8_char_fold_to_regexp_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument sequencep 97)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -144,7 +135,6 @@ fn div_utf8_char_fold_to_regexp_basic() {
 
 #[test]
 fn div_utf8_char_fold_search_accent_insensitive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument sequencep 101)""#]];
     // char-fold should match café even when searching for cafe (base+combining
     // equivalence) depending on search defaults.
@@ -162,7 +152,6 @@ fn div_utf8_char_fold_search_accent_insensitive() {
 
 #[test]
 fn div_utf8_regex_multibyte_group_and_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 6 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -178,7 +167,6 @@ fn div_utf8_regex_multibyte_group_and_repeat() {
 
 #[test]
 fn div_utf8_regex_char_alternation_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil (1 2) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

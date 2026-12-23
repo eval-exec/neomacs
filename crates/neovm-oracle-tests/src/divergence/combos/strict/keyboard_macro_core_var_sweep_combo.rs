@@ -3,11 +3,8 @@
 //! bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_defining_executing_kbd_macro_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'defining-kbd-macro)
       (boundp 'last-kbd-macro)
@@ -27,7 +24,6 @@ fn div_v8_defining_executing_kbd_macro_var_sweep() {
 
 #[test]
 fn div_v8_input_event_deactivate_mark_core_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'deactivate-mark)
       (boundp 'mark-active)
@@ -47,7 +43,6 @@ fn div_v8_input_event_deactivate_mark_core_var_sweep() {
 
 #[test]
 fn div_v8_kill_ring_yank_register_core_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'kill-ring)
       (boundp 'kill-ring-yank-pointer)

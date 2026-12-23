@@ -1,10 +1,8 @@
 /// Batch 458: module/load/d-load/symbol/obarray edge probes.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx458_symbol_name_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"forward-char\" #<subr forward-char> nil 31)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (symbol-name 'forward-char)
@@ -17,7 +15,6 @@ fn div_cx458_symbol_name_function() {
 
 #[test]
 fn div_cx458_symbol_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((prop1 val1 prop2 val2) val1 val2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-symbol "neo-cx458-s")))
@@ -30,7 +27,6 @@ fn div_cx458_symbol_properties() {
 
 #[test]
 fn div_cx458_obarray_intern_unintern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function internp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((obs (make-vector 7 0)))
@@ -44,7 +40,6 @@ fn div_cx458_obarray_intern_unintern() {
 
 #[test]
 fn div_cx458_obarray_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function obarray-default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((obs (obarray-default)))
@@ -55,7 +50,6 @@ fn div_cx458_obarray_default() {
 
 #[test]
 fn div_cx458_mapatoms_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 26""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((count 0))
@@ -67,7 +61,6 @@ fn div_cx458_mapatoms_filter() {
 
 #[test]
 fn div_cx458_obarray_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -79,7 +72,6 @@ fn div_cx458_obarray_size() {
 
 #[test]
 fn div_cx458_load_no_autoload() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (make-temp-file "neo-cx458-load-" nil ".el" "(setq neo-cx458-loaded t)")))
@@ -91,7 +83,6 @@ fn div_cx458_load_no_autoload() {
 
 #[test]
 fn div_cx458_autoload_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t file-missing)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -105,7 +96,6 @@ fn div_cx458_autoload_function() {
 
 #[test]
 fn div_cx458_byte_code_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (byte-compile (lambda (x) (+ x 1)))))
@@ -117,7 +107,6 @@ fn div_cx458_byte_code_object() {
 
 #[test]
 fn div_cx458_compiled_function_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f1 (lambda (x) (* x 2)))
@@ -130,7 +119,6 @@ fn div_cx458_compiled_function_p() {
 
 #[test]
 fn div_cx458_indirect_function_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((a (make-symbol "neo-cx458-a"))
@@ -145,7 +133,6 @@ fn div_cx458_indirect_function_chain() {
 
 #[test]
 fn div_cx458_defalias_fset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 21)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-symbol "neo-cx458-fset")))
@@ -157,7 +144,6 @@ fn div_cx458_defalias_fset() {
 
 #[test]
 fn div_cx458_function_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((a (lambda (x) (* x 2)))
@@ -169,7 +155,6 @@ fn div_cx458_function_equal() {
 
 #[test]
 fn div_cx458_byte_code_pure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 42)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (byte-compile (lambda () 42))))
@@ -181,7 +166,6 @@ fn div_cx458_byte_code_pure() {
 
 #[test]
 fn div_cx458_apply_partially_varargs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 60""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (apply-partially #'+ 10 20)))

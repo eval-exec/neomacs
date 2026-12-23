@@ -3,11 +3,9 @@
 //! `set-process-plist` / `process-plist` deep queries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx247_set_process_filter_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_cx247_set_process_filter_round_trip() {
 
 #[test]
 fn div_cx247_set_process_sentinel_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -51,7 +48,6 @@ fn div_cx247_set_process_sentinel_round_trip() {
 
 #[test]
 fn div_cx247_process_plist_set_get_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:val1 :val2 99 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_cx247_process_plist_set_get_round_trip() {
 
 #[test]
 fn div_cx247_process_query_before_and_after_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // The first query must not race the child's exit.  `echo start; exit 5'
     // can be reaped before `process-live-p' runs (GNU then answers nil where a
     // less-loaded run answers the live status list), so the child blocks on a
@@ -101,7 +96,6 @@ fn div_cx247_process_query_before_and_after_exit() {
 
 #[test]
 fn div_cx247_process_type_and_connection_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -118,7 +112,6 @@ fn div_cx247_process_type_and_connection_query() {
 
 #[test]
 fn div_cx247_process_list_and_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 3 0 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +132,6 @@ fn div_cx247_process_list_and_count() {
 
 #[test]
 fn div_cx247_process_coding_system_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (utf-8-unix . utf-8-unix)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -159,7 +151,6 @@ fn div_cx247_process_coding_system_query() {
 
 #[test]
 fn div_cx247_process_mark_position_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 39 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -188,7 +179,6 @@ fn div_cx247_process_mark_position_query() {
 
 #[test]
 fn div_cx247_send_string_and_eof_round_trip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK \"alpha beta gamma\\n\\nProcess neo-cx247-eof finished\"""#]];
     crate::common::assert_oracle_parity_expect(
@@ -212,7 +202,6 @@ fn div_cx247_send_string_and_eof_round_trip() {
 
 #[test]
 fn div_cx247_process_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

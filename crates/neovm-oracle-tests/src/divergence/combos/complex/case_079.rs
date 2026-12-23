@@ -4,11 +4,9 @@
 //! and `string-make-unibyte` with non-ASCII.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx79_string_make_unibyte_with_multibyte_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"café\" t 4 5 \"caf�\" 4 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx79_string_make_unibyte_with_multibyte_input() {
 
 #[test]
 fn div_cx79_string_make_multibyte_with_unibyte_input() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"���\" nil \"\\200\\201\\202\" t 3 6 4194176 eight-bit)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -49,7 +46,6 @@ fn div_cx79_string_make_multibyte_with_unibyte_input() {
 
 #[test]
 fn div_cx79_string_to_multibyte_vs_make_multibyte_divergence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"\\200\\303\\251\" \"\\200\\303\\251\" t nil 3 3 6 6)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -72,7 +68,6 @@ fn div_cx79_string_to_multibyte_vs_make_multibyte_divergence() {
 
 #[test]
 fn div_cx79_byte_to_string_and_string_to_list_byte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"A\" \"�\" (65 66 67) [65 66 67] (65 66 67) [65 66 67] \"�\")""#
     ]];
@@ -92,7 +87,6 @@ fn div_cx79_byte_to_string_and_string_to_list_byte() {
 
 #[test]
 fn div_cx79_encode_coding_string_per_coding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 11 nil) (utf-8-with-signature 14 nil) (latin-1 6 nil) (iso-8859-1 6 nil) (iso-8859-9 6 nil) (utf-16 14 nil) (utf-16le 12 nil) (utf-16be 12 nil) (big5 8 nil) (gb2312 9 nil) (no-conversion 11 nil))""#
     ]];
@@ -115,7 +109,6 @@ fn div_cx79_encode_coding_string_per_coding() {
 
 #[test]
 fn div_cx79_decode_coding_string_per_coding_with_invalid_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((utf-8 7 9 (ascii ascii ascii ascii ascii eight-bit unicode-bmp)) (latin-1 8 11 (ascii ascii ascii ascii ascii unicode-bmp unicode-bmp unicode-bmp)) (iso-8859-1 8 11 (ascii ascii ascii ascii ascii unicode-bmp unicode-bmp unicode-bmp)) (no-conversion 8 8 (ascii ascii ascii ascii ascii unicode-bmp unicode-bmp unicode-bmp)))""#
     ]];
@@ -136,7 +129,6 @@ fn div_cx79_decode_coding_string_per_coding_with_invalid_bytes() {
 
 #[test]
 fn div_cx79_format_with_field_width_and_multibyte_padding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"               hello|\" \"hello               |\" \"                café|\" \"café                |\" \"                世界|\" \"世界                |\")""#
     ]];
@@ -155,7 +147,6 @@ fn div_cx79_format_with_field_width_and_multibyte_padding() {
 
 #[test]
 fn div_cx79_string_equal_with_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -175,7 +166,6 @@ fn div_cx79_string_equal_with_text_properties() {
 
 #[test]
 fn div_cx79_string_lesp_grep_with_casefold_and_locale() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -192,7 +182,6 @@ fn div_cx79_string_lesp_grep_with_casefold_and_locale() {
 
 #[test]
 fn div_cx79_string_split_join_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"alpha\" \"beta\" \"gamma\") (\"alpha\" \"beta\" \"gamma\") (\"alpha\" \"beta\" \"gamma\") (\"alpha\" \"beta\" \"gamma\") (\"alpha\" \"beta\" \"gamma\") (\"\") (\"no delimiters here\") \"alpha,beta,gamma\" \"alphabetagamma\")""#
     ]];
@@ -214,7 +203,6 @@ fn div_cx79_string_split_join_lines() {
 
 #[test]
 fn div_cx79_string_replace_subst_char_in_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"abc # def #\" \"ord ith ext\" \"bXnXnX\" \"BANANA\" \"*lph*b*t\")""#
     ]];
@@ -232,7 +220,6 @@ fn div_cx79_string_replace_subst_char_in_string() {
 
 #[test]
 fn div_cx79_string_operations_with_overlap_marker_undo_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((#(\"The quick brown fox jumps over the lazy dog\" 0 8 (face bold)) 15 5 30 (face nil)) \"\" 1 nil nil nil)""#
     ]];
@@ -264,7 +251,6 @@ fn div_cx79_string_operations_with_overlap_marker_undo_mega() {
 
 #[test]
 fn div_cx79_trim_pad_truncate_with_multibyte_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"hello\" \"hello\" \"hello\" \"café\" 8 \"café\" \"café…\")""#
     ]];

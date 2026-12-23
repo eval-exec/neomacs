@@ -7,12 +7,10 @@
 //! url+overlay-lists+split-char, info+features+provide.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// calc + display column + process exit status.
 #[test]
 fn div_cx448_calc_display_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"5\" #<process cx448>)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'calc)
@@ -25,7 +23,6 @@ fn div_cx448_calc_display_process() {
 /// url + case-fold + time.
 #[test]
 fn div_cx448_url_casefold_time() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"http\" (501485566126885707972608 . 0))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'url-parse)
@@ -39,7 +36,6 @@ fn div_cx448_url_casefold_time() {
 /// info-lookup + overlay + string-collate.
 #[test]
 fn div_cx448_info_overlay_collate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'info-look)
@@ -56,7 +52,6 @@ fn div_cx448_info_overlay_collate() {
 /// woman-browse + font-lock + face.
 #[test]
 fn div_cx448_woman_font_face() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'woman)
@@ -69,7 +64,6 @@ fn div_cx448_woman_font_face() {
 /// diff-mode + marker + undo.
 #[test]
 fn div_cx448_diff_marker_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'diff)
@@ -87,7 +81,6 @@ fn div_cx448_diff_marker_undo() {
 /// vc + coding + detect-coding.
 #[test]
 fn div_cx448_vc_coding_detect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (undecided))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'vc)
@@ -100,7 +93,6 @@ fn div_cx448_vc_coding_detect() {
 /// hanoi + eight-bit + multibyte.
 #[test]
 fn div_cx448_hanoi_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'hanoi)
@@ -115,7 +107,6 @@ fn div_cx448_hanoi_eightbit() {
 /// life + column + display.
 #[test]
 fn div_cx448_life_column_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'life)
@@ -130,7 +121,6 @@ fn div_cx448_life_column_display() {
 /// rot13 + multibyte + encode.
 #[test]
 fn div_cx448_rot13_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"uryyb\" \"café\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (rot13 "hello")
@@ -142,7 +132,6 @@ fn div_cx448_rot13_multibyte() {
 /// zone + buffer-local + setq-local.
 #[test]
 fn div_cx448_zone_buffer_local() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t zone-val)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'zone)
@@ -156,7 +145,6 @@ fn div_cx448_zone_buffer_local() {
 /// copyright + case-fold + char-equal.
 #[test]
 fn div_cx448_copyright_casefold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'copyright)
@@ -170,7 +158,6 @@ fn div_cx448_copyright_casefold() {
 /// doctor + buffer-local-variables + string-collate.
 #[test]
 fn div_cx448_doctor_local_collate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t 19)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'doctor)
@@ -186,7 +173,6 @@ fn div_cx448_doctor_local_collate() {
 /// calc + detect-coding + charset-priority.
 #[test]
 fn div_cx448_calc_coding_charset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"6\" (undecided) 179)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'calc)
@@ -200,7 +186,6 @@ fn div_cx448_calc_coding_charset() {
 /// url-parse + overlay-lists + split-char.
 #[test]
 fn div_cx448_url_overlay_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"https\" 1 (ascii 65))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'url-parse)
@@ -218,7 +203,6 @@ fn div_cx448_url_overlay_split() {
 /// info + features + provide.
 #[test]
 fn div_cx448_info_features_provide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'info)

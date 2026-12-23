@@ -5,12 +5,9 @@
 //! fast path for list inputs, which makes circular and dotted inputs observable.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_length_dotted_and_type_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (condition-case err
@@ -35,8 +32,6 @@ fn oracle_length_dotted_and_type_error_payloads() {
 
 #[test]
 fn oracle_length_comparisons_on_dotted_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (length< '(a b . c) 1)
@@ -57,8 +52,6 @@ fn oracle_length_comparisons_on_dotted_lists() {
 
 #[test]
 fn oracle_length_comparisons_on_circular_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((x (list 'a 'b 'c))
        (_ (setcdr (last x) x)))
@@ -81,8 +74,6 @@ fn oracle_length_comparisons_on_circular_lists() {
 
 #[test]
 fn oracle_length_circular_list_error_payloads() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((x (list 'a 'b 'c))
        (_ (setcdr (last x) x)))
@@ -112,8 +103,6 @@ fn oracle_length_circular_list_error_payloads() {
 
 #[test]
 fn oracle_safe_length_and_proper_list_exact_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((self (list 'x))
        (_ (setcdr self self))
@@ -140,8 +129,6 @@ fn oracle_safe_length_and_proper_list_exact_edges() {
 
 #[test]
 fn oracle_length_on_non_list_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((bv (make-bool-vector 5 t)))
   (list

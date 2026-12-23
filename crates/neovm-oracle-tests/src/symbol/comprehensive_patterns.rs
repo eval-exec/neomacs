@@ -5,8 +5,6 @@
 //! following, symbol equality (eq for interned, identity for uninterned),
 //! and obarray operations (custom obarray).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_symbol_intern_vs_intern_soft_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test interplay between intern and intern-soft: intern-soft returns nil
     // for unknown symbols, intern creates and makes them findable, multiple
     // intern calls return the same (eq) object, and special symbols like
@@ -74,8 +70,6 @@ fn oracle_prop_symbol_intern_vs_intern_soft_comprehensive() {
 
 #[test]
 fn oracle_prop_symbol_make_symbol_full_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive test of uninterned symbol lifecycle: creation, naming,
     // non-eq to interned counterpart, value binding, function binding,
     // plist, and multiple independent uninterned symbols with the same name.
@@ -124,8 +118,6 @@ fn oracle_prop_symbol_make_symbol_full_lifecycle() {
 
 #[test]
 fn oracle_prop_symbol_name_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test symbol-name on a variety of symbol types: regular, keyword,
     // nil, t, symbols with unusual names, and uninterned symbols.
     let form = r####"(list
@@ -160,8 +152,6 @@ fn oracle_prop_symbol_name_edge_cases() {
 
 #[test]
 fn oracle_prop_symbol_bound_unbound_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Full lifecycle: defvar -> check boundp -> makunbound -> check again,
     // fset -> check fboundp -> fmakunbound -> check again, with interleaving.
     let form = r#"(progn
@@ -205,8 +195,6 @@ fn oracle_prop_symbol_bound_unbound_lifecycle() {
 
 #[test]
 fn oracle_prop_symbol_setplist_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test setplist: setting, replacing, clearing, and interaction with put/get.
     let form = r#"(progn
   (setplist 'neovm--scp-sp-sym nil)
@@ -247,8 +235,6 @@ fn oracle_prop_symbol_setplist_comprehensive() {
 
 #[test]
 fn oracle_prop_symbol_indirect_function_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test indirect-function: follows chains of symbol-function to the
     // ultimate function object. Test single hop, double hop, and direct
     // function (no indirection).
@@ -293,8 +279,6 @@ fn oracle_prop_symbol_indirect_function_chain() {
 
 #[test]
 fn oracle_prop_symbol_equality_interned_vs_uninterned() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interned symbols with the same name are eq; uninterned symbols with
     // the same name are NOT eq. equal compares by identity for symbols too.
     let form = r####"(let ((interned-a (intern "neovm--scp-eq-test"))
@@ -331,8 +315,6 @@ fn oracle_prop_symbol_equality_interned_vs_uninterned() {
 
 #[test]
 fn oracle_prop_symbol_custom_obarray() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a custom obarray, intern symbols into it, verify they are
     // separate from the global obarray.
     let form = r#"(let ((my-obarray (obarray-make 17)))
@@ -386,8 +368,6 @@ fn oracle_prop_symbol_custom_obarray() {
 
 #[test]
 fn oracle_prop_symbol_memo_table_via_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use an uninterned symbol's plist as a memoization table for a
     // recursive fibonacci, storing results keyed by argument.
     let form = r####"(progn
@@ -430,8 +410,6 @@ fn oracle_prop_symbol_memo_table_via_plist() {
 
 #[test]
 fn oracle_prop_symbol_registry_with_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a simple type hierarchy using symbol plists for metadata and
     // indirect-function for method resolution.
     let form = r#"(progn

@@ -10,8 +10,6 @@
 //! Implements: AST pretty printer, constant folding, dead code elimination,
 //! common subexpression elimination, and AST-to-stack-machine compilation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -20,8 +18,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ast_construction_and_pretty_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build various AST nodes and pretty-print them to human-readable
     // infix expressions.
     let form = r#"(unwind-protect
@@ -119,8 +115,6 @@ fn oracle_prop_ast_construction_and_pretty_print() {
 
 #[test]
 fn oracle_prop_ast_constant_folding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Constant folding: when both operands of a binop are literals,
     // evaluate at compile time and replace with a literal.
     let form = r#"(unwind-protect
@@ -239,8 +233,6 @@ fn oracle_prop_ast_constant_folding() {
 
 #[test]
 fn oracle_prop_ast_dead_code_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When an if-expr has a constant-known condition, replace the entire
     // if-expr with the appropriate branch.
     let form = r#"(unwind-protect
@@ -344,8 +336,6 @@ fn oracle_prop_ast_dead_code_elimination() {
 
 #[test]
 fn oracle_prop_ast_common_subexpression_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find common subexpressions in the AST and replace duplicates
     // with references to a shared let-binding.
     let form = r#"(unwind-protect
@@ -464,8 +454,6 @@ fn oracle_prop_ast_common_subexpression_elimination() {
 
 #[test]
 fn oracle_prop_ast_to_stack_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compile AST to a list of stack machine instructions:
     //   (push val), (add), (sub), (mul), (div), (neg),
     //   (jmpf label), (jmp label), (label name)
@@ -628,8 +616,6 @@ fn oracle_prop_ast_to_stack_machine() {
 
 #[test]
 fn oracle_prop_ast_full_optimization_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Apply constant folding, then dead code elimination, then compile
     // to stack machine and execute. Verify each stage.
     let form = r#"(unwind-protect

@@ -3,13 +3,11 @@
 //! not runtime-varying values).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- abbrev -----------------------------------------------------------------
 
 #[test]
 fn div_ts_abbrev_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"bar \"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_ts_abbrev_expand() {
 
 #[test]
 fn div_ts_abbrev_case_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"bar\" \"Bar\" \"BAR\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_ts_abbrev_case_handling() {
 
 #[test]
 fn div_ts_abbrev_table_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t abc \"def\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -67,7 +63,6 @@ fn div_ts_abbrev_table_predicates() {
 
 #[test]
 fn div_ts_timer_create_cancel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -82,7 +77,6 @@ fn div_ts_timer_create_cancel() {
 
 #[test]
 fn div_ts_timer_relative_time_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -95,7 +89,6 @@ fn div_ts_timer_relative_time_structure() {
 
 #[test]
 fn div_ts_idle_timer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -112,7 +105,6 @@ fn div_ts_idle_timer() {
 
 #[test]
 fn div_ts_float_trig() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0.0 1.0 0.0 1000000 -1000000)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +118,6 @@ fn div_ts_float_trig() {
 
 #[test]
 fn div_ts_float_sqrt_exp_log() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (1.4142135623730951 4.0 2.718281828459045 1.0 2.0 1.4142135623730951)""#
     ]];
@@ -141,7 +132,6 @@ fn div_ts_float_sqrt_exp_log() {
 
 #[test]
 fn div_ts_float_inverse_and_domain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1570796 785398 -0.0e+NaN -1.0e+INF 0.0e+NaN)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -158,7 +148,6 @@ fn div_ts_float_inverse_and_domain() {
 
 #[test]
 fn div_ts_category_table_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +162,6 @@ fn div_ts_category_table_predicates() {
 
 #[test]
 fn div_ts_char_category_classify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-category)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -189,7 +177,6 @@ fn div_ts_char_category_classify() {
 
 #[test]
 fn div_ts_category_modify_and_member() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-in-category-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -204,7 +191,6 @@ fn div_ts_category_modify_and_member() {
 
 #[test]
 fn div_ts_category_set_mnemonics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments make-category-set 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

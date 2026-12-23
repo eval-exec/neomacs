@@ -4,11 +4,8 @@
 //! stopped. Backward, an open paren that ends the containing expression is
 //! both; an unbalanced sexp stops at the accessible start.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_scan_sexps_error_data_both_directions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (out)
   (dolist (case '(("(foo (bar) baz)" 6 -3)
@@ -43,7 +40,6 @@ fn oracle_prop_scan_sexps_error_data_both_directions() {
 
 #[test]
 fn oracle_prop_backward_sexp_command_error_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (with-temp-buffer
   (emacs-lisp-mode)

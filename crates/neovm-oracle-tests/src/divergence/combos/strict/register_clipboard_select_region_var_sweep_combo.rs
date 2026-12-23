@@ -2,11 +2,8 @@
 //! CORE variable sweep. Any nil-in-Neomacs/t-in-GNU is a missing-variable bug.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_register_clipboard_interprogram_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'register-alist)
       (boundp 'register-separator)
@@ -27,7 +24,6 @@ fn div_v8_register_clipboard_interprogram_var_sweep() {
 
 #[test]
 fn div_v8_kill_ring_yank_handler_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'kill-ring)
       (boundp 'kill-ring-yank-pointer)
@@ -48,7 +44,6 @@ fn div_v8_kill_ring_yank_handler_var_sweep() {
 
 #[test]
 fn div_v8_narrow_region_transient_mark_var_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'transient-mark-mode)
       (boundp 'default-transient-mark-mode)

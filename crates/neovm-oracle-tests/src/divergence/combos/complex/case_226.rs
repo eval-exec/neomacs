@@ -3,11 +3,9 @@
 //! documentation echo availability.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx226_eldoc_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -22,7 +20,6 @@ fn div_cx226_eldoc_availability() {
 
 #[test]
 fn div_cx226_find_function_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -42,7 +39,6 @@ fn div_cx226_find_function_availability() {
 
 #[test]
 fn div_cx226_find_function_search_for_subr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -58,7 +54,6 @@ fn div_cx226_find_function_search_for_subr() {
 
 #[test]
 fn div_cx226_find_variable_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -74,7 +69,6 @@ fn div_cx226_find_variable_search() {
 
 #[test]
 fn div_cx226_eldoc_documentation_function_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -88,7 +82,6 @@ fn div_cx226_eldoc_documentation_function_query() {
 
 #[test]
 fn div_cx226_xref_find_definitions_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -108,7 +101,6 @@ fn div_cx226_xref_find_definitions_availability() {
 
 #[test]
 fn div_cx226_help_function_definitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +114,6 @@ fn div_cx226_help_function_definitions() {
 
 #[test]
 fn div_cx226_locate_library_cl_lib() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t \"elc\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +130,6 @@ fn div_cx226_locate_library_cl_lib() {
 
 #[test]
 fn div_cx226_symbol_file_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -155,7 +145,6 @@ fn div_cx226_symbol_file_query() {
 
 #[test]
 fn div_cx226_eldoc_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

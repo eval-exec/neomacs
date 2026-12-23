@@ -763,18 +763,18 @@ fn family_single_char_fast_path_preserves_candidate_order_and_uses_zero_extra_sc
                 Some(u32::from(ch)),
                 &[],
             );
-            let fast_keys: Vec<(Option<String>, u32)> = fast_list
+            let fast_keys: Vec<(Option<&str>, u32)> = fast_list
                 .iter()
                 .map(|c| {
                     (
-                        c.matched.identity.file_path.clone(),
+                        c.matched.identity.file_path.as_deref(),
                         c.matched.identity.freetype_selector().unwrap_or(0),
                     )
                 })
                 .collect();
-            let direct_keys: Vec<(Option<String>, u32)> = direct_list
+            let direct_keys: Vec<(Option<&str>, u32)> = direct_list
                 .iter()
-                .map(|c| (c.matched.file.clone(), c.matched.face_index))
+                .map(|c| (c.matched.file.as_deref(), c.matched.face_index))
                 .collect();
             assert_eq!(
                 fast_keys,

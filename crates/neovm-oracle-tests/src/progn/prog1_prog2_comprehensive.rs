@@ -6,7 +6,6 @@
 //! condition-case, complex multi-expression body forms, and edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ---------------------------------------------------------------------------
 // Test 1: progn with various return patterns — nil, atoms, lists, nested progn
@@ -14,8 +13,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_progn_comprehensive_return_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Empty progn returns nil
@@ -52,8 +49,6 @@ fn oracle_prop_progn_comprehensive_return_patterns() {
 
 #[test]
 fn oracle_prop_prog1_comprehensive_return_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((trace nil))
   (list
@@ -98,8 +93,6 @@ fn oracle_prop_prog1_comprehensive_return_semantics() {
 
 #[test]
 fn oracle_prop_prog2_comprehensive_return_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil))
   (list
@@ -140,8 +133,6 @@ fn oracle_prop_prog2_comprehensive_return_semantics() {
 
 #[test]
 fn oracle_prop_prog_forms_with_let_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; progn inside let body — multiple bindings then sequenced work
@@ -188,8 +179,6 @@ fn oracle_prop_prog_forms_with_let_binding() {
 
 #[test]
 fn oracle_prop_prog_forms_with_condition_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; progn error short-circuits — captures state at error point
@@ -244,8 +233,6 @@ fn oracle_prop_prog_forms_with_condition_case() {
 
 #[test]
 fn oracle_prop_prog_complex_accumulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((acc nil))
   ;; Use progn to build up an accumulator through multiple phases
@@ -278,8 +265,6 @@ fn oracle_prop_prog_complex_accumulation() {
 
 #[test]
 fn oracle_prop_prog_as_function_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((x 0))
   (list
@@ -314,8 +299,6 @@ fn oracle_prop_prog_as_function_arguments() {
 
 #[test]
 fn oracle_prop_prog1_swap_idiom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((a 'alpha) (b 'beta) (c 'gamma))
   ;; Swap a and b using prog1
@@ -344,8 +327,6 @@ fn oracle_prop_prog1_swap_idiom() {
 
 #[test]
 fn oracle_prop_prog_forms_with_catch_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; progn throw skips remaining forms
@@ -393,8 +374,6 @@ fn oracle_prop_prog_forms_with_catch_throw() {
 
 #[test]
 fn oracle_prop_prog_forms_in_defun_bodies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   ;; Function that uses prog1 to return old value after update
@@ -443,8 +422,6 @@ fn oracle_prop_prog_forms_in_defun_bodies() {
 
 #[test]
 fn oracle_prop_progn_implicit_in_special_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((x 0))
   (list
@@ -490,8 +467,6 @@ fn oracle_prop_progn_implicit_in_special_forms() {
 
 #[test]
 fn oracle_prop_prog_evaluation_order_guarantees() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((order nil))
   ;; Verify strict left-to-right evaluation in all prog forms

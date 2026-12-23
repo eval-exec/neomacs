@@ -1,9 +1,7 @@
 use super::ENVS;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_gd_b_safe_call_catches_all_conditions_and_preserves_throws() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (put 'gd-b-safe-condition 'error-conditions '(gd-b-safe-condition))
   (let ((old (symbol-function 'substitute-command-keys)) out)

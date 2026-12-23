@@ -2,11 +2,9 @@
 //! `menu-bar` state queries, persistence, and per-tab buffer lists.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx140_tab_bar_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx140_tab_bar_availability() {
 
 #[test]
 fn div_cx140_tab_bar_tabs_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_cx140_tab_bar_tabs_query() {
 
 #[test]
 fn div_cx140_tab_line_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -56,7 +52,6 @@ fn div_cx140_tab_line_availability() {
 
 #[test]
 fn div_cx140_tool_bar_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -73,7 +68,6 @@ fn div_cx140_tool_bar_availability() {
 
 #[test]
 fn div_cx140_menu_bar_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -89,7 +83,6 @@ fn div_cx140_menu_bar_availability() {
 
 #[test]
 fn div_cx140_menu_item_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function menu-item)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -106,7 +99,6 @@ fn div_cx140_menu_item_format() {
 
 #[test]
 fn div_cx140_define_key_menu_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-cx140-cmd t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -122,7 +114,6 @@ fn div_cx140_define_key_menu_binding() {
 
 #[test]
 fn div_cx140_easy_menu_define() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +136,6 @@ fn div_cx140_easy_menu_define() {
 
 #[test]
 fn div_cx140_active_maps_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 t t t forward-char)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +152,6 @@ fn div_cx140_active_maps_query() {
 
 #[test]
 fn div_cx140_use_global_map_lookup_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-cx140-global-x t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +170,6 @@ fn div_cx140_use_global_map_lookup_chain() {
 
 #[test]
 fn div_cx140_minor_mode_menu_bar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((neo-cx140-minor keymap (menu-bar keymap (neo-cx140-minor menu-item \"CX140 Minor\" neo-cx140-cmd))) neo-cx140-cmd)""#
     ]];
@@ -202,7 +190,6 @@ fn div_cx140_minor_mode_menu_bar() {
 
 #[test]
 fn div_cx140_tab_bar_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

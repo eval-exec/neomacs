@@ -1,12 +1,9 @@
 //! Divergence tests: complex macro + EIEIO + generic function combinations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_macro_generates_defclass() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\`)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -24,8 +21,6 @@ fn divergence_macro_generates_defclass() {
 
 #[test]
 fn divergence_defclass_with_generic_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"car speed=100 doors=2\" \"bike speed=30 gears=21\" 0 0)""#
     ]];
@@ -51,8 +46,6 @@ fn divergence_defclass_with_generic_method_dispatch() {
 
 #[test]
 fn divergence_defclass_initform_uses_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\`)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -69,8 +62,6 @@ fn divergence_defclass_initform_uses_macro() {
 
 #[test]
 fn divergence_eieio_accessor_via_setf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (30 25 750)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -89,8 +80,6 @@ fn divergence_eieio_accessor_via_setf() {
 
 #[test]
 fn divergence_multiple_inheritance_dispatch_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-class-parents)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -110,8 +99,6 @@ fn divergence_multiple_inheritance_dispatch_order() {
 
 #[test]
 fn divergence_cl_defmethod_before_after_around() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (11 (before primary after))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -134,8 +121,6 @@ fn divergence_cl_defmethod_before_after_around() {
 
 #[test]
 fn divergence_macro_generates_defun_with_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\`)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -153,8 +138,6 @@ fn divergence_macro_generates_defun_with_closure() {
 
 #[test]
 fn divergence_eieio_slot_default_and_initarg_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 2 3) (10 2 3) (100 200 300))""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -174,8 +157,6 @@ fn divergence_eieio_slot_default_and_initarg_interaction() {
 
 #[test]
 fn divergence_defclass_print_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 22)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -194,8 +175,6 @@ fn divergence_defclass_print_function() {
 
 #[test]
 fn divergence_defclass_with_type_checking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function typep)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn

@@ -5374,13 +5374,19 @@ impl LayoutEngine {
                         })
                 {
                     let reused = scroll.as_ref().map_or(0, |replay| replay.reused_rows.len());
-                    if let Some((replay, faces, sources)) = self.prepared_viewports.scroll_replay(
-                        frame_id,
-                        DisplayWindowId::new(params.window_id),
-                        key,
-                        reused,
-                        params.force_start,
-                    ) {
+                    let live_buffer = evaluator
+                        .buffer_manager()
+                        .get(neovm_core::buffer::BufferId(params.buffer_id));
+                    if let Some((replay, faces, sources)) =
+                        self.prepared_viewports.scroll_replay_with_buffer(
+                            frame_id,
+                            DisplayWindowId::new(params.window_id),
+                            key,
+                            reused,
+                            params.force_start,
+                            live_buffer,
+                        )
+                    {
                         if let Some(sources) = sources {
                             lisp_ledger
                                 .replay_sources
@@ -8961,12 +8967,40 @@ impl LayoutEngine {
 
     fn query_window_layout_observed_with_policy_in_font_access(
         &mut self,
-        _in_scope: InFrameFontScope,
+        in_scope: InFrameFontScope,
         evaluator: &mut neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,
         window_id: neovm_core::window::WindowId,
         scope: neovm_core::window::WindowLayoutQueryScope,
         policy: &RowsQueryPolicy,
+        #[cfg(test)] report_sink: Option<
+            &mut dyn FnMut(&mut neovm_core::emacs_core::Context, rows_lifetime::Report),
+        >,
+    ) -> Result<neovm_core::window::WindowLayoutQuery, neovm_core::window::WindowLayoutQueryFailure>
+    {
+        self.query_window_layout_observed_with_policy_and_prefix_mode(
+            in_scope,
+            evaluator,
+            frame_id,
+            window_id,
+            scope,
+            policy,
+            retained_rows_query::PartialDirtyTextExtentPolicy::AllowPrefixReuse,
+            #[cfg(test)]
+            report_sink,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn query_window_layout_observed_with_policy_and_prefix_mode(
+        &mut self,
+        in_scope: InFrameFontScope,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        frame_id: neovm_core::window::FrameId,
+        window_id: neovm_core::window::WindowId,
+        scope: neovm_core::window::WindowLayoutQueryScope,
+        policy: &RowsQueryPolicy,
+        prefix_policy: retained_rows_query::PartialDirtyTextExtentPolicy,
         #[cfg(test)] mut report_sink: Option<
             &mut dyn FnMut(&mut neovm_core::emacs_core::Context, rows_lifetime::Report),
         >,
@@ -9053,13 +9087,64 @@ impl LayoutEngine {
                 self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);
             }
-            if matches!(scope, neovm_core::window::WindowLayoutQueryScope::Viewport)
-                && let Some(query) = self.query_published_motion_snapshot(
-                    evaluator,
-                    frame_id,
-                    window_id,
-                    retained_rows_query::PublishedMotionSnapshotScope::Viewport,
+            if matches!(
+                prefix_policy,
+                retained_rows_query::PartialDirtyTextExtentPolicy::AllowPrefixReuse
+            ) && let neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                buffer,
+                start,
+                end,
+                width,
+                height,
+            } = scope
+                && let Some(prefix) = self.query_partial_dirty_gui_text_extent_prefix(
+                    evaluator, frame_id, window_id, buffer, start, end, width, height,
                 )
+            {
+                match prefix {
+                    retained_rows_query::PartialDirtyTextExtentPrefix::Complete(query) => {
+                        self.query_body_cache_state = QueryBodyCacheState::Reused;
+                        return Ok(query);
+                    }
+                    retained_rows_query::PartialDirtyTextExtentPrefix::NeedsTail(pending) => {
+                        let tail = self.query_window_layout_observed_with_policy_and_prefix_mode(
+                            in_scope,
+                            evaluator,
+                            frame_id,
+                            window_id,
+                            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+                                buffer,
+                                start: pending.tail_start(),
+                                end: pending.tail_end(),
+                                width,
+                                height: pending.remaining_height(),
+                            },
+                            policy,
+                            retained_rows_query::PartialDirtyTextExtentPolicy::CanonicalTailOnly,
+                            #[cfg(test)]
+                            None,
+                        )?;
+                        if let Some(spliced) = pending.splice_if_still_valid(self, evaluator, tail)
+                        {
+                            self.query_body_cache_state = QueryBodyCacheState::Reused;
+                            return Ok(spliced);
+                        }
+                    }
+                }
+            }
+            if matches!(scope, neovm_core::window::WindowLayoutQueryScope::Viewport)
+                && let Some(query) = self
+                    .query_published_motion_snapshot(
+                        evaluator,
+                        frame_id,
+                        window_id,
+                        retained_rows_query::PublishedMotionSnapshotScope::Viewport,
+                    )
+                    .or_else(|| {
+                        self.query_shifted_retained_viewport_snapshot(
+                            evaluator, frame_id, window_id,
+                        )
+                    })
             {
                 self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);
@@ -9606,7 +9691,9 @@ impl LayoutEngine {
         let buffer = evaluator
             .buffer_manager()
             .get(neovm_core::buffer::BufferId(params.buffer_id))?;
-        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
+            || prev.text_props_mutation_tick != Some(buffer.unchanged_text_props_mutation_tick())
+        {
             return None;
         }
         let Some((pre_start, _pre_end)) = *self
@@ -9617,9 +9704,12 @@ impl LayoutEngine {
             return None;
         };
         let mut dirty_start = match buffer.changed_char_range() {
-            Some((live_start, _)) => pre_start.min(live_start as i64),
+            Some((live_start, _)) => pre_start.min(live_start),
             None => pre_start,
         };
+        if let Some(effective_start) = buffer.effective_dirty_char_start() {
+            dirty_start = dirty_start.min(effective_start);
+        }
         if let Some(&beg) = self.pre_fontify_gnu_beg_unchanged.get(&params.buffer_id) {
             dirty_start = dirty_start.min(beg);
         }
@@ -9694,28 +9784,31 @@ impl LayoutEngine {
         // `chrome` at `None` is that decision. (GNU agrees from the other side —
         // its scroll commands all call `wset_update_mode_line`, window.c:6279,
         // 6418, 6603, 6864.)
-        let mut replay = prev.scroll_replay(curr_key).or_else(|| {
-            use crate::incremental_layout::edit_sync::{self, EditSyncMode};
-            if !self.allow_below_reuse
-                || edit_sync::edit_sync_mode() != EditSyncMode::Sync
-                || !edit_sync::sync_layout_conditions(curr_key, params.scroll_margin)
-            {
-                return None;
-            }
-            let _buffer = evaluator
-                .buffer_manager()
-                .get(neovm_core::buffer::BufferId(params.buffer_id))?;
-            if !crate::incremental_layout::face_overlay_aliases_supported(
-                crate::neovm_bridge::visible_display_value(
-                    evaluator,
-                    neovm_core::buffer::BufferId(params.buffer_id),
-                    crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
-                ),
-            ) {
-                return None;
-            }
-            prev.face_overlay_scroll_replay(curr_key)
-        })?;
+        let live_buffer = evaluator
+            .buffer_manager()
+            .get(neovm_core::buffer::BufferId(params.buffer_id));
+        let mut replay = prev
+            .scroll_replay_with_buffer(curr_key, live_buffer)
+            .or_else(|| {
+                use crate::incremental_layout::edit_sync::{self, EditSyncMode};
+                if !self.allow_below_reuse
+                    || edit_sync::edit_sync_mode() != EditSyncMode::Sync
+                    || !edit_sync::sync_layout_conditions(curr_key, params.scroll_margin)
+                {
+                    return None;
+                }
+                let _buffer = live_buffer?;
+                if !crate::incremental_layout::face_overlay_aliases_supported(
+                    crate::neovm_bridge::visible_display_value(
+                        evaluator,
+                        neovm_core::buffer::BufferId(params.buffer_id),
+                        crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
+                    ),
+                ) {
+                    return None;
+                }
+                prev.face_overlay_scroll_replay_with_buffer(curr_key, live_buffer)
+            })?;
         // P3.5 E2: the scrolled chrome is evaluated; it may still render the
         // string it showed (the `%p` of a long buffer rarely moves).
         if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
@@ -9976,7 +10069,9 @@ impl LayoutEngine {
         // damage. The fontification pass has already run by now and widened
         // the live accumulator to the whole jit-lock chunk; using the live
         // range would relay every chunk row for identical faces.
-        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick()) {
+        if prev.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
+            || prev.text_props_mutation_tick != Some(buffer.unchanged_text_props_mutation_tick())
+        {
             return None;
         }
         let Some((dirty_start, dirty_end)) = *self
@@ -9993,6 +10088,35 @@ impl LayoutEngine {
         };
         let delta = curr_key.buffer_size - prev.key.buffer_size;
         use crate::incremental_layout::{EditReplayPositions, EditReplaySourceProof};
+        if RetainedWindowKey::edit_scroll_eligible(&prev.key, curr_key).is_some() {
+            if prev.key.point != curr_key.point
+                && crate::neovm_bridge::point_breaks_static_composition(
+                    buffer,
+                    neovm_core::buffer::CharPos0::new(prev.key.point.max(0) as usize),
+                    neovm_core::buffer::CharPos0::new(curr_key.point.max(0) as usize),
+                )
+            {
+                return None;
+            }
+            let mut edit_scroll_dirty_start = dirty_start;
+            if let Some(live_start) = buffer.effective_dirty_char_start() {
+                edit_scroll_dirty_start = edit_scroll_dirty_start.min(live_start);
+            }
+            if let Some(&beg) = self.pre_fontify_gnu_beg_unchanged.get(&params.buffer_id) {
+                edit_scroll_dirty_start = edit_scroll_dirty_start.min(beg);
+            }
+            if let Some(beg) = buffer.gnu_beg_unchanged() {
+                edit_scroll_dirty_start = edit_scroll_dirty_start.min(beg);
+            }
+            let edit_scroll_positions =
+                EditReplayPositions::new(edit_scroll_dirty_start, dirty_end, delta);
+            let mut edit_scroll =
+                prev.edit_scroll_replay(curr_key, edit_scroll_positions, Some(buffer))?;
+            if crate::incremental_layout::chrome_memo::chrome_memo_mode().enabled() {
+                edit_scroll.chrome_memo = prev.chrome_memo();
+            }
+            return Some(edit_scroll);
+        }
         let positions = EditReplayPositions::new(dirty_start, dirty_end, delta);
         let span_newlines = Self::span_source_newline_count(buffer, dirty_start, dirty_end);
         // The one-line-one-row ASCII proof is this engine's extra safety for

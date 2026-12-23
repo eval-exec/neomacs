@@ -2,8 +2,6 @@
 //! `fboundp` against lambdas, closures, subrs, macros, special forms,
 //! autoloads, indirect-function, function aliases, defalias chains.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_commandp_functionp_predicate_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test functionp, commandp, subrp, fboundp across a wide set of values.
     let form = r#"(let ((plain-lambda (lambda (x) (+ x 1)))
                         (interactive-lambda (lambda () (interactive) (message "hi")))
@@ -61,8 +57,6 @@ fn oracle_prop_commandp_functionp_predicate_matrix() {
 
 #[test]
 fn oracle_prop_fboundp_fset_lifecycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test fboundp before fset, after fset, after fmakunbound, and re-fset.
     // Also test that symbol-function retrieves what was fset.
     let form = r#"(progn
@@ -97,8 +91,6 @@ fn oracle_prop_fboundp_fset_lifecycle() {
 
 #[test]
 fn oracle_prop_defalias_chain_indirect_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a chain of aliases: fn-a -> fn-b -> fn-c -> actual lambda.
     // Test indirect-function follows the chain to the final definition.
     let form = r#"(progn
@@ -140,8 +132,6 @@ fn oracle_prop_defalias_chain_indirect_function() {
 
 #[test]
 fn oracle_prop_macro_vs_function_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Macros are NOT functionp, NOT commandp, NOT subrp.
     // But they are fboundp. Test with defmacro and with raw macro cons form.
     let form = r#"(progn
@@ -198,8 +188,6 @@ fn oracle_prop_macro_vs_function_predicates() {
 
 #[test]
 fn oracle_prop_function_classifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classify a set of symbols by their binding type:
     // subr, special-form, lambda, macro, alias, unbound.
     let form = r#"(progn
@@ -252,8 +240,6 @@ fn oracle_prop_function_classifier() {
 
 #[test]
 fn oracle_prop_closure_predicate_tests() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Closures created via lexical binding should satisfy functionp.
     // Test closures from let-over-lambda patterns.
     let form = r#"(let ((make-counter
@@ -294,8 +280,6 @@ fn oracle_prop_closure_predicate_tests() {
 
 #[test]
 fn oracle_prop_defalias_commandp_arity_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that defalias to a command symbol preserves commandp.
     // Also test subr-arity on aliased subrs.
     let form = r#"(progn

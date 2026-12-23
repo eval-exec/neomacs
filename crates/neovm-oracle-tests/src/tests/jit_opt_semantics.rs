@@ -3,11 +3,8 @@
 //! under the opt/T2/stress oracle configuration. Distinct function names let
 //! the execution census separate these targets from startup's compiled leaves.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_prop_opt_heap_mutation_and_gc_roots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
               (fset 'opt-oracle-heap-body (byte-compile (lambda (xs n)
                     (while (> n 0)
@@ -25,7 +22,6 @@ fn oracle_prop_opt_heap_mutation_and_gc_roots() {
 
 #[test]
 fn oracle_prop_opt_optional_rest_and_closure_instances() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
               (fset 'opt-oracle-rest-maker (byte-compile (lambda (k)
                          (lambda (x &optional y &rest r)
@@ -42,7 +38,6 @@ fn oracle_prop_opt_optional_rest_and_closure_instances() {
 
 #[test]
 fn oracle_prop_opt_switch_float_bits_and_result_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
               (fset 'opt-oracle-switch-body (byte-compile (lambda (x)
                          (pcase x ('a -0.0) ('b 1.5) ('c 2.0) ('d 4.0) (_ 0.0)))))
@@ -58,7 +53,6 @@ fn oracle_prop_opt_switch_float_bits_and_result_identity() {
 
 #[test]
 fn oracle_prop_opt_redefinition_and_signalling_call_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
               (fset 'opt-oracle-callee (byte-compile (lambda (x) (1+ x))))
               (fset 'opt-oracle-caller (byte-compile (lambda (x) (+ 1 (opt-oracle-callee x)))))
@@ -74,7 +68,6 @@ fn oracle_prop_opt_redefinition_and_signalling_call_frame() {
 
 #[test]
 fn oracle_prop_opt_dynamic_bindings_and_watchers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
               (defvar opt-oracle-v 1)
               (setq opt-oracle-v 1)
@@ -97,7 +90,6 @@ fn oracle_prop_opt_dynamic_bindings_and_watchers() {
 
 #[test]
 fn oracle_prop_opt_native_call_backtrace_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
       (fset 'opt-oracle-frame-callee
         (byte-compile (lambda (x)

@@ -6,62 +6,53 @@
 //! relocation using bytepos vs charpos (multibyte-sensitive).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- expand-file-name (no filesystem needed) --------------------------------
 
 #[test]
 fn div_af_expand_dotdot_at_root() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"/\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(expand-file-name "../.." "/")"##, expect);
 }
 
 #[test]
 fn div_af_expand_dotdot_segment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"/tmp/b\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(expand-file-name "a/../b" "/tmp")"##, expect);
 }
 
 #[test]
 fn div_af_expand_double_slash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"/tmp/a/b\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(expand-file-name "a//b" "/tmp")"##, expect);
 }
 
 #[test]
 fn div_af_expand_trailing_dotdot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"/tmp\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(expand-file-name "a/.." "/tmp")"##, expect);
 }
 
 #[test]
 fn div_af_expand_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"/tmp\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(expand-file-name "" "/tmp")"##, expect);
 }
 
 #[test]
 fn div_af_directory_file_name_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(directory-file-name "")"##, expect);
 }
 
 #[test]
 fn div_af_directory_file_name_trailing_slash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"/tmp\"""#]];
     crate::common::assert_oracle_parity_expect(r##"(directory-file-name "/tmp/")"##, expect);
 }
 
 #[test]
 fn div_af_name_as_directory_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"/tmp/\" \"/tmp\" \"x/\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +66,6 @@ fn div_af_name_as_directory_roundtrip() {
 
 #[test]
 fn div_af_split_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"c.txt\" \"/a/b/\" \"c.txt\" \"gz\" \"c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +83,6 @@ fn div_af_split_name() {
 
 #[test]
 fn div_af_directory_files_dot_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -109,7 +98,6 @@ fn div_af_directory_files_dot_count() {
 
 #[test]
 fn div_af_directory_files_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\".\" \"..\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -125,7 +113,6 @@ fn div_af_directory_files_sorted() {
 
 #[test]
 fn div_af_directory_files_with_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +130,6 @@ fn div_af_directory_files_with_count() {
 
 #[test]
 fn div_af_marker_delete_multibyte_in_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -159,7 +145,6 @@ fn div_af_marker_delete_multibyte_in_region() {
 
 #[test]
 fn div_af_marker_at_multibyte_boundary_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 4""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -177,7 +162,6 @@ fn div_af_marker_at_multibyte_boundary_insert() {
 
 #[test]
 fn div_af_marker_relocate_before_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -194,7 +178,6 @@ fn div_af_marker_relocate_before_multibyte() {
 
 #[test]
 fn div_af_file_attributes_small_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 5""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

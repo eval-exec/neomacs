@@ -1,7 +1,6 @@
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 #[test]
 fn oracle_gdl_integer_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn (require 'bytecomp) (list
 
@@ -96,7 +95,6 @@ fn oracle_gdl_integer_width() {
 
 #[test]
 fn oracle_gdl_integer_width_compiled_signal_hook_collects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((hits nil)
       (part (expt 2 100))
       (fn (byte-compile (lambda (a b) (* a b)))))

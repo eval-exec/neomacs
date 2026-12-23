@@ -2,7 +2,6 @@
 //! word wrapping, center alignment, left/right justification,
 //! ASCII table building, thousands separators, and paragraph reflow.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -11,7 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_textfmt_word_wrap_greedy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-word-wrap
     (lambda (text width)
@@ -85,7 +83,6 @@ fn oracle_prop_textfmt_word_wrap_greedy() {
 
 #[test]
 fn oracle_prop_textfmt_center_align() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-center
     (lambda (text width)
@@ -133,7 +130,6 @@ fn oracle_prop_textfmt_center_align() {
 
 #[test]
 fn oracle_prop_textfmt_justify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-justify
     (lambda (text width)
@@ -201,7 +197,6 @@ fn oracle_prop_textfmt_justify() {
 
 #[test]
 fn oracle_prop_textfmt_ascii_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-build-table
     (lambda (headers rows alignments)
@@ -293,7 +288,6 @@ fn oracle_prop_textfmt_ascii_table() {
 
 #[test]
 fn oracle_prop_textfmt_thousands_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-format-number
     (lambda (n separator group-size)
@@ -344,7 +338,6 @@ fn oracle_prop_textfmt_thousands_separator() {
 
 #[test]
 fn oracle_prop_textfmt_paragraph_reflow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-reflow
     (lambda (text new-width)
@@ -460,7 +453,6 @@ Short paragraph."))
 
 #[test]
 fn oracle_prop_textfmt_column_truncation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (fset 'neovm--test-format-columns
     (lambda (data col-specs)

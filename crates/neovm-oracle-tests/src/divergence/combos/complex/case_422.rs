@@ -7,12 +7,10 @@
 //! and multi-level keymap inheritance.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// marker insertion-type: before vs after insert at marker.
 #[test]
 fn div_cx422_marker_insertion_type_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -36,7 +34,6 @@ fn div_cx422_marker_insertion_type_edit() {
 /// overlay priority: multiple overlays with same priority.
 #[test]
 fn div_cx422_overlay_priority_same() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK italic""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -56,7 +53,6 @@ fn div_cx422_overlay_priority_same() {
 /// text-property front-sticky / rear-sticky across insert.
 #[test]
 fn div_cx422_text_prop_sticky_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil italic)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +74,6 @@ fn div_cx422_text_prop_sticky_inherit() {
 /// keymap precedence: minor-mode, local, global ordering.
 #[test]
 fn div_cx422_keymap_precedence_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK forward-char""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -98,7 +93,6 @@ fn div_cx422_keymap_precedence_order() {
 /// hash-table weakness: all 4 weakness types.
 #[test]
 fn div_cx422_hash_weakness_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 1 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -126,7 +120,6 @@ fn div_cx422_hash_weakness_all_types() {
 /// syntax pps with nested comments and strings.
 #[test]
 fn div_cx422_syntax_pps_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 1 2 nil nil nil 0 nil nil (1) nil) (1 1 10 34 nil nil 0 nil 13 (1) nil) (1 1 10 34 nil nil 0 nil 13 (1) nil))""#
     ]];
@@ -146,7 +139,6 @@ fn div_cx422_syntax_pps_nested() {
 /// regex with symbol boundaries \\_< \\_>.
 #[test]
 fn div_cx422_regex_symbol_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"foo_bar\" \"foo_bar\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -165,7 +157,6 @@ fn div_cx422_regex_symbol_boundaries() {
 /// char syntax classes for various syntax types.
 #[test]
 fn div_cx422_char_syntax_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (119 40 41 34 60 32 95 40)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -184,7 +175,6 @@ fn div_cx422_char_syntax_classes() {
 /// process filter modifying its own buffer.
 #[test]
 fn div_cx422_process_filter_modify_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"initial: hello\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -207,7 +197,6 @@ fn div_cx422_process_filter_modify_buffer() {
 /// bidi paragraph-start / paragraph-end.
 #[test]
 fn div_cx422_bidi_paragraph_direction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (left-to-right 17)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -225,7 +214,6 @@ fn div_cx422_bidi_paragraph_direction() {
 /// multi-level keymap inheritance chain.
 #[test]
 fn div_cx422_keymap_multi_level_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (self-insert-command self-insert-command self-insert-command)""#
     ]];
@@ -250,7 +238,6 @@ fn div_cx422_keymap_multi_level_inherit() {
 /// text-property with multiple overlapping properties.
 #[test]
 fn div_cx422_text_prop_overlap_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (bold underline underline bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -272,7 +259,6 @@ fn div_cx422_text_prop_overlap_multiple() {
 /// overlay with before-string and after-string simultaneously.
 #[test]
 fn div_cx422_overlay_both_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"abc\" 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -292,7 +278,6 @@ fn div_cx422_overlay_both_strings() {
 /// regex with optional matching: \? after various constructs.
 #[test]
 fn div_cx422_regex_optional_quantifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 \"ac\" 0 \"abc\" 0 \"ad\" 0 \"abcd\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -312,7 +297,6 @@ fn div_cx422_regex_optional_quantifier() {
 /// float arithmetic with NaN and Inf.
 #[test]
 fn div_cx422_float_nan_inf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (-0.0e+NaN 1.0e+INF -1.0e+INF)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -327,7 +311,6 @@ fn div_cx422_float_nan_inf() {
 /// format with %e %f %g scientific notation.
 #[test]
 fn div_cx422_format_scientific() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"3.141593e+00\" \"3.141593\" \"3.14159\" \"1.00e+06\" \"3.14\")""#
     ]];
@@ -347,7 +330,6 @@ fn div_cx422_format_scientific() {
 /// process-coding-system for stdin/stdout/stderr.
 #[test]
 fn div_cx422_process_coding_std() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (utf-8-unix latin-1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -368,7 +350,6 @@ fn div_cx422_process_coding_std() {
 /// char-after/char-before with display property substitution.
 #[test]
 fn div_cx422_char_after_before_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (97 98 99)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -386,7 +367,6 @@ fn div_cx422_char_after_before_display() {
 /// list notation with dotted pair printing.
 #[test]
 fn div_cx422_dotted_pair_print() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"(a . b)\" \"(a b . c)\" \"(a b c)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -401,7 +381,6 @@ fn div_cx422_dotted_pair_print() {
 /// vector operations: vconcat, vector, aref, aset edge.
 #[test]
 fn div_cx422_vector_ops_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([1 99 3] [1 99 3 4 5] 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

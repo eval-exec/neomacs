@@ -4,8 +4,6 @@
 //! (rectangle), building balanced k-d trees from point sets, k nearest
 //! neighbors, and tree depth/balance statistics.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_kd_tree_insertion_and_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Node: (point left right split-dim)
   ;; point: (x y), split-dim: 0=x, 1=y
@@ -112,8 +108,6 @@ fn oracle_prop_kd_tree_insertion_and_structure() {
 
 #[test]
 fn oracle_prop_kd_tree_nearest_neighbor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--kd-make-node
     (lambda (point left right dim) (list point left right dim)))
@@ -230,8 +224,6 @@ fn oracle_prop_kd_tree_nearest_neighbor() {
 
 #[test]
 fn oracle_prop_kd_tree_range_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--kd-make-node
     (lambda (pt l r d) (list pt l r d)))
@@ -350,8 +342,6 @@ fn oracle_prop_kd_tree_range_search() {
 
 #[test]
 fn oracle_prop_kd_tree_balanced_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--kd-make-node
     (lambda (pt l r d) (list pt l r d)))
@@ -473,8 +463,6 @@ fn oracle_prop_kd_tree_balanced_construction() {
 
 #[test]
 fn oracle_prop_kd_tree_k_nearest_neighbors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--kd-make-node
     (lambda (pt l r d) (list pt l r d)))
@@ -591,8 +579,6 @@ fn oracle_prop_kd_tree_k_nearest_neighbors() {
 
 #[test]
 fn oracle_prop_kd_tree_depth_balance_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--kd-make-node
     (lambda (pt l r d) (list pt l r d)))
@@ -744,8 +730,6 @@ fn oracle_prop_kd_tree_depth_balance_stats() {
 
 #[test]
 fn oracle_prop_kd_tree_collinear_points() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--kd-make-node
     (lambda (pt l r d) (list pt l r d)))

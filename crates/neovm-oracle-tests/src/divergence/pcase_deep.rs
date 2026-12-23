@@ -1,12 +1,9 @@
 //! Divergence tests: pcase-let, pcase-dolist, and pcase-lambda.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_pcase_let() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -18,8 +15,6 @@ fn divergence_pcase_let() {
 
 #[test]
 fn divergence_pcase_let_star() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -32,8 +27,6 @@ fn divergence_pcase_let_star() {
 
 #[test]
 fn divergence_pcase_dolist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((c 3) (b 2) (a 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -47,8 +40,6 @@ fn divergence_pcase_dolist() {
 
 #[test]
 fn divergence_pcase_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 30)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -61,8 +52,6 @@ fn divergence_pcase_lambda() {
 
 #[test]
 fn divergence_pcase_app_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK three-elements""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -75,8 +64,6 @@ fn divergence_pcase_app_pattern() {
 
 #[test]
 fn divergence_pcase_pred_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (number string list)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -90,8 +77,6 @@ fn divergence_pcase_pred_pattern() {
 
 #[test]
 fn divergence_pcase_not_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Unknown not pattern: (not 0)\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -104,8 +89,6 @@ fn divergence_pcase_not_pattern() {
 
 #[test]
 fn divergence_pcase_or_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (abc other abc)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -119,8 +102,6 @@ fn divergence_pcase_or_pattern() {
 
 #[test]
 fn divergence_pcase_and_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)
@@ -134,8 +115,6 @@ fn divergence_pcase_and_pattern() {
 
 #[test]
 fn divergence_pcase_rx_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 0 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(require 'pcase)

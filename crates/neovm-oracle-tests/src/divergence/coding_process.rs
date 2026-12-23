@@ -1,12 +1,9 @@
 //! Divergence tests: coding systems, encoding/decoding, process stubs.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_oracle_parity, assert_oracle_parity_with_env};
 
 #[test]
 fn divergence_coding_system_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -21,8 +18,6 @@ fn divergence_coding_system_list() {
 
 #[test]
 fn divergence_encode_decode_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 13 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((str "Héllo 世界")
@@ -38,8 +33,6 @@ fn divergence_encode_decode_utf8() {
 
 #[test]
 fn divergence_encode_decode_binary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((bytes (unibyte-string 72 101 108 108 111))
@@ -53,8 +46,6 @@ fn divergence_encode_decode_binary() {
 
 #[test]
 fn divergence_coding_system_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (utf-8 utf-8 iso-latin-1 [utf-8-unix utf-8-dos utf-8-mac] 1)""#
     ]];
@@ -71,8 +62,6 @@ fn divergence_coding_system_base() {
 
 #[test]
 fn divergence_coding_system_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((cs (find-coding-systems-string "Hello World")))
@@ -85,8 +74,6 @@ fn divergence_coding_system_priority() {
 
 #[test]
 fn divergence_preferred_coding_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable preferred-coding-system)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -99,8 +86,6 @@ fn divergence_preferred_coding_system() {
 
 #[test]
 fn divergence_process_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -112,8 +97,6 @@ fn divergence_process_list() {
 
 #[test]
 fn divergence_get_buffer_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -126,8 +109,6 @@ fn divergence_get_buffer_process() {
 
 #[test]
 fn divergence_make_network_process_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -140,8 +121,6 @@ fn divergence_make_network_process_params() {
 
 #[test]
 fn divergence_make_network_process_invalid_keyword_domains() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((error \"`:server' is incompatible with `:nowait'\") (error \"Unsupported connection type\") (error \"Unknown address family\"))""#
     ]];
@@ -163,8 +142,6 @@ fn divergence_make_network_process_invalid_keyword_domains() {
 
 #[test]
 fn divergence_make_network_process_stream_server_accepts_client() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (listen t t open 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((events nil))
@@ -191,8 +168,6 @@ fn divergence_make_network_process_stream_server_accepts_client() {
 
 #[test]
 fn divergence_make_network_process_explicit_inet_address() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (listen t t t 42 bogus open t t 42 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((srv nil)
@@ -233,8 +208,6 @@ fn divergence_make_network_process_explicit_inet_address() {
 #[cfg(unix)]
 #[test]
 fn divergence_make_network_process_local_stream_server_accepts_client() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = crate::common::host_expect!(
         LinuxGnu => r#""OK (listen t t open t t 1 t t t t)""#,
         MacosDarwin => r#""OK (listen t t open t nil 1 t t nil t)""#,
@@ -281,8 +254,6 @@ fn divergence_make_network_process_local_stream_server_accepts_client() {
 #[cfg(unix)]
 #[test]
 fn divergence_make_network_process_explicit_local_address() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = crate::common::host_expect!(
         LinuxGnu => r#""OK (listen t \"ignored\" 1 open t t \"bad.invalid\" 1)""#,
         MacosDarwin => r#""OK (listen t \"ignored\" 1 open t nil \"bad.invalid\" 1)""#,
@@ -325,8 +296,6 @@ fn divergence_make_network_process_explicit_local_address() {
 
 #[test]
 fn divergence_num_processors_openmp_environment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -367,8 +336,6 @@ fn divergence_num_processors_openmp_environment() {
 
 #[test]
 fn divergence_call_process_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list

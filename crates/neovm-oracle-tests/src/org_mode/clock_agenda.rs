@@ -1,10 +1,7 @@
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn org_agenda_mutate_todo_schedule_deadline_tags_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable root)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -57,8 +54,6 @@ DEADLINE: <2026-05-28 Thu>
 
 #[test]
 fn org_clock_three_project_report_edit_add_remove_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -127,8 +122,6 @@ fn org_clock_three_project_report_edit_add_remove_deep() {
 
 #[test]
 fn org_clock_report_dynamic_block_update_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"* Project\\n#+BEGIN: clocktable :scope file :maxlevel 3 :block \\\"2026-05-27\\\" :link nil\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for Wednesday, May 27, 2026.\\n| Headline     | Time   |      |\\n|--------------+--------+------|\\n| *Total time* | *2:00* |      |\\n|--------------+--------+------|\\n| Project      | 2:00   |      |\\n| \\\\_  Alpha    |        | 1:15 |\\n| \\\\_  Beta     |        | 0:45 |\\n#+END:\\n\\n** TODO Alpha\\nCLOCK: [2026-05-27 Wed 09:00]--[2026-05-27 Wed 10:15] =>  1:15\\n** TODO Beta\\nCLOCK: [2026-05-27 Wed 11:00]--[2026-05-27 Wed 11:45] =>  0:45\\n\" \"* Project\\n#+BEGIN: clocktable :scope file :maxlevel 3 :block \\\"2026-05-27\\\" :link nil\\n#+BEGIN: clocktable :scope file :maxlevel 3 :block \\\"2026-05-27\\\" :link nil\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for Wednesday, May 27, 2026.\\n| Headline     | Time   |      |\\n|--------------+--------+------|\\n| *Total time* | *3:30* |      |\\n|--------------+--------+------|\\n| Project      | 3:30   |      |\\n| \\\\_  Alpha    |        | 1:15 |\\n| \\\\_  Beta     |        | 0:45 |\\n#+END:\\n\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for Wednesday, May 27, 2026.\\n| Headline     | Time   |      |\\n|--------------+--------+------|\\n| *Total time* | *2:00* |      |\\n|--------------+--------+------|\\n| Project      | 2:00   |      |\\n| \\\\_  Alpha    |        | 1:15 |\\n| \\\\_  Beta     |        | 0:45 |\\nCLOCK: [2026-05-27 Wed 11:00]--[2026-05-27 Wed 12:30] =>  1:30\\n\\n** TODO Alpha\\nCLOCK: [2026-05-27 Wed 09:00]--[2026-05-27 Wed 10:15] =>  1:15\\n** TODO Beta\\nCLOCK: [2026-05-27 Wed 11:00]--[2026-05-27 Wed 11:45] =>  0:45\\n\")""#
     ]];
@@ -165,8 +158,6 @@ fn org_clock_report_dynamic_block_update_combo() {
 
 #[test]
 fn org_clock_sum_filtered_properties_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((#(\"Project\" 0 7 (:org-clock-force-headline-inclusion t :probe-clock-minutes 75)) 75 t) (#(\"Alpha\" 0 5 (:probe-clock-minutes 75)) 75 nil) (\"Beta\" nil nil)) 75)""#
     ]];
@@ -209,8 +200,6 @@ fn org_clock_sum_filtered_properties_combo() {
 
 #[test]
 fn org_clocktable_match_properties_inherit_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK ((\"clock.org\" 80 ((1 \"[[*Project][Project]]\" (\"work\") nil 80 ((\"Client\" . \"Acme\"))) (2 \"[[*Alpha][Alpha]]\" (\"work\" \"billable\") \"<2026-05-27 Wed>\" 80 ((\"Owner\" . \"Ada\") (\"Client\" . \"Acme\"))))) \"#+CATEGORY: ClockProbe\\n* Project :work:\\n:PROPERTIES:\\n:Client: Acme\\n:END:\\n** TODO Alpha :billable:\\nSCHEDULED: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Owner: Ada\\n:END:\\nCLOCK: [2026-05-27 Wed 09:00]--[2026-05-27 Wed 10:20] =>  1:20\\n** TODO Beta :internal:\\nDEADLINE: <2026-05-27 Wed>\\n:PROPERTIES:\\n:Owner: Bea\\n:END:\\nCLOCK: [2026-05-27 Wed 11:00]--[2026-05-27 Wed 12:00] =>  1:00\\n** DONE Gamma :billable:\\nCLOCK: [2026-05-28 Thu 09:00]--[2026-05-28 Thu 09:30] =>  0:30\\n\")""##
     ]];
@@ -257,8 +246,6 @@ fn org_clocktable_match_properties_inherit_combo() {
 
 #[test]
 fn org_clock_cancel_history_goto_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((t \"Beta\" 2 t) (nil nil 2) \"Beta\" (\"Beta\" \"Alpha\") \"* TODO Alpha\\n:LOGBOOK:\\nCLOCK: [2026-05-27 Wed 09:00]--[2026-05-27 Wed 09:30] =>  0:30\\n:END:\\n* TODO Beta\\n\")""#
     ]];
@@ -313,8 +300,6 @@ fn org_clock_cancel_history_goto_combo() {
 
 #[test]
 fn org_clock_resolve_open_clock_ranges_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((#(\"Open\" 0 4 (:clock-mins 20)) 20) (#(\"Closed\" 0 6 (:clock-mins 45)) 45)) 45 \"* TODO Open\\nCLOCK: [2026-05-27 Wed 09:00]--[2026-05-27 Wed 09:20] =>  0:20\\n* TODO Closed\\nCLOCK: [2026-05-27 Wed 08:00]--[2026-05-27 Wed 08:45] =>  0:45\\n\")""#
     ]];
@@ -353,8 +338,6 @@ fn org_clock_resolve_open_clock_ranges_combo() {
 
 #[test]
 fn org_clocktable_shift_special_range_regenerate_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (((\"<2026-05-27 Wed 00:00>\" \"<2026-05-28 Thu 00:00>\" \"Wednesday, May 27, 2026\") (\"<2026-05-26 Tue 00:00>\" \"<2026-05-27 Wed 00:00>\" \"Tuesday, May 26, 2026\") (\"<2026-05-27 Wed 00:00>\" \"<2026-05-28 Thu 00:00>\" \"Wednesday, May 27, 2026\") (\"<2026-05-01 Fri 00:00>\" \"<2026-06-01 Mon 00:00>\" \"May 2026\") (\"<2026-05-25 Mon 00:00>\" \"<2026-06-01 Mon 00:00>\" \"week 2026-W22\") (\"<2026-04-01 Wed 00:00>\" \"<2026-07-01 Wed 00:00>\" \"2nd quarter of 2026\")) ((month-05 \"#+BEGIN: clocktable :scope file :block 2026-05 :maxlevel 4 :link nil :compact t :tags t\" (t t t t t t t t) \"#+BEGIN: clocktable :scope file :block 2026-05 :maxlevel 4 :link nil :compact t :tags t\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for May 2026.\\n| Tags          | Headline     |   Time |\\n|---------------+--------------+--------|\\n|               | *Total time* | *4:50* |\\n|---------------+--------------+--------|\\n| billable      | Client       |   4:30 |\\n| billable, dev | \\\\_  Alpha    |   1:30 |\\n| billable, qa  | \\\\_  Beta     |   1:15 |\\n| billable, ops | \\\\_  Gamma    |   1:45 |\\n| admin         | Internal     |   0:20 |\\n| admin         | \\\\_  Planning |   0:20 |\\n#+END:\") (month-06 \"#+BEGIN: clocktable :scope file :block 2026-06 :maxlevel 4 :link nil :compact t :tags t\" (nil nil nil nil nil nil nil nil) \"#+BEGIN: clocktable :scope file :block 2026-06 :maxlevel 4 :link nil :compact t :tags t\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for June 2026.\\n| Tags | Headline     | Time   |\\n|------+--------------+--------|\\n|      | *Total time* | *0:00* |\\n#+END:\") (month-07 \"#+BEGIN: clocktable :scope file :block 2026-07 :maxlevel 4 :link nil :compact t :tags t\" (nil nil nil nil nil nil nil nil) \"#+BEGIN: clocktable :scope file :block 2026-07 :maxlevel 4 :link nil :compact t :tags t\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for July 2026.\\n| Tags | Headline     | Time   |\\n|------+--------------+--------|\\n|      | *Total time* | *0:00* |\\n#+END:\") (back-05 \"#+BEGIN: clocktable :scope file :block 2026-05 :maxlevel 4 :link nil :compact t :tags t\" (t t t t t t t t) \"#+BEGIN: clocktable :scope file :block 2026-05 :maxlevel 4 :link nil :compact t :tags t\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for May 2026.\\n| Tags          | Headline     |   Time |\\n|---------------+--------------+--------|\\n|               | *Total time* | *4:50* |\\n|---------------+--------------+--------|\\n| billable      | Client       |   4:30 |\\n| billable, dev | \\\\_  Alpha    |   1:30 |\\n| billable, qa  | \\\\_  Beta     |   1:15 |\\n| billable, ops | \\\\_  Gamma    |   1:45 |\\n| admin         | Internal     |   0:20 |\\n| admin         | \\\\_  Planning |   0:20 |\\n#+END:\") (month \"#+BEGIN: clocktable :scope file :block 2026-05 :maxlevel 4 :link nil :compact t :tags t\" (t t t t t t t t) \"#+BEGIN: clocktable :scope file :block 2026-05 :maxlevel 4 :link nil :compact t :tags t\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for May 2026.\\n| Tags          | Headline     |   Time |\\n|---------------+--------------+--------|\\n|               | *Total time* | *4:50* |\\n|---------------+--------------+--------|\\n| billable      | Client       |   4:30 |\\n| billable, dev | \\\\_  Alpha    |   1:30 |\\n| billable, qa  | \\\\_  Beta     |   1:15 |\\n| billable, ops | \\\\_  Gamma    |   1:45 |\\n| admin         | Internal     |   0:20 |\\n| admin         | \\\\_  Planning |   0:20 |\\n#+END:\")) \"#+BEGIN: clocktable :scope file :block 2026-05 :maxlevel 4 :link nil :compact t :tags t\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for May 2026.\\n| Tags          | Headline     |   Time |\\n|---------------+--------------+--------|\\n|               | *Total time* | *4:50* |\\n|---------------+--------------+--------|\\n| billable      | Client       |   4:30 |\\n| billable, dev | \\\\_  Alpha    |   1:30 |\\n| billable, qa  | \\\\_  Beta     |   1:15 |\\n| billable, ops | \\\\_  Gamma    |   1:45 |\\n| admin         | Internal     |   0:20 |\\n| admin         | \\\\_  Planning |   0:20 |\\n#+END:\\n\\n* Client :billable:\\n** TODO Alpha :dev:\\nCLOCK: [2026-05-27 Wed 09:00]--[2026-05-27 Wed 10:30] =>  1:30\\n** TODO Beta :qa:\\nCLOCK: [2026-05-28 Thu 11:00]--[2026-05-28 Thu 12:15] =>  1:15\\n** TODO Gamma :ops:\\nCLOCK: [2026-05-29 Fri 13:00]--[2026-05-29 Fri 14:45] =>  1:45\\n* Internal :admin:\\n** TODO Planning\\nCLOCK: [2026-05-27 Wed 16:00]--[2026-05-27 Wed 16:20] =>  0:20\\n\")""##
     ]];
@@ -432,8 +415,6 @@ fn org_clocktable_shift_special_range_regenerate_combo() {
 
 #[test]
 fn org_clock_shift_display_overlay_cleanup_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -501,8 +482,6 @@ fn org_clock_shift_display_overlay_cleanup_combo() {
 
 #[test]
 fn org_clock_interrupt_resume_state_history_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument timerp [t nil nil nil nil nil nil nil nil nil])""#
     ]];
@@ -647,8 +626,6 @@ fn org_clock_interrupt_resume_state_history_combo() {
 
 #[test]
 fn org_clocktable_agenda_custom_formatter_regenerate_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (((170 agenda 2026-05-27 4 \"+billable\" t ((\"<root>/alpha.org\" 120 3 ((1 \"Client\" (\"billable\") nil 120 nil) (2 \"Build\" (\"billable\" \"dev\") nil 90 nil) (2 \"Review\" (\"billable\" \"review\") nil 30 nil))) (\"<root>/beta.org\" 40 2 ((1 \"Client\" (\"billable\") nil 40 nil) (2 \"Test\" (\"billable\" \"qa\") nil 40 nil)))))) ((170 agenda 2026-05-27 4 \"+billable\" t ((\"<root>/alpha.org\" 120 3 ((1 \"Client\" (\"billable\") nil 120 nil) (2 \"Build\" (\"billable\" \"dev\") nil 90 nil) (2 \"Review\" (\"billable\" \"review\") nil 30 nil))) (\"<root>/beta.org\" 70 2 ((1 \"Client\" (\"billable\") nil 70 nil) (2 \"Test\" (\"billable\" \"qa\") nil 70 nil)))))) \"#+TITLE: Clock Rollup\\n#+BEGIN: clocktable :scope agenda :block 2026-05-27 :maxlevel 4 :link nil :tags t :timestamp t :match \\\"+billable\\\" :formatter probe-clock-formatter\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for Wednesday, May 27, 2026.\\n| File      | Timestamp | Tags             | Headline     | Time   |      |\\n|-----------+-----------+------------------+--------------+--------+------|\\n|           | ALL       |                  | *Total time* | *2:40* |      |\\n|-----------+-----------+------------------+--------------+--------+------|\\n| alpha.org |           |                  | *File time*  | *2:00* |      |\\n|           |           | billable         | Client       | 2:00   |      |\\n|           |           | billable, dev    | \\\\_  Build    |        | 1:30 |\\n|           |           | billable, review | \\\\_  Review   |        | 0:30 |\\n|-----------+-----------+------------------+--------------+--------+------|\\n| beta.org  |           |                  | *File time*  | *0:40* |      |\\n|           |           | billable         | Client       | 0:40   |      |\\n|           |           | billable, qa     | \\\\_  Test     |        | 0:40 |\\n#+END:\\n\" \"#+TITLE: Clock Rollup\\n#+BEGIN: clocktable :scope agenda :block 2026-05-27 :maxlevel 4 :link nil :tags t :timestamp t :match \\\"+billable\\\" :formatter probe-clock-formatter\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00], for Wednesday, May 27, 2026.\\n| File      | Timestamp | Tags             | Headline     | Time   |      |\\n|-----------+-----------+------------------+--------------+--------+------|\\n|           | ALL       |                  | *Total time* | *3:10* |      |\\n|-----------+-----------+------------------+--------------+--------+------|\\n| alpha.org |           |                  | *File time*  | *2:00* |      |\\n|           |           | billable         | Client       | 2:00   |      |\\n|           |           | billable, dev    | \\\\_  Build    |        | 1:30 |\\n|           |           | billable, review | \\\\_  Review   |        | 0:30 |\\n|-----------+-----------+------------------+--------------+--------+------|\\n| beta.org  |           |                  | *File time*  | *1:10* |      |\\n|           |           | billable         | Client       | 1:10   |      |\\n|           |           | billable, qa     | \\\\_  Test     |        | 1:10 |\\n#+END:\\n\" (\"<root>/alpha.org\" 120 3))""##
     ]];
@@ -782,8 +759,6 @@ fn org_clocktable_agenda_custom_formatter_regenerate_combo() {
 
 #[test]
 fn org_clock_get_table_data_multi_file_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -852,8 +827,6 @@ fn org_clock_get_table_data_multi_file_deep_state_combo() {
 
 #[test]
 fn org_clock_log_agenda_timestamp_filter_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (3 (\"10:30\" \"12:30\" \"15:00\") \"Day-agenda (W22):\\nWednesday  27 May 2026\\n               8:00...... ----------------\\n  tasks:       9:00-10:30 Clocked:   (1:30) TODO Alpha\\n              10:00...... ----------------\\n  tasks:      11:00-12:30 Clocked:   (1:30) TODO Beta\\n              12:00...... ----------------\\n  tasks:      14:00-15:00 Clocked:   (1:00) TODO Alpha\\n              14:00...... ----------------\\n              16:00...... ----------------\\n              18:00...... ----------------\\n              20:00...... ----------------\\n  tasks:      Scheduled:  TODO Alpha\\n  tasks:      Scheduled:  TODO Beta\\n| File      | Headline         | Time   |\\n|-----------+------------------+--------|\\n|           | ALL *Total time* | *4:00* |\\n|-----------+------------------+--------|\\n| tasks.org | *File time*      | *4:00* |\\n|           | [[file:<root>/tasks.org::*Alpha][Alpha]]            | 2:30   |\\n|           | [[file:<root>/tasks.org::*Beta][Beta]]             | 1:30   |\\n\")""#
     ]];
@@ -918,8 +891,6 @@ fn org_clock_log_agenda_timestamp_filter_deep_state_combo() {
 
 #[test]
 fn org_clock_report_custom_columns_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r##""OK (240 ((1 \"Project\" 240) (2 \"Task A\" 150) (2 \"Task B\" 90)) \"#+BEGIN: clocktable :maxlevel 2\\n#+CAPTION: Clock summary at [2026-06-15 Mon 12:00]\\n| Headline     | Time   |\\n|--------------+--------|\\n| *Total time* | *0:00* |\\n#+END:\\n\")""##
     ]];
@@ -974,8 +945,6 @@ fn org_clock_report_custom_columns_deep_state_combo() {
 
 #[test]
 fn org_clock_agenda_filter_tag_effort_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1041,8 +1010,6 @@ fn org_clock_agenda_filter_tag_effort_deep_state_combo() {
 
 #[test]
 fn org_clock_agenda_multi_file_scope_deep_state_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -1097,8 +1064,6 @@ fn org_clock_agenda_multi_file_scope_deep_state_combo() {
 
 #[test]
 fn org_clock_logbook_edit_report_table_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (240 ((1 \"Project\" 240) (2 \"Task A\" 150) (2 \"Task B\" 90)) 300 ((1 \"Project\" 300) (2 \"Task A\" 150) (2 \"Task B\" 150)) \"* Project\\n** Task A\\n:LOGBOOK:\\nCLOCK: [2026-05-28 Wed 09:00]--[2026-05-28 Wed 10:30] =>  1:30\\nCLOCK: [2026-05-28 Wed 11:00]--[2026-05-28 Wed 12:00] =>  1:00\\n:END:\\n** Task B\\nCLOCK: [2026-05-28 Wed 16:00]--[2026-05-28 Wed 17:00] =>  1:00\\n\\n:LOGBOOK:\\nCLOCK: [2026-05-28 Wed 14:00]--[2026-05-28 Wed 15:30] =>  1:30\\n:END:\\n\")""#
     ]];
@@ -1157,8 +1122,6 @@ fn org_clock_logbook_edit_report_table_deep() {
 
 #[test]
 fn org_clock_multi_task_report_edit_recompute_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

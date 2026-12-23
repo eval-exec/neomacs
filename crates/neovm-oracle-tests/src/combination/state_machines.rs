@@ -4,8 +4,6 @@
 //! parser, Mealy machine transliteration, PDA-like recursive descent
 //! with explicit stack, and NFA-like regex pattern matching.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sm_dfa_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-tokenize
     (lambda (input)
@@ -106,8 +102,6 @@ fn oracle_prop_sm_dfa_tokenizer() {
 
 #[test]
 fn oracle_prop_sm_balanced_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validates balanced parens/brackets/braces using explicit stack
     let form = r#"(progn
   (fset 'neovm--test-balanced
@@ -160,8 +154,6 @@ fn oracle_prop_sm_balanced_parens() {
 
 #[test]
 fn oracle_prop_sm_protocol_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse "METHOD /path HTTP/x.y" into components using states
     let form = r#"(progn
   (fset 'neovm--test-parse-request
@@ -233,8 +225,6 @@ fn oracle_prop_sm_protocol_parser() {
 
 #[test]
 fn oracle_prop_sm_mealy_transliteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Mealy machine that converts a simple phonetic input to transformed output
     // Rules: "ch" -> "X", "sh" -> "Y", "th" -> "Z", others pass through
     let form = r#"(progn
@@ -309,8 +299,6 @@ fn oracle_prop_sm_mealy_transliteration() {
 
 #[test]
 fn oracle_prop_sm_pda_expression_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse and evaluate arithmetic expressions: num, +, *, parens
     // Grammar: E -> T (('+' T)*), T -> F (('*' F)*), F -> num | '(' E ')'
     // Uses explicit position tracking (poor man's recursive descent)
@@ -422,8 +410,6 @@ fn oracle_prop_sm_pda_expression_parser() {
 
 #[test]
 fn oracle_prop_sm_glob_pattern_matcher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Match strings against glob patterns: ? = any single char, * = any sequence
     // Uses backtracking approach (NFA-like)
     let form = r#"(progn
@@ -492,8 +478,6 @@ fn oracle_prop_sm_glob_pattern_matcher() {
 
 #[test]
 fn oracle_prop_sm_csv_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse CSV lines handling quoted fields with escaped quotes
     let form = r#"(progn
   (fset 'neovm--test-parse-csv
@@ -572,8 +556,6 @@ fn oracle_prop_sm_csv_parser() {
 
 #[test]
 fn oracle_prop_sm_traffic_light_controller() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a traffic light with timed transitions and event logging
     let form = "(let ((state 'red)
                       (timer 0)

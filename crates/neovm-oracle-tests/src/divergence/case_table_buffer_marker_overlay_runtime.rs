@@ -5,12 +5,9 @@
 //! case-syntax-pair divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn ct_case_fold_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (12 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -24,8 +21,6 @@ fn ct_case_fold_table() {
 
 #[test]
 fn divergence_case_table_custom_pair() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (123 125 \"A{C\" \"a}c\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -40,8 +35,6 @@ fn divergence_case_table_custom_pair() {
 
 #[test]
 fn ct_case_table_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (case-table-p (standard-case-table))
@@ -53,8 +46,6 @@ fn ct_case_table_query() {
 
 #[test]
 fn ct_upcase_downcase_unicode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"SSÆ\" \"æç\" \"File\" 64256 \"Hello-World Test\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -66,8 +57,6 @@ fn ct_upcase_downcase_unicode() {
 
 #[test]
 fn bk_buffer_swap_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"BBB\" \"AAA\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((b1 (generate-new-buffer " neo-bsw1-xxx")) (b2 (generate-new-buffer " neo-bsw2-xxx")))
@@ -82,8 +71,6 @@ fn bk_buffer_swap_text() {
 
 #[test]
 fn bk_gen_buffer_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"neo-gbn-xxx<2>\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((b (generate-new-buffer "neo-gbn-xxx")))
@@ -96,8 +83,6 @@ fn bk_gen_buffer_name() {
 
 #[test]
 fn bk_modified_p_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -113,8 +98,6 @@ fn bk_modified_p_restore() {
 
 #[test]
 fn bk_modified_ticks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 5 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -130,8 +113,6 @@ fn bk_modified_ticks() {
 
 #[test]
 fn mo_marker_in_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -146,8 +127,6 @@ fn mo_marker_in_narrow() {
 
 #[test]
 fn mo_marker_other_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((b (generate-new-buffer " neo-mob-xxx")))
@@ -163,8 +142,6 @@ fn mo_marker_other_buffer() {
 
 #[test]
 fn mo_overlay_changes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 6 8 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -178,8 +155,6 @@ fn mo_overlay_changes() {
 
 #[test]
 fn mo_overlay_evaporate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -194,8 +169,6 @@ fn mo_overlay_evaporate() {
 
 #[test]
 fn mo_remove_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

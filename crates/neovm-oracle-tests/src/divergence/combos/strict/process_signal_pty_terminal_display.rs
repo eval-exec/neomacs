@@ -3,11 +3,8 @@
 //! combo (window-vscroll, scroll-up/down, recenter with pixel offsets).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_u1_process_signal_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((results nil))
   (dolist (sig '(interrupt quit stop kill))
@@ -33,7 +30,6 @@ fn div_u1_process_signal_combo() {
 
 #[test]
 fn div_u1_pty_vs_pipe_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((pipe-out nil) (pty-out nil))
   (let ((pipe (make-process :name "probe-pipe-out"
@@ -67,7 +63,6 @@ fn div_u1_pty_vs_pipe_output() {
 
 #[test]
 fn div_u1_terminal_parameter_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((term (car (terminal-list))))
   (list (terminalp term)
@@ -84,7 +79,6 @@ fn div_u1_terminal_parameter_ops() {
 
 #[test]
 fn div_u1_display_vscroll_scroll_recenter_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((b (get-buffer-create " *probe-vscombo*")))
   (unwind-protect
@@ -115,7 +109,6 @@ fn div_u1_display_vscroll_scroll_recenter_combo() {
 
 #[test]
 fn div_u1_condition_case_nested_error_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((log nil))
   (condition-case outer

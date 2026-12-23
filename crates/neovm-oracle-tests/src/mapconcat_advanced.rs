@@ -4,8 +4,6 @@
 //! vectors, empty inputs, and complex string-building patterns (SQL-like
 //! queries, HTML-like markup).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_mapconcat_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (mapconcat #'symbol-name '(foo bar baz) ", ")
   (mapconcat #'symbol-name '(foo bar baz) " | ")
@@ -36,8 +32,6 @@ fn oracle_prop_mapconcat_separators() {
 
 #[test]
 fn oracle_prop_mapconcat_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (mapconcat #'identity '("hello" "world") " ")
   (mapconcat #'identity '("a" "b" "c" "d") "")
@@ -59,8 +53,6 @@ fn oracle_prop_mapconcat_identity() {
 
 #[test]
 fn oracle_prop_mapconcat_complex_lambda() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Wrap each element in brackets
   (mapconcat (lambda (s) (concat "[" s "]")) '("a" "b" "c") ", ")
@@ -91,8 +83,6 @@ fn oracle_prop_mapconcat_complex_lambda() {
 
 #[test]
 fn oracle_prop_mapconcat_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Vector of strings
   (mapconcat #'identity ["hello" "from" "vector"] " ")
@@ -116,8 +106,6 @@ fn oracle_prop_mapconcat_vectors() {
 
 #[test]
 fn oracle_prop_mapconcat_empty_separator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Concatenate without separator
   (mapconcat #'identity '("a" "b" "c") "")
@@ -147,8 +135,6 @@ fn oracle_prop_mapconcat_empty_separator() {
 
 #[test]
 fn oracle_prop_mapconcat_empty_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (mapconcat #'identity '() ", ")
   (mapconcat #'identity '() "")
@@ -168,8 +154,6 @@ fn oracle_prop_mapconcat_empty_list() {
 
 #[test]
 fn oracle_prop_mapconcat_sql_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; SQL query builder using mapconcat
   (fset 'neovm--sql-select
@@ -262,8 +246,6 @@ fn oracle_prop_mapconcat_sql_builder() {
 
 #[test]
 fn oracle_prop_mapconcat_html_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; HTML tag builder
   (fset 'neovm--html-tag
@@ -360,8 +342,6 @@ fn oracle_prop_mapconcat_html_builder() {
 
 #[test]
 fn oracle_prop_mapconcat_path_builder() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Build file paths
   (fset 'neovm--build-path

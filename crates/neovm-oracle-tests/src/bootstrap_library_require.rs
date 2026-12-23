@@ -1,13 +1,9 @@
 //! Oracle parity tests for bootstrap/runtime library require surface.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_bootstrap_library_require_surface() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (featurep 'cl-lib)
   (condition-case err (require 'cl-lib) (error err))

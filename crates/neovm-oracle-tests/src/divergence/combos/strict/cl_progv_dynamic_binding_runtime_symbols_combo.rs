@@ -3,11 +3,8 @@
 //! nesting, and interaction with dynamic scoping.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_progv_runtime_symbol_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (defvar probe-pgv-a 'global)
@@ -25,7 +22,6 @@ fn div_v8_cl_progv_runtime_symbol_binding() {
 
 #[test]
 fn div_v8_cl_progv_computed_symbols_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (defvar probe-pgv-x 'outer)
@@ -42,7 +38,6 @@ fn div_v8_cl_progv_computed_symbols_nested() {
 
 #[test]
 fn div_v8_cl_progv_empty_mismatched_lengths() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (defvar probe-pgv-y 'global)

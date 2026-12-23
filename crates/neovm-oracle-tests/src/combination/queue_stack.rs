@@ -4,8 +4,6 @@
 //! min-tracking, queue from two stacks, postfix expression evaluation,
 //! and bracket matching.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_qs_fifo_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Queue as (front-list . rear-list), enqueue to rear, dequeue from front
     let form = r#"(progn
   (fset 'neovm--qs-q-make (lambda () (cons nil nil)))
@@ -104,8 +100,6 @@ fn oracle_prop_qs_fifo_queue() {
 
 #[test]
 fn oracle_prop_qs_priority_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Priority queue: sorted list (lowest priority value = highest priority)
     // Each entry is (priority . value)
     let form = r#"(progn
@@ -191,8 +185,6 @@ fn oracle_prop_qs_priority_queue() {
 
 #[test]
 fn oracle_prop_qs_deque() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Deque using two lists: (front . rear)
     // front is in natural order, rear is reversed
     let form = r#"(progn
@@ -276,8 +268,6 @@ fn oracle_prop_qs_deque() {
 
 #[test]
 fn oracle_prop_qs_min_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Each frame: (value . current-min)
     let form = r#"(progn
   (fset 'neovm--qs-ms-make (lambda () nil))
@@ -341,8 +331,6 @@ fn oracle_prop_qs_min_stack() {
 
 #[test]
 fn oracle_prop_qs_queue_from_two_stacks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic two-stack queue: in-stack for enqueue, out-stack for dequeue
     // When out-stack empty, reverse in-stack onto out-stack
     let form = r#"(progn
@@ -420,8 +408,6 @@ fn oracle_prop_qs_queue_from_two_stacks() {
 
 #[test]
 fn oracle_prop_qs_postfix_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--qs-rpn-eval
     (lambda (tokens)
@@ -486,8 +472,6 @@ fn oracle_prop_qs_postfix_eval() {
 
 #[test]
 fn oracle_prop_qs_bracket_matching() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--qs-bracket-check
     (lambda (input)
@@ -577,8 +561,6 @@ fn oracle_prop_qs_bracket_matching() {
 
 #[test]
 fn oracle_prop_qs_monotonic_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--qs-next-greater
     (lambda (nums)

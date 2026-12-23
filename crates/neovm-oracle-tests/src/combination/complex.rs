@@ -4,8 +4,6 @@
 //! closures, recursion, error handling, macros, mutation, higher-order
 //! functions, hash tables, and control flow.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
@@ -16,8 +14,6 @@ use crate::common::{ORACLE_PROP_CASES, assert_ok_eq, assert_oracle_parity, eval_
 
 #[test]
 fn oracle_prop_combo_state_machine_via_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a tiny state machine: start -> running -> done
     let form = "(let ((state 'start)
                       (log nil))
@@ -45,8 +41,6 @@ fn oracle_prop_combo_state_machine_via_closures() {
 
 #[test]
 fn oracle_prop_combo_accumulator_with_error_recovery() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process a list of operations, recovering from errors
     let form = "(let ((result 0)
                       (errors nil))
@@ -68,8 +62,6 @@ fn oracle_prop_combo_accumulator_with_error_recovery() {
 
 #[test]
 fn oracle_prop_combo_pipeline_via_funcall_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Functional pipeline: compose a list of transformations
     let form = "(let ((pipeline (lambda (fns val)
                                   (let ((result val))
@@ -87,8 +79,6 @@ fn oracle_prop_combo_pipeline_via_funcall_chain() {
 
 #[test]
 fn oracle_prop_combo_reduce_via_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement reduce/fold-left via closure
     let form = "(let ((my-reduce (lambda (f init lst)
                                     (let ((acc init))
@@ -106,8 +96,6 @@ fn oracle_prop_combo_reduce_via_closure() {
 
 #[test]
 fn oracle_prop_combo_filter_map_via_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // filter then map
     let form = "(let ((my-filter (lambda (pred lst)
                                     (let ((result nil))
@@ -125,8 +113,6 @@ fn oracle_prop_combo_filter_map_via_closures() {
 
 #[test]
 fn oracle_prop_combo_zip_two_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((my-zip (lambda (a b)
                                  (let ((result nil))
                                    (while (and a b)
@@ -145,8 +131,6 @@ fn oracle_prop_combo_zip_two_lists() {
 
 #[test]
 fn oracle_prop_combo_frequency_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a frequency counter using hash tables
     let form = "(let ((counts (make-hash-table :test 'eq)))
                   (dolist (x '(a b a c b a d c a b))
@@ -161,8 +145,6 @@ fn oracle_prop_combo_frequency_counter() {
 
 #[test]
 fn oracle_prop_combo_memoized_fibonacci() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Memoized fibonacci using hash table
     let form = "(let ((memo (make-hash-table)))
                   (puthash 0 0 memo)
@@ -183,8 +165,6 @@ fn oracle_prop_combo_memoized_fibonacci() {
 
 #[test]
 fn oracle_prop_combo_hash_table_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group items by a key function
     let form = "(let ((groups (make-hash-table :test 'eq)))
                   (dolist (x '(1 2 3 4 5 6 7 8 9 10))
@@ -202,8 +182,6 @@ fn oracle_prop_combo_hash_table_group_by() {
 
 #[test]
 fn oracle_prop_combo_macro_generates_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--test-make-counter (init)
                     `(let ((n ,init))
@@ -223,8 +201,6 @@ fn oracle_prop_combo_macro_generates_closures() {
 
 #[test]
 fn oracle_prop_combo_macro_with_unwind_protect() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (defmacro neovm--test-with-log (var &rest body)
                     `(let ((,var nil))
@@ -245,8 +221,6 @@ fn oracle_prop_combo_macro_with_unwind_protect() {
 
 #[test]
 fn oracle_prop_combo_nested_catch_throw_with_closures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((log nil))
                   (let ((result
                          (catch 'outer
@@ -264,8 +238,6 @@ fn oracle_prop_combo_nested_catch_throw_with_closures() {
 
 #[test]
 fn oracle_prop_combo_recursive_error_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Walk a data structure, collecting errors from invalid operations
     let form = "(let ((errors nil))
                   (fset 'neovm--test-safe-process
@@ -295,8 +267,6 @@ fn oracle_prop_combo_recursive_error_collection() {
 
 #[test]
 fn oracle_prop_combo_string_builder_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((parts nil))
                     (dotimes (i 5)
                       (setq parts (cons (format "item-%d" i) parts)))
@@ -307,8 +277,6 @@ fn oracle_prop_combo_string_builder_pattern() {
 
 #[test]
 fn oracle_prop_combo_string_repeat_join() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((words '("hello" "world" "foo" "bar")))
                     (mapconcat 'upcase words " | "))"#;
     let expect = expect_test::expect![[r#""OK \"HELLO | WORLD | FOO | BAR\"""#]];
@@ -321,8 +289,6 @@ fn oracle_prop_combo_string_repeat_join() {
 
 #[test]
 fn oracle_prop_combo_alist_update_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Common pattern: update an alist by consing new pair at front
     let form = "(let ((env '((x . 1) (y . 2) (z . 3))))
                   (let ((env (cons (cons 'x 99) env)))
@@ -335,8 +301,6 @@ fn oracle_prop_combo_alist_update_pattern() {
 
 #[test]
 fn oracle_prop_combo_alist_to_hash_and_back() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert alist -> hash-table -> alist
     let form = "(let ((al '((a . 1) (b . 2) (c . 3)))
                       (ht (make-hash-table :test 'eq)))
@@ -356,8 +320,6 @@ fn oracle_prop_combo_alist_to_hash_and_back() {
 
 #[test]
 fn oracle_prop_combo_deeply_nested_lets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((a 1))
                   (let ((b (+ a 1)))
                     (let ((c (+ b 1)))
@@ -371,8 +333,6 @@ fn oracle_prop_combo_deeply_nested_lets() {
 
 #[test]
 fn oracle_prop_combo_nested_condition_case_layers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(condition-case outer-err
                   (condition-case mid-err
                       (condition-case inner-err
@@ -390,8 +350,6 @@ fn oracle_prop_combo_nested_condition_case_layers() {
 
 #[test]
 fn oracle_prop_combo_complex_while_with_multiple_exits() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // while loop with multiple exit conditions
     let form = "(let ((i 0)
                       (sum 0)
@@ -414,8 +372,6 @@ fn oracle_prop_combo_complex_while_with_multiple_exits() {
 
 #[test]
 fn oracle_prop_combo_setq_multiple_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let (a b c)
                   (setq a 1 b 2 c 3)
                   (list a b c))";
@@ -426,8 +382,6 @@ fn oracle_prop_combo_setq_multiple_pairs() {
 
 #[test]
 fn oracle_prop_combo_setq_sequential_dependency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // setq evaluates pairs left-to-right, each sees previous bindings
     let form = "(let ((x 0))
                   (setq x 5 x (+ x 10))
@@ -443,8 +397,6 @@ fn oracle_prop_combo_setq_sequential_dependency() {
 
 #[test]
 fn oracle_prop_combo_vector_map_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((v [10 20 30 40 50])
                       (result nil))
                   (dotimes (i (length v))
@@ -457,8 +409,6 @@ fn oracle_prop_combo_vector_map_pattern() {
 
 #[test]
 fn oracle_prop_combo_vector_accumulate_with_aset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((v (vector 0 0 0 0 0)))
                   (dotimes (i 5)
                     (aset v i (* i i)))
@@ -474,8 +424,6 @@ fn oracle_prop_combo_vector_accumulate_with_aset() {
 
 #[test]
 fn oracle_prop_combo_sort_with_custom_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort by absolute value
     let form = "(let ((lst (list 3 -1 4 -1 5 -9 2 -6)))
                   (sort lst (lambda (a b) (< (abs a) (abs b)))))";
@@ -485,8 +433,6 @@ fn oracle_prop_combo_sort_with_custom_predicate() {
 
 #[test]
 fn oracle_prop_combo_sort_alist_by_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((al (list (cons 'b 2) (cons 'a 1) (cons 'c 3) (cons 'd 0))))
                   (sort al (lambda (x y) (< (cdr x) (cdr y)))))";
     let expect = expect_test::expect![[r#""OK ((d . 0) (a . 1) (b . 2) (c . 3))""#]];
@@ -499,8 +445,6 @@ fn oracle_prop_combo_sort_alist_by_value() {
 
 #[test]
 fn oracle_prop_combo_mapcar_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chained mapcar transformations
     let form = "(let ((data '(1 2 3 4 5)))
                   (mapcar 'number-to-string
@@ -512,8 +456,6 @@ fn oracle_prop_combo_mapcar_chain() {
 
 #[test]
 fn oracle_prop_combo_mapcar_with_index_via_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate mapcar-with-index using a mutable counter
     let form = "(let ((idx 0))
                   (mapcar (lambda (x)
@@ -530,8 +472,6 @@ fn oracle_prop_combo_mapcar_with_index_via_counter() {
 
 #[test]
 fn oracle_prop_combo_plist_based_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((config '(:width 80 :height 24 :color t :name \"term\")))
                   (list (plist-get config :width)
                         (plist-get config :height)
@@ -548,8 +488,6 @@ fn oracle_prop_combo_plist_based_config() {
 
 #[test]
 fn oracle_prop_combo_build_binary_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a sorted binary tree, then flatten via in-order traversal
     let form = "(progn
                   (fset 'neovm--test-tree-insert
@@ -590,8 +528,6 @@ fn oracle_prop_combo_build_binary_tree() {
 
 #[test]
 fn oracle_prop_combo_retry_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Retry a failing operation up to N times
     let form = "(let ((attempts 0)
                       (success nil))
@@ -612,8 +548,6 @@ fn oracle_prop_combo_retry_pattern() {
 
 #[test]
 fn oracle_prop_combo_unwind_protect_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chain of unwind-protect with different cleanup actions
     let form = "(let ((log nil))
                   (condition-case nil
@@ -639,8 +573,6 @@ fn oracle_prop_combo_unwind_protect_chain() {
 
 #[test]
 fn oracle_prop_combo_let_star_computation_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let* ((a 2)
                        (b (* a 3))
                        (c (+ a b))
@@ -666,8 +598,6 @@ proptest! {
         c in -50i64..50i64,
         d in -50i64..50i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         // Map, filter evens, sum
         let form = format!(
             "(let ((data '({} {} {} {})))
@@ -686,8 +616,6 @@ proptest! {
         x in -100i64..100i64,
         y in -100i64..100i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(let ((x {}) (y {}))
                (let ((f (lambda () (+ x y)))
@@ -707,8 +635,6 @@ proptest! {
         d in 0i64..20i64,
         e in 0i64..20i64,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let form = format!(
             "(progn
                (fset 'neovm--test-rsum

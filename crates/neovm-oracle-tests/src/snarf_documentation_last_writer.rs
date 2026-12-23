@@ -49,8 +49,6 @@
 //! where the order is observable -- and the reason it is nonetheless correct
 //! in GNU is this entry's subject.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// The one name the order is observable on, and the control group that says
 /// why it is one name.
 ///
@@ -66,8 +64,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 /// about the design.
 #[test]
 fn oracle_a_c_variable_a_preloaded_lisp_file_redefines_keeps_the_c_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (s)
           (list s (integerp (get s 'variable-documentation))
@@ -103,8 +99,6 @@ fn oracle_a_c_variable_a_preloaded_lisp_file_redefines_keeps_the_c_text() {
 /// (ledger 173's recorded four-name residual).
 #[test]
 fn oracle_the_dumped_image_documents_only_variables_it_binds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((unbound-with-entry 0) (unbound-answered 0) (reserved-zero 0) (integers 0))
   ;; A sweep that reads docs is a MUTATING instrument unless this is off:
@@ -149,8 +143,6 @@ fn oracle_the_dumped_image_documents_only_variables_it_binds() {
 /// direction right does not silently invert this one.
 #[test]
 fn oracle_a_defvar_evaluated_after_the_dump_outranks_the_snarfed_doc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (eval '(defvar indent-tabs-mode t "L182 runtime docstring.") t)
@@ -178,8 +170,6 @@ fn oracle_a_defvar_evaluated_after_the_dump_outranks_the_snarfed_doc() {
 /// `Fdocumentation_property` never reaches the seek for them.
 #[test]
 fn oracle_a_documentation_position_that_points_at_no_record_answers_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (progn
   (put 'oracle-doc-position 'variable-documentation 7)

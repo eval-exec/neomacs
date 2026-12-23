@@ -3,14 +3,11 @@
 //! positions a scan enters, the `(start end)` pairs `syntax-propertize-function`
 //! receives, `syntax-propertize--done` afterwards, the result and point.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// An emacs-lisp-mode buffer: a scan from BEGV propertizes chunk by chunk
 /// (15 calls to 30000), every option stops where GNU stops, and FROM itself is
 /// propertized even when FROM = TO.
 #[test]
 fn oracle_prop_parse_partial_sexp_propertizes_elisp_in_chunks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (log out)
   (with-temp-buffer
@@ -48,7 +45,6 @@ fn oracle_prop_parse_partial_sexp_propertizes_elisp_in_chunks() {
 /// of the ~18,000 scans, digested, plus the calls at TO for FROM = 1.
 #[test]
 fn oracle_prop_parse_partial_sexp_propertize_positions_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (log all readable)
   (dolist (dialect '(c nested lisp))
@@ -112,7 +108,6 @@ fn oracle_prop_parse_partial_sexp_propertize_positions_sweep() {
 /// had already read.
 #[test]
 fn oracle_prop_parse_partial_sexp_propertize_error_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (log out)
   (with-temp-buffer
@@ -215,7 +210,6 @@ fn oracle_prop_parse_partial_sexp_propertize_error_policy() {
 /// the warming scan. Both arms: depth, in-comment, comment start.
 #[test]
 fn oracle_prop_syntax_ppss_reenter_inside_propertize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((arm (lambda (reenter)
              (with-temp-buffer

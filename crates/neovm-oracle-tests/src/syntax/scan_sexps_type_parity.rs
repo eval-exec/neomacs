@@ -5,12 +5,9 @@
 //! `CHECK_FIXNUM` signals `(wrong-type-argument fixnump VALUE)`.
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_scan_sexps_rejects_non_fixnums_with_fixnump() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "(a)")
   (list

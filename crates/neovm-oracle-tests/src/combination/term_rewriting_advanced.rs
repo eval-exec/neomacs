@@ -4,7 +4,6 @@
 //! critical pair computation, basic Knuth-Bendix completion, string rewriting,
 //! ground term generation, and rewrite rule composition.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_term_rewriting_string_rewrite_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // String rewriting: rules replace substrings.
     // A rule (lhs . rhs) where lhs and rhs are strings.
     // Single-step applies the first matching rule at the leftmost position.
@@ -78,8 +75,6 @@ fn oracle_prop_term_rewriting_string_rewrite_system() {
 
 #[test]
 fn oracle_prop_term_rewriting_ground_term_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate all ground terms up to a given depth from a signature.
     // Signature: list of (symbol . arity).
     // Constants have arity 0.
@@ -148,8 +143,6 @@ fn oracle_prop_term_rewriting_ground_term_generation() {
 
 #[test]
 fn oracle_prop_term_rewriting_rule_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // First normalize with rule set A, then normalize with rule set B.
     // This tests that one TRS can feed into another.
     let form = r#"(progn
@@ -256,8 +249,6 @@ fn oracle_prop_term_rewriting_rule_composition() {
 
 #[test]
 fn oracle_prop_term_rewriting_critical_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Critical pairs arise when two rules overlap. Given rules l1->r1 and l2->r2,
     // if l2 unifies with a non-variable subterm of l1, we get a critical pair.
     // Here we implement a simplified version that checks top-level overlaps only.
@@ -354,8 +345,6 @@ fn oracle_prop_term_rewriting_critical_pairs() {
 
 #[test]
 fn oracle_prop_term_rewriting_confluence_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A TRS is confluent if all critical pairs are joinable (both sides
     // reduce to the same normal form). Check this property.
     let form = r#"(progn
@@ -462,8 +451,6 @@ fn oracle_prop_term_rewriting_confluence_check() {
 
 #[test]
 fn oracle_prop_term_rewriting_knuth_bendix_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplified Knuth-Bendix: given a set of equations, orient them into
     // rules, compute critical pairs, and add new rules for non-joinable pairs.
     // We only do one completion round to keep it tractable.
@@ -573,8 +560,6 @@ fn oracle_prop_term_rewriting_knuth_bendix_basic() {
 
 #[test]
 fn oracle_prop_term_rewriting_multi_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Terms have sorts (types). A rewrite rule only applies if sorts match.
     // Sorts: nat, bool. Operations: (+ nat nat) -> nat, (and bool bool) -> bool,
     // (zero? nat) -> bool.
@@ -699,8 +684,6 @@ fn oracle_prop_term_rewriting_multi_sorted() {
 
 #[test]
 fn oracle_prop_term_rewriting_lambda_calculus() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Represent lambda calculus terms and implement beta reduction.
     // (lam x body), (app f arg), variables as symbols.
     // Beta: (app (lam x body) arg) -> body[x := arg]
@@ -790,8 +773,6 @@ fn oracle_prop_term_rewriting_lambda_calculus() {
 
 #[test]
 fn oracle_prop_term_rewriting_strategies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare innermost (eager) vs outermost (lazy) reduction strategies.
     // Innermost: reduce deepest redex first.
     // Outermost: reduce shallowest redex first.
@@ -901,8 +882,6 @@ fn oracle_prop_term_rewriting_strategies() {
 
 #[test]
 fn oracle_prop_term_rewriting_ac_normalization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Normalize terms with commutative+associative operators by sorting arguments.
     // This is a pre-processing step that makes standard matching work modulo AC.
     let form = r#"(progn

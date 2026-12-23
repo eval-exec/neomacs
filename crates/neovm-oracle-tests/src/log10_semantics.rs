@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` `log10`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_log10_delegates_to_log_base_10() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el:log10 is an obsolete wrapper whose behavior is exactly
     // `(log X 10)`, including float results and inherited type/domain errors.
     let form = r#"

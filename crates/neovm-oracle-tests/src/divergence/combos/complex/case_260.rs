@@ -3,11 +3,9 @@
 //! assignment, `cl-letf` with multiple places simultaneously.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx260_cl_incf_on_hash_table_via_letf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-decf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx260_cl_incf_on_hash_table_via_letf() {
 
 #[test]
 fn div_cx260_cl_psetf_parallel_assignment() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-psetf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -38,7 +35,6 @@ fn div_cx260_cl_psetf_parallel_assignment() {
 
 #[test]
 fn div_cx260_cl_rotatef_on_vector_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-rotatef)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -52,7 +48,6 @@ fn div_cx260_cl_rotatef_on_vector_entries() {
 
 #[test]
 fn div_cx260_cl_shiftf_chain_on_list_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-shiftf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +61,6 @@ fn div_cx260_cl_shiftf_chain_on_list_cells() {
 
 #[test]
 fn div_cx260_cl_letf_with_multiple_places() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +79,6 @@ fn div_cx260_cl_letf_with_multiple_places() {
 
 #[test]
 fn div_cx260_cl_setf_on_plist_with_getf_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ cl-getf\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -101,7 +94,6 @@ fn div_cx260_cl_setf_on_plist_with_getf_nested() {
 
 #[test]
 fn div_cx260_cl_pushnew_with_test_and_key() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-pushnew)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -117,7 +109,6 @@ fn div_cx260_cl_pushnew_with_test_and_key() {
 
 #[test]
 fn div_cx260_cl_letf_star_dependency_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf*)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +125,6 @@ fn div_cx260_cl_letf_star_dependency_chain() {
 
 #[test]
 fn div_cx260_cl_setf_on_buffer_substring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"BYE!o World\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -151,7 +141,6 @@ fn div_cx260_cl_setf_on_buffer_substring() {
 
 #[test]
 fn div_cx260_cl_setf_places_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-rotatef)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

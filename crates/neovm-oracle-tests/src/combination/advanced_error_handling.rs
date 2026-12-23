@@ -5,8 +5,6 @@
 //! operations, circuit breaker pattern, and transactional all-or-nothing
 //! with rollback on error.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_aeh_multiple_handlers_resignal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Inner handler catches, logs, wraps, and re-signals to outer handler.
     // Outer handler catches the re-signaled error with enriched context.
     let form = r#"(progn
@@ -69,8 +65,6 @@ fn oracle_prop_aeh_multiple_handlers_resignal() {
 
 #[test]
 fn oracle_prop_aeh_error_wrapping_layers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three layers: data-access -> service -> controller
     // Each layer catches errors from below and wraps them with context
     let form = r#"(progn
@@ -122,8 +116,6 @@ fn oracle_prop_aeh_error_wrapping_layers() {
 
 #[test]
 fn oracle_prop_aeh_retry_exponential_backoff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate retry logic with exponential backoff: track attempt number,
     // delay (simulated), and whether each attempt succeeded or failed.
     // The operation succeeds on the 4th attempt.
@@ -187,8 +179,6 @@ fn oracle_prop_aeh_retry_exponential_backoff() {
 
 #[test]
 fn oracle_prop_aeh_error_aggregation_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Process a batch of items. Some succeed, some fail. Collect ALL errors
     // instead of stopping at the first one. Return both successes and errors.
     let form = r#"(progn
@@ -251,8 +241,6 @@ fn oracle_prop_aeh_error_aggregation_batch() {
 
 #[test]
 fn oracle_prop_aeh_circuit_breaker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Circuit breaker pattern: after 3 consecutive failures, all subsequent
     // calls fail immediately without executing the operation.
     // A success resets the counter.
@@ -333,8 +321,6 @@ fn oracle_prop_aeh_circuit_breaker() {
 
 #[test]
 fn oracle_prop_aeh_transaction_rollback() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a transactional system: perform a series of mutations,
     // and if any step fails, roll back ALL changes to the pre-transaction state.
     let form = r#"(progn
@@ -429,8 +415,6 @@ fn oracle_prop_aeh_transaction_rollback() {
 
 #[test]
 fn oracle_prop_aeh_handler_priority_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that condition-case handlers are tried in order, and that
     // the most specific matching handler wins. Also test that
     // unwind-protect cleanup runs even when handler re-signals.

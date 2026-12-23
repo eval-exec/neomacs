@@ -1,12 +1,9 @@
 //! Divergence tests: defvar/defconst, load, provide/require, autoload.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_defvar_only_sets_when_void() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK 100""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -17,8 +14,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_defconst_always_sets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK 999""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -29,8 +24,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_defvar_inside_let_shadow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK 0""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -44,8 +37,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_special_variable_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -58,8 +49,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_defvar_local_bare_declare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (nil nil)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(let ()
@@ -70,8 +59,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_featurep_after_provide() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (t (my-test-feature gv warnings icons cl-loaddefs cl-lib rmc iso-transl tooltip cconv eldoc paren electric uniquify ediff-hook vc-hooks lisp-float-type elisp-mode mwheel term/x-win x-win term/common-win x-dnd touch-screen tool-bar dnd fontset image regexp-opt fringe tabulated-list replace newcomment text-mode lisp-mode prog-mode register page tab-bar menu-bar rfn-eshadow isearch easymenu timer select scroll-bar mouse jit-lock font-lock syntax font-core term/tty-colors frame minibuffer nadvice seq simple cl-generic indonesian philippine cham georgian utf-8-lang misc-lang vietnamese tibetan thai tai-viet lao korean japanese eucjp-ms cp51932 hebrew greek romanian slovak czech european ethiopic indian cyrillic chinese composite emoji-zwj charscript charprop case-table epa-hook jka-cmpr-hook help abbrev obarray oclosure cl-preloaded button loaddefs theme-loaddefs faces cus-face macroexp files window text-properties overlay sha1 md5 base64 format env code-pages mule custom widget keymap hashtable-print-readable backquote threads dbusbind inotify lcms2 dynamic-setting system-font-setting font-render-setting cairo gtk x-toolkit xinput2 x multi-tty move-toolbar make-network-process tty-child-frames emacs))""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -82,8 +69,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_provide_subfeature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""ERR (wrong-type-argument symbolp (my-test-sub . 42))""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -94,8 +79,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_autoload_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (t t \"doc\")""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -107,8 +90,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_load_path_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""ERR (error \"Lisp nesting exceeds ‘max-lisp-eval-depth’\")""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list (member (expand-file-name "emacs-lisp" (car load-path)) load-path)
@@ -118,8 +99,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_load_file_name_during_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""OK (\"/tmp/nix-shell.XcUf3d/neovm-inline-oracle-sf3ylzib/program-15400-100.el\" t t)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(list load-file-name
@@ -129,8 +108,6 @@ crate::common::assert_oracle_parity_expect(
 
 #[test]
 fn divergence_variable_alias() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
         let expect = expect_test::expect![[r#""ERR (void-function variable-binding-alias)""#]];
 crate::common::assert_oracle_parity_expect(
         r#"(progn

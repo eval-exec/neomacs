@@ -2,11 +2,8 @@
 //! execution; eval.c:1974 runs signal-hook-function before unwinding them.
 //! The wide callback collects before reading borrowed heap arguments.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn oracle_gd_b_backtrace_raw_signal_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar neovm--gd-b-raw-seen nil)

@@ -1,12 +1,9 @@
 //! Divergence tests: file operations deep, file attributes, directory ops.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_file_attributes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 12 t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((attrs (file-attributes ".")))
@@ -21,8 +18,6 @@ fn divergence_file_attributes() {
 
 #[test]
 fn divergence_file_mtime_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((tmp (make-temp-file "neovm-mtime-"))
@@ -40,8 +35,6 @@ fn divergence_file_mtime_size() {
 
 #[test]
 fn divergence_expand_file_name_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"[ORACLE-PROJECT-ROOT]/crates/neovm-oracle-tests/foo/baz\" \"[ORACLE-HOME]/test\" \"[ORACLE-PROJECT-ROOT]/crates/neovm-oracle-tests/test\" \"/absolute/path\" t nil)""#
     ]];
@@ -59,8 +52,6 @@ fn divergence_expand_file_name_edge() {
 
 #[test]
 fn divergence_file_name_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"/a/b/\" \"c.txt\" \"el\" \"gz\" \"test\" \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -77,8 +68,6 @@ fn divergence_file_name_operations() {
 
 #[test]
 fn divergence_file_copy_rename() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t \"content\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((src (make-temp-file "neovm-copy-src-"))
@@ -101,8 +90,6 @@ fn divergence_file_copy_rename() {
 
 #[test]
 fn divergence_make_directory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t (\".\" \"..\") 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((dir (make-temp-file "neovm-mkdir-" t)))
@@ -118,8 +105,6 @@ fn divergence_make_directory() {
 
 #[test]
 fn divergence_path_separators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable directory-sep-char)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(list
@@ -133,8 +118,6 @@ fn divergence_path_separators() {
 
 #[test]
 fn divergence_file_executable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (nil 420 t 493 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((path (make-temp-file "neovm-executable-")))
@@ -157,8 +140,6 @@ fn divergence_file_executable() {
 
 #[test]
 fn divergence_write_read_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Hello World\" 11)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((tmp (make-temp-file "neovm-rw-")))
@@ -176,8 +157,6 @@ fn divergence_write_read_region() {
 
 #[test]
 fn divergence_insert_file_contents_partial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"DEFG\"""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((tmp (make-temp-file "neovm-partial-")))

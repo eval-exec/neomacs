@@ -3,12 +3,9 @@
 //! charset-plist :code-space, char/string-width, decode/encode-char) parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn regex_anchors_greedy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 4 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -22,8 +19,6 @@ fn regex_anchors_greedy() {
 
 #[test]
 fn regex_case_fold_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 4 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -36,8 +31,6 @@ fn regex_case_fold_ascii() {
 
 #[test]
 fn regex_case_fold_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (4 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -50,8 +43,6 @@ fn regex_case_fold_multibyte() {
 
 #[test]
 fn regex_char_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 3 1 \"_____\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-match "[[:digit:]]+" "abc123")
@@ -64,8 +55,6 @@ fn regex_char_classes() {
 
 #[test]
 fn regex_groups_backrefs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"aaa\" \"bbb\" \"[a][b][c]\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -78,8 +67,6 @@ fn regex_groups_backrefs() {
 
 #[test]
 fn regex_replace_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK \"a2b44c666\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(replace-regexp-in-string "[0-9]+"
@@ -90,8 +77,6 @@ fn regex_replace_fn() {
 
 #[test]
 fn regex_split_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"a\" \"b\" \"\" \"c\") (\"a\" \"b\") (\"1\" \"2\" \"3\"))""#
     ]];
@@ -105,8 +90,6 @@ fn regex_split_string() {
 
 #[test]
 fn regex_word_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 0 \"X X X\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-match "\\bword\\b" "a word here")
@@ -118,8 +101,6 @@ fn regex_word_boundary() {
 
 #[test]
 fn category_syntax_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (119 40 32 119 \"\\\"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (char-syntax ?a) (char-syntax ?\() (char-syntax ?\ )
@@ -130,8 +111,6 @@ fn category_syntax_char() {
 
 #[test]
 fn char_charset_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (ascii unicode-bmp unicode-bmp eight-bit unicode-bmp)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -143,8 +122,6 @@ fn char_charset_basic() {
 
 #[test]
 fn char_equal_casefold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -156,8 +133,6 @@ fn char_equal_casefold() {
 
 #[test]
 fn char_width_string_width() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 8 5 4 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (char-width ?A) (char-width ?あ) (char-width ?\t)
@@ -168,8 +143,6 @@ fn char_width_string_width() {
 
 #[test]
 fn charset_plist_codespace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ([0 127 0 0 0 0 0 0] t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (plist-get (charset-plist 'ascii) :code-space)
@@ -180,8 +153,6 @@ fn charset_plist_codespace() {
 
 #[test]
 fn decode_encode_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (65 65 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (decode-char 'ascii 65)
@@ -193,8 +164,6 @@ fn decode_encode_char() {
 
 #[test]
 fn multibyte_char_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (65 \"λ\" 955 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (multibyte-char-to-unibyte ?A)

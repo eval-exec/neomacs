@@ -1,10 +1,8 @@
 /// Batch 467: final deep edge probes - fill-column, auto-fill, dabbrev, hippie.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx467_fill_column_auto_fill() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"This is a long line that should auto-fill at column 30 for testing\"""#
     ]];
@@ -21,7 +19,6 @@ fn div_cx467_fill_column_auto_fill() {
 
 #[test]
 fn div_cx467_dabbrev_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'dabbrev)
@@ -33,7 +30,6 @@ fn div_cx467_dabbrev_expand() {
 
 #[test]
 fn div_cx467_hippie_expand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'hippie-exp)
@@ -45,7 +41,6 @@ fn div_cx467_hippie_expand() {
 
 #[test]
 fn div_cx467_isearch_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'isearch)
@@ -58,7 +53,6 @@ fn div_cx467_isearch_basic() {
 
 #[test]
 fn div_cx467_query_replace_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'replace)
@@ -71,7 +65,6 @@ fn div_cx467_query_replace_basic() {
 
 #[test]
 fn div_cx467_shell_completion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'shell)
@@ -83,7 +76,6 @@ fn div_cx467_shell_completion() {
 
 #[test]
 fn div_cx467_completion_at_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'completion)
@@ -95,7 +87,6 @@ fn div_cx467_completion_at_point() {
 
 #[test]
 fn div_cx467_minibuffer_history() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (boundp 'minibuffer-history)
@@ -107,7 +98,6 @@ fn div_cx467_minibuffer_history() {
 
 #[test]
 fn div_cx467_face_spec_custom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (face-spec-set 'bold '((t (:weight bold))) nil)
@@ -118,14 +108,12 @@ fn div_cx467_face_spec_custom() {
 
 #[test]
 fn div_cx467_read_buffer_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(r##"(fboundp 'read-buffer)"##, expect);
 }
 
 #[test]
 fn div_cx467_image_type_avail() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (image-type-available-p 'png)
@@ -137,7 +125,6 @@ fn div_cx467_image_type_avail() {
 
 #[test]
 fn div_cx467_doc_view_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'doc-view)
@@ -149,7 +136,6 @@ fn div_cx467_doc_view_basic() {
 
 #[test]
 fn div_cx467_print_help_message() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'help-mode)
@@ -164,7 +150,6 @@ fn div_cx467_print_help_message() {
 
 #[test]
 fn div_cx467_display_battery_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'battery)
@@ -176,7 +161,6 @@ fn div_cx467_display_battery_mode() {
 
 #[test]
 fn div_cx467_abbrev_inverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'abbrev)

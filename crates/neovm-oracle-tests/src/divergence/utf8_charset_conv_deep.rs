@@ -9,13 +9,11 @@
 //! UTF-8-internal reimpl tends to decode the sequence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- string-make-multibyte must NOT decode UTF-8 ----------------------------
 
 #[test]
 fn div_utf8_string_make_multibyte_utf8_bytes_not_decoded() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 4 (4194243 4194217) t)""#]];
     // Bytes 195 169 are UTF-8 for é. string-make-multibyte must NOT decode
     // them; it must produce two distinct eight-bit chars.
@@ -31,7 +29,6 @@ fn div_utf8_string_make_multibyte_utf8_bytes_not_decoded() {
 
 #[test]
 fn div_utf8_make_vs_as_vs_decode_three_way() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (5 2 2 (233 8364) (4194243 4194217 4194274 4194178 4194220))""#
     ]];
@@ -52,7 +49,6 @@ fn div_utf8_make_vs_as_vs_decode_three_way() {
 
 #[test]
 fn div_utf8_string_make_multibyte_each_byte_is_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (4 (4194288 4194207 4194200 4194176) (eight-bit eight-bit eight-bit eight-bit))""#
     ]];
@@ -70,7 +66,6 @@ fn div_utf8_string_make_multibyte_each_byte_is_eightbit() {
 
 #[test]
 fn div_utf8_make_char_legacy_iso2022_charsets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12354 38797 12288 169)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -85,7 +80,6 @@ fn div_utf8_make_char_legacy_iso2022_charsets() {
 
 #[test]
 fn div_utf8_make_char_legacy_charset_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (12354 unicode-bmp 9250)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -104,7 +98,6 @@ fn div_utf8_make_char_legacy_charset_roundtrip() {
 
 #[test]
 fn div_utf8_insert_unibyte_into_multibyte_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 t (97 4194248))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -123,7 +116,6 @@ fn div_utf8_insert_unibyte_into_multibyte_buffer() {
 
 #[test]
 fn div_utf8_ucs_normalize_compose_decompose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -142,7 +134,6 @@ fn div_utf8_ucs_normalize_compose_decompose() {
 
 #[test]
 fn div_utf8_ucs_normalize_korean_hangul() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function ucs-normalize-string)""#]];
     // Hangul has algorithmic (not table) composition in NFC.
     crate::common::assert_oracle_parity_expect(
@@ -161,7 +152,6 @@ fn div_utf8_ucs_normalize_korean_hangul() {
 
 #[test]
 fn div_utf8_charset_dimensions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function charset-list)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

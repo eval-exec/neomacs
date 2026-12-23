@@ -3,12 +3,9 @@
 //! Tests cross-buffer text swapping with EIEIO objects managing state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_bufswap_basic_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"init\" \"AAAA-BBBB-CCCC-DDDD\" \"XXXX-YYYY-ZZZZ-WWWW\" 10 10 6 15 6 15) (\"swap1\" \"XXXX-YYYY-ZZZZ-WWWW\" \"AAAA-BBBB-CCCC-DDDD\" 1 1) (\"edit-after-swap\" \"XXXX-YYNEWYY-ZZZZ-WWWW\" \"AAAA-BBBB-CCCC-DDDD\" 1 1)) (\"ins-a\") nil 1 1)""#
     ]];
@@ -81,8 +78,6 @@ fn combo_eieio_bufswap_basic_with_objects() {
 
 #[test]
 fn combo_eieio_bufswap_with_narrow_and_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function bs-count)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -154,8 +149,6 @@ fn combo_eieio_bufswap_with_narrow_and_undo() {
 
 #[test]
 fn combo_eieio_bufswap_cross_edit_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (((\"init\" \"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF\" \"1111-2222-3333-4444-5555-6666\" 10 10 6 20 6 20) (\"swap\" \"1111-2222-3333-4444-5555-6666\" \"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF\" (\"swap\")) (\"edits\" \"1111-22XXX22-3333-4444-5555-6666\" \"AAAA-BBBB-CYYYCCC-DDDD-EEEE-FFFF\" (\"ins-a\" \"swap\") (\"ins-b\"))) (\"ins\" \"swap\") (\"ins-a\" \"swap\") (\"ins-b\"))""#
     ]];
@@ -238,8 +231,6 @@ fn combo_eieio_bufswap_cross_edit_objects() {
 
 #[test]
 fn combo_eieio_bufswap_multi_object_registry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments mapcar 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -313,8 +304,6 @@ fn combo_eieio_bufswap_multi_object_registry() {
 
 #[test]
 fn combo_eieio_bufswap_method_dispatch_cross_buf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -3,8 +3,6 @@
 //! efficient list building, nbutlast, sort destructiveness, interaction
 //! with shared structure, and building data structures with destructive ops.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nconc_nreverse_many_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // nconc with 0 through 8 arguments, including nil in various positions,
     // non-list final argument (creating dotted result), and verifying
     // that the first non-nil list is mutated in place.
@@ -54,8 +50,6 @@ fn oracle_prop_nconc_nreverse_many_args() {
 
 #[test]
 fn oracle_prop_nconc_nreverse_inplace_reversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify nreverse destructively reverses, that the returned value
     // points to what was formerly the last cons, and that the original
     // variable may no longer point to the head.
@@ -96,8 +90,6 @@ fn oracle_prop_nconc_nreverse_inplace_reversal() {
 
 #[test]
 fn oracle_prop_nconc_nreverse_efficient_building() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement several algorithms using the cons-then-nreverse pattern
     // and verify results match the equivalent mapcar/append approach.
     let form = r#"(progn
@@ -171,8 +163,6 @@ fn oracle_prop_nconc_nreverse_efficient_building() {
 
 #[test]
 fn oracle_prop_nconc_nreverse_nbutlast_deque() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a double-ended queue using destructive operations:
     // nconc for push-back, cons for push-front, nbutlast for pop-back,
     // cdr for pop-front.
@@ -216,8 +206,6 @@ fn oracle_prop_nconc_nreverse_nbutlast_deque() {
 
 #[test]
 fn oracle_prop_nconc_nreverse_sort_destructive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify sort is destructive, that the original list is modified,
     // and show how to use copy-sequence before sort to preserve original.
     // Then combine sort with nconc to merge sorted sublists.
@@ -256,8 +244,6 @@ fn oracle_prop_nconc_nreverse_sort_destructive() {
 
 #[test]
 fn oracle_prop_nconc_nreverse_shared_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When multiple lists share a tail via nconc, mutations through one
     // alias are visible through others. Test this with multiple scenarios.
     let form = r#"(let* ((tail (list 100 200 300))
@@ -297,8 +283,6 @@ fn oracle_prop_nconc_nreverse_shared_structure() {
 
 #[test]
 fn oracle_prop_nconc_nreverse_build_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an adjacency list representation of a graph using
     // destructive operations, then traverse it.
     let form = r#"(progn

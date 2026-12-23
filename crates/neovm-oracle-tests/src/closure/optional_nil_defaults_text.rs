@@ -1,6 +1,5 @@
 //! GNU NIL defaults in text primitives, through ordinary Lisp callers.
 //! Byte-code construction is asserted; no native JIT entry is claimed.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn check(form: &str, expected: expect_test::Expect) {
     crate::common::assert_oracle_parity_under_envs_expect(
@@ -17,7 +16,6 @@ fn check(form: &str, expected: expect_test::Expect) {
 // NIL uses point; numeric positions respect the accessible buffer bounds.
 #[test]
 fn optional_charset_after_nil_defaults_and_controls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(with-temp-buffer
   (insert "A")
@@ -40,7 +38,6 @@ fn optional_charset_after_nil_defaults_and_controls() {
 // GNU eval.c:3254-3311 supplies NIL to a fixed optional slot on every route.
 #[test]
 fn optional_charset_after_nil_callers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (require 'bytecomp)
@@ -67,7 +64,6 @@ fn optional_charset_after_nil_callers() {
 // explicit table otherwise; both mutate the table and return NIL.
 #[test]
 fn optional_modify_syntax_entry_nil_defaults_and_controls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(with-temp-buffer
   (set-syntax-table (copy-syntax-table))
@@ -92,7 +88,6 @@ fn optional_modify_syntax_entry_nil_defaults_and_controls() {
 // delivered by funcall, apply or a byte-code caller.
 #[test]
 fn optional_modify_syntax_entry_nil_callers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r##"(progn
   (require 'bytecomp)

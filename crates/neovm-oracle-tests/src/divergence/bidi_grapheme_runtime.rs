@@ -4,12 +4,9 @@
 //! string-glyph-split grapheme-cluster and bidi-paragraph-direction divergences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn bd_bidi_class_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (L AL EN WS)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?A 'bidi-class)
@@ -22,8 +19,6 @@ fn bd_bidi_class_chars() {
 
 #[test]
 fn bd_bidi_mark_ltr() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s "abcשלום"))
@@ -35,8 +30,6 @@ fn bd_bidi_mark_ltr() {
 
 #[test]
 fn divergence_bidi_paragraph_direction_rtl() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (left-to-right right-to-left)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -49,8 +42,6 @@ fn divergence_bidi_paragraph_direction_rtl() {
 
 #[test]
 fn bd_char_mirror() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (41 93 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (get-char-code-property ?\( 'mirroring)
@@ -62,8 +53,6 @@ fn bd_char_mirror() {
 
 #[test]
 fn bd_compose_region_auto() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 101 769)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -75,8 +64,6 @@ fn bd_compose_region_auto() {
 
 #[test]
 fn divergence_string_glyph_split_grapheme() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 3 (\"a\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (length (string-glyph-split (string ?e #x0301)))
@@ -88,8 +75,6 @@ fn divergence_string_glyph_split_grapheme() {
 
 #[test]
 fn bd_hangul_nfd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 3 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'ucs-normalize)
@@ -102,8 +87,6 @@ fn bd_hangul_nfd() {
 
 #[test]
 fn bd_nfc_hangul_compose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 1 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'ucs-normalize)
@@ -116,8 +99,6 @@ fn bd_nfc_hangul_compose() {
 
 #[test]
 fn bd_normalize_arabic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'ucs-normalize)
@@ -130,8 +111,6 @@ fn bd_normalize_arabic() {
 
 #[test]
 fn bd_string_reverse_bidi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function string-reverse)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (reverse "abc") (reverse "héllo")

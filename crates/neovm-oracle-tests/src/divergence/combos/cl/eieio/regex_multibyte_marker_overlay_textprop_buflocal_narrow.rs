@@ -2,12 +2,9 @@
 //! Tests regex search/replace with object-mediated state and multibyte strings in object slots.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_regex_replace_multibyte_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer rx1> 0 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -55,8 +52,6 @@ fn combo_eieio_regex_replace_multibyte_objects() {
 
 #[test]
 fn combo_eieio_regex_groups_object_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 76 85)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -127,8 +122,6 @@ fn combo_eieio_regex_groups_object_capture() {
 
 #[test]
 fn combo_eieio_regex_replace_with_callback_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -172,8 +165,6 @@ fn combo_eieio_regex_replace_with_callback_object() {
 
 #[test]
 fn combo_eieio_regex_narrow_search_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -235,8 +226,6 @@ fn combo_eieio_regex_narrow_search_boundaries() {
 
 #[test]
 fn combo_eieio_regex_multibyte_replacement_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

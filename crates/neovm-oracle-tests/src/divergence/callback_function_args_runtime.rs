@@ -5,12 +5,9 @@
 //! sort/cl-sort :key, mapcan/cl-mapcar.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn add_hook_run() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (b a c)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((neo-test-hook-xyz nil) (log nil))
@@ -25,8 +22,6 @@ fn add_hook_run() {
 
 #[test]
 fn apply_partially_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (15 11 (6 7 8))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((add5 (apply-partially #'+ 5)))
@@ -37,8 +32,6 @@ fn apply_partially_fn() {
 
 #[test]
 fn assoc_member_testfn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-member)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (assoc "B" '(("a" . 1) ("b" . 2)) (lambda (x y) (string-equal-ignore-case x y)))
@@ -51,8 +44,6 @@ fn assoc_member_testfn() {
 
 #[test]
 fn combine_change_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -67,8 +58,6 @@ fn combine_change_calls() {
 
 #[test]
 fn define_hash_table_test() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (two nil 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e (progn
@@ -84,8 +73,6 @@ fn define_hash_table_test() {
 
 #[test]
 fn delete_dups_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-delete-duplicates)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (delete-dups (list 1 2 1 3 2 1))
@@ -97,8 +84,6 @@ fn delete_dups_predicate() {
 
 #[test]
 fn funcall_interactively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t 300)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -110,8 +95,6 @@ fn funcall_interactively() {
 
 #[test]
 fn mapcan_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-mapcar)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (mapcan (lambda (x) (list x (* x x))) '(1 2 3))
@@ -123,8 +106,6 @@ fn mapcan_fn() {
 
 #[test]
 fn run_hook_with_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((10 15) (3 10 15))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((neo-h2-xyz nil) (acc nil))
@@ -139,8 +120,6 @@ fn run_hook_with_args() {
 
 #[test]
 fn sort_with_key_fn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-sort)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (sort (list "ccc" "a" "bb") :key #'length)

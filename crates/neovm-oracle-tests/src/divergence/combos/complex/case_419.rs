@@ -5,12 +5,10 @@
 //! prin1 with print-circle/print-length/level, and csv/tsv utilities.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// eldoc-mode: documentation display in echo area.
 #[test]
 fn div_cx419_eldoc_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_cx419_eldoc_mode() {
 /// show-paren-mode: parenthesis highlighting.
 #[test]
 fn div_cx419_show_paren_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t [face unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified unspecified])""#
     ]];
@@ -48,7 +45,6 @@ fn div_cx419_show_paren_mode() {
 /// electric-pair-mode: automatic pairing.
 #[test]
 fn div_cx419_electric_pair_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"(\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -66,7 +62,6 @@ fn div_cx419_electric_pair_mode() {
 /// display-line-numbers-mode: line number display.
 #[test]
 fn div_cx419_display_line_numbers_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -83,7 +78,6 @@ fn div_cx419_display_line_numbers_mode() {
 /// visual-line-mode: visual line wrapping.
 #[test]
 fn div_cx419_visual_line_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function visual-line-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -99,7 +93,6 @@ fn div_cx419_visual_line_mode() {
 /// auto-fill-mode / fill-paragraph deeper.
 #[test]
 fn div_cx419_auto_fill_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK \"This is a long sentence that should be broken at the fill column.\"""#
     ]];
@@ -119,7 +112,6 @@ fn div_cx419_auto_fill_mode() {
 /// reverse-region / sort-pages.
 #[test]
 fn div_cx419_reverse_region_sort_pages() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"a\\nb\\nc\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -135,7 +127,6 @@ fn div_cx419_reverse_region_sort_pages() {
 /// register: window-configuration-to-register / point-to-register.
 #[test]
 fn div_cx419_register_config_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -154,7 +145,6 @@ fn div_cx419_register_config_point() {
 /// secure-hash with different algorithms.
 #[test]
 fn div_cx419_secure_hash_algorithms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"5d41402abc4b2a76b9719d911017c592\" \"aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d\" \"ea09ae9cc6768c50fcee903ed054556e5bfc8347907f12598aa24193\" \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\" \"59e1748777448c69de6b800d7a33bbfb9ff1b463e44354c3553bcdb9c666fa90125a3c79f90397bdf5f6a13de828684f\" \"9b71d224bd62f3785d96d46ad3ea3d73319bfbc2890caadae2dff72519673ca72323c3d99ba5c11d7c7acc6e14b8c5da0c4663475c2e5c3adef46f73bcdec043\")""#
     ]];
@@ -175,7 +165,6 @@ fn div_cx419_secure_hash_algorithms() {
 /// base64-encode / base64-decode with multibyte.
 #[test]
 fn div_cx419_base64_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (error \"Multibyte character in data for base64 encoding\")""#
     ]];
@@ -193,7 +182,6 @@ fn div_cx419_base64_multibyte() {
 /// zlib-available-p / gzip/decompress.
 #[test]
 fn div_cx419_zlib_gzip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -212,7 +200,6 @@ fn div_cx419_zlib_gzip() {
 /// format %S on circular structures (no print-circle).
 #[test]
 fn div_cx419_format_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"(a b a b . #2)\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -227,7 +214,6 @@ fn div_cx419_format_circular() {
 /// prin1 with print-circle: handling circular lists.
 #[test]
 fn div_cx419_prin1_print_circle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""OK \"#1=(a b . #1#)\"""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -243,7 +229,6 @@ fn div_cx419_prin1_print_circle() {
 /// prin1 with print-length / print-level limits.
 #[test]
 fn div_cx419_prin1_print_length_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"((... ... ...))\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -258,7 +243,6 @@ fn div_cx419_prin1_print_length_level() {
 /// csv utilities: csv-sort-fields / csv-sort-columns.
 #[test]
 fn div_cx419_csv_utilities() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"csv-mode\")""#
     ]];
@@ -277,7 +261,6 @@ fn div_cx419_csv_utilities() {
 /// tsv / csv: parsing simple delimited data.
 #[test]
 fn div_cx419_csv_delim_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"a,b,c\" \"1,2,3\" \"4,5,6\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -291,7 +274,6 @@ fn div_cx419_csv_delim_parsing() {
 /// file-checksum / md5 with different file contents.
 #[test]
 fn div_cx419_file_checksum_md5() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function file-checksum)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -309,7 +291,6 @@ fn div_cx419_file_checksum_md5() {
 /// gzip / gunzip with buffer content.
 #[test]
 fn div_cx419_gzip_gunzip_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK void-function""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -330,7 +311,6 @@ fn div_cx419_gzip_gunzip_buffer() {
 /// yank / yank-pop / rotate-yank-pointer.
 #[test]
 fn div_cx419_yank_rotate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (with-temp-buffer

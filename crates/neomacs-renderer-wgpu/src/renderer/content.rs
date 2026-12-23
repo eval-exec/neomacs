@@ -1228,6 +1228,8 @@ impl WgpuRenderer {
         let mut sharp_border_vertices: Vec<RectVertex> = Vec::new();
         let mut rounded_border_vertices: Vec<RoundedRectVertex> = Vec::new();
         let mut rounded_fill_vertices: Vec<RoundedRectVertex> = Vec::new();
+        // Whether any rounded border uses a style other than solid.
+        let mut styled_borders = false;
 
         for span in box_spans {
             if let Some(face) = faces.get(&span.face_id) {
@@ -1244,7 +1246,7 @@ impl WgpuRenderer {
                     offset_x,
                     offset_y,
                 );
-                self.append_box_border_geometry(
+                styled_borders |= self.append_box_border_geometry(
                     &mut sharp_border_vertices,
                     &mut rounded_border_vertices,
                     &span,
@@ -1273,6 +1275,8 @@ impl WgpuRenderer {
         // === GPU submission: single encoder, single submit ===
         // Select pipelines: stencil-aware variants when clipping to rounded corners
         let use_stencil = clip_corner_radius > 0.0;
+        let border_clip = super::styled_borders::BorderClip::from_corner_stencil(use_stencil);
+        self.prepare_box_border_batch(styled_borders);
         let rect_pl = if use_stencil {
             &self.pipelines.stencil_rect
         } else {
@@ -1473,7 +1477,11 @@ impl WgpuRenderer {
                     .rounded
                     .upload(&self.device, &self.queue, &rounded_border_vertices)
             {
-                pass.set_pipeline(rounded_rect_pl);
+                pass.set_pipeline(self.styled_borders.batch_pipeline(
+                    rounded_rect_pl,
+                    styled_borders,
+                    border_clip,
+                ));
                 pass.set_bind_group(0, draw.binding(), &[]);
                 pass.set_vertex_buffer(0, upload.buffer_slice());
                 pass.draw(0..rounded_border_vertices.len() as u32, 0..1);

@@ -3,12 +3,9 @@
 //! symbol (intern, mapatoms, symbol-plist) parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn hash_copy_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 25 0 changed)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((h (make-hash-table :test 'equal :size 2)))
@@ -22,8 +19,6 @@ fn hash_copy_size() {
 
 #[test]
 fn hash_iterate_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"a\" \"b\" \"c\") 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((h (make-hash-table :test 'equal)))
@@ -36,8 +31,6 @@ fn hash_iterate_keys() {
 
 #[test]
 fn hash_remove_clear() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 0 default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((h (make-hash-table :test 'eq)))
@@ -51,8 +44,6 @@ fn hash_remove_clear() {
 
 #[test]
 fn hash_test_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 1 x 2 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((he (make-hash-table :test 'eq)) (hl (make-hash-table :test 'equal))
@@ -67,8 +58,6 @@ fn hash_test_types() {
 
 #[test]
 fn sxhash_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (= (sxhash-equal "abc") (sxhash-equal (concat "ab" "c")))
@@ -80,8 +69,6 @@ fn sxhash_consistency() {
 
 #[test]
 fn obarray_intern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"bar\" \"foo\") foo nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ob (obarray-make)))
@@ -94,8 +81,6 @@ fn obarray_intern() {
 
 #[test]
 fn sort_key_lessp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((-1 2 3 -5) (-1 2 3 -5) ((3 . a) (2 . m) (1 . z)))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -109,8 +94,6 @@ fn sort_key_lessp() {
 
 #[test]
 fn sort_stability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((1 . \"a\") (1 . \"c\") (1 . \"e\") (2 . \"b\") (2 . \"d\"))""#
     ]];
@@ -123,8 +106,6 @@ fn sort_stability() {
 
 #[test]
 fn sort_various() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((1 2 3 4 5) [3 2 1] (\"apple\" \"banana\" \"cherry\"))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -137,8 +118,6 @@ fn sort_various() {
 
 #[test]
 fn symbol_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (val1 42 \"uninterned-xyz\" nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-symbol "uninterned-xyz")))

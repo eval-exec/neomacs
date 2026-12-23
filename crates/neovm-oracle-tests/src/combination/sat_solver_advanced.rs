@@ -3,8 +3,6 @@
 //! 2-SAT via implication graph, Horn SAT solver, random k-SAT instance generation,
 //! clause learning (1UIP), watched literals optimization, pigeonhole unsatisfiability.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sat_adv_dpll_with_learning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DPLL solver that records conflict clauses.
     // When a conflict is detected, it adds the negation of the decision
     // trail as a learned clause.
@@ -141,8 +137,6 @@ fn oracle_prop_sat_adv_dpll_with_learning() {
 
 #[test]
 fn oracle_prop_sat_adv_watched_literals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement watched literals: each clause watches two literals.
     // Only check a clause when one of its watched literals becomes false.
     let form = r#"
@@ -224,8 +218,6 @@ fn oracle_prop_sat_adv_watched_literals() {
 
 #[test]
 fn oracle_prop_sat_adv_horn_sat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Horn clauses have at most one positive literal.
     // Horn SAT is solvable in linear time via forward chaining.
     let form = r#"
@@ -322,8 +314,6 @@ fn oracle_prop_sat_adv_horn_sat() {
 
 #[test]
 fn oracle_prop_sat_adv_random_ksat_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate deterministic pseudo-random 3-SAT instances and solve them.
     // Uses a simple LCG for reproducible "random" generation.
     let form = r#"
@@ -436,8 +426,6 @@ fn oracle_prop_sat_adv_random_ksat_generation() {
 
 #[test]
 fn oracle_prop_sat_adv_pigeonhole_unsat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate pigeonhole CNF for various sizes and verify UNSAT.
     let form = r#"
 (progn
@@ -550,8 +538,6 @@ fn oracle_prop_sat_adv_pigeonhole_unsat() {
 
 #[test]
 fn oracle_prop_sat_adv_2sat_with_model() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // 2-SAT solver that also extracts a satisfying model using
     // the implication graph's topological ordering.
     let form = r#"
@@ -694,8 +680,6 @@ fn oracle_prop_sat_adv_2sat_with_model() {
 
 #[test]
 fn oracle_prop_sat_adv_unsat_certificate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // For a known UNSAT formula, derive the empty clause via resolution.
     // Resolution: from (A OR x) and (B OR -x), derive (A OR B).
     let form = r#"
@@ -757,8 +741,6 @@ fn oracle_prop_sat_adv_unsat_certificate() {
 
 #[test]
 fn oracle_prop_sat_adv_model_counting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count all satisfying assignments for a small CNF formula
     // by exhaustive enumeration.
     let form = r#"
@@ -819,8 +801,6 @@ fn oracle_prop_sat_adv_model_counting() {
 
 #[test]
 fn oracle_prop_sat_adv_scheduling_encoding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Encode a simple scheduling problem as SAT:
     // n jobs must be assigned to k time slots,
     // with conflict constraints (certain jobs cannot share a slot).

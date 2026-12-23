@@ -2,8 +2,6 @@
 //! `zerop`, `natnump`, `fixnump`, `bignump`, `floatp`, `integerp`,
 //! `numberp`, `number-or-marker-p`, `wholenump`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_zerop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (zerop 0)
                         (zerop 0.0)
                         (zerop 1)
@@ -26,8 +22,6 @@ fn oracle_prop_zerop() {
 
 #[test]
 fn oracle_prop_gnu_subr_numeric_sign_and_parity_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el implements plusp/minusp using >/< on numbers, while
     // oddp/evenp are integer predicates implemented through `%`.
     let form = r#"(list
@@ -55,8 +49,6 @@ fn oracle_prop_gnu_subr_numeric_sign_and_parity_predicates() {
 
 #[test]
 fn oracle_prop_natnump() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (natnump 0)
                         (natnump 1)
                         (natnump 42)
@@ -74,8 +66,6 @@ fn oracle_prop_natnump() {
 
 #[test]
 fn oracle_prop_fixnump() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (fixnump 0)
                         (fixnump 42)
                         (fixnump -100)
@@ -90,8 +80,6 @@ fn oracle_prop_fixnump() {
 
 #[test]
 fn oracle_fixnump_bignump_are_lisp_predicates_with_boundary_contract() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU lisp/subr.el defines these as Lisp functions, not C subrs.  The
     // function identity matters to Elisp callers that inspect symbols.
     let form = r#"(list
@@ -116,8 +104,6 @@ fn oracle_fixnump_bignump_are_lisp_predicates_with_boundary_contract() {
 
 #[test]
 fn oracle_prop_number_type_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((values (list 0 42 -1 3.14 0.0 -2.5
                                       nil t 'sym "str" '(1 2))))
                     (mapcar
@@ -139,8 +125,6 @@ fn oracle_prop_number_type_predicates() {
 
 #[test]
 fn oracle_prop_fixnum_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (integerp most-positive-fixnum)
                         (integerp most-negative-fixnum)
                         (> most-positive-fixnum 0)
@@ -157,8 +141,6 @@ fn oracle_prop_fixnum_bounds() {
 
 #[test]
 fn oracle_prop_number_predicates_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Dispatch based on numeric type to format differently
     let form = r#"(let ((format-num
                          (lambda (n)
@@ -188,8 +170,6 @@ fn oracle_prop_number_predicates_dispatch() {
 
 #[test]
 fn oracle_prop_number_predicates_safe_stats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute statistics, filtering out non-numbers
     let form = r#"(let ((data '(10 "bad" 20 nil 30 'sym 40 50)))
                     (let ((nums nil)
@@ -222,8 +202,6 @@ fn oracle_prop_number_predicates_safe_stats() {
 
 #[test]
 fn oracle_prop_number_predicates_base_convert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert integer to different base representations
     let form = r#"(let ((to-base
                          (lambda (n base)
@@ -259,8 +237,6 @@ fn oracle_prop_number_predicates_base_convert() {
 
 #[test]
 fn oracle_prop_number_predicates_validator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Validate data records using predicate chains
     let form = r#"(let ((validators
                          (list

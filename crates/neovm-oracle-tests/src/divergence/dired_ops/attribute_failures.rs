@@ -2,13 +2,10 @@
     clippy::disallowed_methods,
     reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
 )]
+use crate::common::assert_oracle_parity_under_envs_expect;
 use crate::common::oracle_sandbox::OracleSandbox;
-use crate::common::{
-    assert_oracle_parity_under_envs_expect, return_if_neovm_enable_oracle_proptest_not_set,
-};
 #[test]
 fn oracle_file_attribute_failures_and_dangling_links() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let dir = OracleSandbox::create_fixture_tempdir().unwrap();
     std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
     std::os::unix::fs::symlink("missing-target", dir.path().join("dangling")).unwrap();

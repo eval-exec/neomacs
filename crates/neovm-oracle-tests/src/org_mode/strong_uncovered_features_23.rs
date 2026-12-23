@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-babel-execute:emacs-lisp direct
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf23_elisp_direct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ 1 2)" '((:results . "value")))"##,
@@ -24,7 +23,6 @@ fn uf23_elisp_direct() {
 
 #[test]
 fn uf23_elisp_output() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(princ \"hello\")" '((:results . "output")))"##,
@@ -38,7 +36,6 @@ fn uf23_elisp_output() {
 
 #[test]
 fn uf23_elisp_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ x y)" '((:results . "value") (:var . "x=10") (:var . "y=20")))"##,
@@ -52,7 +49,6 @@ fn uf23_elisp_var() {
 
 #[test]
 fn uf23_elisp_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "'(1 2 3)" '((:results . "value")))"##,
@@ -66,7 +62,6 @@ fn uf23_elisp_list() {
 
 #[test]
 fn uf23_elisp_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "'((1 2) (3 4))" '((:results . "value")))"##,
@@ -80,7 +75,6 @@ fn uf23_elisp_table() {
 
 #[test]
 fn uf23_elisp_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(setq x 10)\n(setq y 20)\n(+ x y)" '((:results . "value")))"##,
@@ -94,7 +88,6 @@ fn uf23_elisp_multi() {
 
 #[test]
 fn uf23_elisp_both() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(princ \"out\")\n(+ 1)" '((:results . "both")))"##,
@@ -108,7 +101,6 @@ fn uf23_elisp_both() {
 
 #[test]
 fn uf23_elisp_silent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ 1 2)" '((:results . "silent")))"##,
@@ -122,7 +114,6 @@ fn uf23_elisp_silent() {
 
 #[test]
 fn uf23_elisp_file() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "\"/tmp/test.txt\"" '((:results . "file")))"##,
@@ -136,7 +127,6 @@ fn uf23_elisp_file() {
 
 #[test]
 fn uf23_elisp_raw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ 1 2)" '((:results . "raw")))"##,
@@ -150,7 +140,6 @@ fn uf23_elisp_raw() {
 
 #[test]
 fn uf23_elisp_org() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ 1 2)" '((:results . "org")))"##,
@@ -164,7 +153,6 @@ fn uf23_elisp_org() {
 
 #[test]
 fn uf23_elisp_html() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "\"<b>bold</b>\"" '((:results . "html")))"##,
@@ -178,7 +166,6 @@ fn uf23_elisp_html() {
 
 #[test]
 fn uf23_elisp_latex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "\"\\\\textbf{bold}\"" '((:results . "latex")))"##,
@@ -192,7 +179,6 @@ fn uf23_elisp_latex() {
 
 #[test]
 fn uf23_elisp_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ 1 2)" '((:results . "code")))"##,
@@ -206,7 +192,6 @@ fn uf23_elisp_code() {
 
 #[test]
 fn uf23_elisp_pp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "'(1 2 3)" '((:results . "pp")))"##,
@@ -220,7 +205,6 @@ fn uf23_elisp_pp() {
 
 #[test]
 fn uf23_elisp_drawer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ 1 2)" '((:results . "drawer")))"##,
@@ -234,7 +218,6 @@ fn uf23_elisp_drawer() {
 
 #[test]
 fn uf23_elisp_wrap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ 1 2)" '((:results . "value") (:wrap . "example")))"##,
@@ -248,7 +231,6 @@ fn uf23_elisp_wrap() {
 
 #[test]
 fn uf23_elisp_post() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"(with-temp-buffer
   (org-mode)
@@ -265,7 +247,6 @@ fn uf23_elisp_post() {
 
 #[test]
 fn uf23_elisp_prologue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ x 2)" '((:results . "value") (:prologue . "(setq x 10)") (:epilogue . "(message \"done\")")))"##,
@@ -279,7 +260,6 @@ fn uf23_elisp_prologue() {
 
 #[test]
 fn uf23_elisp_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(+ 1 2)" '((:results . "value") (:eval . "never")))"##,
@@ -293,7 +273,6 @@ fn uf23_elisp_eval() {
 
 #[test]
 fn uf23_elisp_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "(random)" '((:results . "value") (:cache . "yes")))"##,
@@ -307,7 +286,6 @@ fn uf23_elisp_cache() {
 
 #[test]
 fn uf23_elisp_hlines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "'((1 2) :hline (3 4))" '((:results . "value") (:hlines . "yes")))"##,
@@ -321,7 +299,6 @@ fn uf23_elisp_hlines() {
 
 #[test]
 fn uf23_elisp_colnames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "'((\"a\" \"b\") (1 2))" '((:results . "value") (:colnames . "yes")))"##,
@@ -335,7 +312,6 @@ fn uf23_elisp_colnames() {
 
 #[test]
 fn uf23_elisp_rownames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-babel-execute:emacs-lisp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-babel-execute:emacs-lisp "'((\"a\" 1) (\"b\" 2))" '((:results . "value") (:rownames . "yes")))"##,

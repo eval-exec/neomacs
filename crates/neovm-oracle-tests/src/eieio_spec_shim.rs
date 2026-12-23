@@ -20,8 +20,6 @@
 //! positional case and the nesting case are the next member, not rows of
 //! this commit. Row (c) is the `debug-on-error` backtrace of a warmed call.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Every function compiled at its first call. GNU ignores the variable.
 const JIT_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1")];
 
@@ -30,7 +28,6 @@ const JIT_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1")];
 /// signal GNU's bytecode-stack error.
 #[test]
 fn oracle_eieio_redefined_max_stack_refuses_at_the_new_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neo-eieio-redef (byte-compile (lambda (x) x)))
   (defalias 'neo-eieio-redef-call (byte-compile (lambda (x) (neo-eieio-redef x))))
@@ -48,7 +45,6 @@ fn oracle_eieio_redefined_max_stack_refuses_at_the_new_size() {
 /// its argument, so the refusal is the depth, not the body.
 #[test]
 fn oracle_eieio_armed_byte_limit_refuses_with_gnu_overflow_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let* ((small (byte-compile (lambda (x) x)))
        (huge (make-byte-code (aref small 0) (aref small 1) (aref small 2) 600000))
        (fit (make-byte-code (aref small 0) (aref small 1) (aref small 2) 8)))
@@ -65,7 +61,6 @@ fn oracle_eieio_armed_byte_limit_refuses_with_gnu_overflow_data() {
 /// is what lets the debugger run inside the harness's own `error` handler.
 #[test]
 fn oracle_eieio_debug_on_error_backtrace_matches_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neo-eieio-dbg
     (byte-compile (lambda (x) (if x (signal 'error (list "shim-boom")) x))))

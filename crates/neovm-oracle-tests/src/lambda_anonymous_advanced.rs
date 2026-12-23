@@ -4,8 +4,6 @@
 //! over loop variables, recursive self-reference, higher-order
 //! factories, finite state machines, lambda calculus combinators.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lambda_adv_optional_rest_defaults() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test &optional with default-checking and &rest in one lambda.
     // Call with varying argument counts.
     let form = r####"(let ((f (lambda (a &optional b c &rest rest)
@@ -41,8 +37,6 @@ fn oracle_prop_lambda_adv_optional_rest_defaults() {
 
 #[test]
 fn oracle_prop_lambda_adv_iife_with_complex_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Immediately-invoked lambda doing non-trivial work:
     // build a frequency table of characters in a string.
     let form = r####"((lambda (s)
@@ -66,8 +60,6 @@ fn oracle_prop_lambda_adv_iife_with_complex_body() {
 
 #[test]
 fn oracle_prop_lambda_adv_mapcar_closure_over_loop_var() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a list of adder functions in a loop, then call them all.
     // Each should capture its own value of the iteration variable.
     let form = r####"(let ((makers nil))
@@ -89,8 +81,6 @@ fn oracle_prop_lambda_adv_mapcar_closure_over_loop_var() {
 
 #[test]
 fn oracle_prop_lambda_adv_y_combinator_factorial() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Y-combinator-style: pass self as first argument for recursion.
     // Compute factorial(10) = 3628800.
     let form = r####"(let ((fact
@@ -113,8 +103,6 @@ fn oracle_prop_lambda_adv_y_combinator_factorial() {
 
 #[test]
 fn oracle_prop_lambda_adv_higher_order_pipeline_factory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Factory that composes a chain of transformations.
     // compose takes a list of functions and returns their composition.
     let form = r####"(let ((compose
@@ -146,8 +134,6 @@ fn oracle_prop_lambda_adv_higher_order_pipeline_factory() {
 
 #[test]
 fn oracle_prop_lambda_adv_finite_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FSM that recognizes strings matching /ab+c/:
     //   start --a--> seen-a --b--> seen-b --b--> seen-b --c--> accept
     // Each state is a lambda that takes a char and returns (next-state . accepted?).

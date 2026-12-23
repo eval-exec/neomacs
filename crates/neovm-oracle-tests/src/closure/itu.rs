@@ -28,8 +28,6 @@
 //!   cargo nextest run -p neovm-oracle-tests -E 'test(/closure::itu/)'
 //! ```
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const ITU_KNOB_MATRIX: &[&[(&str, &str)]] = &[
     &[("NEOVM_ITU", "off")],
     &[("NEOVM_ITU", "on"), ("NEOVM_ITU_TRIGGER", "call1")],
@@ -43,7 +41,6 @@ fn check(form: &str, expect: expect_test::Expect) {
 
 #[test]
 fn oracle_itu_shared_captured_binding_cell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(let* ((pair (eval '(let ((captured 10))
                                 (list (lambda (delta) (setq captured (+ captured delta)))
@@ -64,7 +61,6 @@ fn oracle_itu_shared_captured_binding_cell() {
 
 #[test]
 fn oracle_itu_captured_binding_lookup_observes_a_renamed_cell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
              (setq itu-capture-live-name 90)
@@ -82,7 +78,6 @@ fn oracle_itu_captured_binding_lookup_observes_a_renamed_cell() {
 
 #[test]
 fn oracle_itu_running_body_reads_the_pending_form_after_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
              (defvar itu-running-mutation-active nil)
@@ -104,7 +99,6 @@ fn oracle_itu_running_body_reads_the_pending_form_after_mutation() {
 
 #[test]
 fn oracle_itu_running_body_preserves_the_next_pointer_already_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
              (defvar itu-running-splice-active nil)
@@ -130,7 +124,6 @@ fn oracle_itu_running_body_preserves_the_next_pointer_already_read() {
 
 #[test]
 fn oracle_itu_running_captured_body_resumes_with_bound_formals_and_shared_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
           (defvar itu-active-capture-edits 0)
@@ -166,7 +159,6 @@ fn oracle_itu_running_captured_body_resumes_with_bound_formals_and_shared_cells(
 
 #[test]
 fn oracle_itu_lexical_formal_of_a_special_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
              (defvar itu-special-formal 99)
@@ -182,7 +174,6 @@ fn oracle_itu_lexical_formal_of_a_special_symbol() {
 
 #[test]
 fn oracle_itu_depth_overflow_runs_unwind_cleanup_at_its_saved_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
              (defvar itu-depth-cleanup-ran nil)
@@ -204,7 +195,6 @@ fn oracle_itu_depth_overflow_runs_unwind_cleanup_at_its_saved_depth() {
 
 #[test]
 fn oracle_itu_counts_each_executed_interpreted_cons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -238,7 +228,6 @@ fn oracle_itu_counts_each_executed_interpreted_cons() {
 
 #[test]
 fn oracle_itu_statement_resume_preserves_eval_debugger_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
              (defvar itu-resume-debug-log nil)
@@ -265,7 +254,6 @@ fn oracle_itu_statement_resume_preserves_eval_debugger_entry() {
 
 #[test]
 fn oracle_itu_inner_function_literals_allocate_and_share_interpreter_cells() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -295,7 +283,6 @@ fn oracle_itu_inner_function_literals_allocate_and_share_interpreter_cells() {
 
 #[test]
 fn oracle_itu_captured_t_nil_and_keywords_look_up_live_lexical_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -318,7 +305,6 @@ fn oracle_itu_captured_t_nil_and_keywords_look_up_live_lexical_bindings() {
 /// special vars, `&optional`/`&rest`, control flow, and `save-*` forms.
 #[test]
 fn oracle_itu_1_lexical_dynamic_raw_lambda_and_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -390,7 +376,6 @@ fn oracle_itu_1_lexical_dynamic_raw_lambda_and_forms() {
 /// `wrong-number-of-arguments` / `invalid-function` error data.
 #[test]
 fn oracle_itu_2_zero_leaks_and_error_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -428,7 +413,6 @@ fn oracle_itu_2_zero_leaks_and_error_data() {
 /// inlined primitive (`car`), and `defvar` after tiering.
 #[test]
 fn oracle_itu_3_redefinition_advice_and_defvar() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -459,7 +443,6 @@ fn oracle_itu_3_redefinition_advice_and_defvar() {
 /// body and a raw cons-lambda body after tiering.
 #[test]
 fn oracle_itu_4_self_modifying_code() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -486,7 +469,6 @@ fn oracle_itu_4_self_modifying_code() {
 /// `max-lisp-eval-depth`.
 #[test]
 fn oracle_itu_5_debug_guards_quit_and_depth() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -525,7 +507,6 @@ fn oracle_itu_5_debug_guards_quit_and_depth() {
 /// `(car 42)` with `debug-on-error = t` (no `debug-on-error` entry gate).
 #[test]
 fn oracle_itu_6_backtrace_locals_eval_and_faulting_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -592,7 +573,6 @@ fn oracle_itu_6_backtrace_locals_eval_and_faulting_ops() {
 /// 7. ERT failing test backtrace parity for an interpreted test body.
 #[test]
 fn oracle_itu_7_ert_failure_backtrace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -627,7 +607,6 @@ fn oracle_itu_7_ert_failure_backtrace() {
 /// compilation (`*Compile-Log*` never created) & hybrid single-call loop.
 #[test]
 fn oracle_itu_8_jit_warmed_deopt_and_silent_hybrid() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"
 (progn
@@ -676,7 +655,6 @@ fn oracle_itu_8_jit_warmed_deopt_and_silent_hybrid() {
 
 #[test]
 fn oracle_itu_running_operand_next_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
   (defvar itu-a3-active nil)
@@ -692,7 +670,6 @@ fn oracle_itu_running_operand_next_argument() {
 
 #[test]
 fn oracle_itu_running_operand_previous_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
   (defvar itu-probe-active nil)
@@ -714,7 +691,6 @@ fn oracle_itu_running_operand_previous_argument() {
 
 #[test]
 fn oracle_itu_running_operand_function_cell() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
   (defvar itu-probe-active nil)
@@ -734,7 +710,6 @@ fn oracle_itu_running_operand_function_cell() {
 
 #[test]
 fn oracle_itu_running_operand_dynamic_variable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
   (defvar itu-probe-active nil)
@@ -753,7 +728,6 @@ fn oracle_itu_running_operand_dynamic_variable() {
 
 #[test]
 fn oracle_itu_running_operand_replacement_writes_live_formal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
   (defvar itu-probe-active nil)
@@ -773,7 +747,6 @@ fn oracle_itu_running_operand_replacement_writes_live_formal() {
 
 #[test]
 fn oracle_itu_running_operand_nested_inline_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
   (defvar itu-nested-edit-enabled nil)
@@ -793,7 +766,6 @@ fn oracle_itu_running_operand_nested_inline_argument() {
 
 #[test]
 fn oracle_itu_running_operand_mutated_by_closure_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
    (defvar itu-doc-active nil)
@@ -819,7 +791,6 @@ fn oracle_itu_running_operand_mutated_by_closure_documentation() {
 
 #[test]
 fn oracle_itu_watched_dynamic_formal_changes_first_operand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
    (defvar itu-watched-formal 0)
@@ -836,7 +807,6 @@ fn oracle_itu_watched_dynamic_formal_changes_first_operand() {
 
 #[test]
 fn oracle_itu_statement_resume_preserves_live_lexical_declaration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r#"(progn
    (setq itu-declare-v 1)

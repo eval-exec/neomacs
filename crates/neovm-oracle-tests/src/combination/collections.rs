@@ -3,8 +3,6 @@
 //! Tests flatten, tree rotation, permutations, multi-predicate partition,
 //! interleave/transpose, and frequency-sorted histograms.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_coll_flatten_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive flatten that handles arbitrary nesting depth
     let form = r#"(let ((my-flatten nil))
                     (setq my-flatten
@@ -53,8 +49,6 @@ fn oracle_prop_coll_flatten_nested() {
 
 #[test]
 fn oracle_prop_coll_tree_rotations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Binary tree as (value left right), rotations for AVL/red-black trees
     let form = r#"(let ((rotate-left nil)
                         (rotate-right nil)
@@ -132,8 +126,6 @@ fn oracle_prop_coll_tree_rotations() {
 
 #[test]
 fn oracle_prop_coll_permutations_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Generate all permutations and k-combinations of a list
     let form = r#"(let ((permutations nil)
                         (remove-first nil)
@@ -197,8 +189,6 @@ fn oracle_prop_coll_permutations_combinations() {
 
 #[test]
 fn oracle_prop_coll_multi_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Partition a list into buckets based on multiple predicates
     let form = r#"(let ((multi-partition nil))
                     ;; Returns a list of N+1 buckets: one per predicate + remainder
@@ -251,8 +241,6 @@ fn oracle_prop_coll_multi_partition() {
 
 #[test]
 fn oracle_prop_coll_interleave_transpose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interleave multiple lists and transpose a list of lists (matrix)
     let form = r#"(let ((interleave nil)
                         (transpose nil))
@@ -314,8 +302,6 @@ fn oracle_prop_coll_interleave_transpose() {
 
 #[test]
 fn oracle_prop_coll_frequency_histogram() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Count frequencies and sort by frequency descending, then alphabetically
     let form = r#"(let ((frequency-table nil)
                         (histogram nil))
@@ -369,8 +355,6 @@ fn oracle_prop_coll_frequency_histogram() {
 
 #[test]
 fn oracle_prop_coll_zip_unzip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // zip pairs up elements; unzip separates pairs back into lists
     let form = r#"(let ((zip nil)
                         (zip-with nil)
@@ -429,8 +413,6 @@ fn oracle_prop_coll_zip_unzip() {
 
 #[test]
 fn oracle_prop_coll_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group elements of a list by a key function, return alist of groups
     let form = r#"(let ((group-by nil))
                     (setq group-by

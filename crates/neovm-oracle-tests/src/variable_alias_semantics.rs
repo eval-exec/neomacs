@@ -6,12 +6,9 @@
 //! rejection, let-bound rejection, definition provenance, and alias deletion.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_defvaralias_records_alias_as_variable_definition_origin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((file
        (make-temp-file
@@ -46,8 +43,6 @@ fn oracle_defvaralias_records_alias_as_variable_definition_origin() {
 
 #[test]
 fn oracle_defvaralias_migrates_existing_alias_value_to_void_base() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -89,8 +84,6 @@ fn oracle_defvaralias_migrates_existing_alias_value_to_void_base() {
 
 #[test]
 fn oracle_indirect_variable_follows_alias_chain_and_rejects_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -131,8 +124,6 @@ fn oracle_indirect_variable_follows_alias_chain_and_rejects_cycle() {
 
 #[test]
 fn oracle_defvaralias_rejects_constants_and_let_bound_aliases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (list
@@ -168,8 +159,6 @@ fn oracle_defvaralias_rejects_constants_and_let_bound_aliases() {
 
 #[test]
 fn oracle_internal_delete_indirect_variable_restores_plain_void_symbol() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn

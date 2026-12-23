@@ -4,11 +4,10 @@
 //! blocking, custom export transcoders, org-export-dispatch
 //! backend lookup, and org-babel with :post header.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo63_babel_python_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ob-python-loaded t) \"hello from python\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -39,7 +38,6 @@ fn combo63_babel_python_integration() {
 
 #[test]
 fn combo63_babel_r_integration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:ob-R-loaded t) (:ob-R-fbound t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -58,7 +56,6 @@ fn combo63_babel_r_integration() {
 
 #[test]
 fn combo63_agenda_todo_list_noninteractive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todo-list-fbound t) (:agenda-fbound t) (:todo-count 3) (:agenda-error t))""#
     ]];
@@ -91,7 +88,6 @@ fn combo63_agenda_todo_list_noninteractive() {
 
 #[test]
 fn combo63_export_filter_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:export-ok t) (:has-prefix 19))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -118,7 +114,6 @@ fn combo63_export_filter_hooks() {
 
 #[test]
 fn combo63_babel_lob_call_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -144,7 +139,6 @@ fn combo63_babel_lob_call_lines() {
 
 #[test]
 fn combo63_depend_blocking_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"org-depend\")""#
     ]];
@@ -172,7 +166,6 @@ fn combo63_depend_blocking_check() {
 
 #[test]
 fn combo63_export_custom_transcoder_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:backend-error t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -199,7 +192,6 @@ fn combo63_export_custom_transcoder_roundtrip() {
 
 #[test]
 fn combo63_babel_post_header() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable val)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -225,7 +217,6 @@ fn combo63_babel_post_header() {
 
 #[test]
 fn combo63_agenda_tags_view_noninteractive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:tags-view-fbound t) (:urgent-headings (\"B\" \"D\")) (:work+urgent (\"B\")))""#
     ]];
@@ -251,7 +242,6 @@ fn combo63_agenda_tags_view_noninteractive() {
 
 #[test]
 fn combo63_export_icalendar_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:export-ok nil) (:has-vevent nil))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

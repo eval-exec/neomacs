@@ -4,8 +4,6 @@
 //! various function types, funcall/apply with interactive functions,
 //! command dispatch systems, and key binding + command + execution pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_interactive_lambda_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Various interactive forms: nil spec, string spec, list spec
     let form = r#"(let ((cmd-no-args (lambda () (interactive) 'no-args))
                         (cmd-with-spec (lambda (x) (interactive "p") x))
@@ -41,8 +37,6 @@ fn oracle_prop_interactive_lambda_specs() {
 
 #[test]
 fn oracle_prop_commandp_various_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // commandp returns t for interactive functions, nil for non-interactive
     let form = "(list
                   ;; Non-interactive lambda
@@ -74,8 +68,6 @@ fn oracle_prop_commandp_various_types() {
 
 #[test]
 fn oracle_prop_funcall_apply_interactive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interactive functions can still be called with funcall/apply normally
     let form = "(progn
   (fset 'neovm--test-icmd-add
@@ -114,8 +106,6 @@ fn oracle_prop_funcall_apply_interactive() {
 
 #[test]
 fn oracle_prop_interactive_list_form_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Interactive spec can be a list form that is evaluated
     let form = "(let ((counter 0))
                   (let ((cmd (lambda (n)
@@ -141,8 +131,6 @@ fn oracle_prop_interactive_list_form_complex() {
 
 #[test]
 fn oracle_prop_command_dispatch_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a simple command dispatch table and execute commands
     let form = "(progn
   (fset 'neovm--test-dispatch-add
@@ -195,8 +183,6 @@ fn oracle_prop_command_dispatch_system() {
 
 #[test]
 fn oracle_prop_keybinding_command_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create a keymap, bind commands, look up keys, and execute the bound commands
     let form = r#"(progn
   (fset 'neovm--test-kb-upcase
@@ -249,8 +235,6 @@ fn oracle_prop_keybinding_command_pipeline() {
 
 #[test]
 fn oracle_prop_command_registration_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Register commands with metadata (via symbol properties),
     // then introspect the registry
     let form = "(progn
@@ -322,8 +306,6 @@ fn oracle_prop_command_registration_introspection() {
 
 #[test]
 fn oracle_prop_mode_setup_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a simple mode setup: define commands, set up keymap,
     // run mode hooks, track activation state
     let form = r#"(progn

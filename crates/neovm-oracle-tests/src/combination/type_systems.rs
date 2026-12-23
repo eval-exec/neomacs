@@ -4,8 +4,6 @@
 //! coercion chain (string -> number -> string roundtrip),
 //! and type-safe container with checked insert/retrieve.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_type_predicates_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test every type predicate against every type of value
     let form = r#"(let ((values (list 42 3.14 "hello" 'foo nil t
                                 '(1 2) [1 2] (make-hash-table)
@@ -42,8 +38,6 @@ fn oracle_prop_type_predicates_comprehensive() {
 
 #[test]
 fn oracle_prop_type_dispatch_cond() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a type-dispatching "describe" function using cond + type-of
     let form = r#"(progn
   (fset 'neovm--describe-type
@@ -100,8 +94,6 @@ fn oracle_prop_type_dispatch_cond() {
 
 #[test]
 fn oracle_prop_tagged_union_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate a tagged union type system using (tag . data) cons cells
     let form = r#"(progn
   ;; Constructors
@@ -173,8 +165,6 @@ fn oracle_prop_tagged_union_simulation() {
 
 #[test]
 fn oracle_prop_polymorphic_dispatch_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a dispatch table mapping type symbols to handler functions,
     // then dispatch operations polymorphically based on runtime type
     let form = r#"(progn
@@ -240,8 +230,6 @@ fn oracle_prop_polymorphic_dispatch_table() {
 
 #[test]
 fn oracle_prop_coercion_chain_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test various coercion paths and roundtrip fidelity
     let form = r#"(let ((test-values '("42" "3.14" "0" "-7" "100"
                                        "0.001" "-99.5")))
@@ -298,8 +286,6 @@ fn oracle_prop_coercion_chain_roundtrip() {
 
 #[test]
 fn oracle_prop_type_safe_container() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a type-safe container that only accepts values of a
     // declared type, and signals errors on type mismatch
     let form = r#"(progn

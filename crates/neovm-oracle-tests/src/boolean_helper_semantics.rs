@@ -1,11 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` boolean helper contracts.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_xor_ignore_always_gnu_subr_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU subr.el defines `xor` as a defsubst that returns the single
     // non-nil object, and `ignore`/`always` as &rest functions that still
     // receive all already-evaluated arguments.

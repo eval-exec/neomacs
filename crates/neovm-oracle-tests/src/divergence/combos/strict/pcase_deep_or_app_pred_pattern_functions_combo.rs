@@ -3,11 +3,8 @@
 //! pcase, and pcase-exhaustive / pcase--match semantics via return values.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_pcase_app_and_or_guard_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (pcase "hello"
         ((and (pred stringp) s (app length 5)) (list 'five s))
@@ -34,7 +31,6 @@ fn div_v8_pcase_app_and_or_guard_combined() {
 
 #[test]
 fn div_v8_pcase_pred_function_partial_application_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (pcase 100 ((pred (> 50)) 'gt50) (_ 'le50))
       (pcase 3 ((pred (< 10)) 'lt10) (_ 'ge10))
@@ -50,7 +46,6 @@ fn div_v8_pcase_pred_function_partial_application_patterns() {
 
 #[test]
 fn div_v8_pcase_let_with_nested_destructure_and_clauses() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (pcase-let ((`(,a ,b ,c) (list 1 2 3))) (list a b c))
       (pcase-let* ((`(,a ,b) '(10 20)) (`(,c (+ ,a ,b)) '(3 30))) (list a b c))

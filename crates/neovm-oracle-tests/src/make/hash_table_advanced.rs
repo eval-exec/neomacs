@@ -4,8 +4,6 @@
 //! hash-table-size, structural keys with equal, and benchmark-style
 //! creation patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_make_hash_table_test_eq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :test 'eq — identity comparison. Symbols are always eq-identical.
     // Different cons cells with same structure are NOT eq.
     let form = r#"(let ((h (make-hash-table :test 'eq)))
@@ -44,8 +40,6 @@ fn oracle_prop_make_hash_table_test_eq() {
 
 #[test]
 fn oracle_prop_make_hash_table_test_eql() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :test 'eql — eq for non-numeric, = for numbers of same type
     let form = r#"(let ((h (make-hash-table :test 'eql)))
                     ;; Integer keys
@@ -76,8 +70,6 @@ fn oracle_prop_make_hash_table_test_eql() {
 
 #[test]
 fn oracle_prop_make_hash_table_test_equal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :test 'equal — structural comparison. Lists, strings with same content match.
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     ;; String keys: equal compares content
@@ -114,8 +106,6 @@ fn oracle_prop_make_hash_table_test_equal() {
 
 #[test]
 fn oracle_prop_make_hash_table_size_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :size is a hint; actual allocation >= requested. hash-table-size reflects it.
     let form = r#"(let ((h0 (make-hash-table))
                         (h10 (make-hash-table :size 10))
@@ -156,8 +146,6 @@ fn oracle_prop_make_hash_table_size_parameter() {
 
 #[test]
 fn oracle_prop_make_hash_table_weakness_parameter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that various :weakness values are accepted and queryable.
     // We can't test actual GC behavior deterministically, but we can verify
     // that the parameter is stored and the table functions normally.
@@ -204,8 +192,6 @@ fn oracle_prop_make_hash_table_weakness_parameter() {
 
 #[test]
 fn oracle_prop_make_hash_table_rehash_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // :rehash-size (float > 1.0 or integer > 0) controls growth factor.
     // :rehash-threshold (float 0.0-1.0) controls when to grow.
     let form = r#"(let ((h1 (make-hash-table :rehash-size 2.0 :rehash-threshold 0.7))
@@ -244,8 +230,6 @@ fn oracle_prop_make_hash_table_rehash_params() {
 
 #[test]
 fn oracle_prop_make_hash_table_accessors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive accessor tests
     let form = r#"(let ((tables (list
                                   (make-hash-table)
@@ -280,8 +264,6 @@ fn oracle_prop_make_hash_table_accessors() {
 
 #[test]
 fn oracle_prop_make_hash_table_structural_key_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use complex structural keys with :test 'equal
     let form = r#"(let ((h (make-hash-table :test 'equal)))
                     ;; Use lists as composite keys (like tuples)
@@ -328,8 +310,6 @@ fn oracle_prop_make_hash_table_structural_key_patterns() {
 
 #[test]
 fn oracle_prop_make_hash_table_benchmark_creation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Create many hash tables with different configurations, populate, and verify
     let form = r#"(progn
   (fset 'neovm--mht-create-and-populate
@@ -379,8 +359,6 @@ fn oracle_prop_make_hash_table_benchmark_creation() {
 
 #[test]
 fn oracle_prop_make_hash_table_scope_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate lexical scope chain with hash tables: each scope has a parent
     let form = r#"(progn
   (fset 'neovm--mht-scope-lookup

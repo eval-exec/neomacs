@@ -1,12 +1,9 @@
 //! Divergence tests: read + print + circular + hash table combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_read_print_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -30,8 +27,6 @@ fn divergence_read_print_hash_table() {
 
 #[test]
 fn divergence_hash_table_weak_references() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 t (1 2 3) t nil 1 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -52,8 +47,6 @@ fn divergence_hash_table_weak_references() {
 
 #[test]
 fn divergence_read_backquote_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable x)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -71,8 +64,6 @@ fn divergence_read_backquote_complex() {
 
 #[test]
 fn divergence_print_circle_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 1 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -90,8 +81,6 @@ fn divergence_print_circle_objects() {
 
 #[test]
 fn divergence_hash_table_as_obarray_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 t \"alpha\" t nil eq)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -111,8 +100,6 @@ fn divergence_hash_table_as_obarray_cache() {
 
 #[test]
 fn divergence_print_read_consistency_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -133,8 +120,6 @@ fn divergence_print_read_consistency_numbers() {
 
 #[test]
 fn divergence_read_vector_array() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 3 t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -155,8 +140,6 @@ fn divergence_read_vector_array() {
 
 #[test]
 fn divergence_hash_table_iterate_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t 25 t 81 t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -181,8 +164,6 @@ fn divergence_hash_table_iterate_modify() {
 
 #[test]
 fn divergence_print_length_depth_truncation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t 1 nil 1 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -202,8 +183,6 @@ fn divergence_print_length_depth_truncation() {
 
 #[test]
 fn divergence_read_special_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t t t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

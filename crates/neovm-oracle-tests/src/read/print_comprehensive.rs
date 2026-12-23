@@ -7,8 +7,6 @@
 //! `with-output-to-string`, reader macros (#'function, #:uninterned,
 //! #NNN= circular).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -17,8 +15,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_read_print_comprehensive_prin1_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (list
   ;; Integer
@@ -71,8 +67,6 @@ fn oracle_prop_read_print_comprehensive_prin1_all_types() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_round_trips() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Read what prin1-to-string produces and verify round-trip identity
     let form = r#"
 (let ((test-values '(42 -1 0 3.14 "hello" foo nil t :kw (1 2 3) (a . b) [1 2] [])))
@@ -92,8 +86,6 @@ fn oracle_prop_read_print_comprehensive_round_trips() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_read_from_string_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Read from offset
@@ -127,8 +119,6 @@ fn oracle_prop_read_print_comprehensive_read_from_string_positions() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_print_escape_newlines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; With print-escape-newlines = t, newlines are escaped as \n
@@ -158,8 +148,6 @@ fn oracle_prop_read_print_comprehensive_print_escape_newlines() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_print_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; print-length = 3 truncates list
@@ -197,8 +185,6 @@ fn oracle_prop_read_print_comprehensive_print_length() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_print_level() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; print-level = 1 shows only top level
@@ -236,8 +222,6 @@ fn oracle_prop_read_print_comprehensive_print_level() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_print_circle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; Shared structure detection
@@ -279,8 +263,6 @@ fn oracle_prop_read_print_comprehensive_print_circle() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_print_quoted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; print-quoted = t uses ' shorthand for (quote ...)
@@ -314,8 +296,6 @@ fn oracle_prop_read_print_comprehensive_print_quoted() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_format_percent_S() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
   ;; %S prints as prin1 (with quotes for strings)
@@ -351,8 +331,6 @@ fn oracle_prop_read_print_comprehensive_format_percent_S() {
 
 #[test]
 fn oracle_prop_read_print_comprehensive_reader_macros() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r##"
 (list
   ;; #'function reader macro

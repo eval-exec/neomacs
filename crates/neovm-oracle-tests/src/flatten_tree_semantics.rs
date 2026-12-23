@@ -4,12 +4,9 @@
 //! leaves, keeps dotted tails, and is also exposed as `flatten-list`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_flatten_tree_basic_nil_and_dotted_leaves() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (flatten-tree '(1 (2 . 3) nil (4 5 (6)) 7))
@@ -27,8 +24,6 @@ fn oracle_prop_flatten_tree_basic_nil_and_dotted_leaves() {
 
 #[test]
 fn oracle_prop_flatten_list_alias_and_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((tree '((alpha beta) ((gamma . delta) nil) epsilon)))
   (list
@@ -46,8 +41,6 @@ fn oracle_prop_flatten_list_alias_and_ordering() {
 
 #[test]
 fn oracle_prop_ensure_list_wraps_atoms_and_preserves_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((proper '(a b))
       (dotted '(a . b))
@@ -70,8 +63,6 @@ fn oracle_prop_ensure_list_wraps_atoms_and_preserves_lists() {
 
 #[test]
 fn oracle_prop_flatten_tree_after_mutating_dotted_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((tail (list 'd 'e))
        (tree (list (cons 'a 'b) (list 'c tail))))
@@ -85,8 +76,6 @@ fn oracle_prop_flatten_tree_after_mutating_dotted_structure() {
 
 #[test]
 fn oracle_prop_flatten_tree_ensure_list_alias_arity_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (eq (symbol-function 'flatten-list) (symbol-function 'flatten-tree))

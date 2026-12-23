@@ -3,8 +3,6 @@
 //! with eval, double evaluation, dispatch tables, error propagation,
 //! eval vs funcall comparison, and eval-driven interpreters.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_eval2_dynamic_form_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build complex forms programmatically and eval them
     let form = r#"(let* ((ops '(+ - * max min))
                          (args '(10 3))
@@ -54,8 +50,6 @@ fn oracle_prop_eval2_dynamic_form_construction() {
 
 #[test]
 fn oracle_prop_eval2_dynamic_scoping_side_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // eval sees dynamically scoped variables and setq modifies them
     let form = r#"(progn
                     (defvar neovm--ev2-counter 0)
@@ -83,8 +77,6 @@ fn oracle_prop_eval2_dynamic_scoping_side_effects() {
 
 #[test]
 fn oracle_prop_eval2_backquote_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use backquote to build forms, then eval them
     let form = r#"(let ((x 5)
                         (y 10)
@@ -124,8 +116,6 @@ fn oracle_prop_eval2_backquote_construction() {
 
 #[test]
 fn oracle_prop_eval2_nested_eval_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple levels of eval peeling off quote layers
     let form = r#"(let* (;; Single eval: evaluate a quoted form
                          (r1 (eval '(+ 1 2)))
@@ -158,8 +148,6 @@ fn oracle_prop_eval2_nested_eval_levels() {
 
 #[test]
 fn oracle_prop_eval2_constructed_binding_forms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Programmatically build let and setq forms and eval them
     let form = r#"(let* (;; Build a let form with computed bindings
                          (vars '((a . 10) (b . 20) (c . 30)))
@@ -205,8 +193,6 @@ fn oracle_prop_eval2_constructed_binding_forms() {
 
 #[test]
 fn oracle_prop_eval2_dispatch_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A dispatch table mapping command names to forms/actions
     let form = r#"(let* ((dispatch-table
                           '((add . (+ arg1 arg2))
@@ -257,8 +243,6 @@ fn oracle_prop_eval2_dispatch_table() {
 
 #[test]
 fn oracle_prop_eval2_error_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Eval forms that may signal errors, catch and classify them
     let form = r#"(let* ((safe-eval
                           (lambda (form)
@@ -308,8 +292,6 @@ fn oracle_prop_eval2_error_propagation() {
 
 #[test]
 fn oracle_prop_eval2_eval_vs_funcall() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare eval of (fn args...) vs funcall for various scenarios
     let form = r#"(progn
                     (fset 'neovm--ev2-adder

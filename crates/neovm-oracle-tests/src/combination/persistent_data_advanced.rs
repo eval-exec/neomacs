@@ -3,8 +3,6 @@
 //! structural sharing verification, persistent vector (trie-based),
 //! version history with branching, transaction-like operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_persistent_data_advanced_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Persistent stack: push, pop, peek, size, to-list, reverse, concat
   (fset 'neovm--pda-stk-empty (lambda () nil))
@@ -121,8 +117,6 @@ fn oracle_prop_persistent_data_advanced_stack() {
 
 #[test]
 fn oracle_prop_persistent_data_advanced_functional_map() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Persistent sorted map via BST: (key value left right height)
   (fset 'neovm--pda-bst-height
@@ -277,8 +271,6 @@ fn oracle_prop_persistent_data_advanced_functional_map() {
 
 #[test]
 fn oracle_prop_persistent_data_advanced_sharing_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* (;; Build a chain of persistent updates
            (base (list 'a 'b 'c 'd 'e))
            ;; Each prepend shares the entire base
@@ -341,8 +333,6 @@ fn oracle_prop_persistent_data_advanced_sharing_verification() {
 
 #[test]
 fn oracle_prop_persistent_data_advanced_trie_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple persistent vector using chunks of 4
   ;; Represented as a flat vector split into 4-element leaf chunks
@@ -459,8 +449,6 @@ fn oracle_prop_persistent_data_advanced_trie_vector() {
 
 #[test]
 fn oracle_prop_persistent_data_advanced_version_history() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Version history: each commit is (id data parent-ids)
   ;; History is a vector of commits (append-only log)
@@ -572,8 +560,6 @@ fn oracle_prop_persistent_data_advanced_version_history() {
 
 #[test]
 fn oracle_prop_persistent_data_advanced_transactions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Transaction system on persistent alist-map:
   ;; begin-txn captures a snapshot, apply-ops modifies it,
@@ -676,8 +662,6 @@ fn oracle_prop_persistent_data_advanced_transactions() {
 
 #[test]
 fn oracle_prop_persistent_data_advanced_deque() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Persistent deque: (front . back)
   ;; front is a list (left-to-right), back is a reversed list

@@ -5,8 +5,6 @@
 //! priority deque with sorted insertion, deque reversal, deque from/to
 //! various sequences, and stress tests with many elements.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -125,8 +123,6 @@ const DEQUE_CLEANUP: &str = r#"
 
 #[test]
 fn oracle_prop_deque_circular_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -191,8 +187,6 @@ fn oracle_prop_deque_circular_buffer() {
 
 #[test]
 fn oracle_prop_deque_sliding_window_min() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -251,8 +245,6 @@ fn oracle_prop_deque_sliding_window_min() {
 
 #[test]
 fn oracle_prop_deque_reverse_rotate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -318,8 +310,6 @@ fn oracle_prop_deque_reverse_rotate() {
 
 #[test]
 fn oracle_prop_deque_work_stealing_sim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -372,8 +362,6 @@ fn oracle_prop_deque_work_stealing_sim() {
 
 #[test]
 fn oracle_prop_deque_bfs_graph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -427,8 +415,6 @@ fn oracle_prop_deque_bfs_graph() {
 
 #[test]
 fn oracle_prop_deque_priority_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -483,8 +469,6 @@ fn oracle_prop_deque_priority_advanced() {
 
 #[test]
 fn oracle_prop_deque_stress_many_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -523,8 +507,6 @@ fn oracle_prop_deque_stress_many_elements() {
 
 #[test]
 fn oracle_prop_deque_palindrome_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -579,8 +561,6 @@ fn oracle_prop_deque_palindrome_advanced() {
 
 #[test]
 fn oracle_prop_deque_sliding_window_max_min() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}
@@ -635,8 +615,6 @@ fn oracle_prop_deque_sliding_window_max_min() {
 
 #[test]
 fn oracle_prop_deque_interleave_and_split() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {DEQUE_PREAMBLE}

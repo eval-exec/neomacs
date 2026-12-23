@@ -9,15 +9,12 @@
 
 use crate::common;
 
-use common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const SIM: &[(&str, &str)] = &[("NEOVM_THREADS", "sim"), ("NEOVM_JIT", "0")];
 const GREEN: &[(&str, &str)] = &[("NEOVM_THREADS", "green")];
 
 /// An exchanged binding alone does not overwrite the replacement local on pop.
 #[test]
 fn backtrace_local_simple_remake_in_both_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (thread-join (make-thread (lambda () nil)))
@@ -41,7 +38,6 @@ fn backtrace_local_simple_remake_in_both_modes() {
 /// The new binding saves the original local even while the older binding is suspended.
 #[test]
 fn backtrace_local_inner_remake_in_both_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (thread-join (make-thread (lambda () nil)))
@@ -65,7 +61,6 @@ fn backtrace_local_inner_remake_in_both_modes() {
 /// Nested new bindings restore their predecessor and then the original local.
 #[test]
 fn backtrace_local_double_inner_remake_in_both_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (thread-join (make-thread (lambda () nil)))
@@ -91,7 +86,6 @@ fn backtrace_local_double_inner_remake_in_both_modes() {
 /// A missing local prevents both the new binding restore and the older rewind.
 #[test]
 fn backtrace_local_inner_kill_no_remake_in_both_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (thread-join (make-thread (lambda () nil)))
@@ -115,7 +109,6 @@ fn backtrace_local_inner_kill_no_remake_in_both_modes() {
 /// An exchange while the local is absent permanently retires the entries, even after remake.
 #[test]
 fn backtrace_local_swap_absent_then_remake_in_both_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (thread-join (make-thread (lambda () nil)))
@@ -139,7 +132,6 @@ fn backtrace_local_swap_absent_then_remake_in_both_modes() {
 /// Local-if-set recreation through setq reattaches the same saved local as explicit make-local-variable.
 #[test]
 fn backtrace_local_auto_remake_in_both_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (thread-join (make-thread (lambda () nil)))
@@ -164,7 +156,6 @@ fn backtrace_local_auto_remake_in_both_modes() {
 /// a real missing-local thread swap, permanently retiring the saved entries.
 #[test]
 fn backtrace_local_late_admission_join_simple_remake() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (defvar g3e-local 'default)
@@ -188,7 +179,6 @@ fn backtrace_local_late_admission_join_simple_remake() {
 /// a real missing-local thread swap, permanently retiring the saved entries.
 #[test]
 fn backtrace_local_late_admission_join_inner_remake() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (defvar g3e-local 'default)
@@ -212,7 +202,6 @@ fn backtrace_local_late_admission_join_inner_remake() {
 /// leaves no actual missing-local swap that could retire the older entries.
 #[test]
 fn backtrace_local_late_admission_create_simple_remake_in_both_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (defvar g3e-local 'default)
@@ -236,7 +225,6 @@ fn backtrace_local_late_admission_create_simple_remake_in_both_modes() {
 /// leaves no actual missing-local swap that could retire the older entries.
 #[test]
 fn backtrace_local_late_admission_create_inner_remake_in_both_modes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_under_envs_expect(
         r##"(progn
   (defvar g3e-local 'default)

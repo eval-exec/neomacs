@@ -2,12 +2,9 @@
 //! Tests no-applicable-method-setf with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_cl_no_applicable_method_setf_marker_overlay_textprop_buflocal_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -59,8 +56,6 @@ fn combo_cl_no_applicable_method_setf_marker_overlay_textprop_buflocal_narrow_un
 
 #[test]
 fn combo_cl_no_applicable_method_setf_clone_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -114,8 +109,6 @@ fn combo_cl_no_applicable_method_setf_clone_overlay_undo() {
 
 #[test]
 fn combo_cl_no_applicable_method_setf_multi_buffer_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -190,8 +183,6 @@ fn combo_cl_no_applicable_method_setf_multi_buffer_undo() {
 
 #[test]
 fn combo_cl_no_applicable_method_setf_setf_replace_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -239,8 +230,6 @@ fn combo_cl_no_applicable_method_setf_setf_replace_undo() {
 
 #[test]
 fn combo_cl_no_applicable_method_setf_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

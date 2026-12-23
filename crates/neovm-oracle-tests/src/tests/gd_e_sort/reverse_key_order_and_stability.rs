@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_sort_reverse_key_order_and_stability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((out nil))
       (dolist (seq '([3 1 2] (3 1 2) [1] nil))
         (let ((seen nil))

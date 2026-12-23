@@ -3,8 +3,6 @@
 //! subset checking, set equality, multi-set (bag) operations,
 //! and Jaccard similarity coefficient.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_setops_union_intersection_difference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-set-union
     (lambda (a b)
@@ -82,8 +78,6 @@ fn oracle_prop_setops_union_intersection_difference() {
 
 #[test]
 fn oracle_prop_setops_symmetric_difference() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-set-symdiff
     (lambda (a b)
@@ -146,8 +140,6 @@ fn oracle_prop_setops_symmetric_difference() {
 
 #[test]
 fn oracle_prop_setops_power_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-power-set
     (lambda (s)
@@ -196,8 +188,6 @@ fn oracle_prop_setops_power_set() {
 
 #[test]
 fn oracle_prop_setops_subset_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-subsetp
     (lambda (a b)
@@ -247,8 +237,6 @@ fn oracle_prop_setops_subset_check() {
 
 #[test]
 fn oracle_prop_setops_set_equality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-set-equal
     (lambda (a b)
@@ -310,8 +298,6 @@ fn oracle_prop_setops_set_equality() {
 
 #[test]
 fn oracle_prop_setops_multiset_bag_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-bag-from-list
     (lambda (lst)
@@ -390,8 +376,6 @@ fn oracle_prop_setops_multiset_bag_operations() {
 
 #[test]
 fn oracle_prop_setops_jaccard_similarity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-jaccard
     (lambda (a b)
@@ -449,8 +433,6 @@ fn oracle_prop_setops_jaccard_similarity() {
 
 #[test]
 fn oracle_prop_setops_knn_jaccard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-jaccard-dist
     (lambda (a b)

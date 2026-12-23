@@ -8,13 +8,11 @@
 //!      `position-bytes` of a buffer holding decode-recovered eight-bit chars.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- charset text properties on file read -----------------------------------
 
 #[test]
 fn div_utf8_fileread_utf8_no_charset_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil \"café世界\" 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -37,7 +35,6 @@ fn div_utf8_fileread_utf8_no_charset_property() {
 
 #[test]
 fn div_utf8_fileread_latin1_multibyte_buffer_charset_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((charset iso-8859-1) (charset iso-8859-1) #(\"café\" 0 4 (charset iso-8859-1)) 5)""#
     ]];
@@ -64,7 +61,6 @@ fn div_utf8_fileread_latin1_multibyte_buffer_charset_property() {
 
 #[test]
 fn div_utf8_fileread_latin1_unibyte_buffer_charset_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil \"caf�\" 5 (99 97 102 233))""#]];
     // The original #1 case: latin-1 into a unibyte buffer.
     crate::common::assert_oracle_parity_expect(
@@ -92,7 +88,6 @@ fn div_utf8_fileread_latin1_unibyte_buffer_charset_property() {
 
 #[test]
 fn div_utf8_position_bytes_buffer_recovered_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 6 3 5 2 4194248 4194249)""#]];
     // Decode-recovered eight-bit chars (3 bytes in Neomacs) in a buffer.
     crate::common::assert_oracle_parity_expect(
@@ -112,7 +107,6 @@ fn div_utf8_position_bytes_buffer_recovered_eightbit() {
 
 #[test]
 fn div_utf8_position_bytes_buffer_constructed_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 6 3 5)""#]];
     // CONTROL: constructed eight-bit chars (2 bytes in both) should agree.
     crate::common::assert_oracle_parity_expect(
@@ -130,7 +124,6 @@ fn div_utf8_position_bytes_buffer_constructed_eightbit() {
 
 #[test]
 fn div_utf8_buffer_narrow_recovered_eightbit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 5 \"B\\310\\311\" 7)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -148,7 +141,6 @@ fn div_utf8_buffer_narrow_recovered_eightbit() {
 
 #[test]
 fn div_utf8_raw_byte_file_no_conversion_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (200 201 255)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

@@ -434,12 +434,11 @@ impl RenderApp {
                 // surface before presenting again.
                 let mut reconfigured = false;
                 if !occluded
-                    && let Some(gpu) = self.gpu.as_ref()
                     && let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id)
                     && let super::frame_windows::FrameLifecycle::Active { native, .. } =
                         &mut window_state.lifecycle
                 {
-                    native.surface_configure_or_rebuild(&gpu.device, &gpu.instance);
+                    native.mark_surface_needs_configure();
                     window_state.render.mark_dirty();
                     reconfigured = true;
                 }

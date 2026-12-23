@@ -2,12 +2,9 @@
 //! Tests next-property-change / next-single-property-change with EIEIO objects as property values.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_textprop_next_change_with_objects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -64,8 +61,6 @@ fn combo_eieio_textprop_next_change_with_objects() {
 
 #[test]
 fn combo_eieio_textprop_single_change_overlay_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -142,8 +137,6 @@ fn combo_eieio_textprop_single_change_overlay_merge() {
 
 #[test]
 fn combo_eieio_textprop_remove_add_overlay_clash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -219,8 +212,6 @@ fn combo_eieio_textprop_remove_add_overlay_clash() {
 
 #[test]
 fn combo_eieio_textprop_object_identity_eq_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -283,8 +274,6 @@ fn combo_eieio_textprop_object_identity_eq_check() {
 
 #[test]
 fn combo_eieio_textprop_add_transitive_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable chain-weight)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

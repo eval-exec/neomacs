@@ -3,11 +3,8 @@
 //! with :key, and destructuring sort.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_cl_sort_stable_key_test_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((data '((3 . c) (1 . a) (4 . d) (1 . b) (5 . e) (9 . f) (2 . g))))
@@ -24,7 +21,6 @@ fn div_v8_cl_sort_stable_key_test_deep() {
 
 #[test]
 fn div_v8_cl_merge_key_vectors_dotted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (let ((left '((1 . a) (3 . c) (5 . e)))
@@ -39,7 +35,6 @@ fn div_v8_cl_merge_key_vectors_dotted() {
 
 #[test]
 fn div_v8_cl_sort_vectors_strings_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'cl-lib)
 (list (cl-sort (copy-sequence [3 1 4 1 5 9 2 6]) #'<)

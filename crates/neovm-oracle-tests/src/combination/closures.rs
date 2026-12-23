@@ -2,8 +2,6 @@
 //! closure as objects, closure factories, closure-based iteration
 //! protocols, and closure over mutable state.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_closure_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-counter
                          (lambda (&optional start)
                            (let ((n (or start 0)))
@@ -42,8 +38,6 @@ fn oracle_prop_closure_counter() {
 
 #[test]
 fn oracle_prop_closure_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-accumulator
                          (lambda ()
                            (let ((items nil))
@@ -73,8 +67,6 @@ fn oracle_prop_closure_accumulator() {
 
 #[test]
 fn oracle_prop_closure_compose() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((compose
                          (lambda (f g)
                            (lambda (x)
@@ -106,8 +98,6 @@ fn oracle_prop_closure_compose() {
 
 #[test]
 fn oracle_prop_closure_iterator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-range-iter
                          (lambda (start end &optional step)
                            (let ((current start)
@@ -142,8 +132,6 @@ fn oracle_prop_closure_iterator() {
 
 #[test]
 fn oracle_prop_closure_memoize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((memoize
                          (lambda (fn)
                            (let ((cache (make-hash-table :test 'equal)))
@@ -181,8 +169,6 @@ fn oracle_prop_closure_memoize() {
 
 #[test]
 fn oracle_prop_closure_observable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Observable value with watchers
     let form = r#"(let ((make-observable
                          (lambda (initial)
@@ -228,8 +214,6 @@ fn oracle_prop_closure_observable() {
 
 #[test]
 fn oracle_prop_closure_middleware() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // HTTP-style middleware: each wraps the next handler
     let form = r#"(let ((make-logger
                          (lambda (next log)

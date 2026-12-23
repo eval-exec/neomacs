@@ -2,12 +2,9 @@
 //! Tests 11 subsystems in different order.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_overlay_marker_textprop_buflocal_clone_narrow_setf_replace_undo_multi_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -98,8 +95,6 @@ fn combo_overlay_marker_textprop_buflocal_clone_narrow_setf_replace_undo_multi_u
 
 #[test]
 fn combo_overlay_marker_textprop_buflocal_clone_narrow_replace_setf_undo_multi_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -192,8 +187,6 @@ fn combo_overlay_marker_textprop_buflocal_clone_narrow_replace_setf_undo_multi_u
 
 #[test]
 fn combo_overlay_marker_textprop_buflocal_clone_narrow_multi_overlay_undo_multi_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -294,8 +287,6 @@ fn combo_overlay_marker_textprop_buflocal_clone_narrow_multi_overlay_undo_multi_
 
 #[test]
 fn combo_overlay_marker_textprop_buflocal_clone_narrow_textprop_replace_undo_multi_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -388,8 +379,6 @@ fn combo_overlay_marker_textprop_buflocal_clone_narrow_textprop_replace_undo_mul
 
 #[test]
 fn combo_overlay_marker_textprop_buflocal_clone_narrow_setf_replace_undo_multi_undo_2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\(setf\\ char-after\\))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

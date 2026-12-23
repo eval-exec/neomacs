@@ -2,12 +2,9 @@
 //! Tests polymorphic dispatch on EIEIO objects stored in buffer-local vars with editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_defmethod_dispatch_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -66,8 +63,6 @@ fn combo_eieio_defmethod_dispatch_basic() {
 
 #[test]
 fn combo_eieio_defmethod_dispatch_change_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -129,8 +124,6 @@ fn combo_eieio_defmethod_dispatch_change_class() {
 
 #[test]
 fn combo_eieio_defmethod_multi_dispatch_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (error \"Unknown specializer base-handler\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -193,8 +186,6 @@ fn combo_eieio_defmethod_multi_dispatch_overlay() {
 
 #[test]
 fn combo_eieio_defmethod_narrow_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -257,8 +248,6 @@ fn combo_eieio_defmethod_narrow_dispatch() {
 
 #[test]
 fn combo_eieio_defmethod_undo_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

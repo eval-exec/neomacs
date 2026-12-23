@@ -4,8 +4,6 @@
 //! counting sort, radix sort for strings, stability verification,
 //! and multi-key sorting.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sorting_quicksort_median_pivot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   ;; Quicksort using median-of-three pivot selection
   ;; Uses vectors for in-place partitioning, converted from/to lists
@@ -105,8 +101,6 @@ fn oracle_prop_sorting_quicksort_median_pivot() {
 
 #[test]
 fn oracle_prop_sorting_insertion_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   ;; Insertion sort: build sorted list by inserting each element
   (fset 'neovm--test-insert-sorted
@@ -158,8 +152,6 @@ fn oracle_prop_sorting_insertion_sort() {
 
 #[test]
 fn oracle_prop_sorting_counting_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
   ;; Counting sort for non-negative integers with known max value
   (fset 'neovm--test-counting-sort
@@ -210,8 +202,6 @@ fn oracle_prop_sorting_counting_sort() {
 
 #[test]
 fn oracle_prop_sorting_radix_sort_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; LSD Radix sort for equal-length strings
   ;; Sorts by last character first, working left
@@ -274,8 +264,6 @@ fn oracle_prop_sorting_radix_sort_strings() {
 
 #[test]
 fn oracle_prop_sorting_stability_verification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tag each element with an original index, sort by value only,
     // then check that equal-valued elements retain their original order
     let form = "(progn
@@ -358,8 +346,6 @@ fn oracle_prop_sorting_stability_verification() {
 
 #[test]
 fn oracle_prop_sorting_multi_key_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort employee records: primary by department (ascending),
     // secondary by level (descending), tertiary by name (ascending)
     let form = r#"(progn

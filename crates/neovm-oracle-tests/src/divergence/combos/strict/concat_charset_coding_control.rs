@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_e7_cross_type_append_vconcat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument sequencep 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -30,7 +28,6 @@ fn div_e7_cross_type_append_vconcat() {
 
 #[test]
 fn div_e7_charset_encode_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (65 nil 233 233 ascii unicode-bmp unicode-bmp t nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -51,7 +48,6 @@ fn div_e7_charset_encode_decode() {
 
 #[test]
 fn div_e7_coding_eol_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (utf-8-unix utf-8-dos utf-8-mac t 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -67,7 +63,6 @@ fn div_e7_coding_eol_conversion() {
 
 #[test]
 fn div_e7_terminal_and_frame_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function terminalp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -85,7 +80,6 @@ fn div_e7_terminal_and_frame_list() {
 
 #[test]
 fn div_e7_buffer_list_ordering() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\" *probe-blo-c*\" \" *probe-blo-a*\" \" *probe-blo-b*\") \" *probe-blo-a*\")""#
     ]];
@@ -114,7 +108,6 @@ fn div_e7_buffer_list_ordering() {
 
 #[test]
 fn div_e7_cl_loop_hash_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +127,6 @@ fn div_e7_cl_loop_hash_iteration() {
 
 #[test]
 fn div_e7_catch_throw_tags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (no-catch nil caught-nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

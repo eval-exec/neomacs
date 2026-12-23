@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn oracle_sort_key_resolution_and_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
       (require 'subr-x)
       (defvar neovm--gde-sort-log nil)

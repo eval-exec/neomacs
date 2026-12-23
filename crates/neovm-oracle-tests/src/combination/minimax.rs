@@ -2,8 +2,6 @@
 //! game tree evaluation, alpha-beta optimization, tic-tac-toe state evaluation,
 //! minimax with move generation, and evaluation functions for partial game states.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_minimax_basic_game_tree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Game tree as nested lists: leaf = integer, internal = list of children
     // Minimax alternates between maximizing and minimizing levels
     let form = r#"(progn
@@ -85,8 +81,6 @@ fn oracle_prop_minimax_basic_game_tree() {
 
 #[test]
 fn oracle_prop_minimax_alpha_beta_pruning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ab-leaf-p (lambda (node) (integerp node)))
 
@@ -185,8 +179,6 @@ fn oracle_prop_minimax_alpha_beta_pruning() {
 
 #[test]
 fn oracle_prop_minimax_tictactoe_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Board is a vector of 9 cells: 0=empty, 1=X, 2=O
   ;; Win lines: rows, columns, diagonals
@@ -267,8 +259,6 @@ fn oracle_prop_minimax_tictactoe_evaluation() {
 
 #[test]
 fn oracle_prop_minimax_tictactoe_with_moves() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--ttt2-winner
     (lambda (board)
@@ -382,8 +372,6 @@ fn oracle_prop_minimax_tictactoe_with_moves() {
 
 #[test]
 fn oracle_prop_minimax_heuristic_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Heuristic evaluation for tic-tac-toe (used when depth is limited)
   ;; Counts potential winning lines for each player
@@ -492,8 +480,6 @@ fn oracle_prop_minimax_heuristic_evaluation() {
 
 #[test]
 fn oracle_prop_minimax_nim_game() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Nim-like game: start with N stones, each player takes 1-3 stones
   ;; The player who takes the last stone wins

@@ -2,7 +2,7 @@
 //!
 //! Every test returns concrete structured data to surface divergences.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-export-string-as html
@@ -10,7 +10,6 @@ use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest
 
 #[test]
 fn uf49_export_html() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-export-string-as)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-export-string-as "* H\nBody *bold*" 'html t)"##,
@@ -24,7 +23,6 @@ fn uf49_export_html() {
 
 #[test]
 fn uf49_export_latex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-export-string-as)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-export-string-as "* H\nBody *bold*" 'latex t)"##,
@@ -38,7 +36,6 @@ fn uf49_export_latex() {
 
 #[test]
 fn uf49_export_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-export-string-as)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-export-string-as "* H\nBody *bold*" 'ascii t)"##,
@@ -52,7 +49,6 @@ fn uf49_export_ascii() {
 
 #[test]
 fn uf49_export_opts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-export-string-as)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-export-string-as "#+TITLE: T\n* H\nBody" 'html t)"##,
@@ -66,7 +62,6 @@ fn uf49_export_opts() {
 
 #[test]
 fn uf49_link_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable org-link-types)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(sort (copy-sequence org-link-types) 'string<)"##,
@@ -80,7 +75,6 @@ fn uf49_link_types() {
 
 #[test]
 fn uf49_link_protocols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable org-link-protocols)""#]];
     crate::common::assert_oracle_parity_expect(r##"(mapcar 'car org-link-protocols)"##, expect);
 }
@@ -91,7 +85,6 @@ fn uf49_link_protocols() {
 
 #[test]
 fn uf49_link_escape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-link-escape-browser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-link-escape-browser "http://example.com?a=1&b=2")
@@ -107,7 +100,6 @@ fn uf49_link_escape() {
 
 #[test]
 fn uf49_link_unescape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-link-unescape)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-link-unescape "http://example.com?a=1%26b=2")
@@ -123,7 +115,6 @@ fn uf49_link_unescape() {
 
 #[test]
 fn uf49_link_plain_re() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable org-link-plain-re)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(string-match-p org-link-plain-re "http://example.com")"##,
@@ -137,7 +128,6 @@ fn uf49_link_plain_re() {
 
 #[test]
 fn uf49_link_bracket_re() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable org-bracket-link-regexp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(string-match-p org-bracket-link-regexp "[[http://example.com][Example]]")"##,
@@ -151,7 +141,6 @@ fn uf49_link_bracket_re() {
 
 #[test]
 fn uf49_protocol_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-protocol-parse-parameters)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-protocol-parse-parameters "org-protocol://store-link?url=http://example.com&title=Test")"##,
@@ -165,7 +154,6 @@ fn uf49_protocol_parse() {
 
 #[test]
 fn uf49_protocol_sanitize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-protocol-sanitize-uri)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (org-protocol-sanitize-uri "http://example.com")
@@ -181,7 +169,6 @@ fn uf49_protocol_sanitize() {
 
 #[test]
 fn uf49_protocol_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-protocol-check-protocol-for)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(org-protocol-check-protocol-for "store-link")"##,
@@ -195,7 +182,6 @@ fn uf49_protocol_check() {
 
 #[test]
 fn uf49_store_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -214,7 +200,6 @@ fn uf49_store_link() {
 
 #[test]
 fn uf49_insert_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"[[http://example.com][Example]]\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -231,7 +216,6 @@ fn uf49_insert_link() {
 
 #[test]
 fn uf49_open_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (search-failed \"Link\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -251,7 +235,6 @@ fn uf49_open_link() {
 
 #[test]
 fn uf49_map_links() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"http\" \"//a.com\") (\"file\" \"b.el\") (\"id\" \"xxx\") (\"mailto\" \"d@e.com\"))""#
     ]];
@@ -272,7 +255,6 @@ fn uf49_map_links() {
 
 #[test]
 fn uf49_map_timestamps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((active-range 2026 20) (inactive 2026 30))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -292,7 +274,6 @@ fn uf49_map_timestamps() {
 
 #[test]
 fn uf49_map_planning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (((timestamp (:standard-properties [21 nil nil nil 33 0 nil nil nil nil nil nil nil nil nil nil nil nil] :type active :range-type nil :raw-value \"<2026-01-15>\" :year-start 2026 :month-start 1 :day-start 15 :hour-start nil :minute-start nil :year-end 2026 :month-end 1 :day-end 15 :hour-end nil :minute-end nil)) nil nil))""#
     ]];
@@ -314,7 +295,6 @@ fn uf49_map_planning() {
 
 #[test]
 fn uf49_map_clock() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((closed \"1:30\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -333,7 +313,6 @@ fn uf49_map_clock() {
 
 #[test]
 fn uf49_map_footnote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((\"1\" \"2\") (\"1\" \"2\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer

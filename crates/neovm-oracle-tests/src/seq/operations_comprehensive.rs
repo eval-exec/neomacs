@@ -6,8 +6,6 @@
 //! `seq-count`, `seq-uniq`, `seq-elt`, `seq-length`,
 //! and complex multi-type pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_seq_take_drop_all_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; seq-take on list
   (seq-take '(a b c d e f) 3)
@@ -56,8 +52,6 @@ fn oracle_prop_seq_take_drop_all_types() {
 
 #[test]
 fn oracle_prop_seq_take_drop_nonpositive_identity_and_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'seq)
   (let ((lst (list 'a 'b 'c))
@@ -93,8 +87,6 @@ fn oracle_prop_seq_take_drop_nonpositive_identity_and_types() {
 
 #[test]
 fn oracle_prop_seq_take_while_drop_while_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; seq-take-while: take while ascending
   (seq-take-while (let ((prev -999))
@@ -134,8 +126,6 @@ fn oracle_prop_seq_take_while_drop_while_complex() {
 
 #[test]
 fn oracle_prop_seq_take_drop_while_call_boundary_and_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'seq)
   (let ((lst '(1 2 3 0 4))
@@ -193,8 +183,6 @@ fn oracle_prop_seq_take_drop_while_call_boundary_and_identity() {
 
 #[test]
 fn oracle_prop_seq_empty_p_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; Empty cases
   (seq-empty-p nil)
@@ -229,8 +217,6 @@ fn oracle_prop_seq_empty_p_comprehensive() {
 
 #[test]
 fn oracle_prop_seq_reduce_accumulator_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; Build reversed list
   (seq-reduce (lambda (acc x) (cons x acc)) '(1 2 3 4 5) nil)
@@ -277,8 +263,6 @@ fn oracle_prop_seq_reduce_accumulator_patterns() {
 
 #[test]
 fn oracle_prop_seq_find_some_every_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; seq-find returns the element, not the predicate result
   (seq-find (lambda (x) (> x 10)) '(5 8 12 15))
@@ -321,8 +305,6 @@ fn oracle_prop_seq_find_some_every_edge_cases() {
 
 #[test]
 fn oracle_prop_seq_count_complex_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; Basic count
   (seq-count #'cl-evenp '(1 2 3 4 5 6 7 8 9 10))
@@ -353,8 +335,6 @@ fn oracle_prop_seq_count_complex_predicates() {
 
 #[test]
 fn oracle_prop_seq_count_predicate_values_calls_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'seq)
   (list
@@ -391,8 +371,6 @@ fn oracle_prop_seq_count_predicate_values_calls_and_errors() {
 
 #[test]
 fn oracle_prop_seq_uniq_custom_test_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; Default equality (eq for symbols)
   (seq-uniq '(a b a c b d c e))
@@ -427,8 +405,6 @@ fn oracle_prop_seq_uniq_custom_test_functions() {
 
 #[test]
 fn oracle_prop_seq_sort_sort_by_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; seq-sort: stable sort check (equal elements preserve order)
   (let ((data '((a . 3) (b . 1) (c . 3) (d . 1) (e . 2))))
@@ -467,8 +443,6 @@ fn oracle_prop_seq_sort_sort_by_comprehensive() {
 
 #[test]
 fn oracle_prop_seq_group_by_partition_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; GNU seq-partition: split into same-type chunks of length N.
   (seq-partition '(1 2 3 4 5 6 7 8 9 10) 4)
@@ -508,8 +482,6 @@ fn oracle_prop_seq_group_by_partition_comprehensive() {
 
 #[test]
 fn oracle_prop_seq_concatenate_into_advanced() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn (require (quote cl-lib)) (list
   ;; seq-concatenate: multiple lists into vector
   (seq-concatenate 'vector '(1 2 3) '(4 5 6) '(7 8 9))
@@ -548,8 +520,6 @@ fn oracle_prop_seq_concatenate_into_advanced() {
 
 #[test]
 fn oracle_prop_seq_complex_pipeline_across_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A complex pipeline that exercises many seq operations together,
     // converting between types and using nested seq calls.
     let form = r#"((require (quote cl-lib)) let ((inventory

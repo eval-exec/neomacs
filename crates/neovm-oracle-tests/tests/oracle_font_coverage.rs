@@ -1,10 +1,8 @@
 //! Font coverage validates Emacs characters before optional frame dispatch.
 use crate::common;
-use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn font_coverage_accepts_emacs_character_domain_and_preserves_error_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
         r#"(let ((font (font-spec)))
           (mapcar (lambda (ch)

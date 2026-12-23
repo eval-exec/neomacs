@@ -882,9 +882,9 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "face-attributes-as-vector",
-        |_ctx, a0| {
+        |ctx, a0| {
             let args = &[a0][..];
-            crate::emacs_core::xfaces::builtin_face_attributes_as_vector(args)
+            crate::emacs_core::xfaces::builtin_face_attributes_as_vector(ctx, args)
         },
         FixedMin1::One
     )));

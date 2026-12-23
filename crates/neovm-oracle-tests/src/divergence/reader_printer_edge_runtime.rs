@@ -5,12 +5,9 @@
 //! string-continuation divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn read_char_escapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 134217825 9 127 27 0 32 10 92 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "?\\C-a") (read "?\\M-a") (read "?\\^I") (read "?\\d") (read "?\\e")
@@ -21,8 +18,6 @@ fn read_char_escapes() {
 
 #[test]
 fn read_dotted_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((1 . 2) (1 2 . 3) invalid-read-syntax (a b c . d))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -35,8 +30,6 @@ fn read_dotted_circular() {
 
 #[test]
 fn read_float_forms2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 0.5 -0.5 5.0 1500.0 50.0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "+5") (read "+.5") (read "-.5") (read "5e0") (read "1.5E3") (read ".5e2"))"##,
@@ -46,8 +39,6 @@ fn read_float_forms2() {
 
 #[test]
 fn read_radix_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (-31 -5 -15 255 15 1500000000000000000000)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "#x-1F") (read "#b-101") (read "#o-17")
@@ -58,8 +49,6 @@ fn read_radix_edge() {
 
 #[test]
 fn read_record_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t eq)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((r (read "#s(hash-table size 5 test eq)")))
@@ -70,8 +59,6 @@ fn read_record_literal() {
 
 #[test]
 fn read_unicode_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (97 128512 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "?\\N{LATIN SMALL LETTER A}") (read "?\\N{U+1F600}")
@@ -82,8 +69,6 @@ fn read_unicode_name() {
 
 #[test]
 fn read_uninterned_empty() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t bar t \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((hh (make-string 2 ?#)))
@@ -95,8 +80,6 @@ fn read_uninterned_empty() {
 
 #[test]
 fn print_bool_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r##""OK (\"#&5\\\"\u{15}\\\"\" #&5\"\u{15}\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((bv (make-bool-vector 5 nil)))
@@ -108,8 +91,6 @@ fn print_bool_vector() {
 
 #[test]
 fn print_char_table_record() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r##""OK (\"#s(foo 1 \\\"two\\\" (3))\" t)""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (prin1-to-string (record 'foo 1 "two" '(3)))
@@ -120,8 +101,6 @@ fn print_char_table_record() {
 
 #[test]
 fn print_escape_controls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"\\\"a\\\\nb\\\\11c\\\"\" \"\\\"x\\\\0y\\\"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((print-escape-newlines t) (print-escape-control-characters t))
@@ -132,8 +111,6 @@ fn print_escape_controls() {
 
 #[test]
 fn print_escape_nonascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"\\\"café\\\"\" \"\\\"λ\\\"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((print-escape-nonascii t))
@@ -144,8 +121,6 @@ fn print_escape_nonascii() {
 
 #[test]
 fn print_gensym_quoted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r##""OK (\"#:g\" \"'(a b)\" \"#'fn\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((print-gensym t) (print-quoted t))
@@ -157,8 +132,6 @@ fn print_gensym_quoted() {
 
 #[test]
 fn print_special_floats() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (\"1.0e+INF\" \"-1.0e+INF\" \"0.0e+NaN\" \"-0.0\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -170,8 +143,6 @@ fn print_special_floats() {
 
 #[test]
 fn print_vector_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Invalid escape char syntax: \\\\x not followed by hex digit\")""#
     ]];
@@ -183,8 +154,6 @@ fn print_vector_nested() {
 
 #[test]
 fn divergence_read_string_backslash_space() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ab\" 2 \"xy\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (read "\"a\\ b\"") (length (read "\"a\\ b\"")) (read "\"x\\ \\ y\""))"##,

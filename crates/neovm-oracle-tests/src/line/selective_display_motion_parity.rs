@@ -10,12 +10,9 @@
 //! (`indent.c:1780-1799`).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_vertical_motion_skips_selective_display_lines() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Forward vertical-motion + compute-motion with positive selective-display
   (with-temp-buffer

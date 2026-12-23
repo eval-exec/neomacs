@@ -4,12 +4,9 @@
 //! manipulation and editing operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_closure_capture_slots_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -87,8 +84,6 @@ fn combo_eieio_closure_capture_slots_edit() {
 
 #[test]
 fn combo_eieio_closure_overlay_mod_hooks() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function on-modify)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -159,8 +154,6 @@ fn combo_eieio_closure_overlay_mod_hooks() {
 
 #[test]
 fn combo_eieio_closure_nested_save_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -228,8 +221,6 @@ fn combo_eieio_closure_nested_save_excursion() {
 
 #[test]
 fn combo_eieio_closure_defmethod_with_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -295,8 +286,6 @@ fn combo_eieio_closure_defmethod_with_edit() {
 
 #[test]
 fn combo_eieio_closure_with_overlay_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

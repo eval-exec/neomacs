@@ -4,8 +4,6 @@
 //! point/mark preservation, narrowing context, error handling within
 //! buffer switch, generated buffer names, buffer state isolation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_wcb_comp_preserve_restore_current_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf-a (generate-new-buffer " *neovm-wcbc-a*"))
       (buf-b (generate-new-buffer " *neovm-wcbc-b*")))
   (unwind-protect
@@ -51,8 +47,6 @@ fn oracle_prop_wcb_comp_preserve_restore_current_buffer() {
 
 #[test]
 fn oracle_prop_wcb_comp_deeply_nested_four_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((b1 (generate-new-buffer " *neovm-wcbc-n1*"))
       (b2 (generate-new-buffer " *neovm-wcbc-n2*"))
       (b3 (generate-new-buffer " *neovm-wcbc-n3*"))
@@ -92,8 +86,6 @@ fn oracle_prop_wcb_comp_deeply_nested_four_levels() {
 
 #[test]
 fn oracle_prop_wcb_comp_interaction_with_set_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf-a (generate-new-buffer " *neovm-wcbc-sb-a*"))
       (buf-b (generate-new-buffer " *neovm-wcbc-sb-b*")))
   (unwind-protect
@@ -127,8 +119,6 @@ fn oracle_prop_wcb_comp_interaction_with_set_buffer() {
 
 #[test]
 fn oracle_prop_wcb_comp_with_temp_buffer_inside() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf (generate-new-buffer " *neovm-wcbc-outer*")))
   (unwind-protect
       (progn
@@ -164,8 +154,6 @@ fn oracle_prop_wcb_comp_with_temp_buffer_inside() {
 
 #[test]
 fn oracle_prop_wcb_comp_buffer_local_variable_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf-a (generate-new-buffer " *neovm-wcbc-bl-a*"))
       (buf-b (generate-new-buffer " *neovm-wcbc-bl-b*")))
   (unwind-protect
@@ -205,8 +193,6 @@ fn oracle_prop_wcb_comp_buffer_local_variable_access() {
 
 #[test]
 fn oracle_prop_wcb_comp_point_mark_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf-a (generate-new-buffer " *neovm-wcbc-pm-a*"))
       (buf-b (generate-new-buffer " *neovm-wcbc-pm-b*")))
   (unwind-protect
@@ -250,8 +236,6 @@ fn oracle_prop_wcb_comp_point_mark_preservation() {
 
 #[test]
 fn oracle_prop_wcb_comp_narrowing_context_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf-a (generate-new-buffer " *neovm-wcbc-nr-a*"))
       (buf-b (generate-new-buffer " *neovm-wcbc-nr-b*")))
   (unwind-protect
@@ -297,8 +281,6 @@ fn oracle_prop_wcb_comp_narrowing_context_isolation() {
 
 #[test]
 fn oracle_prop_wcb_comp_error_handling_restores_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf (generate-new-buffer " *neovm-wcbc-err*")))
   (unwind-protect
       (let ((orig (current-buffer)))
@@ -339,8 +321,6 @@ fn oracle_prop_wcb_comp_error_handling_restores_buffer() {
 
 #[test]
 fn oracle_prop_wcb_comp_generated_buffer_names() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((bufs nil))
   (unwind-protect
       (progn
@@ -382,8 +362,6 @@ fn oracle_prop_wcb_comp_generated_buffer_names() {
 
 #[test]
 fn oracle_prop_wcb_comp_buffer_state_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((b1 (generate-new-buffer " *neovm-wcbc-iso1*"))
       (b2 (generate-new-buffer " *neovm-wcbc-iso2*")))
   (unwind-protect
@@ -431,8 +409,6 @@ fn oracle_prop_wcb_comp_buffer_state_isolation() {
 
 #[test]
 fn oracle_prop_wcb_comp_save_excursion_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((buf (generate-new-buffer " *neovm-wcbc-se*")))
   (unwind-protect
       (progn

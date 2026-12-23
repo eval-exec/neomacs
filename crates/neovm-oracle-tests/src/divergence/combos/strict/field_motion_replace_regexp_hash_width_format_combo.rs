@@ -6,11 +6,8 @@
 //! string-width / char-width across combining marks, CJK and emoji.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_field_property_motion_boundary_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-temp-buffer
   (insert "AAAAABBBBBCCCCC")
@@ -40,7 +37,6 @@ fn div_v8_field_property_motion_boundary_edges() {
 
 #[test]
 fn div_v8_replace_regexp_in_string_function_subexp_literal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (replace-regexp-in-string "\\b\\w" 'upcase "hello world foo")
       (replace-regexp-in-string "[a-z]+" (lambda (m) (concat "<" m ">")) "a bb ccc")
@@ -58,7 +54,6 @@ fn div_v8_replace_regexp_in_string_function_subexp_literal() {
 
 #[test]
 fn div_v8_format_specifier_matrix_floats_bignum_pad() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (format "%5.2f|%-5.2f|%+5.2f|%05.2f" 3.14159 3.14159 3.14159 3.14159)
       (format "%g|%e|%.3e|%g" 0.0001 123456789.0 1234567.89 0.5)
@@ -77,7 +72,6 @@ fn div_v8_format_specifier_matrix_floats_bignum_pad() {
 
 #[test]
 fn div_v8_hash_table_equal_test_fresh_cons_remhash() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((h (make-hash-table :test 'equal))
        (k1 (list 1 2 3))
@@ -102,7 +96,6 @@ fn div_v8_hash_table_equal_test_fresh_cons_remhash() {
 
 #[test]
 fn div_v8_string_char_width_combining_cjk_emoji() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((combining "ä")
       (cjk "日本語")

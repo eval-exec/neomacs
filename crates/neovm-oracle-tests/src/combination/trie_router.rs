@@ -4,8 +4,6 @@
 //! wildcard routes (*splat), method-based routing (GET, POST, etc.),
 //! middleware chains, and route priority (exact > param > wildcard).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_trie_router_exact_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Trie node: (handler . ((segment . child-node) ...))
     // handler is nil for intermediate nodes.
     let form = r#"
@@ -117,8 +113,6 @@ fn oracle_prop_trie_router_exact_match() {
 
 #[test]
 fn oracle_prop_trie_router_path_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Segments starting with ":" are parameter placeholders.
     // They match any single segment and capture the value.
     let form = r#"
@@ -226,8 +220,6 @@ fn oracle_prop_trie_router_path_params() {
 
 #[test]
 fn oracle_prop_trie_router_wildcard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Segments starting with "*" match the rest of the path.
     let form = r#"
 (progn
@@ -350,8 +342,6 @@ fn oracle_prop_trie_router_wildcard() {
 
 #[test]
 fn oracle_prop_trie_router_method_routing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Same path can have different handlers for different HTTP methods.
     let form = r#"
 (progn
@@ -461,8 +451,6 @@ fn oracle_prop_trie_router_method_routing() {
 
 #[test]
 fn oracle_prop_trie_router_middleware_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Routes can have middleware: a list of functions applied before the handler.
     // Middleware can modify the request context (an alist) and decide to proceed
     // or halt (return an error).
@@ -588,8 +576,6 @@ fn oracle_prop_trie_router_middleware_chain() {
 
 #[test]
 fn oracle_prop_trie_router_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When multiple routes could match, exact match takes priority over
     // parameter match, which takes priority over wildcard match.
     let form = r#"
@@ -717,8 +703,6 @@ fn oracle_prop_trie_router_priority() {
 
 #[test]
 fn oracle_prop_trie_router_list_routes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Traverse the trie to list all registered routes with their methods.
     let form = r#"
 (progn

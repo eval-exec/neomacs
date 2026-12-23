@@ -29,8 +29,6 @@
 //! about stderr rendering.  `((t) (exit 1))` reads: entry debugger with `Qt`,
 //! then the SAME frame's exit debugger with the value 1.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Ledger 135's probe, unchanged, and the answer entry 172 fixed.
 ///
 /// The middle element is `nil` in GNU because `set-default` coerces 5 to `t`
@@ -41,8 +39,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 /// so no call intervenes.
 #[test]
 fn oracle_debug_on_next_call_reads_back_nil_after_a_call_intervenes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (prog1
     (list (default-value 'debug-on-next-call)
@@ -67,8 +63,6 @@ fn oracle_debug_on_next_call_reads_back_nil_after_a_call_intervenes() {
 /// -- `call_debugger` binds it (`src/eval.c:309`) without testing it.
 #[test]
 fn oracle_debug_on_next_call_arms_every_interpreter_dispatch_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil) (out nil))
   (let ((debugger (lambda (&rest args) (push args log) nil)))
@@ -106,8 +100,6 @@ fn oracle_debug_on_next_call_arms_every_interpreter_dispatch_shape() {
 /// (`src/eval.c:3818-3820`).
 #[test]
 fn oracle_bytecode_bcall_and_backtrace_debug_reach_the_same_mechanism() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil) (out nil))
   (defalias 'l172-callee (lambda (x) (1+ x)))
@@ -153,8 +145,6 @@ fn oracle_bytecode_bcall_and_backtrace_debug_reach_the_same_mechanism() {
 /// had no `call_debugger` of its own to write it in.
 #[test]
 fn oracle_call_debugger_stamps_internal_when_entered_debugger() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((before internal-when-entered-debugger))
   (let ((debugger (lambda (&rest _args) nil)))
@@ -186,8 +176,6 @@ fn oracle_call_debugger_stamps_internal_when_entered_debugger() {
 /// `(lambda)` here instead of `t`, or two entries where GNU has one.
 #[test]
 fn oracle_the_arm_is_spent_by_eval_sub_and_not_re_tested_by_the_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((log nil) (out nil))
   (defalias 'l172-lam (lambda (x) (* x 2)))
@@ -220,8 +208,6 @@ fn oracle_the_arm_is_spent_by_eval_sub_and_not_re_tested_by_the_dispatch() {
 /// nothing to set.
 #[test]
 fn oracle_backtrace_debug_checks_level_with_two_different_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar (lambda (form) (list form (condition-case e (eval form t) (error e))))
         '((backtrace-debug)

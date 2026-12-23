@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_h3_json_encode_read() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/json.el\")""#
     ]];
@@ -29,7 +27,6 @@ fn div_h3_json_encode_read() {
 
 #[test]
 fn div_h3_dom_traversal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (html 2 \"x\" (\"Hi\" \"text\" \"more\") 2)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -49,7 +46,6 @@ fn div_h3_dom_traversal() {
 
 #[test]
 fn div_h3_rfc2047_decode_and_ascii_encode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"hello\" \"héllo\" \"plain text only\" \"hello\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
@@ -66,7 +62,6 @@ fn div_h3_rfc2047_decode_and_ascii_encode() {
 
 #[test]
 fn div_h3_rfc2047_encode_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"=?utf-8?Q?h=C3=A9llo?=\"""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK "=?utf-8?Q?h=C3=A9llo?="
@@ -86,7 +81,6 @@ fn div_h3_rfc2047_encode_multibyte() {
 
 #[test]
 fn div_h3_url_parse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (url \"https\" \"pw\" \"host\" \"host\")""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -104,7 +98,6 @@ fn div_h3_url_parse() {
 
 #[test]
 fn div_h3_json_array_objects_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (file-missing \"Cannot open load file\" \"No such file or directory\" \"[ORACLE-LOAD-ROOT]/emacs-lisp/json.el\")""#
     ]];

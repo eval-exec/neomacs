@@ -2,12 +2,9 @@
 //! Tests non-local exits through EIEIO method dispatch with buffer cleanup verification.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_unwind_protect_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -85,8 +82,6 @@ fn combo_eieio_unwind_protect_method_dispatch() {
 
 #[test]
 fn combo_eieio_catch_throw_through_generics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -162,8 +157,6 @@ fn combo_eieio_catch_throw_through_generics() {
 
 #[test]
 fn combo_eieio_unwind_nested_protect_generics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -234,8 +227,6 @@ fn combo_eieio_unwind_nested_protect_generics() {
 
 #[test]
 fn combo_eieio_throw_through_method_combination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -319,8 +310,6 @@ fn combo_eieio_throw_through_method_combination() {
 
 #[test]
 fn combo_eieio_unwind_protect_buffer_state_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defgeneric)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

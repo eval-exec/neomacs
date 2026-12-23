@@ -1,12 +1,9 @@
 //! Divergence tests: real EIEIO/object behavioral differences.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_defclass_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Alice\" 30 \"Alice\" 30 test-person-xxx)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -26,8 +23,6 @@ fn divergence_defclass_basic() {
 
 #[test]
 fn divergence_defclass_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"woof\" \"labrador\" t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -46,8 +41,6 @@ fn divergence_defclass_inheritance() {
 
 #[test]
 fn divergence_defclass_method_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -65,8 +58,6 @@ fn divergence_defclass_method_dispatch() {
 
 #[test]
 fn divergence_eieio_oset() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (99 20)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -85,8 +76,6 @@ fn divergence_eieio_oset() {
 
 #[test]
 fn divergence_eieio_object_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t test-item-xxx t 2 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -105,8 +94,6 @@ fn divergence_eieio_object_functions() {
 
 #[test]
 fn divergence_keymap_basic_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t insert-char forward-char nil 3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((map (make-sparse-keymap)))
@@ -123,8 +110,6 @@ fn divergence_keymap_basic_ops() {
 
 #[test]
 fn divergence_keymap_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t beginning-of-line nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((map (make-sparse-keymap))
@@ -141,8 +126,6 @@ fn divergence_keymap_prefix() {
 
 #[test]
 fn divergence_keymap_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (exchange-point-and-mark t exchange-point-and-mark)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -159,8 +142,6 @@ fn divergence_keymap_parent() {
 
 #[test]
 fn divergence_where_is_internal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (([24 6] [open] [menu-bar file new-file]) ([24 19] [menu-bar file save-buffer]) nil)""#
     ]];
@@ -177,8 +158,6 @@ fn divergence_where_is_internal() {
 
 #[test]
 fn divergence_key_description() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"a\" \"C-x C-f\" \"M-x\" \"TAB\" \"<return>\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(list

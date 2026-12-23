@@ -7,11 +7,9 @@
 //! NUMBER (random per run) and data-exchange timing (racy).
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_net_server_create_listen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_net_server_create_listen() {
 
 #[test]
 fn div_net_client_connect_service_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -47,7 +44,6 @@ fn div_net_client_connect_service_match() {
 
 #[test]
 fn div_net_process_type_and_contact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (network nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -63,7 +59,6 @@ fn div_net_process_type_and_contact() {
 
 #[test]
 fn div_net_network_interface_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -75,7 +70,6 @@ fn div_net_network_interface_list() {
 
 #[test]
 fn div_net_network_interface_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -88,7 +82,6 @@ fn div_net_network_interface_info() {
 
 #[test]
 fn div_net_delete_process_status() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK closed""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -102,7 +95,6 @@ fn div_net_delete_process_status() {
 
 #[test]
 fn div_net_set_process_filter_sentinel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((closure (t) (p m) nil) (closure (t) (p e) nil))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -118,7 +110,6 @@ fn div_net_set_process_filter_sentinel() {
 
 #[test]
 fn div_net_process_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +123,6 @@ fn div_net_process_plist() {
 
 #[test]
 fn div_net_process_list_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -146,7 +136,6 @@ fn div_net_process_list_membership() {
 
 #[test]
 fn div_net_process_name_and_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"ns\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

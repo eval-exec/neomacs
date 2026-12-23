@@ -1,8 +1,7 @@
 //! combo_strict_27.rs — deeper error combos and edge calls
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_error_org_id_get_no_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-id)
@@ -12,7 +11,6 @@ fn strict_error_org_id_get_no_heading() {
 }
 #[test]
 fn strict_error_org_attachment_dir_no_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-attach)
@@ -22,7 +20,6 @@ fn strict_error_org_attachment_dir_no_entry() {
 }
 #[test]
 fn strict_error_org_property_inheritance_bad_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -33,7 +30,6 @@ fn strict_error_org_property_inheritance_bad_flag() {
 }
 #[test]
 fn strict_error_org_babel_open_at_point_no_link() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :no-link""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -43,7 +39,6 @@ fn strict_error_org_babel_open_at_point_no_link() {
 }
 #[test]
 fn strict_error_org_set_property_illegal_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -54,7 +49,6 @@ fn strict_error_org_set_property_illegal_name() {
 }
 #[test]
 fn strict_combined_table_recalc_then_export() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:export-ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'ox-ascii)
@@ -68,7 +62,6 @@ fn strict_combined_table_recalc_then_export() {
 }
 #[test]
 fn strict_combined_clock_then_export() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:export-ok t))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode) (require 'org-clock) (require 'ox-ascii)
@@ -83,7 +76,6 @@ fn strict_combined_clock_then_export() {
 }
 #[test]
 fn strict_combined_tag_todo_sort_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"Nothing to sort\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -100,7 +92,6 @@ fn strict_combined_tag_todo_sort_chain() {
 }
 #[test]
 fn strict_combined_fold_sparse_reveal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:overview-heads 4) (:after-heads 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -115,7 +106,6 @@ fn strict_combined_fold_sparse_reveal() {
 }
 #[test]
 fn strict_combined_narrow_copy_paste_widen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:after-paste ((1 \"A\") (2 \"B\") (1 \"C\") (1 \"B\"))))""#
     ]];

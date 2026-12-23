@@ -6,11 +6,9 @@
 
 use crate::common::assert_oracle_parity;
 use crate::common::assert_oracle_parity_with_load;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_o3_executable_set_magic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t \"line1\\nline2\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -29,7 +27,6 @@ fn div_o3_executable_set_magic() {
 
 #[test]
 fn div_o3_fringe_bitmap_introspection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function fringe-bitmaps)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -45,7 +42,6 @@ fn div_o3_fringe_bitmap_introspection() {
 
 #[test]
 fn div_o3_iso_transl_decode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function iso-transl-decode)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_o3_iso_transl_decode() {
 
 #[test]
 fn div_o3_hideshow_minor_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil nil)""#]];
     crate::common::assert_oracle_parity_with_load_expect(
         r##"

@@ -2,11 +2,8 @@
 //! arithmetic, bignum bit ops, float precision edges, and number predicates.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_rational_arithmetic_simplify_gcd() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (+ 1/2 1/3)
       (- 5/6 1/6)
@@ -28,7 +25,6 @@ fn div_v8_rational_arithmetic_simplify_gcd() {
 
 #[test]
 fn div_v8_bignum_bitwise_shift_ash_logand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (ash 1 64)
       (ash (expt 2 70) -10)
@@ -48,7 +44,6 @@ fn div_v8_bignum_bitwise_shift_ash_logand() {
 
 #[test]
 fn div_v8_float_precision_predicate_nan_inf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((inf (/ 1.0 0.0))
       (nan (/ 0.0 0.0)))

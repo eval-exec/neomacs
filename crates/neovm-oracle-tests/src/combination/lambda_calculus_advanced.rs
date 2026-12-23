@@ -4,8 +4,6 @@
 //! beta reduction, normal order evaluation, Church numerals,
 //! and Church boolean encodings.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lc_adv_free_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Terms: (var x), (lam x body), (app f arg)
     // Free variables: variables not bound by any enclosing lambda.
     let form = r#"(progn
@@ -76,8 +72,6 @@ fn oracle_prop_lc_adv_free_variables() {
 
 #[test]
 fn oracle_prop_lc_adv_alpha_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Alpha conversion renames a bound variable to a fresh name.
     let form = r#"(progn
   ;; Generate a fresh variable name not in the given set
@@ -153,8 +147,6 @@ fn oracle_prop_lc_adv_alpha_conversion() {
 
 #[test]
 fn oracle_prop_lc_adv_substitution_and_beta() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Capture-avoiding substitution: subst[x := s]t avoids capturing
     // free variables of s by alpha-renaming binders as needed.
     let form = r#"(progn
@@ -293,8 +285,6 @@ fn oracle_prop_lc_adv_substitution_and_beta() {
 
 #[test]
 fn oracle_prop_lc_adv_normal_order_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Reduce terms fully using normal order (leftmost outermost first).
     // With a step limit to prevent infinite loops.
     let form = r#"(progn
@@ -419,8 +409,6 @@ fn oracle_prop_lc_adv_normal_order_evaluation() {
 
 #[test]
 fn oracle_prop_lc_adv_church_numerals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Represent Church numerals as lambda terms and verify arithmetic
     // via normalization then "counting" applications.
     let form = r#"(progn
@@ -491,8 +479,6 @@ fn oracle_prop_lc_adv_church_numerals() {
 
 #[test]
 fn oracle_prop_lc_adv_church_booleans() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Church booleans as lambda terms, with AND, OR, NOT operations
     // defined purely in the lambda calculus, verified by normalization.
     let form = r#"(progn
@@ -636,8 +622,6 @@ fn oracle_prop_lc_adv_church_booleans() {
 
 #[test]
 fn oracle_prop_lc_adv_ski_combinators() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // S, K, I combinators and their reductions.
     // S x y z = x z (y z), K x y = x, I x = x
     let form = r#"(progn

@@ -5,8 +5,6 @@
 //! interaction with condition-case, cleanup that itself signals, multiple body
 //! forms via progn, and dynamic binding restoration via unwind-protect.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_unwind_protect_comp_cleanup_on_normal_exit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify cleanup forms execute and accumulate side effects
     // even when the body completes successfully without error or throw.
     let form = r#"
@@ -40,8 +36,6 @@ fn oracle_prop_unwind_protect_comp_cleanup_on_normal_exit() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_normal_exit_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Body return value must survive even when cleanup forms produce
     // values of different types (int, string, list, symbol).
     let form = r#"
@@ -65,8 +59,6 @@ fn oracle_prop_unwind_protect_comp_normal_exit_return_value() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_cleanup_on_error_with_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify cleanup runs on signal and the full error data propagates
     // to the handler. Cleanup accumulates observable side effects.
     let form = r#"
@@ -92,8 +84,6 @@ fn oracle_prop_unwind_protect_comp_cleanup_on_error_with_data() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_cleanup_on_user_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // (error ...) is a convenience wrapper around signal.
     // Cleanup should still fire and error message propagates.
     let form = r#"
@@ -116,8 +106,6 @@ fn oracle_prop_unwind_protect_comp_cleanup_on_user_error() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_cleanup_on_nested_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple catch tags; an inner throw unwinds through two
     // unwind-protects before reaching its catch.
     let form = r#"
@@ -143,8 +131,6 @@ fn oracle_prop_unwind_protect_comp_cleanup_on_nested_throw() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_five_deep_lifo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Five levels deep; verify LIFO ordering on both normal exit
     // and error exit.
     let form = r#"
@@ -191,8 +177,6 @@ fn oracle_prop_unwind_protect_comp_five_deep_lifo() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_side_effect_counter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a counter incremented in cleanups to verify each cleanup
     // runs exactly once, in the correct total count.
     let form = r#"
@@ -210,8 +194,6 @@ fn oracle_prop_unwind_protect_comp_side_effect_counter() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_cleanup_modifies_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Cleanups that build up an alist for audit logging.
     let form = r#"
 (let ((audit nil))
@@ -239,8 +221,6 @@ fn oracle_prop_unwind_protect_comp_cleanup_modifies_alist() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_condition_case_inside_body() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // condition-case inside unwind-protect body catches errors locally,
     // so cleanup still runs but no error propagates.
     let form = r#"
@@ -263,8 +243,6 @@ fn oracle_prop_unwind_protect_comp_condition_case_inside_body() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_condition_case_wrapping_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // condition-case wrapping unwind-protect: the handler runs AFTER
     // the cleanup, and sees the original error.
     let form = r#"
@@ -290,8 +268,6 @@ fn oracle_prop_unwind_protect_comp_condition_case_wrapping_unwind() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_cleanup_error_replaces_throw() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // If body throws but cleanup signals an error, the throw is lost
     // and the cleanup's error propagates instead.
     let form = r#"
@@ -308,8 +284,6 @@ fn oracle_prop_unwind_protect_comp_cleanup_error_replaces_throw() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_nested_cleanup_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Nested unwind-protects where each cleanup errors.
     // The outermost cleanup error is the one that propagates.
     let form = r#"
@@ -339,8 +313,6 @@ fn oracle_prop_unwind_protect_comp_nested_cleanup_errors() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_progn_body_last_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // unwind-protect only takes one body form. The standard pattern is
     // wrapping in progn. Verify last form's value is returned.
     let form = r#"
@@ -365,8 +337,6 @@ fn oracle_prop_unwind_protect_comp_progn_body_last_value() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_dynamic_binding_restore_on_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simulate saving and restoring a dynamically-scoped variable
     // using unwind-protect, verifying restoration on error.
     let form = r#"
@@ -400,8 +370,6 @@ fn oracle_prop_unwind_protect_comp_dynamic_binding_restore_on_error() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_let_binding_with_unwind() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `let` already restores bindings, but verify unwind-protect inside
     // let body does not interfere with let's own restoration.
     let form = r#"
@@ -433,8 +401,6 @@ fn oracle_prop_unwind_protect_comp_let_binding_with_unwind() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_recursive_cleanup_accumulator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Recursive function where each level uses unwind-protect to
     // log entry/exit; throw from depth causes LIFO cleanup cascade.
     let form = r#"
@@ -472,8 +438,6 @@ fn oracle_prop_unwind_protect_comp_recursive_cleanup_accumulator() {
 
 #[test]
 fn oracle_prop_unwind_protect_comp_resource_guard_multiple_resources() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Acquire 3 resources sequentially, use them, then release in
     // reverse order even if intermediate steps error.
     let form = r#"

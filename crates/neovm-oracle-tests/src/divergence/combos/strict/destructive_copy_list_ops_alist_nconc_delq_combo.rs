@@ -5,11 +5,8 @@
 //! mixed-type keys.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_nconc_aliasing_tail_share_delq_delete_remq() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((l1 (list 1 2 3))
        (l2 (list 4 5 6))
@@ -30,7 +27,6 @@ fn div_v8_nconc_aliasing_tail_share_delq_delete_remq() {
 
 #[test]
 fn div_v8_nreverse_nbutlast_nconc_dotted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((l (list 1 2 3 4 5))
        (nr (nreverse l)))
@@ -54,7 +50,6 @@ fn div_v8_nreverse_nbutlast_nconc_dotted() {
 
 #[test]
 fn div_v8_copy_alist_tree_sequence_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((al (list (cons 'a 1) (cons 'b (list 2 3)) (cons 'c "str")))
        (ca (copy-alist al))
@@ -79,7 +74,6 @@ fn div_v8_copy_alist_tree_sequence_isolation() {
 
 #[test]
 fn div_v8_member_memq_memql_assoc_assq_rassq_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((l '(1 2 3 4 3 2 1))
       (al '((a . 1) (b . 2) (3 . three) ("k" . v))))

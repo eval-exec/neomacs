@@ -3,8 +3,6 @@
 //! ray-sphere intersection, ray-plane intersection, basic Lambertian shading,
 //! shadow ray casting, scene with multiple objects, color mixing/clamping.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_combination_ray_tracer_vec3_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; vec3 is (x y z) list
   (fset 'neovm--rt-vec3 (lambda (x y z) (list x y z)))
@@ -109,8 +105,6 @@ fn oracle_prop_combination_ray_tracer_vec3_ops() {
 
 #[test]
 fn oracle_prop_combination_ray_tracer_sphere_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt2-vadd (lambda (a b) (list (+ (car a) (car b)) (+ (cadr a) (cadr b)) (+ (caddr a) (caddr b)))))
   (fset 'neovm--rt2-vsub (lambda (a b) (list (- (car a) (car b)) (- (cadr a) (cadr b)) (- (caddr a) (caddr b)))))
@@ -177,8 +171,6 @@ fn oracle_prop_combination_ray_tracer_sphere_intersection() {
 
 #[test]
 fn oracle_prop_combination_ray_tracer_plane_intersection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt3-vsub (lambda (a b) (list (- (car a) (car b)) (- (cadr a) (cadr b)) (- (caddr a) (caddr b)))))
   (fset 'neovm--rt3-vdot (lambda (a b) (+ (* (car a) (car b)) (* (cadr a) (cadr b)) (* (caddr a) (caddr b)))))
@@ -243,8 +235,6 @@ fn oracle_prop_combination_ray_tracer_plane_intersection() {
 
 #[test]
 fn oracle_prop_combination_ray_tracer_lambertian_shading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt4-vdot (lambda (a b) (+ (* (car a) (car b)) (* (cadr a) (cadr b)) (* (caddr a) (caddr b)))))
   (fset 'neovm--rt4-vsub (lambda (a b) (list (- (car a) (car b)) (- (cadr a) (cadr b)) (- (caddr a) (caddr b)))))
@@ -307,8 +297,6 @@ fn oracle_prop_combination_ray_tracer_lambertian_shading() {
 
 #[test]
 fn oracle_prop_combination_ray_tracer_shadow_rays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt5-vsub (lambda (a b) (list (- (car a) (car b)) (- (cadr a) (cadr b)) (- (caddr a) (caddr b)))))
   (fset 'neovm--rt5-vdot (lambda (a b) (+ (* (car a) (car b)) (* (cadr a) (cadr b)) (* (caddr a) (caddr b)))))
@@ -378,8 +366,6 @@ fn oracle_prop_combination_ray_tracer_shadow_rays() {
 
 #[test]
 fn oracle_prop_combination_ray_tracer_scene_nearest_hit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--rt6-vsub (lambda (a b) (list (- (car a) (car b)) (- (cadr a) (cadr b)) (- (caddr a) (caddr b)))))
   (fset 'neovm--rt6-vdot (lambda (a b) (+ (* (car a) (car b)) (* (cadr a) (cadr b)) (* (caddr a) (caddr b)))))
@@ -453,8 +439,6 @@ fn oracle_prop_combination_ray_tracer_scene_nearest_hit() {
 
 #[test]
 fn oracle_prop_combination_ray_tracer_color_mixing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Color operations: colors are (r g b) with values in [0.0, 1.0]
   (fset 'neovm--rt7-color-add

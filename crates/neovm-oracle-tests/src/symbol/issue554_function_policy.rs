@@ -1,11 +1,8 @@
 //! GNU funcall_general and condition-case retain active SYMBOLP policy.
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn issue554_oracle_positioned_funcall_uses_active_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(let ((target (position-symbol '+ 0)))
   (mapcar (lambda (enabled)
@@ -24,7 +21,6 @@ fn issue554_oracle_positioned_funcall_uses_active_symbol_policy() {
 
 #[test]
 fn issue554_oracle_positioned_apply_uses_active_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(let ((target (position-symbol '+ 0)))
   (mapcar (lambda (enabled)
@@ -43,7 +39,6 @@ fn issue554_oracle_positioned_apply_uses_active_symbol_policy() {
 
 #[test]
 fn issue554_oracle_positioned_named_alias_uses_active_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(progn
   (fset 'issue554-positioned-function-alias (position-symbol '+ 0))
@@ -67,7 +62,6 @@ fn issue554_oracle_positioned_named_alias_uses_active_symbol_policy() {
 
 #[test]
 fn issue554_oracle_positioned_evaluated_alias_uses_active_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(progn
   (fset 'issue554-positioned-eval-alias (position-symbol '+ 0))
@@ -91,7 +85,6 @@ fn issue554_oracle_positioned_evaluated_alias_uses_active_symbol_policy() {
 
 #[test]
 fn issue554_oracle_positioned_handler_uses_active_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(progn
   (defvar issue554-positioned-handler-ran nil)
@@ -116,7 +109,6 @@ fn issue554_oracle_positioned_handler_uses_active_symbol_policy() {
 
 #[test]
 fn issue554_oracle_compiled_funcall_uses_active_symbol_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(progn
   (require 'bytecomp)
@@ -138,7 +130,6 @@ fn issue554_oracle_compiled_funcall_uses_active_symbol_policy() {
 
 #[test]
 fn issue554_oracle_positioned_resolution_preserves_original_error_operands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(let ((symbols-with-pos-enabled t))
   (fmakunbound 'issue554-positioned-void)
@@ -177,7 +168,6 @@ fn issue554_oracle_positioned_resolution_preserves_original_error_operands() {
 
 #[test]
 fn issue554_oracle_positioned_true_function_preserves_original_error_operands() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(let ((symbols-with-pos-enabled t)
       (original (and (fboundp t) (symbol-function t))))
@@ -201,7 +191,6 @@ fn issue554_oracle_positioned_true_function_preserves_original_error_operands() 
 
 #[test]
 fn issue554_oracle_positioned_nil_cell_ops_follows_physical_nilp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(let* ((symbols-with-pos-enabled t)
        (target (position-symbol nil 0))
@@ -229,7 +218,6 @@ fn issue554_oracle_positioned_nil_cell_ops_follows_physical_nilp() {
 
 #[test]
 fn issue554_oracle_positioned_nil_nil_alias_follows_physical_nilp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(let* ((symbols-with-pos-enabled t)
        (target (position-symbol nil 0))
@@ -269,7 +257,6 @@ fn issue554_oracle_positioned_nil_nil_alias_follows_physical_nilp() {
 
 #[test]
 fn issue554_oracle_positioned_nil_symbol_alias_follows_physical_nilp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(progn
   (fset 'issue554-positioned-predicate-alias (position-symbol '+ 0))
@@ -288,7 +275,6 @@ fn issue554_oracle_positioned_nil_symbol_alias_follows_physical_nilp() {
 
 #[test]
 fn issue554_oracle_positioned_special_form_error_keeps_subr_operand() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neo) = eval_oracle_and_neovm(
         r#"(progn
   (fset 'issue554-positioned-special-alias 'if)

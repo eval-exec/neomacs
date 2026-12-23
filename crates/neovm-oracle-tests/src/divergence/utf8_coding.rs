@@ -12,13 +12,11 @@
 //! that *pass* are kept as parity coverage / regression guards.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- raw bytes vs multibyte encoding ----------------------------------------
 
 #[test]
 fn div_utf8_raw_byte_multibyte_byte_accounting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function unibyte-string-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -37,7 +35,6 @@ fn div_utf8_raw_byte_multibyte_byte_accounting() {
 
 #[test]
 fn div_utf8_raw_byte_codepoints_after_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4194176 4194248 4194303)""#]];
     // After string-make-multibyte, each raw byte 128..255 becomes a distinct
     // non-ASCII character.  Its exact codepoint is implementation-defined and
@@ -53,7 +50,6 @@ fn div_utf8_raw_byte_codepoints_after_multibyte() {
 
 #[test]
 fn div_utf8_unibyte_string_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function unibyte-string-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -69,7 +65,6 @@ fn div_utf8_unibyte_string_identity() {
 
 #[test]
 fn div_utf8_unibyte_multibyte_char_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (65 4194248 200 233)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -84,7 +79,6 @@ fn div_utf8_unibyte_multibyte_char_roundtrip() {
 
 #[test]
 fn div_utf8_unibyte_char_to_multibyte_out_of_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((error . \"Not a unibyte character: 256\") (wrong-type-argument . \"Wrong type argument: characterp, -1\"))""#
     ]];
@@ -99,7 +93,6 @@ fn div_utf8_unibyte_char_to_multibyte_out_of_range() {
 
 #[test]
 fn div_utf8_multibyte_char_to_unibyte_non_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (-1 -1 255 0)""#]];
     // Characters > 255 cannot map to a single byte; GNU errors.
     crate::common::assert_oracle_parity_expect(
@@ -117,7 +110,6 @@ fn div_utf8_multibyte_char_to_unibyte_non_ascii() {
 
 #[test]
 fn div_utf8_string_as_unibyte_reinterpretation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((4194243 4194217) (195 169) 2 2)""#]];
     // string-as-unibyte reinterprets the *internal byte sequence* of a
     // multibyte string as raw bytes.  Diverges sharply under UTF-8-internal.
@@ -134,7 +126,6 @@ fn div_utf8_string_as_unibyte_reinterpretation() {
 
 #[test]
 fn div_utf8_string_as_multibyte_reinterpretation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((195 169) (233) 1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -149,7 +140,6 @@ fn div_utf8_string_as_multibyte_reinterpretation() {
 
 #[test]
 fn div_utf8_string_to_unibyte_vs_make_unibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (error (0 66))""#]];
     // string-to-unibyte errors on chars >255; string-make-unibyte truncates.
     crate::common::assert_oracle_parity_expect(
@@ -166,7 +156,6 @@ fn div_utf8_string_to_unibyte_vs_make_unibyte() {
 
 #[test]
 fn div_utf8_encode_decode_latin1_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 5 4 4 4 5 t (99 97 102 233))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -185,7 +174,6 @@ fn div_utf8_encode_decode_latin1_roundtrip() {
 
 #[test]
 fn div_utf8_decode_invalid_utf8_bytes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 8 (4194303 4194302 4194301 4194176))""#]];
     // Lone continuation/invalid bytes: GNU recovers each as a raw-byte char.
     crate::common::assert_oracle_parity_expect(
@@ -199,7 +187,6 @@ fn div_utf8_decode_invalid_utf8_bytes() {
 
 #[test]
 fn div_utf8_decode_truncated_utf8_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 4 (4194243 65 66))""#]];
     // Two-byte lead (0xC3) with no continuation is invalid.
     crate::common::assert_oracle_parity_expect(
@@ -213,7 +200,6 @@ fn div_utf8_decode_truncated_utf8_sequence() {
 
 #[test]
 fn div_utf8_encode_utf8_with_signature_bom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (6 6 nil (239 187 191 97 98 99))""#]];
     // utf-8-with-signature prepends the BOM (EF BB BF).
     crate::common::assert_oracle_parity_expect(
@@ -227,7 +213,6 @@ fn div_utf8_encode_utf8_with_signature_bom() {
 
 #[test]
 fn div_utf8_decode_strips_bom() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (4 6 (65279 97 98 99))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -242,7 +227,6 @@ fn div_utf8_decode_strips_bom() {
 
 #[test]
 fn div_utf8_char_bytes_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function char-bytes)""#]];
     // char-bytes reflects the *internal* multibyte width, not UTF-8 width.
     // This is a canonical UTF-8-internal divergence probe.
@@ -259,7 +243,6 @@ fn div_utf8_char_bytes_table() {
 
 #[test]
 fn div_utf8_encode_char_decode_char_utf8() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument charsetp utf-8)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -277,7 +260,6 @@ fn div_utf8_encode_char_decode_char_utf8() {
 
 #[test]
 fn div_utf8_max_char_and_char_valid_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable max-char)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"
@@ -296,7 +278,6 @@ fn div_utf8_max_char_and_char_valid_p() {
 
 #[test]
 fn div_utf8_decode_coding_string_utf8_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (2 5 (233 8364))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"

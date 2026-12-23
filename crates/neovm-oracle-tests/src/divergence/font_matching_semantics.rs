@@ -4,12 +4,11 @@
 //! graphical font fixture. These probes keep absent style constraints distinct
 //! from explicit styles and pin GNU's canonical weight names.
 
-use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity_expect;
 use expect_test::expect;
 
 #[test]
 fn font_matching_semantics_unspecified_and_explicit_styles() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity_expect(
         r#"(mapcar (lambda (s)
   (mapcar (lambda (p) (font-get s p)) '(:weight :slant :width)))
@@ -23,7 +22,6 @@ fn font_matching_semantics_unspecified_and_explicit_styles() {
 
 #[test]
 fn font_matching_semantics_canonical_weight_names() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity_expect(
         r#"(mapcar (lambda (w) (font-face-attributes (font-spec :weight w)))
  '(thin ultra-light extra-light light semi-light normal regular medium bold heavy))"#,
@@ -35,7 +33,6 @@ fn font_matching_semantics_canonical_weight_names() {
 
 #[test]
 fn font_matching_semantics_named_style_constraints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     assert_oracle_parity_expect(
         r#"(mapcar (lambda (entry)
   (let ((s (font-spec :name (car entry))))

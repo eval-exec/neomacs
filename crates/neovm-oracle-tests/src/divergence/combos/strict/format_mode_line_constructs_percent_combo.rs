@@ -3,11 +3,8 @@
 //! mode-line-format, and line-number/position percent in a known buffer.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_format_mode_line_percent_constructs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-ml*")
   (fundamental-mode)
@@ -30,7 +27,6 @@ fn div_v8_format_mode_line_percent_constructs() {
 
 #[test]
 fn div_v8_format_mode_line_propertize_eval_construct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-ml2*")
   (fundamental-mode)
@@ -51,7 +47,6 @@ fn div_v8_format_mode_line_propertize_eval_construct() {
 
 #[test]
 fn div_v8_header_line_tab_line_format_construct() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (with-current-buffer (get-buffer-create " *probe-hl*")
   (fundamental-mode)

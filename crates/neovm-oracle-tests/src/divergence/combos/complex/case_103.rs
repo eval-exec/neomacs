@@ -3,11 +3,9 @@
 //! behavior.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx103_debug_on_error_handler_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:caught wrong-type-argument number-or-marker-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -24,7 +22,6 @@ fn div_cx103_debug_on_error_handler_runs() {
 
 #[test]
 fn div_cx103_debug_on_quit_handler_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Invalid condition handler: :never\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -40,7 +37,6 @@ fn div_cx103_debug_on_quit_handler_runs() {
 
 #[test]
 fn div_cx103_backtrace_frame_capture() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:outer-enter :inner :outer-exit)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -56,7 +52,6 @@ fn div_cx103_backtrace_frame_capture() {
 
 #[test]
 fn div_cx103_profiler_cpu_start_stop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5050 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -77,7 +72,6 @@ fn div_cx103_profiler_cpu_start_stop() {
 
 #[test]
 fn div_cx103_profiler_memory_start_stop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +91,6 @@ fn div_cx103_profiler_memory_start_stop() {
 
 #[test]
 fn div_cx103_trace_function_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -116,7 +109,6 @@ fn div_cx103_trace_function_availability() {
 
 #[test]
 fn div_cx103_debugger_break_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +126,6 @@ fn div_cx103_debugger_break_availability() {
 
 #[test]
 fn div_cx103_edebug_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -153,7 +144,6 @@ fn div_cx103_edebug_availability() {
 
 #[test]
 fn div_cx103_ert_basic_assertion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -173,7 +163,6 @@ fn div_cx103_ert_basic_assertion() {
 
 #[test]
 fn div_cx103_ert_should_error_with_form() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((error \"boom\") (wrong-type-argument integerp \"x\") :no-error)""#
     ]];
@@ -193,7 +182,6 @@ fn div_cx103_ert_should_error_with_form() {
 
 #[test]
 fn div_cx103_set_debug_on_entry_for_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :ran""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -211,7 +199,6 @@ fn div_cx103_set_debug_on_entry_for_function() {
 
 #[test]
 fn div_cx103_compiler_macro_availability() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +216,6 @@ fn div_cx103_compiler_macro_availability() {
 
 #[test]
 fn div_cx103_debug_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

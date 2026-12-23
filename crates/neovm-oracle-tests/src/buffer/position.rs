@@ -3,8 +3,6 @@
 //! `line-end-position`, `pos-bol`, `pos-eol`, `column-number`,
 //! `current-column`, `move-to-column`, `goto-line`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_count_lines_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "line1\nline2\nline3\nline4\n")
                     (list (count-lines (point-min) (point-max))
@@ -26,8 +22,6 @@ fn oracle_prop_count_lines_basic() {
 
 #[test]
 fn oracle_prop_count_lines_no_trailing_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "line1\nline2\nline3")
                     (list (count-lines (point-min) (point-max))
@@ -38,8 +32,6 @@ fn oracle_prop_count_lines_no_trailing_newline() {
 
 #[test]
 fn oracle_prop_count_lines_accepts_marker_bounds_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs lisp/simple.el:count-lines delegates to narrow-to-region;
     // its START and END arguments are documented and declared as integer or
     // marker values.
@@ -59,8 +51,6 @@ fn oracle_prop_count_lines_accepts_marker_bounds_like_gnu() {
 
 #[test]
 fn oracle_prop_line_number_at_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "aaa\nbbb\nccc\nddd\n")
                     (list
@@ -76,8 +66,6 @@ fn oracle_prop_line_number_at_pos() {
 
 #[test]
 fn oracle_prop_line_number_at_pos_no_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Without argument, uses current point
     let form = r#"(with-temp-buffer
                     (insert "one\ntwo\nthree\n")
@@ -92,8 +80,6 @@ fn oracle_prop_line_number_at_pos_no_arg() {
 
 #[test]
 fn oracle_prop_line_number_at_pos_accepts_marker_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs fns.c:Fline_number_at_pos has an explicit marker branch and
     // uses the marker position when POSITION is a marker.
     let form = r#"(with-temp-buffer
@@ -106,8 +92,6 @@ fn oracle_prop_line_number_at_pos_accepts_marker_like_gnu() {
 
 #[test]
 fn oracle_prop_line_number_at_pos_bignum_position_error_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU Emacs fns.c:Fline_number_at_pos validates a numeric POSITION with
     // CHECK_FIXNUM, unlike line-beginning-position/line-end-position which
     // accept bignum line offsets.
@@ -126,8 +110,6 @@ fn oracle_prop_line_number_at_pos_bignum_position_error_like_gnu() {
 
 #[test]
 fn oracle_prop_line_beginning_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world\nfoo bar\nbaz qux\n")
                     (goto-char 14)  ;; middle of "foo bar"
@@ -148,8 +130,6 @@ fn oracle_prop_line_beginning_position() {
 
 #[test]
 fn oracle_prop_current_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world\n  indented\n\ttabbed\n")
                     (let ((cols nil))
@@ -172,8 +152,6 @@ fn oracle_prop_current_column() {
 
 #[test]
 fn oracle_prop_move_to_column_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert "hello world foo bar\n")
                     (goto-char (point-min))
@@ -185,8 +163,6 @@ fn oracle_prop_move_to_column_basic() {
 
 #[test]
 fn oracle_prop_move_to_column_past_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Moving past end of line without FORCE
     let form = r#"(with-temp-buffer
                     (insert "short\nlong line here\n")
@@ -199,8 +175,6 @@ fn oracle_prop_move_to_column_past_end() {
 
 #[test]
 fn oracle_prop_move_to_column_force_padding_inherits_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (insert (propertize "x" :time "STAMP"))
                     (move-to-column 5 t)
@@ -217,8 +191,6 @@ fn oracle_prop_move_to_column_force_padding_inherits_text_properties() {
 
 #[test]
 fn oracle_prop_move_to_column_force_tab_split_inherits_text_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
                     (let ((indent-tabs-mode nil))
                       (insert (propertize "x" :time "STAMP") "\tz")
@@ -241,8 +213,6 @@ fn oracle_prop_move_to_column_force_tab_split_inherits_text_properties() {
 
 #[test]
 fn oracle_prop_buffer_position_align_columns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Extract column positions from a tabular text
     let form = r#"(with-temp-buffer
                     (insert "Name    Age City\n")
@@ -293,8 +263,6 @@ fn oracle_prop_buffer_position_align_columns() {
 
 #[test]
 fn oracle_prop_buffer_position_line_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute various per-line metrics
     let form = r#"(with-temp-buffer
                     (insert "short\n")

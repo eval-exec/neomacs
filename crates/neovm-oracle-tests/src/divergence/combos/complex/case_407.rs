@@ -10,13 +10,11 @@
 //! and time-less-p with time values.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// keymap-parent inheritance chain: setting and retrieving
 /// parent keymap for prefix key lookup.
 #[test]
 fn div_cx407_keymap_parent_inherit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((keymap (97 . forward-char)) self-insert-command self-insert-command)""#
     ]];
@@ -39,7 +37,6 @@ fn div_cx407_keymap_parent_inherit() {
 /// in batch mode: may differ in return format.
 #[test]
 fn div_cx407_window_edges_pixel() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((0 0 80 24) (0 0 80 23) (0 0 80 24) (0 0 80 23))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -57,7 +54,6 @@ fn div_cx407_window_edges_pixel() {
 /// buffer-display-table slot get/set with custom glyph vectors.
 #[test]
 fn div_cx407_display_table_slot_glyph() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ([4194340] [94] #^[nil nil display-table nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil [4194340] nil nil nil [94] nil nil nil nil nil nil nil nil nil nil nil nil nil])""#
     ]];
@@ -78,7 +74,6 @@ fn div_cx407_display_table_slot_glyph() {
 /// category-table modification: define-category then check.
 #[test]
 fn div_cx407_category_table_modify() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (error \"Category ‘t’ is already defined\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +92,6 @@ fn div_cx407_category_table_modify() {
 /// regexp-quote with multibyte special characters.
 #[test]
 fn div_cx407_regexp_quote_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"café\\\\.世界\" \"a\\\\*b\\\\+c\" \"αβγ\\\\[0-9]\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -113,7 +107,6 @@ fn div_cx407_regexp_quote_multibyte() {
 /// rx regex with choices, backref, and multibyte.
 #[test]
 fn div_cx407_rx_choices_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -131,7 +124,6 @@ fn div_cx407_rx_choices_multibyte() {
 /// char-class regex [:alpha:] [:alnum:] with multibyte.
 #[test]
 fn div_cx407_regex_char_class_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<killed buffer> 0 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -151,7 +143,6 @@ fn div_cx407_regex_char_class_multibyte() {
 /// after remap may diverge.
 #[test]
 fn div_cx407_key_binding_remap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (self-insert-command self-insert-command)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +159,6 @@ fn div_cx407_key_binding_remap() {
 /// completion-boundaries with different table types.
 #[test]
 fn div_cx407_completion_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 . 5) t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -185,7 +175,6 @@ fn div_cx407_completion_boundaries() {
 /// parameter sets between Neomacs and GNU.
 #[test]
 fn div_cx407_frame_parameters_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((display-type . mono) (background-mode . dark) nil)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -203,7 +192,6 @@ fn div_cx407_frame_parameters_batch() {
 /// process state after completion.
 #[test]
 fn div_cx407_process_status_properties() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (exit real nil (foo bar) bar)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -229,7 +217,6 @@ fn div_cx407_process_status_properties() {
 /// error formatting for different error types.
 #[test]
 fn div_cx407_error_message_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Wrong number of arguments: car, 2\" \"Wrong type argument: number-or-marker-p, \\\"a\\\"\" \"Symbol’s value as variable is void: x\")""#
     ]];
@@ -246,7 +233,6 @@ fn div_cx407_error_message_string() {
 /// obarray mapatoms: iterating over obarray entries.
 #[test]
 fn div_cx407_obarray_mapatoms() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function obarray-default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -262,7 +248,6 @@ fn div_cx407_obarray_mapatoms() {
 /// record type-of: type checking on record objects.
 #[test]
 fn div_cx407_record_type_of() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t neo-cx407-type neo-cx407-type 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -280,7 +265,6 @@ fn div_cx407_record_type_of() {
 /// hash table configuration may differ.
 #[test]
 fn div_cx407_hash_table_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 1.5 0.8125 eql)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -298,7 +282,6 @@ fn div_cx407_hash_table_config() {
 /// different insertion types.
 #[test]
 fn div_cx407_marker_insertion_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"abcX\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -322,7 +305,6 @@ fn div_cx407_marker_insertion_type() {
 /// font-get / font-put on font objects.
 #[test]
 fn div_cx407_font_get_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (Monospace 10 12 12)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -339,7 +321,6 @@ fn div_cx407_font_get_put() {
 /// time-less-p with time value edge cases.
 #[test]
 fn div_cx407_time_less_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t 1704171600 86400)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -358,7 +339,6 @@ fn div_cx407_time_less_p() {
 /// with-demoted-errors: error demotion may behave differently.
 #[test]
 fn div_cx407_with_demoted_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

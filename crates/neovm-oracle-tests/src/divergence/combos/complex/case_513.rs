@@ -1,10 +1,8 @@
 /// Batch 513: string-lessp vs string-collate-lessp deeper, string version ordering.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx513_string_lessp_ascii() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-lessp "a" "b") (string-lessp "b" "a") (string-lessp "a" "a"))
@@ -15,7 +13,6 @@ fn div_cx513_string_lessp_ascii() {
 
 #[test]
 fn div_cx513_string_lessp_mixed_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-lessp "A" "a") (string-lessp "a" "A"))
@@ -26,7 +23,6 @@ fn div_cx513_string_lessp_mixed_case() {
 
 #[test]
 fn div_cx513_string_lessp_accent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -38,7 +34,6 @@ fn div_cx513_string_lessp_accent() {
 
 #[test]
 fn div_cx513_string_version_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"1.1\" \"1.2\" \"1.10\" \"1.20\" \"2.0\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(sort '("1.10" "1.2" "1.1" "2.0" "1.20") #'string-version-lessp)
@@ -49,7 +44,6 @@ fn div_cx513_string_version_sort() {
 
 #[test]
 fn div_cx513_string_version_compare() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-version-lessp "1.0" "2.0")
@@ -62,7 +56,6 @@ fn div_cx513_string_version_compare() {
 
 #[test]
 fn div_cx513_string_version_greater() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-version-greaterp)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-version-greaterp "2.0" "1.0")
@@ -74,7 +67,6 @@ fn div_cx513_string_version_greater() {
 
 #[test]
 fn div_cx513_compare_strings_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (compare-strings "abc" nil nil "ABC" nil nil t)
@@ -86,7 +78,6 @@ fn div_cx513_compare_strings_case() {
 
 #[test]
 fn div_cx513_compare_strings_accent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((case-fold-search t))
@@ -98,7 +89,6 @@ fn div_cx513_compare_strings_accent() {
 
 #[test]
 fn div_cx513_string_prefix_suffix_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-prefix-p "" "abc")
@@ -111,7 +101,6 @@ fn div_cx513_string_prefix_suffix_edge() {
 
 #[test]
 fn div_cx513_string_remove_prefix_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function string-remove-prefix)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-remove-prefix "abc" "abcdef")
@@ -124,7 +113,6 @@ fn div_cx513_string_remove_prefix_edge() {
 
 #[test]
 fn div_cx513_string_replace_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-length-argument 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (string-replace "a" "x" "aaa aaa")
@@ -137,7 +125,6 @@ fn div_cx513_string_replace_edge() {
 
 #[test]
 fn div_cx513_string_pad_trim_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"abc       \" \"abc\" \"abc\" \"abc\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -152,7 +139,6 @@ fn div_cx513_string_pad_trim_deep() {
 
 #[test]
 fn div_cx513_string_chop_newline_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"hello\\r\" \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -166,7 +152,6 @@ fn div_cx513_string_chop_newline_deep() {
 
 #[test]
 fn div_cx513_string_limit_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"hello\" \"world\" \"abc\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'subr-x)
@@ -180,7 +165,6 @@ fn div_cx513_string_limit_deep() {
 
 #[test]
 fn div_cx513_string_lines_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((\"hello\" \"world\" \"third\") (\"\") (\"single\"))""#]];
     crate::common::assert_oracle_parity_expect(

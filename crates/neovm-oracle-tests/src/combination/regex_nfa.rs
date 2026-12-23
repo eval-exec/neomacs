@@ -5,8 +5,6 @@
 //! NFA simulation for string matching, character classes, and full
 //! regex compilation and execution pipeline.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_regex_nfa_state_representation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // NFA state: (id transitions)
     // Transition: (label target-id) where label is a char, 'eps for epsilon, or 'any for dot
     // NFA: (states start-id accept-id)
@@ -81,8 +77,6 @@ fn oracle_prop_regex_nfa_state_representation() {
 
 #[test]
 fn oracle_prop_regex_nfa_thompson_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--nfa-ctr 0)
   (fset 'neovm--nfa-id (lambda () (setq neovm--nfa-ctr (1+ neovm--nfa-ctr)) neovm--nfa-ctr))
@@ -202,8 +196,6 @@ fn oracle_prop_regex_nfa_thompson_construction() {
 
 #[test]
 fn oracle_prop_regex_nfa_epsilon_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--ec-ctr 0)
   (fset 'neovm--ec-id (lambda () (setq neovm--ec-ctr (1+ neovm--ec-ctr)) neovm--ec-ctr))
@@ -278,8 +270,6 @@ fn oracle_prop_regex_nfa_epsilon_closure() {
 
 #[test]
 fn oracle_prop_regex_nfa_simulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--sim-ctr 0)
   (fset 'neovm--sim-id (lambda () (setq neovm--sim-ctr (1+ neovm--sim-ctr)) neovm--sim-ctr))
@@ -447,8 +437,6 @@ fn oracle_prop_regex_nfa_simulation() {
 
 #[test]
 fn oracle_prop_regex_nfa_character_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--cc-ctr 0)
   (fset 'neovm--cc-id (lambda () (setq neovm--cc-ctr (1+ neovm--cc-ctr)) neovm--cc-ctr))
@@ -592,8 +580,6 @@ fn oracle_prop_regex_nfa_character_classes() {
 
 #[test]
 fn oracle_prop_regex_nfa_full_compiler() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--rc-ctr 0)
   (fset 'neovm--rc-id (lambda () (setq neovm--rc-ctr (1+ neovm--rc-ctr)) neovm--rc-ctr))
@@ -837,8 +823,6 @@ fn oracle_prop_regex_nfa_full_compiler() {
 
 #[test]
 fn oracle_prop_regex_nfa_complex_patterns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar neovm--cx-ctr 0)
   (fset 'neovm--cx-id (lambda () (setq neovm--cx-ctr (1+ neovm--cx-ctr)) neovm--cx-ctr))

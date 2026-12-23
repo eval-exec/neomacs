@@ -3,8 +3,6 @@
 //! visitor pattern (double dispatch), decorator pattern,
 //! and memento pattern (save/restore state).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_dp_strategy_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A "sorter context" that accepts different comparison strategies.
     // Each strategy is a closure. The context uses the strategy to
     // perform an insertion sort.
@@ -65,8 +61,6 @@ fn oracle_prop_dp_strategy_pattern() {
 
 #[test]
 fn oracle_prop_dp_chain_of_responsibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A chain of handlers; each either handles a request or passes it
     // to the next handler. Request is a plist with :type and :data.
     let form = r#"(let ((make-handler
@@ -126,8 +120,6 @@ fn oracle_prop_dp_chain_of_responsibility() {
 
 #[test]
 fn oracle_prop_dp_builder_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A query builder that accumulates clauses and produces a
     // structured query representation. Each method returns the
     // builder (alist) for chaining.
@@ -195,8 +187,6 @@ fn oracle_prop_dp_builder_pattern() {
 
 #[test]
 fn oracle_prop_dp_visitor_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // AST nodes represented as tagged lists. A visitor dispatches
     // based on node type. We implement two visitors: one that
     // evaluates the expression tree, another that pretty-prints it.
@@ -268,8 +258,6 @@ fn oracle_prop_dp_visitor_pattern() {
 
 #[test]
 fn oracle_prop_dp_decorator_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Decorators wrap a function, adding behavior before/after the
     // original call. Multiple decorators can be stacked.
     let form = r#"(let ((make-logging-decorator
@@ -338,8 +326,6 @@ fn oracle_prop_dp_decorator_pattern() {
 
 #[test]
 fn oracle_prop_dp_memento_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // An "editor" object with text and cursor position. Mementos
     // capture snapshots that can be restored. Implements undo/redo
     // via a memento stack.

@@ -5,8 +5,6 @@
 //! functions, apply spreading behavior, higher-order function composition
 //! via funcall chains, funcall-interactively, and macros (should error).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_funcall_arg_count_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK zero-args""#]];
     // 0 args
     crate::common::assert_oracle_parity_expect("(funcall (lambda () 'zero-args))", expect);
@@ -85,8 +81,6 @@ fn oracle_prop_funcall_arg_count_sweep() {
 
 #[test]
 fn oracle_prop_funcall_apply_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     // funcall with explicit args should equal apply with those args as a list
     crate::common::assert_oracle_parity_expect(
@@ -138,8 +132,6 @@ fn oracle_prop_funcall_apply_equivalence() {
 
 #[test]
 fn oracle_prop_apply_spreading_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 15""#]];
     // 0 spread args + full list
     crate::common::assert_oracle_parity_expect("(apply #'+ '(1 2 3 4 5))", expect);
@@ -188,8 +180,6 @@ fn oracle_prop_apply_spreading_comprehensive() {
 
 #[test]
 fn oracle_prop_apply_empty_and_nil_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     // apply + with empty list => 0
     crate::common::assert_oracle_parity_expect("(apply #'+ '())", expect);
@@ -225,8 +215,6 @@ fn oracle_prop_apply_empty_and_nil_args() {
 
 #[test]
 fn oracle_prop_funcall_apply_closures_mutable_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 7 17 18 18)""#]];
     // Counter closure called via funcall and apply
     crate::common::assert_oracle_parity_expect(
@@ -283,8 +271,6 @@ fn oracle_prop_funcall_apply_closures_mutable_state() {
 
 #[test]
 fn oracle_prop_funcall_apply_subr_variety() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 6""#]];
     // Arithmetic subrs
     crate::common::assert_oracle_parity_expect("(funcall #'+ 1 2 3)", expect);
@@ -362,8 +348,6 @@ fn oracle_prop_funcall_apply_subr_variety() {
 
 #[test]
 fn oracle_prop_apply_non_list_final_arg_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (got-error wrong-type-argument)""#]];
     // apply with integer as final arg
     crate::common::assert_oracle_parity_expect(
@@ -404,8 +388,6 @@ fn oracle_prop_apply_non_list_final_arg_errors() {
 
 #[test]
 fn oracle_prop_funcall_macro_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Calling a macro via funcall should signal invalid-function or similar
     let form = r#"(progn
       (defmacro neovm--test-fac-mac (x) (list '+ x 1))
@@ -437,8 +419,6 @@ fn oracle_prop_funcall_macro_errors() {
 
 #[test]
 fn oracle_prop_nested_funcall_apply_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 4)""#]];
     // 4-level currying
     crate::common::assert_oracle_parity_expect(
@@ -509,8 +489,6 @@ fn oracle_prop_nested_funcall_apply_deep() {
 
 #[test]
 fn oracle_prop_funcall_rest_arg_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 0""#]];
     // Pure &rest, 0 args
     crate::common::assert_oracle_parity_expect("(funcall (lambda (&rest xs) (length xs)))", expect);
@@ -590,8 +568,6 @@ fn oracle_prop_funcall_rest_arg_combinations() {
 
 #[test]
 fn oracle_prop_apply_spreading_with_rest() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (first second third)""#]];
     // apply + rest: spread args contribute to both fixed and rest
     crate::common::assert_oracle_parity_expect(
@@ -631,8 +607,6 @@ fn oracle_prop_apply_spreading_with_rest() {
 
 #[test]
 fn oracle_prop_funcall_higher_order_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((2 4 6 8 10) (1 3 5 7 9) 30 945)""#]];
     // map + filter + reduce via funcall
     crate::common::assert_oracle_parity_expect(
@@ -691,8 +665,6 @@ fn oracle_prop_funcall_higher_order_composition() {
 
 #[test]
 fn oracle_prop_funcall_symbol_function_indirection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Three ways to call via symbol: quote, sharp-quote, symbol-function
     let form = r#"(progn
       (fset 'neovm--test-fac-triple (lambda (x) (* x 3)))
@@ -723,8 +695,6 @@ fn oracle_prop_funcall_symbol_function_indirection() {
 
 #[test]
 fn oracle_prop_funcall_wrong_arg_count_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK too-few""#]];
     // Too few args to fixed-arity lambda
     crate::common::assert_oracle_parity_expect(
@@ -795,8 +765,6 @@ fn oracle_prop_funcall_wrong_arg_count_errors() {
 
 #[test]
 fn oracle_prop_funcall_apply_self_application() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 1 120 3628800 479001600)""#]];
     // Factorial via self-passing
     crate::common::assert_oracle_parity_expect(
@@ -855,8 +823,6 @@ fn oracle_prop_funcall_apply_self_application() {
 
 #[test]
 fn oracle_prop_funcall_apply_data_structure_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Alice\" 30 95 missing 3)""#]];
     // Use funcall to build and query hash tables
     crate::common::assert_oracle_parity_expect(

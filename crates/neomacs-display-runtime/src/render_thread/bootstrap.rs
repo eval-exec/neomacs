@@ -76,7 +76,11 @@ impl RenderApp {
                 let format = super::gpu_startup::surface_format(
                     &active.surface.get_capabilities(&active.adapter),
                 );
-                let pipelines = neomacs_renderer_wgpu::RenderPipelineSet::compile(&device, format);
+                let pipelines = super::gpu_startup::compile_pipeline_set(
+                    &device,
+                    format,
+                    neomacs_renderer_wgpu::CompileUrgency::Blocking,
+                );
                 self.install_wgpu(
                     super::gpu_startup::PreparedGpu {
                         window,
@@ -279,6 +283,7 @@ impl RenderApp {
                 surface_generation: super::frame_windows::next_surface_generation(),
                 surface_backend: adapter_info.backend,
                 surface_config: config,
+                surface_config_sync: super::frame_windows::SurfaceConfigSync::Configured,
                 width: pending_width,
                 height: pending_height,
                 scale_factor: pending_scale_factor,

@@ -4,11 +4,8 @@
 //! (same class as the search-spaces-regexp void divergence from batch 248).
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_search_replace_var_existence_boundp_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'search-spaces-regexp)
       (boundp 'search-upper-case)
@@ -39,7 +36,6 @@ fn div_v8_search_replace_var_existence_boundp_sweep() {
 
 #[test]
 fn div_v8_isearch_facility_var_existence_sweep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'isearch-mode)
       (boundp 'isearch-forward)
@@ -61,7 +57,6 @@ fn div_v8_isearch_facility_var_existence_sweep() {
 
 #[test]
 fn div_v8_search_spaces_regexp_defined_default_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (boundp 'search-spaces-regexp)
       (default-boundp 'search-spaces-regexp)

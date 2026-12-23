@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_e5_read_hash_syntax_more() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r##""ERR (invalid-read-syntax \"#&...\")""##]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_e5_read_hash_syntax_more() {
 
 #[test]
 fn div_e5_number_parsing_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 1 5 0 0.5 1.0e+INF 42 3.14 0 0 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_e5_number_parsing_edges() {
 
 #[test]
 fn div_e5_bitwise_bignum_negatives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (255 7 6 0 -1 -6 -1 0 -4 -1267650600228229401496703205376 0)""#
     ]];
@@ -74,7 +70,6 @@ fn div_e5_bitwise_bignum_negatives() {
 
 #[test]
 fn div_e5_format_time_zone_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"+0000\" \"000000000\" \"1749988800\" \"24\" \"2025\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -92,7 +87,6 @@ fn div_e5_format_time_zone_flags() {
 
 #[test]
 fn div_e5_format_time_colon_zone_modifier() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"+00:00\" \"+00:00:00\" \"+00\")""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs expands the ":" modifier on %z: %:z -> "+00:00",
@@ -111,7 +105,6 @@ fn div_e5_format_time_colon_zone_modifier() {
 
 #[test]
 fn div_e5_floor_ceiling_1arg_and_2arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 4 2 -3 1 2 2 -2 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -131,7 +124,6 @@ fn div_e5_floor_ceiling_1arg_and_2arg() {
 
 #[test]
 fn div_e5_min_max_abs_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 1 -1 5 5.5 3 1 4 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -150,7 +142,6 @@ fn div_e5_min_max_abs_mixed() {
 
 #[test]
 fn div_e5_sxhash_determinism() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (8059383 8059383 363 15723 t (t t) (t t t) (t t nil))""#]];
     crate::common::assert_oracle_parity_expect(

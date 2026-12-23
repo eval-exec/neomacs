@@ -3,8 +3,6 @@
 //! code generation to stack machine instructions, stack machine interpreter,
 //! variable binding and lookup, multi-expression programs.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -354,8 +352,6 @@ fn compiler_cleanup() -> &'static str {
 
 #[test]
 fn oracle_prop_expr_compiler_parse_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -399,8 +395,6 @@ fn oracle_prop_expr_compiler_parse_arithmetic() {
 
 #[test]
 fn oracle_prop_expr_compiler_constant_folding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -444,8 +438,6 @@ fn oracle_prop_expr_compiler_constant_folding() {
 
 #[test]
 fn oracle_prop_expr_compiler_codegen() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -485,8 +477,6 @@ fn oracle_prop_expr_compiler_codegen() {
 
 #[test]
 fn oracle_prop_expr_compiler_vm_execution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -530,8 +520,6 @@ fn oracle_prop_expr_compiler_vm_execution() {
 
 #[test]
 fn oracle_prop_expr_compiler_variables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}
@@ -586,8 +574,6 @@ fn oracle_prop_expr_compiler_variables() {
 
 #[test]
 fn oracle_prop_expr_compiler_end_to_end() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = format!(
         r#"(progn
   {prelude}

@@ -1,12 +1,9 @@
 //! Divergence tests: complex search + marker + undo combinations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_markers_after_regex_replace_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"VAL:20 VAL:40 VAL:60 END\" 1 8 21 21)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -27,8 +24,6 @@ fn divergence_markers_after_regex_replace_chain() {
 
 #[test]
 fn divergence_undo_marker_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (3 1 3 \"AB123CDE\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -50,8 +45,6 @@ fn divergence_undo_marker_restore() {
 
 #[test]
 fn divergence_match_data_with_markers_swap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((\"foo\" nil) \"foo\" \"bar\" 1 8)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -73,8 +66,6 @@ fn divergence_match_data_with_markers_swap() {
 
 #[test]
 fn divergence_narrowed_search_replace_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK ((\"XXXX-XXXX-XXX\" 14) \"AAA-XXXX-XXXX-XXXD-EEEE\" 14)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -95,8 +86,6 @@ fn divergence_narrowed_search_replace_markers() {
 
 #[test]
 fn divergence_multiline_backref_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect =
         expect_test::expect![[r#""OK (2 \"start\\nline1 NUM=420\\nline2 NUM=990\\nend\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -114,8 +103,6 @@ fn divergence_multiline_backref_replace() {
 
 #[test]
 fn divergence_save_excursion_restriction_marker_combo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((12 9 12) \"BBB-CCC-DDD-\" 9 5 17)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -140,8 +127,6 @@ fn divergence_save_excursion_restriction_marker_combo() {
 
 #[test]
 fn divergence_kill_yank_marker_preservation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ABCGHIJ\" \"ABCGHIJDEF\" 4 4 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -165,8 +150,6 @@ fn divergence_kill_yank_marker_preservation() {
 
 #[test]
 fn divergence_marker_insertion_type_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (6 3 t nil \"ABXYZCDE\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -189,8 +172,6 @@ fn divergence_marker_insertion_type_behavior() {
 
 #[test]
 fn divergence_regex_word_boundaries_multiline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn
@@ -204,8 +185,6 @@ fn divergence_regex_word_boundaries_multiline() {
 
 #[test]
 fn divergence_overlay_dont_track_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (8 3 10 \"ABCD123EFGHIJ\" tracked)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn

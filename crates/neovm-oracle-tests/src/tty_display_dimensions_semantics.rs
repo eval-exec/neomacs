@@ -4,12 +4,9 @@
 //! 80x25 from `tty_display_dimension`, not zero dimensions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_tty_display_pixel_dimensions_match_initial_terminal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (tty-display-pixel-width)

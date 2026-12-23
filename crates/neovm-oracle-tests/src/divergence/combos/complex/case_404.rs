@@ -12,13 +12,11 @@
 //! substring with display property + copy, and character-fold search.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// BOM presence: both utf-8-with-signature and utf-8-sig should work.
 /// (Neomacs accepts utf-8-sig but writes no BOM; GNU errors on it.)
 #[test]
 fn div_cx404_bom_utf8_sig_vs_full_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +41,6 @@ fn div_cx404_bom_utf8_sig_vs_full_name() {
 /// overlay-lists: after undo, verify before/after counts.
 #[test]
 fn div_cx404_overlay_lists_after_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -68,7 +65,6 @@ fn div_cx404_overlay_lists_after_undo() {
 /// set-buffer-multibyte: mix of raw bytes and existing multibyte content.
 #[test]
 fn div_cx404_set_buf_multibyte_mixed_content() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"héllo \\310\\311A\" 9 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -87,7 +83,6 @@ fn div_cx404_set_buf_multibyte_mixed_content() {
 /// with and without case-fold.
 #[test]
 fn div_cx404_string_collate_mixed_case_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"äpfel\" \"Äpfel\" \"apple\" \"Apple\" \"banana\" \"Banana\" \"zebra\" \"Zebra\") (\"Äpfel\" \"äpfel\" \"Apple\" \"apple\" \"Banana\" \"banana\" \"Zebra\" \"zebra\"))""#
     ]];
@@ -105,7 +100,6 @@ fn div_cx404_string_collate_mixed_case_sort() {
 /// scale relative to the default font width.
 #[test]
 fn div_cx404_display_relative_width_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 1 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -123,7 +117,6 @@ fn div_cx404_display_relative_width_column() {
 /// vertical-motion column after display substitution across line.
 #[test]
 fn div_cx404_vertical_motion_column_after_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 6 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +136,6 @@ fn div_cx404_vertical_motion_column_after_display() {
 /// window-text-pixel-size with :space display spec.
 #[test]
 fn div_cx404_window_pixel_size_space() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument window-live-p 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +154,6 @@ fn div_cx404_window_pixel_size_space() {
 /// Process with :coding utf-8 and :filter receiving multibyte output.
 #[test]
 fn div_cx404_process_coding_filter_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity(
         r##"
 (let ((buf (get-buffer-create " *neo-cx404-proc*")))
@@ -183,7 +174,6 @@ fn div_cx404_process_coding_filter_multibyte() {
 /// search-backward with case-fold at buffer start boundary.
 #[test]
 fn div_cx404_search_backward_casefold_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 nil 9 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -203,7 +193,6 @@ fn div_cx404_search_backward_casefold_boundary() {
 /// mode-specific locals set.
 #[test]
 fn div_cx404_buffer_local_vars_mode_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (30 nil (major-mode . text-mode))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -221,7 +210,6 @@ fn div_cx404_buffer_local_vars_mode_diff() {
 /// face-attribute after face-remap with inheritance chain.
 #[test]
 fn div_cx404_face_remap_inherit_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"blue\" \"yellow\" \"blue\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -243,7 +231,6 @@ fn div_cx404_face_remap_inherit_chain() {
 /// regexp-opt with multibyte characters.
 #[test]
 fn div_cx404_regexp_opt_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (\"\\\\(?:café\\\\|straße\\\\|über\\\\)\" \"[αβγ]\" 0)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -260,7 +247,6 @@ fn div_cx404_regexp_opt_multibyte() {
 /// :stipple face attribute may be handled differently.
 #[test]
 fn div_cx404_face_stipple_attribute() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"gray1\" \"gray1\" nil \"gray3\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -279,7 +265,6 @@ fn div_cx404_face_stipple_attribute() {
 /// should account for display glyph width.
 #[test]
 fn div_cx404_line_move_visual_display() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (end-of-buffer)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -298,7 +283,6 @@ fn div_cx404_line_move_visual_display() {
 /// should be preserved in substring.
 #[test]
 fn div_cx404_substring_display_prop_copy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"bcde\" 1 3 (display \"XXXX\")) nil (display \"XXXX\"))""#
     ]];
@@ -319,7 +303,6 @@ fn div_cx404_substring_display_prop_copy() {
 /// and search with character folding.
 #[test]
 fn div_cx404_char_fold_search_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(?:c[\u{301}\u{302}\u{307}\u{30c}\u{327}]\\\\|[cçćĉċčᶜḉⅽⓒｃ𝐜𝑐𝒄𝒸𝓬𝔠𝕔𝖈𝖼𝗰𝘤𝙘𝚌]\\\\)\\\\(?:a[\u{300}-\u{304}\u{306}-\u{30a}\u{30c}\u{30f}\u{311}\u{323}\u{325}\u{328}]\\\\|[aªà-åāăąǎǟǡǻȁȃȧᵃḁạảấầẩẫậắằẳẵặₐⓐａ𝐚𝑎𝒂𝒶𝓪𝔞𝕒𝖆𝖺𝗮𝘢𝙖𝚊]\\\\)\\\\(?:f\u{307}\\\\|[fᶠḟⓕｆ𝐟𝑓𝒇𝒻𝓯𝔣𝕗𝖋𝖿𝗳𝘧𝙛𝚏]\\\\)\\\\(?:e[\u{300}-\u{304}\u{306}-\u{309}\u{30c}\u{30f}\u{311}\u{323}\u{327}\u{328}\u{32d}\u{330}]\\\\|[eè-ëēĕėęěȅȇȩᵉḕḗḙḛḝẹẻẽếềểễệₑℯⅇⓔｅ𝐞𝑒𝒆𝓮𝔢𝕖𝖊𝖾𝗲𝘦𝙚𝚎]\\\\)\" nil)""#
     ]];
@@ -338,7 +321,6 @@ fn div_cx404_char_fold_search_multibyte() {
 /// encode-time with nil slots and partial lists.
 #[test]
 fn div_cx404_encode_time_partial_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((26965 65360) wrong-type-argument wrong-type-argument)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -355,7 +337,6 @@ fn div_cx404_encode_time_partial_slots() {
 /// string boundaries.
 #[test]
 fn div_cx404_replace_regexp_multibyte_casefold() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"CAFÉ CAFÉ\" \"STRASSE STRASSE\" \"A a\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

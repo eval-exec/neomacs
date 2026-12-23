@@ -4,8 +4,6 @@
 //! system of linear equations solver (Ax=b), power iteration for
 //! eigenvalue estimation, and rank computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_linear_algebra_basic_ops() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; --- helpers ---
   (fset 'neovm--la-ref (lambda (m r c) (nth c (nth r m))))
@@ -146,8 +142,6 @@ fn oracle_prop_linear_algebra_basic_ops() {
 
 #[test]
 fn oracle_prop_linear_algebra_gaussian_elimination() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--la-ge-ref (lambda (m r c) (nth c (nth r m))))
   (fset 'neovm--la-ge-set (lambda (m r c v) (setcar (nthcdr c (nth r m)) v)))
@@ -213,8 +207,6 @@ fn oracle_prop_linear_algebra_gaussian_elimination() {
 
 #[test]
 fn oracle_prop_linear_algebra_lu_decomposition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute L and U such that A = L * U (scaled to integers).
     // We use the Doolittle algorithm with a scaling factor to stay in integers.
     let form = r#"(progn
@@ -299,8 +291,6 @@ fn oracle_prop_linear_algebra_lu_decomposition() {
 
 #[test]
 fn oracle_prop_linear_algebra_matrix_inverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute the inverse of a matrix using Gauss-Jordan on [A | I].
     // Returns (det scaled-inverse) where A^{-1} = scaled-inverse / det.
     let form = r#"(progn
@@ -390,8 +380,6 @@ fn oracle_prop_linear_algebra_matrix_inverse() {
 
 #[test]
 fn oracle_prop_linear_algebra_solve_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Solve a system Ax = b using Gaussian elimination on the augmented
     // matrix [A | b], then back-substitution. Returns scaled solution
     // (numerators and common denominator) to stay in integers.
@@ -492,8 +480,6 @@ fn oracle_prop_linear_algebra_solve_system() {
 
 #[test]
 fn oracle_prop_linear_algebra_power_iteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Power iteration: repeatedly multiply A * v, normalizing by the
     // max component. After several iterations, the ratio converges
     // to the dominant eigenvalue. We use integer arithmetic throughout
@@ -570,8 +556,6 @@ fn oracle_prop_linear_algebra_power_iteration() {
 
 #[test]
 fn oracle_prop_linear_algebra_rank() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Rank = number of non-zero rows in the row echelon form.
     let form = r#"(progn
   (fset 'neovm--la-rank-ref (lambda (m r c) (nth c (nth r m))))

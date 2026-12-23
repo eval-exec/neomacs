@@ -6,7 +6,6 @@
 //! and timestamp format round-trips.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // org-beginning-of-subtree + org-end-of-subtree consistency
@@ -14,7 +13,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn strict_beginning_end_subtree_consistency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:a1-end 27) (:a1-beg-again 13) (:a-end 42) (:a-beg 1) (:b-end 54) (:b-beg 43) (:b-beg-stable t))""#
     ]];
@@ -62,7 +60,6 @@ fn strict_beginning_end_subtree_consistency() {
 
 #[test]
 fn strict_complex_heading_regexp_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:todo \"TODO\" :priority \"[#A]\" :title \"Clean room\" :tags \":chore:\") (:todo \"DONE\" :priority nil :title \"Review\" :tags \":work:\") (:todo nil :priority nil :title \"WAIT [#B] Think\" :tags \":urgent:personal:\") (:todo nil :priority nil :title \"Simple heading\" :tags nil) (:todo nil :priority nil :title \"[ ] Checkbox item\" :tags nil) (:count 5))""#
     ]];
@@ -96,7 +93,6 @@ fn strict_complex_heading_regexp_match() {
 
 #[test]
 fn strict_reduced_level_odd_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:raw \"L1\" :level 1 :reduced 1) (:raw \"L2\" :level 2 :reduced 2) (:raw \"L3\" :level 2 :reduced 2) (:raw \"L4\" :level 3 :reduced 2) (:raw \"L5\" :level 3 :reduced 2) (:raw \"L6\" :level 4 :reduced 3) (:count 6))""#
     ]];
@@ -126,7 +122,6 @@ fn strict_reduced_level_odd_levels() {
 
 #[test]
 fn strict_org_2ft_formatting() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:input \"<2024-01-15 Mon>\" :error \"Symbol’s function definition is void: org-element-timestamp-parser\") (:input \"<2024-06-01 Sat 10:30>\" :error \"Symbol’s function definition is void: org-element-timestamp-parser\") (:input \"[2024-12-25 Wed]\" :error \"Symbol’s function definition is void: org-element-timestamp-parser\") (:input \"<2024-02-29 Thu +1w>\" :error \"Symbol’s function definition is void: org-element-timestamp-parser\") (:input \"<2024-01-15 Mon>--<2024-01-20 Sat>\" :error \"Symbol’s function definition is void: org-element-timestamp-parser\"))""#
     ]];
@@ -160,7 +155,6 @@ fn strict_org_2ft_formatting() {
 
 #[test]
 fn strict_at_point_under_narrowing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:full-a1-at headline) (:full-a1-level 2) (:narrow-a1-at headline) (:narrow-parse-headlines 2) (:super-narrow-at headline) (:super-narrow-parse-headlines 1) (:after-widen-headlines 4) (:widen-b-at headline))""#
     ]];
@@ -214,7 +208,6 @@ fn strict_at_point_under_narrowing() {
 
 #[test]
 fn strict_property_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:colon-val \"https://example.com:8080/path\") (:quoted-val \"Some \\\"quoted\\\" text here\") (:multiline-val nil) (:underscore-key \"value\") (:numeric-val \"42\") (:empty-val \"\") (:meta-val \":PROPERTIES:\") (:deleted-url nil) (:replaced-count \"99\"))""#
     ]];
@@ -264,7 +257,6 @@ fn strict_property_special_chars() {
 
 #[test]
 fn strict_table_formula_error_handling() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:before \"| a | b | c |\\n|---+---+---|\\n| 1 | 2 |   |\\n| x | y |   |\\n| 0 | 10|   |\\n#+TBLFM: $3=$1+$2\\n\") (:after-recalc \"| a |  b |     c |\\n|---+----+-------|\\n| 1 |  2 |     3 |\\n| x |  y | x + y |\\n| 0 | 10 |    10 |\\n#+TBLFM: $3=$1+$2\\n\") (:div-error \"Not at a table\") (:to-lisp ((#(\"a\" 0 1 (face org-table)) #(\"b\" 0 1 (face org-table)) #(\"c\" 0 1 (face org-table))) hline (#(\"1\" 0 1 (face org-table)) #(\"2\" 0 1 (face org-table)) #(\"3\" 0 1 (face org-table))) (#(\"x\" 0 1 (face org-table)) #(\"y\" 0 1 (face org-table)) #(\"x + y\" 0 5 (face org-table))) (#(\"0\" 0 1 (face org-table)) #(\"10\" 0 2 (face org-table)) #(\"10\" 0 2 (face org-table))))))""#
     ]];
@@ -309,7 +301,6 @@ fn strict_table_formula_error_handling() {
 
 #[test]
 fn strict_babel_results_silent_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r##""OK (3 (:after-silent-buffer \"#+begin_src emacs-lisp :results silent\\n(+ 1 2)\\n#+end_src\\n\\n#+begin_src emacs-lisp :results replace\\n'(1 2 3 4 5)\\n#+end_src\\n\") (1 2 3 4 5) (:after-first-replace \"#+begin_src emacs-lisp :results silent\\n(+ 1 2)\\n#+end_src\\n\\n#+begin_src emacs-lisp :results replace\\n'(1 2 3 4 5)\\n#+end_src\\n\\n#+RESULTS:\\n| 1 | 2 | 3 | 4 | 5 |\\n\") (10 20 30 40 50 60 70) (:after-second-replace \"#+begin_src emacs-lisp :results silent\\n(+ 1 2)\\n#+end_src\\n\\n#+begin_src emacs-lisp :results replace\\n'(10 20 30 40 50 60 70)\\n#+end_src\\n\\n#+RESULTS:\\n| 10 | 20 | 30 | 40 | 50 | 60 | 70 |\\n\") (:result-count 0))""##
     ]];
@@ -353,7 +344,6 @@ fn strict_babel_results_silent_replace() {
 
 #[test]
 fn strict_multibuffer_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:b1-headlines (\"H1\" \"H2\" \"H3\")) (:b2-cells (\"a\" \"b\" \"1\" \"2\")) (:b3-headlines 1) (:b3-items 2) (:b3-after-mod-tables 1) (:b1-again-headlines (\"H1\" \"H2\" \"H3\")))""#
     ]];
@@ -407,7 +397,6 @@ fn strict_multibuffer_isolation() {
 
 #[test]
 fn strict_timestamp_format_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function org-element-timestamp-parser)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -458,7 +447,6 @@ fn strict_timestamp_format_roundtrip() {
 
 #[test]
 fn strict_link_unescape_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:spaces \"hello world\") (:brackets \"a[b]c\") (:slashes \"a/b/c\") (:colons \"key:value:extra\") (:percent \"50% off\") (:ampersand \"a&b&c\") (:tilde \"user~home\") (:at-sign \"user@host\") (:empty \"\") (:url \"https://example.com/path?q=hello world&x=1\") (:double-escaped \"test\"))""#
     ]];
@@ -491,7 +479,6 @@ fn strict_link_unescape_edges() {
 
 #[test]
 fn strict_remove_indentation_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"two spaces\\n three spaces\\ntwo spaces\" \"no indent\\n  two spaces\\n    four spaces\\n  two spaces\" \"single line\" \"line1\\n\\nline2\" \"top level\\n  nested\\n  nested2\\ntop again\" \"one tab\\n\ttwo tabs\" \"\" \"plain text\\nno indent at all\")""#
     ]];
@@ -525,7 +512,6 @@ fn strict_remove_indentation_variants() {
 
 #[test]
 fn strict_get_valid_level_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:min-level 2) (:max-level 11) (:mid-level 6) (:clamp-high 101) (:change-plus 4) (:change-minus 2) (:zero 1))""#
     ]];
@@ -558,7 +544,6 @@ fn strict_get_valid_level_edges() {
 
 #[test]
 fn strict_fold_show_children_visibility() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:visibility-a nil) (:vis-headlines 4) (:after-showall-headlines 6) (:b-vis-headlines 4))""#
     ]];
@@ -598,7 +583,6 @@ fn strict_fold_show_children_visibility() {
 
 #[test]
 fn strict_parse_granularity_all_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:hl-types (org-data headline plain-text)) (:hl-bolds 0) (:ge-types (org-data headline plain-text section paragraph table)) (:ge-sections 2) (:el-types (org-data headline plain-text section paragraph table table-row)) (:el-paragraphs 1) (:ob-types (org-data headline plain-text section paragraph bold italic table table-row table-cell)) (:ob-bolds 1) (:ob-italics 1))""#
     ]];

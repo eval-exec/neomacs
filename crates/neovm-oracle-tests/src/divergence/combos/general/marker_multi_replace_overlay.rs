@@ -2,12 +2,9 @@
 //! Tests complex marker adjustment scenarios with multiple replacements.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_marker_multi_replace_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -61,8 +58,6 @@ fn combo_marker_multi_replace_overlay_undo() {
 
 #[test]
 fn combo_marker_multi_replace_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -110,8 +105,6 @@ fn combo_marker_multi_replace_narrow_undo() {
 
 #[test]
 fn combo_marker_multi_replace_clone_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (search-failed \"test\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -156,8 +149,6 @@ fn combo_marker_multi_replace_clone_undo() {
 
 #[test]
 fn combo_marker_multi_replace_textprop_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -209,8 +200,6 @@ fn combo_marker_multi_replace_textprop_undo() {
 
 #[test]
 fn combo_marker_multi_replace_multi_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

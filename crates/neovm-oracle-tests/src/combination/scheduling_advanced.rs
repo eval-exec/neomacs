@@ -4,8 +4,6 @@
 //! multi-level feedback queue, deadline scheduling (EDF),
 //! Gantt chart generation, turnaround/waiting time computation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sched_adv_round_robin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Round-robin: processes execute in circular order, each getting at most
     // `quantum` time units before being preempted.
     let form = r#"(progn
@@ -106,8 +102,6 @@ fn oracle_prop_sched_adv_round_robin() {
 
 #[test]
 fn oracle_prop_sched_adv_priority_with_aging() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Non-preemptive priority scheduling: pick highest priority (lowest number)
     // ready process. Aging: every `aging-interval` units, all waiting processes
     // have their effective priority decreased by 1 (boosted).
@@ -204,8 +198,6 @@ fn oracle_prop_sched_adv_priority_with_aging() {
 
 #[test]
 fn oracle_prop_sched_adv_shortest_job_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--test-sjf
     (lambda (processes)
@@ -277,8 +269,6 @@ fn oracle_prop_sched_adv_shortest_job_first() {
 
 #[test]
 fn oracle_prop_sched_adv_srtf() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // SRTF: at each time unit, the process with the least remaining time runs.
     // This is the preemptive version of SJF.
     let form = r#"(progn
@@ -366,8 +356,6 @@ fn oracle_prop_sched_adv_srtf() {
 
 #[test]
 fn oracle_prop_sched_adv_multi_level_feedback_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // 3-level MLFQ: Q0 (quantum=2), Q1 (quantum=4), Q2 (FCFS).
     // New processes enter Q0. If preempted, move down a level.
     let form = r#"(progn
@@ -460,8 +448,6 @@ fn oracle_prop_sched_adv_multi_level_feedback_queue() {
 
 #[test]
 fn oracle_prop_sched_adv_edf_preemptive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Preemptive EDF: at each time unit, the process with the earliest
     // absolute deadline runs. A newly arriving process with an earlier
     // deadline preempts the current process.
@@ -543,8 +529,6 @@ fn oracle_prop_sched_adv_edf_preemptive() {
 
 #[test]
 fn oracle_prop_sched_adv_gantt_and_metrics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Comprehensive scheduling metrics: run FCFS, SJF, and RR on the same
     // workload, then compute and compare turnaround time, waiting time,
     // response time, throughput, and CPU utilization.

@@ -1,10 +1,8 @@
 /// Batch 515: function/macro/alias combined deep characterization.
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx515_function_cell_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-symbol "cx515-fcm")))
@@ -17,7 +15,6 @@ fn div_cx515_function_cell_mutation() {
 
 #[test]
 fn div_cx515_defalias_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((a (make-symbol "cx515-a"))
@@ -32,7 +29,6 @@ fn div_cx515_defalias_chain() {
 
 #[test]
 fn div_cx515_function_get_put() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK test-val""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-symbol "cx515-fgp")))
@@ -46,7 +42,6 @@ fn div_cx515_function_get_put() {
 
 #[test]
 fn div_cx515_interactive_specs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t (interactive \"p\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f1 (lambda (x) (interactive "p") x))
@@ -59,7 +54,6 @@ fn div_cx515_interactive_specs() {
 
 #[test]
 fn div_cx515_command_modes_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (text-mode)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (lambda () (interactive))))
@@ -73,7 +67,6 @@ fn div_cx515_command_modes_list() {
 
 #[test]
 fn div_cx515_subr_arity_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument subrp car)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(mapcar #'subr-arity '(car cdr cons + - * / concat list vector))
@@ -84,7 +77,6 @@ fn div_cx515_subr_arity_all() {
 
 #[test]
 fn div_cx515_subr_name_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument subrp car)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(mapcar #'subr-name '(car cdr cons +))
@@ -95,7 +87,6 @@ fn div_cx515_subr_name_all() {
 
 #[test]
 fn div_cx515_help_function_args() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((arg1) (&rest rest) (arg1 arg2 &rest rest))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (help-function-arglist 'car)
@@ -108,7 +99,6 @@ fn div_cx515_help_function_args() {
 
 #[test]
 fn div_cx515_documentation_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((doc (documentation 'car)))
@@ -120,7 +110,6 @@ fn div_cx515_documentation_format() {
 
 #[test]
 fn div_cx515_indirect_function_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK cyclic-function-indirection""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -137,7 +126,6 @@ fn div_cx515_indirect_function_loop() {
 
 #[test]
 fn div_cx515_called_interactively() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (lambda ()
@@ -151,7 +139,6 @@ fn div_cx515_called_interactively() {
 
 #[test]
 fn div_cx515_function_alias_p_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((s (make-symbol "cx515-fap")))
@@ -164,7 +151,6 @@ fn div_cx515_function_alias_p_basic() {
 
 #[test]
 fn div_cx515_autoload_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'autoload)
@@ -176,7 +162,6 @@ fn div_cx515_autoload_basic() {
 
 #[test]
 fn div_cx515_byte_code_function_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t 21)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (byte-compile (lambda (x) (* x 3)))))
@@ -188,7 +173,6 @@ fn div_cx515_byte_code_function_p() {
 
 #[test]
 fn div_cx515_closurep_interp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((f (lambda (x) (+ x 1))))

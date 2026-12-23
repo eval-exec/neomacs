@@ -4,13 +4,10 @@
 //! Ffmakunbound write that cell synchronously (src/data.c), and mapcar1
 //! calls a symbol again for every element (src/fns.c).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 const JIT_ENV: &[(&str, &str)] = &[("NEOVM_JIT_THRESHOLD", "1")];
 
 #[test]
 fn oracle_per_symbol_unrelated_fset_preserves_result_and_call_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--sr-f
     (byte-compile
@@ -39,7 +36,6 @@ fn oracle_per_symbol_unrelated_fset_preserves_result_and_call_frames() {
 /// bypasses the fset function cell but must still invalidate g's call site.
 #[test]
 fn oracle_per_symbol_compiled_cl_letf_restores_only_its_callee() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (require 'cl-lib)
   (defalias 'neovm--sr-cl-f (byte-compile (lambda (x) (1+ x))))
@@ -68,7 +64,6 @@ fn oracle_per_symbol_compiled_cl_letf_restores_only_its_callee() {
 /// from that same caller resolves the new definition.
 #[test]
 fn oracle_per_symbol_fset_and_defalias_inside_a_running_caller() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--sr-writer nil)
   (defvar neovm--sr-new (byte-compile (lambda (x) (+ x 10))))
@@ -101,7 +96,6 @@ fn oracle_per_symbol_fset_and_defalias_inside_a_running_caller() {
 /// elements must use the advice even though the first callback is live.
 #[test]
 fn oracle_per_symbol_advice_added_by_a_mapcar_callback_affects_later_elements() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--sr-map-frames nil)
   (defalias 'neovm--sr-map-advice
@@ -125,7 +119,6 @@ fn oracle_per_symbol_advice_added_by_a_mapcar_callback_affects_later_elements() 
 
 #[test]
 fn oracle_per_symbol_fmakunbound_mid_loop_signals_with_the_current_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defvar neovm--sr-unbound-frames nil)
   (defvar neovm--sr-unbound-index nil)
@@ -164,7 +157,6 @@ fn oracle_per_symbol_fmakunbound_mid_loop_signals_with_the_current_frames() {
 /// the real cell again after loading the file (src/eval.c:2411,2494).
 #[test]
 fn oracle_per_symbol_autoload_replaces_a_warmed_callee() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(progn
   (defalias 'neovm--autoload-match-data-probe
     (byte-compile (lambda () 'warm)))

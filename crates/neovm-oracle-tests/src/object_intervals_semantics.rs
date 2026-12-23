@@ -5,11 +5,9 @@
 //! non-empty property intervals; plain objects without intervals return nil.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_object_intervals_absent_string_property_removal() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (out)
   (dolist (method '(remove-text-properties remove-list-of-text-properties))
@@ -40,7 +38,6 @@ fn oracle_object_intervals_absent_string_property_removal() {
 
 #[test]
 fn oracle_object_intervals_string_removal_splits_only_changed_endpoints() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let (out)
   (dolist (method '(remove-text-properties remove-list-of-text-properties))
@@ -64,7 +61,6 @@ fn oracle_object_intervals_string_removal_splits_only_changed_endpoints() {
 
 #[test]
 fn oracle_object_intervals_removal_observes_live_plist_additions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(let ((s (propertize "abcdef" 'keep t)))
       (setcdr (cdr (text-properties-at 0 s)) '(added t))
       (list (remove-text-properties 1 5 '(added nil) s) (object-intervals s)))"#;
@@ -78,8 +74,6 @@ fn oracle_object_intervals_removal_observes_live_plist_additions() {
 
 #[test]
 fn oracle_object_intervals_string_and_buffer_interval_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (copy-sequence "abcdef"))
       (b (get-buffer-create " *object-intervals-oracle*")))
@@ -106,8 +100,6 @@ fn oracle_object_intervals_string_and_buffer_interval_shape() {
 
 #[test]
 fn oracle_object_intervals_preserves_adjacent_equal_property_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU compares text properties by effective interval values, but
     // `object-intervals` still exposes the concrete interval run shape.
     // This follows src/fns.c:Fequal_including_properties/internal_equal and
@@ -133,8 +125,6 @@ fn oracle_object_intervals_preserves_adjacent_equal_property_runs() {
 
 #[test]
 fn oracle_object_intervals_set_text_properties_merges_replaced_runs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU's `set_text_properties_1` sets every interval in the target range,
     // then merges each later changed interval left into the first changed
     // interval.  The resulting raw interval shape is observable through
@@ -161,8 +151,6 @@ fn oracle_object_intervals_set_text_properties_merges_replaced_runs() {
 
 #[test]
 fn oracle_object_intervals_after_insert_and_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Raw interval shape after buffer edits is maintained by GNU's
     // `offset_intervals`: plain insertion creates an unpropertied run, while
     // deletion shrinks/removes interval nodes and shifts later nodes left.
@@ -187,8 +175,6 @@ fn oracle_object_intervals_after_insert_and_delete() {
 
 #[test]
 fn oracle_object_intervals_multibyte_positions_and_edit_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU src/fns.c:collect_interval exposes `interval->position` and
     // `position + LENGTH(interval)`, which are character positions.  This
     // covers multibyte strings and buffer edits where byte and character

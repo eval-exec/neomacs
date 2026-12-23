@@ -2,12 +2,9 @@
 //! Tests with-slots macro and slot mutation with complex buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_with_slots_buffer_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-with-slots)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -59,8 +56,6 @@ fn combo_eieio_with_slots_buffer_manipulation() {
 
 #[test]
 fn combo_eieio_with_accessors_multi_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -130,8 +125,6 @@ fn combo_eieio_with_accessors_multi_class() {
 
 #[test]
 fn combo_eieio_slot_setf_via_setv_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -186,8 +179,6 @@ fn combo_eieio_slot_setf_via_setv_narrow_undo() {
 
 #[test]
 fn combo_eieio_with_slots_clone_overlay_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 27 35)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -244,8 +235,6 @@ fn combo_eieio_with_slots_clone_overlay_interaction() {
 
 #[test]
 fn combo_eieio_slot_makeunbound_with_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function slot-makunbound)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -2,12 +2,9 @@
 //! Tests get-char-property vs get-text-property with overlay/textprop priority and EIEIO objects.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_char_prop_vs_text_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -56,8 +53,6 @@ fn combo_eieio_char_prop_vs_text_prop() {
 
 #[test]
 fn combo_eieio_char_prop_overlay_priority_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -113,8 +108,6 @@ fn combo_eieio_char_prop_overlay_priority_order() {
 
 #[test]
 fn combo_eieio_char_prop_narrow_boundary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -167,8 +160,6 @@ fn combo_eieio_char_prop_narrow_boundary() {
 
 #[test]
 fn combo_eieio_char_prop_multiple_overlays_same_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -231,8 +222,6 @@ fn combo_eieio_char_prop_multiple_overlays_same_prop() {
 
 #[test]
 fn combo_eieio_char_prop_eq_identity_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

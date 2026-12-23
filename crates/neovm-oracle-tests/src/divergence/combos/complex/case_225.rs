@@ -3,11 +3,9 @@
 //! `inherit` flag, face-remapping across frame/buffer scopes.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx225_face_inheritance_chain_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (unspecified unspecified italic unspecified unspecified t)""#
     ]];
@@ -39,7 +37,6 @@ fn div_cx225_face_inheritance_chain_resolution() {
 
 #[test]
 fn div_cx225_face_attribute_with_inherit_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored wrong-number-of-arguments)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -59,7 +56,6 @@ fn div_cx225_face_attribute_with_inherit_flag() {
 
 #[test]
 fn div_cx225_face_all_attributes_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t t (:family . \"default\") (:height . 1) (:weight . normal))""#
     ]];
@@ -78,7 +74,6 @@ fn div_cx225_face_all_attributes_query() {
 
 #[test]
 fn div_cx225_face_documentation_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Basic default face.\" \"Basic bold face.\" \"Basic italic face.\" \"Basic underlined face.\")""#
     ]];
@@ -97,7 +92,6 @@ fn div_cx225_face_documentation_query() {
 
 #[test]
 fn div_cx225_face_list_all_known() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t t (default) (bold default) (italic bold default) (highlight link-visited link shadow variable-pitch-text variable-pitch fixed-pitch-serif fixed-pitch underline bold-italic italic bold default))""#
     ]];
@@ -117,7 +111,6 @@ fn div_cx225_face_list_all_known() {
 
 #[test]
 fn div_cx225_face_underline_attribute_variants() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:color \"red\" :style wave))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -134,7 +127,6 @@ fn div_cx225_face_underline_attribute_variants() {
 
 #[test]
 fn div_cx225_face_attribute_height_integer_or_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t :int)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -149,7 +141,6 @@ fn div_cx225_face_attribute_height_integer_or_float() {
 
 #[test]
 fn div_cx225_set_face_attribute_temporary_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (normal bold normal)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -169,7 +160,6 @@ fn div_cx225_set_face_attribute_temporary_override() {
 
 #[test]
 fn div_cx225_face_spec_attr_in_frame_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"unspecified-fg\" \"unspecified-bg\" \"default\" 1 normal normal)""#
     ]];
@@ -189,7 +179,6 @@ fn div_cx225_face_spec_attr_in_frame_query() {
 
 #[test]
 fn div_cx225_face_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

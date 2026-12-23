@@ -2,11 +2,9 @@
 //! tests covering all subsystems for maximum divergence surface coverage.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx215_mega_1_coding_charset_eieio_clloop_advice_process_timer_env_buflocal_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -80,7 +78,6 @@ fn div_cx215_mega_1_coding_charset_eieio_clloop_advice_process_timer_env_bufloca
 
 #[test]
 fn div_cx215_mega_2_pcase_rx_syntax_search_replace_format_time_register_window_config_advice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -132,7 +129,6 @@ fn div_cx215_mega_2_pcase_rx_syntax_search_replace_format_time_register_window_c
 #[test]
 fn div_cx215_mega_3_process_buflocal_undo_textprop_overlay_marker_narrow_coding_env_timer_weak_hash()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -181,7 +177,6 @@ fn div_cx215_mega_3_process_buflocal_undo_textprop_overlay_marker_narrow_coding_
 #[test]
 fn div_cx215_mega_4_keymap_eval_macro_closure_advice_clloop_hash_obarray_secure_hash_marker_overlay()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -243,7 +238,6 @@ fn div_cx215_mega_4_keymap_eval_macro_closure_advice_clloop_hash_obarray_secure_
 #[test]
 fn div_cx215_mega_5_all_subsystem_final_chaos_record_eieio_hash_coding_process_timer_env_marker_overlay_undo_narrow()
  {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable weak-ht)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

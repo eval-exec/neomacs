@@ -2,12 +2,9 @@
 //! Tests register save/restore interactions with buffer state.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_register_save_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -52,8 +49,6 @@ fn combo_register_save_marker_overlay_undo() {
 
 #[test]
 fn combo_register_point_narrow_overlay_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -90,8 +85,6 @@ fn combo_register_point_narrow_overlay_prop() {
 
 #[test]
 fn combo_register_insert_with_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -129,8 +122,6 @@ fn combo_register_insert_with_marker_overlay_undo() {
 
 #[test]
 fn combo_register_rect_marker_overlay_prop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -172,8 +163,6 @@ fn combo_register_rect_marker_overlay_prop() {
 
 #[test]
 fn combo_register_narrow_undo_overlay_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

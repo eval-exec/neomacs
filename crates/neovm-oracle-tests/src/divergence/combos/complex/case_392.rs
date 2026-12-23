@@ -4,11 +4,9 @@
 //! widen/save-restriction/save-excursion interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx392_marker_copy_insertion_type_kill_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (8 5 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -25,7 +23,6 @@ fn div_cx392_marker_copy_insertion_type_kill_buffer() {
 
 #[test]
 fn div_cx392_marker_insertion_type_front_rear() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil 6 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -46,7 +43,6 @@ fn div_cx392_marker_insertion_type_front_rear() {
 
 #[test]
 fn div_cx392_marker_after_kill_buffer_is_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -62,7 +58,6 @@ fn div_cx392_marker_after_kill_buffer_is_nil() {
 
 #[test]
 fn div_cx392_undo_list_capture_boundary_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"123\" \"1\" \"1\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -86,7 +81,6 @@ fn div_cx392_undo_list_capture_boundary_chain() {
 
 #[test]
 fn div_cx392_undo_after_insert_delete_textprop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"o world\" \"\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -105,7 +99,6 @@ fn div_cx392_undo_after_insert_delete_textprop() {
 
 #[test]
 fn div_cx392_undo_amalgamating_change() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -124,7 +117,6 @@ fn div_cx392_undo_amalgamating_change() {
 
 #[test]
 fn div_cx392_narrow_widen_point_min_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 27 nil 5 20 nil 1 27)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -142,7 +134,6 @@ fn div_cx392_narrow_widen_point_min_max() {
 
 #[test]
 fn div_cx392_save_restriction_and_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 10 5 10)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -161,7 +152,6 @@ fn div_cx392_save_restriction_and_excursion() {
 
 #[test]
 fn div_cx392_save_excursion_across_buffers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -186,7 +176,6 @@ fn div_cx392_save_excursion_across_buffers() {
 
 #[test]
 fn div_cx392_marker_undo_narrow_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable m2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

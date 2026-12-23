@@ -5,7 +5,6 @@
 //! domains, fixpoint iteration with widening, trace partitioning, and backward
 //! analysis for precondition inference.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_absint_adv_interval_domain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Interval representation: (lo . hi) where lo/hi are integers or 'neginf/'posinf
   ;; Bottom = 'bot, Top = (neginf . posinf)
@@ -85,8 +82,6 @@ fn oracle_prop_absint_adv_interval_domain() {
 
 #[test]
 fn oracle_prop_absint_adv_interval_arithmetic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Helpers for extended arithmetic
   (fset 'neovm--iv-ext-add
@@ -160,8 +155,6 @@ fn oracle_prop_absint_adv_interval_arithmetic() {
 
 #[test]
 fn oracle_prop_absint_adv_congruence_domain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Congruence domain: (a . b) represents {b + k*a : k in Z}
   ;; a=0 means the set {b}, a=1 means all integers (top)
@@ -243,8 +236,6 @@ fn oracle_prop_absint_adv_congruence_domain() {
 
 #[test]
 fn oracle_prop_absint_adv_interval_widening() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--iv-le2
     (lambda (a b)
@@ -302,8 +293,6 @@ fn oracle_prop_absint_adv_interval_widening() {
 
 #[test]
 fn oracle_prop_absint_adv_fixpoint_widening() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Interval helpers
   (fset 'neovm--fp-le (lambda (a b) (cond ((eq a 'neginf) t) ((eq b 'posinf) t) ((eq a 'posinf) nil) ((eq b 'neginf) nil) (t (<= a b)))))
@@ -380,8 +369,6 @@ fn oracle_prop_absint_adv_fixpoint_widening() {
 
 #[test]
 fn oracle_prop_absint_adv_reduced_product() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Reduced product: pair (sign . interval) with reduction operator
   ;; Signs: pos, neg, zero, non-neg, non-pos, top, bot
@@ -476,8 +463,6 @@ fn oracle_prop_absint_adv_reduced_product() {
 
 #[test]
 fn oracle_prop_absint_adv_backward_analysis() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple backward transfer: given a postcondition on y = x + c,
   ;; derive precondition on x.
@@ -562,8 +547,6 @@ fn oracle_prop_absint_adv_backward_analysis() {
 
 #[test]
 fn oracle_prop_absint_adv_trace_partitioning() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simulate trace partitioning: analyze different paths separately
   ;; then merge. Compare precision of merged vs unpartitioned.
@@ -625,8 +608,6 @@ fn oracle_prop_absint_adv_trace_partitioning() {
 
 #[test]
 fn oracle_prop_absint_adv_alpha_gamma_sign() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Alpha: concrete set -> abstract sign
   (fset 'neovm--alpha-sign
@@ -704,8 +685,6 @@ fn oracle_prop_absint_adv_alpha_gamma_sign() {
 
 #[test]
 fn oracle_prop_absint_adv_multi_var_program() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Interval state helpers
   (fset 'neovm--mvp-get (lambda (s v) (or (cdr (assq v s)) 'bot)))
@@ -761,8 +740,6 @@ fn oracle_prop_absint_adv_multi_var_program() {
 
 #[test]
 fn oracle_prop_absint_adv_interval_multiplication() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Interval multiplication: [a,b]*[c,d] = [min(ac,ad,bc,bd), max(ac,ad,bc,bd)]
   ;; Handle infinities carefully

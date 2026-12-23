@@ -3,11 +3,9 @@
 //! patterns and macro patterns.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx172_pcase_pred_with_various_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:int :str :cons :vec :nil :sym)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_cx172_pcase_pred_with_various_predicates() {
 
 #[test]
 fn div_cx172_pcase_app_with_transformation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((:length 5) (:length 3) (:length 4))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_cx172_pcase_app_with_transformation() {
 
 #[test]
 fn div_cx172_pcase_quote_with_literal_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:alpha-symbol :beta-symbol :gamma-symbol :string-literal :number-literal :other)""#
     ]];
@@ -65,7 +61,6 @@ fn div_cx172_pcase_quote_with_literal_match() {
 
 #[test]
 fn div_cx172_pcase_let_pattern_binding() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:a 1 :b 2 :c 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -78,7 +73,6 @@ fn div_cx172_pcase_let_pattern_binding() {
 
 #[test]
 fn div_cx172_pcase_let_star_multiple_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -92,7 +86,6 @@ fn div_cx172_pcase_let_star_multiple_bindings() {
 
 #[test]
 fn div_cx172_pcase_or_with_multiple_alternatives() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:greek :color :small-int :other)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -110,7 +103,6 @@ fn div_cx172_pcase_or_with_multiple_alternatives() {
 
 #[test]
 fn div_cx172_pcase_and_with_combined_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (wrong-type-argument number-or-marker-p \"hello\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -129,7 +121,6 @@ fn div_cx172_pcase_and_with_combined_predicates() {
 
 #[test]
 fn div_cx172_pcase_not_pattern() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""ERR (error \"Unknown not pattern: (not (pred integerp))\")""#]];
     crate::common::assert_oracle_parity_expect(
@@ -146,7 +137,6 @@ fn div_cx172_pcase_not_pattern() {
 
 #[test]
 fn div_cx172_pcase_guard_clause() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:other :other :other :other :other)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -162,7 +152,6 @@ fn div_cx172_pcase_guard_clause() {
 
 #[test]
 fn div_cx172_pcase_map_pattern_with_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +171,6 @@ fn div_cx172_pcase_map_pattern_with_hash_table() {
 
 #[test]
 fn div_cx172_pcase_with_destructuring_complex_nested() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:start-pattern 1 2 3) (:mid-pattern 1 (2 3) 4) (:end-pattern (one two three)))""#
     ]];
@@ -204,7 +192,6 @@ fn div_cx172_pcase_with_destructuring_complex_nested() {
 
 #[test]
 fn div_cx172_pcase_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

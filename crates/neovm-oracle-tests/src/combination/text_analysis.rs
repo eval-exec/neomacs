@@ -3,8 +3,6 @@
 //! text summarization, n-gram analysis, concordance indexing,
 //! and Markov chain text model construction.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_text_analysis_word_frequency() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((text "the cat sat on the mat the cat ate the rat the dog chased the cat and the rat ran from the dog")
          (words (split-string (downcase text) " "))
          ;; Build frequency table using alist
@@ -60,8 +56,6 @@ fn oracle_prop_text_analysis_word_frequency() {
 
 #[test]
 fn oracle_prop_text_analysis_readability_score() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((text "The cat sat on the mat. It was a sunny day. The children played in the park while their parents watched. Education is the most powerful weapon which you can use to change the world.")
          ;; Count sentences (by period, exclamation, question mark)
          (sentence-count
@@ -136,8 +130,6 @@ fn oracle_prop_text_analysis_readability_score() {
 
 #[test]
 fn oracle_prop_text_analysis_extractive_summary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((text "Emacs is a powerful text editor. It supports many programming languages. Lisp is the extension language of Emacs. Users can customize Emacs with Elisp. The buffer is the fundamental data structure. Windows display buffer contents. Frames contain one or more windows. Keybindings map keys to commands.")
          ;; Split into sentences
          (sentences
@@ -202,8 +194,6 @@ fn oracle_prop_text_analysis_extractive_summary() {
 
 #[test]
 fn oracle_prop_text_analysis_ngrams() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((text "the cat sat on the mat the cat ate the fish")
          (words (split-string (downcase text) " "))
          ;; Generate bigrams
@@ -274,8 +264,6 @@ fn oracle_prop_text_analysis_ngrams() {
 
 #[test]
 fn oracle_prop_text_analysis_concordance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((text "to be or not to be that is the question to be is to exist")
          (words (split-string (downcase text) " "))
          ;; Build concordance: word -> list of positions (0-indexed)
@@ -329,8 +317,6 @@ fn oracle_prop_text_analysis_concordance() {
 
 #[test]
 fn oracle_prop_text_analysis_markov_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a first-order Markov chain transition table from text,
     // then verify statistical properties (no random generation, just table building)
     let form = r#"(let* ((text "the cat sat the cat ate the dog sat the dog ran the cat ran")

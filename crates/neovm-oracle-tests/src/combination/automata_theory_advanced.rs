@@ -6,8 +6,6 @@
 //! language emptiness, string acceptance, DFA equivalence, pumping lemma
 //! test structure, and Myhill-Nerode equivalence classes.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_automata_adv_dfa_basic_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; DFA: transitions hash (state . symbol) -> state
   ;; dfa-accept?: run DFA on input string, return t/nil
@@ -88,8 +84,6 @@ fn oracle_prop_automata_adv_dfa_basic_operations() {
 
 #[test]
 fn oracle_prop_automata_adv_nfa_epsilon_transitions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; NFA: trans hash (state . char) -> list-of-states
   ;; eps hash state -> list-of-states (epsilon transitions)
@@ -183,8 +177,6 @@ fn oracle_prop_automata_adv_nfa_epsilon_transitions() {
 
 #[test]
 fn oracle_prop_automata_adv_subset_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Epsilon closure (reused)
   (fset 'neovm--adv-sc-eps-closure
@@ -290,8 +282,6 @@ fn oracle_prop_automata_adv_subset_construction() {
 
 #[test]
 fn oracle_prop_automata_adv_dfa_minimization_hopcroft() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--adv-hopcroft-minimize
     (lambda (states alphabet trans accepts)
@@ -382,8 +372,6 @@ fn oracle_prop_automata_adv_dfa_minimization_hopcroft() {
 
 #[test]
 fn oracle_prop_automata_adv_thompson_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Simple regex AST: (lit c) | (cat r1 r2) | (alt r1 r2) | (star r)
   ;; Thompson's: each construct produces NFA with single start and single accept
@@ -510,8 +498,6 @@ fn oracle_prop_automata_adv_thompson_construction() {
 
 #[test]
 fn oracle_prop_automata_adv_dfa_intersection_union() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Product construction: given two DFAs, build product DFA
   ;; Intersection: accept iff both accept
@@ -573,8 +559,6 @@ fn oracle_prop_automata_adv_dfa_intersection_union() {
 
 #[test]
 fn oracle_prop_automata_adv_language_emptiness() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--adv-language-empty
     (lambda (trans start accepts alphabet)
@@ -627,8 +611,6 @@ fn oracle_prop_automata_adv_language_emptiness() {
 
 #[test]
 fn oracle_prop_automata_adv_dfa_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Two DFAs are equivalent iff L(A1) symmetric-diff L(A2) is empty
   ;; We check via product construction: find reachable (s1,s2) where
@@ -698,8 +680,6 @@ fn oracle_prop_automata_adv_dfa_equivalence() {
 
 #[test]
 fn oracle_prop_automata_adv_pumping_lemma() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Pumping lemma test: for a regular language with pumping length p,
   ;; any string s with |s| >= p can be split into xyz where:
@@ -773,8 +753,6 @@ fn oracle_prop_automata_adv_pumping_lemma() {
 
 #[test]
 fn oracle_prop_automata_adv_myhill_nerode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Myhill-Nerode: two strings x, y are equivalent (x ~ y) if for all z,
   ;; xz in L <=> yz in L.

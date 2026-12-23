@@ -3,11 +3,8 @@
 //! and capitalization.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_subword_forward_camel_pascal_case() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'subword)
 (with-temp-buffer
@@ -26,7 +23,6 @@ fn div_v8_subword_forward_camel_pascal_case() {
 
 #[test]
 fn div_v8_subword_backward_navigation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'subword)
 (with-temp-buffer
@@ -43,7 +39,6 @@ fn div_v8_subword_backward_navigation() {
 
 #[test]
 fn div_v8_subword_capitalize_upcase_downcase_mark() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'subword)
 (list (with-temp-buffer

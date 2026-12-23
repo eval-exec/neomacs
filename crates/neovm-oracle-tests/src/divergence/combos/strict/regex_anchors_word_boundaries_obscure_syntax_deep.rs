@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_s1_regex_anchors_and_word_boundaries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 4 t 2 2 2 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -28,7 +26,6 @@ fn div_s1_regex_anchors_and_word_boundaries() {
 
 #[test]
 fn div_s1_regex_charset_multibyte_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range #<buffer *scratch*> 0 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -44,7 +41,6 @@ fn div_s1_regex_charset_multibyte_ranges() {
 
 #[test]
 fn div_s1_regex_many_capture_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"abcdefghi\" \"a\" \"i\" 20)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -62,7 +58,6 @@ fn div_s1_regex_many_capture_groups() {
 
 #[test]
 fn div_s1_compare_buffer_substrings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (0 -3)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"
@@ -85,7 +80,6 @@ fn div_s1_compare_buffer_substrings() {
 
 #[test]
 fn div_s1_string_lessp_mixed_unibyte_multibyte() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil nil t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r####"

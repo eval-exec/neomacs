@@ -6,13 +6,11 @@
 //! :allocation :class, slot-boundp, class-of/child-of-class-p/same-class-p.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // --- defclass, make-instance, slot access -----------------------------------
 
 #[test]
 fn div_eo_defclass_make_instance_accessor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument symbol 'name slot)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -28,7 +26,6 @@ fn div_eo_defclass_make_instance_accessor() {
 
 #[test]
 fn div_eo_initform_evaluation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument symbol 'count slot)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -43,7 +40,6 @@ fn div_eo_initform_evaluation() {
 
 #[test]
 fn div_eo_reader_writer_accessor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (cl-no-applicable-method set-s 9 #s(neo-rwa 5))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -60,7 +56,6 @@ fn div_eo_reader_writer_accessor() {
 
 #[test]
 fn div_eo_slot_boundp_unbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -76,7 +71,6 @@ fn div_eo_slot_boundp_unbound() {
 
 #[test]
 fn div_eo_slot_type_validation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (invalid-slot-type 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -93,7 +87,6 @@ fn div_eo_slot_type_validation() {
 
 #[test]
 fn div_eo_single_inheritance_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (10 20 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -111,7 +104,6 @@ fn div_eo_single_inheritance_slots() {
 
 #[test]
 fn div_eo_multiple_inheritance_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -130,7 +122,6 @@ fn div_eo_multiple_inheritance_slots() {
 
 #[test]
 fn div_eo_initform_inheritance_override() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:parent :child)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -145,7 +136,6 @@ fn div_eo_initform_inheritance_override() {
 
 #[test]
 fn div_eo_class_identity_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -164,7 +154,6 @@ fn div_eo_class_identity_predicates() {
 
 #[test]
 fn div_eo_class_of_and_find_class() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (neo-co t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -182,7 +171,6 @@ fn div_eo_class_of_and_find_class() {
 
 #[test]
 fn div_eo_method_primary_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (shape circle)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -200,7 +188,6 @@ fn div_eo_method_primary_dispatch() {
 
 #[test]
 fn div_eo_method_no_specializer_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (specialized unspecialized)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -217,7 +204,6 @@ fn div_eo_method_no_specializer_default() {
 
 #[test]
 fn div_eo_method_before_after_order() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:before :primary :after)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -237,7 +223,6 @@ fn div_eo_method_before_after_order() {
 
 #[test]
 fn div_eo_method_around_call_next_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:around primary)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -254,7 +239,6 @@ fn div_eo_method_around_call_next_method() {
 
 #[test]
 fn div_eo_method_call_next_method_no_next() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function next-method-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -271,7 +255,6 @@ fn div_eo_method_call_next_method_no_next() {
 
 #[test]
 fn div_eo_method_inherited_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK from-base""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -288,7 +271,6 @@ fn div_eo_method_inherited_dispatch() {
 
 #[test]
 fn div_eo_method_around_only_no_primary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (cl-no-primary-method neo-gao #s(neo-ao))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -304,7 +286,6 @@ fn div_eo_method_around_only_no_primary() {
 
 #[test]
 fn div_eo_static_method() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (cl-no-applicable-method neo-sm-doit neo-sm)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -321,7 +302,6 @@ fn div_eo_static_method() {
 
 #[test]
 fn div_eo_eql_specializer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (class-eql instance)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -341,7 +321,6 @@ fn div_eo_eql_specializer() {
 
 #[test]
 fn div_eo_class_allocation_shared() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (5 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -358,7 +337,6 @@ fn div_eo_class_allocation_shared() {
 
 #[test]
 fn div_eo_oset_default_changes_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument symbol 's slot)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -377,7 +355,6 @@ fn div_eo_oset_default_changes_default() {
 
 #[test]
 fn div_eo_with_slots_macro() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -392,7 +369,6 @@ fn div_eo_with_slots_macro() {
 
 #[test]
 fn div_eo_object_slots_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument symbolp #s(cl-slot-descriptor a 'eieio--unbound t nil))""#
     ]];
@@ -411,7 +387,6 @@ fn div_eo_object_slots_list() {
 
 #[test]
 fn div_eo_qualified_methods_accumulate_subclass() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:base :sub-after)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

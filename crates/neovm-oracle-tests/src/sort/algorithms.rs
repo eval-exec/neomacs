@@ -2,8 +2,6 @@
 //! multi-field comparators, stability verification, nested structure sorting,
 //! destructive mutation, descending order, Elisp merge sort, and group-by.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_sort_alg_string_less_predicate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(sort (list "zebra" "apple" "mango" "banana" "cherry" "apricot" "avocado")
                         'string<)"#;
     let expect = expect_test::expect![[
@@ -24,8 +20,6 @@ fn oracle_prop_sort_alg_string_less_predicate() {
 
 #[test]
 fn oracle_prop_sort_alg_string_less_case_sensitivity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // string< is case-sensitive: uppercase < lowercase in ASCII
     let form = r#"(sort (list "banana" "Apple" "cherry" "Banana" "apple" "Cherry")
                         'string<)"#;
@@ -41,8 +35,6 @@ fn oracle_prop_sort_alg_string_less_case_sensitivity() {
 
 #[test]
 fn oracle_prop_sort_alg_multi_field_comparator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort by department (string), then by salary (descending), then by name
     let form = r#"(let ((employees
                     (list '("engineering" 90000 "Carol")
@@ -74,8 +66,6 @@ fn oracle_prop_sort_alg_multi_field_comparator() {
 
 #[test]
 fn oracle_prop_sort_alg_stability_indexed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pair each element with its original index, sort by value,
     // then verify oracle and neovm agree on tie-breaking order
     let form = "(let ((data '((3 . 0) (1 . 1) (4 . 2) (1 . 3) (5 . 4)
@@ -90,8 +80,6 @@ fn oracle_prop_sort_alg_stability_indexed() {
 
 #[test]
 fn oracle_prop_sort_alg_stability_string_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort words by first character only; words starting with same char
     // should maintain relative order if the sort is stable
     let form = r#"(sort (list "cat" "apple" "ant" "banana" "cherry" "avocado" "blueberry")
@@ -109,8 +97,6 @@ fn oracle_prop_sort_alg_stability_string_groups() {
 
 #[test]
 fn oracle_prop_sort_alg_alist_by_nested_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort alist of (name . (score . grade)) by score then grade
     let form = r#"(let ((students
                     '((alice . (85 . b))
@@ -139,8 +125,6 @@ fn oracle_prop_sort_alg_alist_by_nested_value() {
 
 #[test]
 fn oracle_prop_sort_alg_destructive_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // sort destructively modifies its input; we test the result pointer
     // and that the sorted result is correct
     let form = "(let* ((original (list 5 3 1 4 2))
@@ -163,8 +147,6 @@ fn oracle_prop_sort_alg_destructive_mutation() {
 
 #[test]
 fn oracle_prop_sort_alg_ascending_then_reverse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((data (list 3 1 4 1 5 9 2 6 5 3 5)))
                   (nreverse (sort data '<)))";
     let expect = expect_test::expect![[r#""OK (9 6 5 5 5 4 3 3 2 1 1)""#]];
@@ -177,8 +159,6 @@ fn oracle_prop_sort_alg_ascending_then_reverse() {
 
 #[test]
 fn oracle_prop_sort_alg_elisp_merge_sort() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement merge sort from scratch and verify it matches built-in sort
     let form = "(progn
   (fset 'neovm--test-merge
@@ -229,8 +209,6 @@ fn oracle_prop_sort_alg_elisp_merge_sort() {
 
 #[test]
 fn oracle_prop_sort_alg_group_by_consecutive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sort then group consecutive equal elements
     let form = "(let ((group-consecutive
                        (lambda (lst key-fn)

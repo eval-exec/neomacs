@@ -4,8 +4,6 @@
 //! tokenizer implementation, word boundary detection, and complex multi-pass
 //! scanning patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_skip_chars_advanced_combined_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multiple overlapping ranges and individual chars in one spec
     let form = r#"(with-temp-buffer
                     (insert "aZ9_-.$!rest")
@@ -32,8 +28,6 @@ fn oracle_prop_skip_chars_advanced_combined_ranges() {
 
 #[test]
 fn oracle_prop_skip_chars_advanced_hex_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Skip valid hex digits
     let form = r#"(with-temp-buffer
                     (insert "0xDEADbeef42XYZ")
@@ -52,8 +46,6 @@ fn oracle_prop_skip_chars_advanced_hex_range() {
 
 #[test]
 fn oracle_prop_skip_chars_advanced_negation_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Skip everything that is NOT a delimiter (parentheses, brackets, braces, comma, semicolon)
     let form = r#"(with-temp-buffer
                     (insert "hello_world.foo(bar, baz)")
@@ -69,8 +61,6 @@ fn oracle_prop_skip_chars_advanced_negation_complex() {
 
 #[test]
 fn oracle_prop_skip_chars_advanced_negation_newline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Skip to end of line (everything except newline)
     let form = r#"(with-temp-buffer
                     (insert "first line content\nsecond line\nthird")
@@ -95,8 +85,6 @@ fn oracle_prop_skip_chars_advanced_negation_newline() {
 
 #[test]
 fn oracle_prop_skip_chars_advanced_return_count() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify skip-chars-forward returns exact number of characters skipped,
     // and skip-chars-backward returns negative count
     let form = r#"(with-temp-buffer
@@ -125,8 +113,6 @@ fn oracle_prop_skip_chars_advanced_return_count() {
 
 #[test]
 fn oracle_prop_skip_chars_backward_from_end_with_limit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Skip backward from point-max, but respect limit parameter
     let form = r#"(with-temp-buffer
                     (insert "prefix===suffix")
@@ -156,8 +142,6 @@ fn oracle_prop_skip_chars_backward_from_end_with_limit() {
 
 #[test]
 fn oracle_prop_skip_chars_advanced_expression_tokenizer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Tokenize a mathematical expression into numbers, operators, parens, identifiers
     // Uses a function defined with fset + cleanup with fmakunbound
     let form = r#"(progn
@@ -233,8 +217,6 @@ fn oracle_prop_skip_chars_advanced_expression_tokenizer() {
 
 #[test]
 fn oracle_prop_skip_chars_advanced_word_boundary_detection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Detect word boundaries and extract words with their boundary types
     // (start-of-buffer, after-space, after-punctuation, etc.)
     let form = r#"(progn
@@ -277,8 +259,6 @@ fn oracle_prop_skip_chars_advanced_word_boundary_detection() {
 
 #[test]
 fn oracle_prop_skip_chars_advanced_special_chars_in_set() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test skip-chars with backslash, caret in non-first position, closing bracket
     let form = r#"(with-temp-buffer
                     (insert "abc^def^ghi rest")
@@ -306,8 +286,6 @@ fn oracle_prop_skip_chars_advanced_special_chars_in_set() {
 
 #[test]
 fn oracle_prop_skip_chars_advanced_balanced_scan() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Scan for balanced parentheses using skip-chars to find delimiters,
     // then manually track nesting depth
     let form = r#"(with-temp-buffer

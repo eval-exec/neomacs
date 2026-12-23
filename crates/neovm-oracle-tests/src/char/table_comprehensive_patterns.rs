@@ -4,8 +4,6 @@
 //! `char-table-extra-slot`, `set-char-table-extra-slot`, inheritance via parent,
 //! range-based mapping, and char-table used as category/syntax tables.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_char_table_comprehensive_map_single_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((ct (make-char-table 'generic nil))
       (result nil))
   ;; Set individual chars
@@ -46,8 +42,6 @@ fn oracle_prop_char_table_comprehensive_map_single_chars() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_map_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((ct (make-char-table 'generic nil))
       (result nil))
   ;; Set a contiguous range
@@ -76,8 +70,6 @@ fn oracle_prop_char_table_comprehensive_map_ranges() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_extra_slots_multi() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // syntax-table subtype provides 3 extra slots
     let form = r#"(let ((ct (make-char-table 'syntax-table nil)))
   ;; Set extra slots
@@ -108,8 +100,6 @@ fn oracle_prop_char_table_comprehensive_extra_slots_multi() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_deep_parent_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((root (make-char-table 'generic nil))
       (l1 (make-char-table 'generic nil))
       (l2 (make-char-table 'generic nil))
@@ -158,8 +148,6 @@ fn oracle_prop_char_table_comprehensive_deep_parent_chain() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_nil_inheritance_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // In Emacs, nil in the child does NOT mask parent (nil means "not set"),
     // so the parent's value is inherited. Only an explicit non-nil value overrides.
     let form = r#"(let ((parent (make-char-table 'generic nil))
@@ -189,8 +177,6 @@ fn oracle_prop_char_table_comprehensive_nil_inheritance_semantics() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_map_with_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((ct (make-char-table 'generic 'base))
       (count 0))
   ;; Override a few chars
@@ -219,8 +205,6 @@ fn oracle_prop_char_table_comprehensive_map_with_default() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_subtypes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Various subtypes
   (char-table-subtype (make-char-table 'generic))
@@ -246,8 +230,6 @@ fn oracle_prop_char_table_comprehensive_subtypes() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_transliteration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((ct (make-char-table 'generic nil)))
   ;; Build a Caesar cipher shift-3
   (let ((i 0))
@@ -295,8 +277,6 @@ fn oracle_prop_char_table_comprehensive_transliteration() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_unicode_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((ct (make-char-table 'generic 'unknown)))
   ;; ASCII control chars
   (set-char-table-range ct '(0 . 31) 'control)
@@ -341,8 +321,6 @@ fn oracle_prop_char_table_comprehensive_unicode_ranges() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_scoring_function() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use a char-table to assign "scrabble-like" scores per letter, then score words
     let form = r#"(progn
   (fset 'neovm--ct-build-scores
@@ -404,8 +382,6 @@ fn oracle_prop_char_table_comprehensive_scoring_function() {
 
 #[test]
 fn oracle_prop_char_table_comprehensive_map_filter() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((ct (make-char-table 'generic nil))
       (vowels nil)
       (consonants nil))

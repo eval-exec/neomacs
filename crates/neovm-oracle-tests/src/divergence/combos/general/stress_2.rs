@@ -1,12 +1,9 @@
 //! Divergence tests: combinatorial stress - narrow+undo+overlay+marker.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_combo_narrow_undo_overlay_marker() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (5 3 7 \"ABCXEFGHIJ\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -35,8 +32,6 @@ fn divergence_combo_narrow_undo_overlay_marker() {
 
 #[test]
 fn divergence_combo_insert_delete_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"0123456789\" \"012345678\" \"012345678\")""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -56,8 +51,6 @@ fn divergence_combo_insert_delete_loop() {
 
 #[test]
 fn divergence_combo_save_excursion_kill_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"ABXYZFGHIJ\" 6)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -77,8 +70,6 @@ fn divergence_combo_save_excursion_kill_insert() {
 
 #[test]
 fn divergence_combo_prop_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (error \"Changes to be undone are outside visible portion of buffer\")""#
     ]];
@@ -104,8 +95,6 @@ fn divergence_combo_prop_narrow_undo() {
 
 #[test]
 fn divergence_combo_many_overlays_insert_delete() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((2 10 14) (5 11 18) 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -127,8 +116,6 @@ fn divergence_combo_many_overlays_insert_delete() {
 
 #[test]
 fn divergence_combo_marker_insert_type() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument markerp t)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -147,8 +134,6 @@ fn divergence_combo_marker_insert_type() {
 
 #[test]
 fn divergence_combo_hash_table_lambda_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable counter)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let ((ht (make-hash-table :test 'eq))
@@ -165,8 +150,6 @@ fn divergence_combo_hash_table_lambda_closure() {
 
 #[test]
 fn divergence_combo_read_eval_print_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((a b) 12 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let* ((forms '("(+ 1 2)" "(* 3 4)" "(list 'a 'b)"))
@@ -180,8 +163,6 @@ fn divergence_combo_read_eval_print_loop() {
 
 #[test]
 fn divergence_combo_setq_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2 3 4 3 4 4)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(let (a b c)
@@ -195,8 +176,6 @@ fn divergence_combo_setq_multiple() {
 
 #[test]
 fn divergence_combo_condition_case_nested_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (inner-caught (error \"inner error\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(condition-case outer

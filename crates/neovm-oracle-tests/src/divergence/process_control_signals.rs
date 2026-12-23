@@ -3,12 +3,9 @@
 //! plus the signal-0 no-op divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn proc_kill_process() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (signal (9 15))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-kp-xxx" nil "sleep" "30")))
@@ -22,8 +19,6 @@ fn proc_kill_process() {
 
 #[test]
 fn proc_signal_process_numeric() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (signal 9)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-sn9-xxx" nil "sleep" "30")))
@@ -37,8 +32,6 @@ fn proc_signal_process_numeric() {
 
 #[test]
 fn proc_running_child_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ok""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((proc (start-process "neo-rc-xxx" nil "sleep" "30")))
@@ -51,8 +44,6 @@ fn proc_running_child_p() {
 
 #[test]
 fn proc_list_system_processes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ps (list-system-processes)))
@@ -68,8 +59,6 @@ fn proc_list_system_processes() {
 
 #[test]
 fn proc_attributes_self() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((attrs (process-attributes (emacs-pid))))
@@ -80,8 +69,6 @@ fn proc_attributes_self() {
 
 #[test]
 fn divergence_signal_process_signal0_noop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (before (run open listen connect stop) ret 0 after (run open listen connect stop) status run)""#
     ]];

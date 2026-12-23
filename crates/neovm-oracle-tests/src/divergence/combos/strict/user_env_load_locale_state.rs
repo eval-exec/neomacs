@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_g0_user_identity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function user-mail-address)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_g0_user_identity() {
 
 #[test]
 fn div_g0_file_paths_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"[ORACLE-PROJECT-ROOT]/crates/neovm-oracle-tests/\" \"[SESSION-TMPDIR]/\" t t t)""#
     ]];
@@ -45,7 +42,6 @@ fn div_g0_file_paths_state() {
 
 #[test]
 fn div_g0_doc_directory() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK t
@@ -62,7 +58,6 @@ fn div_g0_doc_directory() {
 
 #[test]
 fn div_g0_load_state() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // `load-suffixes' is a build fact: on Darwin configure sets
     // DYNAMIC_LIB_SUFFIX to ".dylib" (configure.ac:5028) and `init_lread'
     // conses MODULES_SUFFIX and MODULES_SECONDARY_SUFFIX onto ".elc"
@@ -81,7 +76,6 @@ fn div_g0_load_state() {
 
 #[test]
 fn div_g0_locale_and_coding_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"UTF-8\" utf-8-unix utf-8-unix utf-8-unix)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -96,7 +90,6 @@ fn div_g0_locale_and_coding_default() {
 
 #[test]
 fn div_g0_emacs_state_safe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // `system-type' is one of the host facts GNU itself reports differently
     // per platform (`gnu/linux' vs `darwin'); the shapes around it are
     // stable.  Derive all four values from the local GNU at run time.
@@ -112,7 +105,6 @@ fn div_g0_emacs_state_safe() {
 
 #[test]
 fn div_g0_system_configuration_triple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // GNU records the configure-time `config.guess` triple.  On GNU/Linux
     // that is the canonical system triple (`x86_64-pc-linux-gnu`); on Darwin
     // config.guess appends the build host's kernel release
@@ -145,7 +137,6 @@ system-configuration
 
 #[test]
 fn div_g0_environment_exported_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t t)""#]];
     // getenv presence checks only (NOT process-environment ordering/content,
     // which trivially differs between the two processes and would dump the

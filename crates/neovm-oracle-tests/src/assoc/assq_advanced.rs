@@ -3,8 +3,6 @@
 //! Tests `assoc` with TESTFN, `assq` vs `assoc` differences, `rassoc`,
 //! `rassq`, `assoc-default`, nested alists, and complex alist patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_assoc_with_testfn() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // assoc accepts an optional TESTFN for custom comparison
     let form = r#"(list
                    ;; Default: uses equal
@@ -47,8 +43,6 @@ fn oracle_prop_assoc_with_testfn() {
 
 #[test]
 fn oracle_prop_assq_vs_assoc_key_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // assq uses eq (identity), assoc uses equal (structural)
     let form = r#"(let ((alist '(("alpha" . 1) ("beta" . 2) ("gamma" . 3))))
                     (list
@@ -80,8 +74,6 @@ fn oracle_prop_assq_vs_assoc_key_types() {
 
 #[test]
 fn oracle_prop_rassoc_rassq_reverse_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // rassoc searches by value (cdr) using equal; rassq uses eq
     let form = r#"(let ((alist '((a . "alpha") (b . "beta") (c . "gamma")
                                   (d . "delta") (e . "alpha"))))
@@ -113,8 +105,6 @@ fn oracle_prop_rassoc_rassq_reverse_lookup() {
 
 #[test]
 fn oracle_prop_assoc_default_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // assoc-default returns the cdr of the found pair, or a default value
     let form = r#"(list
                    ;; Basic: returns cdr of found pair
@@ -143,8 +133,6 @@ fn oracle_prop_assoc_default_behavior() {
 
 #[test]
 fn oracle_prop_nested_alist_lookups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Two-level nested alist: outer keys map to inner alists
     let form = r#"(let ((db '((users . ((alice . ((age . 30) (role . admin)))
                                          (bob . ((age . 25) (role . user)))))
@@ -184,8 +172,6 @@ fn oracle_prop_nested_alist_lookups() {
 
 #[test]
 fn oracle_prop_alist_multimap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multimap: each key can map to multiple values stored as a list
     let form = r#"(let ((mm-add nil)
                         (mm-get nil)
@@ -248,8 +234,6 @@ fn oracle_prop_alist_multimap() {
 
 #[test]
 fn oracle_prop_alist_merge_strategies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two alists with different conflict resolution strategies
     let form = r#"(let ((alist-merge nil))
                     ;; Merge alists: strategy is 'left, 'right, or a function
@@ -305,8 +289,6 @@ fn oracle_prop_alist_merge_strategies() {
 
 #[test]
 fn oracle_prop_alist_query_engine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple query engine over a list of alist records
     let form = r#"(let ((records '(((name . "Alice") (age . 30) (dept . "eng"))
                                    ((name . "Bob") (age . 25) (dept . "eng"))

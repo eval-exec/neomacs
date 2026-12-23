@@ -2,8 +2,6 @@
 //! default N, explicit N, edge cases (N >= length), destructive vs
 //! non-destructive behavior, sliding window, and queue trim patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nbutlast_butlast_default_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (butlast '(1 2 3 4 5))
   (butlast '(a b))
@@ -34,8 +30,6 @@ fn oracle_prop_nbutlast_butlast_default_n() {
 
 #[test]
 fn oracle_prop_nbutlast_butlast_explicit_n() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (butlast '(1 2 3 4 5) 0)
   (butlast '(1 2 3 4 5) 1)
@@ -52,8 +46,6 @@ fn oracle_prop_nbutlast_butlast_explicit_n() {
 
 #[test]
 fn oracle_prop_nbutlast_butlast_n_exceeds_length() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   (butlast '(1 2 3) 3)
   (butlast '(1 2 3) 4)
@@ -75,8 +67,6 @@ fn oracle_prop_nbutlast_butlast_n_exceeds_length() {
 
 #[test]
 fn oracle_prop_nbutlast_destructive_behavior() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // nbutlast destructively truncates the list in place.
     // The original variable still points to the head, which is now shortened.
     let form = r#"(let ((data (list 1 2 3 4 5)))
@@ -107,8 +97,6 @@ fn oracle_prop_nbutlast_destructive_behavior() {
 
 #[test]
 fn oracle_prop_nbutlast_butlast_vs_nbutlast_comparison() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((make-test-list (lambda () (list 1 2 3 4 5 6 7))))
   ;; butlast: original unchanged
   (let ((a (funcall make-test-list)))
@@ -140,8 +128,6 @@ fn oracle_prop_nbutlast_butlast_vs_nbutlast_comparison() {
 
 #[test]
 fn oracle_prop_nbutlast_sliding_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a sliding window of fixed size over a stream of values.
     // Window maintains the N most recent items. When a new item arrives,
     // the oldest (first) is dropped via cdr and the new one appended.
@@ -197,8 +183,6 @@ fn oracle_prop_nbutlast_sliding_window() {
 
 #[test]
 fn oracle_prop_nbutlast_queue_trim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A bounded queue that auto-trims when exceeding capacity.
     // Uses butlast to preview what trimming would look like,
     // then nbutlast to actually trim. Tracks trim history.
@@ -276,8 +260,6 @@ fn oracle_prop_nbutlast_queue_trim() {
 
 #[test]
 fn oracle_prop_nbutlast_butlast_nested_lists() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((nested '((1 2) (3 4) (5 6) (7 8) (9 10))))
   (list
    ;; butlast on list of lists

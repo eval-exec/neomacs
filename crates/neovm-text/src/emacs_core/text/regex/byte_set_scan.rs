@@ -26,14 +26,67 @@ const SMALL_SET_LIMIT: usize = 10;
 /// short regexp costs, so patterns used on short strings never pay it.
 const BUILD_AFTER_BYTES: usize = 64 * 1024;
 
+/// A 256-entry first-byte accept table paired with the lazy searcher derived
+/// from it.
+///
+/// Pairing the accept bitmap and its [`SmallSetSearcher`] in one type makes it
+/// impossible to mutate or replace the accept table without also resetting its
+/// lazily built Teddy searcher.
+///
+/// Threading assumption: part of one evaluator's `CompiledPattern`, like its
+/// other lazily derived searchers. The cells are deliberately not `Sync`.
+#[derive(Clone, Debug)]
+pub struct ByteSetTable {
+    accept: [bool; 256],
+    searcher: SmallSetSearcher,
+}
+
+impl Default for ByteSetTable {
+    fn default() -> Self {
+        Self::new([false; 256])
+    }
+}
+
+impl ByteSetTable {
+    /// Wrap a frozen 256-entry accept table with a fresh lazy searcher.
+    #[inline]
+    pub const fn new(accept: [bool; 256]) -> Self {
+        Self {
+            accept,
+            searcher: SmallSetSearcher::new(),
+        }
+    }
+
+    /// First byte of `hay` that this table admits.
+    #[inline(always)]
+    pub(super) fn find(&self, hay: &[u8]) -> Option<usize> {
+        self.searcher.find(hay, &self.accept)
+    }
+
+    #[cfg(test)]
+    pub(super) fn uses_teddy(&self) -> bool {
+        self.searcher.uses_teddy()
+    }
+}
+
+impl std::ops::Deref for ByteSetTable {
+    type Target = [bool; 256];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.accept
+    }
+}
+
 /// The searcher that belongs to one accept table, built by use.
 ///
-/// Whoever replaces the table must replace this too.
+/// Always owned inside [`ByteSetTable`] so replacing the table replaces this
+/// searcher as well.
 ///
 /// Threading assumption: part of one evaluator's `CompiledPattern`, like its
 /// other lazily derived searchers. The cells are deliberately not `Sync`.
 #[derive(Clone, Debug, Default)]
-pub(super) struct SmallSetSearcher {
+struct SmallSetSearcher {
     /// Bytes scanned with the table so far, up to `BUILD_AFTER_BYTES`.
     scanned: Cell<usize>,
     /// `Some(None)`: the set is unsuitable, stay with the table.
@@ -41,9 +94,16 @@ pub(super) struct SmallSetSearcher {
 }
 
 impl SmallSetSearcher {
+    const fn new() -> Self {
+        Self {
+            scanned: Cell::new(0),
+            teddy: OnceCell::new(),
+        }
+    }
+
     /// First byte of HAY that ACCEPT, this searcher's table, admits.
     #[inline(always)]
-    pub(super) fn find(&self, hay: &[u8], accept: &[bool; 256]) -> Option<usize> {
+    fn find(&self, hay: &[u8], accept: &[bool; 256]) -> Option<usize> {
         // Only this loop is worth inlining into a search: it finds most
         // candidates of a pattern whose first bytes are common.
         for (at, &byte) in hay.iter().take(SINGLE_BYTES).enumerate() {
@@ -90,7 +150,7 @@ impl SmallSetSearcher {
     }
 
     #[cfg(test)]
-    pub(super) fn uses_teddy(&self) -> bool {
+    fn uses_teddy(&self) -> bool {
         matches!(self.teddy.get(), Some(Some(_)))
     }
 }
@@ -102,20 +162,21 @@ fn build(accept: &[bool; 256]) -> Option<Prefilter> {
         .filter(|&byte| accept[usize::from(byte)])
         .map(|byte| [byte])
         .collect();
-    if needles.len() > SMALL_SET_LIMIT || !teddy_supported() {
+    if needles.is_empty() || needles.len() > SMALL_SET_LIMIT || !teddy_supported() {
         return None;
     }
+    let prefilter = Prefilter::new(MatchKind::LeftmostFirst, &needles)?;
     tracing::debug!(
         target: "neovm::regex",
         accepted_bytes = needles.len(),
         "small first-byte set: Teddy"
     );
-    Prefilter::new(MatchKind::LeftmostFirst, &needles)
+    Some(prefilter)
 }
 
 /// Without these instructions `Prefilter` would fall back to testing a table
 /// one byte at a time, which is slower than [`position_in_blocks`].
-fn teddy_supported() -> bool {
+pub(super) fn teddy_supported() -> bool {
     #[cfg(target_arch = "x86_64")]
     let supported = std::arch::is_x86_feature_detected!("ssse3");
     #[cfg(not(target_arch = "x86_64"))]

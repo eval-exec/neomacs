@@ -1,15 +1,11 @@
 //! Oracle parity tests for `re-search-forward`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use proptest::prelude::*;
 
 use crate::common::{ORACLE_PROP_CASES, assert_err_kind, assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_re_search_forward_basics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 8""#]];
     let (oracle_ret, neovm_ret) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (erase-buffer) (insert "abc xyz") (goto-char 1) (re-search-forward "xyz"))"#,
@@ -27,8 +23,6 @@ fn oracle_prop_re_search_forward_basics() {
 
 #[test]
 fn oracle_prop_re_search_forward_wrong_type_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument stringp 1)""#]];
     let (oracle, neovm) =
         crate::common::eval_oracle_and_neovm_expect("(re-search-forward 1)", expect);
@@ -37,8 +31,6 @@ fn oracle_prop_re_search_forward_wrong_type_error() {
 
 #[test]
 fn oracle_prop_re_search_forward_multibyte_match_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r####"(progn (erase-buffer) (insert "αβc") (goto-char 1) (re-search-forward "c") (list (match-beginning 0) (match-end 0) (point)))"####;
     let expect = expect_test::expect![[r#""OK (3 4 4)""#]];
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
@@ -52,8 +44,6 @@ proptest! {
     fn oracle_prop_re_search_forward_returns_match_end(
         n in 0usize..20usize,
     ) {
-        return_if_neovm_enable_oracle_proptest_not_set!(Ok(()));
-
         let haystack = format!("{}abc", "b".repeat(n));
         let form = format!(
             r#"(progn (erase-buffer) (insert "{}") (goto-char 1) (re-search-forward "abc"))"#,

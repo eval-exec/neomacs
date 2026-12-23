@@ -4,11 +4,8 @@
 //! charset-list.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_charset_decode_encode_roundtrip() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (decode-char 'iso-8859-1 233)
       (encode-char ?é 'iso-8859-1)
@@ -26,7 +23,6 @@ fn div_v8_charset_decode_encode_roundtrip() {
 
 #[test]
 fn div_v8_char_charset_p_charset_priority() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (char-charset ?a)
       (char-charset ?é)
@@ -50,7 +46,6 @@ fn div_v8_char_charset_p_charset_priority() {
 
 #[test]
 fn div_v8_charset_list_dimension_plane() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (charset-dimension 'ascii)
       (charset-dimension 'iso-8859-1)

@@ -3,11 +3,9 @@
 //! `nconc`/`append`, `cl-defgeneric` with `:documentation`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx305_cl_generic_with_context_major_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:elisp-mode :text-mode :default)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -32,7 +30,6 @@ fn div_cx305_cl_generic_with_context_major_mode() {
 
 #[test]
 fn div_cx305_cl_generic_method_combination_nconc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -52,7 +49,6 @@ fn div_cx305_cl_generic_method_combination_nconc() {
 
 #[test]
 fn div_cx305_cl_generic_method_combination_append() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored error)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_cx305_cl_generic_method_combination_append() {
 
 #[test]
 fn div_cx305_cl_generic_with_documentation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"Documentation for the generic function.\\n\\n(fn OBJ)\" :str)""#
     ]];
@@ -96,7 +91,6 @@ fn div_cx305_cl_generic_with_documentation() {
 
 #[test]
 fn div_cx305_cl_generic_call_next_method_deep_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -121,7 +115,6 @@ fn div_cx305_cl_generic_call_next_method_deep_chain() {
 
 #[test]
 fn div_cx305_cl_generic_find_method_query() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -143,7 +136,6 @@ fn div_cx305_cl_generic_find_method_query() {
 
 #[test]
 fn div_cx305_cl_generic_around_with_call_next_through_3_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:around-l1 . :primary-l1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -168,7 +160,6 @@ fn div_cx305_cl_generic_around_with_call_next_through_3_levels() {
 
 #[test]
 fn div_cx305_cl_generic_keyword_and_optional_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((\"test\" nil nil) (\"test\" :opt-val nil) (\"test\" :opt-val :m))""#
     ]];
@@ -191,7 +182,6 @@ fn div_cx305_cl_generic_keyword_and_optional_combined() {
 
 #[test]
 fn div_cx305_cl_generic_no_applicable_returns_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :caught-no-applicable""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -211,7 +201,6 @@ fn div_cx305_cl_generic_no_applicable_returns_error() {
 
 #[test]
 fn div_cx305_cl_generic_with_marker_overlay_undo_narrow_mega() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored void-function)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

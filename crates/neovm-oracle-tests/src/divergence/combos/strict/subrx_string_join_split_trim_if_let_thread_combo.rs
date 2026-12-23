@@ -3,11 +3,8 @@
 //! if-let/when-let, and thread-first/thread-last.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_subrx_string_join_split_trim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'subr-x)
 (list (string-join '("a" "b" "c") "-")
@@ -32,7 +29,6 @@ fn div_v8_subrx_string_join_split_trim() {
 
 #[test]
 fn div_v8_subrx_if_let_when_let_thread() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'subr-x)
 (list (if-let ((x 5)) (* x 2) 'else)
@@ -50,7 +46,6 @@ fn div_v8_subrx_if_let_when_let_thread() {
 
 #[test]
 fn div_v8_subrx_hash_table_keys_values_emptiness() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'subr-x)
 (let ((h (make-hash-table :test 'equal)))

@@ -5,11 +5,10 @@
 //! integrate, org-babel with :results org-indent, and
 //! org-footnote-all-labels cross-check.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn combo71_babel_load_in_session() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:load-in-session-fbound t :load-file-fbound t :lob-ingest-fbound t)""#
     ]];
@@ -28,7 +27,6 @@ fn combo71_babel_load_in_session() {
 
 #[test]
 fn combo71_agenda_to_appt() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:to-appt-fbound t :appt-time-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -43,7 +41,6 @@ fn combo71_agenda_to_appt() {
 
 #[test]
 fn combo71_element_cache_sync() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:sync-fbound t) (:cache-active-fbound t) (:headlines 4))""#
     ]];
@@ -69,7 +66,6 @@ fn combo71_element_cache_sync() {
 
 #[test]
 fn combo71_property_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:values-fbound t) (:colors (\"red\" \"blue\")))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -93,7 +89,6 @@ fn combo71_property_values() {
 
 #[test]
 fn combo71_indent_refresh() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:refresh-fbound t :indent-fbound t :add-prop-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -110,7 +105,6 @@ fn combo71_indent_refresh() {
 
 #[test]
 fn combo71_timer_item_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:item-fbound t :pause-fbound t :change-times-fbound t)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -127,7 +121,6 @@ fn combo71_timer_item_repeat() {
 
 #[test]
 fn combo71_cycle_include_lists_integrate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((:after-fold nil) (:vis-items 0) (:all-items 4))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -151,7 +144,6 @@ fn combo71_cycle_include_lists_integrate() {
 
 #[test]
 fn combo71_babel_results_org_indent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (((\"a\" \"b\") (\"c\" \"d\")) (:table-count 1))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -170,7 +162,6 @@ fn combo71_babel_results_org_indent() {
 
 #[test]
 fn combo71_footnote_all_labels_crosscheck() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((:ref-labels (\"1\" \"2\" \"3\")) (:def-labels (\"1\" \"2\" \"3\")) (:unique-ref-labels nil))""#
     ]];
@@ -196,7 +187,6 @@ fn combo71_footnote_all_labels_crosscheck() {
 
 #[test]
 fn combo71_export_dispatch_info() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (:dispatch-fbound t :backends (odt latex icalendar html ascii) :backend-count 5)""#
     ]];

@@ -11,13 +11,10 @@
 //! hidden-buffer exclusion, deletion, non-vector replacement, the internal
 //! state used by a nil VARIABLE, and the error boundaries.
 
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn frame_or_buffer_changed_p_tracks_gnu_state_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"(let ((var 'neb-frame-buffer-state) visible hidden)
   (unwind-protect
       (progn
@@ -72,7 +69,6 @@ fn frame_or_buffer_changed_p_tracks_gnu_state_vector() {
 /// hidden buffer still grows the reallocated vector by exactly three slots.
 #[test]
 fn hidden_buffers_are_counted_in_the_state_vector_size() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"(let ((var 'neb-hidden-size-state) hidden delta)
   (unwind-protect
       (progn
@@ -94,7 +90,6 @@ fn hidden_buffers_are_counted_in_the_state_vector_size() {
 
 #[test]
 fn ibuffer_auto_mode_initializes_its_state_vector() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     // ibuf-ext.el:402 initializes the state vector by calling
     // frame-or-buffer-changed-p with ibuffer-auto-buffers-changed.
     let form = r##"(progn

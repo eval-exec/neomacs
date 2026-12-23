@@ -2,12 +2,9 @@
 //! Tests character infrastructure operations across table types.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_make_char_table_and_aref_aset_range() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (word word word digit digit nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -30,8 +27,6 @@ fn deficiency_make_char_table_and_aref_aset_range() {
 
 #[test]
 fn deficiency_char_table_range_set_and_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (override base digit base #^[base nil category-table #^^[3 0 base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base digit base base base base base base base base base base base base base base base base alpha base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base] #^^[1 0 #^^[2 0 #^^[3 0 base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base digit base base base base base base base base base base base base base base base base alpha base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base] base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base] base base base base base base base base base base base base base base base] base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base base])""#
     ]];
@@ -54,8 +49,6 @@ fn deficiency_char_table_range_set_and_parent() {
 
 #[test]
 fn deficiency_map_char_table_collects_all_ranges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -81,8 +74,6 @@ fn deficiency_map_char_table_collects_all_ranges() {
 
 #[test]
 fn deficiency_category_table_set_and_category_docstring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments define-category 4)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -104,8 +95,6 @@ fn deficiency_category_table_set_and_category_docstring() {
 
 #[test]
 fn deficiency_syntax_table_after_modify_syntax_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\\"w\\\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((st (copy-syntax-table (standard-syntax-table))))\n(with-syntax-table st\n(modify-syntax-entry ?$ \\\"w\\\")\n(modify-syntax-entry ?% \\\"w\\\")\n(list (char-syntax ?$)\n(char-syntax ?%)\n(char-syntax ?a)\n(char-syntax ?0)\n(char-syntax ? )))))",
@@ -115,8 +104,6 @@ fn deficiency_syntax_table_after_modify_syntax_entry() {
 
 #[test]
 fn deficiency_char_table_extra_slots_access() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (args-out-of-range #^[0 nil foo 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] 0)""#
     ]];
@@ -135,8 +122,6 @@ fn deficiency_char_table_extra_slots_access() {
 
 #[test]
 fn deficiency_char_table_default_value_and_p() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\\"string\\\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -154,8 +139,6 @@ fn deficiency_char_table_default_value_and_p() {
 
 #[test]
 fn deficiency_category_table_merge_two_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable \\\"Alpha\\\")""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -177,8 +160,6 @@ fn deficiency_category_table_merge_two_tables() {
 
 #[test]
 fn deficiency_optimize_char_table_with_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (2 letter lower nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -200,8 +181,6 @@ fn deficiency_optimize_char_table_with_default() {
 
 #[test]
 fn deficiency_char_table_with_multibyte_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (japanese cyrillic nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

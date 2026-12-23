@@ -4,12 +4,9 @@
 //! overlay changes, text property changes, and narrowing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_deep_undo_edit_overlay_tp_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -91,8 +88,6 @@ fn combo_eieio_deep_undo_edit_overlay_tp_chain() {
 
 #[test]
 fn combo_eieio_deep_undo_narrow_interleave() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -176,8 +171,6 @@ fn combo_eieio_deep_undo_narrow_interleave() {
 
 #[test]
 fn combo_eieio_deep_undo_multi_ov_evaporate_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function overlay-live-p)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -279,8 +272,6 @@ fn combo_eieio_deep_undo_multi_ov_evaporate_chain() {
 
 #[test]
 fn combo_eieio_deep_undo_buflocal_tp_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -361,8 +352,6 @@ fn combo_eieio_deep_undo_buflocal_tp_restore() {
 
 #[test]
 fn combo_eieio_deep_undo_marker_advance_stay_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

@@ -3,8 +3,6 @@
 //! hash table inversion, merging with conflict resolution, grouping entries,
 //! and nested maphash operations.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_maphash_collect_keys_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // maphash iterates over all entries, collecting keys and values into
     // separate sorted lists, and also computing aggregate statistics.
     let form = r#"(let ((h (make-hash-table :test 'equal)))
@@ -56,8 +52,6 @@ fn oracle_prop_maphash_collect_keys_values() {
 
 #[test]
 fn oracle_prop_maphash_return_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // maphash always returns nil regardless of hash table content or function body
     let form = r#"(let ((h1 (make-hash-table))
                         (h2 (make-hash-table)))
@@ -82,8 +76,6 @@ fn oracle_prop_maphash_return_value() {
 
 #[test]
 fn oracle_prop_maphash_count_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use maphash to count entries matching various predicates:
     // even values, keys starting with certain prefix, values above threshold
     let form = r#"(let ((h (make-hash-table :test 'equal)))
@@ -126,8 +118,6 @@ fn oracle_prop_maphash_count_predicates() {
 
 #[test]
 fn oracle_prop_maphash_invert_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build an inverted hash table where original values become keys
     // and original keys become values. Also handle the case where
     // multiple keys map to the same value (collect into list).
@@ -169,8 +159,6 @@ fn oracle_prop_maphash_invert_hash_table() {
 
 #[test]
 fn oracle_prop_maphash_merge_with_conflict_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two hash tables with different conflict resolution strategies:
     // keep-first, keep-second, sum, max
     let form = r#"(progn
@@ -234,8 +222,6 @@ RESOLVE is a function (lambda (key val1 val2) -> merged-val)."
 
 #[test]
 fn oracle_prop_maphash_group_entries() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Group hash table entries by a derived key (e.g., value range buckets)
     let form = r#"(let ((scores (make-hash-table)))
                     (puthash 'alice 92 scores)
@@ -287,8 +273,6 @@ fn oracle_prop_maphash_group_entries() {
 
 #[test]
 fn oracle_prop_maphash_nested_hash_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a hash of hashes (department -> (employee -> salary)),
     // then use nested maphash to compute department-level and
     // company-level statistics.
@@ -349,8 +333,6 @@ fn oracle_prop_maphash_nested_hash_tables() {
 
 #[test]
 fn oracle_prop_maphash_histogram_statistics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a frequency histogram from a list, then use maphash to find
     // the mode (most frequent value) and compute distribution statistics.
     let form = r#"(let ((data '(3 1 4 1 5 9 2 6 5 3 5 8 9 7 9 3 2 3 8 4))
@@ -396,8 +378,6 @@ fn oracle_prop_maphash_histogram_statistics() {
 
 #[test]
 fn oracle_prop_maphash_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use hash tables as sets and implement set operations via maphash:
     // union, intersection, difference, symmetric-difference
     let form = r#"(progn
@@ -492,8 +472,6 @@ fn oracle_prop_maphash_set_operations() {
 
 #[test]
 fn oracle_prop_maphash_does_not_pin_remhashed_visited_entries_across_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((ht (make-hash-table :test 'eq))
       (obs (make-hash-table :test 'eq :weakness 'key))
       (seen 0)

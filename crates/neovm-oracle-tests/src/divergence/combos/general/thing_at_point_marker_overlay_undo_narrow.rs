@@ -7,12 +7,9 @@
 //! and buffer positions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_thing_at_point_sexp_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // sexp at point with markers/overlays; undo after edit.
     crate::common::assert_oracle_parity_expect(
@@ -50,8 +47,6 @@ fn combo_thing_at_point_sexp_marker_overlay_undo() {
 
 #[test]
 fn combo_thing_at_point_symbol_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 23 31)""#]];
     // symbol at point with markers/overlays; undo after edit.
     crate::common::assert_oracle_parity_expect(
@@ -91,8 +86,6 @@ fn combo_thing_at_point_symbol_marker_overlay_undo() {
 
 #[test]
 fn combo_thing_at_point_word_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 27 35)""#]];
     // word at point with markers/overlays; undo after edit.
     crate::common::assert_oracle_parity_expect(
@@ -134,8 +127,6 @@ fn combo_thing_at_point_word_marker_overlay_undo() {
 
 #[test]
 fn combo_thing_at_point_line_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // line at point with markers/overlays; undo after edit.
     crate::common::assert_oracle_parity_expect(
@@ -175,8 +166,6 @@ fn combo_thing_at_point_line_marker_overlay_undo() {
 
 #[test]
 fn combo_thing_at_point_narrow_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument listp t)""#]];
     // thing-at-point in narrowed buffer; undo after edit.
     crate::common::assert_oracle_parity_expect(

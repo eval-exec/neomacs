@@ -6,12 +6,9 @@
 //! `define-symbol-props` entries.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_symbol_file_reads_load_history_for_core_and_custom_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((load-history
        '(("/tmp/neomacs-oracle-symbol-file-a.el"
@@ -44,8 +41,6 @@ fn oracle_symbol_file_reads_load_history_for_core_and_custom_types() {
 
 #[test]
 fn oracle_symbol_file_autoload_uses_locate_library_not_raw_file_name() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -66,8 +61,6 @@ fn oracle_symbol_file_autoload_uses_locate_library_not_raw_file_name() {
 
 #[test]
 fn oracle_symbol_file_accepts_non_symbol_and_native_arg() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((load-history
        '(("/tmp/neomacs-oracle-symbol-file-native.el"

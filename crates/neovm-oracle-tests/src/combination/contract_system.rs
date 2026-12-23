@@ -4,8 +4,6 @@
 //! functions, contract violation detection, contract inheritance (composition),
 //! and contract-checked data structures.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::assert_oracle_parity;
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_contract_basic_pre_post() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a contract system that wraps functions with pre/post conditions.
     // Violations produce (violation . message), successes return (ok . value).
     let form = r#"(progn
@@ -98,8 +94,6 @@ fn oracle_prop_contract_basic_pre_post() {
 
 #[test]
 fn oracle_prop_contract_invariant_sorted_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A sorted list container with an invariant that elements are always
     // in non-decreasing order. All mutations check the invariant.
     let form = r#"(let ((make-sorted-list nil)
@@ -208,8 +202,6 @@ fn oracle_prop_contract_invariant_sorted_list() {
 
 #[test]
 fn oracle_prop_contract_inheritance_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Base contracts can be composed: a derived contract inherits all
     // preconditions and postconditions from parent contracts plus its own.
     let form = r#"(progn
@@ -310,8 +302,6 @@ fn oracle_prop_contract_inheritance_composition() {
 
 #[test]
 fn oracle_prop_contract_checked_stack() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A stack with contracts: push requires non-nil value, pop requires non-empty,
     // size invariant checked after every operation.
     let form = r#"(let ((make-stack nil)
@@ -414,8 +404,6 @@ fn oracle_prop_contract_checked_stack() {
 
 #[test]
 fn oracle_prop_contract_registry_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A registry that stores named contracts and can apply them.
     // Supports registering, looking up, and composing contracts by name.
     let form = r#"(progn
@@ -519,8 +507,6 @@ fn oracle_prop_contract_registry_system() {
 
 #[test]
 fn oracle_prop_contract_validated_record() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A record system where each field has a type/validation contract.
     // Setting a field checks the contract. Building a complete record
     // checks all required fields are present.
@@ -613,8 +599,6 @@ fn oracle_prop_contract_validated_record() {
 
 #[test]
 fn oracle_prop_contract_pipeline_stages() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // A data processing pipeline where each stage has input/output contracts.
     // Data flows through stages; any contract violation halts the pipeline.
     let form = r#"(let ((make-stage nil)

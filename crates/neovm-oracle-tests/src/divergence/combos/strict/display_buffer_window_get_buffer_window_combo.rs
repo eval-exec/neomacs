@@ -3,11 +3,8 @@
 //! display-buffer-base-action, and window-edges consistency.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_display_buffer_get_buffer_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((buf (get-buffer-create " *probe-dba*")))
   (unwind-protect
@@ -26,7 +23,6 @@ fn div_v8_display_buffer_get_buffer_window() {
 
 #[test]
 fn div_v8_display_buffer_pop_up_frame_action() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((buf (get-buffer-create " *probe-dbf*")))
   (unwind-protect
@@ -46,7 +42,6 @@ fn div_v8_display_buffer_pop_up_frame_action() {
 
 #[test]
 fn div_v8_get_buffer_window_list_all_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((buf (get-buffer-create " *probe-gbwl*")))
   (unwind-protect

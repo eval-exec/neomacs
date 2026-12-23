@@ -4,12 +4,9 @@
 //! list per bucket in obarray order, preserving each bucket's symbol chain.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_internal_obarray_buckets_shape_contents_and_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((ob (make-vector 3 0)))
   (intern "alpha" ob)

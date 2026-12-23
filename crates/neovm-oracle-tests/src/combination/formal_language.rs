@@ -4,8 +4,6 @@
 //! grammar parsing (CYK algorithm), Chomsky normal form conversion,
 //! language recognition and classification.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_formal_lang_dfa_parity() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // DFA that accepts binary strings with even number of 1s
     let form = r#"(progn
   (fset 'neovm--fl-dfa-make
@@ -97,8 +93,6 @@ fn oracle_prop_formal_lang_dfa_parity() {
 
 #[test]
 fn oracle_prop_formal_lang_nfa_to_dfa() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; NFA transitions: hash-table of (state . symbol) -> list-of-states
   ;; Epsilon transitions: (state . eps) -> list-of-states
@@ -231,8 +225,6 @@ fn oracle_prop_formal_lang_nfa_to_dfa() {
 
 #[test]
 fn oracle_prop_formal_lang_thompson_construction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Thompson's construction for a simplified regex AST:
   ;; (lit c)        - literal character
@@ -371,8 +363,6 @@ fn oracle_prop_formal_lang_thompson_construction() {
 
 #[test]
 fn oracle_prop_formal_lang_cyk_parser() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; CYK algorithm for a grammar in Chomsky Normal Form (CNF)
   ;; Grammar rules as list of (lhs . rhs) where rhs is either:
@@ -473,8 +463,6 @@ fn oracle_prop_formal_lang_cyk_parser() {
 
 #[test]
 fn oracle_prop_formal_lang_cnf_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Convert a simple grammar to CNF
   ;; Input rules: (lhs . (sym1 sym2 ...)) where syms are terminals (chars) or nonterminals (symbols)
@@ -575,8 +563,6 @@ fn oracle_prop_formal_lang_cnf_conversion() {
 
 #[test]
 fn oracle_prop_formal_lang_recognition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Recognizers for different formal language types
 
@@ -685,8 +671,6 @@ fn oracle_prop_formal_lang_recognition() {
 
 #[test]
 fn oracle_prop_formal_lang_first_follow_sets() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Compute FIRST sets for a grammar
   ;; Grammar: list of (lhs . (rhs-symbols...))

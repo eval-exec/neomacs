@@ -1407,6 +1407,56 @@ impl GraphicalFaceRequest {
     }
 }
 
+/// Typed resolution of the optional `DISPLAY` argument to
+/// `display-supports-face-attributes-p` (`src/xfaces.c:5748-5766`).
+enum FaceSupportDisplayTarget {
+    SelectedFrame,
+    LiveFrame(FrameId),
+    DeadFrame(Value),
+    DisplayName(Value),
+}
+
+impl FaceSupportDisplayTarget {
+    fn from_arg(eval: &neovm_eval::emacs_core::eval::Context, arg: Option<&Value>) -> Self {
+        match arg {
+            None => Self::SelectedFrame,
+            Some(display) if display.is_nil() => Self::SelectedFrame,
+            Some(display) if display.is_frame() => match display
+                .as_frame_id()
+                .map(FrameId)
+                .filter(|id| eval.frame_manager().get(*id).is_some())
+            {
+                Some(id) => Self::LiveFrame(id),
+                None => Self::DeadFrame(*display),
+            },
+            Some(display) => Self::DisplayName(*display),
+        }
+    }
+
+    fn resolve(
+        self,
+        eval: &neovm_eval::emacs_core::eval::Context,
+    ) -> Result<Option<FrameId>, Flow> {
+        match self {
+            Self::SelectedFrame => Ok(eval.frame_manager().selected_frame().map(|frame| frame.id)),
+            Self::LiveFrame(id) => Ok(Some(id)),
+            Self::DeadFrame(display) => Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("frame-live-p"), display],
+            )),
+            Self::DisplayName(display) => {
+                use crate::window::DisplayFrameExt;
+                Ok(eval.frame_manager().frame_list().into_iter().find(|id| {
+                    eval.frame_manager()
+                        .get(*id)
+                        .and_then(|frame| frame.parameter("display"))
+                        .is_some_and(|param| neovm_value::value::equal_value(&param, &display, 0))
+                }))
+            }
+        }
+    }
+}
+
 /// Context-aware variant of `display-supports-face-attributes-p`.
 ///
 /// Emacs accepts broad argument shapes here in batch mode and still returns
@@ -1416,32 +1466,18 @@ pub fn builtin_display_supports_face_attributes_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    expect_args_range("display-supports-face-attributes-p", &args, 1, 2)?;
-    let Some(attributes) = neovm_value::value::list_to_vec(&args[0]) else {
-        return Ok(Value::NIL);
-    };
-    if let Some(display) = args.get(1)
-        && display.is_frame()
-        && !eval
-            .builtin_var_value_by_name("noninteractive")
-            .is_some_and(|v| !v.is_nil())
-        && display
-            .as_frame_id()
-            .is_none_or(|id| eval.frame_manager().get(FrameId(id)).is_none())
+    expect_args_range("display-supports-face-attributes-p", args, 1, 2)?;
+    if eval
+        .builtin_var_value_by_name("noninteractive")
+        .is_some_and(|v| !v.is_nil())
     {
-        // GNU `Fdisplay_supports_face_attributes_p` (src/xfaces.c:5750,5765):
-        // when DISPLAY is a frame, run CHECK_LIVE_FRAME.
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("frame-live-p"), *display],
-        ));
+        // GNU `Fdisplay_supports_face_attributes_p` (`src/xfaces.c:5742-5746`):
+        // return nil immediately in batch mode before resolving frames or
+        // evaluating `merge_face_ref` (including `:height` callbacks).
+        return Ok(Value::NIL);
     }
-    let Some(frame_id) = args
-        .get(1)
-        .filter(|display| !display.is_nil())
-        .and_then(|display| display.as_frame_id())
-        .map(FrameId)
-        .or_else(|| eval.frame_manager().selected_frame().map(|frame| frame.id))
+
+    let Some(frame_id) = FaceSupportDisplayTarget::from_arg(eval, args.get(1)).resolve(eval)?
     else {
         return Ok(Value::NIL);
     };
@@ -1453,18 +1489,21 @@ pub fn builtin_display_supports_face_attributes_p(
         return Ok(Value::NIL);
     };
 
-    // GNU realizes the requested attributes over the frame's default face,
-    // then verifies that the selected font both differs from the default and
-    // reasonably matches the request (`gui_supports_face_attributes_p`,
-    // xfaces.c).  Keep font selection behind DisplayHost: core owns GNU face
-    // semantics while the GUI host owns the platform font database.
+    // GNU merges `attributes` through `merge_face_ref` (src/xfaces.c:5770) so
+    // any face-ref shape works — flat plists `'(:box t)`, nested lists of
+    // face-refs `'((:box t))` (as `face-spec-set-match-display` passes for
+    // `(supports (:box t))`), named face symbols `'bold`, `:inherit`, and
+    // legacy `(foreground-color . "...")` conses.
+    let requested_lface = crate::emacs_core::xfaces::face_ref::merge_face_ref_for_frame(
+        eval,
+        Some(frame_id),
+        args[0],
+    )?;
     let default_face = eval.face_table().resolve("default");
     let platform_colors = eval.live_platform_colors_arc();
-    let requested_attributes = crate::face::Face::from_plist_realized_with_platform(
+    let requested_attributes = requested_lface.to_runtime_face(
         "anonymous",
-        &attributes,
-        None,
-        &platform_colors,
+        crate::emacs_core::xfaces::FaceColorResolver::Standard(&platform_colors),
     );
     let requested_face = default_face.merge(&requested_attributes);
     let graphical_request = GraphicalFaceRequest::from_faces(&default_face, &requested_attributes);

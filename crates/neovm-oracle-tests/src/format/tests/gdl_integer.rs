@@ -1,9 +1,7 @@
 //! Lane GDL: GNU editfns.c numeric conversion and format parsing regressions.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn gdl_nonfinite_radix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn (require 'bytecomp) (list
 (let (out) (dolist (x '(1.0e+INF -1.0e+INF 0.0e+NaN -0.0e+NaN)) (dolist (fmt '("%x" "%o" "%X" "%b" "%B")) (push (condition-case e (format fmt x) (error e)) out))) (list (nreverse out) (condition-case e (format-message "%x" 1.0e+INF) (error e)) (format "%x" 1e30)))
@@ -28,7 +26,6 @@ fn gdl_nonfinite_radix() {
 
 #[test]
 fn gdl_width_bound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
 (progn (require 'bytecomp) (list
 (list (condition-case e (format "%2305843009213693952s" "a") (error e)) (condition-case e (format "%9223372036854775807d" 12) (error e)) (condition-case e (format "%99999999999999999999s" "a") (error e)))
@@ -128,7 +125,6 @@ fn gdl_width_bound() {
 
 #[test]
 fn gdl_saturating_counts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn (require 'bytecomp) (list
 (list (condition-case e (format "%99999999999999999999$s" 1) (error e)) (condition-case e (format "%18446744073709551616$s" 1) (error e)) (condition-case e (format "%99999999999999999999$s %s" 1 2) (error e)) (format "%.99999999999999999999s" "a") (format "%.18446744073709551616s" "a"))
@@ -148,7 +144,6 @@ fn gdl_saturating_counts() {
 
 #[test]
 fn gdl_bignum_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn (require 'bytecomp) (list
 (let ((b (- (expt 2 70)))) (list (format "%.30d" b) (format "%.23d" b) (format "%.30x" b) (format "%#.30x" b) (format "%.5d" -12) (format "%.30d" (- b)) (format "%030d" b)))
@@ -169,7 +164,6 @@ fn gdl_bignum_precision() {
 
 #[test]
 fn gdl_decimal_float() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"(list
 (progn (require 'bytecomp) (list
 (list (format "%.0d" 0.5) (format "%.0d" -0.0) (format "%5.0d|" 0.3) (format "%+.0d" 0.3) (format "%.0i" 0.9) (format "%.0d" 0) (format "%+d" 1.0e+INF) (format "%05d" -1.0e+INF) (format "%d" -0.0e+NaN) (format "%.3d" 1.0e+INF) (format "%.4d" -0.0e+NaN) (format "%.5d" -12.9) (format "%08d" 0.5))
@@ -205,7 +199,6 @@ fn gdl_decimal_float() {
 
 #[test]
 fn gdl_zero_string_precision() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn (require 'bytecomp) (list
 (list (format "%.0s|" "\u200B") (format "%.0s|" "\n") (format "%.0s|" "abc") (format "%3.0s|" (propertize "\u200B" 'face 'bold)) (format "%.1s|" "\u200Ba") (format "%.0s|" (unibyte-string 10 255)) (text-properties-at 0 (format "%.0s|" (propertize "\u200B" 'face 'bold))))

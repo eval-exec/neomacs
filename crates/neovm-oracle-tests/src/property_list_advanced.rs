@@ -2,8 +2,6 @@
 //! `symbol-plist`, `setplist`, property lists as metadata stores,
 //! and complex plist manipulation patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_symbol_plist_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (put 'neovm--test-plist-sym 'color 'red)
                   (put 'neovm--test-plist-sym 'size 42)
@@ -30,8 +26,6 @@ fn oracle_prop_symbol_plist_basic() {
 
 #[test]
 fn oracle_prop_setplist_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(progn
                   (put 'neovm--test-setplist 'old-prop 'old-val)
                   (setplist 'neovm--test-setplist '(new-prop new-val))
@@ -49,8 +43,6 @@ fn oracle_prop_setplist_replace() {
 
 #[test]
 fn oracle_prop_plist_keyword_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((pl '(:name \"Alice\" :age 30 :active t)))
                   (list (plist-get pl :name)
                         (plist-get pl :age)
@@ -62,8 +54,6 @@ fn oracle_prop_plist_keyword_keys() {
 
 #[test]
 fn oracle_prop_plist_put_creates_and_updates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((pl nil))
                   (setq pl (plist-put pl :a 1))
                   (setq pl (plist-put pl :b 2))
@@ -77,8 +67,6 @@ fn oracle_prop_plist_put_creates_and_updates() {
 
 #[test]
 fn oracle_prop_plist_member_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = "(let ((pl '(:x 1 :y 2 :z 3)))
                   (list (plist-member pl :x)
                         (plist-member pl :y)
@@ -93,8 +81,6 @@ fn oracle_prop_plist_member_check() {
 
 #[test]
 fn oracle_prop_plist_merge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Merge two plists (second overrides first)
     let form = "(let ((plist-merge
                        (lambda (base override)
@@ -116,8 +102,6 @@ fn oracle_prop_plist_merge() {
 
 #[test]
 fn oracle_prop_plist_select_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Select specific keys from a plist
     let form = "(let ((plist-select
                        (lambda (pl keys)
@@ -137,8 +121,6 @@ fn oracle_prop_plist_select_keys() {
 
 #[test]
 fn oracle_prop_plist_to_alist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert between plist and alist
     let form = "(let ((plist-to-alist
                        (lambda (pl)
@@ -171,8 +153,6 @@ fn oracle_prop_plist_to_alist() {
 
 #[test]
 fn oracle_prop_plist_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Find differences between two plists
     let form = "(let ((plist-diff
                        (lambda (old new)
@@ -203,8 +183,6 @@ fn oracle_prop_plist_diff() {
 
 #[test]
 fn oracle_prop_plist_as_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use plist as configuration with defaults and validation
     let form = r#"(let ((defaults '(:host "localhost" :port 8080
                                     :debug nil :timeout 30))

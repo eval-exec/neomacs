@@ -1,6 +1,5 @@
 //! GNU optional defaults across source, funcall, apply and byte-code callers.
 //! ITU is off; byte-code witnesses do not claim native JIT entry.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn check(form: &str, expected: expect_test::Expect) {
     crate::common::assert_oracle_parity_under_envs_expect(
@@ -24,7 +23,6 @@ fn check(form: &str, expected: expect_test::Expect) {
 // Pinned GNU lread.c:2513-2560; fns.c:1543-1569; bytecode.c:750-822
 #[test]
 fn optional_reader_nil_end_adapters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[r#""OK (t (x . 1) (x . 1) (x . 1) (x . 1) (x . 1))""#]];
     check(
         r##"(progn
@@ -46,7 +44,6 @@ fn optional_reader_nil_end_adapters() {
 // Pinned GNU floatfns.c:103-122; bytecode.c:750-822
 #[test]
 fn optional_atan_nil_adapters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[r#""OK (t t t t t t)""#]];
     check(
         r##"(progn
@@ -67,7 +64,6 @@ fn optional_atan_nil_adapters() {
 // Pinned GNU floatfns.c:234-256; bytecode.c:750-822
 #[test]
 fn optional_log_nil_adapters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[r#""OK (t t t t t t)""#]];
     check(
         r##"(progn
@@ -88,7 +84,6 @@ fn optional_log_nil_adapters() {
 // Pinned GNU floatfns.c:77-81,103-122,234-256
 #[test]
 fn optional_number_invalid_nonnil_preserves_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[
         r#""OK ((wrong-type-argument numberp invalid-option) (wrong-type-argument numberp invalid-option) (wrong-type-argument numberp invalid-option) (wrong-type-argument numberp invalid-option) (wrong-type-argument numberp invalid-option) (wrong-type-argument numberp invalid-option))""#
     ]];
@@ -113,7 +108,6 @@ fn optional_number_invalid_nonnil_preserves_errors() {
 // Pinned GNU lread.c:2513-2560; fns.c:1543-1569
 #[test]
 fn optional_reader_unicode_negative_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[r#""OK ((42 . 5) (42 . 5) (éλ . 2) (42 . 5) (éλ . 2))""#]];
     check(
         r##"(let ((text "éλ 42 z"))
@@ -129,7 +123,6 @@ fn optional_reader_unicode_negative_bounds() {
 // Pinned GNU lread.c:2552-2560; fns.c:1543-1569
 #[test]
 fn optional_reader_invalid_bounds_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[
         r#""OK ((wrong-type-argument integerp bad) (wrong-type-argument integerp bad) (args-out-of-range \"abc\" -4 nil) (args-out-of-range \"abc\" nil 4) (args-out-of-range \"abc\" 2 1))""#
     ]];
@@ -147,7 +140,6 @@ fn optional_reader_invalid_bounds_types() {
 // Pinned GNU fns.c:1543-1574 checks both index types before combined bounds.
 #[test]
 fn optional_reader_checks_end_type_before_start_bounds() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[
         r#""OK ((wrong-type-argument integerp bad-end) (wrong-type-argument integerp bad-end) (wrong-type-argument integerp bad-start) (args-out-of-range \"abc\" -4 nil))""#
     ]];
@@ -164,7 +156,6 @@ fn optional_reader_checks_end_type_before_start_bounds() {
 // Pinned GNU fns.c:1543-1635
 #[test]
 fn optional_substring_nil_bounds_vector_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[r#""OK (\"éλz\" \"λz\" \"λ\" [a b c] [b c] \"éλz\")""#]];
     check(
         r##"(list (substring "éλz" nil nil)
@@ -180,7 +171,6 @@ fn optional_substring_nil_bounds_vector_control() {
 // Pinned GNU search.c:370-399,442-478
 #[test]
 fn optional_string_match_nil_start_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[r#""OK (1 1 1 1 2)""#]];
     check(
         r##"(list (string-match "b" "abc")
@@ -194,7 +184,6 @@ fn optional_string_match_nil_start_control() {
 // Pinned GNU subr.el:5843-5866; fns.c:1577-1615
 #[test]
 fn optional_match_string_nil_vector_error_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected =
         expect_test::expect![[r#""OK ((\"b\" \"b\" \"b\") [b] (wrong-type-argument arrayp 1))""#]];
     check(
@@ -214,7 +203,6 @@ fn optional_match_string_nil_vector_error_control() {
 // Pinned GNU fns.c:2442-2506,2469-2476
 #[test]
 fn optional_sort_supplied_nil_distinction_control() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expected = expect_test::expect![[r#""OK ((1 2) (2 1) (1 2) (1 2))""#]];
     check(
         r##"(let ((copy (list 2 1)) (in-place (list 2 1)))
@@ -227,7 +215,6 @@ fn optional_sort_supplied_nil_distinction_control() {
 // Preservation control: GNU and unchanged C0 both passed before 0b.
 #[test]
 fn optional_number_required_validation_precedes_optional() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     check(
         r###"(list
  (condition-case err (atan 'bad-required 'bad-option) (error err))

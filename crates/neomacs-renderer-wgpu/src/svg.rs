@@ -729,9 +729,8 @@ fn svg_options(
     } else {
         defaults.default_size
     };
-    usvg::Options {
+    let mut options = usvg::Options {
         dpi: DEFAULT_DPI as f32,
-        fontdb: shared_font_database(),
         image_href_resolver: restricted_image_href_resolver(resources),
         default_size,
         // GNU image.c installs this same face rule before both intrinsic
@@ -754,14 +753,12 @@ fn svg_options(
             format!("svg{{font-family:\"{escaped_family}\";font-size:{pixel_size}px;}}")
         }),
         ..defaults
-    }
-}
-
-/// The current native catalog publication's database. A font installed
-/// while Neomacs runs reaches SVG text on the next render after the monitor
-/// publishes it.
-fn shared_font_database() -> Arc<usvg::fontdb::Database> {
-    neomacs_font_materializer::shared_system_font_database()
+    };
+    // The current native catalog publication's database. A font installed
+    // while Neomacs runs reaches SVG text on the next render after the
+    // monitor publishes it.
+    neomacs_font_materializer::share_system_font_database(&mut options.fontdb);
+    options
 }
 
 fn restricted_image_href_resolver(

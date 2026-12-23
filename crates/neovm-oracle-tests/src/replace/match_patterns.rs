@@ -6,8 +6,6 @@
 //! replacement patterns, back-reference replacement (\1, \2, \&, \\), and
 //! complex multi-pass replacement pipelines.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -16,8 +14,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_replace_match_newtext_plain_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Basic replace-match with only NEWTEXT provided, exercising string context
     // and buffer context, empty replacement, and replacement longer/shorter
     // than matched text.
@@ -69,8 +65,6 @@ fn oracle_prop_replace_match_newtext_plain_string() {
 
 #[test]
 fn oracle_prop_replace_match_fixedcase_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // FIXEDCASE=nil: Emacs tries to adapt replacement case to match.
     // FIXEDCASE=t: replacement used exactly as-is.
     // Test with all-upper, all-lower, capitalized, and mixed-case matches.
@@ -120,8 +114,6 @@ fn oracle_prop_replace_match_fixedcase_comprehensive() {
 
 #[test]
 fn oracle_prop_replace_match_literal_exhaustive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LITERAL=nil: \& -> whole match, \1..\9 -> groups, \\ -> literal backslash
     // LITERAL=t: backslashes not special at all
     let form = r#"(let ((s "foo-bar baz"))
@@ -155,8 +147,6 @@ fn oracle_prop_replace_match_literal_exhaustive() {
 
 #[test]
 fn oracle_prop_replace_match_string_param_buffer_vs_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When STRING=nil, replace-match modifies the current buffer.
     // When STRING is provided, it returns a new string.
     let form = r#"(let ((results nil))
@@ -200,8 +190,6 @@ fn oracle_prop_replace_match_string_param_buffer_vs_string() {
 
 #[test]
 fn oracle_prop_replace_match_subexp_all_groups() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test SUBEXP with 0 (whole match), 1, 2, 3 for a 3-group regex.
     // Also test that replacing a subexp preserves the rest of the match.
     let form = r#"(let ((results nil))
@@ -245,8 +233,6 @@ fn oracle_prop_replace_match_subexp_all_groups() {
 
 #[test]
 fn oracle_prop_replace_match_string_match_vs_re_search() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Verify that replace-match works identically after string-match
     // (string context) and re-search-forward (buffer context), producing
     // equivalent results for the same input and pattern.
@@ -288,8 +274,6 @@ fn oracle_prop_replace_match_string_match_vs_re_search() {
 
 #[test]
 fn oracle_prop_replace_match_fixedcase_literal_matrix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test all 4 combinations of FIXEDCASE x LITERAL for the same match.
     // FIXEDCASE=nil,LITERAL=nil: case-adapt + backslash expansion
     // FIXEDCASE=nil,LITERAL=t: case-adapt + literal backslash
@@ -331,8 +315,6 @@ fn oracle_prop_replace_match_fixedcase_literal_matrix() {
 
 #[test]
 fn oracle_prop_replace_match_backrefs_complex_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Multi-step pipeline: parse structured data, rearrange with backrefs,
     // and verify sequential replacements.
     let form = r#"(unwind-protect
@@ -394,8 +376,6 @@ fn oracle_prop_replace_match_backrefs_complex_pipeline() {
 
 #[test]
 fn oracle_prop_replace_match_iterative_buffer_replacement() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Replace all occurrences in a buffer iteratively, with different
     // replacement lengths, tracking position and count.
     let form = r#"(with-temp-buffer
@@ -430,8 +410,6 @@ fn oracle_prop_replace_match_iterative_buffer_replacement() {
 
 #[test]
 fn oracle_prop_replace_match_multipass_with_backref_and_subexp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Chain multiple replacement strategies: first do SUBEXP replacement,
     // then do backref replacement, verifying intermediate states.
     let form = r#"(let ((results nil))

@@ -6,12 +6,10 @@
 //! variable-watcher buffer-local, recursive-edit abort.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// load-history: recording of loaded files.
 #[test]
 fn div_cx441_load_history() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (listp load-history)
@@ -24,7 +22,6 @@ fn div_cx441_load_history() {
 /// read-circle: reading circular list notation.
 #[test]
 fn div_cx441_read_circle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 1 2 . #2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((read-circle t))
@@ -36,7 +33,6 @@ fn div_cx441_read_circle() {
 /// pcase with app and guard patterns.
 #[test]
 fn div_cx441_pcase_app_guard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK :high""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((v 5))
@@ -51,7 +47,6 @@ fn div_cx441_pcase_app_guard() {
 /// cl-loop across multiple collection types simultaneously.
 #[test]
 fn div_cx441_cl_loop_multi_collection() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((ht (make-hash-table :test 'equal)))
@@ -66,7 +61,6 @@ fn div_cx441_cl_loop_multi_collection() {
 /// sort with circular list detection (should error properly).
 #[test]
 fn div_cx441_sort_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK circular-list""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -81,7 +75,6 @@ fn div_cx441_sort_circular() {
 /// nconc with circular list (should error or handle gracefully).
 #[test]
 fn div_cx441_nconc_circular() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 2 3 . #2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(condition-case e
@@ -97,7 +90,6 @@ fn div_cx441_nconc_circular() {
 /// plist on malformed (non-proper) property lists.
 #[test]
 fn div_cx441_plist_malformed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case e (plist-get '(:a 1 :b) :b) (error (car e)))
@@ -109,7 +101,6 @@ fn div_cx441_plist_malformed() {
 /// setcar / setcdr on self-referential structures.
 #[test]
 fn div_cx441_setcar_setcdr_selfref() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((#1 2 3) 2 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((x (list 1 2 3)))
@@ -122,7 +113,6 @@ fn div_cx441_setcar_setcdr_selfref() {
 /// add-variable-watcher / remove-variable-watcher.
 #[test]
 fn div_cx441_add_variable_watcher() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((watched nil))
@@ -136,7 +126,6 @@ fn div_cx441_add_variable_watcher() {
 /// track-mouse in batch mode.
 #[test]
 fn div_cx441_track_mouse_batch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(r##"(track-mouse nil)"##, expect);
 }
@@ -144,7 +133,6 @@ fn div_cx441_track_mouse_batch() {
 /// condition-case with :success (Emacs 28+).
 #[test]
 fn div_cx441_condition_case_success() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-variable val)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (condition-case :success val (/ 6 2) (:success val))
@@ -156,7 +144,6 @@ fn div_cx441_condition_case_success() {
 /// key-parse with edge case inputs.
 #[test]
 fn div_cx441_key_parse_edge() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ([24 6] [M-C-return] [])""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(list (key-parse "C-x C-f")
@@ -169,7 +156,6 @@ fn div_cx441_key_parse_edge() {
 /// buffer-local-set-state / buffer-local-restore-state deeper.
 #[test]
 fn div_cx441_buffer_local_state_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-type-argument symbolp 'neo-cx441-s1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer
@@ -185,7 +171,6 @@ fn div_cx441_buffer_local_state_deep() {
 /// event-start/event-end on character event.
 #[test]
 fn div_cx441_event_start_end_char() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (t (#<window 1 on *scratch*> 1 (0 . 0) 0) (#<window 1 on *scratch*> 1 (0 . 0) 0))""#
     ]];
@@ -201,7 +186,6 @@ fn div_cx441_event_start_end_char() {
 /// format with %S on hash-table prints.
 #[test]
 fn div_cx441_format_S_hash_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r##""OK \"#s(hash-table test equal data (\\\"a\\\" 1))\"""##]];
     crate::common::assert_oracle_parity_expect(

@@ -4,12 +4,9 @@
 //! reaches a non-symbol function object, or hits an unbound function.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_prop_function_get_reads_direct_symbol_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -29,8 +26,6 @@ fn oracle_prop_function_get_reads_direct_symbol_property() {
 
 #[test]
 fn oracle_prop_function_get_follows_alias_chain_to_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -54,8 +49,6 @@ fn oracle_prop_function_get_follows_alias_chain_to_property() {
 
 #[test]
 fn oracle_prop_function_get_stops_at_first_symbol_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (progn
@@ -78,8 +71,6 @@ fn oracle_prop_function_get_stops_at_first_symbol_property() {
 
 #[test]
 fn oracle_prop_function_get_unbound_and_non_symbol_inputs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (unwind-protect
     (list

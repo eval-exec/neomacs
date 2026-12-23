@@ -3,8 +3,6 @@
 //! Tests all parameters, edge cases, and real-world combination patterns
 //! for these three primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_string_replace_basic_and_multiple() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic single replacement
   (string-replace "world" "Emacs" "hello world")
@@ -38,8 +34,6 @@ fn oracle_prop_string_replace_basic_and_multiple() {
 
 #[test]
 fn oracle_prop_string_replace_empty_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Replacing empty string inserts TOSTRING before every char and at end.
     // Replacing with empty string removes all occurrences.
     let form = r#"(list
@@ -63,8 +57,6 @@ fn oracle_prop_string_replace_empty_strings() {
 
 #[test]
 fn oracle_prop_string_replace_case_and_special_chars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Case-sensitive: should NOT replace
   (string-replace "HELLO" "bye" "hello world")
@@ -88,8 +80,6 @@ fn oracle_prop_string_replace_case_and_special_chars() {
 
 #[test]
 fn oracle_prop_string_search_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic search
   (string-search "world" "hello world")
@@ -117,8 +107,6 @@ fn oracle_prop_string_search_all_params() {
 
 #[test]
 fn oracle_prop_string_search_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Search in empty haystack
   (string-search "a" "")
@@ -144,8 +132,6 @@ fn oracle_prop_string_search_edge_cases() {
 
 #[test]
 fn oracle_prop_number_sequence_all_params() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic ascending
   (number-sequence 1 5)
@@ -173,8 +159,6 @@ fn oracle_prop_number_sequence_all_params() {
 
 #[test]
 fn oracle_prop_number_sequence_float_and_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Float increment
   (number-sequence 0.0 1.0 0.25)
@@ -200,8 +184,6 @@ fn oracle_prop_number_sequence_float_and_edge_cases() {
 
 #[test]
 fn oracle_prop_string_search_substring_parsing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse a simple key=value format using string-search and substring.
     let form = r#"(let ((parse-kv
          (lambda (str)

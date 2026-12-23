@@ -3,8 +3,6 @@
 //! Tests printing of various types, nested structures, dotted pairs,
 //! hash tables, special character escaping, and roundtrip serialization.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_prin1_adv_primitive_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Integers: zero, positive, negative, large
   (prin1-to-string 0)
@@ -52,8 +48,6 @@ fn oracle_prop_prin1_adv_primitive_types() {
 
 #[test]
 fn oracle_prop_prin1_adv_nested_lists_and_vectors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Simple list
   (prin1-to-string '(1 2 3))
@@ -90,8 +84,6 @@ fn oracle_prop_prin1_adv_nested_lists_and_vectors() {
 
 #[test]
 fn oracle_prop_prin1_adv_dotted_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Simple dotted pair
   (prin1-to-string '(a . b))
@@ -122,8 +114,6 @@ fn oracle_prop_prin1_adv_dotted_pairs() {
 
 #[test]
 fn oracle_prop_prin1_adv_hash_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Hash table printing format: verify that prin1-to-string produces
     // readable output and that key-value contents are correct
     let form = r#"(let ((h (make-hash-table :test 'equal)))
@@ -153,8 +143,6 @@ fn oracle_prop_prin1_adv_hash_tables() {
 
 #[test]
 fn oracle_prop_prin1_adv_special_char_escaping() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Newline
   (prin1-to-string "line1\nline2")
@@ -189,8 +177,6 @@ fn oracle_prop_prin1_adv_special_char_escaping() {
 
 #[test]
 fn oracle_prop_prin1_adv_noescape_argument() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // prin1-to-string takes optional NOESCAPE: when non-nil, acts like princ
     let form = r#"(list
   ;; With NOESCAPE=nil (default): readable output
@@ -223,8 +209,6 @@ fn oracle_prop_prin1_adv_noescape_argument() {
 
 #[test]
 fn oracle_prop_prin1_adv_roundtrip_complex_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build complex structures, serialize, deserialize, verify equality
     let form = r#"(let ((structures
          (list
@@ -263,8 +247,6 @@ fn oracle_prop_prin1_adv_roundtrip_complex_structures() {
 
 #[test]
 fn oracle_prop_prin1_adv_serialize_record_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Implement a record system, serialize all records, deserialize, verify
     let form = r#"(progn
   (fset 'neovm--test-make-record

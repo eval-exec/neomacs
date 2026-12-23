@@ -3,8 +3,6 @@
 //! unification for first-order logic, Skolemization, paramodulation
 //! for equality, Davis-Putnam procedure, and unit propagation.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_theorem_prover_cnf_conversion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert propositional formulas to CNF via:
     // 1. Eliminate implications (=> and <=>)
     // 2. Push negation inward (De Morgan, double negation)
@@ -132,8 +128,6 @@ fn oracle_prop_theorem_prover_cnf_conversion() {
 
 #[test]
 fn oracle_prop_theorem_prover_unification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Variable check: symbols starting with ?
   (fset 'neovm--tp-var-p
@@ -235,8 +229,6 @@ fn oracle_prop_theorem_prover_unification() {
 
 #[test]
 fn oracle_prop_theorem_prover_resolution() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Propositional resolution: given clauses as lists of literals
     // (integers), resolve on a complementary pair.
     let form = r#"(progn
@@ -317,8 +309,6 @@ fn oracle_prop_theorem_prover_resolution() {
 
 #[test]
 fn oracle_prop_theorem_prover_unit_propagation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Propagate a unit literal through all clauses:
   ;; - Remove clauses containing the literal (satisfied)
@@ -402,8 +392,6 @@ fn oracle_prop_theorem_prover_unit_propagation() {
 
 #[test]
 fn oracle_prop_theorem_prover_dpll() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--tp-propagate-unit
     (lambda (lit clauses)
@@ -505,8 +493,6 @@ fn oracle_prop_theorem_prover_dpll() {
 
 #[test]
 fn oracle_prop_theorem_prover_skolemization() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Skolemization replaces existentially quantified variables with
     // Skolem functions of the universally quantified variables in scope.
     let form = r#"(progn
@@ -593,8 +579,6 @@ fn oracle_prop_theorem_prover_skolemization() {
 
 #[test]
 fn oracle_prop_theorem_prover_paramodulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Paramodulation applies an equality s=t to rewrite a term
     // in another clause.
     let form = r#"(progn

@@ -12,12 +12,9 @@
 //! falls back to `8` (`indent.c:1265`, `SANE_TAB_WIDTH`).
 
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_compute_motion_prevhpos_stops_at_to_before_zv() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((truncate-partial-width-windows nil))
   (list
     (with-temp-buffer

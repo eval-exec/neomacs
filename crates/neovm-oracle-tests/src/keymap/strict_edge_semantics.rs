@@ -3,12 +3,10 @@
 //!
 //! GNU src/keymap.c.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_keymapp_on_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(keymapp (make-sparse-keymap))"#, expect);
@@ -17,7 +15,6 @@ fn oracle_keymapp_on_keymap() {
 
 #[test]
 fn oracle_keymapp_on_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(keymapp nil)"#, expect);
     assert_ok_eq("nil", &o, &n);
@@ -25,7 +22,6 @@ fn oracle_keymapp_on_nil() {
 
 #[test]
 fn oracle_make_sparse_keymap_creates_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) =
         crate::common::eval_oracle_and_neovm_expect(r#"(keymapp (make-sparse-keymap))"#, expect);
@@ -34,7 +30,6 @@ fn oracle_make_sparse_keymap_creates_keymap() {
 
 #[test]
 fn oracle_make_keymap_creates_keymap() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(r#"(keymapp (make-keymap))"#, expect);
     assert_ok_eq("t", &o, &n);
@@ -42,7 +37,6 @@ fn oracle_make_keymap_creates_keymap() {
 
 #[test]
 fn oracle_lookup_key_undefined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(lookup-key (make-sparse-keymap) "a")"#,
@@ -53,7 +47,6 @@ fn oracle_lookup_key_undefined() {
 
 #[test]
 fn oracle_define_key_and_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (let ((km (make-sparse-keymap))) (define-key km "a" 'forward-char) (commandp (lookup-key km "a"))))"#,
@@ -64,7 +57,6 @@ fn oracle_define_key_and_lookup() {
 
 #[test]
 fn oracle_keymap_parent_default_nil() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(keymap-parent (make-sparse-keymap))"#,
@@ -75,7 +67,6 @@ fn oracle_keymap_parent_default_nil() {
 
 #[test]
 fn oracle_set_keymap_parent_returns_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(progn (let ((child (make-sparse-keymap)) (parent (make-sparse-keymap))) (set-keymap-parent child parent) (eq parent (keymap-parent child))))"#,
@@ -86,7 +77,6 @@ fn oracle_set_keymap_parent_returns_parent() {
 
 #[test]
 fn oracle_define_key_on_composed_keymap_mutates_first_component() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (image-next-line nil image-next-line)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(let* ((parent (make-sparse-keymap))
@@ -104,7 +94,6 @@ fn oracle_define_key_on_composed_keymap_mutates_first_component() {
 
 #[test]
 fn oracle_define_key_on_inherited_composed_prefix_mutates_child_aux() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (doc-next-line image-next-line doc-next-line)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(let* ((special (make-sparse-keymap))
@@ -132,7 +121,6 @@ fn oracle_define_key_on_inherited_composed_prefix_mutates_child_aux() {
 
 #[test]
 fn oracle_define_key_character_range_binds_each_character() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (range-cmd range-cmd range-cmd nil)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(let ((map (make-sparse-keymap)))
@@ -148,7 +136,6 @@ fn oracle_define_key_character_range_binds_each_character() {
 
 #[test]
 fn oracle_define_key_character_range_replaces_existing_char_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (range-cmd range-cmd range-cmd nil)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(let ((map (make-sparse-keymap)))
@@ -166,7 +153,6 @@ fn oracle_define_key_character_range_replaces_existing_char_bindings() {
 
 #[test]
 fn oracle_define_key_remove_preserves_neighbor_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (a-cmd nil c-cmd)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(let ((map (make-sparse-keymap)))
@@ -184,7 +170,6 @@ fn oracle_define_key_remove_preserves_neighbor_bindings() {
 
 #[test]
 fn oracle_keymap_symbol_modifier_order_is_canonical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (symbol-cmd symbol-cmd)""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(
         r#"(let ((map (make-sparse-keymap)))
@@ -199,7 +184,6 @@ fn oracle_keymap_symbol_modifier_order_is_canonical() {
 /// Parent filter evaluation may collect a freshly resolved child prefix.
 #[test]
 fn oracle_keymap_parent_filter_collection_preserves_ephemeral_child_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((child (make-sparse-keymap))
       (parent (make-sparse-keymap)))
@@ -230,7 +214,6 @@ fn oracle_keymap_parent_filter_collection_preserves_ephemeral_child_prefix() {
 /// A later composed member's filter may collect an earlier prefix result.
 #[test]
 fn oracle_keymap_composed_filter_collection_preserves_ephemeral_member_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((child (make-sparse-keymap))
       (parent (make-sparse-keymap)))

@@ -6,12 +6,9 @@
 //! nil via the same binder syntax as `let`/`let*`.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_letrec_macroexpansion_rewrite_shapes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (macroexpand
@@ -37,8 +34,6 @@ fn oracle_letrec_macroexpansion_rewrite_shapes() {
 
 #[test]
 fn oracle_letrec_runtime_omitted_initializers_and_scope() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (letrec ((a (lambda () (funcall c)))
@@ -62,8 +57,6 @@ fn oracle_letrec_runtime_omitted_initializers_and_scope() {
 
 #[test]
 fn oracle_letrec_nonrecursive_rewrite_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (macroexpand '(letrec () 1 2 3))

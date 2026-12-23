@@ -4,8 +4,6 @@
 //! IP address packing/unpacking, color channel extraction, and combined
 //! bitwise algorithm patterns.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ash_power_of_two_generation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Use ash to generate powers of two, verify against expt
     let form = r#"(let ((results nil))
   (dotimes (i 20)
@@ -38,8 +34,6 @@ fn oracle_prop_ash_power_of_two_generation() {
 
 #[test]
 fn oracle_prop_ash_right_shift_sign_extension() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Arithmetic right shift preserves sign (sign extension)
     let form = r#"(list
   ;; Positive values: right shift fills with 0
@@ -66,8 +60,6 @@ fn oracle_prop_ash_right_shift_sign_extension() {
 
 #[test]
 fn oracle_prop_ash_multiply_divide_equivalence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // ash left by n == multiply by 2^n (for positive values)
     // ash right by n == floor division by 2^n
     let form = r#"(let ((test-vals '(0 1 7 42 100 255 1000 65535))
@@ -95,8 +87,6 @@ fn oracle_prop_ash_multiply_divide_equivalence() {
 
 #[test]
 fn oracle_prop_bitfield_pack_unpack_rgb() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pack and unpack RGB color channels into a single integer
     // Format: 0x00RRGGBB
     let form = r#"(progn
@@ -160,8 +150,6 @@ fn oracle_prop_bitfield_pack_unpack_rgb() {
 
 #[test]
 fn oracle_prop_bitfield_ip_address_manipulation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pack/unpack IPv4 addresses as 32-bit integers, compute subnet masks
     let form = r#"(progn
   (fset 'neovm--test-ip-pack
@@ -236,8 +224,6 @@ fn oracle_prop_bitfield_ip_address_manipulation() {
 
 #[test]
 fn oracle_prop_bitmask_permission_system() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Unix-like permission system using bitmasks
     let form = r#"(progn
   ;; Permission bits
@@ -342,8 +328,6 @@ fn oracle_prop_bitmask_permission_system() {
 
 #[test]
 fn oracle_prop_bitwise_algorithms_combined() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   ;; Bit reversal of an 8-bit value
   (fset 'neovm--test-reverse-bits8
@@ -456,8 +440,6 @@ fn oracle_prop_bitwise_algorithms_combined() {
 
 #[test]
 fn oracle_prop_bitwise_boolean_algebra() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((a #xABCD)
       (b #x1234)
       (c #xFF00))
@@ -530,8 +512,6 @@ fn oracle_prop_bitwise_boolean_algebra() {
 
 #[test]
 fn oracle_prop_bitfield_date_packing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Pack year (12 bits), month (4 bits), day (5 bits), hour (5 bits),
     // minute (6 bits) into a single integer
     let form = r#"(progn

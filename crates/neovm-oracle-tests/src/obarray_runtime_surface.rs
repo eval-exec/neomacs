@@ -13,13 +13,10 @@
 
 use crate::common::assert_oracle_deviation_with_env_expect;
 use crate::common::assert_oracle_parity_expect;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 /// Spellings GNU interns from its fonts / C features / coding / face startup.
 #[test]
 fn oracle_prop_runtime_interned_boot_spellings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Sans Serif: faces.el's face-font-family-alternatives setter interning
     // each family string (src/xfaces.c:5877). lcms2: C
     // `Fprovide (intern_c_string ...)` (src/lcms.c:601). reverse-italic /
@@ -53,8 +50,6 @@ fn oracle_prop_runtime_interned_boot_spellings() {
 /// pre-intern them and hide the effect.
 #[test]
 fn oracle_prop_menu_case_and_space_fallback_membership() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((m (make-sparse-keymap))
                  (lower (intern (concat "fo" "o-bar"))))
              (define-key m (vector 'menu-bar 'fallback-test lower) 'ignore)
@@ -73,8 +68,6 @@ fn oracle_prop_menu_case_and_space_fallback_membership() {
 /// host-keyed instead of pinned to the Linux answer.
 #[test]
 fn oracle_prop_fontsize_follows_the_compiled_object_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     #[cfg(all(not(windows), not(target_os = "macos")))]
     let expect = expect_test::expect![[r#""OK (nil)""#]];
     #[cfg(all(not(windows), target_os = "macos"))]
@@ -110,8 +103,6 @@ pub(crate) fn neovm_advertises_xwidget_internal() -> bool {
 ///   xwidgets, so this half is an internal-agreement claim, not parity.
 #[test]
 fn oracle_prop_xwidget_surface_follows_the_running_feature() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     if neovm_advertises_xwidget_internal() {
         let form = r#"(list (and (featurep 'xwidget-internal) t)
                          (and (fboundp 'make-xwidget) t)
@@ -147,8 +138,6 @@ fn oracle_prop_xwidget_surface_follows_the_running_feature() {
 /// compiles the file, exactly as GNU's object list decides.
 #[test]
 fn oracle_prop_c_intern_spellings_follow_the_profile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // `accelerate-menu` is xmenu.c, `bidi-class` is bidi.c (both compiled in
     // the Linux/GTK reference); `kqueue` is kqueue.c (macOS); `w32notify` is
     // w32notify.c (Windows).
@@ -186,8 +175,6 @@ fn oracle_prop_c_intern_spellings_follow_the_profile() {
 /// declined, which the subr-surface ledger records.
 #[test]
 fn oracle_prop_declined_x_toolkit_defun_names_follow_the_profile() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (and (intern-soft "x-gtk-debug") t)
        (and (intern-soft "x-page-setup-dialog") t)
        (and (intern-soft "x-get-page-setup") t)
@@ -214,8 +201,6 @@ fn oracle_prop_declined_x_toolkit_defun_names_follow_the_profile() {
 /// are xfns.c-only and absent there.
 #[test]
 fn oracle_prop_declined_x_toolkit_defun_names_stay_members_without_functions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list (fboundp 'x-get-page-setup)
        (fboundp 'x-gtk-debug)
        (fboundp 'x-page-setup-dialog)

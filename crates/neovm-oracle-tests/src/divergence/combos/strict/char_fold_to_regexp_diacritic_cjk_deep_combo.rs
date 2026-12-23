@@ -3,11 +3,8 @@
 //! the folded regexp.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_char_fold_to_regexp_diacritic_cjk() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (list (char-fold-to-regexp ?a)
@@ -24,7 +21,6 @@ fn div_v8_char_fold_to_regexp_diacritic_cjk() {
 
 #[test]
 fn div_v8_char_fold_search_match_diacritic_insensitive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (with-temp-buffer
@@ -44,7 +40,6 @@ fn div_v8_char_fold_search_match_diacritic_insensitive() {
 
 #[test]
 fn div_v8_char_fold_spare_include_exclude_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'char-fold)
 (list (char-table-p char-fold-table)

@@ -4,12 +4,9 @@
 //! create/enter/nth/data, and cl-struct pcase pattern parity.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn cl_struct_pcase() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (1 2)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'cl-lib)
@@ -22,8 +19,6 @@ fn cl_struct_pcase() {
 
 #[test]
 fn eieio_class_slots() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function eieio-class-object)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'eieio)
@@ -36,8 +31,6 @@ fn eieio_class_slots() {
 
 #[test]
 fn eieio_clone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (10 10 99 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'eieio)
@@ -50,8 +43,6 @@ fn eieio_clone() {
 
 #[test]
 fn eieio_initialize() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK 100""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'eieio)
@@ -65,8 +56,6 @@ fn eieio_initialize() {
 
 #[test]
 fn eieio_make_instance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (7 neo-mi-xyz t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'eieio)
@@ -79,8 +68,6 @@ fn eieio_make_instance() {
 
 #[test]
 fn eieio_print_object() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t neo-po-xyz 1 nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'eieio)
@@ -93,8 +80,6 @@ fn eieio_print_object() {
 
 #[test]
 fn eieio_slot_boundp() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (t t eieio--unbound nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(require 'eieio)
@@ -108,8 +93,6 @@ fn eieio_slot_boundp() {
 
 #[test]
 fn ewoc_basic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ([[[[[#1 #4 b #<marker in no buffer>] #3 \"\" #<marker in no buffer>] #2 DL-LIST #<marker in no buffer>] #1 \"\" #<marker in no buffer>] [#1 [#2 [#3 [#4 #1 \"\" #<marker in no buffer>] DL-LIST #<marker in no buffer>] \"\" #<marker in no buffer>] b #<marker in no buffer>] a #<marker in no buffer>] a b)""#
     ]];
@@ -125,8 +108,6 @@ fn ewoc_basic() {
 
 #[test]
 fn rx_advanced_constructs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"\\\\(?:[0-9]+\\\\)-a\\\\.b\" \"\\\\(?3:[a-z]\\\\)\" \"x\\\\{2,4\\\\}\" \"\\\\`[[:word:]]+\\\\'\")""#
     ]];
@@ -142,8 +123,6 @@ fn rx_advanced_constructs() {
 
 #[test]
 fn rx_backref_repeat() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"\\\\([a-c]\\\\)\\\\1\" \"[[:digit:]]\\\\{3\\\\}\" \"\\\\(?:ab\\\\)\\\\{2,\\\\}\" \"[abx-z]\")""#
     ]];

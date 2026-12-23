@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_e8_string_width_with_display_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 1 2 0 3 3)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -27,7 +25,6 @@ fn div_e8_string_width_with_display_props() {
 
 #[test]
 fn div_e8_window_internal_metrics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((nil) (0 0 nil nil) (nil 0 t nil 0 t nil) 0 80 80)""#]];
     crate::common::assert_oracle_parity_expect(
@@ -52,7 +49,6 @@ fn div_e8_window_internal_metrics() {
 
 #[test]
 fn div_e8_justification_fill_column() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (70 0 left 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -69,7 +65,6 @@ fn div_e8_justification_fill_column() {
 
 #[test]
 fn div_e8_geometry_count_screen_lines_wrapped() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (3 80 23)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (3 80 23)
@@ -97,7 +92,6 @@ fn div_e8_geometry_count_screen_lines_wrapped() {
 
 #[test]
 fn div_e8_geometry_pos_visible_in_window() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (nil nil 1 411)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (nil nil 1 411)
@@ -128,7 +122,6 @@ fn div_e8_geometry_pos_visible_in_window() {
 
 #[test]
 fn div_e8_geometry_move_to_window_line() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (1 80 1 80)""#]];
     // Divergence surfaced 2026-06-27:
     // GNU Emacs: OK (1 80 1 80)
@@ -161,7 +154,6 @@ fn div_e8_geometry_move_to_window_line() {
 
 #[test]
 fn div_e8_format_control_char_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\"\u{7}\u{7}\u{7}\" \"\\\"\u{7}\u{7}\u{7}\\\"\" \"\\\"\u{7}\u{8}\\\"\" \"\t\\n\\r\" \"\\\"\t\\n\\r\\\"\")""#
     ]];

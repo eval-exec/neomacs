@@ -6,12 +6,9 @@
 //! ellipsis mode.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn oracle_truncate_ascii_start_and_end_columns() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (truncate-string-to-width "abcdefghij" 5)
@@ -26,8 +23,6 @@ fn oracle_truncate_ascii_start_and_end_columns() {
 
 #[test]
 fn oracle_truncate_wide_chars_and_padding_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (concat "a" (char-to-string #x4e2d) "b"
                  (char-to-string #x6587) "c")))
@@ -47,8 +42,6 @@ fn oracle_truncate_wide_chars_and_padding_edges() {
 
 #[test]
 fn oracle_truncate_padding_when_string_is_too_short() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (truncate-string-to-width "" 4 nil ?.)
@@ -63,8 +56,6 @@ fn oracle_truncate_padding_when_string_is_too_short() {
 
 #[test]
 fn oracle_truncate_explicit_ellipsis_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (concat "abcd" (char-to-string #x4e2d) "efgh")))
   (list
@@ -81,8 +72,6 @@ fn oracle_truncate_explicit_ellipsis_semantics() {
 
 #[test]
 fn oracle_truncate_ellipsis_text_property_mode() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((s (copy-sequence "abcdefghij")))
   (put-text-property 2 7 'face 'bold s)
@@ -102,8 +91,6 @@ fn oracle_truncate_ellipsis_text_property_mode() {
 
 #[test]
 fn oracle_truncate_argument_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((cases
        (list

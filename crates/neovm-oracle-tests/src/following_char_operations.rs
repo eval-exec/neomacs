@@ -2,8 +2,6 @@
 //! positional lookups, boundary behavior, nil argument semantics,
 //! narrowed buffers, and character classification loops.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_following_char_various_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "ABCDEF")
   (let ((results nil))
@@ -41,8 +37,6 @@ fn oracle_prop_following_char_various_positions() {
 
 #[test]
 fn oracle_prop_following_char_at_eob() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "xyz")
   ;; After insert, point is at position 4 (past last char)
@@ -67,8 +61,6 @@ fn oracle_prop_following_char_at_eob() {
 
 #[test]
 fn oracle_prop_char_after_explicit_pos() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "0123456789")
   (list
@@ -94,8 +86,6 @@ fn oracle_prop_char_after_explicit_pos() {
 
 #[test]
 fn oracle_prop_char_after_nil_uses_point() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "Hello World")
   (goto-char 1)
@@ -120,8 +110,6 @@ fn oracle_prop_char_after_nil_uses_point() {
 
 #[test]
 fn oracle_prop_char_after_nil_at_eob() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Note: char-after returns nil (not 0) when there is no character.
     // This differs from following-char which returns 0.
     let form = r#"(with-temp-buffer
@@ -151,8 +139,6 @@ fn oracle_prop_char_after_nil_at_eob() {
 
 #[test]
 fn oracle_prop_char_after_classification_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Scan a string classifying each character as digit/alpha/space/other,
     // collecting runs of same-class characters as tokens
     let form = r#"(with-temp-buffer
@@ -212,8 +198,6 @@ fn oracle_prop_char_after_classification_loop() {
 
 #[test]
 fn oracle_prop_following_char_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "ABCDEFGHIJ")
   (save-restriction
@@ -250,8 +234,6 @@ fn oracle_prop_following_char_narrowed() {
 
 #[test]
 fn oracle_prop_char_after_balanced_parens() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(with-temp-buffer
   (insert "(defun foo (x y) (+ (* x x) (* y y)))")
   (goto-char (point-min))

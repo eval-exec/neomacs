@@ -3,8 +3,6 @@
 //! return for too-long sequences, parent keymap inheritance, sparse vs full
 //! keymaps, multi-level prefix lookup, and remapped commands.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_lookup_key_string_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test lookup-key with various string-based (kbd) key sequences
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Set up a variety of bindings
@@ -64,8 +60,6 @@ fn oracle_prop_lookup_key_string_sequences() {
 
 #[test]
 fn oracle_prop_lookup_key_vector_sequences() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test lookup-key with vector-based key specifications
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Set up bindings with vectors
@@ -117,8 +111,6 @@ fn oracle_prop_lookup_key_vector_sequences() {
 
 #[test]
 fn oracle_prop_lookup_key_nil_unbound() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Exhaustive test of nil returns for various unbound scenarios
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Only a few bindings
@@ -163,8 +155,6 @@ fn oracle_prop_lookup_key_nil_unbound() {
 
 #[test]
 fn oracle_prop_lookup_key_integer_too_long() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // When a non-prefix binding is found before all keys are consumed,
     // lookup-key returns the number of keys consumed
     let form = r#"(let ((m (make-sparse-keymap)))
@@ -209,8 +199,6 @@ fn oracle_prop_lookup_key_integer_too_long() {
 
 #[test]
 fn oracle_prop_lookup_key_parent_keymaps() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that lookup-key traverses parent keymap chains
     let form = r#"(let ((grandparent (make-sparse-keymap))
                         (parent (make-sparse-keymap))
@@ -270,8 +258,6 @@ fn oracle_prop_lookup_key_parent_keymaps() {
 
 #[test]
 fn oracle_prop_lookup_key_sparse_vs_full() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compare behavior between sparse keymaps and full keymaps (with char-table)
     let form = r#"(let ((sparse (make-sparse-keymap))
                         (full (make-keymap)))
@@ -322,8 +308,6 @@ fn oracle_prop_lookup_key_sparse_vs_full() {
 
 #[test]
 fn oracle_prop_lookup_key_multi_level_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test intricate multi-level prefix key structures with overlapping prefixes
     let form = r#"(let ((m (make-sparse-keymap)))
   ;; Build a complex prefix tree:
@@ -403,8 +387,6 @@ fn oracle_prop_lookup_key_multi_level_prefix() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_symbols_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((out nil))
   ;; 1. Reporter reproducer (#947)
   (let ((repro-map (make-sparse-keymap)))
@@ -614,8 +596,6 @@ fn oracle_prop_lookup_key_composed_keymap_symbols_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_autoload_symbol_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
        (f-lk (expand-file-name "auto-lk-947.el" dir))
        (f-wi (expand-file-name "auto-wi-947.el" dir))
@@ -713,8 +693,6 @@ fn oracle_prop_lookup_key_composed_keymap_autoload_symbol_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r3_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
        (f-n1 (expand-file-name "auto-n1-947.el" dir))
        (f-n3 (expand-file-name "auto-n3-947.el" dir))
@@ -878,8 +856,6 @@ fn oracle_prop_lookup_key_composed_keymap_r3_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r4_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar r4-l2-gc-count 0)
   (defvar r4-l3-foo-mode nil)
@@ -967,8 +943,6 @@ fn oracle_prop_lookup_key_composed_keymap_r4_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r5_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar r5-loaded-1 0)
   (defvar r5-loaded-2 0)
@@ -1045,8 +1019,6 @@ fn oracle_prop_lookup_key_composed_keymap_r5_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r6_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar r6-loaded-r1a 0)
   (defvar r6-loaded-r1ap 0)
@@ -1151,8 +1123,6 @@ fn oracle_prop_lookup_key_composed_keymap_r6_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_composed_keymap_r7_parity_947() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Covers r6 review follow-ups (GH947-r6-REVIEW-42669ae322.md):
     // - F1: `fset` installing a *loaded* keymap containing an unloaded autoload
     //   member (direct and via an alias chain) invalidates the cached where-is
@@ -1245,8 +1215,6 @@ fn oracle_prop_lookup_key_composed_keymap_r7_parity_947() {
 
 #[test]
 fn oracle_prop_lookup_key_inherited_t_default_precedence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar km-t-auto-loads 0)
   (let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
@@ -1388,8 +1356,6 @@ fn oracle_prop_lookup_key_inherited_t_default_precedence() {
 
 #[test]
 fn oracle_prop_buffer_local_overriding_local_map_and_meta_prefix_1161() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (defvar repro-1161-shadow-mode t)
   (defvar repro-1161-fired nil)

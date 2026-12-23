@@ -4,11 +4,8 @@
 //! values are display-dependent between builds.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_frame_char_width_height_metrics_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((f (selected-frame)))
   (list (integerp (frame-char-width))
@@ -24,7 +21,6 @@ fn div_v8_frame_char_width_height_metrics_shape() {
 
 #[test]
 fn div_v8_display_pixel_mm_dimensions_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((d (frame-monitor)))
   (list (integerp (display-pixel-width))
@@ -40,7 +36,6 @@ fn div_v8_display_pixel_mm_dimensions_shape() {
 
 #[test]
 fn div_v8_frame_monitor_attributes_shape() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((attrs (frame-monitor-attributes)))
   (list (consp attrs)

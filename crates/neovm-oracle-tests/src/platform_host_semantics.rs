@@ -8,15 +8,11 @@
 //! `process::builtins::process_tty_foreground_group` (GNU
 //! `emacs_get_tty_pgrp`, src/process.c:7003).
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// GNU divides in C and prints the sign bit of the NaN the hardware produced.
 /// x86's invalid-operation NaN is negative (`-0.0e+NaN`); arm64's is positive
 /// (`0.0e+NaN`).  A NaN *input* keeps its own sign on both.
 #[test]
 fn oracle_float_invalid_nan_sign_follows_the_host_hardware() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = crate::common::host_expect!(
         LinuxGnu => r#""OK (\"-0.0e+NaN\" \"1.0e+INF\" \"-1.0e+INF\" \"0.0e+NaN\" \"0.0e+NaN\")""#,
         MacosDarwin => r#""OK (\"0.0e+NaN\" \"1.0e+INF\" \"-1.0e+INF\" \"0.0e+NaN\" \"0.0e+NaN\")""#,
@@ -36,8 +32,6 @@ fn oracle_float_invalid_nan_sign_follows_the_host_hardware() {
 /// returns `t`; Darwin succeeds with process group 0 and GNU returns `0`.
 #[test]
 fn oracle_process_running_child_p_matches_the_host_pipe_probe() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = crate::common::host_expect!(
         LinuxGnu => r#""OK (t t)""#,
         MacosDarwin => r#""OK (t 0)""#,

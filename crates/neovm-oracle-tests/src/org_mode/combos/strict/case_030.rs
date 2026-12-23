@@ -1,8 +1,7 @@
 //! combo_strict_30.rs + strong 95/96 — terminal probes
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 #[test]
 fn strict_large_property_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:len 200 :first-char 120)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -14,7 +13,6 @@ fn strict_large_property_value() {
 }
 #[test]
 fn strict_property_with_colons_and_equals() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:url \"https://a:b@c.com:8080/path?k=v&x=y\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org)
@@ -26,7 +24,6 @@ fn strict_property_with_colons_and_equals() {
 }
 #[test]
 fn strict_babel_inline_src_block() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 3""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'ob-emacs-lisp)
@@ -39,7 +36,6 @@ fn strict_babel_inline_src_block() {
 }
 #[test]
 fn strict_element_type_equality() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:bold-eq-bold t :hl-eq-hl t :bold-ne-hl nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn (require 'org-element)
@@ -49,7 +45,6 @@ fn strict_element_type_equality() {
 }
 #[test]
 fn strict_org_return_electric() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:after \"* H\\n- item\\n\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -60,7 +55,6 @@ fn strict_org_return_electric() {
 }
 #[test]
 fn strict_org_metareturn_insert() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:heads (\"H\" \"\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -72,7 +66,6 @@ fn strict_org_metareturn_insert() {
 }
 #[test]
 fn strict_org_table_move_column_left() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK (:after ((\"a\" \"b\" \"c\") (\"1\" \"2\" \"3\")))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -85,7 +78,6 @@ fn strict_org_table_move_column_left() {
 }
 #[test]
 fn strict_org_copy_visible_subtree() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments (2 . 2) 0)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -96,7 +88,6 @@ fn strict_org_copy_visible_subtree() {
 }
 #[test]
 fn strict_org_mark_element() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:marked nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)
@@ -108,7 +99,6 @@ fn strict_org_mark_element() {
 }
 #[test]
 fn strict_org_kill_line_in_heading() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:after \"\\n\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(with-temp-buffer (org-mode)

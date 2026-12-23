@@ -38,8 +38,6 @@
 //! (`crates/neovm-core/src/emacs_core/window_system_preload_test.rs`), since an
 //! agreement pin against an X-enabled GNU would demand the opposite.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// `term/common-win.el` is in the dumped image, with GNU's own docstrings.
 ///
 /// `x-display-name` is the row that shows what the defect looked like from
@@ -55,8 +53,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 /// The other three were `(NAME nil nil)`.
 #[test]
 fn oracle_term_common_win_is_preloaded_with_gnu_docstrings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (mapcar (lambda (s)

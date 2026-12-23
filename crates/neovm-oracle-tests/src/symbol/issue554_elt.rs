@@ -1,7 +1,5 @@
 //! GNU Felt validates SEQUENCE then delegates array access to Faref.
-use crate::common::{
-    assert_ok_eq, eval_oracle_and_neovm, return_if_neovm_enable_oracle_proptest_not_set,
-};
+use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 fn policy_form(compiled: bool) -> String {
     let function = if compiled {
@@ -29,21 +27,18 @@ fn policy_form(compiled: bool) -> String {
 
 #[test]
 fn issue554_oracle_elt_positioned_compressed_purpose_follows_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neomacs) = eval_oracle_and_neovm(&policy_form(false));
     assert_ok_eq("(compressed 2)", &oracle, &neomacs);
 }
 
 #[test]
 fn issue554_oracle_compiled_elt_positioned_compressed_purpose_follows_policy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neomacs) = eval_oracle_and_neovm(&policy_form(true));
     assert_ok_eq("(compressed 2)", &oracle, &neomacs);
 }
 
 #[test]
 fn issue554_oracle_elt_sequence_check_precedes_index_check() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let (oracle, neomacs) = eval_oracle_and_neovm(
         r#"
       (list (condition-case err (elt 42 'bad) (error err))

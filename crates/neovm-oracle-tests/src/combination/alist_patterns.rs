@@ -3,8 +3,6 @@
 //! query building, configuration with inheritance, merge strategies,
 //! and alist-based routing tables.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_alist_nested_hierarchical() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((deep-get
@@ -83,8 +79,6 @@ fn oracle_prop_alist_nested_hierarchical() {
 
 #[test]
 fn oracle_prop_alist_get_testfn_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((string-alist '(("Content-Type" . "text/html")
                                   ("Accept" . "application/json")
                                   ("X-Custom-Header" . "value123")
@@ -118,8 +112,6 @@ fn oracle_prop_alist_get_testfn_default() {
 
 #[test]
 fn oracle_prop_alist_get_remove_flag() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // REMOVE=non-nil: treat nil-valued entries as absent
     let form = r#"(let ((alist '((enabled . t)
                            (disabled . nil)
@@ -152,8 +144,6 @@ fn oracle_prop_alist_get_remove_flag() {
 
 #[test]
 fn oracle_prop_alist_query_results() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((employees
@@ -225,8 +215,6 @@ fn oracle_prop_alist_query_results() {
 
 #[test]
 fn oracle_prop_alist_config_inheritance() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((config-lookup
@@ -298,8 +286,6 @@ fn oracle_prop_alist_config_inheritance() {
 
 #[test]
 fn oracle_prop_alist_merge_strategies() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((merge-first-wins
          ;; First occurrence of each key wins
          (lambda (a b)
@@ -363,8 +349,6 @@ fn oracle_prop_alist_merge_strategies() {
 
 #[test]
 fn oracle_prop_alist_routing_table() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((routes
@@ -448,8 +432,6 @@ fn oracle_prop_alist_routing_table() {
 
 #[test]
 fn oracle_prop_alist_state_machine() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (unwind-protect
       (let ((transitions

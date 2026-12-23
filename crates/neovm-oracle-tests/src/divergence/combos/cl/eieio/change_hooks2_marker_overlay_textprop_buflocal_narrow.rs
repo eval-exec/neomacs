@@ -4,12 +4,9 @@
 //! with overlay interaction, multi-handler dispatch, and before/after pairs.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_ch2_basic_record() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -82,8 +79,6 @@ fn combo_eieio_ch2_basic_record() {
 
 #[test]
 fn combo_eieio_ch2_narrow_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -149,8 +144,6 @@ fn combo_eieio_ch2_narrow_undo() {
 
 #[test]
 fn combo_eieio_ch2_overlay_interact() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -235,8 +228,6 @@ fn combo_eieio_ch2_overlay_interact() {
 
 #[test]
 fn combo_eieio_ch2_multi_handler_dispatch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -329,8 +320,6 @@ fn combo_eieio_ch2_multi_handler_dispatch() {
 
 #[test]
 fn combo_eieio_ch2_before_after_pairs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

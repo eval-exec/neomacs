@@ -2,8 +2,6 @@
 //! greedy coloring, chromatic number estimation, k-colorability check,
 //! register allocation as graph coloring, and Sudoku as graph coloring.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -12,8 +10,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_graph_coloring_greedy() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Greedy coloring: process nodes in order, assign smallest color
     // not used by any neighbor.
     let form = r#"(progn
@@ -77,8 +73,6 @@ fn oracle_prop_graph_coloring_greedy() {
 
 #[test]
 fn oracle_prop_graph_coloring_k_colorable() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--gc-is-safe
     (lambda (adj-list node color colors)
@@ -162,8 +156,6 @@ fn oracle_prop_graph_coloring_k_colorable() {
 
 #[test]
 fn oracle_prop_graph_coloring_chromatic_number() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (fset 'neovm--gc-is-safe
     (lambda (adj-list node color colors)
@@ -246,8 +238,6 @@ fn oracle_prop_graph_coloring_chromatic_number() {
 
 #[test]
 fn oracle_prop_graph_coloring_ordering_effects() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Greedy coloring result depends on node ordering.
     // Show that the same graph can get different # of colors with different orderings.
     let form = r#"(progn
@@ -332,8 +322,6 @@ fn oracle_prop_graph_coloring_ordering_effects() {
 
 #[test]
 fn oracle_prop_graph_coloring_register_allocation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Model register allocation: variables are nodes, interference (live
     // at the same time) creates edges, colors are registers.
     let form = r#"(progn
@@ -430,8 +418,6 @@ fn oracle_prop_graph_coloring_register_allocation() {
 
 #[test]
 fn oracle_prop_graph_coloring_sudoku_4x4() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Model a 4x4 Sudoku as a graph coloring problem.
     // Each cell is a node. Edges connect cells in same row, column, or 2x2 box.
     // Colors are digits 1-4. Pre-filled cells are constraints.

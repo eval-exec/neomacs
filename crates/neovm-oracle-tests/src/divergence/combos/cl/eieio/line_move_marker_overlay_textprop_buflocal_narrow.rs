@@ -2,12 +2,9 @@
 //! Tests line navigation with EIEIO objects, overlays, invisible text, and editing.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_forward_line_with_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 28 33)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -73,8 +70,6 @@ fn combo_eieio_forward_line_with_markers() {
 
 #[test]
 fn combo_eieio_line_move_invisible_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 38 46)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -144,8 +139,6 @@ fn combo_eieio_line_move_invisible_overlay() {
 
 #[test]
 fn combo_eieio_line_move_narrow_edit() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 34 39)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -210,8 +203,6 @@ fn combo_eieio_line_move_narrow_edit() {
 
 #[test]
 fn combo_eieio_line_move_end_begin() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -279,8 +270,6 @@ fn combo_eieio_line_move_end_begin() {
 
 #[test]
 fn combo_eieio_line_move_undo_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 21 27)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

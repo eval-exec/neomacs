@@ -3,8 +3,6 @@
 //! converting to prefix and postfix notation, symbolic differentiation
 //! of expression trees, and expression simplification.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_expr_tree_build_and_eval() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Parse infix token lists into expression trees (S-expressions) and evaluate them.
     // Token format: numbers are bare, operators are symbols (+, -, *, /), parens are lparen/rparen.
     // Recursive descent parser with proper precedence: *, / before +, -.
@@ -153,8 +149,6 @@ fn oracle_prop_expr_tree_build_and_eval() {
 
 #[test]
 fn oracle_prop_expr_tree_to_prefix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert expression trees to prefix notation strings.
     let form = r#"(progn
   (fset 'neovm--et-to-prefix
@@ -215,8 +209,6 @@ fn oracle_prop_expr_tree_to_prefix() {
 
 #[test]
 fn oracle_prop_expr_tree_to_postfix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Convert expression trees to postfix notation (RPN).
     let form = r#"(progn
   (fset 'neovm--et-to-postfix
@@ -309,8 +301,6 @@ fn oracle_prop_expr_tree_to_postfix() {
 
 #[test]
 fn oracle_prop_expr_tree_differentiation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Symbolic differentiation operating on expression tree nodes.
     // Supports: constants, variables, +, -, *, /, neg, and power (expt).
     let form = r#"(progn
@@ -386,8 +376,6 @@ fn oracle_prop_expr_tree_differentiation() {
 
 #[test]
 fn oracle_prop_expr_tree_simplification() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simplify expression trees by applying algebraic rewrite rules.
     // Rules: x+0=x, 0+x=x, x*0=0, x*1=x, 1*x=x, x-0=x, 0-x=neg(x),
     //        x/1=x, neg(neg(x))=x, constant folding, x-x=0.
@@ -507,8 +495,6 @@ fn oracle_prop_expr_tree_simplification() {
 
 #[test]
 fn oracle_prop_expr_tree_deriv_simplify_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Combine differentiation and simplification to produce clean derivative trees.
     let form = r#"(progn
   (fset 'neovm--et2-deriv
@@ -618,8 +604,6 @@ fn oracle_prop_expr_tree_deriv_simplify_pipeline() {
 
 #[test]
 fn oracle_prop_expr_tree_properties_and_infix() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Compute expression tree properties (depth, size, leaf count) and
     // convert back to fully-parenthesized infix notation.
     let form = r#"(progn

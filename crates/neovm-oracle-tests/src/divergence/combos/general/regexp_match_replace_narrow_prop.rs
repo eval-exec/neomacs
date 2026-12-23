@@ -2,12 +2,9 @@
 //! Tests search/replace operations in narrowed regions with property interference.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_re_search_forward_in_narrowed_with_prop_zones() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -34,8 +31,6 @@ fn deficiency_re_search_forward_in_narrowed_with_prop_zones() {
 
 #[test]
 fn deficiency_replace_match_preserves_props_in_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -59,8 +54,6 @@ fn deficiency_replace_match_preserves_props_in_narrow() {
 
 #[test]
 fn deficiency_match_data_with_multiple_searches_and_markers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -90,8 +83,6 @@ fn deficiency_match_data_with_multiple_searches_and_markers() {
 
 #[test]
 fn deficiency_query_replace_regexp_simulation_in_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-loop)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -118,8 +109,6 @@ fn deficiency_query_replace_regexp_simulation_in_narrow() {
 
 #[test]
 fn deficiency_re_search_backward_in_narrowed_region() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -146,8 +135,6 @@ fn deficiency_re_search_backward_in_narrowed_region() {
 
 #[test]
 fn deficiency_replace_with_backreference_in_prop_zone() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -175,8 +162,6 @@ fn deficiency_replace_with_backreference_in_prop_zone() {
 
 #[test]
 fn deficiency_skip_chars_forward_backward_in_narrow_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable buf)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((buf (generate-new-buffer \"scn\")))\n(with-current-buffer buf\n(insert \"abc123def456ghi\")\n(put-text-property 1 4 'class 'alpha)\n(put-text-property 4 7 'class 'digit)\n(put-text-property 7 10 'class 'alpha)\n(put-text-property 10 13 'class 'digit)\n(narrow-to-region 4 13)\n(goto-char (point-min))\n(skip-chars-forward \"0-9\")\n(let ((p1 (point)))\n(skip-chars-forward \"a-z\")\n(let ((p2 (point)))\n(skip-chars-backward \"0-9\")\n(let ((p3 (point)))\n(list p1 p2 p3\n(buffer-string)\n(get-text-property p1 'class)\n(get-text-property p2 'class)))))))\n(kill-buffer buf))",
@@ -186,8 +171,6 @@ fn deficiency_skip_chars_forward_backward_in_narrow_with_props() {
 
 #[test]
 fn deficiency_looking_at_and_match_data_in_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable buf)""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n(let ((buf (generate-new-buffer \"lan\")))\n(with-current-buffer buf\n(insert \"(defun foo (x) (+ x 1))\")\n(put-text-property 1 7 'syntax 'keyword)\n(put-text-property 8 11 'syntax 'name)\n(narrow-to-region 8 21)\n(goto-char (point-min))\n(let ((r1 (looking-at \"[a-z]+\")))\n(let ((m1 (match-string 0)))\n(forward-char 4)\n(let ((r2 (looking-at \" +\")))\n(let ((m2 (match-string 0)))\n(forward-char 2)\n(let ((r3 (looking-at \"([^)]+)\")))\n(list r1 m1 r2 m2 r3 (match-string 0)\n(buffer-string)))))))))\n(kill-buffer buf))",
@@ -197,8 +180,6 @@ fn deficiency_looking_at_and_match_data_in_narrowed() {
 
 #[test]
 fn deficiency_re_search_with_save_match_data_restoration() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\
@@ -224,8 +205,6 @@ fn deficiency_re_search_with_save_match_data_restoration() {
 
 #[test]
 fn deficiency_regexp_whitespace_classes_in_narrowed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         "(progn\n\

@@ -6,11 +6,9 @@
 //! Tests are parity locks unless annotated with a surfaced divergence.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_e6_format_time_more_flags() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (\" 9\" \" 9\" \" 4\" \"am\" \"20\" \"07/04/25\" \"2025-07-04\" \"09:30\" \"09:30:05\" \"Jul\" \"\\n\" \"\t\")""#
     ]];
@@ -36,7 +34,6 @@ fn div_e6_format_time_more_flags() {
 
 #[test]
 fn div_e6_current_time_zone_fixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((0 \"GMT\") (7200 \"+02\") (-28800 \"-08\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -50,7 +47,6 @@ fn div_e6_current_time_zone_fixed() {
 
 #[test]
 fn div_e6_skip_chars_and_syntax() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (7 10 10 13 13)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -72,7 +68,6 @@ fn div_e6_skip_chars_and_syntax() {
 
 #[test]
 fn div_e6_char_motion_under_narrow() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (98 99 99 98 nil nil nil nil 2 5)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +92,6 @@ fn div_e6_char_motion_under_narrow() {
 
 #[test]
 fn div_e6_number_sequence_edges() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((1 2 3 4 5) (1 3 5 7 9) (5 4 3 2 1) (0 0.25 0.5 0.75 1.0) (1) nil)""#
     ]];
@@ -116,7 +110,6 @@ fn div_e6_number_sequence_edges() {
 
 #[test]
 fn div_e6_obarray_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -139,7 +132,6 @@ fn div_e6_obarray_operations() {
 
 #[test]
 fn div_e6_copy_sequence_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"abc\" [1 2 3] (1 2 3) #&4\"\u{f}\" nil t 8)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

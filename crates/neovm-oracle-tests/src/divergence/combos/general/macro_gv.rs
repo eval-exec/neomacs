@@ -1,12 +1,9 @@
 //! Divergence tests: defmacro + cl-macs + backquote + eval-when-compile combos.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn deficiency_defmacro_backquote() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (10 nil 20 nil \"(let ((tmp ,a))\\n       (setq ,a ,b)\\n       (setq ,b tmp)))\" nil)""#
     ]];
@@ -28,8 +25,6 @@ fn deficiency_defmacro_backquote() {
 
 #[test]
 fn deficiency_defmacro_with_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable buf)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -55,8 +50,6 @@ fn deficiency_defmacro_with_props() {
 
 #[test]
 fn deficiency_cl_defmacro_destructuring() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-defmacro)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -72,8 +65,6 @@ fn deficiency_cl_defmacro_destructuring() {
 
 #[test]
 fn deficiency_gv_generalized_vars() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((a b X d Y) t (99 t 1 t))""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -93,8 +84,6 @@ fn deficiency_gv_generalized_vars() {
 
 #[test]
 fn deficiency_gv_with_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"BYEO WORLD\" 5 9 (case upper)) nil \"BYEO PLANET\" nil nil en t)""#
     ]];
@@ -119,8 +108,6 @@ fn deficiency_gv_with_buffer() {
 
 #[test]
 fn deficiency_eval_and_inline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""ERR (wrong-type-argument number-or-marker-p \"(funcall (lambda (y) (+ y (test-inline-helper ,x))) 10)\")""#
     ]];
@@ -138,8 +125,6 @@ fn deficiency_eval_and_inline() {
 
 #[test]
 fn deficiency_cl_letf_with_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function cl-letf)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -159,8 +144,6 @@ fn deficiency_cl_letf_with_buffer() {
 
 #[test]
 fn deficiency_compiled_vs_interpreted_closure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable x)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -177,8 +160,6 @@ fn deficiency_compiled_vs_interpreted_closure() {
 
 #[test]
 fn deficiency_backquote_nested_splice() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((begin (\\,@ a) middle (\\,@ b) (\\,@ c) end) nil nil t t)""#
     ]];
@@ -199,8 +180,6 @@ fn deficiency_backquote_nested_splice() {
 
 #[test]
 fn deficiency_macroexpand_all() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function \\,)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

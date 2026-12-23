@@ -1,12 +1,9 @@
 //! Divergence tests: complex data transformation pipelines.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_map_filter_sort_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((5 3 8 1 9 2 7 4 6 10) (25 9 64 1 81 4 49 16 36 100) (36 49 64 81 100) 330 nil nil)""#
     ]];
@@ -25,8 +22,6 @@ fn divergence_map_filter_sort_pipeline() {
 
 #[test]
 fn divergence_alist_to_hash_to_sorted_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((apple banana cherry date) (nil nil nil) 4 t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((input '((banana . 3) (apple . 5) (cherry . 1) (date . 4)))
@@ -43,8 +38,6 @@ fn divergence_alist_to_hash_to_sorted_list() {
 
 #[test]
 fn divergence_group_by_partition_data() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK ((1 3 6) (2 5) (4) t t)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((data '((a 1) (b 2) (a 3) (c 4) (b 5) (a 6)))
@@ -65,8 +58,6 @@ fn divergence_group_by_partition_data() {
 
 #[test]
 fn divergence_string_split_join_transform() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((\"alice\" \"bob\" \"charlie\") (30 25 35) ((\"alice\" \"30\" \"engineer\") (\"bob\" \"25\" \"designer\") (\"charlie\" \"35\" \"manager\")) t t 3 t)""#
     ]];
@@ -90,8 +81,6 @@ fn divergence_string_split_join_transform() {
 
 #[test]
 fn divergence_tree_transform_recursive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK ((2 (3 (4 5)) (6 (7 (8)))) (1 (4 (9 16)) (25 (36 (49)))) (\"a\" (\"b\" (\"c\" \"d\")) \"e\"))""#
     ]];
@@ -113,8 +102,6 @@ fn divergence_tree_transform_recursive() {
 
 #[test]
 fn divergence_plist_to_alist_to_sorted() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function nope)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((pl '(:name \"Alice\" :age 30 :score 95))
@@ -138,8 +125,6 @@ fn divergence_plist_to_alist_to_sorted() {
 
 #[test]
 fn divergence_nested_map_reduce_composition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable col-sums)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((matrix '((1 2 3) (4 5 6) (7 8 9)))
@@ -161,8 +146,6 @@ fn divergence_nested_map_reduce_composition() {
 
 #[test]
 fn divergence_string_transform_pipeline() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"Hello World  FOO bar\" \"hello world  foo bar\" (\"hello\" \"world\" \"foo\" \"bar\") (\"bar\" \"foo\" \"hello\" \"world\") \"bar-foo-hello-world\" t)""#
     ]];
@@ -181,8 +164,6 @@ fn divergence_string_transform_pipeline() {
 
 #[test]
 fn divergence_assoc_chain_lookup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK (\"Alice\" user 7 nil 3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let* ((db '((user1 . ((name . \"Alice\") (role . admin) (level . 5)))
@@ -201,8 +182,6 @@ fn divergence_assoc_chain_lookup() {
 
 #[test]
 fn divergence_vector_matrix_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (wrong-number-of-arguments mapcar 3)""#]];
     crate::common::assert_oracle_parity_expect(
         "(let ((v1 [1 2 3])

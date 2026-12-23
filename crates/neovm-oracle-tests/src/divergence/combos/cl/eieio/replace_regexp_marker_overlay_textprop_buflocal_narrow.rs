@@ -4,12 +4,9 @@
 //! hooks, invisible properties, and face properties during replacement.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_replace_string_overlay_marker_track() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 31 36)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -97,8 +94,6 @@ fn combo_eieio_replace_string_overlay_marker_track() {
 
 #[test]
 fn combo_eieio_replace_regexp_narrow_overlay() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 49 54)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -169,8 +164,6 @@ fn combo_eieio_replace_regexp_narrow_overlay() {
 
 #[test]
 fn combo_eieio_replace_invisible_overlay_interaction() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -257,8 +250,6 @@ fn combo_eieio_replace_invisible_overlay_interaction() {
 
 #[test]
 fn combo_eieio_replace_with_marker_insertion_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -325,8 +316,6 @@ fn combo_eieio_replace_with_marker_insertion_types() {
 
 #[test]
 fn combo_eieio_replace_multi_step_undo_chain() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

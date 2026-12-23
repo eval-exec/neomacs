@@ -2,12 +2,9 @@
 //! Tests defclass symbol creation, intern-soft, symbol-value, obarray interaction with EIEIO.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_defclass_creates_symbols() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable cls)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -66,8 +63,6 @@ fn combo_eieio_defclass_creates_symbols() {
 
 #[test]
 fn combo_eieio_symbol_plist_class_metadata() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -122,8 +117,6 @@ fn combo_eieio_symbol_plist_class_metadata() {
 
 #[test]
 fn combo_eieio_mapatoms_find_classes() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function eieio--class)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -186,8 +179,6 @@ fn combo_eieio_mapatoms_find_classes() {
 
 #[test]
 fn combo_eieio_intern_construct_dynamic() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -256,8 +247,6 @@ fn combo_eieio_intern_construct_dynamic() {
 
 #[test]
 fn combo_eieio_class_redefinition_preserve_instances() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable has-c)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

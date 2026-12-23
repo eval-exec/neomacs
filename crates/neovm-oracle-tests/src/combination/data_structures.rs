@@ -4,8 +4,6 @@
 //! graphs, sets, ring buffers, trie, and LRU cache using only
 //! Elisp primitives.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -14,8 +12,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_ds_set_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Set union, intersection, difference using hash tables
     let form = "(let ((make-set
                        (lambda (lst)
@@ -72,8 +68,6 @@ fn oracle_prop_ds_set_operations() {
 
 #[test]
 fn oracle_prop_ds_ring_buffer() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Fixed-size ring buffer using a vector
     let form = "(let ((make-ring
                        (lambda (size)
@@ -114,8 +108,6 @@ fn oracle_prop_ds_ring_buffer() {
 
 #[test]
 fn oracle_prop_ds_priority_queue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Simple priority queue using sorted insertion
     let form = "(let ((pq-insert
                        (lambda (pq priority value)
@@ -158,8 +150,6 @@ fn oracle_prop_ds_priority_queue() {
 
 #[test]
 fn oracle_prop_ds_graph_bfs() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // BFS on an adjacency list graph
     let form = "(let ((graph (make-hash-table)))
                   ;; Build graph
@@ -194,8 +184,6 @@ fn oracle_prop_ds_graph_bfs() {
 
 #[test]
 fn oracle_prop_ds_stack_calculator() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // RPN (Reverse Polish Notation) calculator
     let form = "(let ((rpn-eval
                        (lambda (tokens)
@@ -244,8 +232,6 @@ fn oracle_prop_ds_stack_calculator() {
 
 #[test]
 fn oracle_prop_ds_trie() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a trie and search for prefixes
     let form = r#"(let ((make-trie
                      (lambda () (make-hash-table)))
@@ -300,8 +286,6 @@ fn oracle_prop_ds_trie() {
 
 #[test]
 fn oracle_prop_ds_lru_cache() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // LRU cache using alist + hash table
     let form = "(let ((max-size 3)
                       (cache-order nil)

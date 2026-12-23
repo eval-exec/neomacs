@@ -1,7 +1,6 @@
 //! Omega-strict combo tests for org-mode extreme edge cases.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 // ═══════════════════════════════════════════════════════════════════════
 // Omega: org-element with all org-element-type edge cases
@@ -9,7 +8,6 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn omega_all_type_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (plain-text nil nil dummy dummy dummy nil anonymous anonymous nil)""#
     ]];
@@ -43,7 +41,6 @@ fn omega_all_type_edge_cases() {
 
 #[test]
 fn omega_all_type_p_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (t (foo) (foo bar) nil nil t t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -66,7 +63,6 @@ fn omega_all_type_p_edge_cases() {
 
 #[test]
 fn omega_all_class_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (element object element object object element element element object object object object)""#
     ]];
@@ -104,7 +100,6 @@ fn omega_all_class_edge_cases() {
 
 #[test]
 fn omega_all_property_raw_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((nil default nil default) (nil default nil default) (nil default nil default) (nil default nil default))""#
     ]];
@@ -133,7 +128,6 @@ fn omega_all_property_raw_edge_cases() {
 
 #[test]
 fn omega_all_property_raw_non_standard() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((nil default 1 1) (nil default 1 1) (nil default 1 1))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -159,7 +153,6 @@ fn omega_all_property_raw_non_standard() {
 
 #[test]
 fn omega_all_property_raw_standard_array() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((test test nil default) (test test nil default))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -184,7 +177,6 @@ fn omega_all_property_raw_standard_array() {
 
 #[test]
 fn omega_all_property_raw_plist() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((1 1 nil default) (1 1 nil default) (1 1 nil default))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -210,7 +202,6 @@ fn omega_all_property_raw_plist() {
 
 #[test]
 fn omega_all_property_raw_mixed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((test test nil default) (test test nil default) (test test nil default))""#
     ]];
@@ -237,7 +228,6 @@ fn omega_all_property_raw_mixed() {
 
 #[test]
 fn omega_all_property_raw_general() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =
         expect_test::expect![[r#""OK ((test test 1 1) (test test 1 1) (test test 1 1))""#]];
     crate::common::assert_oracle_parity_expect(
@@ -263,7 +253,6 @@ fn omega_all_property_raw_general() {
 
 #[test]
 fn omega_all_property_deferred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK ((bar nil) bar (bar bar) (bar [org-element-deferred (closure (t) (_) 'bar) nil nil] bar bar) (1 1) (1 2 3) 1 1)""#
     ]];
@@ -325,7 +314,6 @@ fn omega_all_property_deferred() {
 
 #[test]
 fn omega_all_property_2() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -343,7 +331,6 @@ fn omega_all_property_2() {
 
 #[test]
 fn omega_all_parent() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK t""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -361,7 +348,6 @@ fn omega_all_parent() {
 
 #[test]
 fn omega_all_properties_resolve() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -392,7 +378,6 @@ fn omega_all_properties_resolve() {
 
 #[test]
 fn omega_all_secondary_p_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:title :foo nil nil)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -433,7 +418,6 @@ fn omega_all_secondary_p_edge_cases() {
 
 #[test]
 fn omega_all_map_plain_text() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK 2""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -461,7 +445,6 @@ Some other text
 
 #[test]
 fn omega_all_map_secondary_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((bold nil \"bold\"))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -478,7 +461,6 @@ fn omega_all_map_secondary_string() {
 
 #[test]
 fn omega_all_map_enter_secondary_first() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"alpha\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -501,7 +483,6 @@ fn omega_all_map_enter_secondary_first() {
 
 #[test]
 fn omega_all_map_no_recursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK nil""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -523,7 +504,6 @@ fn omega_all_map_no_recursion() {
 
 #[test]
 fn omega_all_map_with_affiliated() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[
         r#""OK (#(\"1\" 0 1 (:parent (#(\"1\" 0 1 (:parent #3))))) #(\"a\" 0 1 (:parent (#(\"a\" 0 1 (:parent #3))))) #(\"2\" 0 1 (:parent (#(\"2\" 0 1 (:parent #3))))) #(\"b\" 0 1 (:parent (#(\"b\" 0 1 (:parent #3))))))""#
     ]];
@@ -547,7 +527,6 @@ fn omega_all_map_with_affiliated() {
 
 #[test]
 fn omega_all_map_first_match() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK \"H1\"""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -570,7 +549,6 @@ fn omega_all_map_first_match() {
 
 #[test]
 fn omega_all_map_accumulate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H2\" \"H3\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -592,7 +570,6 @@ fn omega_all_map_accumulate() {
 
 #[test]
 fn omega_all_ast_map_types_t() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (plain-text plain-text bold)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -611,7 +588,6 @@ fn omega_all_ast_map_types_t() {
 
 #[test]
 fn omega_all_ast_map_ignore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (plain-text plain-text)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -631,7 +607,6 @@ fn omega_all_ast_map_ignore() {
 
 #[test]
 fn omega_all_ast_map_fun_list() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"H1\" \"H2\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -654,7 +629,6 @@ fn omega_all_ast_map_fun_list() {
 
 #[test]
 fn omega_all_ast_map_extra_secondary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((bold bold) (bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -685,7 +659,6 @@ fn omega_all_ast_map_extra_secondary() {
 
 #[test]
 fn omega_all_ast_map_no_secondary() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((bold) (bold bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -716,7 +689,6 @@ fn omega_all_ast_map_no_secondary() {
 
 #[test]
 fn omega_all_ast_map_deferred() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK ((dummy bold) (dummy plain-text bold))""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn

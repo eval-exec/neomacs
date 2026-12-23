@@ -7,7 +7,6 @@
 //! success/wrapped return semantics, and make-local-hook.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 fn _u() {}
 
@@ -15,7 +14,6 @@ macro_rules! flav {
     ($name:ident, $form:expr) => {
         #[test]
         fn $name() {
-            return_if_neovm_enable_oracle_proptest_not_set!();
             crate::common::assert_oracle_parity($form);
         }
     };

@@ -5,8 +5,6 @@
 //! seq-partition, seq-group-by, seq-min, seq-max, seq-take, seq-drop,
 //! seq-take-while, seq-drop-while, seq-into.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -15,8 +13,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_seq_lib_elt_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -49,8 +45,6 @@ fn oracle_prop_seq_lib_elt_comprehensive() {
 
 #[test]
 fn oracle_prop_seq_lib_do_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (let ((acc nil))
@@ -72,8 +66,6 @@ fn oracle_prop_seq_lib_do_comprehensive() {
 
 #[test]
 fn oracle_prop_seq_lib_doseq_macro_binding_and_return_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-doseq macroexpands to seq-do over a lambda.  This pins its
     // expansion shape, nil return value, iteration over vectors/strings, and
     // lambda-local binding behavior.
@@ -111,8 +103,6 @@ fn oracle_prop_seq_lib_doseq_macro_binding_and_return_contracts() {
 
 #[test]
 fn oracle_prop_seq_lib_map_indexed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -138,8 +128,6 @@ fn oracle_prop_seq_lib_map_indexed() {
 
 #[test]
 fn oracle_prop_seq_lib_contains_position() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -174,8 +162,6 @@ fn oracle_prop_seq_lib_contains_position() {
 
 #[test]
 fn oracle_prop_seq_lib_contains_position_testfn_return_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'seq)
   (list
@@ -219,8 +205,6 @@ fn oracle_prop_seq_lib_contains_position_testfn_return_values() {
 
 #[test]
 fn oracle_prop_seq_lib_positions_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(progn
   (require 'seq)
   (list
@@ -258,8 +242,6 @@ fn oracle_prop_seq_lib_positions_semantics() {
 
 #[test]
 fn oracle_prop_seq_lib_concatenate() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -291,8 +273,6 @@ fn oracle_prop_seq_lib_concatenate() {
 
 #[test]
 fn oracle_prop_seq_lib_partition() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -315,8 +295,6 @@ fn oracle_prop_seq_lib_partition() {
 
 #[test]
 fn oracle_prop_seq_lib_group_by() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -345,8 +323,6 @@ fn oracle_prop_seq_lib_group_by() {
 
 #[test]
 fn oracle_prop_seq_lib_min_max() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -372,8 +348,6 @@ fn oracle_prop_seq_lib_min_max() {
 
 #[test]
 fn oracle_prop_seq_lib_min_max_string_and_error_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-min/seq-max are apply min/max over (seq-into SEQUENCE 'list).
     // That makes strings sequences of character codes and lets min/max own
     // empty-sequence and non-number error semantics.
@@ -409,8 +383,6 @@ fn oracle_prop_seq_lib_min_max_string_and_error_contracts() {
 
 #[test]
 fn oracle_prop_seq_lib_random_elt_seeded_and_empty_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-random-elt delegates to random over seq-length, then seq-elt.
     // The random primitive supports string seeding, making representative
     // element selection deterministic enough for oracle parity.
@@ -449,8 +421,6 @@ fn oracle_prop_seq_lib_random_elt_seeded_and_empty_errors() {
 
 #[test]
 fn oracle_prop_seq_lib_split_keep_type_and_error_contracts() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // GNU seq-split chunks with seq-subseq, so each chunk has the same type as
     // the input sequence.  seq-keep is delq nil over seq-map, so only nil is
     // removed; values such as 0 are retained.
@@ -485,8 +455,6 @@ fn oracle_prop_seq_lib_split_keep_type_and_error_contracts() {
 
 #[test]
 fn oracle_prop_seq_lib_take_drop_while() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -524,8 +492,6 @@ fn oracle_prop_seq_lib_take_drop_while() {
 
 #[test]
 fn oracle_prop_seq_lib_into() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (list
@@ -559,8 +525,6 @@ fn oracle_prop_seq_lib_into() {
 
 #[test]
 fn oracle_prop_seq_lib_chained_transformations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (let ((data '(34 67 23 89 12 56 78 45 91 15 38 72)))
@@ -597,8 +561,6 @@ fn oracle_prop_seq_lib_chained_transformations() {
 
 #[test]
 fn oracle_prop_seq_lib_nested_data_operations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"((require (quote cl-lib)) progn
   (require 'seq)
   (let ((students '((:name "Alice"   :grade 92 :subject "math")

@@ -1,14 +1,12 @@
 //! GNU `sort.c:resolve_fun` predicate capture, including builtin aliases.
 //! Refresh expectations from GNU only with
 //! `NEOVM_ORACLE_MODE=refresh UPDATE_EXPECT=1`.
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 const BOTH: &[&[(&str, &str)]] = &[&[("NEOVM_JIT", "0")], &[]];
 const CAPTURED: &[&[(&str, &str)]] = BOTH;
 
 #[test]
 fn oracle_sort_capture_aliases_and_string_representations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((alias (make-symbol "cl1-sort-alias"))
       (outer (make-symbol "cl1-sort-outer")))
@@ -31,7 +29,6 @@ fn oracle_sort_capture_aliases_and_string_representations() {
 
 #[test]
 fn oracle_sort_capture_errors_and_uncalled_predicates() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let ((autoloaded (make-symbol "cl1-sort-autoload")))
   (fset autoloaded '(autoload "cl1-sort-no-such-file" nil nil))
@@ -58,7 +55,6 @@ fn oracle_sort_capture_errors_and_uncalled_predicates() {
 
 #[test]
 fn oracle_sort_capture_stability_copy_and_list_in_place() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (let* ((xs (list '("b" . b1) '("a" . a1) '("b" . b2) '("a" . a2)))
        (tail (cdr xs))
@@ -81,7 +77,6 @@ fn oracle_sort_capture_stability_copy_and_list_in_place() {
 
 #[test]
 fn oracle_sort_capture_redefinition_and_advice_before_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar cl1-sort-advice-calls 0)
@@ -108,7 +103,6 @@ fn oracle_sort_capture_redefinition_and_advice_before_entry() {
 
 #[test]
 fn oracle_sort_capture_predicate_before_keys_and_gc() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar cl1-sort-predicate nil)
@@ -138,7 +132,6 @@ fn oracle_sort_capture_predicate_before_keys_and_gc() {
 
 #[test]
 fn oracle_sort_capture_redefinition_during_comparisons() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar cl1-sort-predicate nil)
@@ -165,7 +158,6 @@ fn oracle_sort_capture_redefinition_during_comparisons() {
 
 #[test]
 fn oracle_sort_capture_advice_removed_during_keys() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar cl1-sort-advice-calls 0)
@@ -189,7 +181,6 @@ fn oracle_sort_capture_advice_removed_during_keys() {
 
 #[test]
 fn oracle_sort_capture_debugger_redefinition_in_funcall_prologue() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r#"
 (progn
   (defvar cl1-sort-predicate nil)

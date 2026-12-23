@@ -3,11 +3,8 @@
 //! assoc-string case-fold variants.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_assoc_defaults_with_test_recurse() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((al '(("a" . 1) ("b" . 2) ("c" . 3))))
   (list (assoc-default "b" al)
@@ -22,7 +19,6 @@ fn div_v8_assoc_defaults_with_test_recurse() {
 
 #[test]
 fn div_v8_assq_rassq_delete_all_isolation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let* ((al (copy-alist '((a . 1) (b . 2) (c . 3) (b . 4))))
        (delq (assq-delete-all 'b al))
@@ -39,7 +35,6 @@ fn div_v8_assq_rassq_delete_all_isolation() {
 
 #[test]
 fn div_v8_assoc_string_case_fold_with_default() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((al '(("apple" . 1) ("banana" . 2))))
   (list (assoc-string "apple" al)

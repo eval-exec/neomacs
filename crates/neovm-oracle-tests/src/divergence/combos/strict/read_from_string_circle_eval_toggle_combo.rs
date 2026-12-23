@@ -3,11 +3,8 @@
 //! read-eval on/off, and read-quoted-char.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_read_from_string_circle_shared_structure() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((read-circle t))
   (list (prin1-to-string (read-from-string "#1=(a . #1#)"))
@@ -25,7 +22,6 @@ fn div_v8_read_from_string_circle_shared_structure() {
 
 #[test]
 fn div_v8_read_eval_toggle_hash_dot() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (list (let ((read-eval t)) (read-from-string "#.(+ 1 2)"))
       (condition-case err
@@ -41,7 +37,6 @@ fn div_v8_read_eval_toggle_hash_dot() {
 
 #[test]
 fn div_v8_read_multiple_forms_sequential_string() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (let ((s "(a) (b) (c) 42 \"str\""))
   (multiple-value-bind (v1 p1) (read-from-string s)

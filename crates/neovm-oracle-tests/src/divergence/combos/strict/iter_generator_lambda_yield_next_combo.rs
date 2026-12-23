@@ -4,11 +4,8 @@
 //! a caught-error difference.
 //! Uses assert_oracle_parity_expect format.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 #[test]
 fn div_v8_iter_lambda_yield_next_sequence() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'generator)
 (condition-case err
@@ -25,7 +22,6 @@ fn div_v8_iter_lambda_yield_next_sequence() {
 
 #[test]
 fn div_v8_iter_do_loop_collect_values() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'generator)
 (condition-case err
@@ -41,7 +37,6 @@ fn div_v8_iter_do_loop_collect_values() {
 
 #[test]
 fn div_v8_iter_close_and_exhaustion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let form = r##"
 (require 'generator)
 (condition-case err

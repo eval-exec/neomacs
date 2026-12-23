@@ -3,8 +3,6 @@
 //! deep setcar/setcdr, delete/delq semantics, in-place flattening,
 //! and mutation aliasing detection.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_nconc_adv_multi_arg_combinations() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // nconc with 5 arguments, some empty, verify structural result
     // Also checks that mutation of first list is visible
     let form = r#"(let* ((a (list 1 2))
@@ -44,8 +40,6 @@ fn oracle_prop_nconc_adv_multi_arg_combinations() {
 
 #[test]
 fn oracle_prop_nconc_adv_nil_args_positions() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Systematic: nil at beginning, middle, end, all nil, single non-nil
     let form = r#"(list
   ;; nil at beginning
@@ -75,8 +69,6 @@ fn oracle_prop_nconc_adv_nil_args_positions() {
 
 #[test]
 fn oracle_prop_nconc_adv_vs_append_mutation_diff() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Demonstrate that append copies but nconc mutates
     // After append, original is unchanged; after nconc, original is extended
     let form = r#"(let* ((original1 (list 'a 'b 'c))
@@ -112,8 +104,6 @@ fn oracle_prop_nconc_adv_vs_append_mutation_diff() {
 
 #[test]
 fn oracle_prop_nconc_adv_nreverse_efficient_build() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Classic idiom: cons onto front of accumulator (O(1) each),
     // then nreverse at end — vs nconc at each step (O(n) each).
     // Both should produce same result, but exercise different mutation.
@@ -150,8 +140,6 @@ fn oracle_prop_nconc_adv_nreverse_efficient_build() {
 
 #[test]
 fn oracle_prop_nconc_adv_setcar_setcdr_deep_mutation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Build a structure, then mutate it deeply with setcar/setcdr
     // Verify that aliased references see the mutations
     let form = r#"(let* ((inner (list 'x 'y 'z))
@@ -190,8 +178,6 @@ fn oracle_prop_nconc_adv_setcar_setcdr_deep_mutation() {
 
 #[test]
 fn oracle_prop_nconc_adv_delete_delq_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // delq uses eq, delete uses equal — different behavior for strings/lists
     // Both mutate the list structure
     let form = r#"(let* (;; delq with symbols (eq works)
@@ -228,8 +214,6 @@ fn oracle_prop_nconc_adv_delete_delq_semantics() {
 
 #[test]
 fn oracle_prop_nconc_adv_inplace_flatten() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Flatten a nested list structure using nconc for in-place joining
     let form = r#"(progn
   (fset 'neovm--test-flatten
@@ -270,8 +254,6 @@ fn oracle_prop_nconc_adv_inplace_flatten() {
 
 #[test]
 fn oracle_prop_nconc_adv_aliasing_structure_sharing() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // After nconc, tail lists share structure. Mutating through one alias
     // is visible through another. Also: nconc with copy-sequence to break sharing.
     let form = r#"(let* ((shared-tail (list 'x 'y 'z))

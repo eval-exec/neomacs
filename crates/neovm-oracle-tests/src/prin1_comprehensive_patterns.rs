@@ -3,8 +3,6 @@
 //! special character escaping, Unicode, large numbers, dotted pairs,
 //! bool-vectors, char-tables, prin1 vs princ comparison.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 // ---------------------------------------------------------------------------
@@ -13,8 +11,6 @@ use crate::common::{assert_ok_eq, assert_oracle_parity, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_prop_prin1_comp_all_value_types() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Integer zero, positive, negative, boundary
   (prin1-to-string 0)
@@ -66,8 +62,6 @@ fn oracle_prop_prin1_comp_all_value_types() {
 
 #[test]
 fn oracle_prop_prin1_comp_nested_structures() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; List of lists
   (prin1-to-string '((1 2) (3 4) (5 6)))
@@ -107,8 +101,6 @@ fn oracle_prop_prin1_comp_nested_structures() {
 
 #[test]
 fn oracle_prop_prin1_comp_circular_with_print_circle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     // Test that print-circle correctly handles shared and circular structures
     let form = r##"(let ((print-circle t))
   (list
@@ -145,8 +137,6 @@ fn oracle_prop_prin1_comp_circular_with_print_circle() {
 
 #[test]
 fn oracle_prop_prin1_comp_special_characters() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Basic escape sequences
   (prin1-to-string "line1\nline2\nline3")
@@ -183,8 +173,6 @@ fn oracle_prop_prin1_comp_special_characters() {
 
 #[test]
 fn oracle_prop_prin1_comp_unicode_strings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; CJK characters
   (prin1-to-string "hello")
@@ -219,8 +207,6 @@ fn oracle_prop_prin1_comp_unicode_strings() {
 
 #[test]
 fn oracle_prop_prin1_comp_large_numbers() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Fixnum boundaries
   (prin1-to-string most-positive-fixnum)
@@ -260,8 +246,6 @@ fn oracle_prop_prin1_comp_large_numbers() {
 
 #[test]
 fn oracle_prop_prin1_comp_dotted_pairs_comprehensive() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Simple dotted pairs with various types
   (prin1-to-string '(a . b))
@@ -300,8 +284,6 @@ fn oracle_prop_prin1_comp_dotted_pairs_comprehensive() {
 
 #[test]
 fn oracle_prop_prin1_comp_bool_vectors_and_char_tables() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; Bool-vectors
   (prin1-to-string (make-bool-vector 0 nil))
@@ -348,8 +330,6 @@ fn oracle_prop_prin1_comp_bool_vectors_and_char_tables() {
 
 #[test]
 fn oracle_prop_prin1_comp_prin1_vs_princ_vs_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(list
   ;; String: prin1 adds quotes, princ does not
   (list (prin1-to-string "hello")
@@ -407,8 +387,6 @@ fn oracle_prop_prin1_comp_prin1_vs_princ_vs_format() {
 
 #[test]
 fn oracle_prop_prin1_comp_roundtrip_complex() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"(let ((test-values
          (list
            ;; Flat mixed list

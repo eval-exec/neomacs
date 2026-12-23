@@ -5,12 +5,10 @@
 //! rejection path, and recursive single-line filling controlled by
 //! `fill-column`.
 
-use crate::common::{assert_oracle_parity, return_if_neovm_enable_oracle_proptest_not_set};
+use crate::common::assert_oracle_parity;
 
 #[test]
 fn oracle_prop_gnu_internal_format_docstring_line_fill_column_semantics() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((fill-column 12))
   (list
@@ -31,8 +29,6 @@ fn oracle_prop_gnu_internal_format_docstring_line_fill_column_semantics() {
 
 #[test]
 fn oracle_prop_gnu_internal_format_docstring_line_rejects_newlines_after_format() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (mapcar
  (lambda (thunk)
@@ -53,8 +49,6 @@ fn oracle_prop_gnu_internal_format_docstring_line_rejects_newlines_after_format(
 
 #[test]
 fn oracle_prop_gnu_internal_fill_string_single_line_edge_cases() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let ((fill-column 10))
   (list

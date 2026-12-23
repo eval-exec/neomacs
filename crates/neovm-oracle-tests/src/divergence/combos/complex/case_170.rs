@@ -2,11 +2,9 @@
 //! hash / textprop / undo / narrowing with multi-buffer interactions.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn div_cx170_mega_eieio_clloop_hash_marker_overlay_undo_narrow_env() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (:errored args-out-of-range)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -57,7 +55,6 @@ fn div_cx170_mega_eieio_clloop_hash_marker_overlay_undo_narrow_env() {
 
 #[test]
 fn div_cx170_mega_subprocess_buflocal_textprop_marker_overlay_undo() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (user-error \"No further undo information\")""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -97,7 +94,6 @@ fn div_cx170_mega_subprocess_buflocal_textprop_marker_overlay_undo() {
 
 #[test]
 fn div_cx170_mega_advice_closure_eval_macro_kbd_register_window_config() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -141,7 +137,6 @@ fn div_cx170_mega_advice_closure_eval_macro_kbd_register_window_config() {
 
 #[test]
 fn div_cx170_mega_coding_charset_print_circle_secure_hash_obarray_cl_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (void-function make-obarray)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"
@@ -176,7 +171,6 @@ fn div_cx170_mega_coding_charset_print_circle_secure_hash_obarray_cl_loop() {
 
 #[test]
 fn div_cx170_mega_full_eleven_subsystem_stress() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""ERR (args-out-of-range 1 1)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"

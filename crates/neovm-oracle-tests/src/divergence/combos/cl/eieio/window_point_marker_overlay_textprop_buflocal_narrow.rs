@@ -4,12 +4,9 @@
 //!   window-local state through editing and narrowing operations.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn combo_eieio_window_point_basic_restore() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -91,8 +88,6 @@ fn combo_eieio_window_point_basic_restore() {
 
 #[test]
 fn combo_eieio_window_point_marker_tracking() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -166,8 +161,6 @@ fn combo_eieio_window_point_marker_tracking() {
 
 #[test]
 fn combo_eieio_window_point_overlay_props() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -247,8 +240,6 @@ fn combo_eieio_window_point_overlay_props() {
 
 #[test]
 fn combo_eieio_window_point_multibuf_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -328,8 +319,6 @@ fn combo_eieio_window_point_multibuf_switch() {
 
 #[test]
 fn combo_eieio_window_point_deep_excursion() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-function defmethod)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn

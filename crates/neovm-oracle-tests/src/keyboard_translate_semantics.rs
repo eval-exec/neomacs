@@ -1,12 +1,9 @@
 //! Oracle parity tests for GNU `subr.el` `keyboard-translate`.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 use crate::common::{assert_ok_eq, eval_oracle_and_neovm};
 
 #[test]
 fn oracle_keyboard_translate_creates_table_and_sets_character_entry() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((keyboard-translate-table nil))
@@ -38,8 +35,6 @@ fn oracle_keyboard_translate_creates_table_and_sets_character_entry() {
 
 #[test]
 fn oracle_key_translate_parses_keys_mutates_table_and_reports_errors() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (list
  (let ((keyboard-translate-table nil))
@@ -86,8 +81,6 @@ fn oracle_key_translate_parses_keys_mutates_table_and_reports_errors() {
 /// undefined (issue 621).
 #[test]
 fn mouse_area_prefix_is_gated_by_event_kind_like_gnu() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let form = r#"
 (let* ((win (selected-window))
        (xy (cons 10 5))

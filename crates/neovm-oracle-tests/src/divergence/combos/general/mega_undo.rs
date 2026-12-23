@@ -1,12 +1,9 @@
 //! Divergence tests: mega undo stress — complex edit sequences with props.
 
 use crate::common::assert_oracle_parity;
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
 fn divergence_undo_20_step_edit_session() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"ALPHA-BETA-GAMMA-DELTA-EPSILON\" #(\"FUNC1-FUNC2-FUNC3-FUNC4-FUNC5\" 0 5 (func 1) 6 11 (func 2) 12 17 (func 3) 18 23 (func 4) 24 29 (func 5)) t nil nil nil nil nil 1 t 2 t 3 t 4 t 5 t all t)""#
     ]];
@@ -54,8 +51,6 @@ fn divergence_undo_20_step_edit_session() {
 
 #[test]
 fn divergence_undo_insert_delete_alternating() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"BASE-BASE-BASE-INS3BASE-BASE\" 0 3 (slot 1) 5 8 (slot 2) 10 13 (slot 3) 19 22 (slot 4) 24 27 (slot 5)) #(\"BASE-BASE-BASE-BASE-BASE\" 0 3 (slot 1) 5 8 (slot 2) 10 13 (slot 3) 15 18 (slot 4) 20 23 (slot 5)) t t 1 t 2 t 3 t 4 t t)""#
     ]];
@@ -94,8 +89,6 @@ fn divergence_undo_insert_delete_alternating() {
 
 #[test]
 fn divergence_undo_with_10_overlays() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (\"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC\" #(\"TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT\" 0 5 (block 1) 5 9 (block 1) 10 15 (block 2) 15 19 (block 2) 20 25 (block 3) 25 29 (block 3) 30 35 (block 4) 35 39 (block 4) 40 45 (block 5) 45 49 (block 5) 50 55 (block 6) 55 59 (block 6) 60 65 (block 7) 65 69 (block 7) 70 75 (block 8) 75 79 (block 8) 80 85 (block 9) 85 89 (block 9) 90 95 (block 10) 95 99 (block 10)) t t t)""#
     ]];
@@ -140,8 +133,6 @@ fn divergence_undo_with_10_overlays() {
 
 #[test]
 fn divergence_undo_kill_rectangle_sim() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"LINE1-\\nLINE2-BLINE3-CLINE4-\\nLINEEE\" 0 4 (line 1) 7 11 (line 2) 14 18 (line 3) 21 25 (line 4) 28 32 (line 5)) #(\"LINE1-AAA\\nLINE2-BBB\\nLINE3-CCC\\nLINE4-DDD\\nLINE5-EEE\" 0 4 (line 1) 10 14 (line 2) 20 24 (line 3) 30 34 (line 4) 40 44 (line 5)) t t 1 t 2 t 3 t 4 t rect t)""#
     ]];
@@ -182,8 +173,6 @@ fn divergence_undo_kill_rectangle_sim() {
 
 #[test]
 fn divergence_undo_propertize_replace_cycle() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"ORANGE-CYAN-TEAL-YELLOW\" 17 23 (color yellow)) #(\"RED-BLUE-GREEN-YELLOW\" 0 3 (color red) 4 8 (color blue) 9 14 (color green) 15 21 (color yellow)) nil red t blue t green t yellow t t)""#
     ]];
@@ -219,8 +208,6 @@ fn divergence_undo_propertize_replace_cycle() {
 
 #[test]
 fn divergence_undo_narrow_replace_widen_deep() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"XXB1-B2-YY-B4-B5\" 2 4 (cell 6) 5 7 (cell 7) 11 13 (cell 9) 14 16 (cell 10)) #(\"A1-A2-A3-A4-A5-B1-B2-B3-B4-B5-C1-C2-C3-C4-C5\" 0 2 (cell 1) 3 5 (cell 2) 6 8 (cell 3) 9 11 (cell 4) 12 14 (cell 5) 15 17 (cell 6) 18 20 (cell 7) 21 23 (cell 8) 24 26 (cell 9) 27 29 (cell 10) 30 32 (cell 11) 33 35 (cell 12) 36 38 (cell 13) 39 41 (cell 14) 42 44 (cell 15)) t 1 t 6 t 11 t t)""#
     ]];
@@ -257,8 +244,6 @@ fn divergence_undo_narrow_replace_widen_deep() {
 
 #[test]
 fn divergence_undo_buffer_substring_replace() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"ORIG\" 0 3 (chunk 1)) #(\"ORIG\" 0 3 (chunk 2)) #(\"ORIG-ORIG-ORIG-ORIG-ORIG\" 10 13 (chunk 3) 15 18 (chunk 4) 20 23 (chunk 5)) #(\"ORIG-ORIG-ORIG-ORIG-ORIG\" 0 3 (chunk 1) 5 8 (chunk 2) 10 13 (chunk 3) 15 18 (chunk 4) 20 23 (chunk 5)) t t 1 t 2 t t)""#
     ]];
@@ -295,8 +280,6 @@ fn divergence_undo_buffer_substring_replace() {
 
 #[test]
 fn divergence_undo_30_property_segments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[r#""ERR (void-variable start)""#]];
     crate::common::assert_oracle_parity_expect(
         r#"(progn
@@ -333,8 +316,6 @@ fn divergence_undo_30_property_segments() {
 
 #[test]
 fn divergence_undo_3_buffer_switch() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"MAIN-CONTENT-HERE\" 0 3 (buf main) 5 11 (buf main) 13 16 (buf main)) t t main)""#
     ]];
@@ -383,8 +364,6 @@ fn divergence_undo_3_buffer_switch() {
 
 #[test]
 fn divergence_undo_replace_within_property() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-
     let expect = expect_test::expect![[
         r#""OK (#(\"XXAAYBBYZCCZ\" 0 2 (zone x) 4 5 (zone y) 8 9 (zone z)) #(\"XXXXYYYYZZZZ\" 0 2 (zone x) 2 3 (zone x) 4 5 (zone y) 5 7 (zone y) 8 9 (zone z) 9 11 (zone z)) t t x t y t z t t)""#
     ]];
