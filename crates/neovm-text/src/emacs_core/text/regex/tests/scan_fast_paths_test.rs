@@ -23,7 +23,6 @@ fn reference(pattern: &CompiledPattern, text: &str, start: usize, limit: usize) 
     let mut plain = pattern.clone();
     plain.buffer_sealed = false;
     let stop = start.max(limit);
-    let stop = if limit < start { start } else { stop };
     let mut positions: Vec<_> = (start.min(limit)..=stop)
         .filter(|&position| text.is_char_boundary(position))
         .collect();
@@ -104,6 +103,9 @@ fn scans_match_a_plain_walk_in_both_directions_across_every_gap() {
                         "{source:?} fold={case_fold} {start}..{limit}"
                     );
                     for gap in [1, start, TEXT.len() / 2, TEXT.len() - 1] {
+                        if !TEXT.is_char_boundary(gap) {
+                            continue;
+                        }
                         let (left, right) = TEXT.as_bytes().split_at(gap);
                         let found = re_search_segments(
                             &pattern,
@@ -131,20 +133,20 @@ fn table_scan_finds_each_offset_and_skips_continuation_bytes() {
     let mut accept = [false; 256];
     accept[usize::from(b'7')] = true;
     accept[0xA9] = true;
-    let searcher = SmallSetSearcher::default();
+    let table = ByteSetTable::new(accept);
     for length in 0..40 {
         let blank = vec![b' '; length];
-        assert_eq!(searcher.find(&blank, &accept), None);
+        assert_eq!(table.find(&blank), None);
         for at in 0..length {
             let mut text = blank.clone();
             text[at] = b'7';
             text[length - 1] = b'7';
-            assert_eq!(searcher.find(&text, &accept), Some(at));
+            assert_eq!(table.find(&text), Some(at));
         }
     }
     // `é` is C3 A9: the accepted A9 is not a character start.
     let text = "ééééééé7".as_bytes();
-    let scan = || AsciiScan::Table(&accept, &searcher);
+    let scan = || AsciiScan::Table(&table);
     assert_eq!(scan_forward(text, scan(), true), Some(14));
     assert_eq!(scan_forward(text, scan(), false), Some(1));
 }
@@ -158,32 +160,41 @@ fn small_set_searcher_agrees_with_the_table_before_and_after_teddy() {
     let sets: [(fn(u8) -> bool, bool); 2] = [(digits, true), (letters, false)];
     for (member, small) in sets {
         let accept: [bool; 256] = std::array::from_fn(|byte| member(byte as u8));
-        let searcher = SmallSetSearcher::default();
+        let table = ByteSetTable::new(accept);
         let hit = if small { b'7' } else { b'q' };
         // Without a hit, then with one on each side of the build threshold.
         let mut text = vec![b' '; 70_000];
         for at in [None, Some(65_567), Some(65_568), Some(69_999)] {
-            let cold = SmallSetSearcher::default();
+            let cold = ByteSetTable::new(accept);
             if let Some(at) = at {
                 text[at] = hit;
             }
-            assert_eq!(cold.find(&text, &accept), at);
-            assert_eq!(searcher.find(&text, &accept), at);
+            assert_eq!(cold.find(&text), at);
+            assert_eq!(table.find(&text), at);
             if let Some(at) = at {
                 text[at] = b' ';
             }
         }
-        assert_eq!(searcher.uses_teddy(), small);
+        assert_eq!(
+            table.uses_teddy(),
+            small && byte_set_scan::teddy_supported()
+        );
         for length in 0..120 {
             for at in 0..length {
                 let mut text = vec![b' '; length];
                 text[at] = hit;
                 text[length - 1] = hit;
-                assert_eq!(searcher.find(&text, &accept), Some(at));
-                assert_eq!(searcher.find(&text[..at], &accept), None);
+                assert_eq!(table.find(&text), Some(at));
+                assert_eq!(table.find(&text[..at]), None);
             }
         }
     }
+    // Empty accept table past the 64 KiB build threshold must stay off Teddy
+    // and return `None` without panicking in `Prefilter::new`.
+    let empty = ByteSetTable::default();
+    let long_blank = vec![b' '; 70_000];
+    assert_eq!(empty.find(&long_blank), None);
+    assert!(!empty.uses_teddy());
 }
 
 /// Long text, so that both searches reach Teddy, with and without case
@@ -198,9 +209,13 @@ fn number_search_switches_to_teddy_and_finds_the_same_matches() {
         .match_indices(".5")
         .map(|(dot, _)| text[..dot].rfind('v').expect("version") + 1)
         .collect();
+    let mut mid_gap = text.len() / 2 + 1;
+    while !text.is_char_boundary(mid_gap) {
+        mid_gap += 1;
+    }
     for case_fold in [false, true] {
         let pattern = compile(r"[0-9]+\.[0-9]+", case_fold);
-        for gap in [0, text.len() / 2 + 1] {
+        for gap in [0, mid_gap] {
             let (left, right) = text.as_bytes().split_at(gap);
             let mut found = Vec::new();
             let mut start = 0;
@@ -218,11 +233,15 @@ fn number_search_switches_to_teddy_and_finds_the_same_matches() {
             }
             assert_eq!(found, expected, "fold={case_fold} gap={gap}");
         }
-        let searcher = match pattern.folded_scans.multibyte.get() {
-            Some(FoldedScan::Table(table)) => &table.searcher,
-            _ => &pattern.fastmap_searcher,
+        let table = match pattern.folded_scans.multibyte.get() {
+            Some(FoldedScan::Table(table)) => table.as_ref(),
+            _ => &pattern.fastmap,
         };
-        assert!(searcher.uses_teddy(), "fold={case_fold}");
+        assert_eq!(
+            table.uses_teddy(),
+            byte_set_scan::teddy_supported(),
+            "fold={case_fold}"
+        );
         assert_eq!(pattern.folded_scans.multibyte.get().is_some(), case_fold);
     }
 }
@@ -289,4 +308,130 @@ fn alternation_star_keeps_the_fail_stack_depth_and_overflow_limit() {
     let text = |length: usize| format!("\"{}\"", "a".repeat(length));
     assert!(!attempt(&pattern, &text(limit - 1)).1);
     assert!(attempt(&pattern, &text(limit + 1)).1);
+}
+
+/// RAII guard that installs an un-requested `QuitRequest` plus a deterministic
+/// poll hook that raises quit on `trigger_poll`, and restores TLS + hook on drop.
+struct ScopedQuitOnPoll {
+    request: neovm_value::quit::QuitRequest,
+}
+
+thread_local! {
+    static BOL_QUIT_HOOK_REQ: std::cell::RefCell<Option<(u64, neovm_value::quit::QuitRequest)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl ScopedQuitOnPoll {
+    fn trigger_at(trigger_poll: u64) -> Self {
+        let request = neovm_value::quit::QuitRequest::new();
+        neovm_value::quit::install_quit_requested_tls(request.clone());
+        BOL_QUIT_HOOK_REQ.with(|slot| *slot.borrow_mut() = Some((trigger_poll, request.clone())));
+        set_test_quit_poll_hook(Some(|count| {
+            BOL_QUIT_HOOK_REQ.with(|slot| {
+                if let Some((at, req)) = slot.borrow().as_ref()
+                    && count == *at
+                {
+                    req.request();
+                }
+            });
+        }));
+        Self { request }
+    }
+}
+
+impl Drop for ScopedQuitOnPoll {
+    fn drop(&mut self) {
+        set_test_quit_poll_hook(None);
+        BOL_QUIT_HOOK_REQ.with(|slot| *slot.borrow_mut() = None);
+        let _ = self.request.take_count();
+        neovm_value::quit::clear_quit_requested_tls();
+    }
+}
+
+/// Fastmap-rejected lines in all four `bol_anchored` loops must still poll
+/// `RegexQuitControl` periodically so a search over millions of non-matching
+/// lines remains interruptible by `C-g`.
+#[test]
+fn bol_anchored_rejected_lines_poll_quit_in_all_four_loops() {
+    let pattern = compile("^hit", false);
+    let syntax = DefaultSyntaxLookup;
+    let filler = "x\n".repeat(2048);
+
+    // Forward: match sits after 2048 rejected lines. Poll #1 happens at search
+    // entry (not yet requested); poll #2 happens at the 1024th rejected line
+    // inside the `bol_anchored` loop and must abort before reaching `hit\n`.
+    let fwd_text = format!("{filler}hit\n");
+    let fwd_mid = filler.len() / 2;
+    let check_abort =
+        |label: &str, run: &dyn Fn(&mut RegexQuitControl) -> Option<(usize, MatchRegisters)>| {
+            let before_polls = quit_poll_count();
+            let before_entries = matcher_entry_count();
+            let _guard = ScopedQuitOnPoll::trigger_at(before_polls + 2);
+            let mut ctrl = RegexQuitControl::retryable_tty_escape();
+            let found = run(&mut ctrl);
+            assert!(found.is_none(), "{label}: search must abort before match");
+            assert!(ctrl.aborted(), "{label}: quit_ctrl must record abort");
+            assert_eq!(
+                quit_poll_count() - before_polls,
+                2,
+                "{label}: must pass entry poll #1 and abort on rejected-line poll #2"
+            );
+            assert!(
+                matcher_entry_count() - before_entries <= 1,
+                "{label}: abort must happen in fastmap rejection, not matcher"
+            );
+        };
+
+    check_abort("forward contiguous BOL", &|ctrl| {
+        re_search_with_quit(
+            &pattern,
+            fwd_text.as_bytes(),
+            0,
+            fwd_text.len() as isize,
+            &syntax,
+            0,
+            ctrl,
+        )
+    });
+    check_abort("forward segmented BOL", &|ctrl| {
+        let (left, right) = fwd_text.as_bytes().split_at(fwd_mid);
+        re_search_segments_with_quit(
+            &pattern,
+            left,
+            right,
+            0,
+            fwd_text.len() as isize,
+            &syntax,
+            0,
+            ctrl,
+        )
+    });
+
+    // Backward: match sits before 2048 rejected lines; abort on poll #2.
+    let bwd_text = format!("hit\n{filler}");
+    let bwd_mid = bwd_text.len() / 2;
+    check_abort("backward contiguous BOL", &|ctrl| {
+        re_search_with_quit(
+            &pattern,
+            bwd_text.as_bytes(),
+            bwd_text.len(),
+            -(bwd_text.len() as isize),
+            &syntax,
+            0,
+            ctrl,
+        )
+    });
+    check_abort("backward segmented BOL", &|ctrl| {
+        let (left, right) = bwd_text.as_bytes().split_at(bwd_mid);
+        re_search_segments_with_quit(
+            &pattern,
+            left,
+            right,
+            bwd_text.len(),
+            -(bwd_text.len() as isize),
+            &syntax,
+            0,
+            ctrl,
+        )
+    });
 }

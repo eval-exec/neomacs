@@ -247,7 +247,8 @@ pub struct CompiledPattern {
 
     /// Fast rejection map: fastmap[c] is true if the pattern can start
     /// with byte c.  Used by `re_search` to skip non-matching positions.
-    pub fastmap: [bool; 256],
+    /// Paired with its lazy searcher inside [`ByteSetTable`].
+    pub fastmap: ByteSetTable,
 
     /// The fastmap a case-folded search over MULTIBYTE text consults, indexed
     /// by the leading code of the TRANSLATED character (GNU `re_search_2`).
@@ -263,9 +264,6 @@ pub struct CompiledPattern {
     /// The tiny ASCII candidate set used by memchr, derived on first use.
     /// Rebuilt with the fastmap, including syntax-table recomputation.
     sparse_ascii_fastmap: std::cell::OnceCell<Option<SparseAsciiFastmap>>,
-
-    /// Scans for the candidates of `fastmap`. Rebuilt with it.
-    fastmap_searcher: SmallSetSearcher,
 
     /// How a case-folded search finds its next candidate: `TRANSLATE` folded
     /// into the fastmap once, per text representation (see
@@ -437,7 +435,8 @@ pub struct CompiledPattern {
 
     /// Fast rejection map: fastmap[c] is true if the pattern can start
     /// with byte c.  Used by `re_search` to skip non-matching positions.
-    pub fastmap: [bool; 256],
+    /// Paired with its lazy searcher inside [`ByteSetTable`].
+    pub fastmap: ByteSetTable,
 
     /// The fastmap a case-folded search over MULTIBYTE text consults, indexed
     /// by the leading code of the TRANSLATED character (GNU `re_search_2`).
@@ -453,9 +452,6 @@ pub struct CompiledPattern {
     /// The tiny ASCII candidate set used by memchr, derived on first use.
     /// Rebuilt with the fastmap, including syntax-table recomputation.
     sparse_ascii_fastmap: std::cell::OnceCell<Option<SparseAsciiFastmap>>,
-
-    /// Scans for the candidates of `fastmap`. Rebuilt with it.
-    fastmap_searcher: SmallSetSearcher,
 
     /// How a case-folded search finds its next candidate: `TRANSLATE` folded
     /// into the fastmap once, per text representation (see
@@ -618,6 +614,15 @@ impl CompiledPattern {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn bytecode(&self) -> &[u8] {
         &self.buffer
+    }
+
+    /// Clone this pattern with bytecode fusion disabled (`buffer_sealed = false`),
+    /// so benchmarks can cross-check fused matchers against the plain checked loop.
+    #[cfg(feature = "regex-bench")]
+    pub(crate) fn unsealed(&self) -> Self {
+        let mut plain = self.clone();
+        plain.buffer_sealed = false;
+        plain
     }
 
     fn sparse_ascii_fastmap(&self) -> Option<SparseAsciiFastmap> {
@@ -1147,11 +1152,10 @@ impl CompiledPattern {
         Self {
             buffer: Vec::with_capacity(256),
             re_nsub: 0,
-            fastmap: [false; 256],
+            fastmap: ByteSetTable::default(),
             fastmap_translated: [false; 256],
             fastmap_accurate: false,
             sparse_ascii_fastmap: std::cell::OnceCell::new(),
-            fastmap_searcher: SmallSetSearcher::default(),
             folded_scans: FoldedScans::default(),
             suffix_literal: None,
             posix: false,
@@ -10113,34 +10117,34 @@ fn compile_fastmap(pattern: &mut CompiledPattern, syntax: &dyn SyntaxLookup) {
     // A cached skip set describes this exact map, including the active syntax
     // table. Leave it empty until a search actually needs the ASCII shortcut.
     pattern.sparse_ascii_fastmap.take();
-    pattern.fastmap_searcher = SmallSetSearcher::default();
     pattern.folded_scans = FoldedScans::default();
     let mut folded_multibyte_literal = false;
-    compile_fastmap_walk(pattern, syntax, &mut folded_multibyte_literal);
+    let mut fastmap = compile_fastmap_walk(pattern, syntax, &mut folded_multibyte_literal);
     // `fastmap_translated` is the walk's own map; the byte-indexed `fastmap`
     // additionally admits every non-ASCII leading byte when a leading
     // multibyte literal is case-folded (see the `Exactn` arm).
-    pattern.fastmap_translated = pattern.fastmap;
+    pattern.fastmap_translated = fastmap;
     if folded_multibyte_literal {
         for c in 128..256usize {
-            pattern.fastmap[c] = true;
+            fastmap[c] = true;
         }
     }
+    pattern.fastmap = ByteSetTable::new(fastmap);
 }
 
 fn compile_fastmap_walk(
     pattern: &mut CompiledPattern,
     syntax: &dyn SyntaxLookup,
     folded_multibyte_literal: &mut bool,
-) {
-    pattern.fastmap = [false; 256];
+) -> [bool; 256] {
+    let mut fastmap = [false; 256];
     pattern.can_be_null = false;
 
     let bytecode = &pattern.buffer;
     if bytecode.is_empty() {
         pattern.can_be_null = true;
         pattern.fastmap_accurate = true;
-        return;
+        return fastmap;
     }
 
     let case_fold = pattern.translate.is_some();
@@ -10186,14 +10190,14 @@ fn compile_fastmap_walk(
                         break;
                     }
                     let first = bytecode[pc];
-                    pattern.fastmap[first as usize] = true;
+                    fastmap[first as usize] = true;
                     // GNU `analyze_first': "Cover the case of matching a raw
                     // char in a multibyte regexp against unibyte" -- the
                     // eight-bit character's own byte is a candidate too.
                     if pattern.multibyte && (first == 0xC0 || first == 0xC1) {
                         let (c, _) = emacs_char::string_char(&bytecode[pc..]);
                         if emacs_char::char_byte8_p(c.code()) {
-                            pattern.fastmap[emacs_char::char_to_byte8(c.code()) as usize] = true;
+                            fastmap[emacs_char::char_to_byte8(c.code()) as usize] = true;
                         }
                     }
                     if !pattern.multibyte && first >= 0x80 {
@@ -10201,7 +10205,7 @@ fn compile_fastmap_walk(
                         // matches multibyte text as its eight-bit character,
                         // so its leading code is a candidate too.
                         let byte8 = emacs_char::byte8_to_char(first);
-                        pattern.fastmap[emacs_char::char_leading_code(byte8) as usize] = true;
+                        fastmap[emacs_char::char_leading_code(byte8) as usize] = true;
                     }
                     if case_fold {
                         if first >= 0x80 {
@@ -10220,7 +10224,7 @@ fn compile_fastmap_walk(
                                 *folded_multibyte_literal = true;
                             } else {
                                 for c in 128..256usize {
-                                    pattern.fastmap[c] = true;
+                                    fastmap[c] = true;
                                 }
                             }
                         } else {
@@ -10234,8 +10238,8 @@ fn compile_fastmap_walk(
                                 .next()
                                 .unwrap_or(first as char)
                                 as u8;
-                            pattern.fastmap[upper as usize] = true;
-                            pattern.fastmap[lower as usize] = true;
+                            fastmap[upper as usize] = true;
+                            fastmap[lower as usize] = true;
                         }
                     }
                     break; // This opcode consumes input — done on this path.
@@ -10245,7 +10249,7 @@ fn compile_fastmap_walk(
                     // Matches any character except newline.
                     for c in 0..256usize {
                         if c != b'\n' as usize {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                         }
                     }
                     break;
@@ -10263,14 +10267,13 @@ fn compile_fastmap_walk(
                             && pc + c / 8 < bytecode.len()
                             && (bytecode[pc + c / 8] >> (c % 8)) & 1 != 0
                         {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                             // GNU `analyze_first': "To match raw bytes (in
                             // the 80..ff range) against multibyte strings,
                             // add their leading bytes to the fastmap."
                             if c >= 0x80 {
                                 let byte8 = emacs_char::byte8_to_char(c as u8);
-                                pattern.fastmap[emacs_char::char_leading_code(byte8) as usize] =
-                                    true;
+                                fastmap[emacs_char::char_leading_code(byte8) as usize] = true;
                             }
                         }
                     }
@@ -10278,7 +10281,7 @@ fn compile_fastmap_walk(
                     // allow all non-ASCII leading bytes in the fastmap.
                     if pattern.multibyte_charsets.contains_key(&charset_op_pos) {
                         for c in 128..256usize {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                         }
                     }
                     // POSIX classes.  The bitmap only holds the fixed-set
@@ -10302,7 +10305,7 @@ fn compile_fastmap_walk(
                             // cache is not keyed on non-folded case tables; keep
                             // all ASCII candidates open for the match-time check.
                             for c in 0..0x80usize {
-                                pattern.fastmap[c] = true;
+                                fastmap[c] = true;
                             }
                         } else {
                             for c in 0u8..0x80 {
@@ -10313,15 +10316,15 @@ fn compile_fastmap_walk(
                                     syntax,
                                     PosixClassCaseMode::Sensitive,
                                 ) {
-                                    pattern.fastmap[c as usize] = true;
+                                    fastmap[c as usize] = true;
                                     if let Some(table) = &pattern.translate {
-                                        pattern.fastmap[table.translate_byte(c) as usize] = true;
+                                        fastmap[table.translate_byte(c) as usize] = true;
                                     }
                                 }
                             }
                         }
                         for c in 128..256usize {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                         }
                     }
                     break;
@@ -10340,7 +10343,7 @@ fn compile_fastmap_walk(
                             false
                         };
                         if !in_set {
-                            pattern.fastmap[c] = true;
+                            fastmap[c] = true;
                         }
                     }
                     // GNU `analyze_first_fastmap` treats any `charset_not`
@@ -10351,7 +10354,7 @@ fn compile_fastmap_walk(
                     // enough to avoid skipping candidates like `é` for
                     // `[^\x00-\xff]`.
                     for c in 128..256usize {
-                        pattern.fastmap[c] = true;
+                        fastmap[c] = true;
                     }
                     break;
                 }
@@ -10371,12 +10374,12 @@ fn compile_fastmap_walk(
                     // (regex-emacs.c:3483).
                     pattern.can_be_null = true;
                     pattern.fastmap_accurate = true;
-                    return;
+                    return fastmap;
                 }
 
                 RegexOp::CategorySpec | RegexOp::NotCategorySpec => {
                     // Categories are too dynamic to predict — allow all bytes.
-                    pattern.fastmap = [true; 256];
+                    fastmap = [true; 256];
                     break;
                 }
 
@@ -10404,7 +10407,7 @@ fn compile_fastmap_walk(
 
                 RegexOp::Duplicate => {
                     // Backreferences can match anything — set all.
-                    pattern.fastmap = [true; 256];
+                    fastmap = [true; 256];
                     break;
                 }
 
@@ -10489,6 +10492,7 @@ fn compile_fastmap_walk(
     }
 
     pattern.fastmap_accurate = true;
+    fastmap
 }
 
 // ---------------------------------------------------------------------------
@@ -10905,19 +10909,11 @@ enum FoldedScan {
     /// The candidates are exactly the positions holding one of 1-3 ASCII
     /// bytes: memchr finds them.
     Sparse(SparseAsciiFastmap),
-    /// The candidates are exactly the positions `p` with `accept[text[p]]`.
-    Table(Box<FoldedTable>),
+    /// The candidates are exactly the positions `p` with `table[text[p]]`.
+    Table(Box<ByteSetTable>),
     /// Candidacy needs a decoded character's translated leading code, or the
     /// translation is a char-table: keep the per-character loop.
     PerChar,
-}
-
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-/// A folded fastmap and the searcher over it; both are frozen when built.
-#[derive(Clone, Debug)]
-struct FoldedTable {
-    pub accept: [bool; 256],
-    searcher: SmallSetSearcher,
 }
 
 /// The case-folded candidate scans of one pattern, one per text
@@ -10960,7 +10956,7 @@ fn build_folded_scan(pattern: &CompiledPattern, table: &CaseTranslation) -> Fold
     match &scan {
         FoldedScan::Table(table) => tracing::debug!(
             target: "neovm::regex",
-            accepted_bytes = table.accept.iter().filter(|&&accepted| accepted).count(),
+            accepted_bytes = table.iter().filter(|&&accepted| accepted).count(),
             multibyte,
             "case-folded candidate scan: table"
         ),
@@ -10999,10 +10995,7 @@ fn fold_translation_into_fastmap(pattern: &CompiledPattern, table: &CaseTranslat
     }
     match sparse_ascii_fastmap(&accept) {
         Some(bytes) => FoldedScan::Sparse(bytes),
-        None => FoldedScan::Table(Box::new(FoldedTable {
-            accept,
-            searcher: SmallSetSearcher::default(),
-        })),
+        None => FoldedScan::Table(Box::new(ByteSetTable::new(accept))),
     }
 }
 
@@ -11426,16 +11419,17 @@ pub(crate) fn re_search_with_quit(
                         break 'scan None;
                     }
                     if pos == 0 || text[pos - 1] == b'\n' {
-                        let first_ok = !use_fastmap
-                            || pos >= text_len
-                            || match translate {
-                                Some(table) => {
-                                    pattern.fastmap[table.translate_byte(text[pos]) as usize]
-                                }
-                                None => pattern.fastmap[text[pos] as usize],
-                            };
-                        if first_ok && let Some(result) = try_candidate!(pos, end) {
-                            break 'scan Some((pos, result.1));
+                        if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                            if let Some(result) = try_candidate!(pos, end) {
+                                break 'scan Some((pos, result.1));
+                            }
+                        } else {
+                            candidate_polls = candidate_polls.wrapping_add(1);
+                            if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold()
+                            {
+                                *quit_ctrl = scratch.quit_ctrl;
+                                return None;
+                            }
                         }
                     }
                     let search_from = pos.min(text_len);
@@ -11704,24 +11698,20 @@ pub(crate) fn re_search_with_quit(
                 // As forward: only position 0 and the byte after a newline can
                 // match, so visit those with memrchr. A newline at `start - 1`
                 // yields `start`; one at `end - 1` yields `end`.
-                let first_ok = |pos: usize| {
-                    !use_fastmap
-                        || pos >= text_len
-                        || match translate {
-                            Some(table) => {
-                                pattern.fastmap[table.translate_byte(text[pos]) as usize]
-                            }
-                            None => pattern.fastmap[text[pos] as usize],
-                        }
-                };
                 let base = end.saturating_sub(1);
                 let after_newline =
                     memchr::memrchr_iter(b'\n', &text[base..start]).map(|at| base + at + 1);
                 for pos in after_newline.chain((end == 0).then_some(0)) {
-                    if first_ok(pos)
-                        && let Some(result) = try_candidate!(pos, start)
-                    {
-                        break 'scan Some((pos, result.1));
+                    if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                        if let Some(result) = try_candidate!(pos, start) {
+                            break 'scan Some((pos, result.1));
+                        }
+                    } else {
+                        candidate_polls = candidate_polls.wrapping_add(1);
+                        if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
                     }
                 }
                 break 'scan None;
@@ -11768,7 +11758,7 @@ pub(crate) fn re_search_with_quit(
                                 memchr::memrchr3(*b0, *b1, *b2, window)
                             }
                             FoldedScan::Table(table) => {
-                                window.iter().rposition(|&b| table.accept[b as usize])
+                                window.iter().rposition(|&b| table[b as usize])
                             }
                             FoldedScan::PerChar => unreachable!("excluded by the pattern above"),
                         };
@@ -12344,21 +12334,18 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 if pos > end {
                     break 'scan None;
                 }
-                let first_ok = |pos: usize| {
-                    !use_fastmap
-                        || pos >= text_len
-                        || match translate {
-                            Some(table) => {
-                                pattern.fastmap[table.translate_byte(text.byte(pos)) as usize]
-                            }
-                            None => pattern.fastmap[text.byte(pos) as usize],
+                if pos == 0 || text.byte(pos - 1) == b'\n' {
+                    if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                        if let Some(result) = try_candidate!(pos, end) {
+                            break 'scan Some((pos, result.1));
                         }
-                };
-                if (pos == 0 || text.byte(pos - 1) == b'\n')
-                    && first_ok(pos)
-                    && let Some(result) = try_candidate!(pos, end)
-                {
-                    break 'scan Some((pos, result.1));
+                    } else {
+                        candidate_polls = candidate_polls.wrapping_add(1);
+                        if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
+                    }
                 }
                 // Borrow the scan's chunks once, rather than rebuilding the
                 // remaining two-slice view at every newline. The iterator
@@ -12369,10 +12356,17 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 for (base, chunk) in [(start, first), (start + first.len(), second)] {
                     for at in memchr::memchr_iter(b'\n', chunk) {
                         let pos = base + at + 1;
-                        if first_ok(pos)
-                            && let Some(result) = try_candidate!(pos, end)
-                        {
-                            break 'scan Some((pos, result.1));
+                        if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                            if let Some(result) = try_candidate!(pos, end) {
+                                break 'scan Some((pos, result.1));
+                            }
+                        } else {
+                            candidate_polls = candidate_polls.wrapping_add(1);
+                            if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold()
+                            {
+                                *quit_ctrl = scratch.quit_ctrl;
+                                return None;
+                            }
                         }
                     }
                 }
@@ -12541,27 +12535,6 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                             }
                             pos += 1;
                         }
-                    } else {
-                        while pos <= end {
-                            if pos > text_len {
-                                break;
-                            }
-                            if pattern.target_multibyte
-                                && pos < text_len
-                                && (text.byte(pos) & 0xC0) == 0x80
-                            {
-                                pos += 1;
-                                continue;
-                            }
-                            if pos < text_len && !pattern.fastmap[text.byte(pos) as usize] {
-                                pos += 1;
-                                continue;
-                            }
-                            if let Some(result) = try_candidate!(pos, end) {
-                                break 'scan Some((pos, result.1));
-                            }
-                            pos += 1;
-                        }
                     }
                 }
             } else {
@@ -12588,16 +12561,6 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 // match, so visit those with memrchr, last chunk first. A
                 // newline at `start - 1` yields `start`; one at `end - 1`
                 // yields `end`.
-                let first_ok = |pos: usize| {
-                    !use_fastmap
-                        || pos >= text_len
-                        || match translate {
-                            Some(table) => {
-                                pattern.fastmap[table.translate_byte(text.byte(pos)) as usize]
-                            }
-                            None => pattern.fastmap[text.byte(pos) as usize],
-                        }
-                };
                 let base = end.saturating_sub(1);
                 let (first, second) = text.chunks(base, start);
                 let after_newline = [(base + first.len(), second), (base, first)]
@@ -12606,10 +12569,16 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                         memchr::memrchr_iter(b'\n', chunk).map(move |at| base + at + 1)
                     });
                 for pos in after_newline.chain((end == 0).then_some(0)) {
-                    if first_ok(pos)
-                        && let Some(result) = try_candidate!(pos, start)
-                    {
-                        break 'scan Some((pos, result.1));
+                    if bol_first_byte_ok(pattern, text, pos, use_fastmap, translate) {
+                        if let Some(result) = try_candidate!(pos, start) {
+                            break 'scan Some((pos, result.1));
+                        }
+                    } else {
+                        candidate_polls = candidate_polls.wrapping_add(1);
+                        if (candidate_polls & 1023) == 0 && scratch.quit_ctrl.poll_abort_cold() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
                     }
                 }
                 break 'scan None;
@@ -12756,6 +12725,38 @@ fn re_search_haystack<H: Haystack + ?Sized>(
     result
 }
 
+/// Fastmap pre-check for a BOL-anchored candidate at `pos` (which is always a
+/// character boundary: position 0 or immediately after `\n`).
+///
+/// Mirrors GNU Emacs 31.1 `re_search_2` (`src/regex-emacs.c:3501-3513,
+/// 3553-3559`): under multibyte case-folding, translate the full character and
+/// index `fastmap_translated` by the translated character's leading code.
+#[inline]
+fn bol_first_byte_ok<H: Haystack + ?Sized>(
+    pattern: &CompiledPattern,
+    text: &H,
+    pos: usize,
+    use_fastmap: bool,
+    translate: Option<&CaseTranslation>,
+) -> bool {
+    if !use_fastmap || pos >= text.len() {
+        return true;
+    }
+    let byte = text.byte(pos);
+    match translate {
+        Some(table) if pattern.target_multibyte => {
+            let lead = if byte < 0x80 {
+                ascii_translated_leading_code(table, byte)
+            } else {
+                multibyte_translated_leading_code(table, text, pos).0
+            };
+            pattern.fastmap_translated[lead]
+        }
+        Some(table) => pattern.fastmap[table.translate_byte(byte) as usize],
+        None => pattern.fastmap[byte as usize],
+    }
+}
+
 /// A first-byte candidate predicate that can be applied to either half of a
 /// [`Segments`] text independently.  A match can start only where the first
 /// byte passes this predicate, and that byte belongs to exactly one half, so
@@ -12765,22 +12766,23 @@ fn re_search_haystack<H: Haystack + ?Sized>(
 enum AsciiScan<'a> {
     /// 1-3 ASCII first bytes: memchr/memrchr finds them SIMD-fast.
     Sparse(SparseAsciiFastmap),
-    /// Raw or folded `accept[byte]`, optionally on character boundaries only.
-    /// Raw maps may admit non-ASCII leading bytes, including Emacs five-byte heads.
-    Table(&'a [bool; 256], &'a SmallSetSearcher),
+    /// Raw or folded `table[byte]` paired with its lazy searcher, optionally on
+    /// character boundaries only. Raw maps may admit non-ASCII leading bytes,
+    /// including Emacs five-byte heads.
+    Table(&'a ByteSetTable),
 }
 
 impl CompiledPattern {
     #[inline]
     fn fastmap_scan(&self) -> AsciiScan<'_> {
-        AsciiScan::Table(&self.fastmap, &self.fastmap_searcher)
+        AsciiScan::Table(&self.fastmap)
     }
 }
 
-impl FoldedTable {
+impl ByteSetTable {
     #[inline]
     fn scan(&self) -> AsciiScan<'_> {
-        AsciiScan::Table(&self.accept, &self.searcher)
+        AsciiScan::Table(self)
     }
 }
 
@@ -12793,10 +12795,10 @@ fn scan_forward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Opt
         AsciiScan::Sparse(SparseAsciiFastmap::Three(b0, b1, b2)) => {
             memchr::memchr3(b0, b1, b2, hay)
         }
-        AsciiScan::Table(accept, searcher) => {
+        AsciiScan::Table(table) => {
             let mut from = 0;
             loop {
-                let at = from + searcher.find(&hay[from..], accept)?;
+                let at = from + table.find(&hay[from..])?;
                 if !skip_continuation || (hay[at] & 0xC0) != 0x80 {
                     return Some(at);
                 }
@@ -12814,9 +12816,9 @@ fn scan_backward(hay: &[u8], scan: AsciiScan<'_>, skip_continuation: bool) -> Op
         AsciiScan::Sparse(SparseAsciiFastmap::Three(b0, b1, b2)) => {
             memchr::memrchr3(b0, b1, b2, hay)
         }
-        AsciiScan::Table(accept, _) => hay
+        AsciiScan::Table(table) => hay
             .iter()
-            .rposition(|&b| (!skip_continuation || (b & 0xC0) != 0x80) && accept[b as usize]),
+            .rposition(|&b| (!skip_continuation || (b & 0xC0) != 0x80) && table[b as usize]),
     }
 }
 
@@ -12995,7 +12997,8 @@ pub mod dfa;
 
 #[path = "byte_set_scan.rs"]
 mod byte_set_scan;
-use byte_set_scan::SmallSetSearcher;
+#[doc(hidden)]
+pub use byte_set_scan::ByteSetTable;
 #[path = "suffix_literal.rs"]
 mod suffix_literal;
 

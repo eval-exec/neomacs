@@ -87,3 +87,66 @@ fn oracle_number_search_over_a_large_buffer() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// Source contract (GNU Emacs 31.1, `src/regex-emacs.c:3501-3513, 3553-3559`):
+/// in multibyte mode under `case-fold-search`, `re_search_2` decodes the full
+/// character at the candidate position, applies `TRANSLATE`, and indexes the
+/// fastmap by `CHAR_LEADING_CODE` of the translated character. Both
+/// non-ASCII->ASCII (`K` -> `k`) and ASCII->non-ASCII (`Z` -> `ž`) custom case
+/// pairs must be found by `^`-anchored forward and backward searches across any
+/// buffer gap placement.
+#[test]
+fn oracle_bol_anchored_multibyte_custom_case_table() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(with-temp-buffer
+  (let ((ct (copy-case-table (standard-case-table))))
+    (set-case-syntax-pair ?\u212A ?k ct)
+    (set-case-syntax-pair ?Z ?\u017E ct)
+    (set-case-table ct))
+  (setq-local case-fold-search t)
+  (insert "intro\n\u212Aelvin\nKilo\nZebra\n\u017Eirafa\nÉclair\nélan\n")
+  (let (all)
+    (dolist (gap (list (point-min) 8 15 24 (point-max)))
+      (goto-char gap) (insert "!") (delete-char -1)
+      (let (out)
+        (dolist (re '("^k" "^\u017E" "^é" "^É"))
+          (let (fwd bwd)
+            (goto-char (point-min))
+            (while (re-search-forward re nil t)
+              (push (list (match-beginning 0) (match-end 0)) fwd))
+            (goto-char (point-max))
+            (while (re-search-backward re nil t)
+              (push (list (match-beginning 0) (match-end 0)) bwd))
+            (push (list re (nreverse fwd) (nreverse bwd)) out)))
+        (push (nreverse out) all)))
+    (list (seq-every-p (lambda (x) (equal x (car all))) all) (car all))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (t ((\"^k\" ((7 8) (14 15)) ((14 15) (7 8))) (\"^ž\" ((19 20) (25 26)) ((25 26) (19 20))) (\"^é\" ((32 33) (39 40)) ((39 40) (32 33))) (\"^É\" ((32 33) (39 40)) ((39 40) (32 33)))))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// Narrowing resets `BEGV`/`ZV`: backward `^`-anchored searches must treat
+/// `point-min` as a line start even when it falls mid-line in the full buffer.
+#[test]
+fn oracle_backward_bol_anchored_with_narrowing() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(with-temp-buffer
+  (insert "alpha\n  beta\ngamma\n\t\ndelta")
+  (save-restriction
+    (narrow-to-region 4 22)
+    (let (res)
+      (dolist (re '("^ha" "^[ \t]*$" "^beta" "^"))
+        (goto-char (point-max))
+        (let (bwd)
+          (while (and (not (bobp)) (re-search-backward re nil t))
+            (push (list (match-beginning 0) (match-end 0)) bwd)
+            (when (= (match-beginning 0) (match-end 0))
+              (ignore-errors (backward-char 1))))
+          (push (list re (nreverse bwd)) res)))
+      (nreverse res))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((\"^ha\" ((4 6))) (\"^[ \t]*$\" ((22 22) (20 21))) (\"^beta\" nil) (\"^\" ((22 22) (20 20) (14 14) (7 7) (4 4))))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
