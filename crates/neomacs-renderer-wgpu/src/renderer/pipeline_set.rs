@@ -113,11 +113,12 @@ impl RenderPipelineSet {
     }
 }
 
-/// One pipeline of [`Pipelines`]. [`PipelineInputs::build`] matches every
+/// One pipeline of [`Pipelines`]. [`PipelineSlot::recipe`] matches every
 /// slot, and [`RenderPipelineSet::compile`] takes every slot into its field,
 /// so a pipeline cannot be added to one without the other. Slots are listed
 /// costliest first so the parallel compile starts the long ones early, and
-/// [`PipelineSlot::program`] names the shader program each one compiles.
+/// [`PipelineSlot::program`] derives each slot's shader program directly from
+/// its recipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumCount, strum::EnumIter)]
 enum PipelineSlot {
     RoundedRect,
@@ -160,48 +161,419 @@ enum PipelineSlot {
     BiPlanarVideoCopy,
 }
 
-impl PipelineSlot {
-    /// The shader program this slot's pipeline compiles. NATIVE_COPY is the
-    /// fragment [`PipelineInputs::native_copy_fragment`] picked for the
-    /// target format.
-    fn program(self, native_copy: ImageFragment) -> ShaderProgram {
+/// The fragment entry point of `glyph_coverage.wgsl` a coverage-glyph pipeline runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CoverageFragment {
+    Grayscale,
+    Transparent,
+    Subpixel,
+}
+
+impl CoverageFragment {
+    fn entry_point(self) -> &'static str {
         match self {
-            Self::Rect
-            | Self::BackgroundRect
-            | Self::TransitionBackgroundAdd
-            | Self::TransitionUncoveredBackground
-            | Self::StencilBackgroundRect
-            | Self::StencilRect => ShaderProgram::Rect,
-            Self::RoundedRect
-            | Self::RoundedFill
-            | Self::BackgroundRoundedRect
-            | Self::StencilBackgroundRoundedRect
-            | Self::StencilRoundedRect
-            | Self::CornerMask
-            | Self::StencilWrite => ShaderProgram::RoundedRect,
+            Self::Grayscale => GlyphCoverageMask::Grayscale.fragment_entry_point(),
+            Self::Transparent => "fs_transparent",
+            Self::Subpixel => GlyphCoverageMask::Subpixel.fragment_entry_point(),
+        }
+    }
+
+    fn blend(self) -> Option<wgpu::BlendState> {
+        match self {
+            Self::Transparent => Some(wgpu::BlendState::ALPHA_BLENDING),
+            Self::Grayscale | Self::Subpixel => None,
+        }
+    }
+}
+
+/// Whether a pipeline clips against the child-frame rounded-corner stencil.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StencilRead {
+    Unclipped,
+    Clipped,
+}
+
+/// Depth/stencil mode for rounded-rect pipelines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoundedRectDepthStencil {
+    None,
+    /// Clip against the child-frame rounded-corner stencil buffer.
+    StencilRead,
+    /// Write the clip shape into the stencil buffer with no color output.
+    StencilWriteReplace,
+}
+
+/// Depth/stencil mode for image pipelines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImageDepthStencil {
+    None,
+    /// Clip against the child-frame rounded-corner stencil buffer.
+    StencilRead,
+    /// Mark every rasterized transition pixel in the stencil buffer.
+    TransitionMark,
+}
+
+/// Per-program typed state for a [`PipelineSlot`], making invalid
+/// blend/write-mask/stencil combinations unrepresentable at compile time.
+#[derive(Clone, Copy, Debug)]
+enum PipelineKind {
+    Rect {
+        blend: wgpu::BlendState,
+        stencil: StencilRead,
+    },
+    RoundedRect {
+        blend: wgpu::BlendState,
+        write_mask: wgpu::ColorWrites,
+        depth_stencil: RoundedRectDepthStencil,
+    },
+    Glyph,
+    Coverage {
+        fragment: CoverageFragment,
+        stencil: StencilRead,
+    },
+    Image {
+        fragment: ImageFragment,
+        blend: Option<wgpu::BlendState>,
+        depth_stencil: ImageDepthStencil,
+    },
+    #[cfg(feature = "video")]
+    BiPlanarVideo {
+        stencil: StencilRead,
+    },
+    #[cfg(feature = "video")]
+    PackedVideoCopy,
+    #[cfg(feature = "video")]
+    BiPlanarVideoCopy,
+}
+
+impl PipelineKind {
+    /// The shader module and entry points compiled by this pipeline kind.
+    const fn program(self) -> ShaderProgram {
+        match self {
+            Self::Rect { .. } => ShaderProgram::Rect,
+            Self::RoundedRect { .. } => ShaderProgram::RoundedRect,
             Self::Glyph => ShaderProgram::Glyph,
-            Self::GrayscaleGlyph | Self::StencilGrayscaleGlyph => ShaderProgram::GrayscaleCoverage,
-            Self::TransparentGlyph | Self::StencilTransparentGlyph => {
-                ShaderProgram::TransparentCoverage
-            }
-            Self::SubpixelGlyph | Self::StencilSubpixelGlyph => ShaderProgram::SubpixelCoverage,
-            Self::Image | Self::StencilImage => ShaderProgram::Image(ImageFragment::Main),
-            Self::OpaqueImage | Self::StencilOpaqueImage => {
-                ShaderProgram::Image(ImageFragment::Opaque)
-            }
-            Self::SurfaceCopy
-            | Self::Composition
-            | Self::CrossfadeAdd
-            | Self::PictureInterpolate
-            | Self::TransitionCompositionMarked => ShaderProgram::Image(ImageFragment::Copy),
-            Self::NativeCopy => ShaderProgram::Image(native_copy),
+            Self::Coverage { fragment, .. } => ShaderProgram::Coverage(fragment),
+            Self::Image { fragment, .. } => ShaderProgram::Image(fragment),
             #[cfg(feature = "video")]
-            Self::BiPlanarVideo | Self::StencilBiPlanarVideo => ShaderProgram::BiPlanarVideo,
+            Self::BiPlanarVideo { .. } => ShaderProgram::BiPlanarVideo,
             #[cfg(feature = "video")]
             Self::PackedVideoCopy => ShaderProgram::PackedVideoCopy,
             #[cfg(feature = "video")]
             Self::BiPlanarVideoCopy => ShaderProgram::BiPlanarVideoCopy,
         }
+    }
+}
+
+/// Single-source declarative recipe for one [`PipelineSlot`].
+///
+/// Both [`CompilePlan`] (leader/follower shader deduplication) and
+/// [`PipelineInputs::build`] (actual `wgpu::RenderPipeline` creation) read
+/// [`PipelineKind`] from this recipe, making shader/entry-point drift between
+/// scheduling and compilation unrepresentable.
+#[derive(Clone, Copy, Debug)]
+struct PipelineRecipe {
+    label: &'static str,
+    kind: PipelineKind,
+}
+
+impl PipelineRecipe {
+    const fn new(label: &'static str, kind: PipelineKind) -> Self {
+        Self { label, kind }
+    }
+
+    const fn program(self) -> ShaderProgram {
+        self.kind.program()
+    }
+}
+
+impl PipelineSlot {
+    /// The complete declarative recipe for this slot. `native_copy` is the
+    /// fragment [`PipelineInputs::native_copy_fragment`] picked for the target
+    /// format.
+    fn recipe(self, native_copy: ImageFragment) -> PipelineRecipe {
+        // Crossfades are a weighted sum of two complete premultiplied pictures,
+        // not source-over layers (which would change their background opacity).
+        const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
+            color: ADDITIVE_COMPONENT,
+            alpha: ADDITIVE_COMPONENT,
+        };
+        // A pane patch replaces a fraction of the already placed destination
+        // with the same fraction of its old picture. The destination weight
+        // comes from the pane's fade, never from the old texture's pixel alpha.
+        const INTERPOLATE: wgpu::BlendState = wgpu::BlendState {
+            color: INTERPOLATE_COMPONENT,
+            alpha: INTERPOLATE_COMPONENT,
+        };
+        const CORNER_MASK_COMPONENT: wgpu::BlendComponent = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::SrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        // dst = dst * src_alpha (mask mode)
+        const CORNER_MASK_BLEND: wgpu::BlendState = wgpu::BlendState {
+            color: CORNER_MASK_COMPONENT,
+            alpha: CORNER_MASK_COMPONENT,
+        };
+
+        match self {
+            Self::Rect => PipelineRecipe::new(
+                "rect",
+                PipelineKind::Rect {
+                    blend: wgpu::BlendState::ALPHA_BLENDING,
+                    stencil: StencilRead::Unclipped,
+                },
+            ),
+            Self::BackgroundRect => PipelineRecipe::new(
+                "background_rect",
+                PipelineKind::Rect {
+                    blend: background_blend(false),
+                    stencil: StencilRead::Unclipped,
+                },
+            ),
+            Self::TransitionBackgroundAdd => PipelineRecipe::new(
+                "Transition Background Complement",
+                PipelineKind::Rect {
+                    blend: ADDITIVE,
+                    stencil: StencilRead::Unclipped,
+                },
+            ),
+            Self::TransitionUncoveredBackground => PipelineRecipe::new(
+                "Transition Uncovered Background",
+                PipelineKind::Rect {
+                    blend: wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                    stencil: StencilRead::Clipped,
+                },
+            ),
+            Self::StencilBackgroundRect => PipelineRecipe::new(
+                "Stencil background_rect",
+                PipelineKind::Rect {
+                    blend: background_blend(false),
+                    stencil: StencilRead::Clipped,
+                },
+            ),
+            Self::StencilRect => PipelineRecipe::new(
+                "Stencil rect",
+                PipelineKind::Rect {
+                    blend: wgpu::BlendState::ALPHA_BLENDING,
+                    stencil: StencilRead::Clipped,
+                },
+            ),
+            Self::RoundedRect => PipelineRecipe::new(
+                "rounded_rect",
+                PipelineKind::RoundedRect {
+                    blend: wgpu::BlendState::ALPHA_BLENDING,
+                    write_mask: wgpu::ColorWrites::ALL,
+                    depth_stencil: RoundedRectDepthStencil::None,
+                },
+            ),
+            // SDF fills emit premultiplied RGB; leave border blending unchanged.
+            Self::RoundedFill => PipelineRecipe::new(
+                "rounded_fill",
+                PipelineKind::RoundedRect {
+                    blend: wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                    write_mask: wgpu::ColorWrites::ALL,
+                    depth_stencil: RoundedRectDepthStencil::None,
+                },
+            ),
+            Self::BackgroundRoundedRect => PipelineRecipe::new(
+                "background_rounded_rect",
+                PipelineKind::RoundedRect {
+                    blend: background_blend(true),
+                    write_mask: wgpu::ColorWrites::ALL,
+                    depth_stencil: RoundedRectDepthStencil::None,
+                },
+            ),
+            Self::StencilBackgroundRoundedRect => PipelineRecipe::new(
+                "Stencil background_rounded_rect",
+                PipelineKind::RoundedRect {
+                    blend: background_blend(true),
+                    write_mask: wgpu::ColorWrites::ALL,
+                    depth_stencil: RoundedRectDepthStencil::StencilRead,
+                },
+            ),
+            Self::StencilRoundedRect => PipelineRecipe::new(
+                "Stencil rounded_rect",
+                PipelineKind::RoundedRect {
+                    blend: wgpu::BlendState::ALPHA_BLENDING,
+                    write_mask: wgpu::ColorWrites::ALL,
+                    depth_stencil: RoundedRectDepthStencil::StencilRead,
+                },
+            ),
+            Self::CornerMask => PipelineRecipe::new(
+                "Corner Mask Pipeline",
+                PipelineKind::RoundedRect {
+                    blend: CORNER_MASK_BLEND,
+                    write_mask: wgpu::ColorWrites::ALL,
+                    depth_stencil: RoundedRectDepthStencil::None,
+                },
+            ),
+            Self::StencilWrite => PipelineRecipe::new(
+                "Stencil Write Pipeline",
+                PipelineKind::RoundedRect {
+                    blend: wgpu::BlendState::ALPHA_BLENDING,
+                    write_mask: wgpu::ColorWrites::empty(),
+                    depth_stencil: RoundedRectDepthStencil::StencilWriteReplace,
+                },
+            ),
+            Self::Glyph => PipelineRecipe::new("Glyph Pipeline", PipelineKind::Glyph),
+            Self::GrayscaleGlyph => PipelineRecipe::new(
+                "Coverage Glyph Pipeline",
+                PipelineKind::Coverage {
+                    fragment: CoverageFragment::Grayscale,
+                    stencil: StencilRead::Unclipped,
+                },
+            ),
+            Self::StencilGrayscaleGlyph => PipelineRecipe::new(
+                "Coverage Glyph Pipeline",
+                PipelineKind::Coverage {
+                    fragment: CoverageFragment::Grayscale,
+                    stencil: StencilRead::Clipped,
+                },
+            ),
+            Self::TransparentGlyph => PipelineRecipe::new(
+                "Coverage Glyph Pipeline",
+                PipelineKind::Coverage {
+                    fragment: CoverageFragment::Transparent,
+                    stencil: StencilRead::Unclipped,
+                },
+            ),
+            Self::StencilTransparentGlyph => PipelineRecipe::new(
+                "Coverage Glyph Pipeline",
+                PipelineKind::Coverage {
+                    fragment: CoverageFragment::Transparent,
+                    stencil: StencilRead::Clipped,
+                },
+            ),
+            Self::SubpixelGlyph => PipelineRecipe::new(
+                "Coverage Glyph Pipeline",
+                PipelineKind::Coverage {
+                    fragment: CoverageFragment::Subpixel,
+                    stencil: StencilRead::Unclipped,
+                },
+            ),
+            Self::StencilSubpixelGlyph => PipelineRecipe::new(
+                "Coverage Glyph Pipeline",
+                PipelineKind::Coverage {
+                    fragment: CoverageFragment::Subpixel,
+                    stencil: StencilRead::Clipped,
+                },
+            ),
+            Self::Image => PipelineRecipe::new(
+                "Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Main,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    depth_stencil: ImageDepthStencil::None,
+                },
+            ),
+            Self::StencilImage => PipelineRecipe::new(
+                "Stencil Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Main,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    depth_stencil: ImageDepthStencil::StencilRead,
+                },
+            ),
+            // For XRGB/BGRX DMA-BUF textures where alpha=0x00: fs_main_opaque
+            // ignores texture alpha and uses vertex alpha instead.
+            Self::OpaqueImage => PipelineRecipe::new(
+                "Opaque Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Opaque,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    depth_stencil: ImageDepthStencil::None,
+                },
+            ),
+            Self::StencilOpaqueImage => PipelineRecipe::new(
+                "Stencil Opaque Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Opaque,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    depth_stencil: ImageDepthStencil::StencilRead,
+                },
+            ),
+            Self::SurfaceCopy => PipelineRecipe::new(
+                "Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Copy,
+                    blend: None,
+                    depth_stencil: ImageDepthStencil::None,
+                },
+            ),
+            Self::NativeCopy => PipelineRecipe::new(
+                "Image Pipeline",
+                PipelineKind::Image {
+                    fragment: native_copy,
+                    blend: None,
+                    depth_stencil: ImageDepthStencil::None,
+                },
+            ),
+            Self::Composition => PipelineRecipe::new(
+                "Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Copy,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    depth_stencil: ImageDepthStencil::None,
+                },
+            ),
+            Self::CrossfadeAdd => PipelineRecipe::new(
+                "Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Copy,
+                    blend: Some(ADDITIVE),
+                    depth_stencil: ImageDepthStencil::None,
+                },
+            ),
+            Self::PictureInterpolate => PipelineRecipe::new(
+                "Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Copy,
+                    blend: Some(INTERPOLATE),
+                    depth_stencil: ImageDepthStencil::None,
+                },
+            ),
+            // Transition coverage: every rasterized picture fragment marks its
+            // pixel, then the frame background fills only unmarked pixels.
+            Self::TransitionCompositionMarked => PipelineRecipe::new(
+                "Image Pipeline",
+                PipelineKind::Image {
+                    fragment: ImageFragment::Copy,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    depth_stencil: ImageDepthStencil::TransitionMark,
+                },
+            ),
+            #[cfg(feature = "video")]
+            Self::BiPlanarVideo => PipelineRecipe::new(
+                "Bi-planar Video Pipeline",
+                PipelineKind::BiPlanarVideo {
+                    stencil: StencilRead::Unclipped,
+                },
+            ),
+            #[cfg(feature = "video")]
+            Self::StencilBiPlanarVideo => PipelineRecipe::new(
+                "Stencil Bi-planar Video Pipeline",
+                PipelineKind::BiPlanarVideo {
+                    stencil: StencilRead::Clipped,
+                },
+            ),
+            #[cfg(feature = "video")]
+            Self::PackedVideoCopy => PipelineRecipe::new(
+                "Packed Video Shader-channel Copy Pipeline",
+                PipelineKind::PackedVideoCopy,
+            ),
+            #[cfg(feature = "video")]
+            Self::BiPlanarVideoCopy => PipelineRecipe::new(
+                "Bi-planar Video Shader-channel Copy Pipeline",
+                PipelineKind::BiPlanarVideoCopy,
+            ),
+        }
+    }
+
+    /// The shader program this slot's pipeline compiles, derived directly from
+    /// [`Self::recipe`] so scheduling and compilation share one source of truth.
+    fn program(self, native_copy: ImageFragment) -> ShaderProgram {
+        self.recipe(native_copy).program()
     }
 }
 
@@ -243,9 +615,7 @@ enum ShaderProgram {
     Rect,
     RoundedRect,
     Glyph,
-    GrayscaleCoverage,
-    TransparentCoverage,
-    SubpixelCoverage,
+    Coverage(CoverageFragment),
     Image(ImageFragment),
     #[cfg(feature = "video")]
     BiPlanarVideo,
@@ -599,160 +969,101 @@ impl<'device> PipelineInputs<'device> {
         }
     }
 
+    fn stencil_read_state_for(&self, stencil: StencilRead) -> Option<wgpu::DepthStencilState> {
+        match stencil {
+            StencilRead::Unclipped => None,
+            StencilRead::Clipped => Some(self.stencil_read_state.clone()),
+        }
+    }
+
+    fn stencil_replace_state() -> wgpu::DepthStencilState {
+        wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Stencil8,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState {
+                front: STENCIL_REPLACE_FACE,
+                back: STENCIL_REPLACE_FACE,
+                read_mask: 0xFF,
+                write_mask: 0xFF,
+            },
+            bias: wgpu::DepthBiasState::default(),
+        }
+    }
+
     fn build(&self, slot: PipelineSlot) -> wgpu::RenderPipeline {
-        let stencil = || Some(self.stencil_read_state.clone());
-        // Crossfades are a weighted sum of two complete premultiplied pictures,
-        // not source-over layers (which would change their background opacity).
-        let additive = wgpu::BlendState {
-            color: ADDITIVE_COMPONENT,
-            alpha: ADDITIVE_COMPONENT,
-        };
-        match slot {
-            PipelineSlot::Rect => self.rect("rect", wgpu::BlendState::ALPHA_BLENDING, None),
-            PipelineSlot::BackgroundRect => {
-                self.rect("background_rect", background_blend(false), None)
+        let recipe = slot.recipe(self.native_copy_fragment());
+        match recipe.kind {
+            PipelineKind::Rect { blend, stencil } => {
+                self.rect(recipe.label, blend, self.stencil_read_state_for(stencil))
             }
-            PipelineSlot::RoundedRect => {
-                self.rounded("rounded_rect", wgpu::BlendState::ALPHA_BLENDING, None)
+            PipelineKind::RoundedRect {
+                blend,
+                write_mask,
+                depth_stencil,
+            } => {
+                let depth_stencil = match depth_stencil {
+                    RoundedRectDepthStencil::None => None,
+                    RoundedRectDepthStencil::StencilRead => Some(self.stencil_read_state.clone()),
+                    RoundedRectDepthStencil::StencilWriteReplace => {
+                        Some(Self::stencil_replace_state())
+                    }
+                };
+                rounded_rect_pipeline_with_write_mask(
+                    self.device,
+                    &RoundedRectShader {
+                        module: &self.rounded_rect_shader,
+                        layout: &self.pipeline_layout,
+                        target_format: self.target_format,
+                    },
+                    recipe.label,
+                    blend,
+                    write_mask,
+                    depth_stencil,
+                    BorderShading::Solid,
+                )
             }
-            // SDF fills emit premultiplied RGB; leave border blending unchanged.
-            PipelineSlot::RoundedFill => self.rounded(
-                "rounded_fill",
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-                None,
-            ),
-            PipelineSlot::BackgroundRoundedRect => {
-                self.rounded("background_rounded_rect", background_blend(true), None)
+            PipelineKind::Glyph => self.glyph(recipe.label),
+            PipelineKind::Coverage { fragment, stencil } => {
+                self.coverage(recipe.label, fragment, self.stencil_read_state_for(stencil))
             }
-            PipelineSlot::CornerMask => self.corner_mask(),
-            PipelineSlot::Glyph => self.glyph(),
-            PipelineSlot::GrayscaleGlyph => {
-                self.coverage(GlyphCoverageMask::Grayscale, None, false)
+            PipelineKind::Image {
+                fragment,
+                blend,
+                depth_stencil,
+            } => {
+                let depth_stencil = match depth_stencil {
+                    ImageDepthStencil::None => None,
+                    ImageDepthStencil::StencilRead => Some(self.stencil_read_state.clone()),
+                    ImageDepthStencil::TransitionMark => Some(Self::stencil_replace_state()),
+                };
+                self.image_pipeline(recipe.label, blend, fragment, depth_stencil)
             }
-            PipelineSlot::TransparentGlyph => {
-                self.coverage(GlyphCoverageMask::Grayscale, None, true)
-            }
-            PipelineSlot::SubpixelGlyph => self.coverage(GlyphCoverageMask::Subpixel, None, false),
-            PipelineSlot::Image => self.image(
-                Some(wgpu::BlendState::ALPHA_BLENDING),
-                ImageFragment::Main,
-                None,
-            ),
-            PipelineSlot::SurfaceCopy => self.image(None, ImageFragment::Copy, None),
-            PipelineSlot::NativeCopy => self.image(None, self.native_copy_fragment(), None),
-            PipelineSlot::Composition => self.image(
-                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                ImageFragment::Copy,
-                None,
-            ),
-            PipelineSlot::TransitionBackgroundAdd => {
-                self.rect("Transition Background Complement", additive, None)
-            }
-            PipelineSlot::CrossfadeAdd => self.image(Some(additive), ImageFragment::Copy, None),
-            // A pane patch replaces a fraction of the already placed
-            // destination with the same fraction of its old picture. The
-            // destination weight comes from the pane's fade, never from the
-            // old texture's pixel alpha.
-            PipelineSlot::PictureInterpolate => self.image(
-                Some(wgpu::BlendState {
-                    color: INTERPOLATE_COMPONENT,
-                    alpha: INTERPOLATE_COMPONENT,
-                }),
-                ImageFragment::Copy,
-                None,
-            ),
             #[cfg(feature = "video")]
-            PipelineSlot::BiPlanarVideo => super::create_bi_planar_video_pipeline(
+            PipelineKind::BiPlanarVideo { stencil } => super::create_bi_planar_video_pipeline(
                 self.device,
                 &self.bi_planar_video_shader,
                 &self.bi_planar_video_pipeline_layout,
                 self.target_format,
-                None,
-                "Bi-planar Video Pipeline",
+                self.stencil_read_state_for(stencil),
+                recipe.label,
             ),
             #[cfg(feature = "video")]
-            PipelineSlot::PackedVideoCopy => super::create_video_copy_pipeline(
+            PipelineKind::PackedVideoCopy => super::create_video_copy_pipeline(
                 self.device,
                 &self.image_shader,
                 &self.image_pipeline_layout,
                 crate::video_cache::VIDEO_CHANNEL_FORMAT,
-                "Packed Video Shader-channel Copy Pipeline",
+                recipe.label,
             ),
             #[cfg(feature = "video")]
-            PipelineSlot::BiPlanarVideoCopy => super::create_video_copy_pipeline(
+            PipelineKind::BiPlanarVideoCopy => super::create_video_copy_pipeline(
                 self.device,
                 &self.bi_planar_video_shader,
                 &self.bi_planar_video_pipeline_layout,
                 crate::video_cache::VIDEO_CHANNEL_FORMAT,
-                "Bi-planar Video Shader-channel Copy Pipeline",
+                recipe.label,
             ),
-            // For XRGB/BGRX DMA-BUF textures where alpha=0x00: fs_main_opaque
-            // ignores texture alpha and uses vertex alpha instead.
-            PipelineSlot::OpaqueImage => self.opaque_image("Opaque Image Pipeline", None),
-            // Transition coverage: every rasterized picture fragment marks its
-            // pixel, then the frame background fills only unmarked pixels.
-            PipelineSlot::TransitionCompositionMarked => self.image(
-                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                ImageFragment::Copy,
-                Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Stencil8,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: wgpu::StencilState {
-                        front: TRANSITION_MARK_FACE,
-                        back: TRANSITION_MARK_FACE,
-                        read_mask: 0xFF,
-                        write_mask: 0xFF,
-                    },
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-            ),
-            PipelineSlot::TransitionUncoveredBackground => self.rect(
-                "Transition Uncovered Background",
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-                stencil(),
-            ),
-            PipelineSlot::StencilBackgroundRect => self.rect(
-                "Stencil background_rect",
-                background_blend(false),
-                stencil(),
-            ),
-            PipelineSlot::StencilBackgroundRoundedRect => self.rounded(
-                "Stencil background_rounded_rect",
-                background_blend(true),
-                stencil(),
-            ),
-            PipelineSlot::StencilTransparentGlyph => {
-                self.coverage(GlyphCoverageMask::Grayscale, stencil(), true)
-            }
-            PipelineSlot::StencilRect => {
-                self.rect("Stencil rect", wgpu::BlendState::ALPHA_BLENDING, stencil())
-            }
-            PipelineSlot::StencilRoundedRect => self.rounded(
-                "Stencil rounded_rect",
-                wgpu::BlendState::ALPHA_BLENDING,
-                stencil(),
-            ),
-            PipelineSlot::StencilGrayscaleGlyph => {
-                self.coverage(GlyphCoverageMask::Grayscale, stencil(), false)
-            }
-            PipelineSlot::StencilSubpixelGlyph => {
-                self.coverage(GlyphCoverageMask::Subpixel, stencil(), false)
-            }
-            PipelineSlot::StencilImage => self.stencil_image(),
-            #[cfg(feature = "video")]
-            PipelineSlot::StencilBiPlanarVideo => super::create_bi_planar_video_pipeline(
-                self.device,
-                &self.bi_planar_video_shader,
-                &self.bi_planar_video_pipeline_layout,
-                self.target_format,
-                stencil(),
-                "Stencil Bi-planar Video Pipeline",
-            ),
-            PipelineSlot::StencilOpaqueImage => {
-                self.opaque_image("Stencil Opaque Image Pipeline", stencil())
-            }
-            PipelineSlot::StencilWrite => self.stencil_write(),
         }
     }
 
@@ -790,26 +1101,6 @@ impl<'device> PipelineInputs<'device> {
             })
     }
 
-    fn rounded(
-        &self,
-        label: &str,
-        blend: wgpu::BlendState,
-        depth_stencil: Option<wgpu::DepthStencilState>,
-    ) -> wgpu::RenderPipeline {
-        rounded_rect_pipeline(
-            self.device,
-            &RoundedRectShader {
-                module: &self.rounded_rect_shader,
-                layout: &self.pipeline_layout,
-                target_format: self.target_format,
-            },
-            label,
-            blend,
-            depth_stencil,
-            BorderShading::Solid,
-        )
-    }
-
     /// What the box-border pipelines with styled borders compile from, for
     /// [`super::styled_borders::StyledBorders`] to compile on first use.
     fn styled_border_inputs(&self) -> super::styled_borders::StyledBorderInputs {
@@ -822,50 +1113,10 @@ impl<'device> PipelineInputs<'device> {
         }
     }
 
-    /// The SDF rounded rect shader with a blend that multiplies the
-    /// destination by the source alpha, clipping window corners.
-    fn corner_mask(&self) -> wgpu::RenderPipeline {
-        let mask = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::Zero,
-            dst_factor: wgpu::BlendFactor::SrcAlpha,
-            operation: wgpu::BlendOperation::Add,
-        };
+    fn glyph(&self, label: &str) -> wgpu::RenderPipeline {
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Corner Mask Pipeline"),
-                layout: Some(&self.pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &self.rounded_rect_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(RoundedRectVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.rounded_rect_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.target_format,
-                        // dst = dst * src_alpha (mask mode)
-                        blend: Some(wgpu::BlendState {
-                            color: mask,
-                            alpha: mask,
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: TRIANGLES,
-                depth_stencil: None,
-                multisample: SINGLE_SAMPLE,
-                cache: None,
-                multiview_mask: None,
-            })
-    }
-
-    fn glyph(&self) -> wgpu::RenderPipeline {
-        self.device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Glyph Pipeline"),
+                label: Some(label),
                 layout: Some(&self.glyph_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &self.glyph_shader,
@@ -893,13 +1144,13 @@ impl<'device> PipelineInputs<'device> {
 
     fn coverage(
         &self,
-        mask: GlyphCoverageMask,
+        label: &str,
+        fragment: CoverageFragment,
         stencil: Option<wgpu::DepthStencilState>,
-        transparent: bool,
     ) -> wgpu::RenderPipeline {
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Coverage Glyph Pipeline"),
+                label: Some(label),
                 layout: Some(&self.glyph_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &self.coverage_glyph_shader,
@@ -909,14 +1160,10 @@ impl<'device> PipelineInputs<'device> {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &self.coverage_glyph_shader,
-                    entry_point: Some(if transparent {
-                        "fs_transparent"
-                    } else {
-                        mask.fragment_entry_point()
-                    }),
+                    entry_point: Some(fragment.entry_point()),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.target_format,
-                        blend: transparent.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: fragment.blend(),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -927,38 +1174,6 @@ impl<'device> PipelineInputs<'device> {
                 cache: None,
                 multiview_mask: None,
             })
-    }
-
-    /// Image pipelines sample RGBA textures with the glyph vertex format.
-    fn image(
-        &self,
-        blend: Option<wgpu::BlendState>,
-        fragment: ImageFragment,
-        depth_stencil: Option<wgpu::DepthStencilState>,
-    ) -> wgpu::RenderPipeline {
-        self.image_pipeline("Image Pipeline", blend, fragment, depth_stencil)
-    }
-
-    fn opaque_image(
-        &self,
-        label: &str,
-        depth_stencil: Option<wgpu::DepthStencilState>,
-    ) -> wgpu::RenderPipeline {
-        self.image_pipeline(
-            label,
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-            ImageFragment::Opaque,
-            depth_stencil,
-        )
-    }
-
-    fn stencil_image(&self) -> wgpu::RenderPipeline {
-        self.image_pipeline(
-            "Stencil Image Pipeline",
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-            ImageFragment::Main,
-            Some(self.stencil_read_state.clone()),
-        )
     }
 
     fn image_pipeline(
@@ -995,53 +1210,6 @@ impl<'device> PipelineInputs<'device> {
                 multiview_mask: None,
             })
     }
-
-    /// Writes the clip shape to the stencil, with no color output.
-    fn stencil_write(&self) -> wgpu::RenderPipeline {
-        let replace = wgpu::StencilFaceState {
-            compare: wgpu::CompareFunction::Always,
-            fail_op: wgpu::StencilOperation::Keep,
-            depth_fail_op: wgpu::StencilOperation::Keep,
-            pass_op: wgpu::StencilOperation::Replace,
-        };
-        self.device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Stencil Write Pipeline"),
-                layout: Some(&self.pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &self.rounded_rect_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(RoundedRectVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.rounded_rect_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.target_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::empty(),
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: TRIANGLES,
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Stencil8,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: wgpu::StencilState {
-                        front: replace,
-                        back: replace,
-                        read_mask: 0xFF,
-                        write_mask: 0xFF,
-                    },
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: SINGLE_SAMPLE,
-                cache: None,
-                multiview_mask: None,
-            })
-    }
 }
 
 const TRIANGLES: wgpu::PrimitiveState = wgpu::PrimitiveState {
@@ -1072,7 +1240,7 @@ const INTERPOLATE_COMPONENT: wgpu::BlendComponent = wgpu::BlendComponent {
     operation: wgpu::BlendOperation::Add,
 };
 
-const TRANSITION_MARK_FACE: wgpu::StencilFaceState = wgpu::StencilFaceState {
+const STENCIL_REPLACE_FACE: wgpu::StencilFaceState = wgpu::StencilFaceState {
     compare: wgpu::CompareFunction::Always,
     fail_op: wgpu::StencilOperation::Keep,
     depth_fail_op: wgpu::StencilOperation::Keep,
@@ -1114,6 +1282,26 @@ pub(super) fn rounded_rect_pipeline(
     depth_stencil: Option<wgpu::DepthStencilState>,
     shading: BorderShading,
 ) -> wgpu::RenderPipeline {
+    rounded_rect_pipeline_with_write_mask(
+        device,
+        shader,
+        label,
+        blend,
+        wgpu::ColorWrites::ALL,
+        depth_stencil,
+        shading,
+    )
+}
+
+fn rounded_rect_pipeline_with_write_mask(
+    device: &wgpu::Device,
+    shader: &RoundedRectShader<'_>,
+    label: &str,
+    blend: wgpu::BlendState,
+    write_mask: wgpu::ColorWrites,
+    depth_stencil: Option<wgpu::DepthStencilState>,
+    shading: BorderShading,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(shader.layout),
@@ -1129,7 +1317,7 @@ pub(super) fn rounded_rect_pipeline(
             targets: &[Some(wgpu::ColorTargetState {
                 format: shader.target_format,
                 blend: Some(blend),
-                write_mask: wgpu::ColorWrites::ALL,
+                write_mask,
             })],
             compilation_options: wgpu::PipelineCompilationOptions {
                 constants: shading.constants(),

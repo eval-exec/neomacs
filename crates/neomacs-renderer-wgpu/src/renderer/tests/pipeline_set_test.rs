@@ -190,3 +190,35 @@ fn a_panicking_build_stops_the_schedule_and_reaches_the_caller() {
         );
     }
 }
+
+/// On non-sRGB targets `NativeCopy` runs `fs_copy` and follows `SurfaceCopy`;
+/// on sRGB targets it runs `fs_native` and leads its own program. Both
+/// `CompilePlan` and `PipelineInputs::build` consume `PipelineSlot::recipe`.
+#[test]
+fn native_copy_recipe_switches_program_with_target_format() {
+    let linear_plan = CompilePlan::new(|slot| slot.program(ImageFragment::Copy));
+    assert_eq!(
+        PipelineSlot::NativeCopy
+            .recipe(ImageFragment::Copy)
+            .program(),
+        ShaderProgram::Image(ImageFragment::Copy)
+    );
+    assert!(
+        linear_plan
+            .followers_of(PipelineSlot::SurfaceCopy)
+            .contains(&PipelineSlot::NativeCopy),
+        "non-sRGB NativeCopy must follow SurfaceCopy"
+    );
+
+    let srgb_plan = CompilePlan::new(|slot| slot.program(ImageFragment::Native));
+    assert_eq!(
+        PipelineSlot::NativeCopy
+            .recipe(ImageFragment::Native)
+            .program(),
+        ShaderProgram::Image(ImageFragment::Native)
+    );
+    assert!(
+        srgb_plan.leaders.contains(&PipelineSlot::NativeCopy),
+        "sRGB NativeCopy must lead its own fs_native program"
+    );
+}
