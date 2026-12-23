@@ -1170,3 +1170,171 @@ fn realize_keeps_startup_fontset_after_font_parameter_is_cleared() {
         Value::string(&startup_name)
     );
 }
+
+#[test]
+fn frame_face_view_handles_circular_lists_and_plists_without_overflow() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let remapping = FaceRemapping::default();
+
+    // 1. Circular flat list: `#1=(bold . #1#)` must terminate via Floyd cycle
+    //    detection and apply `bold`.
+    let circular_flat = eval
+        .eval_str("(let ((x (list 'bold))) (setcdr x x) x)")
+        .expect("circular flat list");
+    let view = FrameFaceView::new(&eval, frame_id, false);
+    let resolved = view.resolve_face_values_with_remapping(&[circular_flat], &remapping);
+    assert_eq!(resolved.weight, Some(FontWeight::BOLD));
+
+    // 2. Circular nested list: `#1=(#1#)` must stop cleanly at `MAX_FACE_REF_DEPTH`.
+    let circular_nested = eval
+        .eval_str("(let ((x (list nil))) (setcar x x) x)")
+        .expect("circular nested list");
+    let view = FrameFaceView::new(&eval, frame_id, false);
+    let _ = view.resolve_face_values_with_remapping(&[circular_nested], &remapping);
+
+    // 3. Circular inline plists of even (2-cell) and odd (1-cell, 3-cell) cycle
+    //    lengths, plus circular `:inherit` (`#1=(:inherit #1#)`), and improper
+    //    dotted plist tails must terminate cleanly and apply valid pairs.
+    let circular_plist_2 = eval
+        .eval_str(r##"(let ((p (list :foreground "#112233"))) (setcdr (cdr p) p) p)"##)
+        .expect("2-cell circular plist");
+    let circular_plist_1 = eval
+        .eval_str("(let ((p (list :foreground))) (setcdr p p) p)")
+        .expect("1-cell circular plist");
+    let circular_plist_3 = eval
+        .eval_str(
+            r##"(let ((p (list :foreground "#112233" :weight))) (setcdr (cdr (cdr p)) p) p)"##,
+        )
+        .expect("3-cell circular plist");
+    let circular_inherit = eval
+        .eval_str("(let ((p (list :inherit nil))) (setcar (cdr p) p) p)")
+        .expect("circular inherit plist");
+    let improper_plist = eval
+        .eval_str(r##"'(:foreground "#112233" . :bad)"##)
+        .expect("improper dotted plist");
+    let self_filtered = eval
+        .eval_str("(let ((f (list :filtered nil nil))) (setcar (cdr (cdr f)) f) f)")
+        .expect("self-referential :filtered");
+    let view = FrameFaceView::new(&eval, frame_id, false);
+    assert_eq!(
+        view.resolve_face_values_with_remapping(&[circular_plist_2], &remapping)
+            .foreground,
+        Some(crate::face::Color::rgb(0x11, 0x22, 0x33))
+    );
+    let _ = view.resolve_face_values_with_remapping(&[circular_plist_1], &remapping);
+    assert_eq!(
+        view.resolve_face_values_with_remapping(&[circular_plist_3], &remapping)
+            .foreground,
+        Some(crate::face::Color::rgb(0x11, 0x22, 0x33))
+    );
+    let _ = view.resolve_face_values_with_remapping(&[circular_inherit], &remapping);
+    assert_eq!(
+        view.resolve_face_values_with_remapping(&[improper_plist], &remapping)
+            .foreground,
+        Some(crate::face::Color::rgb(0x11, 0x22, 0x33))
+    );
+    let _ = view.resolve_face_values_with_remapping(&[self_filtered], &remapping);
+}
+
+#[test]
+fn frame_face_view_handles_mixed_tails_filtered_wrappers_and_raw_byte_colon() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let remapping = FaceRemapping::default();
+
+    // 1. Mixed plist tail with conflicting attribute: `'(bold :weight normal
+    //    :foreground "#112233")` merges the plist tail intact first, then
+    //    `bold` wins on `:weight` while `#112233` survives on `:foreground`.
+    let mixed_plist = eval
+        .eval_str(r##"'(bold :weight normal :foreground "#112233")"##)
+        .expect("mixed plist tail");
+    let view = FrameFaceView::new(&eval, frame_id, false);
+    let resolved = view.resolve_face_values_with_remapping(&[mixed_plist], &remapping);
+    assert_eq!(resolved.weight, Some(FontWeight::BOLD));
+    assert_eq!(
+        resolved.foreground,
+        Some(crate::face::Color::rgb(0x11, 0x22, 0x33))
+    );
+
+    // 2. Mixed legacy-color tail: `'((:weight bold) foreground-color . "#445566")`.
+    let mixed_legacy = eval
+        .eval_str(r##"'((:weight bold) foreground-color . "#445566")"##)
+        .expect("mixed legacy tail");
+    let view = FrameFaceView::new(&eval, frame_id, false);
+    let resolved = view.resolve_face_values_with_remapping(&[mixed_legacy], &remapping);
+    assert_eq!(resolved.weight, Some(FontWeight::BOLD));
+    assert_eq!(
+        resolved.foreground,
+        Some(crate::face::Color::rgb(0x44, 0x55, 0x66))
+    );
+
+    // 3. `(:filtered nil SPEC)` and mixed `:filtered` tail unwrap identically
+    //    to `face_ref.rs`.
+    let filtered_nil = eval
+        .eval_str(r##"'(:filtered nil (:foreground "#123456"))"##)
+        .expect("filtered nil");
+    let mixed_filtered_tail = eval
+        .eval_str(r##"'((:weight bold) :filtered nil (:foreground "#778899"))"##)
+        .expect("mixed filtered tail");
+    let view = FrameFaceView::new(&eval, frame_id, false);
+    assert_eq!(
+        view.resolve_face_values_with_remapping(&[filtered_nil], &remapping)
+            .foreground,
+        Some(crate::face::Color::rgb(0x12, 0x34, 0x56))
+    );
+    let resolved_tail = view.resolve_face_values_with_remapping(&[mixed_filtered_tail], &remapping);
+    assert_eq!(resolved_tail.weight, Some(FontWeight::BOLD));
+    assert_eq!(
+        resolved_tail.foreground,
+        Some(crate::face::Color::rgb(0x77, 0x88, 0x99))
+    );
+
+    // 4. `(:filtered (:window ffv-param val) SPEC)`: does not match windowless
+    //    and leaves `obarray` untouched (read-only `&Context`); setting
+    //    `face-filters-always-match` to `t` unwraps it.
+    let filtered_win = eval
+        .eval_str(r##"'(:filtered (:window ffv-param val) (:foreground "#abcdef"))"##)
+        .expect("filtered window");
+    let default_fg = FrameFaceView::new(&eval, frame_id, false)
+        .resolve_default(&remapping)
+        .foreground;
+    {
+        let view = FrameFaceView::new(&eval, frame_id, false);
+        assert_eq!(
+            view.resolve_face_values_with_remapping(&[filtered_win], &remapping)
+                .foreground,
+            default_fg
+        );
+    }
+    assert_eq!(
+        eval.eval_str("(get 'ffv-param :filtered)")
+            .expect("check obarray not mutated"),
+        Value::NIL
+    );
+    eval.eval_str("(setq face-filters-always-match t)")
+        .expect("enable face-filters-always-match");
+    {
+        let view = FrameFaceView::new(&eval, frame_id, false);
+        assert_eq!(
+            view.resolve_face_values_with_remapping(&[filtered_win], &remapping)
+                .foreground,
+            Some(crate::face::Color::rgb(0xab, 0xcd, 0xef))
+        );
+    }
+
+    // 5. Raw-byte `b':'` prefix on an uninterned non-UTF-8 symbol classifies as
+    //    a plist (never as a face list whose cdr would merge `bold`).
+    let raw_colon_plist = eval
+        .eval_str(r#"(list (make-symbol ":\377") 'bold)"#)
+        .expect("raw-byte colon plist");
+    let view = FrameFaceView::new(&eval, frame_id, false);
+    let resolved_raw = view.resolve_face_values_with_remapping(&[raw_colon_plist], &remapping);
+    assert_ne!(
+        resolved_raw.weight,
+        Some(FontWeight::BOLD),
+        "raw-byte `:\\xff` head must classify as Plist, not a face list containing `bold`"
+    );
+}
