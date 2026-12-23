@@ -1360,7 +1360,8 @@ impl BufferSourceOutputSetup {
             );
             return BufferSourceRenderAttemptOutcome::Finished {
                 redisplay_positions,
-                query_restart_rows: Vec::new(),
+                query_translation_proof:
+                    crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
                 query_row_coverage:
                     crate::buffer_source::render_attempt::QueryRowCoverage::Complete,
                 query_target_prefix_policy: params.wrap_mode
@@ -2151,7 +2152,8 @@ impl BufferSourceOutputSetup {
             }
             return BufferSourceRenderAttemptOutcome::Finished {
                 redisplay_positions,
-                query_restart_rows: Vec::new(),
+                query_translation_proof:
+                    crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
                 query_row_coverage:
                     crate::buffer_source::render_attempt::QueryRowCoverage::Complete,
                 query_target_prefix_policy: params.wrap_mode
@@ -2655,7 +2657,7 @@ impl BufferSourceOutputSetup {
             Ok(metrics) => metrics,
             Err(changed) => return changed.into(),
         };
-        let query_restart_rows = output_emitter.take_query_restart_rows();
+        let query_translation_proof = output_emitter.take_query_translation_proof();
         let query_row_coverage = if output_emitter.query_target_reached() {
             crate::buffer_source::render_attempt::QueryRowCoverage::TargetPrefix
         } else {
@@ -2668,7 +2670,7 @@ impl BufferSourceOutputSetup {
         );
         BufferSourceRenderAttemptOutcome::Finished {
             redisplay_positions,
-            query_restart_rows,
+            query_translation_proof,
             query_row_coverage,
             query_target_prefix_policy: params.wrap_mode == crate::types::LineWrapMode::Truncate
                 && !params.word_wrap,

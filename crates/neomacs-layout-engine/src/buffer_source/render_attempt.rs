@@ -362,6 +362,51 @@ pub(crate) struct BufferSourceRedisplayPublishRequest {
 // Built and consumed once per layout attempt on the frame hot path; boxing
 // the large variant would add a heap allocation per attempt.
 #[allow(clippy::large_enum_variant)]
+/// Producer-certified vertical translation proof for cached query geometry.
+///
+/// Only [`Self::Exact`] certifies integer vertical translation and may carry
+/// clean source-line restart rows; fractional row heights, fractional
+/// `line-spacing`, fractional `text_y`, or walks exceeding 256 rows degrade
+/// to [`Self::Inexact`] with no restart rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum QueryTranslationProof {
+    #[default]
+    Inexact,
+    Exact {
+        restart_rows: Vec<(neovm_core::buffer::LispCharPos1, i64)>,
+    },
+}
+
+impl QueryTranslationProof {
+    pub(crate) fn is_exact(&self) -> bool {
+        matches!(self, Self::Exact { .. })
+    }
+
+    pub(crate) fn restart_rows(&self) -> &[(neovm_core::buffer::LispCharPos1, i64)] {
+        match self {
+            Self::Inexact => &[],
+            Self::Exact { restart_rows } => restart_rows,
+        }
+    }
+
+    pub(crate) fn retain_restart_rows(
+        &mut self,
+        f: impl FnMut(&(neovm_core::buffer::LispCharPos1, i64)) -> bool,
+    ) {
+        if let Self::Exact { restart_rows } = self {
+            restart_rows.retain(f);
+        }
+    }
+
+    pub(crate) fn normalize_restart_rows(&mut self, max_rows: usize) {
+        if let Self::Exact { restart_rows } = self {
+            restart_rows.sort_unstable_by_key(|(_, index)| *index);
+            restart_rows.dedup_by_key(|(_, index)| *index);
+            restart_rows.truncate(max_rows);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum BufferSourceRenderAttemptOutcome {
     Skipped,
@@ -428,7 +473,7 @@ pub(crate) enum BufferSourceRenderAttemptOutcome {
     GlyphMatrixCapacityExhausted,
     Finished {
         redisplay_positions: TextWindowRedisplayPositions,
-        query_restart_rows: Vec<(neovm_core::buffer::LispCharPos1, i64)>,
+        query_translation_proof: QueryTranslationProof,
         query_row_coverage: QueryRowCoverage,
         /// Whether this source policy admits a stop inside an ordinary target
         /// glyph. Completed viewport metrics cannot certify such a prefix.

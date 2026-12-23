@@ -1430,7 +1430,7 @@ pub struct LayoutEngine {
     /// inactive echo area from being detached from their cache policy while
     /// the frame converges.
     window_snapshots: Vec<WindowPresentationSnapshot>,
-    query_restart_rows: Vec<(neovm_core::buffer::LispCharPos1, i64)>,
+    query_translation_proof: crate::buffer_source::render_attempt::QueryTranslationProof,
     query_row_coverage: QueryRowCoverage,
     query_target_prefix_policy: bool,
     /// One renderer-inert full mini measurement. Owned numeric attempt result;
@@ -2883,7 +2883,8 @@ impl LayoutEngine {
         self.frame_output.reset();
         self.pending_tab_bar_pointer = None;
         self.window_snapshots.clear();
-        self.query_restart_rows.clear();
+        self.query_translation_proof =
+            crate::buffer_source::render_attempt::QueryTranslationProof::Inexact;
         self.mini_preparation_height = None;
         self.verbatim_body_replays.clear();
         self.gnu_skipped_window_ids.clear();
@@ -3355,7 +3356,8 @@ impl LayoutEngine {
         let mut engine = Self {
             text_buf: Vec::with_capacity(64 * 1024), // 64KB initial
             window_snapshots: Vec::new(),
-            query_restart_rows: Vec::new(),
+            query_translation_proof:
+                crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
             query_row_coverage: QueryRowCoverage::Complete,
             query_target_prefix_policy: false,
             mini_preparation_height: None,
@@ -3437,7 +3439,8 @@ impl LayoutEngine {
     /// the next redisplay simply re-layouts cleanly without reloading fonts.
     pub fn release_observation_certificates(&mut self) {
         self.window_snapshots.clear();
-        self.query_restart_rows.clear();
+        self.query_translation_proof =
+            crate::buffer_source::render_attempt::QueryTranslationProof::Inexact;
         self.query_row_coverage = QueryRowCoverage::Complete;
         self.query_body_cache_state = QueryBodyCacheState::Disabled;
         self.query_cache = query_cache::QueryCache::default();
@@ -3466,7 +3469,8 @@ impl LayoutEngine {
         Self {
             text_buf: Vec::with_capacity(64 * 1024),
             window_snapshots: Vec::new(),
-            query_restart_rows: Vec::new(),
+            query_translation_proof:
+                crate::buffer_source::render_attempt::QueryTranslationProof::Inexact,
             query_row_coverage: QueryRowCoverage::Complete,
             query_target_prefix_policy: false,
             mini_preparation_height: None,
@@ -7133,8 +7137,9 @@ impl LayoutEngine {
                     log_invalid_face_references(evaluator, &invalid_face_references);
                     frame_window_end_attempts.reject_all(evaluator);
                     evaluator.retire_interaction_presentation(presentation_id);
-                    let mut query_restart_rows = std::mem::take(&mut self.query_restart_rows);
-                    query_restart_rows.retain(|(anchor, index)| {
+                    let mut query_translation_proof =
+                        std::mem::take(&mut self.query_translation_proof);
+                    query_translation_proof.retain_restart_rows(|(anchor, index)| {
                         geometry.as_ref().is_some_and(|snapshot| {
                             snapshot.rows.iter().any(|row| {
                                 row.row == *index && row.start_buffer_pos == Some(*anchor)
@@ -7156,7 +7161,7 @@ impl LayoutEngine {
                     self.mini_preparation_height = mini_height;
                     // The completed query owns these small certificates until
                     // `query_window_layout` transfers them into its cache entry.
-                    self.query_restart_rows = query_restart_rows;
+                    self.query_translation_proof = query_translation_proof;
                     let final_pass = !lisp_ledger
                         .query_pass_will_retry_for_pending_images(&self.pending_sync_images);
                     let witness = lisp_ledger.rows_fontification.finish_if_final(
@@ -9071,6 +9076,10 @@ impl LayoutEngine {
             ),
             ..RedisplayLispLedger::default()
         };
+        let caches_text_extent_prefix = matches!(
+            scope,
+            neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry { .. }
+        );
         let (query, mut collections, lifetime, pending_survived) = {
             let mut pass = 0usize;
             loop {
@@ -9078,7 +9087,8 @@ impl LayoutEngine {
                     ResolvePass::for_completed_passes(pass, MAX_SYNC_IMAGE_RESOLVE_PASSES);
                 self.pending_sync_images.clear();
                 self.query_body_cache_state = QueryBodyCacheState::Produced;
-                self.query_restart_rows.clear();
+                self.query_translation_proof =
+                    crate::buffer_source::render_attempt::QueryTranslationProof::Inexact;
                 self.query_row_coverage = QueryRowCoverage::Complete;
                 self.query_target_prefix_policy = false;
                 self.mini_preparation_height = None;
@@ -9121,7 +9131,7 @@ impl LayoutEngine {
                 // `query_cache`, and `TextExtent` is never cached either. Skip
                 // `collection_reads::capture_normalized` so these walks do not record
                 // every property cons read.
-                let skip_collection_capture = text_extent
+                let skip_collection_capture = (text_extent && !caches_text_extent_prefix)
                     || matches!(
                         scope,
                         neovm_core::window::WindowLayoutQueryScope::RowsUntil { .. }
@@ -9314,7 +9324,7 @@ impl LayoutEngine {
             #[cfg(not(test))]
             let _ = report;
         }
-        let query_restart_rows = std::mem::take(&mut self.query_restart_rows);
+        let query_translation_proof = std::mem::take(&mut self.query_translation_proof);
         if !pending_survived {
             if certified_rows {
                 if let Some(candidate) = candidate {
@@ -9322,7 +9332,7 @@ impl LayoutEngine {
                     // epoch/source/read-set revalidation and native insertion.
                     self.query_cache.remember_certified(evaluator, candidate);
                 }
-            } else if !text_extent
+            } else if (!text_extent || caches_text_extent_prefix)
                 && self.query_body_cache_state == QueryBodyCacheState::Produced
                 && let Some(collections) = collections
             {
@@ -9333,7 +9343,7 @@ impl LayoutEngine {
                     scope,
                     &query,
                     collections,
-                    query_restart_rows,
+                    query_translation_proof,
                     self.query_row_coverage,
                     self.query_target_prefix_policy,
                 );
@@ -12697,7 +12707,7 @@ impl LayoutEngine {
             }
             BufferSourceRenderAttemptOutcome::Finished {
                 redisplay_positions,
-                query_restart_rows,
+                query_translation_proof,
                 query_row_coverage,
                 query_target_prefix_policy,
                 window_end_record,
@@ -12818,10 +12828,11 @@ impl LayoutEngine {
                     self.query_target_prefix_policy = query_target_prefix_policy;
                 }
                 if params.measurement_pixels.is_some()
+                    || params.measurement_end_charpos.is_some()
                     || (params.measurement_rows.is_some()
                         && params.measurement_stop_after_charpos.is_none())
                 {
-                    self.query_restart_rows = query_restart_rows;
+                    self.query_translation_proof = query_translation_proof;
                 }
                 if let Some(snapshot) = window_snapshot
                     .iter_mut()

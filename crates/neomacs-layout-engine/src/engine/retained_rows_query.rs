@@ -1161,7 +1161,25 @@ impl LayoutEngine {
                     // depends on omitted mid-line wrap/bidi context.
                     let old_source_start = old_window_start.as_i64() - 1;
                     let old_byte_pos = buffer.lisp_pos_to_emacs_byte_pos(old_window_start);
+                    let display_table_active = live_frame
+                        .find_window(window)
+                        .and_then(|win| win.display())
+                        .is_some_and(|display| !display.display_table.is_nil())
+                        || [
+                            crate::neovm_bridge::LayoutVar::BufferDisplayTable,
+                            crate::neovm_bridge::LayoutVar::StandardDisplayTable,
+                        ]
+                        .into_iter()
+                        .any(|var| {
+                            crate::neovm_bridge::resolve_single_layout_var(
+                                buffer,
+                                evaluator.variables(),
+                                var,
+                            )
+                            .is_some_and(|val| !val.is_nil())
+                        });
                     if old_source_start <= 0
+                        || display_table_active
                         || buffer.char_before_emacs_byte_pos(old_byte_pos) != Some('\n')
                         || RustBufferAccess::new(buffer)
                             .forward_scroll_measurement(old_source_start - 1, old_source_start)
@@ -1175,11 +1193,15 @@ impl LayoutEngine {
                         || has_composition;
                     let prefix = self.query_cache.cached_prefix_metrics_to(
                         evaluator,
-                        frame,
-                        window,
-                        window_start,
-                        old_window_start,
-                        point_affects_geom,
+                        super::query_cache::CachedPrefixMetricsRequest {
+                            frame,
+                            window,
+                            start: window_start,
+                            end: old_window_start,
+                            point_move_affects_geometry: point_affects_geom,
+                            text_body_width: layout.regions().text_body.width,
+                            paragraph_direction: params.bidi_paragraph_directions.text,
+                        },
                     )?;
                     if new_top_y > body_top
                         || new_top_y.checked_add(prefix.first_row_height)? <= body_top
@@ -1415,7 +1437,7 @@ fn verify_shifted_position_target(
 /// Returns `true` when no buffer overlay overlaps `[start, end]` inclusive of
 /// both endpoints (so `before-string` at `start` and `after-string` at `end`
 /// are excluded). Fails closed if the buffer has more than 32 overlays.
-fn no_overlay_overlaps_inclusive(
+pub(super) fn no_overlay_overlaps_inclusive(
     buffer: &neovm_core::buffer::Buffer,
     start: neovm_core::buffer::LispCharPos1,
     end: neovm_core::buffer::LispCharPos1,
