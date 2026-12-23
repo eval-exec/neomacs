@@ -16,6 +16,7 @@ pub(crate) enum SourceLineRestartRefusal {
     Prefix,
     LineNumbers,
     ActiveBox,
+    ActiveMinWidth,
     LineHeight,
     LineSpacing,
     ProducerState,
@@ -35,6 +36,7 @@ impl<'step> CanonicalSourceLineRestart<'step> {
         position: LayoutCharPos0,
         line_numbers: &LineNumberRenderState,
         box_face: &BoxFaceRowState,
+        min_width: &crate::display_min_width::DisplayMinWidthTracker,
     ) -> Result<Self, SourceLineRestartRefusal> {
         let context = request.context;
         if request.display_string_line_break.is_some() {
@@ -57,6 +59,9 @@ impl<'step> CanonicalSourceLineRestart<'step> {
         }
         if box_face.is_active() {
             return Err(SourceLineRestartRefusal::ActiveBox);
+        }
+        if min_width.is_active() {
+            return Err(SourceLineRestartRefusal::ActiveMinWidth);
         }
         if request.line_height != crate::display_item::DisplayLineHeightPolicy::Default {
             return Err(SourceLineRestartRefusal::LineHeight);

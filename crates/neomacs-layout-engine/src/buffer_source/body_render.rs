@@ -652,6 +652,7 @@ impl BufferSourceWalkSetup {
         );
         output_emitter.set_collect_query_restarts(
             params.measurement_pixels.is_some()
+                || params.measurement_end_charpos.is_some()
                 || (params.measurement_rows.is_some()
                     && params.measurement_stop_after_charpos.is_none()),
             self.row_geometry_defaults,

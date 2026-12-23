@@ -2550,11 +2550,16 @@ impl WindowOutputEmitter {
         }
     }
 
-    pub(crate) fn take_query_restart_rows(&mut self) -> Vec<(LispCharPos1, i64)> {
+    pub(crate) fn take_query_translation_proof(
+        &mut self,
+    ) -> crate::buffer_source::render_attempt::QueryTranslationProof {
         if !self.geometry.query_translation_is_exact() {
             self.query_restart_rows.clear();
+            return crate::buffer_source::render_attempt::QueryTranslationProof::Inexact;
         }
-        std::mem::take(&mut self.query_restart_rows)
+        crate::buffer_source::render_attempt::QueryTranslationProof::Exact {
+            restart_rows: std::mem::take(&mut self.query_restart_rows),
+        }
     }
 
     pub(crate) fn seed_cursor_only_body(
