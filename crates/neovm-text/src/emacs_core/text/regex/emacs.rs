@@ -397,7 +397,7 @@ pub struct CompiledPattern {
     /// ever match short strings, and building the scanner cost the byte
     /// compiler 6M instructions per file for 100 patterns that never
     /// searched a buffer.
-    pub(crate) prefilter: std::cell::OnceCell<Option<LiteralPrefilter>>,
+    pub(crate) prefilter: TickedCache<Option<std::rc::Rc<LiteralPrefilter>>>,
 
     /// Immutable whole-literal codes for bounded folded searches (CL2 knob).
     short_literal: Option<short_literal::Literal>,
@@ -585,7 +585,7 @@ pub struct CompiledPattern {
     /// ever match short strings, and building the scanner cost the byte
     /// compiler 6M instructions per file for 100 patterns that never
     /// searched a buffer.
-    pub prefilter: std::cell::OnceCell<Option<LiteralPrefilter>>,
+    pub prefilter: TickedCache<Option<std::rc::Rc<LiteralPrefilter>>>,
 
     /// Immutable whole-literal codes for bounded folded searches (CL2 knob).
     short_literal: Option<short_literal::Literal>,
@@ -616,6 +616,14 @@ impl CompiledPattern {
         &self.buffer
     }
 
+    #[inline]
+    fn translation_cache_validity(&self) -> CacheValidity {
+        match self.translate.as_ref() {
+            Some(table) => table.cache_validity(),
+            None => CacheValidity::Permanent,
+        }
+    }
+
     /// Clone this pattern with bytecode fusion disabled (`buffer_sealed = false`),
     /// so benchmarks can cross-check fused matchers against the plain checked loop.
     #[cfg(feature = "regex-bench")]
@@ -632,11 +640,21 @@ impl CompiledPattern {
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    /// The multi-literal prefilter, built now if it was not yet.
-    pub(crate) fn literal_prefilter(&self) -> Option<&LiteralPrefilter> {
-        self.prefilter
-            .get_or_init(|| build_literal_prefilter(self))
-            .as_ref()
+    /// The multi-literal prefilter, built now if it was not yet (or rebuilt if
+    /// a live char-table translation changed since it was derived).
+    pub(crate) fn literal_prefilter(&self) -> Option<std::rc::Rc<LiteralPrefilter>> {
+        let validity = self.translation_cache_validity();
+        self.prefilter.get_or_init_valid(validity, || {
+            build_literal_prefilter(self).map(std::rc::Rc::new)
+        })
+    }
+
+    /// The already-built multi-literal prefilter if still valid for the current
+    /// char-table write tick; never builds a new one.
+    #[inline]
+    fn cached_literal_prefilter(&self) -> Option<std::rc::Rc<LiteralPrefilter>> {
+        let validity = self.translation_cache_validity();
+        self.prefilter.get_valid(validity).flatten()
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -645,15 +663,25 @@ impl CompiledPattern {
     /// literal prefilter's policy).  `None`: not built yet and this search is
     /// short -- use the per-character loop.
     #[inline]
-    fn folded_scan(&self, table: &CaseTranslation, may_build: bool) -> Option<&FoldedScan> {
+    fn folded_scan(
+        &self,
+        table: &CaseTranslation,
+        may_build: bool,
+    ) -> Option<std::rc::Rc<FoldedScan>> {
+        let validity = table.cache_validity();
         let cell = match TextRepr::of(self.target_multibyte) {
             TextRepr::Unibyte => &self.folded_scans.unibyte,
             TextRepr::Multibyte => &self.folded_scans.multibyte,
         };
-        match cell.get() {
-            Some(scan) => Some(scan),
-            None if may_build => Some(cell.get_or_init(|| build_folded_scan(self, table))),
-            None => None,
+        if let Some(scan) = cell.get_valid(validity) {
+            return Some(scan);
+        }
+        if may_build {
+            Some(cell.get_or_init_valid(validity, || {
+                std::rc::Rc::new(build_folded_scan(self, table))
+            }))
+        } else {
+            None
         }
     }
 }
@@ -775,18 +803,102 @@ impl LiteralPrefilter {
     }
 }
 
+/// Validity stamp for a lazily derived search accelerator on [`CompiledPattern`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CacheValidity {
+    /// Derived from immutable data (no live char-table): valid forever.
+    Permanent,
+    /// Derived from a live Lisp char-table at this `char_table_write_tick()`.
+    CharTableTick(u64),
+}
+
+/// Lazily initialized accelerator that self-invalidates whenever a live
+/// char-table translation advances `char_table_write_tick()`.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) struct TickedCache<T> {
+    slot: std::cell::RefCell<Option<(CacheValidity, T)>>,
+}
+
+impl<T> Default for TickedCache<T> {
+    fn default() -> Self {
+        Self {
+            slot: std::cell::RefCell::new(None),
+        }
+    }
+}
+
+impl<T> TickedCache<T> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn from_permanent(value: T) -> Self {
+        Self {
+            slot: std::cell::RefCell::new(Some((CacheValidity::Permanent, value))),
+        }
+    }
+
+    #[inline]
+    fn get_valid(&self, expected: CacheValidity) -> Option<T>
+    where
+        T: Clone,
+    {
+        let borrow = self.slot.borrow();
+        let (validity, value) = borrow.as_ref()?;
+        (*validity == expected).then(|| value.clone())
+    }
+
+    #[inline]
+    fn get_or_init_valid(&self, expected: CacheValidity, build: impl FnOnce() -> T) -> T
+    where
+        T: Clone,
+    {
+        if let Some(existing) = self.get_valid(expected) {
+            return existing;
+        }
+        let built = build();
+        *self.slot.borrow_mut() = Some((expected, built.clone()));
+        built
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn peek_cached(&self) -> Option<T>
+    where
+        T: Clone,
+    {
+        self.slot.borrow().as_ref().map(|(_, value)| value.clone())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CaseTranslation {
-    /// Translations for codes 0..256, filled ON DEMAND when backed by a
-    /// char-table (see [`CaseTranslation::from_char_table_with_symbols`]).
+    backing: CaseTranslationBacking,
+}
+
+#[derive(Clone, Debug)]
+enum CaseTranslationBacking {
+    /// Immutable standard case folding (`0..256` precomputed; never invalidated
+    /// by char-table writes).
+    Standard([u32; 256]),
+    /// Live Lisp char-table with write-tick-validated memos for both `0..256`
+    /// and `>= 256`.
+    CharTable(CharTableTranslation),
+}
+
+#[derive(Clone, Debug)]
+struct CharTableTranslation {
+    table: neovm_value::value::Value,
+    symbol_mode: SymbolMode,
+    /// `char_table_write_tick()` at which `byte` slots were last validated.
+    byte_tick: std::cell::Cell<u64>,
+    /// Translations for codes `0..256`, filled ON DEMAND and cleared whenever
+    /// `char_table_write_tick()` moves past `byte_tick`.
     /// [`CASE_TRANSLATION_UNFILLED`] marks a slot not yet computed.
     byte: [std::cell::Cell<u32>; 256],
-    table: Option<neovm_value::value::Value>,
-    symbol_mode: SymbolMode,
     /// Memo for codes from 256 up when backed by a char-table, allocated on
     /// the first such code (see [`WideTranslationMemo`]).
     wide: std::cell::OnceCell<Box<WideTranslationMemo>>,
-    /// [`CaseTranslation::ascii_preimage`] of a char-table, and the
+    /// [`CaseTranslation::ascii_preimage`] of this char-table, and the
     /// char-table write tick it was computed at.
     ascii_preimage_memo: std::cell::Cell<Option<(u64, AsciiPreimage)>>,
 }
@@ -868,23 +980,46 @@ impl CaseTranslation {
     /// Cached translators retain their Lisp table through the regexp root group.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn symbol_mode(&self) -> SymbolMode {
-        self.symbol_mode
+        match &self.backing {
+            CaseTranslationBacking::Standard(_) => SymbolMode::Bare,
+            CaseTranslationBacking::CharTable(ct) => ct.symbol_mode,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_char_table(&self) -> bool {
+        matches!(self.backing, CaseTranslationBacking::CharTable(_))
+    }
+
+    #[inline]
+    pub(super) fn char_table_value(&self) -> Option<neovm_value::value::Value> {
+        match &self.backing {
+            CaseTranslationBacking::Standard(_) => None,
+            CaseTranslationBacking::CharTable(ct) => Some(ct.table),
+        }
+    }
+
+    #[inline]
+    fn cache_validity(&self) -> CacheValidity {
+        match &self.backing {
+            CaseTranslationBacking::Standard(_) => CacheValidity::Permanent,
+            CaseTranslationBacking::CharTable(_) => {
+                CacheValidity::CharTableTick(crate::emacs_core::chartable::char_table_write_tick())
+            }
+        }
     }
 
     #[doc(hidden)]
     pub fn gc_root(&self) -> Option<Value> {
-        self.table
+        self.char_table_value()
     }
 
     /// Which characters this translation maps into ASCII, as the matcher
     /// and the per-character scans read it NOW.
     ///
-    /// A char-table translation reads its codes below 256 through the byte
-    /// memo, which freezes a slot at first use, and the rest through the wide
-    /// memo, which follows the char-table write tick; the table itself can be
-    /// edited in place.  So the answer holds until the next char-table write:
-    /// it is memoized by the write tick, and every search asks again.  Asking
-    /// fills the ASCII slots of the byte memo.
+    /// For a live char-table translation, both the `0..256` byte memo and the
+    /// `>= 256` wide memo follow `char_table_write_tick()`, so the answer holds
+    /// until the next char-table write and is memoized by that tick.
     #[inline]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn ascii_preimage(&self) -> AsciiPreimage {
@@ -906,16 +1041,16 @@ impl CaseTranslation {
 
     #[inline]
     fn ascii_preimage_for(&self, walk: CharTableWalk) -> AsciiPreimage {
-        if self.symbol_mode == SymbolMode::Positioned {
-            return AsciiPreimage::Unknown;
-        }
-        match self.table {
-            None => AsciiPreimage::AsciiOnly,
-            Some(table) => {
+        match &self.backing {
+            CaseTranslationBacking::Standard(_) => AsciiPreimage::AsciiOnly,
+            CaseTranslationBacking::CharTable(ct) => {
+                if ct.symbol_mode == SymbolMode::Positioned {
+                    return AsciiPreimage::Unknown;
+                }
                 let tick = crate::emacs_core::chartable::char_table_write_tick();
-                match self.ascii_preimage_memo.get() {
+                match ct.ascii_preimage_memo.get() {
                     Some((at, preimage)) if at == tick => preimage,
-                    _ => self.recheck_ascii_preimage(table, tick, walk),
+                    _ => self.recheck_ascii_preimage(ct, tick, walk),
                 }
             }
         }
@@ -925,23 +1060,16 @@ impl CaseTranslation {
     #[inline(never)]
     fn recheck_ascii_preimage(
         &self,
-        table: neovm_value::value::Value,
+        ct: &CharTableTranslation,
         tick: u64,
         walk: CharTableWalk,
     ) -> AsciiPreimage {
-        let Some(folds_into_ascii) = char_table_folds_into_ascii(&table, tick, walk) else {
+        let Some(folds_into_ascii) = char_table_folds_into_ascii(&ct.table, tick, walk) else {
             // Not worth a walk: answer for this search only.
             return AsciiPreimage::Unknown;
         };
         let ascii_escapes = (0..0x80u32).any(|c| self.translate(c) >= 0x80);
-        // A frozen slot is what the matcher reads for these codes; an unfilled
-        // one will be filled from the table as it is now, which the walk
-        // below covers.
-        let frozen_latin1_into_ascii = self.byte[0x80..].iter().any(|slot| {
-            let translated = slot.get();
-            translated != CASE_TRANSLATION_UNFILLED && translated < 0x80
-        });
-        let preimage = if ascii_escapes || frozen_latin1_into_ascii || folds_into_ascii {
+        let preimage = if ascii_escapes || folds_into_ascii {
             AsciiPreimage::Unknown
         } else {
             AsciiPreimage::AsciiOnly
@@ -952,7 +1080,7 @@ impl CaseTranslation {
             tick,
             "case-canon char-table ASCII preimage"
         );
-        self.ascii_preimage_memo.set(Some((tick, preimage)));
+        ct.ascii_preimage_memo.set(Some((tick, preimage)));
         preimage
     }
 }
@@ -1018,6 +1146,53 @@ fn char_table_folds_into_ascii(
     Some(folds)
 }
 
+impl CharTableTranslation {
+    #[cold]
+    #[inline(never)]
+    fn invalidate_byte_memo(&self, tick: u64) {
+        for slot in &self.byte {
+            slot.set(CASE_TRANSLATION_UNFILLED);
+        }
+        self.byte_tick.set(tick);
+    }
+
+    #[inline]
+    fn byte_slot(&self, c: usize) -> Option<u32> {
+        let slot = self.byte.get(c)?;
+        let tick = crate::emacs_core::chartable::char_table_write_tick();
+        if self.byte_tick.get() != tick {
+            self.invalidate_byte_memo(tick);
+        }
+        let cached = slot.get();
+        if cached != CASE_TRANSLATION_UNFILLED {
+            return Some(cached);
+        }
+        let translated = crate::emacs_core::chartable::translate_char_with_symbols(
+            &self.table,
+            c as i64,
+            self.symbol_mode,
+        ) as u32;
+        slot.set(translated);
+        Some(translated)
+    }
+
+    #[inline]
+    fn peek_byte_live(&self, byte: u8) -> u32 {
+        let tick = crate::emacs_core::chartable::char_table_write_tick();
+        if self.byte_tick.get() == tick {
+            let cached = self.byte[byte as usize].get();
+            if cached != CASE_TRANSLATION_UNFILLED {
+                return cached;
+            }
+        }
+        crate::emacs_core::chartable::translate_char_with_symbols(
+            &self.table,
+            byte as i64,
+            self.symbol_mode,
+        ) as u32
+    }
+}
+
 impl CaseTranslation {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn standard() -> Self {
@@ -1035,32 +1210,19 @@ impl CaseTranslation {
                 byte
             };
         }
-        let byte = STANDARD_BYTE.with(|b| std::array::from_fn(|i| std::cell::Cell::new(b[i])));
+        let byte = STANDARD_BYTE.with(|b| *b);
         Self {
-            byte,
-            table: None,
-            symbol_mode: SymbolMode::Bare,
-            wide: std::cell::OnceCell::new(),
-            ascii_preimage_memo: std::cell::Cell::new(None),
+            backing: CaseTranslationBacking::Standard(byte),
         }
     }
 
-    /// A translation backed by a buffer's case-canon char-table.
+    /// A translation backed by a live Lisp case-canon char-table.
     ///
-    /// Slots are filled ON DEMAND. Eagerly translating all 256 codes here cost
-    /// 256 `ct_lookup` calls per construction, and `buffer_search_translation`
-    /// builds one of these on EVERY case-folded `looking_at` /
-    /// `re-search-forward` -- which font-lock issues thousands of times, each
-    /// typically examining a handful of characters. A profile put
-    /// `ct_lookup` at 4.29% of a font-lock scroll with this its largest
-    /// single consumer.
-    ///
-    /// Filling on demand is strictly less work at every match length (k
-    /// distinct codes examined costs k lookups, never 256) and is exactly as
-    /// sound as the eager fill: the memo lives and dies with this instance, so
-    /// it cannot outlive the table the way an identity-keyed cache could.
-    /// `standard()` above already applied the same lesson to the constant
-    /// table; this path was simply missed.
+    /// Both the `0..256` byte memo and the `>= 256` wide memo are filled ON
+    /// DEMAND and invalidated whenever `char_table_write_tick()` advances, so
+    /// in-place mutations via `aset` / `set-char-table-range` are observed
+    /// immediately even when this `CaseTranslation` is reused across searches
+    /// in `LITERAL_TRT_CACHE` or `LISP_REGEX_PATTERN_CACHE`.
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_char_table(table: neovm_value::value::Value) -> Self {
@@ -1070,32 +1232,35 @@ impl CaseTranslation {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_char_table_with_symbols(table: Value, mode: SymbolMode) -> Self {
         Self {
-            byte: std::array::from_fn(|_| std::cell::Cell::new(CASE_TRANSLATION_UNFILLED)),
-            table: Some(table),
-            symbol_mode: mode,
-            wide: std::cell::OnceCell::new(),
-            ascii_preimage_memo: std::cell::Cell::new(None),
+            backing: CaseTranslationBacking::CharTable(CharTableTranslation {
+                table,
+                symbol_mode: mode,
+                byte_tick: std::cell::Cell::new(
+                    crate::emacs_core::chartable::char_table_write_tick(),
+                ),
+                byte: std::array::from_fn(|_| std::cell::Cell::new(CASE_TRANSLATION_UNFILLED)),
+                wide: std::cell::OnceCell::new(),
+                ascii_preimage_memo: std::cell::Cell::new(None),
+            }),
         }
     }
 
-    /// Translation for a code below 256, computing and memoizing it on a miss.
+    /// Read the live translation for `byte` without populating an unfilled
+    /// `0..256` memo slot.
     #[inline]
-    fn byte_slot(&self, c: usize) -> Option<u32> {
-        let slot = self.byte.get(c)?;
-        let cached = slot.get();
-        if cached != CASE_TRANSLATION_UNFILLED {
-            return Some(cached);
+    pub(super) fn peek_byte_live(&self, byte: u8) -> u32 {
+        match &self.backing {
+            CaseTranslationBacking::Standard(bytes) => bytes[byte as usize],
+            CaseTranslationBacking::CharTable(ct) => ct.peek_byte_live(byte),
         }
-        let translated = match self.table {
-            Some(table) => crate::emacs_core::chartable::translate_char_with_symbols(
-                &table,
-                c as i64,
-                self.symbol_mode,
-            ) as u32,
-            None => Self::canonicalize_char(c as u32),
-        };
-        slot.set(translated);
-        Some(translated)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn byte_slot_raw_for_test(&self, byte: u8) -> u32 {
+        match &self.backing {
+            CaseTranslationBacking::Standard(bytes) => bytes[byte as usize],
+            CaseTranslationBacking::CharTable(ct) => ct.byte[byte as usize].get(),
+        }
     }
 
     /// Inline for the codes below 256 (the per-byte search scans and the
@@ -1103,25 +1268,32 @@ impl CaseTranslation {
     #[inline]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn translate(&self, c: u32) -> u32 {
-        if let Some(translated) = self.byte_slot(c as usize) {
-            return translated;
+        match &self.backing {
+            CaseTranslationBacking::Standard(bytes) => {
+                if let Some(&translated) = bytes.get(c as usize) {
+                    return translated;
+                }
+                Self::canonicalize_char(c)
+            }
+            CaseTranslationBacking::CharTable(ct) => {
+                if let Some(translated) = ct.byte_slot(c as usize) {
+                    return translated;
+                }
+                self.translate_wide(ct, c)
+            }
         }
-        self.translate_wide(c)
     }
 
     #[inline(never)]
-    fn translate_wide(&self, c: u32) -> u32 {
-        if let Some(table) = self.table {
-            return self
-                .wide
-                .get_or_init(|| Box::new(WideTranslationMemo::new()))
-                .translate(&table, c, self.symbol_mode);
-        }
-        Self::canonicalize_char(c)
+    fn translate_wide(&self, ct: &CharTableTranslation, c: u32) -> u32 {
+        ct.wide
+            .get_or_init(|| Box::new(WideTranslationMemo::new()))
+            .translate(&ct.table, c, ct.symbol_mode)
     }
 
+    #[inline]
     fn translate_byte(&self, c: u8) -> u8 {
-        self.byte_slot(c as usize).unwrap_or(c as u32) as u8
+        self.translate(c as u32) as u8
     }
 
     fn canonicalize_char(c: u32) -> u32 {
@@ -1172,7 +1344,7 @@ impl CompiledPattern {
             pike_eligible: false,
             buffer_sealed: false,
             rewind: RewindView::Buffer,
-            prefilter: std::cell::OnceCell::new(),
+            prefilter: TickedCache::default(),
             short_literal: None,
             simple_char_class_run: None,
             start_anchor: StartAnchor::None,
@@ -10919,10 +11091,29 @@ enum FoldedScan {
 /// The case-folded candidate scans of one pattern, one per text
 /// representation: the multibyte scan is derived from `fastmap_translated`,
 /// the unibyte one from `fastmap`.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct FoldedScans {
-    unibyte: std::cell::OnceCell<FoldedScan>,
-    multibyte: std::cell::OnceCell<FoldedScan>,
+    unibyte: TickedCache<std::rc::Rc<FoldedScan>>,
+    multibyte: TickedCache<std::rc::Rc<FoldedScan>>,
+}
+
+impl Clone for FoldedScans {
+    fn clone(&self) -> Self {
+        let clone_slot = |slot: &TickedCache<std::rc::Rc<FoldedScan>>| {
+            let copied = slot
+                .slot
+                .borrow()
+                .as_ref()
+                .map(|(validity, rc)| (*validity, std::rc::Rc::new((**rc).clone())));
+            TickedCache {
+                slot: std::cell::RefCell::new(copied),
+            }
+        };
+        Self {
+            unibyte: clone_slot(&self.unibyte),
+            multibyte: clone_slot(&self.multibyte),
+        }
+    }
 }
 
 /// Fold `TRANSLATE` into the fastmap, once per pattern and representation.
@@ -10943,11 +11134,9 @@ struct FoldedScans {
 /// - The end of the text is tried by both, when in range.
 ///
 /// A case-canon char-table translation qualifies while it is `AsciiOnly`:
-/// asking fills its ASCII byte-memo slots, which the table then reads (and
-/// the matcher reads) as frozen from then on, exactly as the loops would
-/// after meeting those bytes; the unibyte table fills the other slots the
-/// same way.  A later char-table write can make it `Unknown`, so every
-/// search checks `ascii_preimage` before using a scan built here.
+/// both its `0..256` byte memo and the derived `FoldedScan` invalidate on
+/// `char_table_write_tick()`, and every search rechecks `ascii_preimage`
+/// before using a scan built here.
 #[cold]
 #[inline(never)]
 fn build_folded_scan(pattern: &CompiledPattern, table: &CaseTranslation) -> FoldedScan {
@@ -11462,7 +11651,7 @@ pub(crate) fn re_search_with_quit(
                 } else if long_span {
                     pattern.literal_prefilter()
                 } else {
-                    pattern.prefilter.get().and_then(Option::as_ref)
+                    pattern.cached_literal_prefilter()
                 };
                 if let Some(pref) = prefilter {
                     // SIMD multi-literal skip: jump straight to the next position
@@ -11535,10 +11724,11 @@ pub(crate) fn re_search_with_quit(
                     // fastmap (`build_folded_scan`), which leaves one table load
                     // per byte, or memchr when 1-3 ASCII bytes can start a
                     // match.  No per-byte `CaseTranslation::translate` remains.
-                    let folded = match translate {
+                    let folded_owned = match translate {
                         Some(table) if folds_exactly => pattern.folded_scan(table, long_span),
                         _ => None,
                     };
+                    let folded = folded_owned.as_deref();
                     let sparse = match (translate, folded) {
                         (None, _) => pattern.sparse_ascii_fastmap(),
                         (Some(_), Some(FoldedScan::Sparse(bytes))) => Some(*bytes),
@@ -11719,7 +11909,7 @@ pub(crate) fn re_search_with_quit(
             if use_fastmap {
                 // A case-folded search scans with its folded table, as forward,
                 // built by the first search long enough to repay it.
-                let folded = match translate {
+                let folded_owned = match translate {
                     Some(table)
                         if start <= text_len
                             && table.ascii_preimage_for_span(start - end)
@@ -11729,6 +11919,7 @@ pub(crate) fn re_search_with_quit(
                     }
                     _ => None,
                 };
+                let folded = folded_owned.as_deref();
                 if let Some(scan @ (FoldedScan::Sparse(_) | FoldedScan::Table(_))) = folded {
                     // Candidates descend from `start` to `end`: GNU's backward
                     // `re_search_2` tests one position per step.  The end of the
@@ -12391,7 +12582,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 } else if long_span {
                     pattern.literal_prefilter()
                 } else {
-                    pattern.prefilter.get().and_then(Option::as_ref)
+                    pattern.cached_literal_prefilter()
                 };
                 if let Some(pref) = prefilter {
                     // SIMD multi-literal skip: jump straight to the next position
@@ -12458,10 +12649,11 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                     // fastmap (`build_folded_scan`), which leaves one table load
                     // per byte, or memchr when 1-3 ASCII bytes can start a
                     // match.  No per-byte `CaseTranslation::translate` remains.
-                    let folded = match translate {
+                    let folded_owned = match translate {
                         Some(table) if folds_exactly => pattern.folded_scan(table, long_span),
                         _ => None,
                     };
+                    let folded = folded_owned.as_deref();
                     let sparse = match (translate, folded) {
                         (None, _) => pattern.sparse_ascii_fastmap(),
                         (Some(_), Some(FoldedScan::Sparse(bytes))) => Some(*bytes),
@@ -12586,7 +12778,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
             if use_fastmap {
                 // A case-folded search scans with its folded table, as forward,
                 // built by the first search long enough to repay it.
-                let folded = match translate {
+                let folded_owned = match translate {
                     Some(table)
                         if start <= text_len
                             && table.ascii_preimage_for_span(start - end)
@@ -12596,6 +12788,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                     }
                     _ => None,
                 };
+                let folded = folded_owned.as_deref();
                 let byte_scan = if start <= text_len {
                     match (folded, translate) {
                         (Some(FoldedScan::Sparse(bytes)), _) => {

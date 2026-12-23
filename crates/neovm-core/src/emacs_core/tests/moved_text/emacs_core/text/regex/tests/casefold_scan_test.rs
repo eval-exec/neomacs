@@ -44,8 +44,9 @@ fn standard_translation_keeps_non_ascii_out_of_ascii() {
 }
 
 /// A case-canon char-table is `AsciiOnly` while its entries keep non-ASCII
-/// out of ASCII and ASCII in it; the answer follows in-place edits, and a
-/// byte-memo slot the matcher has frozen counts as it was frozen.
+/// out of ASCII and ASCII in it; both `translate` and `ascii_preimage` follow
+/// in-place edits immediately across `0..256` and `>= 256` (matching GNU
+/// Emacs 31.1's live `RE_TRANSLATE`).
 #[test]
 fn char_table_translation_ascii_preimage_follows_the_table() {
     crate::test_utils::init_test_tracing();
@@ -57,27 +58,29 @@ fn char_table_translation_ascii_preimage_follows_the_table() {
     assert_eq!(translation.ascii_preimage(), AsciiPreimage::Unknown);
     fold_in_place(table, '\u{212A}', None);
     assert_eq!(translation.ascii_preimage(), AsciiPreimage::AsciiOnly);
-    // `É` folded into `e`, and the matcher meets `É` while it is.
+    // `É` (< 256) folded into `e`, encountered, then restored to `é`: the byte
+    // memo must invalidate on the char-table write tick instead of staying frozen.
     fold_in_place(table, 'É', Some('e'));
     assert_eq!(translation.ascii_preimage(), AsciiPreimage::Unknown);
     assert_eq!(translation.translate('É' as u32), 'e' as u32);
     fold_in_place(table, 'É', Some('é'));
     assert_eq!(
-        translation.ascii_preimage(),
-        AsciiPreimage::Unknown,
-        "the frozen slot still folds É into ASCII"
+        translation.translate('É' as u32),
+        'é' as u32,
+        "in-place edit must invalidate the 0..256 byte memo"
     );
     assert_eq!(
-        CaseTranslation::from_char_table(table).ascii_preimage(),
+        translation.ascii_preimage(),
         AsciiPreimage::AsciiOnly,
-        "a fresh translation freezes nothing"
+        "restoring É -> é makes the live table AsciiOnly again"
     );
     // ASCII folded out of ASCII.
     fold_in_place(table, 'Z', Some('ž'));
-    assert_eq!(
-        CaseTranslation::from_char_table(table).ascii_preimage(),
-        AsciiPreimage::Unknown
-    );
+    assert_eq!(translation.ascii_preimage(), AsciiPreimage::Unknown);
+    assert_eq!(translation.translate('Z' as u32), 'ž' as u32);
+    fold_in_place(table, 'Z', Some('z'));
+    assert_eq!(translation.translate('Z' as u32), 'z' as u32);
+    assert_eq!(translation.ascii_preimage(), AsciiPreimage::AsciiOnly);
 }
 
 #[test]
@@ -115,7 +118,7 @@ fn folded_scan_kind_matches_the_pattern_shape() {
     let char_table_scan = |folds: &[(char, char)]| {
         let cp = compile_with_char_table("k", case_canon_table(folds));
         let translation = cp.translate.clone().expect("a case-folded pattern");
-        cp.folded_scan(&translation, true).expect("built").clone()
+        (*cp.folded_scan(&translation, true).expect("built")).clone()
     };
     assert!(matches!(
         char_table_scan(CANON_FOLDS),
@@ -193,7 +196,7 @@ fn folded_scan_backward_finds_the_nearest_candidate_first() {
     assert_eq!(scanned, exhaustive);
     assert!(
         matches!(
-            cp.folded_scan(&table, false),
+            cp.folded_scan(&table, false).as_deref(),
             Some(FoldedScan::Sparse(SparseAsciiFastmap::One(b'(')))
         ),
         "a long backward search builds the scan"
@@ -214,7 +217,7 @@ fn folded_scan_is_rebuilt_with_the_fastmap() {
     build_search_optimizations(&compiled);
     let table = compiled.translate.clone().expect("folded");
     assert!(matches!(
-        compiled.folded_scan(&table, false),
+        compiled.folded_scan(&table, false).as_deref(),
         Some(FoldedScan::Sparse(SparseAsciiFastmap::Two(b'A', b'a')))
     ));
     assert_eq!(search(&compiled, b"xA"), Some((1, 2)));
@@ -260,7 +263,7 @@ fn folded_scan_is_built_by_the_first_long_search() {
     assert_eq!(found.map(|(pos, _)| pos), Some(1000));
     assert!(
         matches!(
-            cp.folded_scan(&table, false),
+            cp.folded_scan(&table, false).as_deref(),
             Some(FoldedScan::Sparse(SparseAsciiFastmap::One(b'(')))
         ),
         "a long search builds and uses the scan"
@@ -368,7 +371,7 @@ fn casefold_candidate_entries_drop_to_literal_hits() {
     );
 
     let mut memchr_only = regex_compile("(defun x", false, true).expect("compile");
-    memchr_only.prefilter = std::cell::OnceCell::from(None);
+    memchr_only.prefilter = TickedCache::from_permanent(None);
     build_search_optimizations(&memchr_only);
     assert_eq!(
         search(&memchr_only),
@@ -438,7 +441,7 @@ fn folded_scans_follow_a_char_table_translation() {
     build_search_optimizations(&cp);
     assert!(cp.literal_prefilter().is_some());
     assert!(matches!(
-        cp.folded_scan(&translation, false),
+        cp.folded_scan(&translation, false).as_deref(),
         Some(FoldedScan::Sparse(SparseAsciiFastmap::Two(b'K', b'k')))
     ));
     let text = "(\u{212A}ey) (KEY)".as_bytes();
@@ -461,6 +464,72 @@ fn folded_scans_follow_a_char_table_translation() {
     assert_eq!(backward(), kelvin_ey);
     fold_in_place(table, '\u{212A}', None);
     assert_eq!(search(), upper_key);
+
+    // Issue #1298: in-place ASCII->ASCII edits keep `AsciiPreimage::AsciiOnly`
+    // and must invalidate BOTH `CaseTranslation::byte[256]` AND the cached
+    // `prefilter` and `folded_scans` on `CompiledPattern`.
+    let table2 = case_canon_table(CANON_FOLDS);
+    let cp_pref = compile_with_char_table(r"abc\|def", table2);
+    let cp_tbl = compile_with_char_table("[a-c]x", table2);
+    let mut long_pref = vec![b'y'; 20_000];
+    long_pref.extend_from_slice(b"zbc");
+    let mut long_tbl = vec![b'y'; 20_000];
+    long_tbl.extend_from_slice(b"zx");
+    assert_eq!(
+        re_search(
+            &cp_pref,
+            &long_pref,
+            0,
+            long_pref.len() as isize,
+            &syntax,
+            0
+        )
+        .map(|(p, _)| p),
+        None
+    );
+    assert_eq!(
+        re_search(&cp_tbl, &long_tbl, 0, long_tbl.len() as isize, &syntax, 0).map(|(p, _)| p),
+        None
+    );
+    assert!(cp_pref.literal_prefilter().is_some());
+    assert!(matches!(
+        cp_tbl
+            .folded_scan(cp_tbl.translate.as_ref().expect("folded"), false)
+            .as_deref(),
+        Some(FoldedScan::Table(_))
+    ));
+    fold_in_place(table2, 'z', Some('a'));
+    assert_eq!(
+        re_search(
+            &cp_pref,
+            &long_pref,
+            0,
+            long_pref.len() as isize,
+            &syntax,
+            0
+        )
+        .map(|(p, _)| p),
+        Some(20_000),
+        "prefilter must rebuild after in-place ASCII->ASCII case-table edit"
+    );
+    assert_eq!(
+        re_search(&cp_tbl, &long_tbl, 0, long_tbl.len() as isize, &syntax, 0).map(|(p, _)| p),
+        Some(20_000),
+        "folded_scans table must rebuild after in-place ASCII->ASCII case-table edit"
+    );
+    assert_eq!(
+        re_search(
+            &cp_tbl,
+            &long_tbl,
+            long_tbl.len(),
+            -(long_tbl.len() as isize),
+            &syntax,
+            long_tbl.len(),
+        )
+        .map(|(p, _)| p),
+        Some(20_000),
+        "backward folded_scans must rebuild after in-place ASCII->ASCII edit"
+    );
 }
 
 /// Lisp buffer searches translate through the buffer's case-canon
@@ -588,9 +657,7 @@ fn folded_scan_of(pattern: &str, repr: TextRepr) -> FoldedScan {
     let mut cp = regex_compile(pattern, false, true).expect("compile");
     cp.target_multibyte = repr == TextRepr::Multibyte;
     let table = cp.translate.clone().expect("a case-folded pattern");
-    cp.folded_scan(&table, true)
-        .expect("built on demand")
-        .clone()
+    (*cp.folded_scan(&table, true).expect("built on demand")).clone()
 }
 
 /// Compile `pattern` case-folded through the case-canon char-table `table`.
