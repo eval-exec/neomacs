@@ -127,7 +127,7 @@
 //! | `NEOVM_JIT_PROFILE` | Append per-function workload-characterization records to this file path: one CSV row per compile attempt (its last three columns are `compiled_id,tier,name`), each followed by a `#mir,compiled_id,verdict` row (why the MIR tier did or did not take the body: `taken`, the pre-build gates such as `gate_opt+gate_prefix`, or the first bail key the census counted; `-` when the compile never reached the MIR tier; see `stats::verdict`), and at exit one `#leaf,compiled_id,name,tier,osr_pc,entries,deopt_at,deopt_rerun,signals,top_deopt_pc` row per compiled leaf, joinable on `compiled_id`. Also turns on per-leaf entry counting and per-function names (see `NEOVM_JIT_COMPILE_STATS`). |
 //! | `NEOVM_JIT_COMPILE_STATS` | `=1`: print a running compile-stall summary line every 64 compiles (and every 50,000 dispatch consultations), plus a final `[neovm-jit-final*]` report when the command loop returns (`kill-emacs`, end of `--batch`, batch-error exit 255; not on death by signal). The final report separates the session from startup (`since_command_loop`), counts `function_epoch` bumps by reason, and prints per-leaf deopt/signal/entry counts, compile µs and MIR verdict (`mir=`, as in `NEOVM_JIT_PROFILE`'s `#mir` rows) (`[neovm-jit-final-leaf]`: the most-deopting leaves, then the most-entered, then the costliest remaining compiles). Every compile is also split by why it ran and where its time went (`[neovm-jit-phases]` every 64 compiles, `[neovm-jit-final-phases]` at exit: `origin[dispatch=count/ok/µs,...]` over dispatch, deferral_expired, retier, first_sight, osr, aot_drain; `phase_us[gate,mir_build,fuse,lower,setup,codegen,finalize,other]`, exclusive, summing to the metered stall; see `stats::phases`). The phase split reads the clock only under this knob; the origin rows are always kept. The persistent JIT backend's counters print as `[neovm-jit-final-code-memory]` (leaves per backend, modules created/retired, re-entrant fallbacks, arena regions/pages/code bytes/seals). Under this knob (or `NEOVM_JIT_STATS_FILE`/`NEOVM_JIT_PROFILE`) every JIT leaf compiled from then on also carries a native-entry counter in its prologue (a load, an add and a store: expect call-heavy code to run slightly slower, so do not time runs with a report knob on) and a per-function entry name. With every report knob off the generated code has no counter. |
 //! | `NEOVM_JIT_STATS_FILE` | `=<path>`: append every `[neovm-jit-*]` report line to this file instead of stderr (an unopenable path falls back to stderr). Setting it implies `NEOVM_JIT_COMPILE_STATS=1`. |
-//! | `NEOVM_JIT_SIZE_UNIT` | Override [`RuntimeState::SIZE_UNIT`] (512): the ops-per-unit divisor scaling the tier-up threshold by body size. |
+//! | `NEOVM_JIT_SIZE_UNIT` | Override [`RuntimeState::SIZE_UNIT`] (32): the ops-per-unit divisor scaling the tier-up threshold by body size. |
 //! | `NEOVM_JIT_MAX_OPS` | Override [`RuntimeState::MAX_TIER_OPS`] (4096): largest body that tiers at all; `0` = uncapped (the mid-end campaign's acceptance configuration). |
 //! | `NEOVM_JIT_REGALLOC` | Force one Cranelift register allocator for every JIT compile: `backtracking` (regalloc2 ion) or `single_pass` (fastalloc). Unset = the policy in `lowering::choose_regalloc` (fast for straight-line bodies, full for loops/OSR, re-tier when hot). |
 //! | `NEOVM_JIT_REGALLOC_SMALL_MAX` | Bytecode-op cap for using the full (backtracking) allocator regardless of body shape; default `0` preserves today's allocator policy and CLIF. The forced `NEOVM_JIT_REGALLOC` choice takes precedence; larger bodies keep the original rule. Read once per process, before lowering and ISA selection, including the MIR tier. |
@@ -619,6 +619,25 @@ pub(crate) fn size_unit() -> u32 {
             .and_then(|s| s.parse().ok())
             .unwrap_or(RuntimeState::SIZE_UNIT)
     })
+}
+
+/// Size-scaled tier-up heat threshold for a body with `ops_len` instructions:
+/// `hot_threshold() * max(1, ceil(ops_len / size_unit()))` (or flat
+/// `hot_threshold()` when `size_unit() == 0` or `ops_len <= size_unit()`).
+/// Single source of truth shared by `dispatch_sized`, `is_hot_for_ops`, and
+/// `set_hot_for_ops_for_test`.
+#[inline]
+pub(crate) fn tier_threshold_for_ops(ops_len: usize) -> u32 {
+    let threshold = hot_threshold();
+    let unit = size_unit() as usize;
+    let factor = if unit == 0 || ops_len <= unit {
+        1
+    } else {
+        u32::try_from(ops_len.div_ceil(unit))
+            .unwrap_or(u32::MAX)
+            .max(1)
+    };
+    threshold.saturating_mul(factor)
 }
 
 /// `NEOVM_JIT_PROFIT_DEFER`: the factor a profitability-refused body's tier-up
@@ -1144,6 +1163,11 @@ pub(crate) trait RuntimeStateTieringExt {
     fn is_aot_prewarmed(&self) -> bool;
     #[cfg(any(test, feature = "test-support"))]
     fn set_hot_for_test(&self);
+    /// Test-only: force this function hot for a body of `ops_len` instructions
+    /// so the next [`dispatch_sized`](Self::dispatch_sized) tiers it up even
+    /// when `ops_len > size_unit()`.
+    #[cfg(any(test, feature = "test-support"))]
+    fn set_hot_for_ops_for_test(&self, ops_len: usize);
     /// Test-only: set the heat outright (re-tier tests).
     #[cfg(any(test, feature = "test-support"))]
     fn set_heat_for_test(&self, heat: u32);
@@ -1461,16 +1485,7 @@ impl RuntimeStateTieringExt for RuntimeState {
         if cap != 0 && ops_len > cap as usize {
             return Plan::Interpret;
         }
-        let threshold = hot_threshold();
-        let unit = size_unit();
-        let factor = if unit == 0 || ops_len <= unit as usize {
-            1
-        } else {
-            u32::try_from(ops_len.div_ceil(unit as usize))
-                .unwrap_or(u32::MAX)
-                .max(1)
-        };
-        let plan = if now >= threshold.saturating_mul(factor) {
+        let plan = if now >= tier_threshold_for_ops(ops_len) {
             Plan::Compiled
         } else {
             Plan::Interpret
@@ -1681,15 +1696,7 @@ impl RuntimeStateTieringExt for RuntimeState {
         if self.force_interpret_loaded_for_test() {
             return false;
         }
-        let unit = size_unit() as usize;
-        let factor = if unit == 0 || ops_len <= unit {
-            1
-        } else {
-            u32::try_from(ops_len.div_ceil(unit))
-                .unwrap_or(u32::MAX)
-                .max(1)
-        };
-        self.heat_ref().load(Ordering::Relaxed) >= hot_threshold().saturating_mul(factor)
+        self.heat_ref().load(Ordering::Relaxed) >= tier_threshold_for_ops(ops_len)
     }
 
     /// Current invocation count.
@@ -1806,6 +1813,12 @@ impl RuntimeStateTieringExt for RuntimeState {
     fn set_hot_for_test(&self) {
         self.heat_ref()
             .store(Self::HOT_THRESHOLD, Ordering::Relaxed);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn set_hot_for_ops_for_test(&self, ops_len: usize) {
+        self.heat_ref()
+            .store(tier_threshold_for_ops(ops_len), Ordering::Relaxed);
     }
 
     /// Test-only: set the heat outright (re-tier tests).

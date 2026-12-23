@@ -109,9 +109,8 @@ fn jit_generic_call_bare_symbol_bytecode_runs_native_records_symbol_and_survives
     );
     arm_leaf(&mut ev, caller, 2);
 
-    // 1. Pure armed symbol-to-bytecode call stays native-to-native via
-    //    `symbol_bytecode_call_cache` without falling through to
-    //    `dispatch_bytecode_call_from_stack`.
+    // 1. Pure armed symbol-to-bytecode call stays native-to-native directly in
+    //    `neovm_jit_call` without falling through to `dispatch_bytecode_call_from_stack`.
     ev.obarray.set_symbol_function("jit-gcall-dyn-sym", pure_v1);
     let ok_before =
         crate::emacs_core::jit::cache::NATIVE_OK_COUNT.load(std::sync::atomic::Ordering::Relaxed);
@@ -128,10 +127,26 @@ fn jit_generic_call_bare_symbol_bytecode_runs_native_records_symbol_and_survives
         "expected both caller and dynamic symbol callee to run natively (delta={})",
         ok_after - ok_before
     );
+
+    // 1b. An unarmed bare-symbol bytecode callee falls through `neovm_jit_call`
+    //     into `neovm_jit_call_general`, which populates `symbol_bytecode_call_cache`.
+    let unarmed_sym = Value::symbol("jit-gcall-unarmed-sym");
+    let unarmed_bc = make_bc_fn(
+        1,
+        0,
+        vec![Op::StackRef(0), Op::Constant(0), Op::Add, Op::Return],
+        vec![Value::make_int(30)],
+    );
+    ev.obarray
+        .set_symbol_function("jit-gcall-unarmed-sym", unarmed_bc);
+    let r_unarmed = ev
+        .funcall_general_untraced(caller, vec![unarmed_sym, Value::make_int(5)])
+        .expect("unarmed dynamic symbol call succeeds");
+    assert_eq!(r_unarmed.as_fixnum(), Some(35));
     let epoch = ev.obarray.function_epoch();
     assert!(
         ev.symbol_bytecode_call_cache
-            .contains(intern("jit-gcall-dyn-sym"), epoch),
+            .contains(intern("jit-gcall-unarmed-sym"), epoch),
         "neovm_jit_call_general must populate symbol_bytecode_call_cache"
     );
 

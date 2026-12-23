@@ -21188,6 +21188,49 @@ fn spec_call_fast_path_keeps_the_reference_protocol_on_its_exits() {
             Value::make_int(2),
         ],
     );
+    // (lambda (a b c) (if a (progn (setq jit-fp-touch a) (car a)) (car a)))
+    // -- impure raw leaf (`Op::VarSet` is rejected by `PureNargsMask::compute`,
+    // so it cannot take the frameless pure-leaf fast path and instead runs the
+    // raw shim fast path with a backtrace frame even on precise-deopt signals).
+    let impure_car3 = lambda(
+        3,
+        false,
+        vec![
+            Op::StackRef(2),
+            Op::GotoIfNil(7),
+            Op::StackRef(2),
+            Op::VarSet(0),
+            Op::StackRef(2),
+            Op::Car,
+            Op::Return,
+            Op::StackRef(2),
+            Op::Car,
+            Op::Return,
+        ],
+        vec![Value::symbol("jit-fp-touch")],
+    );
+    ev.obarray_mut().set_symbol_function_id(
+        neovm_value::intern::intern("jit-fp-impure-car3"),
+        impure_car3,
+    );
+    // (lambda (x) (jit-fp-impure-car3 x 1 2))
+    let call_impure3 = lambda(
+        1,
+        true,
+        vec![
+            Op::Constant(0),
+            Op::StackRef(1),
+            Op::Constant(1),
+            Op::Constant(2),
+            Op::Call(3),
+            Op::Return,
+        ],
+        vec![
+            Value::symbol("jit-fp-impure-car3"),
+            Value::make_int(1),
+            Value::make_int(2),
+        ],
+    );
     // (lambda (x) (if x (let ((jit-fp-dyn x)) (car jit-fp-dyn)) (let ...)))
     // -- a dynamic binding makes the leaf run under its own native frame.
     let bound = lambda(
@@ -21306,8 +21349,9 @@ fn spec_call_fast_path_keeps_the_reference_protocol_on_its_exits() {
     crate::emacs_core::eval::push_scratch_gc_root(seven);
     let spec_base = ev.specpdl().len();
 
-    // Raw entry: the first call arms the slot, the second takes the fast
-    // path, the third signals through it.
+    // Pure raw entry: the first call arms the slot, the second takes the
+    // frameless pure fast path, and a precise-deopt signal replays cleanly on
+    // `call_spec_slow` (zero side effects occurred before the guard failed).
     assert_eq!(
         signal_name(ev.funcall_general_untraced(call3, vec![seven])),
         "value 7"
@@ -21317,17 +21361,46 @@ fn spec_call_fast_path_keeps_the_reference_protocol_on_its_exits() {
         signal_name(ev.funcall_general_untraced(call3, vec![seven])),
         "value 7"
     );
-    assert!(fast() > before, "the armed site takes the fast path");
-    let before = fast();
+    assert!(fast() > before, "the armed pure site takes the fast path");
     assert_eq!(
         signal_name(ev.funcall_general_untraced(call3, vec![Value::make_int(5)])),
         "wrong-type-argument"
     );
-    assert!(fast() > before, "the signalling call took the fast path");
     assert_eq!(
         ev.specpdl().len(),
         spec_base,
-        "the callee's frame is popped after a signal"
+        "the pure callee's frame is popped after replay signal"
+    );
+
+    // Impure raw entry: cannot take the frameless pure fast path, so both the
+    // returning call and the precise-deopt signalling call take the raw shim
+    // fast path with a backtrace frame.
+    assert_eq!(
+        signal_name(ev.funcall_general_untraced(call_impure3, vec![seven])),
+        "value 7"
+    );
+    let before = fast();
+    assert_eq!(
+        signal_name(ev.funcall_general_untraced(call_impure3, vec![seven])),
+        "value 7"
+    );
+    assert!(
+        fast() > before,
+        "the armed impure raw site takes the fast path"
+    );
+    let before = fast();
+    assert_eq!(
+        signal_name(ev.funcall_general_untraced(call_impure3, vec![Value::make_int(5)])),
+        "wrong-type-argument"
+    );
+    assert!(
+        fast() > before,
+        "the impure raw signalling call took the fast path"
+    );
+    assert_eq!(
+        ev.specpdl().len(),
+        spec_base,
+        "the impure raw callee's frame is popped after a signal"
     );
 
     // Framed entry (a dynamic binding): returns, then signals from inside
