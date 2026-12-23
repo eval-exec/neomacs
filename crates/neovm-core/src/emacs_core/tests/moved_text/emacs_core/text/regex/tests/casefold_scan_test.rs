@@ -101,9 +101,7 @@ fn folded_scan_kind_matches_the_pattern_shape() {
     let FoldedScan::Table(table) = multibyte("[a-c]x") else {
         panic!("[a-c]x should scan with a table");
     };
-    let accepted: Vec<u8> = (0..=u8::MAX)
-        .filter(|&b| table.accept[b as usize])
-        .collect();
+    let accepted: Vec<u8> = (0..=u8::MAX).filter(|&b| table[b as usize]).collect();
     assert_eq!(accepted, b"ABCabc");
     // A leading non-ASCII character needs the decoded character.
     assert!(matches!(multibyte("é"), FoldedScan::PerChar));
@@ -729,3 +727,123 @@ const FOLDED_SCAN_UNIBYTE_TEXTS: &[&[u8]] = &[
     b"x\xC9y\xE9 (DEFUN a) k K \xDF\xFF\xB5\xD7",
     b"\n(defun \xC9)\x00(Defun b) \xE9\xC3\xA9 let*",
 ];
+
+/// `^`-anchored multibyte case-folded searches must decode the full character
+/// at line start and test `fastmap_translated` with its translated leading code,
+/// matching GNU Emacs 31.1 `re_search_2` in both directions and across gaps.
+#[test]
+fn bol_anchored_multibyte_custom_case_fold_finds_cross_ascii_pairs() {
+    crate::test_utils::init_test_tracing();
+    let table = case_canon_table(&[('K', 'k'), ('\u{212A}', 'k'), ('Z', '\u{017E}')]);
+    let text = "intro\n\u{212A}elvin\nKilo\nZebra\n\u{017E}irafa\n";
+    let bytes = text.as_bytes();
+    let kelvin_pos = text.find('\u{212A}').expect("kelvin");
+    let kilo_pos = text.find('K').expect("kilo");
+    let zebra_pos = text.find('Z').expect("zebra");
+    let zirafa_pos = text.find('\u{017E}').expect("zirafa");
+
+    for (source, first_pos, second_pos) in [
+        ("^k", kelvin_pos, kilo_pos),
+        ("^\u{017E}", zebra_pos, zirafa_pos),
+    ] {
+        let mut pattern = compile_with_char_table(source, table);
+        pattern.target_multibyte = true;
+        let syntax = DefaultSyntaxLookup;
+        let gaps: Vec<usize> = [0, first_pos, second_pos, bytes.len()]
+            .into_iter()
+            .filter(|&g| text.is_char_boundary(g))
+            .collect();
+        for gap in gaps {
+            let (left, right) = bytes.split_at(gap);
+            // Forward search: first hit then second hit.
+            let fwd1 = if gap == 0 {
+                re_search(&pattern, bytes, 0, bytes.len() as isize, &syntax, 0)
+            } else {
+                re_search_segments(&pattern, left, right, 0, bytes.len() as isize, &syntax, 0)
+            };
+            assert_eq!(
+                fwd1.as_ref().map(|(p, _)| *p),
+                Some(first_pos),
+                "{source} fwd1 gap={gap}"
+            );
+            let next_start = fwd1.expect("fwd1").1.end[0] as usize;
+            let fwd2 = if gap == 0 {
+                re_search(
+                    &pattern,
+                    bytes,
+                    next_start,
+                    (bytes.len() - next_start) as isize,
+                    &syntax,
+                    0,
+                )
+            } else {
+                re_search_segments(
+                    &pattern,
+                    left,
+                    right,
+                    next_start,
+                    (bytes.len() - next_start) as isize,
+                    &syntax,
+                    0,
+                )
+            };
+            assert_eq!(
+                fwd2.map(|(p, _)| p),
+                Some(second_pos),
+                "{source} fwd2 gap={gap}"
+            );
+
+            // Backward search: second hit then first hit.
+            let bwd1 = if gap == 0 {
+                re_search(
+                    &pattern,
+                    bytes,
+                    bytes.len(),
+                    -(bytes.len() as isize),
+                    &syntax,
+                    0,
+                )
+            } else {
+                re_search_segments(
+                    &pattern,
+                    left,
+                    right,
+                    bytes.len(),
+                    -(bytes.len() as isize),
+                    &syntax,
+                    0,
+                )
+            };
+            assert_eq!(
+                bwd1.map(|(p, _)| p),
+                Some(second_pos),
+                "{source} bwd1 gap={gap}"
+            );
+            let bwd2 = if gap == 0 {
+                re_search(
+                    &pattern,
+                    bytes,
+                    second_pos,
+                    -(second_pos as isize),
+                    &syntax,
+                    0,
+                )
+            } else {
+                re_search_segments(
+                    &pattern,
+                    left,
+                    right,
+                    second_pos,
+                    -(second_pos as isize),
+                    &syntax,
+                    0,
+                )
+            };
+            assert_eq!(
+                bwd2.map(|(p, _)| p),
+                Some(first_pos),
+                "{source} bwd2 gap={gap}"
+            );
+        }
+    }
+}

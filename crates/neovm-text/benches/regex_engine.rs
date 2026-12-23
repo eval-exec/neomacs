@@ -59,6 +59,11 @@ fn walk_forward(
         let Some((start, end)) = search(at) else {
             break;
         };
+        assert!(
+            start >= at && end >= start && end <= text.len(),
+            "forward match ({start}, {end}) out of bounds for start {at}..={}",
+            text.len()
+        );
         visit((start, end));
         at = if end > start { end } else { end + 1 };
         while !is_boundary(text, at) {
@@ -75,11 +80,20 @@ fn walk_backward(
 ) {
     let mut at = text.len();
     while let Some((start, end)) = search(at) {
+        assert!(
+            start <= end && end <= at,
+            "backward match ({start}, {end}) out of bounds for limit {at}"
+        );
         visit((start, end));
-        if end > start {
-            at = start;
-        } else if start == 0 {
+        if start == 0 {
             break;
+        }
+        if end > start {
+            assert!(
+                start < at,
+                "non-empty backward match ({start}, {end}) did not advance from {at}"
+            );
+            at = start;
         } else {
             at = start - 1;
             while !is_boundary(text, at) {
@@ -119,11 +133,12 @@ fn bench_forward(c: &mut Criterion) {
     for &(name, regexp) in PATTERNS {
         group.bench_function(BenchmarkId::from_parameter(name), |b| {
             let pattern = BenchPattern::compile(regexp, false);
+            let plain = pattern.unsealed();
             let run = || {
                 checksum(|visit| walk_forward(&text, |at| pattern.search_forward(&text, at), visit))
             };
             let expected = checksum(|visit| {
-                walk_forward(&text, |at| reference_forward(&pattern, &text, at), visit);
+                walk_forward(&text, |at| reference_forward(&plain, &text, at), visit);
             });
             assert_eq!(run(), expected, "{name}: forward matches");
             b.iter(|| black_box(run()));
@@ -139,13 +154,14 @@ fn bench_backward(c: &mut Criterion) {
     for &(name, regexp) in PATTERNS {
         group.bench_function(BenchmarkId::from_parameter(name), |b| {
             let pattern = BenchPattern::compile(regexp, false);
+            let plain = pattern.unsealed();
             let run = || {
                 checksum(|visit| {
                     walk_backward(&text, |at| pattern.search_backward(&text, at), visit);
                 })
             };
             let expected = checksum(|visit| {
-                walk_backward(&text, |at| reference_backward(&pattern, &text, at), visit);
+                walk_backward(&text, |at| reference_backward(&plain, &text, at), visit);
             });
             assert_eq!(run(), expected, "{name}: backward matches");
             b.iter(|| black_box(run()));
@@ -167,13 +183,14 @@ fn bench_forward_split(c: &mut Criterion) {
     for &(name, regexp) in PATTERNS {
         group.bench_function(BenchmarkId::from_parameter(name), |b| {
             let pattern = BenchPattern::compile(regexp, false);
+            let plain = pattern.unsealed();
             let run = || {
                 checksum(|visit| {
                     walk_forward(&text, |at| pattern.search_forward_split(halves, at), visit);
                 })
             };
             let expected = checksum(|visit| {
-                walk_forward(&text, |at| reference_forward(&pattern, &text, at), visit);
+                walk_forward(&text, |at| reference_forward(&plain, &text, at), visit);
             });
             assert_eq!(run(), expected, "{name}: split forward matches");
             b.iter(|| black_box(run()));
@@ -193,6 +210,21 @@ fn bench_looking_at(c: &mut Criterion) {
     for &(name, regexp) in PATTERNS {
         group.bench_function(BenchmarkId::from_parameter(name), |b| {
             let pattern = BenchPattern::compile(regexp, false);
+            let plain = pattern.unsealed();
+            let verify = |pat: &BenchPattern| {
+                checksum(|visit| {
+                    for &at in &starts {
+                        if let Some(end) = pat.match_at(&text, at, text.len()) {
+                            visit((at, end));
+                        }
+                    }
+                })
+            };
+            assert_eq!(
+                verify(&pattern),
+                verify(&plain),
+                "{name}: looking-at matches"
+            );
             b.iter(|| {
                 let hits = starts
                     .iter()
