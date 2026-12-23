@@ -112,7 +112,8 @@ impl RenderPipelineSet {
 /// One pipeline of [`Pipelines`]. [`PipelineInputs::build`] matches every
 /// slot, and [`RenderPipelineSet::compile`] takes every slot into its field,
 /// so a pipeline cannot be added to one without the other. Slots are listed
-/// costliest first so the parallel compile starts the long ones early.
+/// costliest first so the parallel compile starts the long ones early, and
+/// [`PipelineSlot::program`] names the shader program each one compiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumCount, strum::EnumIter)]
 enum PipelineSlot {
     RoundedRect,
@@ -153,6 +154,257 @@ enum PipelineSlot {
     PackedVideoCopy,
     #[cfg(feature = "video")]
     BiPlanarVideoCopy,
+}
+
+impl PipelineSlot {
+    /// The shader program this slot's pipeline compiles. NATIVE_COPY is the
+    /// fragment [`PipelineInputs::native_copy_fragment`] picked for the
+    /// target format.
+    fn program(self, native_copy: ImageFragment) -> ShaderProgram {
+        match self {
+            Self::Rect
+            | Self::BackgroundRect
+            | Self::TransitionBackgroundAdd
+            | Self::TransitionUncoveredBackground
+            | Self::StencilBackgroundRect
+            | Self::StencilRect => ShaderProgram::Rect,
+            Self::RoundedRect
+            | Self::RoundedFill
+            | Self::BackgroundRoundedRect
+            | Self::StencilBackgroundRoundedRect
+            | Self::StencilRoundedRect
+            | Self::CornerMask
+            | Self::StencilWrite => ShaderProgram::RoundedRect,
+            Self::Glyph => ShaderProgram::Glyph,
+            Self::GrayscaleGlyph | Self::StencilGrayscaleGlyph => ShaderProgram::GrayscaleCoverage,
+            Self::TransparentGlyph | Self::StencilTransparentGlyph => {
+                ShaderProgram::TransparentCoverage
+            }
+            Self::SubpixelGlyph | Self::StencilSubpixelGlyph => ShaderProgram::SubpixelCoverage,
+            Self::Image | Self::StencilImage => ShaderProgram::Image(ImageFragment::Main),
+            Self::OpaqueImage | Self::StencilOpaqueImage => {
+                ShaderProgram::Image(ImageFragment::Opaque)
+            }
+            Self::SurfaceCopy
+            | Self::Composition
+            | Self::CrossfadeAdd
+            | Self::PictureInterpolate
+            | Self::TransitionCompositionMarked => ShaderProgram::Image(ImageFragment::Copy),
+            Self::NativeCopy => ShaderProgram::Image(native_copy),
+            #[cfg(feature = "video")]
+            Self::BiPlanarVideo | Self::StencilBiPlanarVideo => ShaderProgram::BiPlanarVideo,
+            #[cfg(feature = "video")]
+            Self::PackedVideoCopy => ShaderProgram::PackedVideoCopy,
+            #[cfg(feature = "video")]
+            Self::BiPlanarVideoCopy => ShaderProgram::BiPlanarVideoCopy,
+        }
+    }
+}
+
+/// The fragment entry point of `image.wgsl` an image pipeline runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImageFragment {
+    /// Texture alpha times vertex alpha.
+    Main,
+    /// Vertex alpha only, for XRGB/BGRX textures whose alpha byte is 0.
+    Opaque,
+    /// The texel unchanged.
+    Copy,
+    /// The texel encoded for an sRGB target.
+    Native,
+}
+
+impl ImageFragment {
+    fn entry_point(self) -> &'static str {
+        match self {
+            Self::Main => "fs_main",
+            Self::Opaque => "fs_main_opaque",
+            Self::Copy => "fs_copy",
+            Self::Native => "fs_native",
+        }
+    }
+}
+
+/// The shader module and entry points a pipeline compiles. Blend, stencil
+/// and target state are not part of it.
+///
+/// Pipelines of one program share their backend shader compile when the
+/// backend caches compiled stages: wgpu-hal's DX12 backend keys its cache by
+/// generated HLSL, entry point and stage. If two such pipelines compile at
+/// once, both miss the cache, and DX12's FXC compiles the same shader twice.
+/// [`CompilePlan`] therefore compiles one pipeline per program first and the
+/// rest after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShaderProgram {
+    Rect,
+    RoundedRect,
+    Glyph,
+    GrayscaleCoverage,
+    TransparentCoverage,
+    SubpixelCoverage,
+    Image(ImageFragment),
+    #[cfg(feature = "video")]
+    BiPlanarVideo,
+    #[cfg(feature = "video")]
+    PackedVideoCopy,
+    #[cfg(feature = "video")]
+    BiPlanarVideoCopy,
+}
+
+/// Which slots compile first. The first slot of each program, in
+/// [`PipelineSlot`] order, leads it; the program's other slots follow their
+/// leader and are queued only once it has compiled.
+struct CompilePlan {
+    leaders: Vec<PipelineSlot>,
+    /// Indexed by a leader's slot index.
+    followers: Vec<Vec<PipelineSlot>>,
+}
+
+impl CompilePlan {
+    fn new(program: impl Fn(PipelineSlot) -> ShaderProgram) -> Self {
+        let mut leaders: Vec<PipelineSlot> = Vec::new();
+        let mut followers = vec![Vec::new(); PipelineSlot::COUNT];
+        for slot in PipelineSlot::iter() {
+            match leaders
+                .iter()
+                .find(|leader| program(**leader) == program(slot))
+            {
+                Some(leader) => followers[*leader as usize].push(slot),
+                None => leaders.push(slot),
+            }
+        }
+        Self { leaders, followers }
+    }
+
+    fn followers_of(&self, slot: PipelineSlot) -> &[PipelineSlot] {
+        &self.followers[slot as usize]
+    }
+
+    /// Run BUILD once for every slot on up to THREADS threads (the calling
+    /// thread included), each follower after its leader. A panicking BUILD
+    /// stops the schedule and is re-raised here.
+    fn run<T: Send>(
+        &self,
+        threads: usize,
+        build: &(dyn Fn(PipelineSlot) -> T + Sync),
+    ) -> Vec<(PipelineSlot, T)> {
+        let schedule = Schedule::new(self);
+        let work = || {
+            let mut done = Vec::new();
+            while let Some(claim) = schedule.claim() {
+                done.push((claim.slot, build(claim.slot)));
+            }
+            done
+        };
+        std::thread::scope(|scope| {
+            let helpers: Vec<_> = (1..threads)
+                .map(|_| {
+                    std::thread::Builder::new()
+                        .name("gpu-pipelines".into())
+                        .spawn_scoped(scope, work)
+                })
+                // A helper that cannot start leaves its share to the others.
+                .filter_map(Result::ok)
+                .collect();
+            let mut finished = work();
+            for helper in helpers {
+                // A panicking compile is a wgpu validation error; surface it.
+                finished.extend(
+                    helper
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                );
+            }
+            finished
+        })
+    }
+}
+
+/// The shared queue of one [`CompilePlan::run`].
+struct Schedule<'p> {
+    plan: &'p CompilePlan,
+    state: std::sync::Mutex<ScheduleState>,
+    changed: std::sync::Condvar,
+}
+
+struct ScheduleState {
+    /// Slots whose leader, if any, has compiled.
+    ready: std::collections::VecDeque<PipelineSlot>,
+    /// Slots not yet compiled, claimed or not.
+    unfinished: usize,
+    /// A claimed slot's build panicked; nobody claims again.
+    aborted: bool,
+}
+
+impl<'p> Schedule<'p> {
+    fn new(plan: &'p CompilePlan) -> Self {
+        Self {
+            plan,
+            state: std::sync::Mutex::new(ScheduleState {
+                ready: plan.leaders.iter().copied().collect(),
+                unfinished: PipelineSlot::COUNT,
+                aborted: false,
+            }),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ScheduleState> {
+        // No code that can panic runs under the lock, so a poisoned state
+        // is still consistent.
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The next slot to build, waiting while every unfinished slot is a
+    /// follower of a leader still compiling. None once every slot is built
+    /// or the schedule was aborted.
+    fn claim(&self) -> Option<Claim<'_, 'p>> {
+        let mut state = self.lock();
+        loop {
+            if state.aborted {
+                return None;
+            }
+            if let Some(slot) = state.ready.pop_front() {
+                return Some(Claim {
+                    schedule: self,
+                    slot,
+                });
+            }
+            if state.unfinished == 0 {
+                return None;
+            }
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
+/// A slot one thread is building. Dropping it after the build releases the
+/// slot's followers; dropping it while the build unwinds aborts the
+/// schedule, so no thread waits for a leader that never finishes.
+struct Claim<'s, 'p> {
+    schedule: &'s Schedule<'p>,
+    slot: PipelineSlot,
+}
+
+impl Drop for Claim<'_, '_> {
+    fn drop(&mut self) {
+        let mut state = self.schedule.lock();
+        if std::thread::panicking() {
+            state.aborted = true;
+        } else {
+            state
+                .ready
+                .extend(self.schedule.plan.followers_of(self.slot).iter().copied());
+            state.unfinished -= 1;
+        }
+        drop(state);
+        self.schedule.changed.notify_all();
+    }
 }
 
 /// The shaders, layouts and fixed states the pipelines share.
@@ -323,46 +575,24 @@ impl<'device> PipelineInputs<'device> {
     /// Compile every slot on THREADS threads (the caller's among them),
     /// indexed by slot.
     fn compile_all(&self, threads: usize) -> Vec<Option<wgpu::RenderPipeline>> {
-        let slots: Vec<PipelineSlot> = PipelineSlot::iter().collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let work = || {
-            let mut done = Vec::new();
-            loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(&slot) = slots.get(index) else {
-                    return done;
-                };
-                done.push((slot, self.build(slot)));
-            }
-        };
-        let finished: Vec<(PipelineSlot, wgpu::RenderPipeline)> = std::thread::scope(|scope| {
-            let helpers: Vec<_> = (1..threads)
-                .map(|_| {
-                    std::thread::Builder::new()
-                        .name("gpu-pipelines".into())
-                        .spawn_scoped(scope, work)
-                })
-                // A helper that cannot start leaves its share to the others.
-                .filter_map(Result::ok)
-                .collect();
-            let mut finished = work();
-            for helper in helpers {
-                // A panicking compile is a wgpu validation error; surface it.
-                finished.extend(
-                    helper
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-                );
-            }
-            finished
-        });
+        let plan = CompilePlan::new(|slot| slot.program(self.native_copy_fragment()));
         let mut compiled: Vec<Option<wgpu::RenderPipeline>> = std::iter::repeat_with(|| None)
             .take(PipelineSlot::COUNT)
             .collect();
-        for (slot, pipeline) in finished {
+        for (slot, pipeline) in plan.run(threads, &|slot| self.build(slot)) {
             compiled[slot as usize] = Some(pipeline);
         }
         compiled
+    }
+
+    /// The image fragment entry NativeCopy uses: an sRGB target encodes
+    /// in the shader, any other copies the texel through.
+    fn native_copy_fragment(&self) -> ImageFragment {
+        if self.target_format.is_srgb() {
+            ImageFragment::Native
+        } else {
+            ImageFragment::Copy
+        }
     }
 
     fn build(&self, slot: PipelineSlot) -> wgpu::RenderPipeline {
@@ -399,28 +629,22 @@ impl<'device> PipelineInputs<'device> {
                 self.coverage(GlyphCoverageMask::Grayscale, None, true)
             }
             PipelineSlot::SubpixelGlyph => self.coverage(GlyphCoverageMask::Subpixel, None, false),
-            PipelineSlot::Image => {
-                self.image(Some(wgpu::BlendState::ALPHA_BLENDING), "fs_main", None)
-            }
-            PipelineSlot::SurfaceCopy => self.image(None, "fs_copy", None),
-            PipelineSlot::NativeCopy => self.image(
-                None,
-                if self.target_format.is_srgb() {
-                    "fs_native"
-                } else {
-                    "fs_copy"
-                },
+            PipelineSlot::Image => self.image(
+                Some(wgpu::BlendState::ALPHA_BLENDING),
+                ImageFragment::Main,
                 None,
             ),
+            PipelineSlot::SurfaceCopy => self.image(None, ImageFragment::Copy, None),
+            PipelineSlot::NativeCopy => self.image(None, self.native_copy_fragment(), None),
             PipelineSlot::Composition => self.image(
                 Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                "fs_copy",
+                ImageFragment::Copy,
                 None,
             ),
             PipelineSlot::TransitionBackgroundAdd => {
                 self.rect("Transition Background Complement", additive, None)
             }
-            PipelineSlot::CrossfadeAdd => self.image(Some(additive), "fs_copy", None),
+            PipelineSlot::CrossfadeAdd => self.image(Some(additive), ImageFragment::Copy, None),
             // A pane patch replaces a fraction of the already placed
             // destination with the same fraction of its old picture. The
             // destination weight comes from the pane's fade, never from the
@@ -430,7 +654,7 @@ impl<'device> PipelineInputs<'device> {
                     color: INTERPOLATE_COMPONENT,
                     alpha: INTERPOLATE_COMPONENT,
                 }),
-                "fs_copy",
+                ImageFragment::Copy,
                 None,
             ),
             #[cfg(feature = "video")]
@@ -465,7 +689,7 @@ impl<'device> PipelineInputs<'device> {
             // pixel, then the frame background fills only unmarked pixels.
             PipelineSlot::TransitionCompositionMarked => self.image(
                 Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                "fs_copy",
+                ImageFragment::Copy,
                 Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Stencil8,
                     depth_write_enabled: Some(false),
@@ -707,10 +931,10 @@ impl<'device> PipelineInputs<'device> {
     fn image(
         &self,
         blend: Option<wgpu::BlendState>,
-        entry_point: &str,
+        fragment: ImageFragment,
         depth_stencil: Option<wgpu::DepthStencilState>,
     ) -> wgpu::RenderPipeline {
-        self.image_pipeline("Image Pipeline", blend, entry_point, depth_stencil)
+        self.image_pipeline("Image Pipeline", blend, fragment, depth_stencil)
     }
 
     fn opaque_image(
@@ -721,7 +945,7 @@ impl<'device> PipelineInputs<'device> {
         self.image_pipeline(
             label,
             Some(wgpu::BlendState::ALPHA_BLENDING),
-            "fs_main_opaque",
+            ImageFragment::Opaque,
             depth_stencil,
         )
     }
@@ -730,7 +954,7 @@ impl<'device> PipelineInputs<'device> {
         self.image_pipeline(
             "Stencil Image Pipeline",
             Some(wgpu::BlendState::ALPHA_BLENDING),
-            "fs_main",
+            ImageFragment::Main,
             Some(self.stencil_read_state.clone()),
         )
     }
@@ -739,7 +963,7 @@ impl<'device> PipelineInputs<'device> {
         &self,
         label: &str,
         blend: Option<wgpu::BlendState>,
-        entry_point: &str,
+        fragment: ImageFragment,
         depth_stencil: Option<wgpu::DepthStencilState>,
     ) -> wgpu::RenderPipeline {
         self.device
@@ -754,7 +978,7 @@ impl<'device> PipelineInputs<'device> {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &self.image_shader,
-                    entry_point: Some(entry_point),
+                    entry_point: Some(fragment.entry_point()),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.target_format,
                         blend,

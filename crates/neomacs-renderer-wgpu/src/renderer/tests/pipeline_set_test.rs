@@ -67,3 +67,126 @@ fn a_set_compiled_on_a_worker_assembles_a_renderer() {
     assert_eq!(renderer.surface_format, wgpu::TextureFormat::Rgba8UnormSrgb);
     assert!(pollster::block_on(scope.pop()).is_none());
 }
+
+fn plan() -> CompilePlan {
+    CompilePlan::new(|slot| slot.program(ImageFragment::Native))
+}
+
+/// Every slot is a leader or the follower of exactly one leader, and no two
+/// leaders compile the same program.
+#[test]
+fn the_plan_leads_each_program_once_and_places_every_slot_once() {
+    let plan = plan();
+    let program = |slot: PipelineSlot| slot.program(ImageFragment::Native);
+    let mut placed: Vec<PipelineSlot> = plan.leaders.clone();
+    for leader in &plan.leaders {
+        for follower in plan.followers_of(*leader) {
+            assert_eq!(program(*follower), program(*leader), "{follower:?}");
+            placed.push(*follower);
+        }
+    }
+    placed.sort_by_key(|slot| *slot as usize);
+    assert_eq!(placed, PipelineSlot::iter().collect::<Vec<_>>());
+    for (i, a) in plan.leaders.iter().enumerate() {
+        for b in &plan.leaders[i + 1..] {
+            assert_ne!(program(*a), program(*b), "{a:?} and {b:?} both lead");
+        }
+    }
+    // The costliest program on DX12 has variants that must wait for it.
+    assert_eq!(plan.leaders[0], PipelineSlot::RoundedRect);
+    assert!(plan.followers_of(PipelineSlot::RoundedRect).len() >= 6);
+}
+
+#[test]
+fn every_slot_is_built_once_on_any_thread_count() {
+    let plan = plan();
+    for threads in 1..=PipelineSlot::COUNT {
+        let mut built: Vec<PipelineSlot> = plan
+            .run(threads, &|slot| slot)
+            .into_iter()
+            .map(|(slot, value)| {
+                assert_eq!(slot, value);
+                slot
+            })
+            .collect();
+        built.sort_by_key(|slot| *slot as usize);
+        assert_eq!(
+            built,
+            PipelineSlot::iter().collect::<Vec<_>>(),
+            "{threads} threads"
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BuildEvent {
+    Start(PipelineSlot),
+    Finish(PipelineSlot),
+}
+
+/// A program's other slots start only after its leader has compiled, so
+/// a backend that caches compiled stages compiles each shader once. The
+/// leader is held until every slot of every other program has compiled:
+/// a schedule that let a follower start early has free threads to do it
+/// in that window, and the order check fails deterministically.
+#[test]
+fn a_follower_starts_only_after_its_leader_has_compiled() {
+    let plan = plan();
+    let program = |slot: PipelineSlot| slot.program(ImageFragment::Native);
+    let leader = PipelineSlot::RoundedRect;
+    let others = PipelineSlot::iter()
+        .filter(|slot| program(*slot) != program(leader))
+        .count();
+    for threads in [2, 4, 8] {
+        let log = std::sync::Mutex::new(Vec::new());
+        let others_done = std::sync::Mutex::new(0usize);
+        let other_finished = std::sync::Condvar::new();
+        plan.run(threads, &|slot| {
+            log.lock().unwrap().push(BuildEvent::Start(slot));
+            if slot == leader {
+                let mut done = others_done.lock().unwrap();
+                while *done < others {
+                    done = other_finished.wait(done).unwrap();
+                }
+            }
+            log.lock().unwrap().push(BuildEvent::Finish(slot));
+            if program(slot) != program(leader) {
+                *others_done.lock().unwrap() += 1;
+                other_finished.notify_all();
+            }
+        });
+        let log = log.into_inner().unwrap();
+        let at = |event: BuildEvent| log.iter().position(|e| *e == event).unwrap();
+        for lead in &plan.leaders {
+            for follower in plan.followers_of(*lead) {
+                assert!(
+                    at(BuildEvent::Start(*follower)) > at(BuildEvent::Finish(*lead)),
+                    "{threads} threads: {follower:?} started before {lead:?} compiled: {log:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A build that panics stops the schedule: threads waiting for its
+/// followers return, and the panic reaches the caller.
+#[test]
+fn a_panicking_build_stops_the_schedule_and_reaches_the_caller() {
+    let plan = plan();
+    for threads in [1, 4] {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            plan.run(threads, &|slot| {
+                if slot == PipelineSlot::RoundedRect {
+                    panic!("rounded rect failed validation");
+                }
+                slot
+            })
+        }));
+        let panic = result.expect_err("the build panicked");
+        assert_eq!(
+            panic.downcast_ref::<&str>(),
+            Some(&"rounded rect failed validation"),
+            "{threads} threads"
+        );
+    }
+}
