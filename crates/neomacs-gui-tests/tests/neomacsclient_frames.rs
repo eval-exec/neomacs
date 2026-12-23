@@ -1154,6 +1154,284 @@ fn daemon_direct_nil_display_first_frame_keeps_x_display_name_nil() {
     fixture.assert_graphical_identity(&name, None, "direct-x11");
 }
 
+/// `(FAMILY HEIGHT CHAR-WIDTH CHAR-HEIGHT FONT)` of FRAME after a redisplay,
+/// which is when the default face is realized from the frame's font again.
+fn default_font_observation(fixture: &Fixture<'_>, frame: &str) -> String {
+    fixture.evaluate(&format!(
+        "(let ((frame {frame})) \
+           (redisplay t) \
+           (list (face-attribute 'default :family frame) \
+                 (face-attribute 'default :height frame) \
+                 (frame-char-width frame) \
+                 (frame-char-height frame) \
+                 (frame-parameter frame 'font)))"
+    ))
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Xvfb, xauth and Vulkan.
+//
+// GNU `Finternal_merge_in_global_face` (`src/xfaces.c`) realizes the merged
+// `default` face on the new frame and, when the global face specifies a font
+// attribute, sets the frame's `font` parameter to that face's font. An init
+// file that sets the `default` face before any graphical frame exists must
+// therefore decide the font of the daemon's first frame, the one made while
+// the initial terminal frame is selected, exactly as it decides every later
+// frame's.
+fn first_daemon_frame_takes_its_font_from_the_global_default_face() {
+    // A family the other GUI tests already require, distinct from the
+    // platform default the first frame opens with.
+    const FAMILY: &str = "DejaVu Serif";
+    let artifacts = identity_artifacts("first-frame-default-font");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-first-font-").unwrap();
+    let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts)
+        .expect("start owned X11 display");
+    let mut fixture = Fixture::new(&display, isolation.path(), artifacts.clone());
+    fixture.wait_for_socket();
+    assert_eq!(
+        fixture.evaluate(&format!(
+            "(progn (set-face-attribute 'default nil :family \"{FAMILY}\" :height 110) \
+                    (set-face-attribute 'default nil :height 200) \
+                    t)"
+        )),
+        "t"
+    );
+    fixture.create_direct_first_frame();
+    assert_eq!(
+        fixture.evaluate("(progn (setq first-font-frame neomacsclient-test-frame) t)"),
+        "t"
+    );
+    let first = default_font_observation(&fixture, "first-font-frame");
+    fs::write(artifacts.join("first-frame-font.el"), &first).unwrap();
+    assert_eq!(
+        fixture
+            .evaluate("(progn (setq second-font-frame (make-frame '((window-system . neo)))) t)"),
+        "t"
+    );
+    let second = default_font_observation(&fixture, "second-font-frame");
+    fs::write(artifacts.join("second-frame-font.el"), &second).unwrap();
+    assert_eq!(
+        fixture.evaluate(&format!(
+            "(let ((family (face-attribute 'default :family first-font-frame)) \
+                   (height (face-attribute 'default :height first-font-frame)) \
+                   (font (frame-parameter first-font-frame 'font))) \
+               (and (equal family \"{FAMILY}\") \
+                    (<= 195 height 205) \
+                    (stringp font) \
+                    (string-search \"{FAMILY}\" font) \
+                    t))"
+        )),
+        "t",
+        "the first frame must use the global default face's family and height; \
+         first frame: {first}; second frame: {second}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    assert_eq!(
+        first,
+        second,
+        "the first frame and a later frame must agree; artifacts: {}",
+        fixture.artifacts.display()
+    );
+
+    // A `font` frame parameter still wins: `face-set-after-frame-default`
+    // applies frame parameters after the global merge.
+    assert_eq!(
+        fixture.evaluate(
+            "(progn (setq explicit-font-frame \
+                      (make-frame '((window-system . neo) (font . \"DejaVu Sans-15\")))) \
+                    t)"
+        ),
+        "t"
+    );
+    let explicit = default_font_observation(&fixture, "explicit-font-frame");
+    assert_eq!(
+        fixture.evaluate(
+            "(list (face-attribute 'default :family explicit-font-frame) \
+                   (frame-parameter explicit-font-frame 'font-parameter))"
+        ),
+        "(\"DejaVu Sans\" \"DejaVu Sans-15\")",
+        "an explicit font parameter must override the global default face; \
+         observed: {explicit}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}
+
+/// A daemon on DISPLAY whose global `default` face SETUP changed before any
+/// graphical frame existed, with its first graphical frame in
+/// `first-font-frame` and a later one in `second-font-frame`.
+fn daemon_frames_after_default_face_setup<'a>(
+    display: &'a DisplaySession,
+    isolation: &Path,
+    artifacts: neomacs_test_env::TestScratchDir,
+    setup: &str,
+) -> Fixture<'a> {
+    let mut fixture = Fixture::new(display, isolation, artifacts);
+    fixture.wait_for_socket();
+    assert_eq!(fixture.evaluate(&format!("(progn {setup} t)")), "t");
+    fixture.create_direct_first_frame();
+    assert_eq!(
+        fixture.evaluate(
+            "(progn (setq first-font-frame neomacsclient-test-frame) \
+                    (redisplay t) \
+                    (setq second-font-frame (make-frame '((window-system . neo)))) \
+                    t)"
+        ),
+        "t"
+    );
+    fixture
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Xvfb, xauth and Vulkan.
+//
+// A global `default` face that specifies only a height is a font attribute
+// too (`src/xfaces.c:4371-4377`): the first frame reopens the family it was
+// created with at that height. GNU Emacs 31.1 on Xvfb at 96 dpi gives
+// `("DejaVu Sans Mono" 204 16 33 ...)` for both frames.
+fn first_daemon_frame_takes_a_height_only_global_default_face() {
+    let artifacts = identity_artifacts("first-frame-default-height");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-first-height-").unwrap();
+    let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts)
+        .expect("start owned X11 display");
+    let fixture = daemon_frames_after_default_face_setup(
+        &display,
+        isolation.path(),
+        artifacts.clone(),
+        "(set-face-attribute 'default nil :height 200)",
+    );
+    let first = default_font_observation(&fixture, "first-font-frame");
+    let second = default_font_observation(&fixture, "second-font-frame");
+    assert_eq!(
+        fixture.evaluate(
+            "(let ((family (face-attribute 'default :family first-font-frame)) \
+                   (font (frame-parameter first-font-frame 'font))) \
+               (and (<= 195 (face-attribute 'default :height first-font-frame) 205) \
+                    (stringp font) \
+                    (string-search family font) \
+                    t))"
+        ),
+        "t",
+        "the first frame must open its family at the global height; \
+         first frame: {first}; second frame: {second}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    assert_eq!(
+        first,
+        second,
+        "the first frame and a later frame must agree; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Xvfb, xauth and Vulkan.
+//
+// A global `default` face naming a family that is not installed signals
+// nothing: the font backend opens its substitute at the requested height, on
+// the first frame as on later ones, and the face then reports the family
+// that was opened. GNU Emacs 31.1 with the same fonts gives the substitute's
+// family and height 204 for both frames.
+fn first_daemon_frame_substitutes_for_an_absent_global_default_family() {
+    const ABSENT: &str = "No Such Family Xyzzy";
+    let artifacts = identity_artifacts("first-frame-absent-family");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-first-absent-").unwrap();
+    let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts)
+        .expect("start owned X11 display");
+    let fixture = daemon_frames_after_default_face_setup(
+        &display,
+        isolation.path(),
+        artifacts.clone(),
+        &format!("(set-face-attribute 'default nil :family \"{ABSENT}\" :height 200)"),
+    );
+    let first = default_font_observation(&fixture, "first-font-frame");
+    let second = default_font_observation(&fixture, "second-font-frame");
+    assert_eq!(
+        fixture.evaluate(&format!(
+            "(let ((family (face-attribute 'default :family first-font-frame)) \
+                   (font (frame-parameter first-font-frame 'font))) \
+               (and (stringp family) \
+                    (not (equal family \"{ABSENT}\")) \
+                    (<= 195 (face-attribute 'default :height first-font-frame) 205) \
+                    (stringp font) \
+                    (string-search family font) \
+                    t))"
+        )),
+        "t",
+        "the first frame must open a substitute at the global height; \
+         first frame: {first}; second frame: {second}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    assert_eq!(
+        first,
+        second,
+        "the first frame and a later frame must agree; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    assert_eq!(
+        default_font_observation(&fixture, "first-font-frame"),
+        first,
+        "another redisplay must not change the first frame's font; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    assert_eq!(fixture.evaluate("(+ 20 22)"), "42");
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Xvfb, xauth and Vulkan.
+//
+// `x-create-frame-with-faces` runs the same merge for a child frame. GNU
+// Emacs 31.1 gives the child the font of its parent, here the daemon's first
+// frame, and the size the parameters asked for.
+fn child_of_the_first_daemon_frame_takes_the_global_default_face_font() {
+    let artifacts = identity_artifacts("first-frame-child-font");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-first-child-").unwrap();
+    let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts)
+        .expect("start owned X11 display");
+    let fixture = daemon_frames_after_default_face_setup(
+        &display,
+        isolation.path(),
+        artifacts.clone(),
+        "(set-face-attribute 'default nil :family \"DejaVu Serif\" :height 200)",
+    );
+    let parent = default_font_observation(&fixture, "first-font-frame");
+    assert_eq!(
+        fixture.evaluate(
+            "(progn (setq child-font-frame \
+                      (make-frame (list '(window-system . neo) \
+                                        (cons 'parent-frame first-font-frame) \
+                                        '(width . 20) '(height . 5)))) \
+                    (list (frame-width child-font-frame) \
+                          (frame-height child-font-frame) \
+                          (eq (frame-parent child-font-frame) first-font-frame)))"
+        ),
+        "(20 5 t)"
+    );
+    let child = default_font_observation(&fixture, "child-font-frame");
+    assert_eq!(
+        fixture.evaluate("(face-attribute 'default :family child-font-frame)"),
+        "\"DejaVu Serif\"",
+        "the child must use the global default face's family; \
+         parent: {parent}; child: {child}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    assert_eq!(
+        child,
+        parent,
+        "a child frame and its parent must agree; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    assert_eq!(
+        default_font_observation(&fixture, "first-font-frame"),
+        parent,
+        "making the child must not change the parent's font; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}
+
 #[test]
 // Prerequisites: fresh-built editor/client, owned Xvfb and Weston, and Vulkan.
 fn daemon_direct_nil_display_prefers_wayland_when_both_owned_displays_exist() {

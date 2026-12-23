@@ -344,6 +344,147 @@ fn initial_gui_font_seeding_preserves_early_init_new_frame_overrides() {
 }
 
 #[test]
+fn global_default_face_font_becomes_the_first_gui_frames_font() {
+    // GNU `Finternal_merge_in_global_face` (src/xfaces.c:4347-4395): when the
+    // global `default` face specifies a font attribute, the merged face's
+    // font is loaded and becomes the frame's `font`. A daemon's first
+    // graphical frame is created with the host's fallback font, so without
+    // that step the next realization forces the fallback's family and height
+    // back over the merged ones (`realize_default_face` with
+    // `default_face_done_p` set).
+    let mut eval = terminal_startup_context();
+    eval.eval_str(
+        "(internal-set-lisp-face-attribute 'default :family \"Configured Mono\" t)
+         (internal-set-lisp-face-attribute 'default :height 210 t)",
+    )
+    .unwrap();
+    let host = RecordingDisplayHost {
+        resolved_frame_font: Some(resolved_frame_font(
+            "Configured Mono",
+            "ConfiguredMono-Regular",
+            210,
+            FontPxProbeResult {
+                pixel_size: 28,
+                height: 34,
+                ascent: 26,
+                descent: 8,
+                max_width: 17,
+                space_width: 17,
+                average_width: 17,
+            },
+        )),
+        ..initial_host()
+    };
+    let font_requests = host.font_requests.clone();
+    eval.set_display_host(Box::new(host));
+    eval.eval_str("(setq first-font-frame (x-create-frame nil))")
+        .unwrap();
+    let frame_id = FrameId(
+        eval.eval_str("first-font-frame")
+            .unwrap()
+            .as_frame_id()
+            .unwrap(),
+    );
+    assert_eq!(
+        eval.eval_str("(internal-get-lisp-face-attribute 'default :family first-font-frame)")
+            .unwrap()
+            .as_utf8_str(),
+        Some("Initial Mono"),
+        "the raw frame starts on the host's fallback font",
+    );
+    assert!(font_requests.borrow().is_empty());
+
+    eval.eval_str("(internal-merge-in-global-face 'default first-font-frame)")
+        .unwrap();
+    let requests = font_requests.borrow();
+    assert_eq!(requests.len(), 1, "the merge opens the merged face's font");
+    assert_eq!(requests[0].0, frame_id);
+    assert_eq!(
+        requests[0]
+            .1
+            .face()
+            .family_runtime_string_owned()
+            .as_deref(),
+        Some("Configured Mono"),
+    );
+    drop(requests);
+
+    // The redisplay realization, which forces the frame font's values.
+    crate::emacs_core::xfaces::sync_runtime_face_table_from_frame_lisp_faces(&mut eval, frame_id);
+    let family = eval
+        .eval_str("(internal-get-lisp-face-attribute 'default :family first-font-frame)")
+        .unwrap();
+    let height = eval
+        .eval_str("(internal-get-lisp-face-attribute 'default :height first-font-frame)")
+        .unwrap();
+    assert_eq!(family.as_utf8_str(), Some("Configured Mono"));
+    assert_eq!(height, Value::fixnum(210));
+    let frame = eval.frame_manager().get(frame_id).unwrap();
+    assert_eq!((frame.char_width, frame.char_height), (17.0, 34.0));
+    assert_eq!(
+        eval.eval_str(
+            "(and (string-search \"Configured Mono\" (frame-parameter first-font-frame 'font)) t)"
+        )
+        .unwrap(),
+        Value::T,
+        "the `font` parameter names the merged face's font",
+    );
+    assert_eq!(
+        eval.eval_str("(frame-parameter first-font-frame 'font-parameter)")
+            .unwrap(),
+        Value::NIL,
+        "no user asked for a font through a frame parameter",
+    );
+}
+
+#[test]
+fn global_default_face_font_that_does_not_open_leaves_the_frame_font() {
+    // GNU's `Finternal_merge_in_global_face` changes the frame's `font` only
+    // when the realized face has one (`newface->font`, src/xfaces.c:4378).
+    // A host that opens nothing for the merged face must leave the frame on
+    // the font it was created with, signal nothing, and leave the face and
+    // the frame agreeing after the next realization.
+    let mut eval = terminal_startup_context();
+    eval.eval_str(
+        "(internal-set-lisp-face-attribute 'default :family \"Absent Mono\" t)
+         (internal-set-lisp-face-attribute 'default :height 210 t)",
+    )
+    .unwrap();
+    let host = initial_host();
+    let font_requests = host.font_requests.clone();
+    eval.set_display_host(Box::new(host));
+    eval.eval_str(
+        "(setq absent-font-frame (x-create-frame nil))
+         (setq absent-font-before (frame-parameter absent-font-frame 'font))
+         (internal-merge-in-global-face 'default absent-font-frame)",
+    )
+    .unwrap();
+    assert_eq!(font_requests.borrow().len(), 1, "the merge asks the host");
+    let frame_id = FrameId(
+        eval.eval_str("absent-font-frame")
+            .unwrap()
+            .as_frame_id()
+            .unwrap(),
+    );
+
+    crate::emacs_core::xfaces::sync_runtime_face_table_from_frame_lisp_faces(&mut eval, frame_id);
+    let frame = eval.frame_manager().get(frame_id).unwrap();
+    assert_eq!((frame.char_width, frame.char_height), (9.0, 18.0));
+    assert_eq!(
+        eval.eval_str(
+            "(equal
+              (list (equal (frame-parameter absent-font-frame 'font) absent-font-before)
+                    (internal-get-lisp-face-attribute 'default :family absent-font-frame)
+                    (internal-get-lisp-face-attribute 'default :height absent-font-frame)
+                    (fontp (internal-get-lisp-face-attribute 'default :font absent-font-frame)))
+              '(t \"Initial Mono\" 130 t))"
+        )
+        .unwrap(),
+        Value::T,
+    );
+}
+
+#[test]
 fn initial_default_face_keeps_opened_font_after_user_font_parameter_is_cleared() {
     // GNU xfaces.c:set_lface_from_font stores the opened object in LFACE_FONT.
     // faces.el:x-create-frame-with-faces subsequently clears font-parameter

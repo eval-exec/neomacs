@@ -5193,13 +5193,20 @@ pub fn builtin_internal_merge_in_global_face(
         ensure_global_lisp_face_vector(eval, &face_name),
         ensure_frame_lisp_face_vector(eval, frame_id, &face_name, FrameFaceInitial::Empty),
     ) {
+        let mut global_names_font = false;
         for attr in LFACE_ATTRS {
             let Some(global_value) = lisp_face_vector_attr(global_vector, attr) else {
                 continue;
             };
             // GNU xfaces.c:4339-4343. `IGNORE_DEFFACE_P` / `UNSPECIFIEDP` are
             // `EQ` against the boot-time seeds, not names.
-            match classify_face_sentinel(global_value, symbol_mode) {
+            let sentinel = classify_face_sentinel(global_value, symbol_mode);
+            if sentinel != Some(FaceSentinel::Unspecified)
+                && default_face_font_attr_affects_frame_font(attr)
+            {
+                global_names_font = true;
+            }
+            match sentinel {
                 Some(FaceSentinel::IgnoreDefface) => {
                     set_lisp_face_vector_attr(local_vector, attr, unspecified_face_symbol());
                 }
@@ -5224,6 +5231,26 @@ pub fn builtin_internal_merge_in_global_face(
                     }
                 }
                 Some(FrameFaceClass::WindowSystem) => {
+                    // GNU xfaces.c:4347-4395. On a frame whose default face is
+                    // already realized, `realize_face` loads the font the
+                    // merged face asks for, and a global face that specifies
+                    // any font attribute makes that font the frame's `font`.
+                    // Realization takes family and height from the frame's
+                    // font, so the frame's font has to change here too.
+                    // GNU first drops the replaced properties from the face's
+                    // `:font` (`font_clear_prop` in `merge_face_vectors`) so
+                    // the old font object cannot answer the load. The request
+                    // here is built from the other attributes and never reads
+                    // `:font`, and the opened font then replaces that slot.
+                    let default_face_done = eval
+                        .frame_manager()
+                        .get(frame_id)
+                        .is_some_and(|frame| frame.default_face_done);
+                    if default_face_done && global_names_font {
+                        super::font::sync_live_default_face_font_after_global_merge(
+                            eval, frame_id,
+                        )?;
+                    }
                     // GNU xfaces.c publishes the global default face's string
                     // colors to every window-system frame here, even without a
                     // termcap realization cache to refresh. The parameter
