@@ -30,7 +30,8 @@ impl PopupSurface {
         let scale = crate::render_thread::surface_resize::observe_live_window_scale(parent.as_ref())
             .raw_scale
             .max(f64::EPSILON) as f32;
-        let gpu_limit = device.limits().max_texture_dimension_2d as f32 / scale;
+        let max_dimension = device.limits().max_texture_dimension_2d;
+        let gpu_limit = super::super::limits::logical_limit(max_dimension, scale);
         let screen_height = parent
             .current_monitor()
             .and_then(|monitor| monitor.current_video_mode())
@@ -69,12 +70,14 @@ impl PopupSurface {
             return Err("menu surface does not support the renderer's texture format".into());
         }
         let size = window.surface_size();
+        let (width, height) =
+            super::super::limits::surface_size(size.width, size.height, max_dimension);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             color_space: wgpu::SurfaceColorSpace::Auto,
-            width: size.width.max(1),
-            height: size.height.max(1),
+            width,
+            height,
             present_mode: crate::presentation::pacing::present_mode(&caps.present_modes),
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
