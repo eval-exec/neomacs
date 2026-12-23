@@ -9133,12 +9133,18 @@ impl LayoutEngine {
                 }
             }
             if matches!(scope, neovm_core::window::WindowLayoutQueryScope::Viewport)
-                && let Some(query) = self.query_published_motion_snapshot(
-                    evaluator,
-                    frame_id,
-                    window_id,
-                    retained_rows_query::PublishedMotionSnapshotScope::Viewport,
-                )
+                && let Some(query) = self
+                    .query_published_motion_snapshot(
+                        evaluator,
+                        frame_id,
+                        window_id,
+                        retained_rows_query::PublishedMotionSnapshotScope::Viewport,
+                    )
+                    .or_else(|| {
+                        self.query_shifted_retained_viewport_snapshot(
+                            evaluator, frame_id, window_id,
+                        )
+                    })
             {
                 self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);

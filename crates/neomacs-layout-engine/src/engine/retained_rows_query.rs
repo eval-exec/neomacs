@@ -295,6 +295,55 @@ pub(super) enum PartialDirtyTextExtentPrefix {
     NeedsTail(PendingTextExtentPrefixSplice),
 }
 
+
+/// Relationship between a retained window snapshot and the live buffer's edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetainedEditRelation {
+    /// Buffer characters, properties, and direct text-property mutation ticks
+    /// are completely unchanged since `retained` was published.
+    Unchanged,
+    /// A tracked edit occurred strictly at or after `dirty_start` (proved via
+    /// `unchanged_modified_tick` + `changed_char_range()`, with `overlay_digest`
+    /// unchanged and a matching `chars_modified_tick` or `props_modified_tick`
+    /// bump).
+    EditedStrictlyBelow {
+        dirty_start: neovm_core::buffer::LispCharPos1,
+    },
+}
+
+impl RetainedEditRelation {
+    fn classify(
+        retained: &RetainedWindowMatrix,
+        buffer: &neovm_core::buffer::Buffer,
+    ) -> Option<Self> {
+        let chars_same = retained.key.chars_modified_tick == buffer.chars_modified_tick();
+        let props_same = retained.key.props_modified_tick == buffer.props_modified_tick();
+        let direct_props_same =
+            retained.text_props_mutation_tick == Some(buffer.text_props_mutation_tick());
+        if chars_same && props_same && direct_props_same {
+            return Some(Self::Unchanged);
+        }
+        // Fail closed on silent untracked text-property writes that did not
+        // bump `chars_modified_tick` or `props_modified_tick`, or when the
+        // unchanged-region baseline was reset by another frame, or overlays
+        // changed.
+        if (chars_same && props_same)
+            || retained.unchanged_modified_tick != Some(buffer.unchanged_modified_tick())
+            || retained.key.overlay_digest != buffer.overlay_content_digest()
+        {
+            return None;
+        }
+        let (mut dirty_start_0, _dirty_end_0) = buffer.changed_char_range()?;
+        if let Some(beg) = buffer.gnu_beg_unchanged() {
+            dirty_start_0 = dirty_start_0.min(beg);
+        }
+        let dirty_start = neovm_core::buffer::LispCharPos1::from_one_based_usize(
+            usize::try_from(dirty_start_0).ok()?.checked_add(1)?,
+        );
+        Some(Self::EditedStrictlyBelow { dirty_start })
+    }
+}
+
 /// Typed motion-query scope eligible to reuse a window's complete published
 /// `redisplay_snapshot` verbatim when only `point` may have moved since
 /// publication.
@@ -1455,13 +1504,11 @@ impl LayoutEngine {
         let window_id = DisplayWindowId::new(window.0 as i64);
         let retained = self.retained_window_matrix(frame, window_id)?;
         if retained.validity != MatrixValidity::Valid
-            || retained.key.chars_modified_tick != buffer.chars_modified_tick()
-            || retained.key.props_modified_tick != buffer.props_modified_tick()
-            || retained.text_props_mutation_tick != Some(buffer.text_props_mutation_tick())
             || retained.key.display_line_numbers != params.display_line_numbers
         {
             return None;
         }
+        let edit_relation = RetainedEditRelation::classify(retained, buffer)?;
         let published = match live_frame.redisplay_snapshot(window) {
             Some(live) => {
                 if !std::ptr::eq(retained.display_snapshot.as_ref(), live) {
@@ -1530,6 +1577,24 @@ impl LayoutEngine {
         }
         let mut point_aligned = current.clone();
         point_aligned.window.point = recorded.window.point;
+        if matches!(
+            edit_relation,
+            RetainedEditRelation::EditedStrictlyBelow { .. }
+        ) {
+            if recorded.buffer.accessible_chars.start() != current.buffer.accessible_chars.start()
+                || recorded.buffer.accessible_bytes.start()
+                    != current.buffer.accessible_bytes.start()
+            {
+                return None;
+            }
+            point_aligned.buffer.modified_tick = recorded.buffer.modified_tick;
+            point_aligned.buffer.chars_modified_tick = recorded.buffer.chars_modified_tick;
+            point_aligned.buffer.props_modified_tick = recorded.buffer.props_modified_tick;
+            point_aligned.buffer.accessible_chars = recorded.buffer.accessible_chars;
+            point_aligned.buffer.accessible_bytes = recorded.buffer.accessible_bytes;
+            point_aligned.buffer.total_chars = recorded.buffer.total_chars;
+            point_aligned.buffer.total_emacs_bytes = recorded.buffer.total_emacs_bytes;
+        }
         let pinned = recorded.match_for_reuse(
             &point_aligned,
             SnapshotReuseScope::QueryRowContent,
@@ -1560,11 +1625,19 @@ impl LayoutEngine {
         if current_line_hscroll || (composition_break_at_point && point_moved) {
             return None;
         }
-        let SnapshotFontificationStatus::Satisfied(_) =
-            snapshot_fontification_status(evaluator, buffer, published, pinned)
-        else {
-            return None;
-        };
+        match edit_relation {
+            RetainedEditRelation::Unchanged => {
+                let SnapshotFontificationStatus::Satisfied(_) =
+                    snapshot_fontification_status(evaluator, buffer, published, pinned)
+                else {
+                    return None;
+                };
+            }
+            RetainedEditRelation::EditedStrictlyBelow { .. } => {
+                // Checked over the retained viewport span below after proving
+                // the entire retained body lies strictly before `dirty_start`.
+            }
+        }
         let window_start = crate::coords::layout_i64_char_pos_to_lisp_char_pos(params.window_start);
         let body_rows: Vec<&neovm_core::window::DisplayRowSnapshot> = published
             .rows
@@ -1574,6 +1647,43 @@ impl LayoutEngine {
         if body_rows.is_empty() {
             return None;
         }
+        if let RetainedEditRelation::EditedStrictlyBelow { dirty_start } = edit_relation {
+            // Prove the entire retained body (plus 1-char box-run lookbehind on
+            // the final row) lies strictly before `dirty_start`, and that no
+            // unfontified characters remain in the retained span when
+            // `fontification-functions` is active.
+            let last_retained = body_rows.last()?;
+            let last_retained_glyphs = retained
+                .matrix
+                .rows
+                .get(usize::try_from(last_retained.row).ok()?)?;
+            let last_next_start_1 = last_retained_glyphs
+                .next_buffer_row_start()?
+                .checked_add(1)?;
+            let last_next_lisp =
+                neovm_core::buffer::LispCharPos1::from_one_based_usize(last_next_start_1);
+            if last_retained_glyphs.ends_at_zv || last_next_lisp >= dirty_start {
+                return None;
+            }
+            if visible_display_value(
+                evaluator,
+                buf_id,
+                crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
+            )
+            .is_some_and(|value| !value.is_nil())
+            {
+                let fontified_sym = Value::symbol("fontified");
+                let mut pos = body_rows[0].start_buffer_pos?.to_char_pos();
+                let end_pos = last_next_lisp.to_char_pos();
+                while pos < end_pos {
+                    let (val, _, run_end) = buffer.get_property_run_at_char_pos(pos, fontified_sym);
+                    if val.is_none_or(Value::is_nil) || run_end <= pos {
+                        return None;
+                    }
+                    pos = run_end;
+                }
+            }
+        }
         let old_window_start = body_rows[0].start_buffer_pos?;
         // Verify the retained first body row sits at the exact recorded top + vscroll.
         if body_rows[0].y != body_top.checked_add(i64::from(recorded.window.vscroll))? {
@@ -1582,8 +1692,14 @@ impl LayoutEngine {
         let new_top_y = body_top.checked_add(i64::from(params.vscroll))?;
 
         let shift_plan = match (window_start == old_window_start, vscroll_change) {
-            // Unshifted viewports are handled exclusively by `query_published_motion_snapshot`.
-            (true, VscrollChange::Unchanged) => return None,
+            // Unshifted, unedited viewports are handled by `query_published_motion_snapshot`.
+            // Unshifted viewports with an offscreen-below edit reuse the retained body verbatim.
+            (true, VscrollChange::Unchanged) => match edit_relation {
+                RetainedEditRelation::Unchanged => return None,
+                RetainedEditRelation::EditedStrictlyBelow { .. } => {
+                    ShiftedRetainedPositionPlan::PureVscroll { dy: 0 }
+                }
+            },
             (true, VscrollChange::ContentShift(shift)) => {
                 if new_top_y > body_top || new_top_y.checked_add(body_rows[0].height)? <= body_top {
                     return None;
@@ -1787,6 +1903,322 @@ impl LayoutEngine {
             slice.get(kept_len).copied(),
         )?;
         let query_end = slice[..kept_len]
+
+        let map_row = |old_row: i64| -> Option<i64> {
+            (old_row >= min_old_row && old_row <= max_old_row)
+                .then(|| old_row.checked_add(row_delta))
+                .flatten()
+        };
+        let mut shifted_points = Vec::with_capacity(published.points.len());
+        for pt in &published.points {
+            let Some(new_row) = map_row(pt.row) else {
+                continue;
+            };
+            let mut p = pt.clone();
+            p.row = new_row;
+            p.y = p.y.checked_add(dy)?;
+            shifted_points.push(p);
+        }
+        let shifted_point_rows = match published.point_rows.as_ref() {
+            Some(rows) => {
+                let mut mapped = Vec::with_capacity(rows.rows.len());
+                for row in &rows.rows {
+                    let Some(new_row) = map_row(row.row()) else {
+                        continue;
+                    };
+                    mapped.push(row.try_replaced_placement(
+                        new_row,
+                        row.y().checked_add(dy)?,
+                        0,
+                    )?);
+                }
+                Some(neovm_core::window::DisplayPointRows { rows: mapped })
+            }
+            None => None,
+        };
+        let shifted_display_strings = published.display_strings.filter_map_glyphs(|mut glyph| {
+            glyph.row = map_row(glyph.row)?;
+            Some(glyph)
+        });
+        let zv = buffer.accessible_char_region().end_lisp();
+        let query_end = if last_glyphs.ends_at_zv {
+            zv
+        } else {
+            neovm_core::buffer::LispCharPos1::from_one_based_usize(
+                last_glyphs.next_buffer_row_start()?.checked_add(1)?,
+            )
+            .min(zv)
+        };
+        let mut invisible_entry_starts = published.invisible_entry_starts.clone();
+        invisible_entry_starts.retain(|&pos| pos >= window_start && pos <= query_end);
+        let snapshot = published.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
+            rows: shifted_rows,
+            body_rows: shifted_body_rows,
+            points: shifted_points,
+            point_rows: shifted_point_rows,
+            display_strings: shifted_display_strings,
+            invisible_entry_starts,
+        });
+        Some(WindowLayoutQuery::new(query_end, Some(snapshot)))
+    }
+
+    /// Reuse the window's retained `display_snapshot` for a `Viewport` query
+    /// (e.g. `posn-at-x-y` in `pixel-scroll-precision` during back-to-back
+    /// scroll events before redisplay or while live terminal output appends
+    /// strictly below the viewport) whenever the shifted retained rows still
+    /// cover the entire visible text body (`body_top .. body_bottom`) or reach
+    /// `ZV` with no edits.
+    pub(super) fn query_shifted_retained_viewport_snapshot(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+    ) -> Option<WindowLayoutQuery> {
+        use crate::incremental_layout::{VscrollChange, VscrollMode};
+
+        let live_frame = evaluator.frame_manager().get(frame)?;
+        if live_frame.effective_window_system().is_none()
+            || live_frame.minibuffer_window == Some(window)
+        {
+            return None;
+        }
+        let leaf = live_frame.find_window(window)?;
+        if leaf.hscroll() != 0 {
+            return None;
+        }
+        let buf_id = leaf.buffer_id()?;
+        let buffer = evaluator.buffer_manager().get(buf_id)?;
+        let window_id = DisplayWindowId::new(window.0 as i64);
+        let retained = self.retained_window_matrix(frame, window_id)?;
+        if retained.validity != MatrixValidity::Valid {
+            return None;
+        }
+        let edit_relation = RetainedEditRelation::classify(retained, buffer)?;
+        let published = match live_frame.redisplay_snapshot(window) {
+            Some(live) => {
+                if !std::ptr::eq(retained.display_snapshot.as_ref(), live) {
+                    return None;
+                }
+                live
+            }
+            None => retained.display_snapshot.as_ref(),
+        };
+        if published.window_id != window
+            || !published.regions_materialized
+            || published.content_kind != SnapshotContentKind::FullPresentation
+            || published.display_when_status
+                != neovm_core::window::SnapshotDisplayWhenStatus::NoSites
+        {
+            return None;
+        }
+        let body_top_f = published.regions.text_body.y - published.regions.outer.y;
+        let body_bottom_f = published.regions.text_body.bottom() - published.regions.outer.y;
+        if body_top_f.fract() != 0.0 || body_bottom_f.fract() != 0.0 {
+            return None;
+        }
+        let body_top = body_top_f as i64;
+        let body_bottom = body_bottom_f as i64;
+        let history = self.frame_visual_histories.get(frame)?;
+        if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites {
+            return None;
+        }
+        history
+            .cursor_sources_ref(window_id)?
+            .ordinary_cursor_source_proof()?;
+
+        let recorded = published.layout_freshness.as_ref()?;
+        let current =
+            evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buf_id)?;
+        let point_moved = recorded.window.point != current.window.point;
+        if current.window.hscroll != 0
+            || ((retained.key.show_trailing_whitespace
+                || retained.key.display_line_numbers.enabled()
+                || published.line_number_cols != 0)
+                && point_moved)
+        {
+            return None;
+        }
+        let prev_vscroll = VscrollMode::from_window_params(recorded.window.vscroll, true, false);
+        let next_vscroll = VscrollMode::from_window_params(current.window.vscroll, true, false);
+        let vscroll_change = prev_vscroll.delta_to(next_vscroll);
+        if matches!(vscroll_change, VscrollChange::ViewportGeometryChanged)
+            || !matches!(next_vscroll, VscrollMode::ShiftContentUp { .. })
+        {
+            return None;
+        }
+        let mut point_aligned = current.clone();
+        point_aligned.window.point = recorded.window.point;
+        if matches!(
+            edit_relation,
+            RetainedEditRelation::EditedStrictlyBelow { .. }
+        ) {
+            if recorded.buffer.accessible_chars.start() != current.buffer.accessible_chars.start()
+                || recorded.buffer.accessible_bytes.start()
+                    != current.buffer.accessible_bytes.start()
+            {
+                return None;
+            }
+            point_aligned.buffer.modified_tick = recorded.buffer.modified_tick;
+            point_aligned.buffer.chars_modified_tick = recorded.buffer.chars_modified_tick;
+            point_aligned.buffer.props_modified_tick = recorded.buffer.props_modified_tick;
+            point_aligned.buffer.accessible_chars = recorded.buffer.accessible_chars;
+            point_aligned.buffer.accessible_bytes = recorded.buffer.accessible_bytes;
+            point_aligned.buffer.total_chars = recorded.buffer.total_chars;
+            point_aligned.buffer.total_emacs_bytes = recorded.buffer.total_emacs_bytes;
+        }
+        let pinned = recorded.match_for_reuse(
+            &point_aligned,
+            SnapshotReuseScope::QueryRowContent,
+            FontificationHookMatch::DeferredToPendingFontificationCheck,
+        )?;
+        let has_composition = buffer.text_props_has_property_anywhere(Value::from_sym_id(
+            neovm_core::emacs_core::intern::WellKnown::Composition.id(),
+        ));
+        if has_composition
+            || point_breaks_static_composition(
+                buffer,
+                recorded.window.point.to_char_pos(),
+                current.window.point.to_char_pos(),
+            )
+        {
+            return None;
+        }
+        let current_line_hscroll = evaluator
+            .variable_value_in_buffer_inline(
+                Some(buffer),
+                neovm_core::emacs_core::intern::WellKnown::AutoHscrollMode.id(),
+            )
+            .is_some_and(|value| value.is_symbol_named("current-line", evaluator.symbol_mode()));
+        let composition_break_at_point =
+            neovm_core::emacs_core::intern::lookup_interned("composition-break-at-point")
+                .and_then(|sym| evaluator.variable_value_in_buffer_inline(Some(buffer), sym))
+                .is_some_and(|value| !value.is_nil());
+        if current_line_hscroll || (composition_break_at_point && point_moved) {
+            return None;
+        }
+        match edit_relation {
+            RetainedEditRelation::Unchanged => {
+                let SnapshotFontificationStatus::Satisfied(_) =
+                    snapshot_fontification_status(evaluator, buffer, published, pinned)
+                else {
+                    return None;
+                };
+            }
+            RetainedEditRelation::EditedStrictlyBelow { .. } => {}
+        }
+
+        let body_rows: Vec<&neovm_core::window::DisplayRowSnapshot> = published
+            .rows
+            .iter()
+            .filter(|row| row.start_buffer_pos.is_some())
+            .collect();
+        if body_rows.is_empty() {
+            return None;
+        }
+        if let RetainedEditRelation::EditedStrictlyBelow { dirty_start } = edit_relation {
+            let last_retained = body_rows.last()?;
+            let last_retained_glyphs = retained
+                .matrix
+                .rows
+                .get(usize::try_from(last_retained.row).ok()?)?;
+            let last_next_start_1 = last_retained_glyphs
+                .next_buffer_row_start()?
+                .checked_add(1)?;
+            let last_next_lisp =
+                neovm_core::buffer::LispCharPos1::from_one_based_usize(last_next_start_1);
+            if last_retained_glyphs.ends_at_zv || last_next_lisp >= dirty_start {
+                return None;
+            }
+            if visible_display_value(
+                evaluator,
+                buf_id,
+                crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
+            )
+            .is_some_and(|value| !value.is_nil())
+            {
+                let fontified_sym = Value::symbol("fontified");
+                let mut pos = body_rows[0].start_buffer_pos?.to_char_pos();
+                let end_pos = last_next_lisp.to_char_pos();
+                while pos < end_pos {
+                    let (val, _, run_end) = buffer.get_property_run_at_char_pos(pos, fontified_sym);
+                    if val.is_none_or(Value::is_nil) || run_end <= pos {
+                        return None;
+                    }
+                    pos = run_end;
+                }
+            }
+        }
+        let window_start = current.window.window_start;
+        let old_window_start = body_rows[0].start_buffer_pos?;
+        if body_rows[0].y != body_top.checked_add(i64::from(recorded.window.vscroll))? {
+            return None;
+        }
+        let new_top_y = body_top.checked_add(i64::from(current.window.vscroll))?;
+        let (start_row_idx, dy) = match (window_start == old_window_start, vscroll_change) {
+            (true, VscrollChange::Unchanged) => match edit_relation {
+                RetainedEditRelation::Unchanged => return None,
+                RetainedEditRelation::EditedStrictlyBelow { .. } => (0usize, 0i64),
+            },
+            (true, VscrollChange::ContentShift(shift)) => {
+                if new_top_y > body_top || new_top_y.checked_add(body_rows[0].height)? <= body_top {
+                    return None;
+                }
+                (0usize, shift.get())
+            }
+            (false, VscrollChange::Unchanged | VscrollChange::ContentShift(_)) => {
+                let s = body_rows
+                    .iter()
+                    .position(|row| row.start_buffer_pos == Some(window_start))?;
+                if s == 0 || retained.key.display_line_numbers.enabled() {
+                    return None;
+                }
+                let previous = body_rows[s - 1];
+                let previous_glyphs = retained
+                    .matrix
+                    .rows
+                    .get(usize::try_from(previous.row).ok()?)?;
+                let target_glyphs = retained
+                    .matrix
+                    .rows
+                    .get(usize::try_from(body_rows[s].row).ok()?)?;
+                let source_start = window_start.as_i64() - 1;
+                if previous_glyphs.continued
+                    || target_glyphs.pixel_y.fract() != 0.0
+                    || previous_glyphs.next_buffer_row_start()
+                        != Some(window_start.to_char_pos().get())
+                    || !previous.end_source.is_buffer()
+                    || previous.truncated_end_buffer_pos.is_some()
+                    || source_start <= 0
+                    || RustBufferAccess::new(buffer)
+                        .forward_scroll_measurement(source_start - 1, source_start)
+                        != ForwardScrollMeasurement::SourceLineEstimate
+                {
+                    return None;
+                }
+                if new_top_y > body_top || new_top_y.checked_add(body_rows[s].height)? <= body_top {
+                    return None;
+                }
+                if published
+                    .iter_points()
+                    .any(|pt| pt.row >= body_rows[s].row && pt.buffer_pos < window_start)
+                {
+                    return None;
+                }
+                (s, new_top_y.checked_sub(body_rows[s].y)?)
+            }
+            (_, VscrollChange::ViewportGeometryChanged) => return None,
+        };
+
+        let slice = &body_rows[start_row_idx..];
+        if slice.iter().any(|row| {
+            row.height <= 0 || row.start_buffer_pos.is_none() || row.end_buffer_pos.is_none()
+        }) || slice.windows(2).any(|pair| {
+            pair[0].y.checked_add(pair[0].height) != Some(pair[1].y)
+                || pair[0].row.checked_add(1) != Some(pair[1].row)
+        }) {
+            return None;
+        }
+        let span_end = slice
             .iter()
             .rev()
             .find_map(|row| row.end_buffer_pos)
@@ -1808,6 +2240,104 @@ impl LayoutEngine {
             layout_freshness: None,
         })?;
         debug_assert_eq!(snapshot.rows.len(), kept_len);
+
+        if !layout_query_plists_are_current(evaluator, buffer, published, window_start, span_end) {
+            return None;
+        }
+
+        let first_row_idx = body_rows[0].row;
+        let min_old_row = slice.first()?.row;
+        let row_delta = first_row_idx.checked_sub(min_old_row)?;
+        let mut shifted_rows = Vec::with_capacity(slice.len());
+        let mut shifted_body_rows = Vec::with_capacity(slice.len());
+        let mut max_old_row = min_old_row;
+        for (offset, row) in slice.iter().enumerate() {
+            let shifted_y = row.y.checked_add(dy)?;
+            if shifted_y >= body_bottom {
+                break;
+            }
+            if shifted_y.checked_add(row.height)? <= body_top {
+                return None;
+            }
+            let new_row = first_row_idx.checked_add(i64::try_from(offset).ok()?)?;
+            max_old_row = row.row;
+            let mut r = (*row).clone();
+            r.row = new_row;
+            r.y = shifted_y;
+            shifted_body_rows.push(neovm_core::window::PresentedBodyRowSnapshot {
+                output_row: new_row,
+                body_row: new_row.checked_sub(first_row_idx)?,
+                body_y: shifted_y.checked_sub(body_top)?,
+            });
+            shifted_rows.push(r);
+        }
+        let last_row = shifted_rows.last()?;
+        let last_glyphs = retained
+            .matrix
+            .rows
+            .get(usize::try_from(max_old_row).ok()?)?;
+        // A full `Viewport` query must cover down to `body_bottom` (or reach
+        // `ZV` on an unedited buffer where no lines exist below).
+        let covers_viewport = last_row.y.checked_add(last_row.height)? >= body_bottom
+            || (last_glyphs.ends_at_zv && edit_relation == RetainedEditRelation::Unchanged);
+        if !covers_viewport {
+            return None;
+        }
+        let map_row = |old_row: i64| -> Option<i64> {
+            (old_row >= min_old_row && old_row <= max_old_row)
+                .then(|| old_row.checked_add(row_delta))
+                .flatten()
+        };
+        let mut shifted_points = Vec::with_capacity(published.points.len());
+        for pt in &published.points {
+            let Some(new_row) = map_row(pt.row) else {
+                continue;
+            };
+            let mut p = pt.clone();
+            p.row = new_row;
+            p.y = p.y.checked_add(dy)?;
+            shifted_points.push(p);
+        }
+        let shifted_point_rows = match published.point_rows.as_ref() {
+            Some(rows) => {
+                let mut mapped = Vec::with_capacity(rows.rows.len());
+                for row in &rows.rows {
+                    let Some(new_row) = map_row(row.row()) else {
+                        continue;
+                    };
+                    mapped.push(row.try_replaced_placement(
+                        new_row,
+                        row.y().checked_add(dy)?,
+                        0,
+                    )?);
+                }
+                Some(neovm_core::window::DisplayPointRows { rows: mapped })
+            }
+            None => None,
+        };
+        let shifted_display_strings = published.display_strings.filter_map_glyphs(|mut glyph| {
+            glyph.row = map_row(glyph.row)?;
+            Some(glyph)
+        });
+        let zv = buffer.accessible_char_region().end_lisp();
+        let query_end = if last_glyphs.ends_at_zv {
+            zv
+        } else {
+            neovm_core::buffer::LispCharPos1::from_one_based_usize(
+                last_glyphs.next_buffer_row_start()?.checked_add(1)?,
+            )
+            .min(zv)
+        };
+        let mut invisible_entry_starts = published.invisible_entry_starts.clone();
+        invisible_entry_starts.retain(|&pos| pos >= window_start && pos <= query_end);
+        let snapshot = published.project_shifted_body(neovm_core::window::ShiftedBodyProjection {
+            rows: shifted_rows,
+            body_rows: shifted_body_rows,
+            points: shifted_points,
+            point_rows: shifted_point_rows,
+            display_strings: shifted_display_strings,
+            invisible_entry_starts,
+        });
         Some(WindowLayoutQuery::new(query_end, Some(snapshot)))
     }
 }
