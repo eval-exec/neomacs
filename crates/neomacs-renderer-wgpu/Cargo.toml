@@ -47,6 +47,8 @@ simplecss.workspace = true
 neomacs-display-protocol.workspace = true
 neomacs-font-materializer.workspace = true
 neomacs-layout-engine.workspace = true
+neomacs-atomic-publish.workspace = true
+sha2.workspace = true
 neomacs-video = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

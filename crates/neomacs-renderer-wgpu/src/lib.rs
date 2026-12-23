@@ -20,6 +20,7 @@ mod image_sequence;
 pub mod media_budget;
 pub mod native_presentation;
 pub mod renderer;
+pub mod shader_blob_cache;
 pub mod shader_surface;
 pub mod shader_surface_cache;
 mod svg;

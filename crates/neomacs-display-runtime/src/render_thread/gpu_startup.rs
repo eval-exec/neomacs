@@ -163,8 +163,26 @@ fn spawn_pipeline_compile(
     let format = surface_format(&gpu.surface.get_capabilities(&gpu.adapter));
     let device = gpu.device.clone();
     spawn("gpu-pipelines", proxy.clone(), move || {
-        Ok(RenderPipelineSet::compile(&device, format))
+        Ok(compile_pipeline_set(&device, format))
     })
+}
+
+/// Compile the renderer's pipeline set on DEVICE, keeping its compiled
+/// shaders in the shader blob cache where the backend needs one (DX12).
+pub(super) fn compile_pipeline_set(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> RenderPipelineSet {
+    let cache = neomacs_renderer_wgpu::shader_blob_cache::attach(device);
+    let set = RenderPipelineSet::compile(device, format);
+    if let neomacs_renderer_wgpu::shader_blob_cache::Attach::Attached(blobs) = &cache {
+        tracing::debug!(
+            dir = %blobs.dir().display(),
+            stats = ?blobs.stats(),
+            "pipeline set compiled with the shader blob cache"
+        );
+    }
+    set
 }
 
 /// A backend the startup plan actually opened. The list is the probes that
