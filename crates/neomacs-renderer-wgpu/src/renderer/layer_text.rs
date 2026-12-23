@@ -1534,7 +1534,6 @@ impl WgpuRenderer {
                         0.0,
                     )
                 {
-                    self.fx.has_animated_borders = true;
                     styled_borders = true;
                 }
             }
