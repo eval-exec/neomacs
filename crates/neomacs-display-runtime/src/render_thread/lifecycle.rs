@@ -528,11 +528,6 @@ impl RenderApp {
                             *ph = phys.height;
                         }
                     }
-                    tracing::info!(
-                        "Render thread: window created (physical {}x{})",
-                        phys.width,
-                        phys.height
-                    );
                     neomacs_display_protocol::startup_timeline::record(
                         neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
                     );
@@ -580,6 +575,11 @@ impl RenderApp {
                         0,
                         window.as_ref(),
                         Some(event_loop.owned_display_handle()),
+                    );
+                    tracing::info!(
+                        "Render thread: window created (physical {}x{})",
+                        phys.width,
+                        phys.height
                     );
                 }
                 Err(e) => {

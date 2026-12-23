@@ -5593,6 +5593,7 @@ fn run_gui_main_thread(
         .daemon
         .as_ref()
         .map(|_| std::env::args_os().collect::<Vec<_>>());
+    let discover_font_catalog_ahead = should_discover_font_catalog_ahead(mode, &startup);
     let Some(gui) = build_gui_runtime(&event_loop, &bootstrap_display, &font_observer) else {
         return;
     };
@@ -5622,6 +5623,14 @@ fn run_gui_main_thread(
         shared_terminals.clone(),
         render_waker.clone(),
     );
+    if discover_font_catalog_ahead
+        && let Err(error) = neomacs_font_materializer::discover_system_font_catalog_ahead()
+    {
+        tracing::warn!(
+            %error,
+            "font catalog discovery thread unavailable; the first font owner discovers it"
+        );
+    }
 
     // Enter winit immediately. Its startup lifecycle waits without blocking
     // native dispatch, and creates the first window only with font-owned size.
@@ -7156,11 +7165,11 @@ fn should_configure_webview_before_threads(mode: RuntimeMode, startup: &StartupO
 }
 
 /// Whether this start discovers the system font catalog on a background
-/// thread at process entry. A GUI start measures fonts as soon as Lisp builds
-/// its first frame, so the catalog's discovery would otherwise sit on the
-/// evaluator thread. `parse_startup_options` gives batch, script and daemon
-/// starts the TTY frontend; those, like `-nw`, may never need a font catalog
-/// and discover it only on first use.
+/// thread once the GUI connection is open. A GUI start measures fonts as soon
+/// as Lisp builds its first frame, so the catalog's discovery would otherwise
+/// sit on the evaluator thread. `parse_startup_options` gives batch, script
+/// and daemon starts the TTY frontend; those, like `-nw`, may never need a
+/// font catalog and discover it only on first use.
 fn should_discover_font_catalog_ahead(mode: RuntimeMode, startup: &StartupOptions) -> bool {
     mode == RuntimeMode::FinalRun && startup.frontend == FrontendKind::Gui
 }
@@ -7378,14 +7387,6 @@ pub unsafe fn run(mode: RuntimeMode) {
         mode.dump_image_kind()
     );
     tracing::info!("Startup frontend: {:?}", startup.frontend);
-    if should_discover_font_catalog_ahead(mode, &startup)
-        && let Err(error) = neomacs_font_materializer::discover_system_font_catalog_ahead()
-    {
-        tracing::warn!(
-            %error,
-            "font catalog discovery thread unavailable; the first font owner discovers it"
-        );
-    }
     if let Some(device) = startup.terminal_device.as_deref() {
         tracing::warn!(
             "terminal device {:?} requested; using current tty until explicit device handoff lands",
