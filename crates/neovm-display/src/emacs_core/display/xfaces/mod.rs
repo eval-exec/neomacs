@@ -9,6 +9,7 @@
 //! `Face` value type, merge core, `FaceTable` derived cache) lives in
 //! `crate::face`; font.c matching stays in `super::font`.
 
+pub(crate) mod face_ref;
 pub(crate) mod height;
 pub mod realization;
 
@@ -144,56 +145,14 @@ pub fn builtin_frame_face_hash_table(
         .unwrap_or(Value::hash_table(HashTableTest::Eq)))
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn unspecified_face_attributes_vector() -> Value {
-    Value::vector(vec![unspecified_face_symbol(); LFACE_VECTOR_SIZE])
-}
-
-fn face_attr_key_name(value: &Value) -> Option<&str> {
-    match value.kind() {
-        ValueKind::Symbol(id) => Some(resolve_sym(id)),
-        _ => None,
-    }
-}
-
 #[doc(hidden)]
-pub fn builtin_face_attributes_as_vector(args: &[Value]) -> EvalResult {
-    crate::emacs_core::display::expect_args("face-attributes-as-vector", &args, 1)?;
-
-    let mut attrs = vec![unspecified_face_symbol(); LFACE_VECTOR_SIZE];
-    let Some(plist) = list_to_vec(&args[0]) else {
-        return Ok(Value::vector(attrs));
-    };
-
-    let mut i = 0;
-    while i + 1 < plist.len() {
-        let Some(attr) = face_attr_key_name(&plist[i]).and_then(LFaceAttr::from_keyword) else {
-            i += 2;
-            continue;
-        };
-        let slot = attr.index();
-
-        let value = plist[i + 1];
-        match attr {
-            LFaceAttr::Foreground | LFaceAttr::Background | LFaceAttr::DistantForeground
-                if value.is_nil() => {}
-            // GNU `merge_face_ref`, QCstipple arm (src/xfaces.c:2934-2941):
-            // nil or a `bitmap-spec-p` value is stored, anything else is
-            // ignored (the attribute stays `unspecified`).
-            LFaceAttr::Stipple => {
-                if value.is_nil() || neovm_eval::emacs_core::builtins::bitmap_spec_p(value) {
-                    attrs[slot] = value;
-                }
-            }
-            LFaceAttr::Font | LFaceAttr::Inherit | LFaceAttr::Fontset => {}
-            LFaceAttr::Box if value.is_t() => attrs[slot] = Value::fixnum(1),
-            _ => attrs[slot] = value,
-        }
-
-        i += 2;
-    }
-
-    Ok(Value::vector(attrs))
+pub fn builtin_face_attributes_as_vector(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    crate::emacs_core::display::expect_args("face-attributes-as-vector", args, 1)?;
+    let frame_id = eval.frame_manager().selected_frame().map(|frame| frame.id);
+    Ok(face_ref::merge_face_ref_for_frame(eval, frame_id, args[0])?.value())
 }
 
 #[doc(hidden)]
@@ -2762,12 +2721,17 @@ impl MergeStack {
         Self { frames: Vec::new() }
     }
 
-    fn push(&mut self, key: Value, kind: MergePointKind) -> bool {
+    fn push(
+        &mut self,
+        key: Value,
+        kind: MergePointKind,
+        mode: neovm_value::tagged::SymbolMode,
+    ) -> bool {
         if self.frames.len() >= 64 {
             return false;
         }
         for &(prev_key, prev_kind) in self.frames.iter().rev() {
-            if prev_key == key {
+            if same_object(prev_key, key, mode) {
                 if prev_kind == kind {
                     return false;
                 } else if prev_kind == MergePointKind::Remap {
@@ -2975,11 +2939,12 @@ impl<'a> FrameFaceView<'a> {
         remapping: &FaceRemapping,
         stack: &mut MergeStack,
     ) {
-        if !stack.push(key, MergePointKind::Normal) {
+        let mode = self.eval.symbol_mode();
+        if !stack.push(key, MergePointKind::Normal, mode) {
             return;
         }
         if let Some(remap_spec) = remapping.raw_spec_by_key(key)
-            && stack.push(key, MergePointKind::Remap)
+            && stack.push(key, MergePointKind::Remap, mode)
         {
             self.merge_face_ref(remap_spec, target, remapping, stack);
             stack.pop();

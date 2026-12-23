@@ -425,6 +425,7 @@ fn neo_mono_opened(pixels: u32) -> neovm_eval::emacs_core::eval::ResolvedOpenedF
 /// A hosted Green World with the catalog host (cut-4b activation).
 fn hosted() -> (Context, Rc<Catalog>) {
     let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.set_variable("noninteractive", Value::NIL);
     let buf = ev.edit.buffers.create_buffer("*scratch*");
     ev.edit.buffers.set_current(buf);
     let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);

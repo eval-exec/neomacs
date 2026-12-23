@@ -6090,6 +6090,7 @@ fn display_supports_face_attributes_p_arity_and_nil_result() {
 fn display_supports_face_attributes_p_uses_live_gui_font_capabilities() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     let scratch = eval.edit.buffers.create_buffer("*scratch*");
     let frame_id = eval
         .frame_manager_mut()
@@ -6113,6 +6114,7 @@ fn display_supports_face_attributes_p_uses_live_gui_font_capabilities() {
 fn display_supports_face_attributes_p_ignores_fresh_handles_for_the_same_font() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     let scratch = eval.edit.buffers.create_buffer("*scratch*");
     let frame_id =
         eval.frame_manager_mut()
@@ -6139,6 +6141,7 @@ fn display_supports_face_attributes_p_ignores_fresh_handles_for_the_same_font() 
 fn display_supports_face_attributes_p_reports_gui_wave_underline() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     let scratch = eval.edit.buffers.create_buffer("*scratch*");
     let frame_id =
         eval.frame_manager_mut()
@@ -6165,6 +6168,7 @@ fn display_supports_face_attributes_p_reports_gui_wave_underline() {
 fn display_supports_face_attributes_p_requires_every_gui_attribute_to_be_supported() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     let scratch = eval.edit.buffers.create_buffer("*scratch*");
     let frame_id =
         eval.frame_manager_mut()
@@ -6193,6 +6197,7 @@ fn display_supports_face_attributes_p_requires_every_gui_attribute_to_be_support
 fn display_supports_face_attributes_p_rejects_gui_attribute_equal_to_default() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     let mut default_face = eval.face_table().resolve("default");
     default_face.extend = Some(true);
     eval.face_table_mut().define("default", default_face);
@@ -6223,6 +6228,7 @@ fn display_supports_face_attributes_p_rejects_gui_attribute_equal_to_default() {
 fn display_supports_face_attributes_p_uses_graphical_host_capabilities() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     let scratch = eval.edit.buffers.create_buffer("*scratch*");
     let frame_id =
         eval.frame_manager_mut()
@@ -6251,6 +6257,7 @@ fn display_supports_face_attributes_p_uses_graphical_host_capabilities() {
 fn display_supports_face_attributes_p_accepts_disabling_nondefault_gui_decoration() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     let mut default_face = eval.face_table().resolve("default");
     default_face.underline = crate::face::FaceDecoration::Enabled(crate::face::Underline {
         style: crate::face::UnderlineStyle::Line,
@@ -6338,6 +6345,7 @@ fn tty_frame_uses_terminal_capabilities_even_with_a_frontend_host() {
     use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
 
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
     // A terminal frame must exist, as it always does in a real session.
     let buffer = eval
         .buffer_manager()
@@ -6414,6 +6422,269 @@ fn tty_frame_uses_terminal_capabilities_even_with_a_frontend_host() {
     );
 
     crate::emacs_core::terminal::pure::reset_terminal_runtime();
+}
+
+#[test]
+fn display_supports_face_attributes_p_accepts_nested_face_refs_like_magit_supports_box() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("gui-face-ref-support", 800, 600, scratch);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("GUI frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.frame_manager_mut().select_frame(frame_id);
+    eval.set_display_host(Box::new(FreshIdSameFontDisplayHost::default()));
+
+    // Issue #1318: Magit's `magit-branch-remote-head` writes
+    // `(((supports (:box t))) :inherit magit-branch-remote :box t)`.
+    // `face-spec-set-match-display` passes `options = '((:box t))` (a list of
+    // face-refs containing a plist) to `display-supports-face-attributes-p`.
+    let nested_box = Value::list(vec![Value::list(vec![Value::keyword("box"), Value::T])]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[nested_box]).unwrap(),
+        Value::T,
+        "GUI frame must report nested face-ref `'((:box t))` as supported"
+    );
+
+    // Deeply nested list of face-refs with multiple plists.
+    let multi_nested = Value::list(vec![
+        Value::list(vec![Value::keyword("box"), Value::T]),
+        Value::list(vec![Value::keyword("underline"), Value::T]),
+    ]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[multi_nested]).unwrap(),
+        Value::T,
+        "GUI frame must merge every face-ref in a list"
+    );
+
+    // Legacy `(foreground-color . "red")` cons form, both bare and nested.
+    let legacy_fg = Value::cons(Value::symbol("foreground-color"), Value::string("red"));
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[legacy_fg]).unwrap(),
+        Value::T,
+        "legacy `(foreground-color . \"red\")` cons form must be merged"
+    );
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[Value::list(vec![legacy_fg])])
+            .unwrap(),
+        Value::T,
+        "nested legacy `(foreground-color . \"red\")` list form must be merged"
+    );
+
+    // Head-wins precedence in a list of face-refs (GNU `merge_face_ref` merges
+    // CDR first, then CAR). Set default foreground to `"blue"`.
+    let mut default_face = eval.face_table().resolve("default");
+    default_face.foreground = crate::face::Color::parse("blue");
+    eval.face_table_mut().define("default", default_face);
+
+    let head_red_tail_blue = Value::list(vec![
+        Value::list(vec![Value::keyword("foreground"), Value::string("red")]),
+        Value::list(vec![Value::keyword("foreground"), Value::string("blue")]),
+    ]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[head_red_tail_blue]).unwrap(),
+        Value::T,
+        "head `\"red\"` overrides tail `\"blue\"`, differing from default `\"blue\"`"
+    );
+
+    let head_blue_tail_red = Value::list(vec![
+        Value::list(vec![Value::keyword("foreground"), Value::string("blue")]),
+        Value::list(vec![Value::keyword("foreground"), Value::string("red")]),
+    ]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[head_blue_tail_red]).unwrap(),
+        Value::NIL,
+        "head `\"blue\"` overrides tail `\"red\"`, matching default `\"blue\"`"
+    );
+
+    // Named face symbol (`italic`) and `:inherit` inside an inline plist.
+    eval.set_display_host(Box::new(ItalicCapableDisplayHost));
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[Value::symbol("italic")]).unwrap(),
+        Value::T,
+        "named face symbol `italic` must be resolved through GNU `merge_face_ref`"
+    );
+    let inherit_italic = Value::list(vec![Value::keyword("inherit"), Value::symbol("italic")]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[inherit_italic]).unwrap(),
+        Value::T,
+        "inline `(:inherit italic)` must be resolved through GNU `merge_face_ref`"
+    );
+}
+
+#[test]
+fn display_supports_face_attributes_p_nested_face_refs_on_tty_frame() {
+    use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
+
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
+    let buffer = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame = eval.frame_manager_mut().create_frame("F1", 80, 25, buffer);
+    eval.frame_manager_mut().select_frame(frame);
+    crate::emacs_core::terminal::pure::configure_terminal_runtime(
+        crate::emacs_core::terminal::pure::TerminalRuntimeConfig::interactive(
+            Some("screen-256color".to_string()),
+            TtyAttributeCapabilities {
+                italic_sequence: None,
+                strike_through_sequence: None,
+                styled_underline: None,
+                ..TtyAttributeCapabilities::full()
+            },
+        ),
+    );
+
+    // Nested `'((:box t))` must remain unsupported on a TTY frame (so Magit
+    // falls back to `:inverse-video t` in `-nw`).
+    let nested_box = Value::list(vec![Value::list(vec![Value::keyword("box"), Value::T])]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[nested_box]).unwrap(),
+        Value::NIL,
+        "TTY frame does not support `:box` even when wrapped in `'((:box t))`"
+    );
+
+    // Nested `'((:weight bold))` and bare named face `'bold` ARE supported on
+    // a bold-capable TTY frame.
+    let nested_bold = Value::list(vec![Value::list(vec![
+        Value::keyword("weight"),
+        Value::symbol("bold"),
+    ])]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[nested_bold]).unwrap(),
+        Value::T,
+        "TTY frame must support nested `'((:weight bold))`"
+    );
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[Value::symbol("bold")]).unwrap(),
+        Value::T,
+        "TTY frame must support named face `'bold`"
+    );
+    // Named face `'italic` is NOT supported when `sitm` is absent.
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[Value::symbol("italic")]).unwrap(),
+        Value::NIL,
+        "TTY frame without `sitm` must reject named face `'italic`"
+    );
+
+    crate::emacs_core::terminal::pure::reset_terminal_runtime();
+}
+
+#[test]
+fn display_supports_face_attributes_p_filtered_reset_and_display_name_lookup() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("noninteractive", Value::NIL);
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("gui-display-lookup", 800, 600, scratch);
+    {
+        let frame = eval
+            .frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("GUI frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.set_parameter(Value::symbol("display"), Value::string(":42"));
+    }
+    eval.frame_manager_mut().select_frame(frame_id);
+    eval.set_display_host(Box::new(FreshIdSameFontDisplayHost::default()));
+
+    // `(:filtered nil (:box t))` matches.
+    let filtered_match = Value::list(vec![
+        Value::keyword("filtered"),
+        Value::NIL,
+        Value::list(vec![Value::keyword("box"), Value::T]),
+    ]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[filtered_match]).unwrap(),
+        Value::T,
+        "`(:filtered nil (:box t))` must evaluate its inner face-ref"
+    );
+
+    // `(:filtered (:window foo bar) (:extend t))` does not match without a
+    // window, so when combined with `(:box t)` (while `default` has
+    // `:extend t`), only `(:box t)` applies and the query still succeeds.
+    // If the `:window` filter had mistakenly matched, `:extend t` would match
+    // `default` and reject the query.
+    let mut default_face = eval.face_table().resolve("default");
+    default_face.extend = Some(true);
+    eval.face_table_mut().define("default", default_face);
+    let filtered_window_plus_box = Value::list(vec![
+        Value::list(vec![
+            Value::keyword("filtered"),
+            Value::list(vec![
+                Value::keyword("window"),
+                Value::symbol("foo"),
+                Value::symbol("bar"),
+            ]),
+            Value::list(vec![Value::keyword("extend"), Value::T]),
+        ]),
+        Value::list(vec![Value::keyword("box"), Value::T]),
+    ]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[filtered_window_plus_box]).unwrap(),
+        Value::T,
+        "`(:filtered (:window ...))` must not apply its inner face-ref without a window"
+    );
+
+    // String DISPLAY parameter resolves to the matching live frame.
+    let nested_box = Value::list(vec![Value::list(vec![Value::keyword("box"), Value::T])]);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[nested_box, Value::string(":42")])
+            .unwrap(),
+        Value::T,
+        "display name string `:42` must find the live GUI frame on that display"
+    );
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[nested_box, Value::string(":99")])
+            .unwrap(),
+        Value::NIL,
+        "unknown display name string must return nil"
+    );
+
+    // Named face with `:box reset` expands `'reset` to `default`'s `:box` (nil),
+    // which matches `default` and therefore reports unsupported (`nil`).
+    crate::emacs_core::xfaces::builtin_internal_make_lisp_face(
+        &mut eval,
+        &[
+            Value::symbol("test-reset-box"),
+            Value::make_frame(frame_id.0),
+        ],
+    )
+    .unwrap();
+    crate::emacs_core::xfaces::builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        &[
+            Value::symbol("test-reset-box"),
+            Value::keyword("box"),
+            Value::symbol("reset"),
+            Value::make_frame(frame_id.0),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[Value::symbol("test-reset-box")])
+            .unwrap(),
+        Value::NIL,
+        "a named face whose attribute is `'reset` equals default and is not a visible difference"
+    );
+
+    // GNU `xfaces.c:5742`: when `noninteractive` is non-nil, short-circuit to
+    // `nil` before touching `merge_face_ref` (so `:height` lambdas do not run).
+    eval.set_variable("noninteractive", Value::T);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(&mut eval, &[nested_box]).unwrap(),
+        Value::NIL,
+        "noninteractive mode must short-circuit display-supports-face-attributes-p to nil"
+    );
 }
 
 #[test]
