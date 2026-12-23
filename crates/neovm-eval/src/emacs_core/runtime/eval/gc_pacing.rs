@@ -487,11 +487,12 @@ impl Context {
         self.cconv_memo.trace_roots(visit);
         self.itu.trace_roots(visit);
         self.key_reader_scopes.trace_roots_with(visit);
-        for entry in self.named_call_cache.values() {
-            if let NamedCallTarget::Obarray(val) = &entry.target {
-                visit(*val);
-            }
-        }
+        // `named_call_cache` is deliberately NOT traced as a strong GC root
+        // (matching `FormHeadCache` and `SymbolByteCodeCallCache`; see
+        // `NamedCallCache`'s soundness invariants in `eval/mod.rs`). Any live
+        // cached target is already rooted by its symbol's function cell in
+        // `obarray` while `function_epoch` is unchanged, and tracing stale
+        // entries would pin superseded closures after `fmakunbound`/`fset`.
         for hook in self.edit.last_overlay_modification_hooks() {
             visit(hook.hook_list());
             visit(hook.overlay());

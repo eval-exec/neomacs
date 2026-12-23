@@ -291,13 +291,6 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
     },
     AuditedSymIdMap {
         crate_dir: "neovm-eval",
-        relative: "emacs_core/runtime/eval/mod.rs",
-        owner: "Context",
-        field: "named_call_cache",
-        policy: SymIdTablePolicy::EvictedOnRelease,
-    },
-    AuditedSymIdMap {
-        crate_dir: "neovm-eval",
         relative: "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
         owner: "OwnerCode",
         field: "primitive_arms",

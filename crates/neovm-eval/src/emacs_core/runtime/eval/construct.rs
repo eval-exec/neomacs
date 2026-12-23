@@ -2680,10 +2680,7 @@ impl Context {
             jit_bind_stack: Vec::new(),
             owner: owner_bindings::OwnerSlot::DORMANT,
             apply_fast_path_epoch: std::cell::Cell::new(u64::MAX),
-            named_call_cache: FxHashMap::with_capacity_and_hasher(
-                NAMED_CALL_CACHE_CAPACITY,
-                Default::default(),
-            ),
+            named_call_cache: NamedCallCache::new(),
             form_head_cache: FormHeadCache::default(),
             lexenv_assq_cache: LexenvAssqCache::default(),
             lexenv_special_cache: LexenvSpecialCache::default(),

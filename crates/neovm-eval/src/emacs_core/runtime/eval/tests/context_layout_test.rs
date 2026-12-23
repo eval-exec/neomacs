@@ -231,6 +231,15 @@ fn every_context_offset_is_mains() {
     // #1211 replaces `automatic_retired_processes: Option<Vec<ProcessId>>`
     // (24 bytes) with `automatic_ephemerons: Option<Box<..>>` (8 bytes).
     const AUTOMATIC_EPHEMERONS_REDUCTION: usize = 24 - 8;
+    // #1297 replaces `named_call_cache: FxHashMap<SymId, NamedCallCacheEntry>`
+    // (32 bytes) with `NamedCallCache` (direct-mapped `Box<[NamedCallSlot; 4096]>`,
+    // 8 bytes), matching `SymbolByteCodeCallCache`.
+    const NAMED_CALL_CACHE_REDUCTION: usize = 32 - 8;
+    assert_eq!(
+        size_of::<super::NamedCallCache>(),
+        32 - NAMED_CALL_CACHE_REDUCTION,
+        "named-call cache size"
+    );
     // Each of the 512 source-head slots shrinks from 64 bytes to 40.
     // VM profiling retains the native subroutine's symbol in its payload.
     const FORM_HEAD_CACHE_REDUCTION: usize = if cfg!(feature = "vm-profile") {
@@ -246,7 +255,7 @@ fn every_context_offset_is_mains() {
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40328 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION
+        40328 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION - NAMED_CALL_CACHE_REDUCTION
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
@@ -260,7 +269,7 @@ fn every_context_offset_is_mains() {
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40320 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION
+        40320 + COMMAND_LOOP_GROWTH - AUTOMATIC_EPHEMERONS_REDUCTION - NAMED_CALL_CACHE_REDUCTION
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
@@ -916,6 +925,11 @@ fn every_context_offset_is_mains() {
     let debug_extra = size_of::<MatchData>() - 224;
     let adjusted = |pinned: usize| {
         pinned
+            - if pinned > 5880 {
+                NAMED_CALL_CACHE_REDUCTION
+            } else {
+                0
+            }
             - if pinned > 6592 {
                 FORM_HEAD_CACHE_REDUCTION
             } else {

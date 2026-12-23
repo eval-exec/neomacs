@@ -5959,23 +5959,28 @@ impl Context {
         let compiler_overrides_active = self.compiler_function_overrides_active();
         let function_epoch = self.dispatch_projection().function_epoch();
         if !compiler_overrides_active {
-            // Fast path: a HashMap lookup that returns the cached target
-            // when the function epoch hasn't moved.  An epoch mismatch
-            // signals that some `defalias`/`fset`/autoload installation
-            // happened since the cached entry was recorded; in that case
-            // fall through and replace the entry below.
-            if let Some(entry) = self.named_call_cache.get(&sym_id)
-                && entry.function_epoch == function_epoch
-            {
-                return entry.target.clone();
+            // Fast path: direct-mapped slot lookup returning the cached target
+            // when the function epoch hasn't moved. An epoch mismatch signals
+            // that some `defalias`/`fset`/`fmakunbound`/autoload installation
+            // happened since the slot was recorded; fall through and overwrite
+            // the slot below.
+            if let Some(target) = self.named_call_cache.get(sym_id, function_epoch) {
+                return target;
             }
         }
 
-        let target = if let Some(func) =
+        if let Some(func) =
             compiler_function_override_in_obarray(self.variables(), sym_id, self.symbol_mode())
         {
-            NamedCallTarget::Obarray(func)
-        } else if let Some(func) = self.obarray.symbol_function_id(sym_id) {
+            // Never cache compiler-override targets in `named_call_cache`:
+            // they are rooted by `internal--compiler-function-overrides`, not
+            // by `sym_id`'s obarray function cell, so caching them in a
+            // non-rooted epoch cache would violate the GC soundness invariant
+            // (e.g., global override cons + buffer-local `nil` mirror).
+            return NamedCallTarget::Obarray(func);
+        }
+
+        let target = if let Some(func) = self.obarray.symbol_function_id(sym_id) {
             match func.kind() {
                 ValueKind::Nil => NamedCallTarget::Void,
                 // `(fset 'foo (symbol-function 'foo))` writes `#<subr foo>` into
@@ -5998,18 +6003,7 @@ impl Context {
         };
 
         if !compiler_overrides_active {
-            // Cap the cache to avoid unbounded growth on pathologic
-            // workloads.  Past the cap we just stop caching new entries
-            // — better to take an O(1) miss than to evict a hot entry.
-            if self.named_call_cache.len() < NAMED_CALL_CACHE_CAPACITY {
-                self.named_call_cache.insert(
-                    sym_id,
-                    NamedCallCacheEntry {
-                        function_epoch,
-                        target: target.clone(),
-                    },
-                );
-            }
+            self.named_call_cache.insert(sym_id, function_epoch, target);
         }
 
         target
@@ -6022,20 +6016,11 @@ impl Context {
         self.resolve_named_call_target_by_id(intern(name))
     }
 
+    #[cfg(test)]
     #[inline]
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    #[doc(hidden)]
     pub(crate) fn store_named_call_cache(&mut self, symbol: SymId, target: NamedCallTarget) {
         let function_epoch = self.dispatch_projection().function_epoch();
-        if self.named_call_cache.len() < NAMED_CALL_CACHE_CAPACITY {
-            self.named_call_cache.insert(
-                symbol,
-                NamedCallCacheEntry {
-                    function_epoch,
-                    target,
-                },
-            );
-        }
+        self.named_call_cache.insert(symbol, function_epoch, target);
     }
 
     #[inline]
