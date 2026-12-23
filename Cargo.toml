@@ -594,7 +594,10 @@ sctk-adwaita = { git = "https://github.com/neomacs-deps/sctk-adwaita", rev = "2c
 # upstream backport of gfx-rs/wgpu#10805: the DX12 shader cache holds copies of
 # the compiled bytecode, because FXC's blob reference count is not thread-safe
 # and the renderer builds pipelines that share shaders on several threads.
-wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "a215b8637d11abe6ae582314a0397b4b7c01cac2" }
+# And `dx12::Device::set_shader_blob_store`: the embedder keeps compiled
+# shader bytecode across processes (neomacs-renderer-wgpu's
+# `shader_blob_cache`).
+wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "2bee14621e8ed55eb96bd44ffbe1bbe8ba1ea0c4" }
 # `neomacs` branch (based on neomacs-variable-weight-match).
 # Scoped font-cache insertion is maintained in the cosmic-text fork.
 cosmic-text = { git = "https://github.com/neomacs-deps/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }
