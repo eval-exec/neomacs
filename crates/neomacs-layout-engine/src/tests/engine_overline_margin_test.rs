@@ -240,7 +240,6 @@ fn gui_ascii_segment_fast_path_matches_glyph_measurer_for_overline() {
         &faces,
         engine.font_metrics_service_mut(),
         8.0,
-        crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::ConcreteFont,
         margin,
     );

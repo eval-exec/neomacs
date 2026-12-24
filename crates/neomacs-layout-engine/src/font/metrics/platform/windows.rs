@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use cosmic_text::FontSystem;
 use neomacs_display_protocol::DesktopFontRenderOptions;
-use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, ResolvedFontIdentity, round_integer_advance_px,
+};
 use neomacs_font_materializer::{FontFileCache, GlyphTextMetrics};
 
 use super::super::LayoutFontHandle;
@@ -45,17 +47,6 @@ impl PlatformFaceCache {
         _ch: char,
     ) -> Option<f32> {
         None
-    }
-
-    pub(in super::super) fn refine_swash_glyph_advance(
-        &self,
-        _resolver: &FontResolver,
-        _desktop_render_options: Option<DesktopFontRenderOptions>,
-        _materialized: &LayoutFontHandle,
-        _ch: char,
-        swash_advance: f32,
-    ) -> f32 {
-        swash_advance
     }
 
     /// GNU `w32font_text_extents` prefers `w32_dwrite_text_extents`. The value
@@ -105,7 +96,7 @@ impl PlatformFaceCache {
         Some(ascii_advances_from_glyph_metrics(
             measured,
             materialized,
-            font_size * 0.6,
+            round_integer_advance_px(font_size * 0.6),
         ))
     }
 }
@@ -149,8 +140,4 @@ pub(in super::super) fn probe_opened_font_ascii_advances(
     _metric_size: crate::font_backend::FontSelectionSize,
 ) -> Option<Arc<DeviceAsciiAdvances>> {
     None
-}
-
-pub(in super::super) const fn round_shaped_ascii_advance(width: f32) -> f32 {
-    width
 }

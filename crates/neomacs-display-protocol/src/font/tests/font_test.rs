@@ -530,4 +530,12 @@ fn integer_per_glyph_rounds_fractional_advances_and_roundtrips_serde() {
         serde_json::from_str::<ResolvedFontAdvance>(&encoded).unwrap(),
         policy
     );
+    assert_eq!(
+        serde_json::from_str::<ResolvedFontAdvance>("\"PerGlyph\"").unwrap(),
+        ResolvedFontAdvance::IntegerPerGlyph
+    );
+    assert_eq!(
+        ResolvedFontAdvance::default(),
+        ResolvedFontAdvance::IntegerPerGlyph
+    );
 }

@@ -1711,7 +1711,7 @@ fn fixture_properties(pixel_size: f32, family: &str) -> FontInstanceProperties {
         ascent_px: pixel_size,
         descent_px: 0.0,
         space_advance_px: pixel_size * 0.6,
-        glyph_advance: ResolvedFontAdvance::PerGlyph,
+        glyph_advance: ResolvedFontAdvance::IntegerPerGlyph,
     }
 }
 
@@ -2085,7 +2085,6 @@ fn shaping_first_realization_publishes_the_native_face_metrics() {
         assert_eq!(
             via_face.font.glyph_advance,
             resolved_font_advance(
-                via_face.font.identity.backend,
                 neomacs_display_protocol::font::FixedFontSpacing::MonospaceOrCharacterCell,
                 Some(handle_metrics),
                 &via_face.font.replay,
@@ -5662,14 +5661,14 @@ fn monospace_cluster_preserves_rtl_pen_order() {
 }
 
 #[test]
-fn proportional_cluster_preserves_fractional_and_negative_mark_offsets() {
-    // CoreText (`ResolvedFontAdvance::IntegerPerGlyph`) always follows GNU
-    // `macfont_shape` (`src/macfont.m:3223-3229`), rounding both glyph advances
-    // (`lround(7.392) = 7`) and horizontal offsets (`lround(0.9) = 1`,
-    // `lround(-7.2) = -7`), placing glyphs at `[0 + 1, 7 + (-7), 14 + 0] = [1, 0, 14]`.
-    {
-        let (mut svc, family, font_id) =
-            dual_width_fixed_pitch_service(FontBackendKind::CoreText, 90);
+fn proportional_cluster_rounds_advances_and_negative_mark_offsets() {
+    // Every GNU Emacs 31.1 backend (`src/hbfont.c:595-597`,
+    // `src/macfont.m:3223-3229`, `src/w32uniscribe.c:303, 512`) rounds both
+    // glyph advances (`lround(7.392) = 7`) and horizontal offsets
+    // (`lround(0.9) = 1`, `lround(-7.2) = -7`), placing glyphs at
+    // `[0 + 1, 7 + (-7), 14 + 0] = [1, 0, 14]`.
+    for backend in [FontBackendKind::CoreText, FontBackendKind::Fontconfig] {
+        let (mut svc, family, font_id) = dual_width_fixed_pitch_service(backend, 90);
         let positions = [(0.0, 0.9), (7.0, -7.2), (14.0, 0.0)];
         svc.shaper = Box::new(PositionedClusterShaper(
             positions
@@ -5701,38 +5700,6 @@ fn proportional_cluster_preserves_fractional_and_negative_mark_offsets() {
                 .map(|glyph| glyph.x_advance)
                 .collect::<Vec<_>>(),
             vec![7.0, 7.0, 7.0]
-        );
-    }
-
-    // Fontconfig (`ResolvedFontAdvance::PerGlyph`) preserves subpixel offsets
-    // on non-macOS hosts.
-    if !cfg!(target_os = "macos") {
-        let (mut svc, family, font_id) =
-            dual_width_fixed_pitch_service(FontBackendKind::Fontconfig, 90);
-        let positions = [(0.0, 0.9), (7.0, -7.2), (14.0, 0.0)];
-        svc.shaper = Box::new(PositionedClusterShaper(
-            positions
-                .into_iter()
-                .enumerate()
-                .map(|(index, (pen_x, offset_x))| ShapedGlyph {
-                    font_id,
-                    glyph_id: 1,
-                    x: cosmic_text::SubpixelBin::new(pen_x + offset_x).0 as f32,
-                    position: ShapedGlyphPosition { pen_x, offset_x },
-                    y: 0.0,
-                    x_advance: 7.392,
-                    cluster_start: index,
-                    cluster_end: index + 1,
-                })
-                .collect(),
-        ));
-        let (glyphs, fonts) = svc
-            .resolved_glyphs_for_cluster("abc", &family, 400, false, 14.0)
-            .unwrap();
-        assert_eq!(fonts[0].glyph_advance, ResolvedFontAdvance::PerGlyph);
-        assert_eq!(
-            glyphs.iter().map(|glyph| glyph.x).collect::<Vec<_>>(),
-            vec![1.0, -1.0, 14.0]
         );
     }
 }
@@ -5821,6 +5788,64 @@ fn issue_1140_coretext_fractional_advance_font_matches_frame_char_width() {
             shaped.last().expect("last glyph").x,
             expected_cell * 99.0,
             "final glyph x must sit on exact integer grid at {size}pt"
+        );
+    }
+}
+
+/// GNU Emacs 31.1 rounds every glyph advance and shaped offset to integer pixels
+/// across all font drivers: Linux (`src/ftcrfont.c:103`, `src/hbfont.c:595-597`),
+/// macOS (`src/macfont.m:1290, 1300, 3223-3229`), and Windows (`src/w32font.c`,
+/// `src/w32uniscribe.c:303, 512`). Non-fixed-pitch fonts (`spacing = 90`,
+/// `ProportionalOrDual`) must publish `ResolvedFontAdvance::IntegerPerGlyph` and
+/// produce integer `lround` advances on every backend, not only CoreText/macOS.
+#[test]
+fn all_backends_non_fixed_pitch_publish_integer_per_glyph_and_lround_shaped_runs() {
+    for backend in [
+        FontBackendKind::Fontconfig,
+        FontBackendKind::CoreText,
+        FontBackendKind::DirectWrite,
+    ] {
+        let (mut svc, family, font_id) = dual_width_fixed_pitch_service(backend, 90);
+        let selection = RealizedFaceFontSelection::new(&family, 400, false, 12.0);
+        let materialized = svc
+            .materialized_font_for_realized_face_char('x', selection)
+            .unwrap_or_else(|| panic!("{backend:?} dual-width font materializes"));
+        assert_eq!(
+            materialized.font.glyph_advance,
+            ResolvedFontAdvance::IntegerPerGlyph,
+            "{backend:?} non-fixed-pitch font must publish IntegerPerGlyph"
+        );
+
+        let positions = [(0.0, 0.9), (7.392, -7.2), (14.784, 0.0)];
+        svc.shaper = Box::new(PositionedClusterShaper(
+            positions
+                .into_iter()
+                .enumerate()
+                .map(|(index, (pen_x, offset_x))| ShapedGlyph {
+                    font_id,
+                    glyph_id: 1,
+                    x: cosmic_text::SubpixelBin::new(pen_x + offset_x).0 as f32,
+                    position: ShapedGlyphPosition { pen_x, offset_x },
+                    y: 0.0,
+                    x_advance: 7.392,
+                    cluster_start: index,
+                    cluster_end: index + 1,
+                })
+                .collect(),
+        ));
+        let (glyphs, fonts) = svc
+            .resolved_glyphs_for_cluster("abc", &family, 400, false, 12.0)
+            .unwrap();
+        assert_eq!(fonts[0].glyph_advance, ResolvedFontAdvance::IntegerPerGlyph);
+        assert_eq!(
+            glyphs.iter().map(|g| g.x_advance).collect::<Vec<_>>(),
+            vec![7.0, 7.0, 7.0],
+            "{backend:?} shaped advances must be GNU lround integers"
+        );
+        assert_eq!(
+            glyphs.iter().map(|g| g.x).collect::<Vec<_>>(),
+            vec![1.0, 0.0, 14.0],
+            "{backend:?} shaped x positions must sum integer advances + lround offsets"
         );
     }
 }
@@ -7698,7 +7723,6 @@ fn with_query_context_restores_device_scale_and_rescale_rules() {
 fn resolved_face_printable_ascii_advances_reuses_advances_and_refreshes_vertical() {
     use crate::display_row::builder::PrintableAsciiAdvances;
     use crate::display_row::face_state::DisplayRowMeasurementMode;
-    use crate::glyph_advance::GlyphAdvanceQuantization;
 
     let mut svc = make_svc();
     let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 14.0);
@@ -7718,12 +7742,8 @@ fn resolved_face_printable_ascii_advances_reuses_advances_and_refreshes_vertical
     svc.resolved_face_font_cache.remove(&key);
     svc.face_metrics_mru.clear();
 
-    let advance_key = PrintableAsciiAdvanceKey::new(
-        8.0,
-        8.0,
-        DisplayRowMeasurementMode::LogicalCells,
-        GlyphAdvanceQuantization::PreserveLogicalPixels,
-    );
+    let advance_key =
+        PrintableAsciiAdvanceKey::new(8.0, 8.0, DisplayRowMeasurementMode::LogicalCells);
 
     let mut compute_calls = 0usize;
     let (_, first_vertical) =
@@ -7818,12 +7838,8 @@ fn resolved_face_printable_ascii_advances_reuses_advances_and_refreshes_vertical
     assert_eq!(missing_second, CachedAsciiVerticalMetrics::Resolved(None));
 
     // A different `advance_key` must invalidate and recompute advances.
-    let other_key = PrintableAsciiAdvanceKey::new(
-        9.0,
-        9.0,
-        DisplayRowMeasurementMode::ConcreteFont,
-        GlyphAdvanceQuantization::PreserveLogicalPixels,
-    );
+    let other_key =
+        PrintableAsciiAdvanceKey::new(9.0, 9.0, DisplayRowMeasurementMode::ConcreteFont);
     let (_, fourth_vertical) =
         svc.resolved_face_printable_ascii_advances(selection, other_key, |widths| {
             compute_calls += 1;

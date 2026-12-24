@@ -630,7 +630,7 @@ fn coretext_opened_identity_resolves_ttc_strictly_by_postscript_name_and_evicts_
 /// to integer pixels via `lround` (with monospace multi-cell snapping via
 /// `macfont_monospace_width_multiplier`). Layout character widths and emitted
 /// simple-copy glyphs must agree with opened CoreText metrics for both
-/// monospace and proportional fonts, and non-CoreText file-backed `PerGlyph`
+/// monospace and proportional fonts, and non-CoreText file-backed `IntegerPerGlyph`
 /// fonts must apply the same integer rounding.
 #[test]
 fn coretext_layout_and_opened_identity_share_lround_advances() {

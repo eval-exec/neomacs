@@ -3,7 +3,6 @@ use super::*;
 use crate::display_row::face_state::{
     DisplayRowFace, DisplayRowGlyphMeasurer, DisplayRowMeasurementMode,
 };
-use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::neovm_bridge::ResolvedFace;
 use std::cell::Cell;
 
@@ -20,7 +19,6 @@ fn fixed_terminal_capability_requires_no_font_logical_mode_and_valid_face() {
         &faces,
         None,
         8.0,
-        GlyphAdvanceQuantization::SnapToIntegerPixels,
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -45,7 +43,6 @@ fn fixed_terminal_capability_requires_no_font_logical_mode_and_valid_face() {
         &faces,
         None,
         8.0,
-        GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::ConcreteFont,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -59,7 +56,6 @@ fn fixed_terminal_capability_requires_no_font_logical_mode_and_valid_face() {
         &faces,
         Some(&mut fonts),
         8.0,
-        GlyphAdvanceQuantization::SnapToIntegerPixels,
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -89,7 +85,6 @@ fn fixed_terminal_fractional_face_width_preserves_wide_glyphs_and_clipping() {
             &faces,
             None,
             8.0,
-            GlyphAdvanceQuantization::SnapToIntegerPixels,
             DisplayRowMeasurementMode::LogicalCells,
             crate::types::OverlineMargin::GNU_DEFAULT,
         );
@@ -171,7 +166,6 @@ fn fixed_terminal_capability_is_once_per_item_and_keeps_tab_callback_path() {
             &faces,
             None,
             8.0,
-            GlyphAdvanceQuantization::SnapToIntegerPixels,
             DisplayRowMeasurementMode::LogicalCells,
             crate::types::OverlineMargin::GNU_DEFAULT,
         ),
@@ -333,7 +327,6 @@ fn fixed_terminal_special_kinds_keep_existing_emission_and_lookup_rules() {
                 &faces,
                 None,
                 8.0,
-                GlyphAdvanceQuantization::SnapToIntegerPixels,
                 DisplayRowMeasurementMode::LogicalCells,
                 crate::types::OverlineMargin::GNU_DEFAULT,
             ),
@@ -361,7 +354,6 @@ fn fixed_terminal_special_kinds_keep_existing_emission_and_lookup_rules() {
             &faces,
             None,
             8.0,
-            GlyphAdvanceQuantization::SnapToIntegerPixels,
             DisplayRowMeasurementMode::LogicalCells,
             crate::types::OverlineMargin::GNU_DEFAULT,
         ),
@@ -393,7 +385,6 @@ fn fixed_terminal_missing_face_keeps_row_fallback_geometry() {
         &faces,
         None,
         8.0,
-        GlyphAdvanceQuantization::SnapToIntegerPixels,
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -461,64 +452,12 @@ fn fixed_terminal_snapshot(
 }
 
 #[test]
-fn fixed_terminal_final_geometry_matches_character_path_for_distinct_fallbacks_and_quantization() {
-    for (face_width, row_width, measurer_fallback, quantization, expected_widths) in [
-        (
-            8.4,
-            10.4,
-            6.0,
-            GlyphAdvanceQuantization::SnapToIntegerPixels,
-            [10.0, 21.0],
-        ),
-        (
-            8.4,
-            10.4,
-            6.0,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
-            [10.4, 20.8],
-        ),
-        (
-            8.4,
-            10.4,
-            13.4,
-            GlyphAdvanceQuantization::SnapToIntegerPixels,
-            [13.0, 27.0],
-        ),
-        (
-            8.4,
-            10.4,
-            13.4,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
-            [13.4, 26.8],
-        ),
-        (
-            0.0,
-            8.0,
-            11.4,
-            GlyphAdvanceQuantization::SnapToIntegerPixels,
-            [11.0, 23.0],
-        ),
-        (
-            0.0,
-            8.0,
-            11.4,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
-            [11.4, 22.8],
-        ),
-        (
-            0.0,
-            8.0,
-            4.2,
-            GlyphAdvanceQuantization::SnapToIntegerPixels,
-            [8.0, 16.0],
-        ),
-        (
-            0.0,
-            8.0,
-            4.2,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
-            [8.0, 16.0],
-        ),
+fn fixed_terminal_final_geometry_matches_character_path_for_distinct_fallbacks() {
+    for (face_width, row_width, measurer_fallback, expected_widths) in [
+        (8.4, 10.4, 6.0, [10.0, 21.0]),
+        (8.4, 10.4, 13.4, [13.0, 27.0]),
+        (0.0, 8.0, 11.4, [11.0, 23.0]),
+        (0.0, 8.0, 4.2, [8.0, 16.0]),
     ] {
         let faces = [face_with_width(face_width)];
         let mut fixed = RecordingLogical {
@@ -526,7 +465,6 @@ fn fixed_terminal_final_geometry_matches_character_path_for_distinct_fallbacks_a
                 &faces,
                 None,
                 measurer_fallback,
-                quantization,
                 DisplayRowMeasurementMode::LogicalCells,
                 crate::types::OverlineMargin::GNU_DEFAULT,
             ),
@@ -539,7 +477,6 @@ fn fixed_terminal_final_geometry_matches_character_path_for_distinct_fallbacks_a
                 &faces,
                 None,
                 measurer_fallback,
-                quantization,
                 DisplayRowMeasurementMode::LogicalCells,
                 crate::types::OverlineMargin::GNU_DEFAULT,
             ),
@@ -590,7 +527,6 @@ fn fixed_terminal_stored_explicit_per_char_plan_keeps_capability_and_default_non
             &faces,
             None,
             8.0,
-            GlyphAdvanceQuantization::SnapToIntegerPixels,
             DisplayRowMeasurementMode::LogicalCells,
             crate::types::OverlineMargin::GNU_DEFAULT,
         ),
@@ -725,7 +661,6 @@ fn fixed_terminal_short_empty_special_and_rejected_items_preserve_callback_geome
                 &faces,
                 None,
                 8.0,
-                GlyphAdvanceQuantization::SnapToIntegerPixels,
                 DisplayRowMeasurementMode::LogicalCells,
                 crate::types::OverlineMargin::GNU_DEFAULT,
             ),
@@ -738,7 +673,6 @@ fn fixed_terminal_short_empty_special_and_rejected_items_preserve_callback_geome
                 &faces,
                 None,
                 8.0,
-                GlyphAdvanceQuantization::SnapToIntegerPixels,
                 DisplayRowMeasurementMode::LogicalCells,
                 crate::types::OverlineMargin::GNU_DEFAULT,
             ),

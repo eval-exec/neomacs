@@ -916,12 +916,9 @@ impl<'de> serde::Deserialize<'de> for FontAdvancePx {
     }
 }
 
-/// Horizontal-advance contract for one exact realized font.
-///
-/// Proportional fonts retain each glyph's own advance. Fixed-cell bitmap
-/// fonts reserve exactly one cell; monospace outline fonts may contain wide
-/// GNU `lround`-style integer pixel rounding (`src/macfont.m:1290, 1300, 3229`),
-/// normalizing `-0.0` to `+0.0`.
+/// GNU `lround`-style integer pixel rounding (`src/ftcrfont.c:103`,
+/// `src/hbfont.c:595-597`, `src/macfont.m:1290, 1300, 3229`,
+/// `src/w32dwrite.c`), normalizing `-0.0` to `+0.0`.
 #[inline]
 #[must_use]
 pub fn round_integer_advance_px(advance: f32) -> f32 {
@@ -935,23 +932,32 @@ pub fn round_integer_advance_px(advance: f32) -> f32 {
 
 /// Horizontal advance contract for a resolved font.
 ///
-/// Monospace fonts align glyphs onto cell multiples while preserving wide
-/// CJK characters, ligatures, and zero-width marks. Their glyph advances must
-/// retain those distinctions. Layout publishes the policy once for rendering.
+/// Every GNU Emacs 31.1 font driver emits integer pixel layout advances
+/// (`struct font_metrics { short width; }` in `src/font.h:414-417`):
+/// - `IntegerPerGlyph`: round each glyph's advance to an integer pixel via
+///   `lround`, used for proportional, dual-width, and non-fixed-pitch fonts
+///   across Linux, macOS, and Windows so layout and renderer advances agree
+///   with integer `frame-char-width`. Subpixel sharpness remains strictly a
+///   raster/atlas detail (`SubpixelBin` / `width_frac`), never layout drift.
+/// - `FixedCell`: fixed bitmap strikes reserve exactly one cell per glyph.
+/// - `MonospaceCells`: monospace outline fonts align single-cell glyphs and
+///   multi-cell ligatures/CJK onto cell multiples while preserving zero-width
+///   marks.
+///
+/// Layout publishes the policy once for rendering.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub enum ResolvedFontAdvance {
+    /// GNU `lround` integer per-glyph advance (`src/ftcrfont.c:103`,
+    /// `src/hbfont.c:595-597`, `src/macfont.m:1290, 1300, 3229`,
+    /// `src/w32font.c`, `src/w32uniscribe.c:303, 512`).
     #[default]
-    PerGlyph,
-    /// GNU macfont (`src/macfont.m:1290, 1300, 3229`): round every glyph
-    /// advance to an integer pixel via `lround`, used on macOS/CoreText for
-    /// non-fixed-pitch fonts (proportional fonts, variable monospace fonts, and
-    /// Nerd Fonts with `post.isFixedPitch = 0`) so layout and renderer advances
-    /// agree with integer `frame-char-width`.
+    #[serde(alias = "PerGlyph")]
     IntegerPerGlyph,
     FixedCell(FontAdvancePx),
-    /// GNU macfont: preserve glyph widths and align integral multi-cell glyphs.
+    /// GNU monospace cell grid: preserve glyph widths and align integral
+    /// multi-cell glyphs.
     MonospaceCells(FontAdvancePx),
 }
 
@@ -960,20 +966,19 @@ impl ResolvedFontAdvance {
     pub fn fixed_cell(advance_px: f32) -> Self {
         FontAdvancePx::new(advance_px)
             .map(Self::FixedCell)
-            .unwrap_or(Self::PerGlyph)
+            .unwrap_or(Self::IntegerPerGlyph)
     }
 
     #[must_use]
     pub fn monospace_cells(advance_px: f32) -> Self {
         FontAdvancePx::new(advance_px)
             .map(Self::MonospaceCells)
-            .unwrap_or(Self::PerGlyph)
+            .unwrap_or(Self::IntegerPerGlyph)
     }
 
     #[must_use]
     pub fn resolve(self, measured_advance_px: f32) -> f32 {
         match self {
-            Self::PerGlyph => measured_advance_px,
             Self::IntegerPerGlyph => round_integer_advance_px(measured_advance_px),
             Self::FixedCell(advance_px) => advance_px.get(),
             Self::MonospaceCells(cell) => {
@@ -993,7 +998,7 @@ impl ResolvedFontAdvance {
                     // the hinting delta.
                     cell.get()
                 } else {
-                    measured_advance_px.round()
+                    round_integer_advance_px(measured_advance_px)
                 }
             }
         }
@@ -1002,7 +1007,7 @@ impl ResolvedFontAdvance {
     #[must_use]
     pub fn cell_advance_px(self) -> Option<f32> {
         match self {
-            Self::PerGlyph | Self::IntegerPerGlyph => None,
+            Self::IntegerPerGlyph => None,
             Self::FixedCell(advance_px) | Self::MonospaceCells(advance_px) => {
                 Some(advance_px.get())
             }

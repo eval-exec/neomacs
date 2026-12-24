@@ -6,7 +6,6 @@ use crate::display_row::face_state::{
     DisplayRowMeasurementPolicy, stable_face_id_for_resolved,
 };
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
-use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::row_layout::program::{RowProgram, RowProgramGeometry, RowProgramLimits};
 
 fn pinned_unicode_catalog() -> crate::font::metrics::test_catalog::TestFontCatalog {
@@ -115,7 +114,6 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
         &faces,
         realizer.font_metrics_service_mut(),
         metrics.char_width(),
-        GlyphAdvanceQuantization::PreserveLogicalPixels,
         mode,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
