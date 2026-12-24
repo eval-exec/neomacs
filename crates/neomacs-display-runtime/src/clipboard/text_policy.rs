@@ -3,8 +3,8 @@
 //!
 //! Three backends can answer a text read — the native Wayland `wl_data_device`
 //! / `zwp_primary_selection_device_v1` backend, the `ext-data-control-v1`
-//! fallback, and arboard (X11, macOS, and Windows) — and they must all answer
-//! it in one vocabulary (`SelectionValue`):
+//! fallback, and arboard (Linux fallback and non-macOS Unix) — and they must
+//! all answer it in one vocabulary (`SelectionValue`):
 //!
 //! * own selections on Linux return already-decoded verbatim text
 //!   (`SelectionValue::Decoded`), paired with `lisp/term/neo-win.el`'s local
@@ -27,13 +27,14 @@
 use crate::thread_comm::ClipboardSelection;
 #[cfg(target_os = "linux")]
 use neomacs_display_protocol::ForeignSelectionEncoding;
-use neomacs_display_protocol::SelectionValue;
+use neomacs_display_protocol::{
+    SelectionAbsence, SelectionExistence, SelectionReply, SelectionValue,
+};
 
 /// Why a backend error produced no text: a recognized absence, not a failure.
 ///
 /// Classifiers answer `Some` for these and `None` for a real error, so the
 /// name matches the side of the `Option` it appears on.
-#[cfg(any(not(target_os = "macos"), test))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TextAbsence {
     /// The backend cannot tell "no owner" from "unreadable contents": it
@@ -43,7 +44,6 @@ pub(super) enum TextAbsence {
     Indeterminate,
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
 impl From<TextAbsence> for TextRead {
     fn from(absence: TextAbsence) -> Self {
         match absence {
@@ -53,18 +53,18 @@ impl From<TextAbsence> for TextRead {
 }
 
 /// What a best-available text read produced.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum TextRead {
     /// An owner published selection data (possibly empty).
     Text(SelectionValue),
     /// No selection owner.
+    #[cfg(all(test, target_os = "linux"))]
     NoSelection,
     /// An owner exists, but it offers none of the text MIMEs this backend reads.
     ///
     /// Only a Wayland backend can tell this apart from `NoSelection`, so the
     /// variant exists only on a platform that has one.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(test, target_os = "linux"))]
     TargetUnavailable,
     /// This client has not been sent the selection, so it cannot see whether
     /// one exists.  A Wayland compositor sends selection offers only to a
@@ -72,7 +72,7 @@ pub(super) enum TextRead {
     /// is unfocused, the data device has nothing to read (#889).  That is a
     /// normal state at startup, not a failed read, and the data-control
     /// reader, which needs no focus, may still answer.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(test, target_os = "linux"))]
     NotObservable,
     /// The backend cannot tell "no owner" from "unreadable contents"; see
     /// `TextAbsence::Indeterminate`.
@@ -80,6 +80,32 @@ pub(super) enum TextRead {
 }
 
 impl TextRead {
+    pub(super) fn into_reply(self) -> SelectionReply {
+        match self {
+            Self::Text(value) => SelectionReply::Data(value),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::NoSelection => SelectionReply::Absent(SelectionAbsence::NoSelection),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TargetUnavailable => SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
+            #[cfg(all(test, target_os = "linux"))]
+            Self::NotObservable => SelectionReply::Absent(SelectionAbsence::NotObservable),
+            Self::Indeterminate => SelectionReply::Absent(SelectionAbsence::Indeterminate),
+        }
+    }
+
+    pub(super) fn existence(&self) -> SelectionExistence {
+        match self {
+            Self::Text(_) => SelectionExistence::Present,
+            #[cfg(all(test, target_os = "linux"))]
+            Self::NoSelection => SelectionExistence::Absent,
+            #[cfg(all(test, target_os = "linux"))]
+            Self::TargetUnavailable => SelectionExistence::Unknown,
+            Self::Indeterminate => SelectionExistence::Unknown,
+            #[cfg(all(test, target_os = "linux"))]
+            Self::NotObservable => SelectionExistence::Unknown,
+        }
+    }
+
     /// The answer the evaluator-facing wire carries: selection value, or
     /// `None` for any absence.  The absence reasons stay distinct inside the
     /// runtime so callers can tell "nothing is selected" from "something is
@@ -163,7 +189,6 @@ impl TextMime {
 /// never name a specific absence and maps to `Indeterminate`.  Every other
 /// variant is a real failure.  (`Error` is `#[non_exhaustive]`, so the
 /// catch-all is required.)
-#[cfg(any(not(target_os = "macos"), test))]
 pub(super) fn classify_arboard(err: &arboard::Error) -> Option<TextAbsence> {
     match err {
         arboard::Error::ContentNotAvailable => Some(TextAbsence::Indeterminate),

@@ -33,8 +33,6 @@ mod macos_menu_bar;
 mod macos_menu_bar_slots;
 #[cfg(any(target_os = "macos", test))]
 mod macos_monitors;
-#[cfg(all(target_os = "macos", test))]
-pub(crate) mod macos_pasteboard;
 #[cfg(target_os = "macos")]
 mod macos_quit_redirect;
 #[cfg(target_os = "macos")]

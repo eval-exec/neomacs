@@ -244,6 +244,7 @@ fn live_backend_satisfies_the_text_contract() {
     if std::env::var_os("NEOMACS_CLIPBOARD_LIVE_TEST").is_none() {
         return;
     }
-    let mut backend = ArboardClipboard::new().expect("system clipboard should open");
+    let mut backend =
+        platform::live_backend_for_contract_test().expect("system clipboard backend should open");
     assert_contract(&mut backend);
 }
