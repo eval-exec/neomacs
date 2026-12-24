@@ -99,3 +99,86 @@ fn restored_dirty_property_writes_rebuild_the_exact_content_digest() {
         assert!(!restored.content_dirty.get());
     }
 }
+
+/// Mix rendered, unrendered and `category` writes with moves and text edits,
+/// so writes land both on a live running sum and on a dirty one. The running
+/// digest must equal a full walk after every step.
+#[test]
+fn digest_matches_a_full_walk_across_rendered_and_unrendered_writes() {
+    crate::test_utils::init_test_tracing();
+    let mut list = OverlayList::new();
+    let overlays: Vec<Value> = (0..8)
+        .map(|index| {
+            let overlay = accounting_overlay(index * 10, index * 10 + 5, Value::NIL);
+            list.insert_overlay(overlay);
+            overlay
+        })
+        .collect();
+    let writes = [
+        ("face", Value::symbol("bold")),
+        ("evaporate", Value::T),
+        ("help-echo", Value::string("unrendered")),
+        ("neomacs-cursor-effect", Value::T),
+        ("category", Value::symbol("some-category")),
+        ("lsp-diagnostic", Value::fixnum(1)),
+        ("face", Value::symbol("italic")),
+        ("category", Value::NIL),
+        ("keymap", Value::NIL),
+        ("priority", Value::fixnum(5)),
+    ];
+    for (step, (property, value)) in writes.iter().cycle().take(60).enumerate() {
+        let overlay = overlays[step % overlays.len()];
+        if step % 7 == 3 {
+            list.adjust_for_insert_at_emacs_byte_pos(emacs_byte_pos(1), emacs_byte_len(1), false);
+        }
+        // Writes and moves made here see a dirty sum on the edit steps.
+        list.overlay_put(overlay, Value::symbol(*property), *value)
+            .unwrap();
+        list.move_overlay_to_emacs_byte_range(overlay, emacs_byte_range(step, step + 9));
+        let expected = list.content_digest_from_scratch_for_test();
+        assert_eq!(
+            list.content_digest(),
+            expected,
+            "step {step}: {property} write drifted from a full walk"
+        );
+    }
+}
+
+/// Hashing an overlay follows its whole rendered plist, so a write only pays
+/// for it when the running digest can change.
+#[test]
+fn writes_hash_only_when_the_running_digest_can_change() {
+    crate::test_utils::init_test_tracing();
+    let overlay = accounting_overlay(10, 20, Value::NIL);
+    let mut list = OverlayList::new();
+    list.insert_overlay(overlay);
+    let _ = list.content_digest();
+    let _ = take_overlay_content_component_hash_count();
+
+    list.overlay_put(overlay, Value::symbol("lsp-diagnostic"), Value::fixnum(1))
+        .unwrap();
+    assert_eq!(
+        take_overlay_content_component_hash_count(),
+        0,
+        "redisplay never reads this property"
+    );
+
+    list.overlay_put(overlay, Value::symbol("face"), Value::symbol("bold"))
+        .unwrap();
+    assert_eq!(
+        take_overlay_content_component_hash_count(),
+        2,
+        "the old component comes out and the new one goes in"
+    );
+
+    list.adjust_for_insert_at_emacs_byte_pos(emacs_byte_pos(1), emacs_byte_len(1), false);
+    list.overlay_put(overlay, Value::symbol("face"), Value::symbol("italic"))
+        .unwrap();
+    list.move_overlay_to_emacs_byte_range(overlay, emacs_byte_range(1, 5));
+    assert!(list.detach_overlay(overlay));
+    assert_eq!(
+        take_overlay_content_component_hash_count(),
+        0,
+        "the next digest rebuilds a dirty sum from scratch"
+    );
+}

@@ -17,7 +17,7 @@ use crate::buffer::BufferId;
 use neovm_value::error::Flow;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::heap_types::OverlayData;
-use neovm_value::intern::SymId;
+use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::plist;
 use neovm_value::value::scratch_bridge::{
     push_scratch_gc_root, restore_scratch_gc_roots, save_scratch_gc_roots,
@@ -332,6 +332,16 @@ pub(crate) fn reset_overlay_content_component_scan_count() {
 #[cfg(test)]
 pub(crate) fn overlay_content_component_scan_count() -> usize {
     OVERLAY_CONTENT_COMPONENT_SCANS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Every overlay hashed, by a rebuild or by an incremental update.
+#[cfg(test)]
+static OVERLAY_CONTENT_COMPONENT_HASHES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn take_overlay_content_component_hash_count() -> usize {
+    OVERLAY_CONTENT_COMPONENT_HASHES.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
 #[cfg(test)]
@@ -2143,10 +2153,12 @@ impl OverlayList {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn detach_overlay(&mut self, overlay: Value) -> bool {
-        let component = self.overlay_content_component(overlay);
+        let component = self.tracked_content_component(overlay, self.index.range(overlay));
         if self.index_mut().detach(overlay).is_some() {
             self.forget_snapshot_copy(overlay);
-            self.subtract_overlay_content_component(component);
+            if let Some(component) = component {
+                self.subtract_overlay_content_component(component);
+            }
             true
         } else {
             false
@@ -2228,7 +2240,14 @@ impl OverlayList {
         // Membership and positions stay fixed through hashing, key accounting
         // and snapshot mirroring; resolve them once for the whole write.
         let range = self.index.range(overlay);
-        let previous_component = Self::overlay_content_component_at_range(overlay, range);
+        // A property redisplay never reads cannot move the digest, so its
+        // write leaves this overlay's component alone.
+        let previous_component = match OverlayPropertyRelevance::of(prop) {
+            OverlayPropertyRelevance::Unrendered => None,
+            OverlayPropertyRelevance::Rendered | OverlayPropertyRelevance::CategoryIndirection => {
+                self.tracked_content_component(overlay, range)
+            }
+        };
         let (changed, plist_replaced, prev_value) = overlay
             .with_overlay_data_mut(|data| {
                 let (plist, changed, prev_value) = overlay_plist_put(data.plist, prop, value);
@@ -2256,8 +2275,8 @@ impl OverlayList {
             } else {
                 self.index.bump_generation();
             }
-            self.subtract_overlay_content_component(previous_component);
-            if !self.content_dirty.get() {
+            if let Some(previous_component) = previous_component {
+                self.subtract_overlay_content_component(previous_component);
                 self.add_computed_overlay_content_component(
                     Self::overlay_content_component_at_range(overlay, range),
                 );
@@ -2336,7 +2355,7 @@ impl OverlayList {
         overlay: Value,
         range: EmacsByteRange,
     ) {
-        let previous_component = self.overlay_content_component(overlay);
+        let previous_component = self.tracked_content_component(overlay, self.index.range(overlay));
         if self.index_mut().move_to(overlay, range).is_none() {
             return;
         }
@@ -2345,7 +2364,10 @@ impl OverlayList {
             data.end = range.end().get();
         });
         self.bump_snapshot_copy_revision(overlay);
-        self.replace_overlay_content_component(previous_component, overlay);
+        if let Some(previous_component) = previous_component {
+            self.subtract_overlay_content_component(previous_component);
+            self.add_overlay_content_component(overlay);
+        }
         // GNU Emacs drops empty overlays created by move-overlay when
         // `evaporate' is non-nil. Minibuffer shadow overlays depend on this
         // to avoid leaking stale before/after-strings into later prompts.
@@ -2553,9 +2575,17 @@ impl OverlayList {
         }
     }
 
-    fn replace_overlay_content_component(&self, previous: OverlayContentComponent, overlay: Value) {
-        self.subtract_overlay_content_component(previous);
-        self.add_overlay_content_component(overlay);
+    /// The component `overlay` contributes to the running sum, taken before a
+    /// mutation so the caller can subtract it afterwards. `None` while the sum
+    /// is dirty: the next digest rebuilds it from scratch, so there is nothing
+    /// to maintain and no reason to hash.
+    fn tracked_content_component(
+        &self,
+        overlay: Value,
+        range: Option<EmacsByteRange>,
+    ) -> Option<OverlayContentComponent> {
+        (!self.content_dirty.get())
+            .then(|| Self::overlay_content_component_at_range(overlay, range))
     }
 
     /// One overlay's contribution to the commutative content hash: its
@@ -2575,7 +2605,8 @@ impl OverlayList {
     ) -> OverlayContentComponent {
         use std::hash::Hasher;
 
-        let properties = DisplayOverlayProperties::intern();
+        #[cfg(test)]
+        OVERLAY_CONTENT_COMPONENT_HASHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut hasher = rustc_hash::FxHasher::default();
         hasher.write_u64(range.map_or(u64::MAX, |range| range.start().get() as u64));
         hasher.write_u64(range.map_or(u64::MAX, |range| range.end().get() as u64));
@@ -2594,7 +2625,7 @@ impl OverlayList {
             if !rest.is_cons() {
                 break;
             }
-            match properties.classify(key) {
+            match OverlayPropertyRelevance::of(key) {
                 OverlayPropertyRelevance::CategoryIndirection => {
                     return OverlayContentComponent::CategoryIndirection;
                 }
@@ -3892,50 +3923,35 @@ enum OverlayPropertyRelevance {
 /// there has to be added here. `help-echo` is deliberately absent: the layout
 /// engine names it only in its own tests, and mouse highlight re-reads overlays
 /// live rather than consulting the glyph matrix.
-struct DisplayOverlayProperties {
-    rendered: [Value; 12],
-    category: Value,
-}
+///
+/// Fixed `WellKnown` identities, as GNU compares against `Qface` and friends:
+/// no obarray lookup, and nothing a pdump load can make stale.
+const RENDERED_OVERLAY_PROPERTIES: [WellKnown; 12] = [
+    WellKnown::Face,
+    WellKnown::Display,
+    WellKnown::Invisible,
+    WellKnown::BeforeString,
+    WellKnown::AfterString,
+    WellKnown::LinePrefix,
+    WellKnown::WrapPrefix,
+    WellKnown::Priority,
+    WellKnown::Window,
+    WellKnown::Cursor,
+    WellKnown::MouseFace,
+    WellKnown::NeomacsCursorEffect,
+];
 
-impl DisplayOverlayProperties {
-    /// Interning once per digest costs thirteen obarray lookups per frame,
-    /// against one lookup per plist key if this were done per comparison.
-    /// Symbol ids are NOT cached across calls: a pdump load replaces the
-    /// interner, and a stale id here would silently classify every key as
-    /// unrendered.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    fn intern() -> Self {
-        Self {
-            rendered: [
-                Value::symbol("face"),
-                Value::symbol("display"),
-                Value::symbol("invisible"),
-                Value::symbol("before-string"),
-                Value::symbol("after-string"),
-                Value::symbol("line-prefix"),
-                Value::symbol("wrap-prefix"),
-                Value::symbol("priority"),
-                Value::symbol("window"),
-                Value::symbol("cursor"),
-                Value::symbol("mouse-face"),
-                Value::symbol("neomacs-cursor-effect"),
-            ],
-            category: Value::symbol("category"),
+impl OverlayPropertyRelevance {
+    #[inline]
+    fn of(key: Value) -> Self {
+        let is = |property: WellKnown| key.bits() == Value::symbol(property).bits();
+        if is(WellKnown::Category) {
+            Self::CategoryIndirection
+        } else if RENDERED_OVERLAY_PROPERTIES.into_iter().any(is) {
+            Self::Rendered
+        } else {
+            Self::Unrendered
         }
-    }
-
-    fn classify(&self, key: Value) -> OverlayPropertyRelevance {
-        if key.bits() == self.category.bits() {
-            return OverlayPropertyRelevance::CategoryIndirection;
-        }
-        if self
-            .rendered
-            .iter()
-            .any(|rendered| rendered.bits() == key.bits())
-        {
-            return OverlayPropertyRelevance::Rendered;
-        }
-        OverlayPropertyRelevance::Unrendered
     }
 }
 

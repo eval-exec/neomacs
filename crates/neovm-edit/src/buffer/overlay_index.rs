@@ -357,8 +357,7 @@ fn record_owner_query_for_test(index: &OverlayIndex) {
 
 #[inline]
 pub(super) fn category_property_bits() -> usize {
-    static BITS: OnceLock<usize> = OnceLock::new();
-    *BITS.get_or_init(|| Value::from_sym_id(neovm_value::intern::intern("category")).bits())
+    Value::symbol(neovm_value::intern::WellKnown::Category).bits()
 }
 
 #[inline]
