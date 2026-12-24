@@ -3,9 +3,14 @@
 //! - **X11**: sets or deletes the KDE/KWin/picom standard window property
 //!   `_KDE_NET_WM_BLUR_BEHIND_REGION` (empty `CARDINAL[32]` = blur full client
 //!   area behind transparent windows).
-//! - **Wayland**: Neomacs creates transparent surfaces (`with_transparent(true)`),
-//!   integrating natively with compositor-side blur rules (Hyprland, Wayfire,
-//!   SwayFX).
+//! - **Wayland**: calls `winit::window::Window::set_blur(bool)`, which binds
+//!   the standardized `ext_background_effect_manager_v1` protocol
+//!   (`ext-background-effect-v1`, used by KDE Plasma 6.6+/6.7+ KWin and Niri)
+//!   first and falls back to `org_kde_kwin_blur_manager` for older Plasma
+//!   versions. Compositors without either protocol (e.g. Hyprland, Wayfire,
+//!   SwayFX) ignore the request cleanly while Neomacs's transparent surface
+//!   (`with_transparent(true)`) still integrates with compositor-side blur
+//!   rules.
 
 use super::super::controller::BackdropBlurOutcome;
 use neomacs_display_protocol::OsBackdropBlur;
@@ -32,6 +37,31 @@ impl X11BlurAction {
     }
 }
 
+/// Pure Wayland blur action derived from [`OsBackdropBlur`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WaylandBlurAction {
+    Disable,
+    Enable,
+}
+
+impl WaylandBlurAction {
+    pub(super) const fn from_blur(blur: OsBackdropBlur) -> Self {
+        match blur {
+            OsBackdropBlur::Disabled => Self::Disable,
+            OsBackdropBlur::Auto | OsBackdropBlur::Material(_) | OsBackdropBlur::Radius(_) => {
+                Self::Enable
+            }
+        }
+    }
+
+    pub(super) const fn as_winit_blur(self) -> bool {
+        match self {
+            Self::Disable => false,
+            Self::Enable => true,
+        }
+    }
+}
+
 pub(super) fn apply_backdrop_blur(
     window: &dyn Window,
     blur: OsBackdropBlur,
@@ -48,16 +78,19 @@ pub(super) fn apply_backdrop_blur(
             apply_x11_blur_property(handle.window.get(), X11BlurAction::from_blur(blur))
         }
         RawWindowHandle::Wayland(_) => {
-            if blur.is_enabled() {
-                tracing::debug!(
-                    ?blur,
-                    "Wayland transparent surface active; compositor blur rules apply when alpha-background < 100"
-                );
-            }
-            BackdropBlurOutcome::Applied
+            apply_wayland_blur(window, WaylandBlurAction::from_blur(blur))
         }
         _ => BackdropBlurOutcome::Applied,
     }
+}
+
+fn apply_wayland_blur(window: &dyn Window, action: WaylandBlurAction) -> BackdropBlurOutcome {
+    window.set_blur(action.as_winit_blur());
+    tracing::debug!(
+        ?action,
+        "Applied Wayland behind-window blur via winit (ext-background-effect-v1 / org_kde_kwin_blur_manager)"
+    );
+    BackdropBlurOutcome::Applied
 }
 
 fn apply_x11_blur_property(window_id: u32, action: X11BlurAction) -> BackdropBlurOutcome {
@@ -121,5 +154,24 @@ mod tests {
             X11BlurAction::from_blur(OsBackdropBlur::Radius(OsBlurRadius::DEFAULT)),
             X11BlurAction::SetFullWindowBlur
         );
+    }
+
+    #[test]
+    fn wayland_blur_action_maps_all_os_backdrop_variants() {
+        assert_eq!(
+            WaylandBlurAction::from_blur(OsBackdropBlur::Disabled),
+            WaylandBlurAction::Disable
+        );
+        assert!(!WaylandBlurAction::Disable.as_winit_blur());
+
+        for blur in [
+            OsBackdropBlur::Auto,
+            OsBackdropBlur::Material(OsBackdropMaterial::Acrylic),
+            OsBackdropBlur::Radius(OsBlurRadius::DEFAULT),
+        ] {
+            let action = WaylandBlurAction::from_blur(blur);
+            assert_eq!(action, WaylandBlurAction::Enable);
+            assert!(action.as_winit_blur());
+        }
     }
 }
