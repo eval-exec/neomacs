@@ -4,21 +4,15 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
 use std::process::{self, Command};
 use std::time::Duration;
 
-#[cfg(unix)]
-use std::sync::atomic::{AtomicI32, Ordering};
-#[cfg(unix)]
-use std::sync::{Arc, Mutex};
-
 use neovm_core::GNU_EMACS_VERSION;
 
-#[cfg(unix)]
-#[path = "../client_daemon.rs"]
-mod client_daemon;
+#[path = "neomacsclient/platform/mod.rs"]
+mod platform;
+
+use platform::TtyLifecycle;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum FrameRequest {
@@ -49,23 +43,13 @@ struct TtyIdentity {
     terminal_type: OsString,
 }
 
-/// Why the client could not identify its terminal.
+/// A client failure, split by the stderr contract it must satisfy.
 ///
 /// GNU's `find_tty` failures are fatal with its own exact wording:
 /// `message (true, "%s: could not get terminal name\n", progname); fail ();`
 /// (`lib-src/emacsclient.c:1136-1146`), where `fail` exits `EXIT_FAILURE`.
 /// Those keep [`ClientError::GnuFatal`] so stderr and the exit status match
 /// GNU; Neomacs-specific failures stay ordinary diagnostics.
-#[derive(Debug)]
-enum TtyIdentityError {
-    /// Exact GNU `find_tty` message; printed as `<progname>: <message>`.
-    GnuFatal(&'static str),
-    /// Neomacs diagnostic; printed with the historical `*ERROR*:` prefix.
-    #[cfg(any(not(unix), test))]
-    Message(String),
-}
-
-/// A client failure, split by the stderr contract it must satisfy.
 #[derive(Debug)]
 enum ClientError {
     /// GNU `find_tty`/`fail` wording: `<progname>: <message>`, exit 1.
@@ -81,54 +65,8 @@ impl From<String> for ClientError {
 }
 
 impl TtyIdentity {
-    #[cfg(unix)]
-    fn from_stdout() -> Result<Self, TtyIdentityError> {
-        use std::ffi::CStr;
-        use std::os::fd::AsRawFd;
-        use std::os::unix::ffi::{OsStrExt, OsStringExt};
-
-        // GNU find_tty reads the type and the name up front but checks the
-        // NAME first (lib-src/emacsclient.c:1139-1155): with stdout not a
-        // terminal and an absent TERM, GNU reports "could not get terminal name".
-        let terminal_type = env::var_os("TERM");
-        let mut device = vec![libc::c_char::default(); 1024];
-        let error =
-            unsafe { libc::ttyname_r(io::stdout().as_raw_fd(), device.as_mut_ptr(), device.len()) };
-        if error != 0 {
-            return Err(TtyIdentityError::GnuFatal("could not get terminal name"));
-        }
-        let device = unsafe { CStr::from_ptr(device.as_ptr()) }
-            .to_bytes()
-            .to_vec();
-        // GNU egetenv is getenv on POSIX (emacsclient.c:65), so an empty TERM
-        // is SET; only an absent variable is "please set the TERM variable".
-        let terminal_type = terminal_type.ok_or(TtyIdentityError::GnuFatal(
-            "please set the TERM variable to your terminal type",
-        ))?;
-        // GNU find_tty (emacsclient.c:1158-1168): a terminal inside an Emacs
-        // term buffer cannot be opened as a tty frame.
-        let in_emacs_term = env::var_os("INSIDE_EMACS").is_some_and(|value| {
-            value
-                .as_bytes()
-                .windows(b",term:".len())
-                .any(|window| window == b",term:")
-        });
-        if in_emacs_term && terminal_type.as_bytes().starts_with(b"eterm") {
-            return Err(TtyIdentityError::GnuFatal(
-                "opening a frame in an Emacs term buffer is not supported",
-            ));
-        }
-        Ok(Self {
-            device: OsString::from_vec(device),
-            terminal_type,
-        })
-    }
-
-    #[cfg(not(unix))]
-    fn from_stdout() -> Result<Self, TtyIdentityError> {
-        Err(TtyIdentityError::Message(
-            "creating a TTY frame is not supported on this platform".to_string(),
-        ))
+    fn from_stdout() -> Result<Self, ClientError> {
+        platform::tty_identity_from_stdout()
     }
 }
 
@@ -417,96 +355,7 @@ fn run_client(prog: &str, options: Options) -> Result<(), ClientError> {
         return run_tcp_client(prog, options, &server_file);
     }
 
-    #[cfg(unix)]
-    {
-        run_unix_client(prog, options)
-    }
-
-    // Native GNU Windows has no local-socket branch and tries the implicit
-    // server file (emacsclient.c:1710-1718).
-    #[cfg(windows)]
-    {
-        run_tcp_client(prog, options, "server")
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        Err(ClientError::Message(format!(
-            "{prog}: local socket mode is unsupported on this platform; use --server-file"
-        )))
-    }
-}
-
-#[cfg(unix)]
-fn run_unix_client(prog: &str, options: Options) -> Result<(), ClientError> {
-    let socket = resolve_socket_path(&options)?;
-    let mut stream = if options.alternate_editor.as_deref() == Some("") {
-        let name = options
-            .socket_name
-            .clone()
-            .or_else(|| env::var("EMACS_SOCKET_NAME").ok());
-        client_daemon::start_and_connect(prog, &socket, name.as_deref(), options.startup_timeout)?
-    } else {
-        match std::os::unix::net::UnixStream::connect(&socket) {
-            Ok(stream) => stream,
-            Err(err) => {
-                return fail_or_alternate(
-                    prog,
-                    &options,
-                    &format!("can't connect to {}: {err}", socket.display()),
-                )
-                .map_err(ClientError::Message);
-            }
-        }
-    };
-    // Connection/fallback precedes TTY validation and consuming stdin.
-    // Automatic startup also constructs the original request only once.
-    stream
-        .set_read_timeout(Some(options.reply_timeout()))
-        .map_err(|err| format!("failed to set socket timeout: {err}"))?;
-
-    // The tty lifecycle runs whenever the request carried a tty identity,
-    // not only for `-t`: a plain file request on a terminal attaches this
-    // client's tty too (GNU `init_signals` at emacsclient.c:2110-2112).
-    let mut lifecycle: Option<TtyLifecycle> = None;
-    let mut retry: Option<FrameTransport> = None;
-    let mut skip_line_feed = true;
-    loop {
-        let display = effective_display(&options);
-        let attempt = resolve_attempt(&options, display.is_some(), retry);
-        let plan = build_request(
-            &options,
-            &attempt,
-            display.as_deref(),
-            TtyIdentity::from_stdout(),
-        )?;
-        if plan.tty.is_some() && lifecycle.is_none() {
-            lifecycle =
-                Some(TtyLifecycle::start(stream.try_clone().map_err(|err| {
-                    format!("failed to clone server connection: {err}")
-                })?)?);
-        }
-        if let Some(lifecycle) = &lifecycle {
-            lifecycle.write_request(&plan.request)?;
-        } else {
-            stream
-                .write_all(&plan.request)
-                .map_err(|err| format!("failed to send request to server: {err}"))?;
-        }
-        match read_responses(
-            &mut stream,
-            &options,
-            lifecycle.as_ref(),
-            &mut io::stdout().lock(),
-            &mut io::stderr().lock(),
-            &mut skip_line_feed,
-        )? {
-            ReplyOutcome::Done => return Ok(()),
-            // Retry on this terminal, on the same connection the server kept
-            // open for it (GNU `nowait = false; tty = true; goto retry`).
-            ReplyOutcome::WindowSystemUnsupported => retry = Some(FrameTransport::Tty),
-        }
-    }
+    platform::run_default_client(prog, options)
 }
 
 fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(), ClientError> {
@@ -539,6 +388,7 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
         .set_read_timeout(Some(options.reply_timeout()))
         .map_err(|err| format!("failed to set socket timeout: {err}"))?;
 
+    let mut lifecycle: Option<TtyLifecycle> = None;
     let mut retry: Option<FrameTransport> = None;
     let mut skip_line_feed = true;
     loop {
@@ -557,20 +407,14 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
         request.extend_from_slice(&config.auth_key);
         request.push(b' ');
         request.extend_from_slice(&plan.request);
-        #[cfg(unix)]
-        let lifecycle = plan
-            .tty
-            .is_some()
-            .then(|| {
+        if plan.tty.is_some() && lifecycle.is_none() {
+            lifecycle = Some(
                 stream
                     .try_clone()
                     .map_err(|err| format!("failed to clone server connection: {err}"))
-                    .and_then(TtyLifecycle::start)
-            })
-            .transpose()?;
-        #[cfg(not(unix))]
-        let lifecycle: Option<TtyLifecycle> = None;
-        #[cfg(unix)]
+                    .and_then(TtyLifecycle::start)?,
+            );
+        }
         if let Some(lifecycle) = &lifecycle {
             lifecycle.write_request(&request)?;
         } else {
@@ -578,10 +422,6 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
                 .write_all(&request)
                 .map_err(|err| format!("failed to send request to server: {err}"))?;
         }
-        #[cfg(not(unix))]
-        stream
-            .write_all(&request)
-            .map_err(|err| format!("failed to send request to server: {err}"))?;
         match read_responses(
             &mut stream,
             &options,
@@ -643,45 +483,13 @@ fn read_tcp_server_config(server_file: &str) -> Result<TcpServerConfig, TcpConfi
         .map_err(|_| TcpConfigError::AuthenticationRead)?;
     let host = CStr::from_bytes_with_nul(&header[..=colon])
         .map_err(|_| TcpConfigError::InvalidConfiguration)?;
-    let host = tcp_config_ipv4_address(host)
+    let host = platform::tcp_config_ipv4_address(host)
         .map_err(|err| TcpConfigError::Unavailable(format!("cannot initialize socket: {err}")))?;
     Ok(TcpServerConfig {
         host,
         port,
         auth_key,
     })
-}
-
-#[cfg(not(windows))]
-fn tcp_config_ipv4_address(host: &CStr) -> io::Result<Ipv4Addr> {
-    unsafe extern "C" {
-        fn inet_addr(address: *const libc::c_char) -> u32;
-    }
-    // SAFETY: the byte header was split by replacing its first visible colon
-    // with NUL. inet_addr reads that terminated host without retaining it.
-    let address = unsafe { inet_addr(host.as_ptr().cast()) };
-    Ok(Ipv4Addr::from(address.to_ne_bytes()))
-}
-
-#[cfg(windows)]
-fn tcp_config_ipv4_address(host: &CStr) -> io::Result<Ipv4Addr> {
-    use windows_sys::Win32::Networking::WinSock::{WSACleanup, WSADATA, WSAStartup, inet_addr};
-    let mut data = std::mem::MaybeUninit::<WSADATA>::uninit();
-    // SAFETY: WSAStartup writes this correctly sized WSADATA. Its return value
-    // is the error code; no WSAGetLastError call is needed.
-    let status = unsafe { WSAStartup(0x0202, data.as_mut_ptr()) };
-    if status != 0 {
-        return Err(io::Error::from_raw_os_error(status));
-    }
-    // SAFETY: the host is NUL-terminated, Winsock is initialized, and these
-    // synchronous calls retain no pointer or socket. Release exactly the
-    // startup reference acquired here; std's later TcpStream owns its own.
-    let address = unsafe {
-        let address = inet_addr(host.as_ptr().cast());
-        WSACleanup();
-        address
-    };
-    Ok(Ipv4Addr::from(address.to_ne_bytes()))
 }
 
 fn open_tcp_server_file(server_file: &str) -> Option<fs::File> {
@@ -691,13 +499,8 @@ fn open_tcp_server_file(server_file: &str) -> Option<fs::File> {
     }
     let home = env::var_os("HOME");
     let xdg = env::var_os("XDG_CONFIG_HOME");
-    let config = open_tcp_server_file_in(home.as_deref(), xdg.as_deref(), server_file);
-    #[cfg(windows)]
-    let config = config.or_else(|| {
-        let appdata = env::var_os("APPDATA");
-        open_tcp_server_file_in(appdata.as_deref(), xdg.as_deref(), server_file)
-    });
-    config
+    open_tcp_server_file_in(home.as_deref(), xdg.as_deref(), server_file)
+        .or_else(|| platform::fallback_tcp_server_file(xdg.as_deref(), server_file))
 }
 
 /// GNU open_config (emacsclient.c:969-998), called first for HOME, then on
@@ -720,41 +523,6 @@ fn open_tcp_server_file_in(
         Some(xdg) => open(xdg, "/emacs/server/"),
         None => home.and_then(|home| open(home, "/.config/emacs/server/")),
     }
-}
-
-#[cfg(unix)]
-fn resolve_socket_path(options: &Options) -> Result<PathBuf, String> {
-    if let Some(socket) = options
-        .socket_name
-        .clone()
-        .or_else(|| env::var("EMACS_SOCKET_NAME").ok())
-    {
-        return Ok(socket_path_from_name(&socket));
-    }
-
-    Ok(socket_path_from_name("server"))
-}
-
-#[cfg(unix)]
-fn socket_path_from_name(name: &str) -> PathBuf {
-    let path = Path::new(name);
-    if path.components().count() > 1 || path.is_absolute() {
-        return path.to_path_buf();
-    }
-
-    if let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR") {
-        return Path::new(&runtime_dir).join("emacs").join(name);
-    }
-
-    let tmp = env::var_os("TMPDIR").unwrap_or_else(|| OsString::from("/tmp"));
-    PathBuf::from(tmp)
-        .join(format!("emacs{}", effective_uid()))
-        .join(name)
-}
-
-#[cfg(unix)]
-fn effective_uid() -> u32 {
-    unsafe { libc::geteuid() }
 }
 
 /// One attempt's resolved shape: what to ask for, and whether the server may
@@ -804,7 +572,7 @@ fn build_request(
     options: &Options,
     attempt: &AttemptPlan,
     display: Option<&str>,
-    tty_identity: Result<TtyIdentity, TtyIdentityError>,
+    tty_identity: Result<TtyIdentity, ClientError>,
 ) -> Result<RequestPlan, ClientError> {
     let mut request: Vec<u8> = Vec::new();
     let cwd = env::current_dir().map_err(|err| format!("cannot get current directory: {err}"))?;
@@ -818,13 +586,7 @@ fn build_request(
         match tty_identity {
             Ok(identity) => Some(identity),
             Err(_) if transport != FrameTransport::Tty => None,
-            Err(TtyIdentityError::GnuFatal(message)) => {
-                return Err(ClientError::GnuFatal(message.to_string()));
-            }
-            #[cfg(any(not(unix), test))]
-            Err(TtyIdentityError::Message(message)) => {
-                return Err(ClientError::Message(message));
-            }
+            Err(error) => return Err(error),
         }
     } else {
         None
@@ -980,16 +742,8 @@ fn quote_argument(arg: &str) -> Vec<u8> {
     quote_bytes(arg.as_bytes())
 }
 
-fn quote_os_argument(arg: &std::ffi::OsStr) -> Vec<u8> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        quote_bytes(arg.as_bytes())
-    }
-    #[cfg(not(unix))]
-    {
-        quote_argument(&arg.to_string_lossy())
-    }
+fn quote_os_argument(arg: &OsStr) -> Vec<u8> {
+    platform::quote_os_argument(arg)
 }
 
 fn unquote_argument(arg: &str) -> String {
@@ -1075,22 +829,8 @@ enum ReplyOutcome {
     WindowSystemUnsupported,
 }
 
-/// GNU process_grouping (emacsclient.c:1183-1195): a background tty client
-/// leaves the cursor alone at EOF; foreground clients and redirected stdout
-/// finish an unterminated printed line.
 fn stdout_allows_final_line_feed() -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: these read-only calls accept the stdout descriptor and
-        // require no memory or process-ownership invariants. A non-tty/closed
-        // descriptor returns an error, which GNU treats as grouping zero.
-        let foreground = unsafe { libc::tcgetpgrp(libc::STDOUT_FILENO) };
-        foreground < 0 || foreground == unsafe { libc::getpgrp() }
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    platform::stdout_allows_final_line_feed()
 }
 
 fn read_responses(
@@ -1196,108 +936,6 @@ fn read_responses(
     }
 }
 
-struct TtyLifecycle {
-    #[cfg(unix)]
-    emacs_pid: Arc<AtomicI32>,
-    #[cfg(unix)]
-    server: Arc<Mutex<Box<dyn Write + Send>>>,
-    #[cfg(unix)]
-    signals: signal_hook::iterator::Handle,
-    #[cfg(unix)]
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl TtyLifecycle {
-    #[cfg(unix)]
-    fn start(server: impl Write + Send + 'static) -> Result<Self, String> {
-        use signal_hook::consts::signal::{SIGCONT, SIGTSTP, SIGTTOU, SIGWINCH};
-
-        let mut signals =
-            signal_hook::iterator::Signals::new([SIGCONT, SIGTSTP, SIGTTOU, SIGWINCH])
-                .map_err(|error| format!("failed to install TTY signal handlers: {error}"))?;
-        let handle = signals.handle();
-        let emacs_pid = Arc::new(AtomicI32::new(0));
-        let signal_emacs_pid = Arc::clone(&emacs_pid);
-        let server: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(server)));
-        let signal_server = Arc::clone(&server);
-        let thread = std::thread::Builder::new()
-            .name("neomacsclient-signals".to_string())
-            .spawn(move || {
-                for signal in signals.forever() {
-                    match signal {
-                        SIGWINCH => {
-                            let pid = signal_emacs_pid.load(Ordering::Acquire);
-                            if pid > 0 {
-                                unsafe { libc::kill(pid, SIGWINCH) };
-                            }
-                        }
-                        SIGCONT => {
-                            if let Ok(mut server) = signal_server.lock() {
-                                let _ = server.write_all(b"-resume \n");
-                                let _ = server.flush();
-                            }
-                        }
-                        SIGTSTP | SIGTTOU => {
-                            if let Ok(mut server) = signal_server.lock() {
-                                let _ = server.write_all(b"-suspend \n");
-                                let _ = server.flush();
-                            }
-                            unsafe { libc::raise(libc::SIGSTOP) };
-                        }
-                        _ => {}
-                    }
-                }
-            })
-            .map_err(|error| format!("failed to start TTY signal handler: {error}"))?;
-        Ok(Self {
-            emacs_pid,
-            server,
-            signals: handle,
-            thread: Some(thread),
-        })
-    }
-
-    #[cfg(unix)]
-    fn write_request(&self, request: &[u8]) -> Result<(), String> {
-        let mut server = self
-            .server
-            .lock()
-            .map_err(|_| "server connection writer poisoned".to_string())?;
-        server
-            .write_all(request)
-            .and_then(|()| server.flush())
-            .map_err(|error| format!("failed to send request to server: {error}"))
-    }
-
-    fn record_emacs_pid(&self, pid: i32) {
-        #[cfg(unix)]
-        if pid > 0 {
-            self.emacs_pid.store(pid, Ordering::Release);
-        }
-        #[cfg(not(unix))]
-        let _ = pid;
-    }
-
-    fn stop_from_server(&self) {
-        #[cfg(unix)]
-        unsafe {
-            libc::kill(0, libc::SIGSTOP);
-        }
-    }
-}
-
-impl Drop for TtyLifecycle {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            self.signals.close();
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
-            }
-        }
-    }
-}
-
 /// Split an alternate-editor command exactly as GNU's `fail()` does
 /// (`lib-src/emacsclient.c:750-768`).
 ///
@@ -1369,26 +1007,5 @@ fn fail_or_alternate(prog: &str, options: &Options, message: &str) -> Result<(),
     };
     let mut command = Command::new(executable);
     command.args(arguments).args(&options.args);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // GNU `execvp`s the alternate editor: the client *becomes* it, so the
-        // editor's exit status is the client's and its terminal stays intact
-        // (lib-src/emacsclient.c:772-777).  Only a failed exec returns.
-        let error = command.exec();
-        Err(format!(
-            "{prog}: error executing alternate editor \"{alternate}\": {error}"
-        ))
-    }
-    #[cfg(not(unix))]
-    {
-        let status = command
-            .status()
-            .map_err(|err| format!("{prog}: failed to run alternate editor: {err}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("{prog}: alternate editor exited with {status}"))
-        }
-    }
+    platform::exec_alternate_editor(command, prog, alternate)
 }
