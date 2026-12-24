@@ -5,17 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use super::data::process_state::ProcessManager;
+use super::data::process_state::{PlatformSignalWake, ProcessManager, SIGNAL_KEY};
 use crate::host_effect::contracts::ReadDeadline;
 use crate::host_effect::wake::native_wait::{NativeWaitPreparationError, PreparedNativeWait};
 use crate::host_effect::wake::{
     ControlDestination, ControlNudge, ControlNudgeOutcome, ControlWake, ControlWakeOutcome,
     HostClosure, NativePollOwner, NotificationLatch, WaitRegistration,
 };
-
-/// Reserved poller event key for the process-lifetime OS signal wake pipe
-/// (matching `ProcessWaitBackend::new` in `data/process_state.rs`).
-const SIGNAL_KEY: usize = usize::MAX - 1;
 
 #[derive(Debug)]
 #[doc(hidden)]
@@ -65,8 +61,7 @@ pub struct GreenSelectHandle {
     pub(crate) notification_pending: Arc<NotificationLatch>,
     pub(crate) poller: Option<Arc<polling::Poller>>,
     pub(crate) withhold_table: Arc<super::data::process_state::SchedulerWithholdTable>,
-    #[cfg(unix)]
-    pub(crate) signal_fd: Option<std::os::fd::RawFd>,
+    pub(crate) signal_wake: PlatformSignalWake,
 }
 
 static_assertions::assert_impl_all!(GreenSelectHandle: Send, Sync);
@@ -135,10 +130,7 @@ impl GreenSelectHandle {
             || super::ASYNC_ATTENTION.is_raised(super::AsyncSource::TerminationSignal);
         for ev in events.iter() {
             if ev.key == SIGNAL_KEY {
-                #[cfg(unix)]
-                if let Some(fd) = self.signal_fd {
-                    super::input_hooks::drain_signal_wake_pipe(fd);
-                }
+                self.signal_wake.drain_if_installed();
                 saw_signal = true;
             } else if super::data::process_state::decode_child_status_event_key(ev.key).is_some() {
                 // Child-status pidfds (GNU `status_notify`, src/process.c:7873)
@@ -318,8 +310,7 @@ impl ProcessManager {
             notification_pending: Arc::clone(latch),
             poller: self.wait_backend.poller.as_ref().map(Arc::clone),
             withhold_table: Arc::clone(&self.ids.scheduler_withhold),
-            #[cfg(unix)]
-            signal_fd: self.wait_backend.signal_fd,
+            signal_wake: self.wait_backend.signal_wake,
         })
     }
 }

@@ -14,13 +14,7 @@ use std::io;
 use std::io::Read;
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 #[cfg(unix)]
-use std::os::fd::{AsRawFd, OwnedFd};
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
-#[cfg(unix)]
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
-#[cfg(windows)]
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -33,11 +27,22 @@ use neovm_value::heap_types::{LispString, ProcessId};
 use neovm_value::value::buffer_vocab::BufferId;
 use neovm_value::value::{Value, ValueKind, equal_value, list_to_vec};
 use num_enum::IntoPrimitive;
-#[cfg(windows)]
-use polling::os::iocp::PollerIocpExt;
 use rustc_hash::FxHashMap;
+#[cfg(unix)]
 use socket2::Socket;
 use strum::{EnumString, IntoStaticStr};
+
+mod child_status;
+mod fast_poll;
+mod poll_impls;
+mod serial;
+mod signal_wake;
+mod withhold;
+
+pub use self::child_status::{ChildStatusSource, Source};
+pub use self::serial::{Device, SerialPort};
+pub(crate) use self::signal_wake::{PlatformSignalWake, SIGNAL_KEY};
+pub use self::withhold::{SchedulerWithholdTable, WithholdKey};
 
 use crate::emacs_core::eval::data::process_spawn::SpawnedChild;
 use crate::emacs_core::eval::data::process_tls::TlsStream;
@@ -229,15 +234,11 @@ pub unsafe trait PollableResource {
         token: Self::RegistrationToken,
     );
 
-    /// `PollRegistration` internal plumbing: return the raw Unix descriptor
+    /// `PollRegistration` internal plumbing: return the platform withhold key
     /// bound by `token` so [`SchedulerWithholdTable`] can temporarily withhold
     /// and re-arm level-triggered read interest without borrowing `World`.
-    #[cfg(unix)]
     #[doc(hidden)]
-    fn scheduler_withhold_raw_fd(
-        &self,
-        _token: Self::RegistrationToken,
-    ) -> Option<std::os::fd::RawFd> {
+    fn scheduler_withhold_key(&self, _token: Self::RegistrationToken) -> Option<WithholdKey> {
         None
     }
 }
@@ -271,280 +272,6 @@ pub fn decode_child_status_event_key(key: usize) -> Option<ProcessId> {
     }
 }
 
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SchedulerWithholdState {
-    Armed,
-    Deleted,
-}
-
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug)]
-struct SchedulerWithholdEntry {
-    raw_fd: std::os::fd::RawFd,
-    desired_event: polling::Event,
-    mode: polling::PollMode,
-    state: SchedulerWithholdState,
-}
-
-#[cfg(unix)]
-#[derive(Debug, Default)]
-struct SchedulerWithholdInner {
-    entries: FxHashMap<ProcessId, Vec<SchedulerWithholdEntry>>,
-    /// Highest withhold/re-arm sequence applied per live process. Kept across
-    /// `unregister_fd` / `register_fd` (e.g. TLS upgrade or socket replacement)
-    /// so a stale withhold arriving after a newer re-arm and re-registration is
-    /// discarded, and cleared only on [`SchedulerWithholdTable::remove_process`].
-    pid_seq: FxHashMap<ProcessId, u64>,
-}
-
-/// Leaf-locked descriptor registry shared between [`ProcessManager`] and
-/// [`GreenSelectHandle`](super::super::green_select::GreenSelectHandle) so the
-/// idle Green scheduler can withhold level-triggered ready process fds that
-/// have no eligible waiter (preventing busy-spins) and re-arm them once an
-/// eligible waiter arrives, WITHOUT borrowing `World` or risking fd-reuse races.
-///
-/// # Safety & lock-order invariant
-/// - Leaf mutex: never locks `Control.state`, never borrows `World`, never runs Lisp.
-/// - [`PollRegistration::unregister`], [`PollRegistration::into_inner`], and
-///   [`PollRegistration::drop`] remove `(pid, raw_fd)` from this table **before**
-///   deleting from `poller` or closing the descriptor, so every `raw_fd` observed
-///   while holding this mutex is guaranteed open and owned by its `PollRegistration`.
-///
-/// # Platform note (Windows follow-up)
-/// On non-Unix targets (Windows), `withhold_processes` and `rearm_processes` are
-/// currently no-ops; native Windows socket withholding is deferred to a Windows
-/// platform follow-up.
-#[derive(Debug, Default)]
-#[doc(hidden)]
-pub struct SchedulerWithholdTable {
-    #[cfg(unix)]
-    inner: std::sync::Mutex<SchedulerWithholdInner>,
-}
-
-impl SchedulerWithholdTable {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn register_fd(
-        &self,
-        pid: ProcessId,
-        raw_fd: std::os::fd::RawFd,
-        desired_event: polling::Event,
-        mode: polling::PollMode,
-    ) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.pid_seq.entry(pid).or_insert(0);
-        let list = inner.entries.entry(pid).or_default();
-        if let Some(existing) = list.iter_mut().find(|e| e.raw_fd == raw_fd) {
-            existing.desired_event = desired_event;
-            existing.mode = mode;
-            existing.state = SchedulerWithholdState::Armed;
-        } else {
-            list.push(SchedulerWithholdEntry {
-                raw_fd,
-                desired_event,
-                mode,
-                state: SchedulerWithholdState::Armed,
-            });
-        }
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn update_fd_on_modify(
-        &self,
-        pid: ProcessId,
-        raw_fd: std::os::fd::RawFd,
-        poller: &polling::Poller,
-        desired_event: polling::Event,
-        mode: polling::PollMode,
-    ) -> Option<io::Result<()>> {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let entry = inner
-            .entries
-            .get_mut(&pid)?
-            .iter_mut()
-            .find(|e| e.raw_fd == raw_fd)?;
-        let was_deleted = entry.state == SchedulerWithholdState::Deleted;
-        entry.desired_event = desired_event;
-        entry.mode = mode;
-        entry.state = SchedulerWithholdState::Armed;
-        if was_deleted {
-            // SAFETY: leaf lock is held and `PollRegistration::drop`/`unregister`
-            // must remove `(pid, raw_fd)` under this lock before closing `raw_fd`.
-            let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(raw_fd) };
-            let res = unsafe { poller.add_with_mode(&borrowed, desired_event, mode) };
-            let res = match res {
-                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                    poller.modify_with_mode(borrowed, desired_event, mode)
-                }
-                other => other,
-            };
-            Some(res)
-        } else {
-            None
-        }
-    }
-
-    #[cfg(unix)]
-    pub(crate) fn unregister_fd(&self, pid: ProcessId, raw_fd: std::os::fd::RawFd) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(list) = inner.entries.get_mut(&pid) {
-            list.retain(|e| e.raw_fd != raw_fd);
-            if list.is_empty() {
-                inner.entries.remove(&pid);
-            }
-        }
-        // Intentionally preserve `inner.pid_seq[pid]` until `remove_process(pid)`
-        // so an in-flight stale withhold cannot outlive a descriptor replacement.
-    }
-
-    /// Remove all tracking state (including per-pid monotonic sequence) for a
-    /// deactivated/retired process so long-lived sessions never accumulate entries.
-    pub(crate) fn remove_process(&self, pid: ProcessId) {
-        #[cfg(unix)]
-        {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            inner.entries.remove(&pid);
-            inner.pid_seq.remove(&pid);
-        }
-        #[cfg(not(unix))]
-        let _ = pid;
-    }
-
-    /// Withhold level-triggered I/O interest (both read and write, matching GNU
-    /// `compute_input_wait_mask` `src/process.c:588-608` and `compute_write_mask`
-    /// `src/process.c:659-676`) on `poller` for every process in `pids` whose fd
-    /// is currently armed, discarding any stale request whose
-    /// `seq <= pid_seq[pid]`.
-    pub(crate) fn withhold_processes(&self, poller: &polling::Poller, pids: &[(ProcessId, u64)]) {
-        #[cfg(unix)]
-        {
-            if pids.is_empty() {
-                return;
-            }
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for &(pid, seq) in pids {
-                let Some(current_seq) = inner.pid_seq.get_mut(&pid) else {
-                    // Process was already removed (`remove_process`) or never
-                    // registered; do not resurrect a dead `pid_seq` slot (N1).
-                    continue;
-                };
-                if seq <= *current_seq {
-                    continue;
-                }
-                *current_seq = seq;
-                let Some(list) = inner.entries.get_mut(&pid) else {
-                    continue;
-                };
-                for entry in list.iter_mut() {
-                    if entry.state != SchedulerWithholdState::Armed {
-                        continue;
-                    }
-                    // SAFETY: leaf lock prevents `PollRegistration::drop` from
-                    // closing `entry.raw_fd` while we operate on it.
-                    let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(entry.raw_fd) };
-                    // Delete completely so neither `EPOLLIN`/`EPOLLOUT` (e.g. a
-                    // locked `:nowait` connect socket) nor `EPOLLHUP`/`EPOLLERR`
-                    // on a closed write end can spin `epoll_wait`.
-                    let _ = poller.delete(borrowed);
-                    entry.state = SchedulerWithholdState::Deleted;
-                }
-            }
-        }
-        #[cfg(not(unix))]
-        let _ = (poller, pids);
-    }
-
-    /// Re-arm level-triggered I/O interest on `poller` for every withheld
-    /// process in `pids`, discarding any stale request whose `seq <= pid_seq[pid]`.
-    pub(crate) fn rearm_processes(&self, poller: &polling::Poller, pids: &[(ProcessId, u64)]) {
-        #[cfg(unix)]
-        {
-            if pids.is_empty() {
-                return;
-            }
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for &(pid, seq) in pids {
-                let Some(current_seq) = inner.pid_seq.get_mut(&pid) else {
-                    // Process was already removed (`remove_process`) or never
-                    // registered; do not resurrect a dead `pid_seq` slot (N1).
-                    continue;
-                };
-                if seq <= *current_seq {
-                    continue;
-                }
-                *current_seq = seq;
-                let Some(list) = inner.entries.get_mut(&pid) else {
-                    continue;
-                };
-                for entry in list.iter_mut() {
-                    if entry.state != SchedulerWithholdState::Deleted {
-                        continue;
-                    }
-                    // SAFETY: leaf lock guarantees `entry.raw_fd` is live.
-                    let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(entry.raw_fd) };
-                    let res =
-                        unsafe { poller.add_with_mode(&borrowed, entry.desired_event, entry.mode) };
-                    if let Err(err) = res
-                        && err.kind() == io::ErrorKind::AlreadyExists
-                    {
-                        let _ = poller.modify_with_mode(borrowed, entry.desired_event, entry.mode);
-                    }
-                    entry.state = SchedulerWithholdState::Armed;
-                }
-            }
-        }
-        #[cfg(not(unix))]
-        let _ = (poller, pids);
-    }
-
-    #[cfg(all(test, unix))]
-    pub(crate) fn is_fd_withheld_for_test(
-        &self,
-        pid: ProcessId,
-        raw_fd: std::os::fd::RawFd,
-    ) -> bool {
-        let inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.entries.get(&pid).is_some_and(|list| {
-            list.iter()
-                .any(|e| e.raw_fd == raw_fd && e.state == SchedulerWithholdState::Deleted)
-        })
-    }
-
-    #[cfg(all(test, unix))]
-    pub(crate) fn pid_seq_for_test(&self, pid: ProcessId) -> Option<u64> {
-        let inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.pid_seq.get(&pid).copied()
-    }
-}
-
 /// Opaque, unforgeable registration token for
 /// `Box<dyn portable_pty::MasterPty + Send>`.
 ///
@@ -553,10 +280,7 @@ impl SchedulerWithholdTable {
 /// [`PollableResource::capture_registration_token`].
 #[doc(hidden)]
 #[derive(Clone, Copy)]
-pub struct MasterPtyRegistrationToken(
-    #[cfg(unix)] Option<std::os::fd::RawFd>,
-    #[cfg(not(unix))] (),
-);
+pub struct MasterPtyRegistrationToken(poll_impls::MasterPtyTokenInner);
 
 /// RAII owner coupling a pollable OS resource `T` with the `Arc<Poller>` it is
 /// registered on (soundness B5).
@@ -645,11 +369,10 @@ impl<T: PollableResource> PollRegistration<T> {
         let res = self.register(poller, event, mode);
         if res.is_ok() {
             let _ = self.withhold.set((Arc::clone(withhold), pid));
-            #[cfg(unix)]
             if let Some((_, token)) = self.poller.get()
-                && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(*token)
+                && let Some(key) = self.inner.scheduler_withhold_key(*token)
             {
-                withhold.register_fd(pid, raw_fd, event, mode);
+                withhold.register_key(pid, key, event, mode);
             }
         }
         res
@@ -664,11 +387,9 @@ impl<T: PollableResource> PollRegistration<T> {
     ) -> io::Result<()> {
         match self.poller.get() {
             Some((recorded, token)) if Arc::ptr_eq(recorded, poller) => {
-                #[cfg(unix)]
                 if let Some((withhold, pid)) = self.withhold.get()
-                    && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(*token)
-                    && let Some(res) =
-                        withhold.update_fd_on_modify(*pid, raw_fd, poller, event, mode)
+                    && let Some(key) = self.inner.scheduler_withhold_key(*token)
+                    && let Some(res) = withhold.update_key_on_modify(*pid, key, poller, event, mode)
                 {
                     return res;
                 }
@@ -692,11 +413,10 @@ impl<T: PollableResource> PollRegistration<T> {
     /// binding so a later `register` on the same `Poller` can re-arm interest.
     pub fn unregister(&self) {
         if let Some((poller, token)) = self.poller.get() {
-            #[cfg(unix)]
             if let Some((withhold, pid)) = self.withhold.get()
-                && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(*token)
+                && let Some(key) = self.inner.scheduler_withhold_key(*token)
             {
-                withhold.unregister_fd(*pid, raw_fd);
+                withhold.unregister_key(*pid, key);
             }
             // SAFETY: `*token` was captured from this exact live `self.inner`
             // in `register`, and `self.inner` has not been dropped or moved.
@@ -708,11 +428,10 @@ impl<T: PollableResource> PollRegistration<T> {
     /// unwrapped inner resource.
     pub fn into_inner(mut self) -> T {
         if let Some((poller, token)) = self.poller.take() {
-            #[cfg(unix)]
             if let Some((withhold, pid)) = self.withhold.take()
-                && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(token)
+                && let Some(key) = self.inner.scheduler_withhold_key(token)
             {
-                withhold.unregister_fd(pid, raw_fd);
+                withhold.unregister_key(pid, key);
             }
             // SAFETY: `token` was captured from this exact live `self.inner`
             // in `register`, and `self.inner` is moved only after this call.
@@ -729,11 +448,10 @@ impl<T: PollableResource> PollRegistration<T> {
 impl<T: PollableResource> Drop for PollRegistration<T> {
     fn drop(&mut self) {
         if let Some((poller, token)) = self.poller.get() {
-            #[cfg(unix)]
             if let Some((withhold, pid)) = self.withhold.get()
-                && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(*token)
+                && let Some(key) = self.inner.scheduler_withhold_key(*token)
             {
-                withhold.unregister_fd(*pid, raw_fd);
+                withhold.unregister_key(*pid, key);
             }
             // SAFETY: `*token` was captured from this exact live `self.inner`
             // in `register`, and `self.inner` is dropped only after this call.
@@ -768,20 +486,6 @@ impl<T: PollableResource + io::Write> io::Write for PollRegistration<T> {
     }
 }
 
-#[cfg(unix)]
-impl<T: PollableResource + AsRawFd> AsRawFd for PollRegistration<T> {
-    fn as_raw_fd(&self) -> std::os::fd::RawFd {
-        self.inner.as_raw_fd()
-    }
-}
-
-#[cfg(unix)]
-impl<T: PollableResource + std::os::fd::AsFd> std::os::fd::AsFd for PollRegistration<T> {
-    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
-        self.inner.as_fd()
-    }
-}
-
 impl<T: PollableResource + std::fmt::Debug> std::fmt::Debug for PollRegistration<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PollRegistration")
@@ -807,412 +511,6 @@ impl PollRegistration<TlsStream> {
                 &mut stream.peer_certificates_pem,
             ),
         }
-    }
-}
-
-// SAFETY: `ChildStatusSource` registers and deletes its owned `pidfd` on Linux
-// and is uninhabited on non-Linux targets.
-unsafe impl PollableResource for ChildStatusSource {
-    type RegistrationToken = ();
-
-    fn capture_registration_token(&self) {}
-
-    unsafe fn add_to_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            // SAFETY: caller upholds `PollableResource::add_to_poller` contract.
-            unsafe { poller.add_with_mode(&self.0.pidfd, event, mode) }
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (poller, event, mode);
-            match self.0 {}
-        }
-    }
-
-    unsafe fn modify_on_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            poller.modify_with_mode(&self.0.pidfd, event, mode)
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (poller, event, mode);
-            match self.0 {}
-        }
-    }
-
-    unsafe fn unregister_from_poller(&self, poller: &polling::Poller, _token: ()) {
-        #[cfg(target_os = "linux")]
-        {
-            let _ = poller.delete(&self.0.pidfd);
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = poller;
-            match self.0 {}
-        }
-    }
-
-    #[cfg(unix)]
-    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::fd::AsRawFd;
-            Some(self.0.pidfd.as_raw_fd())
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            match self.0 {}
-        }
-    }
-}
-
-// SAFETY: `ChildOutputReader` registers and deletes its own `AsFd` descriptor
-// on Unix; on non-Unix targets pipes are not registered on the socket poller.
-unsafe impl PollableResource for ChildOutputReader {
-    type RegistrationToken = ();
-
-    fn capture_registration_token(&self) {}
-
-    unsafe fn add_to_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            use polling::AsSource;
-            use std::os::fd::AsFd;
-            // SAFETY: caller upholds `PollableResource::add_to_poller` contract.
-            unsafe { poller.add_with_mode(&self.as_fd().source(), event, mode) }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (poller, event, mode);
-            Ok(())
-        }
-    }
-
-    unsafe fn modify_on_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsFd;
-            poller.modify_with_mode(self.as_fd(), event, mode)
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (poller, event, mode);
-            Ok(())
-        }
-    }
-
-    unsafe fn unregister_from_poller(&self, poller: &polling::Poller, _token: ()) {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsFd;
-            let _ = poller.delete(self.as_fd());
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = poller;
-        }
-    }
-
-    #[cfg(unix)]
-    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
-        use std::os::fd::AsRawFd;
-        Some(self.as_raw_fd())
-    }
-}
-
-// SAFETY: `std::fs::File` registers and deletes its own `AsFd` descriptor on
-// Unix; on non-Unix targets child stdin pipes are not registered on `Poller`.
-unsafe impl PollableResource for std::fs::File {
-    type RegistrationToken = ();
-
-    fn capture_registration_token(&self) {}
-
-    unsafe fn add_to_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            use polling::AsSource;
-            use std::os::fd::AsFd;
-            // SAFETY: caller upholds `PollableResource::add_to_poller` contract.
-            unsafe { poller.add_with_mode(&self.as_fd().source(), event, mode) }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (poller, event, mode);
-            Ok(())
-        }
-    }
-
-    unsafe fn modify_on_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsFd;
-            poller.modify_with_mode(self.as_fd(), event, mode)
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (poller, event, mode);
-            Ok(())
-        }
-    }
-
-    unsafe fn unregister_from_poller(&self, poller: &polling::Poller, _token: ()) {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsFd;
-            let _ = poller.delete(self.as_fd());
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = poller;
-        }
-    }
-}
-
-// SAFETY: `portable_pty::MasterPty` owns its master fd on Unix
-// (`UnixMasterPty` holds one fixed `FileDescriptor` for its entire lifetime).
-// `capture_registration_token` snapshots `as_raw_fd()` once into the
-// unforgeable private-field `MasterPtyRegistrationToken`, and `add_to_poller`,
-// `modify_on_poller`, and `unregister_from_poller` are all `unsafe fn`s that
-// require `token` to come from this exact live `self`, so safe code can neither
-// forge a descriptor nor replay a token across objects or after drop.
-unsafe impl PollableResource for Box<dyn portable_pty::MasterPty + Send> {
-    type RegistrationToken = MasterPtyRegistrationToken;
-
-    fn capture_registration_token(&self) -> Self::RegistrationToken {
-        #[cfg(unix)]
-        {
-            MasterPtyRegistrationToken(self.as_raw_fd())
-        }
-        #[cfg(not(unix))]
-        {
-            MasterPtyRegistrationToken(())
-        }
-    }
-
-    unsafe fn add_to_poller(
-        &self,
-        poller: &polling::Poller,
-        token: Self::RegistrationToken,
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            let Some(raw_fd) = token.0 else {
-                return Ok(());
-            };
-            // SAFETY: caller guarantees `token` came from this exact live
-            // `self`'s `capture_registration_token`, `self` owns this open PTY
-            // master descriptor until unregistration, and caller upholds
-            // `PollableResource::add_to_poller`.
-            unsafe {
-                use polling::AsSource;
-                let borrowed = std::os::fd::BorrowedFd::borrow_raw(raw_fd);
-                poller.add_with_mode(&borrowed.source(), event, mode)
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (poller, token, event, mode);
-            Ok(())
-        }
-    }
-
-    unsafe fn modify_on_poller(
-        &self,
-        poller: &polling::Poller,
-        token: Self::RegistrationToken,
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            let Some(raw_fd) = token.0 else {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "PTY master has no raw fd",
-                ));
-            };
-            // SAFETY: caller guarantees `token` came from this exact live
-            // `self`'s `capture_registration_token` while `self` owns `raw_fd`.
-            let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(raw_fd) };
-            poller.modify_with_mode(borrowed, event, mode)
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (poller, token, event, mode);
-            Ok(())
-        }
-    }
-
-    unsafe fn unregister_from_poller(
-        &self,
-        poller: &polling::Poller,
-        token: Self::RegistrationToken,
-    ) {
-        #[cfg(unix)]
-        {
-            if let Some(raw_fd) = token.0 {
-                // SAFETY: caller guarantees `token` came from this exact live
-                // `self`'s `capture_registration_token` while `self` owns
-                // `raw_fd`.
-                let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(raw_fd) };
-                let _ = poller.delete(borrowed);
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (poller, token);
-        }
-    }
-
-    #[cfg(unix)]
-    fn scheduler_withhold_raw_fd(
-        &self,
-        token: Self::RegistrationToken,
-    ) -> Option<std::os::fd::RawFd> {
-        token.0
-    }
-}
-
-// SAFETY: every `NetworkSocket` variant registers and deletes its single owned
-// socket descriptor.
-unsafe impl PollableResource for NetworkSocket {
-    type RegistrationToken = ();
-
-    fn capture_registration_token(&self) {}
-
-    unsafe fn add_to_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        // SAFETY: caller upholds `PollableResource::add_to_poller` contract.
-        unsafe {
-            match self {
-                Self::TcpStream(stream) => poller.add_with_mode(stream, event, mode),
-                Self::TcpListener(listener) => poller.add_with_mode(listener, event, mode),
-                Self::UdpSocket(socket) => poller.add_with_mode(socket, event, mode),
-                #[cfg(unix)]
-                Self::SeqpacketStream(socket) | Self::SeqpacketListener(socket) => {
-                    poller.add_with_mode(socket, event, mode)
-                }
-                #[cfg(unix)]
-                Self::UnixStream(stream) => poller.add_with_mode(stream, event, mode),
-                #[cfg(unix)]
-                Self::UnixListener(listener) => poller.add_with_mode(listener, event, mode),
-                #[cfg(unix)]
-                Self::UnixDatagram(socket) => poller.add_with_mode(socket, event, mode),
-            }
-        }
-    }
-
-    unsafe fn modify_on_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        match self {
-            Self::TcpStream(stream) => poller.modify_with_mode(stream, event, mode),
-            Self::TcpListener(listener) => poller.modify_with_mode(listener, event, mode),
-            Self::UdpSocket(socket) => poller.modify_with_mode(socket, event, mode),
-            #[cfg(unix)]
-            Self::SeqpacketStream(socket) | Self::SeqpacketListener(socket) => {
-                poller.modify_with_mode(socket, event, mode)
-            }
-            #[cfg(unix)]
-            Self::UnixStream(stream) => poller.modify_with_mode(stream, event, mode),
-            #[cfg(unix)]
-            Self::UnixListener(listener) => poller.modify_with_mode(listener, event, mode),
-            #[cfg(unix)]
-            Self::UnixDatagram(socket) => poller.modify_with_mode(socket, event, mode),
-        }
-    }
-
-    unsafe fn unregister_from_poller(&self, poller: &polling::Poller, _token: ()) {
-        match self {
-            Self::TcpStream(stream) => {
-                let _ = poller.delete(stream);
-            }
-            Self::TcpListener(listener) => {
-                let _ = poller.delete(listener);
-            }
-            Self::UdpSocket(socket) => {
-                let _ = poller.delete(socket);
-            }
-            #[cfg(unix)]
-            Self::SeqpacketStream(socket) | Self::SeqpacketListener(socket) => {
-                let _ = poller.delete(socket);
-            }
-            #[cfg(unix)]
-            Self::UnixStream(stream) => {
-                let _ = poller.delete(stream);
-            }
-            #[cfg(unix)]
-            Self::UnixListener(listener) => {
-                let _ = poller.delete(listener);
-            }
-            #[cfg(unix)]
-            Self::UnixDatagram(socket) => {
-                let _ = poller.delete(socket);
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
-        use std::os::fd::AsRawFd;
-        Some(match self {
-            Self::TcpStream(stream) => stream.as_raw_fd(),
-            Self::TcpListener(listener) => listener.as_raw_fd(),
-            Self::UdpSocket(socket) => socket.as_raw_fd(),
-            Self::SeqpacketStream(socket) | Self::SeqpacketListener(socket) => socket.as_raw_fd(),
-            Self::UnixStream(stream) => stream.as_raw_fd(),
-            Self::UnixListener(listener) => listener.as_raw_fd(),
-            Self::UnixDatagram(socket) => socket.as_raw_fd(),
-        })
     }
 }
 
@@ -1247,96 +545,8 @@ unsafe impl PollableResource for TlsStream {
         let _ = poller.delete(self.tcp_stream());
     }
 
-    #[cfg(unix)]
-    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
-        use std::os::fd::AsRawFd;
-        Some(self.tcp_stream().as_raw_fd())
-    }
-}
-
-// SAFETY: `SerialPort` registers and deletes its owned serial fd (Unix) or
-// read-ahead waitable event after cancelling overlapped I/O (Windows).
-unsafe impl PollableResource for SerialPort {
-    type RegistrationToken = ();
-
-    fn capture_registration_token(&self) {}
-
-    unsafe fn add_to_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            // SAFETY: caller upholds `PollableResource::add_to_poller` contract.
-            unsafe { poller.add_with_mode(&self.0.fd, event, mode) }
-        }
-        #[cfg(windows)]
-        {
-            if !self.0.post_serial_read_ahead() {
-                return Err(io::Error::other("Failed to arm serial read-ahead"));
-            }
-            let handle = self.0.serial_read_event_raw();
-            // SAFETY: `handle` is owned by `self.0` and caller upholds
-            // `PollableResource::add_to_poller` contract.
-            unsafe { poller.add_waitable(handle, event, mode) }
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (poller, event, mode);
-            match self.0 {}
-        }
-    }
-
-    unsafe fn modify_on_poller(
-        &self,
-        poller: &polling::Poller,
-        _token: (),
-        event: polling::Event,
-        mode: polling::PollMode,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            poller.modify_with_mode(&self.0.fd, event, mode)
-        }
-        #[cfg(windows)]
-        {
-            self.0.with_serial_read_event(|read_event| {
-                poller.modify_waitable(read_event, event, mode)
-            })
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (poller, event, mode);
-            match self.0 {}
-        }
-    }
-
-    unsafe fn unregister_from_poller(&self, poller: &polling::Poller, _token: ()) {
-        #[cfg(unix)]
-        {
-            let _ = poller.delete(&self.0.fd);
-        }
-        #[cfg(windows)]
-        {
-            self.0.cancel_serial_read_ahead();
-            let _ = self
-                .0
-                .with_serial_read_event(|read_event| poller.remove_waitable(read_event));
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = poller;
-            match self.0 {}
-        }
-    }
-
-    #[cfg(unix)]
-    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
-        use std::os::fd::AsRawFd;
-        Some(self.0.fd.as_raw_fd())
+    fn scheduler_withhold_key(&self, _token: ()) -> Option<WithholdKey> {
+        poll_impls::withhold_key_of_tcp(self.tcp_stream())
     }
 }
 
@@ -1409,21 +619,6 @@ pub enum ChildOutputReader {
     Shared(os_pipe::PipeReader),
     #[cfg(all(any(test, feature = "test-support"), unix))]
     Injected(pipe_exit_test_support::PipeReader),
-}
-
-impl ChildOutputReader {
-    /// Raw OS file descriptor when backed directly by an OS pipe/file rather
-    /// than a test-injected `Read` wrapper.
-    #[cfg(unix)]
-    pub fn raw_os_fd(&self) -> Option<std::os::unix::io::RawFd> {
-        use std::os::unix::io::AsRawFd;
-        match self {
-            Self::Stdout(file) => Some(file.as_raw_fd()),
-            Self::Shared(pipe) => Some(pipe.as_raw_fd()),
-            #[cfg(any(test, feature = "test-support"))]
-            Self::Injected(_) => None,
-        }
-    }
 }
 
 /// Test-only injected reader used by the re-homed system pipe tests.
@@ -1929,8 +1124,7 @@ pub struct ProcessWaitBackend {
     pub before_next_wait: std::sync::Mutex<Option<Box<dyn FnOnce(BackendWaitEntry) + Send>>>,
     #[cfg(any(test, feature = "test-support"))]
     pub native_connect_observer: NativeConnectObservationSlot,
-    #[cfg(unix)]
-    pub(crate) signal_fd: Option<std::os::fd::RawFd>,
+    pub(crate) signal_wake: signal_wake::PlatformSignalWake,
     /// I/O multiplexer for process descriptors and cross-thread notifications.
     ///
     /// Shared (`Arc`) so any cross-thread producer can wake a blocked
@@ -2485,587 +1679,6 @@ pub struct StatusChangeTicks {
     pub notified: u64,
 }
 
-// Platform process-state leaves (A3 part 3c): the per-backend Source/Device
-// definitions are cfg-congruent with the backend module selection in
-// sys/mod.rs (linux vs fallback) and sys/serial.rs (unix vs unsupported).
-
-#[cfg(target_os = "linux")]
-pub struct Source {
-    pub pidfd: OwnedFd,
-}
-
-#[cfg(not(target_os = "linux"))]
-pub enum Source {}
-
-#[cfg(unix)]
-pub struct Device {
-    pub fd: OwnedFd,
-}
-
-/// The Win32 serial device: GNU's `fd_info[fd]` + `child_process` pair for a
-/// `FILE_SERIAL` fd, folded into one owned value (src/w32.c:11098-11136).
-///
-/// GNU keeps a CRT fd, a `child_process` slot with a reader THREAD that blocks
-/// in one-char overlapped reads, and `char_avail`/`char_consumed` events that
-/// thread and `sys_select` hand the fd over with (src/w32proc.c:1688-1726).
-/// There is no CRT fd here, and the thread is unnecessary: the read-ahead's
-/// manual-reset completion event IS `char_avail`, and the poller can wait on a
-/// waitable handle directly (`polling`'s IOCP backend), so the main thread can
-/// both arm and consume the read-ahead and the handshake events collapse into
-/// one.
-#[cfg(windows)]
-pub struct Device {
-    /// The COM-port handle, opened with `FILE_FLAG_OVERLAPPED` (w32.c:11100).
-    handle: OwnedHandle,
-    /// GNU `fd_info[fd].cp->ovl_read` + `cp->chr`: the one-char read-ahead.
-    /// Boxed so the `OVERLAPPED` -- which the kernel writes into while the
-    /// read is posted -- never moves, whatever moves the enclosing `Process`.
-    /// `Mutex` because the poll registration methods take `&self` while
-    /// `io::Read` takes `&mut`; both run on the main thread, so the lock is
-    /// uncontended.
-    read: std::sync::Mutex<Box<SerialReadAhead>>,
-    /// GNU `cp->ovl_write.hEvent` (w32.c:11131-11133).
-    write_event: OwnedHandle,
-}
-
-/// The posted one-char overlapped read that gives the port its readable edge,
-/// the equivalent of GNU's `_sys_read_ahead` state (src/w32.c:8969-9005).
-#[cfg(windows)]
-struct SerialReadAhead {
-    /// Completion event: `ovl_read.hEvent`, manual reset. Signalled when the
-    /// byte arrives; reset when it is consumed. This is the handle registered
-    /// with the wait poller.
-    event: OwnedHandle,
-    /// The kernel writes into this while the read is posted.
-    overlapped: windows_sys::Win32::System::IO::OVERLAPPED,
-    /// GNU `cp->chr`: the byte the read-ahead buffers.
-    byte: u8,
-    /// Whether an overlapped read is currently posted in `overlapped`.
-    posted: bool,
-}
-
-/// Platforms with no serial backend at all (the `_` arm of `sys/serial.rs`'s
-/// module selection): uninhabited, exactly as before the w32 backend existed.
-#[cfg(not(any(unix, windows)))]
-pub enum Device {}
-
-/// A posted overlapped read must be cancelled before its OVERLAPPED block and
-/// event are closed -- GNU does the same teardown in `delete_child`
-/// (src/w32proc.c:1910-1935) before closing the fd's handles.
-#[cfg(windows)]
-impl Drop for Device {
-    fn drop(&mut self) {
-        // Best effort: `cancel_serial_read_ahead` takes &self, and drop has
-        // exclusive access, so the lock cannot be held elsewhere.
-        self.cancel_serial_read_ahead();
-    }
-}
-
-pub struct SerialPort(pub Device);
-
-/// The Win32 serial I/O and readiness machinery, the port of GNU's
-/// `fd_info`/`child_process` dance for a `FILE_SERIAL` fd.
-///
-/// The three functions below correspond one-to-one to GNU's split:
-///
-/// * [`Device::post_read_ahead`] is `_sys_read_ahead`'s FILE_SERIAL arm
-///   (src/w32.c:8969-9005): flip the timeouts to a blocking one-byte read and
-///   post it overlapped. GNU runs it on a reader thread because its
-///   `sys_select` can only wait on events; here the completion event IS the
-///   poller source, so the main thread posts it.
-/// * [`Device::read_serial`] is `sys_read`'s FILE_SERIAL arm (src/w32.c:9126,
-///   :9171-9234): consume the read-ahead byte if the event says it is ready,
-///   then flip the timeouts to immediate-return and drain the rest of the
-///   driver buffer with one more overlapped read, then re-arm the read-ahead
-///   (which GNU does at the NEXT `sys_select`, w32proc.c:3175-3187, after the
-///   consumed status round-trips through the reader thread -- the event makes
-///   the same handshake local).
-/// * [`Device::write_serial`] is `sys_write`'s FILE_SERIAL arm
-///   (src/w32.c:9399-9460): post the write overlapped and wait for its event.
-///   GNU also watches its SIGINT-emulation event there and aborts the write
-///   with `PurgeComm`/`CancelIo` on C-g; no interrupt handle crosses this
-///   layer, so a C-g during a blocked write is delivered after the write
-///   completes instead. (Noted limitation, not a silent divergence.)
-#[cfg(windows)]
-impl Device {
-    /// Assemble the device from the pieces the platform backend opens: the
-    /// COM handle and the two manual-reset completion events GNU's
-    /// `serial_open` creates (src/w32.c:11120-11133). The read-ahead starts
-    /// unposted; the backend arms it when it registers the port readable.
-    pub fn new_serial(
-        handle: OwnedHandle,
-        read_event: OwnedHandle,
-        write_event: OwnedHandle,
-    ) -> Self {
-        Self {
-            handle,
-            read: std::sync::Mutex::new(Box::new(SerialReadAhead {
-                event: read_event,
-                overlapped: unsafe { std::mem::zeroed() },
-                byte: 0,
-                posted: false,
-            })),
-            write_event,
-        }
-    }
-
-    /// The COM handle, for the platform backend's `GetCommState`-family calls
-    /// (src/w32.c:11138-11290). Those calls borrow the port's line state, not
-    /// its I/O machinery, so the raw handle is all they need.
-    pub fn serial_handle_raw(&self) -> windows_sys::Win32::Foundation::HANDLE {
-        self.handle.as_raw_handle()
-    }
-
-    /// The readable-edge handle to register with a poller: the read-ahead's
-    /// manual-reset completion event, GNU's `char_avail`.
-    pub fn serial_read_event_raw(&self) -> windows_sys::Win32::Foundation::HANDLE {
-        self.lock_read_ahead().event.as_raw_handle()
-    }
-
-    /// Borrow the read-ahead's completion event while holding its lock, for
-    /// poller calls that need the owned-handle wrapper (`modify_waitable` /
-    /// `remove_waitable` take `AsWaitable`, unlike `add_waitable`'s raw
-    /// handle). The closure shape keeps the borrow and the lock one scope.
-    pub fn with_serial_read_event<R>(&self, borrow: impl FnOnce(&OwnedHandle) -> R) -> R {
-        borrow(&self.lock_read_ahead().event)
-    }
-
-    /// Arm the one-char read-ahead if none is posted. Returns whether the port
-    /// ended up armed.
-    pub fn post_serial_read_ahead(&self) -> bool {
-        let handle = self.handle.as_raw_handle();
-        let mut state = self.lock_read_ahead();
-        if state.posted {
-            return true;
-        }
-        // GNU `_sys_read_ahead`: blocking-read timeouts before the post
-        // (src/w32.c:8975-8995).
-        if !flip_read_timeouts(handle, ReadTimeouts::BlockingOneByte) {
-            return false;
-        }
-        reset_event(state.event.as_raw_handle());
-        let mut read = 0u32;
-        // SAFETY: `overlapped` is stable in its Box and owned by `state` for
-        // the duration of the posted read; `byte` is a valid 1-byte target.
-        let ok = unsafe {
-            windows_sys::Win32::Storage::FileSystem::ReadFile(
-                handle,
-                &raw mut state.byte,
-                1,
-                &raw mut read,
-                &raw mut state.overlapped,
-            )
-        };
-        if ok == 0 && last_error() != windows_sys::Win32::Foundation::ERROR_IO_PENDING {
-            return false;
-        }
-        state.posted = true;
-        true
-    }
-
-    /// Cancel a posted read-ahead, e.g. before unregistering the port from a
-    /// poller (GNU `delete_child`'s teardown, src/w32proc.c:1910-1935).
-    pub fn cancel_serial_read_ahead(&self) {
-        let mut state = self.lock_read_ahead();
-        if !state.posted {
-            return;
-        }
-        let handle = self.handle.as_raw_handle();
-        // The raw pointer does not borrow `state`, so `posted` can be cleared
-        // by `finish_cancelled_serial_read` after the wait returns.
-        let overlapped = &raw const state.overlapped;
-        // SAFETY: `overlapped` is the exact block the pending read used, and
-        // the Box target stays put through this call. `CancelIoEx` returns
-        // before the kernel has finished with that block. `GetOverlappedResult`
-        // with bWait TRUE collects the completion, including
-        // `ERROR_OPERATION_ABORTED`, before `posted` is cleared and before
-        // Drop frees the block. GNU collects a serial overlapped read the same
-        // way (`src/w32.c` `_sys_read_ahead`, `GetOverlappedResult(..., TRUE)`).
-        finish_cancelled_serial_read(&mut state.posted, |_still_posted| unsafe {
-            windows_sys::Win32::System::IO::CancelIoEx(handle, overlapped);
-            let mut transferred = 0u32;
-            let _completed = windows_sys::Win32::System::IO::GetOverlappedResult(
-                handle,
-                overlapped,
-                &raw mut transferred,
-                1,
-            );
-        });
-    }
-
-    /// `sys_read`'s FILE_SERIAL arm, src/w32.c:9126-9234.
-    fn read_serial(&self, buffer: &mut [u8]) -> io::Result<usize> {
-        if buffer.is_empty() {
-            return Ok(0);
-        }
-        let handle = self.handle.as_raw_handle();
-        let mut state = self.lock_read_ahead();
-        let mut nchars = 0usize;
-
-        // Consume the read-ahead byte when its event is signalled
-        // (`STATUS_READ_SUCCEEDED` -> take `cp->chr`, reset `char_avail`,
-        // src/w32.c:9171-9184).
-        if state.posted {
-            match wait_signalled(state.event.as_raw_handle()) {
-                Some(true) => {
-                    let mut read = 0u32;
-                    // SAFETY: the event says the overlapped read completed;
-                    // `overlapped` is the same stable Box target.
-                    let ok = unsafe {
-                        windows_sys::Win32::System::IO::GetOverlappedResult(
-                            handle,
-                            &raw const state.overlapped,
-                            &raw mut read,
-                            0,
-                        )
-                    };
-                    reset_event(state.event.as_raw_handle());
-                    state.posted = false;
-                    if ok == 0 {
-                        // GNU reports the read-ahead's failure as EOF
-                        // (`STATUS_READ_FAILED` -> 0, src/w32proc.c:1977-1980).
-                        return Ok(0);
-                    }
-                    buffer[0] = state.byte;
-                    nchars = 1;
-                }
-                // Read still in progress: `errno = EWOULDBLOCK`
-                // (src/w32.c:9166-9170). The read-ahead stays posted.
-                Some(false) => return Err(io::ErrorKind::WouldBlock.into()),
-                // Event wait failed; treat like the error paths around it.
-                None => return Err(io::Error::from_raw_os_error(EIO)),
-            }
-        }
-
-        // Immediate-return timeouts, then one overlapped read of the whole
-        // buffer (src/w32.c:9205-9234). The read-ahead is consumed, so its
-        // OVERLAPPED block is free for this read, exactly as GNU reuses
-        // `cp->ovl_read` here.
-        if !flip_read_timeouts(handle, ReadTimeouts::Immediate) {
-            return Err(io::Error::from_raw_os_error(EIO));
-        }
-        reset_event(state.event.as_raw_handle());
-        let mut direct = 0u32;
-        // SAFETY: `overlapped` is free (no read posted) and stable in its Box;
-        // the buffer is a valid slice for the call.
-        let ok = unsafe {
-            windows_sys::Win32::Storage::FileSystem::ReadFile(
-                handle,
-                buffer[nchars..].as_mut_ptr(),
-                (buffer.len() - nchars) as u32,
-                &raw mut direct,
-                &raw mut state.overlapped,
-            )
-        };
-        if ok == 0 {
-            if last_error() != windows_sys::Win32::Foundation::ERROR_IO_PENDING {
-                return Err(io::Error::from_raw_os_error(EIO));
-            }
-            let mut completed = 0u32;
-            // SAFETY: the pending overlapped read belongs to this call's
-            // (still stable) block; TRUE waits for completion, as GNU does
-            // even under immediate-return timeouts (src/w32.c:9226-9233).
-            let ok = unsafe {
-                windows_sys::Win32::System::IO::GetOverlappedResult(
-                    handle,
-                    &raw const state.overlapped,
-                    &raw mut completed,
-                    1,
-                )
-            };
-            if ok == 0 {
-                return Err(io::Error::from_raw_os_error(EIO));
-            }
-            direct = completed;
-        }
-        reset_event(state.event.as_raw_handle());
-        nchars += direct as usize;
-
-        // Re-arm the read-ahead for the next readable edge (the handshake
-        // GNU's sys_select + reader thread do between rounds,
-        // src/w32proc.c:3175-3187).
-        if !flip_read_timeouts(handle, ReadTimeouts::BlockingOneByte) {
-            return Err(io::Error::from_raw_os_error(EIO));
-        }
-        reset_event(state.event.as_raw_handle());
-        let mut read = 0u32;
-        // SAFETY: as in `post_serial_read_ahead`; `posted` is false here.
-        let ok = unsafe {
-            windows_sys::Win32::Storage::FileSystem::ReadFile(
-                handle,
-                &raw mut state.byte,
-                1,
-                &raw mut read,
-                &raw mut state.overlapped,
-            )
-        };
-        if ok == 0 && last_error() != windows_sys::Win32::Foundation::ERROR_IO_PENDING {
-            return Err(io::Error::from_raw_os_error(EIO));
-        }
-        state.posted = true;
-
-        if nchars == 0 {
-            // Nothing was available after all: a spurious edge. GNU cannot
-            // see this (its select only fires on a completed read-ahead), so
-            // report the same EWOULDBLOCK its in-progress arm would.
-            return Err(io::ErrorKind::WouldBlock.into());
-        }
-        Ok(nchars)
-    }
-
-    /// `sys_write`'s FILE_SERIAL arm, src/w32.c:9399-9460.
-    fn write_serial(&self, buffer: &[u8]) -> io::Result<usize> {
-        let handle = self.handle.as_raw_handle();
-        // Stack OVERLAPPED is fine: the frame outlives the wait that follows,
-        // and the kernel only touches the block while the write is pending.
-        let mut overlapped: windows_sys::Win32::System::IO::OVERLAPPED =
-            unsafe { std::mem::zeroed() };
-        overlapped.hEvent = self.write_event.as_raw_handle();
-        reset_event(self.write_event.as_raw_handle());
-        let mut written = 0u32;
-        // SAFETY: `buffer` is valid for `buffer.len()` bytes; `overlapped` is
-        // initialized and lives past the wait below.
-        let ok = unsafe {
-            windows_sys::Win32::Storage::FileSystem::WriteFile(
-                handle,
-                buffer.as_ptr(),
-                buffer.len() as u32,
-                &raw mut written,
-                &raw mut overlapped,
-            )
-        };
-        if ok == 0 {
-            if last_error() != windows_sys::Win32::Foundation::ERROR_IO_PENDING {
-                return Err(io::Error::from_raw_os_error(EIO));
-            }
-            // Wait for the write's own event (GNU waits on this and its
-            // SIGINT event together, src/w32.c:9425-9432; see the note above
-            // on C-g).
-            // SAFETY: the event is owned by this Device.
-            if unsafe {
-                windows_sys::Win32::System::Threading::WaitForSingleObject(
-                    self.write_event.as_raw_handle(),
-                    windows_sys::Win32::System::Threading::INFINITE,
-                )
-            } != windows_sys::Win32::Foundation::WAIT_OBJECT_0
-            {
-                return Err(io::Error::from_raw_os_error(EIO));
-            }
-            let mut completed = 0u32;
-            // SAFETY: the event says the write completed; `overlapped` is
-            // still this frame's block.
-            let ok = unsafe {
-                windows_sys::Win32::System::IO::GetOverlappedResult(
-                    handle,
-                    &raw const overlapped,
-                    &raw mut completed,
-                    0,
-                )
-            };
-            if ok == 0 {
-                return Err(io::Error::from_raw_os_error(EIO));
-            }
-            written = completed;
-        }
-        Ok(written as usize)
-    }
-
-    /// Borrow the read-ahead state. Also the seam the w32 backend's
-    /// poll-registration methods use to reach the event as an owned-handle
-    /// wrapper (the `AsWaitable` the poller's modify/remove calls take).
-    fn lock_read_ahead(&self) -> std::sync::MutexGuard<'_, Box<SerialReadAhead>> {
-        self.read.lock().unwrap_or_else(|error| error.into_inner())
-    }
-}
-
-/// GNU's two COMMTIMEOUTS postures for reads. `BlockingOneByte` is
-/// `_sys_read_ahead`'s (all zeros, src/w32.c:8975-8994): a one-byte read that
-/// waits for the byte. `Immediate` is `sys_read`'s (ReadIntervalTimeout =
-/// MAXDWORD, src/w32.c:9205-9219): return whatever is buffered, now.
-#[cfg(windows)]
-enum ReadTimeouts {
-    BlockingOneByte,
-    Immediate,
-}
-
-#[cfg(windows)]
-fn flip_read_timeouts(
-    handle: windows_sys::Win32::Foundation::HANDLE,
-    timeouts: ReadTimeouts,
-) -> bool {
-    let mut ct: windows_sys::Win32::Devices::Communication::COMMTIMEOUTS =
-        unsafe { std::mem::zeroed() };
-    // SAFETY: `ct` is a valid out-param of the right type.
-    if unsafe { windows_sys::Win32::Devices::Communication::GetCommTimeouts(handle, &raw mut ct) }
-        == 0
-    {
-        return false;
-    }
-    match timeouts {
-        ReadTimeouts::BlockingOneByte => {
-            ct.ReadIntervalTimeout = 0;
-            ct.ReadTotalTimeoutMultiplier = 0;
-            ct.ReadTotalTimeoutConstant = 0;
-        }
-        ReadTimeouts::Immediate => {
-            ct.ReadIntervalTimeout = u32::MAX;
-            ct.ReadTotalTimeoutMultiplier = 0;
-            ct.ReadTotalTimeoutConstant = 0;
-        }
-    }
-    // SAFETY: `ct` is fully initialized.
-    unsafe {
-        windows_sys::Win32::Devices::Communication::SetCommTimeouts(handle, &raw const ct) != 0
-    }
-}
-
-#[cfg(windows)]
-fn reset_event(event: windows_sys::Win32::Foundation::HANDLE) {
-    // SAFETY: the event handle is owned by the caller's Device.
-    unsafe {
-        windows_sys::Win32::System::Threading::ResetEvent(event);
-    }
-}
-
-/// Probe a manual-reset event without waiting: `Some(true)` signalled,
-/// `Some(false)` not, `None` the wait call failed.
-#[cfg(windows)]
-fn wait_signalled(event: windows_sys::Win32::Foundation::HANDLE) -> Option<bool> {
-    // SAFETY: the event handle is owned by the caller's Device.
-    match unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(event, 0) } {
-        windows_sys::Win32::Foundation::WAIT_OBJECT_0 => Some(true),
-        windows_sys::Win32::Foundation::WAIT_TIMEOUT => Some(false),
-        _ => None,
-    }
-}
-
-#[cfg(windows)]
-fn last_error() -> u32 {
-    // SAFETY: GetLastError reads thread-local state.
-    unsafe { windows_sys::Win32::Foundation::GetLastError() }
-}
-
-/// GNU maps every serial device failure on this path to `EIO` (src/w32.c:9211,
-/// :9421, :9437); mirror the constant so the io::Error construction reads the
-/// same way both here and in the backend.
-#[cfg(windows)]
-const EIO: i32 = 5;
-
-// The std-trait impls stay beside the owned types (stage-4 W5/E13): `Device`
-// and `SerialPort` live in the evaluator, so their `AsRawFd`/`io::Read`/
-// `io::Write` implementations cannot stay in the system layer. The bodies are
-// GNU's `emacs_read`/`emacs_write` shape: retry on `EINTR`, one syscall.
-#[cfg(unix)]
-impl AsRawFd for Device {
-    fn as_raw_fd(&self) -> std::os::fd::RawFd {
-        self.fd.as_raw_fd()
-    }
-}
-
-#[cfg(unix)]
-impl std::io::Read for SerialPort {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        loop {
-            // SAFETY: `read` writes at most `buffer.len()` bytes through the
-            // pointer, and the descriptor is owned by `self`.
-            let count = unsafe {
-                libc::read(
-                    self.0.fd.as_raw_fd(),
-                    buffer.as_mut_ptr().cast::<libc::c_void>(),
-                    buffer.len(),
-                )
-            };
-            match usize::try_from(count) {
-                Ok(count) => return Ok(count),
-                Err(_) => {
-                    let err = std::io::Error::last_os_error();
-                    if err.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(err);
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
-impl std::io::Write for SerialPort {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        loop {
-            // SAFETY: `write` reads at most `buffer.len()` bytes through the
-            // pointer, and the descriptor is owned by `self`.
-            let count = unsafe {
-                libc::write(
-                    self.0.fd.as_raw_fd(),
-                    buffer.as_ptr().cast::<libc::c_void>(),
-                    buffer.len(),
-                )
-            };
-            match usize::try_from(count) {
-                Ok(count) => return Ok(count),
-                Err(_) => {
-                    let err = std::io::Error::last_os_error();
-                    if err.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(err);
-                    }
-                }
-            }
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-// The w32 arms port GNU's `sys_read`/`sys_write` FILE_SERIAL branches
-// (src/w32.c:9126-9234 / :9399-9460) from the CRT-fd shape to this Device.
-// Every device-call failure there maps to EIO, so these do too.
-#[cfg(windows)]
-impl std::io::Read for SerialPort {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read_serial(buffer)
-    }
-}
-
-#[cfg(windows)]
-impl std::io::Write for SerialPort {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        self.0.write_serial(buffer)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-// Platforms with no serial backend: `Device` is uninhabited
-// (`unsupported_backend::open` never returns `Ok`). The call sites still name
-// `Read`/`Write`; these bodies are the same `match *device {}` the backend
-// uses, so such a target type-checks without a fd.
-#[cfg(not(any(unix, windows)))]
-impl std::io::Read for SerialPort {
-    fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
-        let device = &self.0;
-        match *device {}
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-impl std::io::Write for SerialPort {
-    fn write(&mut self, _buffer: &[u8]) -> std::io::Result<usize> {
-        let device = &self.0;
-        match *device {}
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        let device = &self.0;
-        match *device {}
-    }
-}
-
-pub struct ChildStatusSource(pub Source);
-
 // Self-contained state impls (A3b-1).
 
 /// Whether this compilation of the evaluator carries the test-support fields
@@ -3155,40 +1768,6 @@ impl std::io::Read for ChildOutputReader {
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 result => return result,
             }
-        }
-    }
-}
-
-#[cfg(unix)]
-impl std::os::fd::AsRawFd for ChildOutputReader {
-    fn as_raw_fd(&self) -> std::os::fd::RawFd {
-        match self {
-            Self::Stdout(stdout) => stdout.as_raw_fd(),
-            Self::Shared(pipe) => pipe.as_raw_fd(),
-            #[cfg(any(test, feature = "test-support"))]
-            Self::Injected(pipe) => pipe.as_raw_fd(),
-        }
-    }
-}
-
-#[cfg(unix)]
-impl std::os::fd::AsFd for ChildOutputReader {
-    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
-        match self {
-            Self::Stdout(stdout) => stdout.as_fd(),
-            Self::Shared(pipe) => pipe.as_fd(),
-            #[cfg(any(test, feature = "test-support"))]
-            Self::Injected(pipe) => pipe.as_fd(),
-        }
-    }
-}
-
-#[cfg(windows)]
-impl std::os::windows::io::AsRawHandle for ChildOutputReader {
-    fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
-        match self {
-            Self::Stdout(stdout) => stdout.as_raw_handle(),
-            Self::Shared(pipe) => pipe.as_raw_handle(),
         }
     }
 }
@@ -3639,8 +2218,7 @@ impl ProcessWaitBackend {
             before_next_wait: std::sync::Mutex::new(None),
             #[cfg(any(test, feature = "test-support"))]
             native_connect_observer: NativeConnectObservationSlot::default(),
-            #[cfg(unix)]
-            signal_fd: None,
+            signal_wake: signal_wake::PlatformSignalWake::none(),
             notification_pending: Arc::new(NotificationLatch::new()),
         }
     }
@@ -3650,38 +2228,18 @@ impl ProcessWaitBackend {
         // uses on Linux. The backend already tolerates a missing poller (its
         // wait loop falls back to sleep-polling), and interpreted tests do not
         // spawn children, so interpreted runs start without one.
-        #[cfg(not(miri))]
-        let poller = polling::Poller::new().ok().map(Arc::new);
-        #[cfg(miri)]
-        let poller: Option<Arc<polling::Poller>> = None;
-        #[cfg(unix)]
-        let signal_fd = poller.as_ref().and_then(|poller| {
-            let fd = super::super::input_hooks::signal_wake_pipe_read_fd()?;
-            // Register level-triggered so raw `epoll_wait` on the zero-timeout
-            // fast path can never disarm `SIGNAL_KEY` (`EPOLLONESHOT`) before
-            // falling back to `poll_events`, and blocking waits need no
-            // per-call `epoll_ctl(MOD)` rearm.
-            // SAFETY: the install report owns the descriptor for the process
-            // lifetime, longer than every registration. The reserved event key
-            // cannot collide with a real process identifier.
-            unsafe {
-                poller.add_with_mode(
-                    fd,
-                    polling::Event::readable(usize::MAX - 1),
-                    polling::PollMode::Level,
-                )
-            }
-            .expect("cannot register evaluator signal wake pipe");
-            Some(fd)
-        });
+        let poller: Option<Arc<polling::Poller>> = std::cfg_select! {
+            miri => None,
+            _ => polling::Poller::new().ok().map(Arc::new),
+        };
+        let signal_wake = signal_wake::PlatformSignalWake::register(poller.as_deref());
         Self {
             poller,
             #[cfg(any(test, feature = "test-support"))]
             before_next_wait: std::sync::Mutex::new(None),
             #[cfg(any(test, feature = "test-support"))]
             native_connect_observer: NativeConnectObservationSlot::default(),
-            #[cfg(unix)]
-            signal_fd,
+            signal_wake,
             notification_pending: Arc::new(NotificationLatch::new()),
         }
     }
@@ -3780,10 +2338,9 @@ impl ProcessWaitBackend {
                 None
             };
 
-            #[cfg(target_os = "linux")]
             if timeout.is_zero()
                 && let Some(events) =
-                    self.poll_zero_timeout_linux_with_source(poller, &source, interest)
+                    fast_poll::try_poll_zero_timeout(self, poller, &source, interest)
             {
                 return Some(events);
             }
@@ -3818,7 +2375,8 @@ impl ProcessWaitBackend {
         processes: &FxHashMap<ProcessId, Process>,
         interest: ProcessWaitBackendInterest,
     ) -> Option<ProcessWaitEvents> {
-        self.poll_zero_timeout_linux_with_source(
+        fast_poll::try_poll_zero_timeout(
+            self,
             poller,
             &ProcessWaitInterestSource::Live(processes),
             interest,
@@ -3839,102 +2397,6 @@ impl ProcessWaitBackend {
             deadline,
             interest,
         )
-    }
-
-    /// Zero-timeout nonblocking poll on Linux via a single `epoll_wait(..., 0)`
-    /// on `poller`'s underlying epoll descriptor with a stack event buffer.
-    ///
-    /// Avoids `polling::Poller::wait`'s per-call 12 KiB `Events::new()` heap
-    /// allocation, `timerfd_settime`, `eventfd` drain, and 2x `epoll_ctl`
-    /// re-arming when no internal `NOTIFY_KEY` event fired. Falls back to
-    /// [`Self::poll_events_with_source`] (`None`) if an internal `polling` key
-    /// fired or the stack batch filled so `polling` rearms its internal
-    /// descriptors cleanly.
-    #[cfg(target_os = "linux")]
-    fn poll_zero_timeout_linux_with_source(
-        &self,
-        poller: &polling::Poller,
-        source: &ProcessWaitInterestSource<'_>,
-        interest: ProcessWaitBackendInterest,
-    ) -> Option<ProcessWaitEvents> {
-        use std::os::fd::AsRawFd;
-
-        const STACK_CAP: usize = 64;
-        const READ_FLAGS: u32 =
-            (libc::EPOLLIN | libc::EPOLLHUP | libc::EPOLLERR | libc::EPOLLPRI) as u32;
-        const WRITE_FLAGS: u32 = (libc::EPOLLOUT | libc::EPOLLHUP | libc::EPOLLERR) as u32;
-        const NOTIFY_KEY: u64 = usize::MAX as u64;
-        const SIGNAL_KEY: u64 = (usize::MAX - 1) as u64;
-
-        let mut raw_events = [libc::epoll_event { events: 0, u64: 0 }; STACK_CAP];
-        #[cfg(test)]
-        BACKEND_POLL_COUNT.fetch_add(1, Ordering::Relaxed);
-        // Retry `EINTR` like `polling::Poller::wait` (`polling/src/lib.rs:756-758`)
-        // so a signal arriving at syscall entry never drops ready process I/O,
-        // notifications, or async DNS completions on a zero-timeout poll.
-        let count = loop {
-            // SAFETY: `poller.as_raw_fd()` is a live epoll fd owned by `poller` for
-            // the duration of this call; `raw_events` is valid writable storage of
-            // length `STACK_CAP`; timeout `0` never blocks.
-            let rc = unsafe {
-                libc::epoll_wait(
-                    poller.as_raw_fd(),
-                    raw_events.as_mut_ptr(),
-                    STACK_CAP as libc::c_int,
-                    0,
-                )
-            };
-            if rc < 0 {
-                let err = std::io::Error::last_os_error();
-                if err.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return None;
-            }
-            break rc as usize;
-        };
-        if count >= STACK_CAP || raw_events[..count].iter().any(|ev| ev.u64 == NOTIFY_KEY) {
-            return None;
-        }
-
-        let mut notification_wakeup = interest.wants_notifications()
-            && self.notification_pending.swap(false, Ordering::AcqRel);
-        let mut ready_processes = Vec::new();
-        let mut writable_processes = Vec::new();
-        let mut child_status_processes = Vec::new();
-        for ev in &raw_events[..count] {
-            if ev.u64 == SIGNAL_KEY {
-                if let Some(fd) = self.signal_fd {
-                    super::super::input_hooks::drain_signal_wake_pipe(fd);
-                }
-                notification_wakeup = true;
-                continue;
-            }
-            if interest.wants_processes() {
-                if let Some(id) = decode_child_status_event_key(ev.u64 as usize) {
-                    if (ev.events & READ_FLAGS) != 0 && source.has_observable_child_status(id) {
-                        child_status_processes.push(id);
-                    }
-                    continue;
-                }
-                let id = ev.u64 as ProcessId;
-                if (ev.events & READ_FLAGS) != 0 && source.is_readable(id) {
-                    ready_processes.push(id);
-                }
-                if (ev.events & WRITE_FLAGS) != 0 && source.is_writable(id) {
-                    writable_processes.push(id);
-                }
-            }
-        }
-        if interest.wants_processes() {
-            source.extend_ready_async_dns(&mut ready_processes);
-        }
-        Some(ProcessWaitEvents::from_sources_full(
-            notification_wakeup,
-            ready_processes,
-            writable_processes,
-            child_status_processes,
-        ))
     }
 
     /// Poll `poller` until a batch carries a result for `interest`, or
@@ -3964,11 +2426,7 @@ impl ProcessWaitBackend {
                     let mut writable_processes = Vec::new();
                     let mut child_status_processes = Vec::new();
                     for event in events.iter() {
-                        #[cfg(unix)]
-                        if event.key == usize::MAX - 1 {
-                            if let Some(fd) = self.signal_fd {
-                                super::super::input_hooks::drain_signal_wake_pipe(fd);
-                            }
+                        if self.signal_wake.handle_poll_event(event.key) {
                             notification_wakeup = true;
                             continue;
                         }
@@ -4513,10 +2971,7 @@ impl ProcessManager {
             crate::host_effect::wake::NativeReadinessCause::AbsentPoller
         ) {
             self.wait_backend.poller = None;
-            #[cfg(unix)]
-            {
-                self.wait_backend.signal_fd = None;
-            }
+            self.wait_backend.signal_wake.clear();
         }
         self.wait_backend
             .notification_pending
@@ -4888,8 +3343,6 @@ impl ProcessManager {
         if let Some(proc) = self.processes.get_mut(&id) {
             proc.status_notify_pending = false;
             proc.pending_status = Value::NIL;
-            #[cfg(windows)]
-            {}
         }
     }
 
@@ -5893,14 +4346,14 @@ pub(crate) fn make_process_command_lisp_value(
 }
 
 pub fn os_str_to_lisp_string(value: &OsStr) -> LispString {
-    #[cfg(unix)]
-    {
-        LispString::from_unibyte(value.as_bytes().to_vec())
-    }
-
-    #[cfg(not(unix))]
-    {
-        LispString::from_utf8(value.to_string_lossy().as_ref())
+    std::cfg_select! {
+        unix => {
+            use std::os::unix::ffi::OsStrExt;
+            LispString::from_unibyte(value.as_bytes().to_vec())
+        }
+        _ => {
+            LispString::from_utf8(value.to_string_lossy().as_ref())
+        }
     }
 }
 
@@ -6580,59 +5033,13 @@ impl ProcessWaitBackend {
     /// registered on its poller (so `SIGCHLD` wakes blocking waits immediately
     /// for stop, continue, and exit without a 100ms periodic clamp).
     pub fn has_signal_wake_pipe(&self) -> bool {
-        #[cfg(unix)]
-        {
-            self.signal_fd.is_some()
-        }
-        #[cfg(not(unix))]
-        {
-            false
-        }
+        self.signal_wake.is_installed()
     }
 }
 
 #[cfg(test)]
 #[path = "tests/process_wait_backend_test.rs"]
 mod process_wait_backend_tests;
-
-/// `CancelIoEx` returns before the kernel has finished writing the overlapped
-/// block. `wait` is `GetOverlappedResult(..., TRUE)`. It runs while `posted`
-/// is still set, and `posted` is cleared only after `wait` returns.
-#[cfg(any(windows, test))]
-fn finish_cancelled_serial_read(posted: &mut bool, wait: impl FnOnce(&bool)) {
-    if !*posted {
-        return;
-    }
-    wait(posted);
-    *posted = false;
-}
-
-#[cfg(test)]
-mod serial_cancel_order {
-    use super::finish_cancelled_serial_read;
-
-    #[test]
-    fn cancel_waits_before_clearing_posted() {
-        let mut posted = true;
-        let mut waited_while_posted = false;
-        finish_cancelled_serial_read(&mut posted, |still_posted| {
-            waited_while_posted = *still_posted;
-        });
-        assert!(waited_while_posted);
-        assert!(!posted);
-    }
-
-    #[test]
-    fn idle_serial_read_does_not_wait() {
-        let mut posted = false;
-        let mut waited = false;
-        finish_cancelled_serial_read(&mut posted, |_still_posted| {
-            waited = true;
-        });
-        assert!(!waited);
-        assert!(!posted);
-    }
-}
 
 #[cfg(test)]
 mod read_scratch_guard_tests {
