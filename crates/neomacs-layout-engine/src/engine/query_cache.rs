@@ -573,10 +573,29 @@ impl QueryCache {
                 Payload::Legacy { query, collections } => (query, collections),
                 Payload::Certified(_) => return None,
             };
-            let hop_end = if is_text_extent && query.end() > start && query.end() < final_end {
-                query.end()
+            let hop_end = if is_text_extent {
+                if query.end() > start && query.end() < final_end {
+                    query.end()
+                } else {
+                    final_end
+                }
             } else {
-                final_end
+                // Non-`TextExtentGeometry` entries (`PixelsGeometry`, `Pixels`,
+                // `Rows`, `RowGeometry`) may cover only the earlier portion of
+                // `[start, final_end)` during queued backward scroll events
+                // (e.g. `backward_extent` querying `[backtrack_k .. S_{k-1}]`).
+                // Pick the furthest certified restart row in `(start, final_end]`
+                // (preferring `final_end` directly when present) so
+                // `cached_prefix_metrics_to` can chain across consecutive
+                // `PixelsGeometry` hops.
+                entry
+                    .translation_proof
+                    .restart_rows()
+                    .iter()
+                    .map(|(anchor, _)| *anchor)
+                    .filter(|anchor| *anchor > start && *anchor <= final_end)
+                    .max()
+                    .unwrap_or(final_end)
             };
             if is_text_extent
                 && !text_extent_prefix_span_is_bidi_and_width_invariant(

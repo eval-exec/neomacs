@@ -5674,3 +5674,118 @@ fn partial_dirty_text_extent_prefix_folds_gnu_beg_unchanged_before_property_star
         }
     }
 }
+
+#[test]
+fn backward_scroll_position_chains_multi_hop_pixels_geometry_prefixes() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let start1 = line_starts[798];
+    let start2 = line_starts[796];
+    let backtrack1 = line_starts[797];
+    let backtrack2 = line_starts[795];
+    let target = neovm_edit::buffer::LispCharPos1::new(line_starts[810] as i64);
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+    eval.eval_str(&format!(
+        "(progn
+           (setq truncate-lines t)
+           (setq auto-hscroll-mode nil)
+           (set-window-start (selected-window) {start0} t)
+           (goto-char {}))",
+        target.as_i64()
+    ))
+    .expect("setup");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Event #1: `backward_extent` queries `PixelsGeometry` covering `[797..800]`.
+    // Use a tight pixel budget (95px ≈ 4 rows of 23px) so Event #2's entry stops
+    // before `start0` (line 800), requiring a 2-hop chain `796 -> 798 -> 800`.
+    let px1 = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(backtrack1 as i64),
+        height: std::num::NonZeroUsize::new(95).unwrap(),
+    };
+    warm.query_window_layout_observed_with_policy(
+        &mut eval,
+        frame_id,
+        win_id,
+        px1,
+        &RowsQueryPolicy::disabled(),
+        None,
+    )
+    .expect("hop 1 PixelsGeometry");
+
+    // Event #2 (queued before redisplay): `backward_extent` queries `PixelsGeometry`
+    // covering `[795..798]` (stops before `start0 = line 800`).
+    let px2 = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(backtrack2 as i64),
+        height: std::num::NonZeroUsize::new(95).unwrap(),
+    };
+    let px2_res = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            px2,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("hop 2 PixelsGeometry");
+    assert!(
+        px2_res.end().as_i64() <= start0 as i64,
+        "hop 2 PixelsGeometry must stop before start0 to exercise multi-hop chaining"
+    );
+
+    // Move window-start to `start2` (2 hops above `start0`) with nonzero vscroll.
+    eval.eval_str(&format!("(set-window-start (selected-window) {start2} t)"))
+        .expect("set start2");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 6.0, true, true)
+        .expect("set vscroll");
+
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+    let warm_pos = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm multi-hop Position query");
+    assert_eq!(
+        warm.query_body_cache_state,
+        crate::engine::QueryBodyCacheState::Reused,
+        "2-hop backward scroll across PixelsGeometry entries must reuse shifted retained snapshot"
+    );
+
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let cold_pos = cold
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold Position query");
+    assert_eq!(
+        warm_pos
+            .geometry()
+            .expect("warm geom")
+            .point_for_buffer_pos(target),
+        cold_pos
+            .geometry()
+            .expect("cold geom")
+            .point_for_buffer_pos(target),
+        "2-hop backward PixelsGeometry shifted point must match cold canonical"
+    );
+    let _ = start1;
+}
