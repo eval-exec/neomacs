@@ -1069,6 +1069,7 @@ pub struct FrameFontRequestWire {
     slant: Option<u16>,
     width: Option<u16>,
     size: FrameFontSizeWire,
+    frame_fontsize_bits: Option<u64>,
     font_specification: bool,
     rescale_rules: super::data::font_rescale::FontRescaleRules,
 }
@@ -1092,6 +1093,7 @@ impl FrameFontRequestWire {
                     FrameFontSizeWire::Relative(scale.get().to_bits())
                 }
             },
+            frame_fontsize_bits: query.frame_fontsize.map(|size| size.get().to_bits()),
             font_specification: query.selection == super::FrameFontSelection::FontSpecification,
             rescale_rules: (*query.rescale_rules).clone(),
         }
@@ -1128,6 +1130,10 @@ impl FrameFontRequestWire {
                 FrameFontSizeWire::Relative(bits) => {
                     FrameFontSize::Relative(PositiveFontScalar::new(f64::from_bits(bits))?)
                 }
+            },
+            frame_fontsize: match self.frame_fontsize_bits {
+                Some(bits) => Some(PositiveFontScalar::new(f64::from_bits(bits))?),
+                None => None,
             },
             selection: if self.font_specification {
                 super::FrameFontSelection::FontSpecification

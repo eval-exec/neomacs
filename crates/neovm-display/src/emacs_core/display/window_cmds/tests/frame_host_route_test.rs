@@ -706,43 +706,64 @@ fn a_workers_x_create_frame_matches_mains() {
     assert_eq!(on_main(&mut ev, NEW_FRAME_SHAPE), main_shape);
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn a_workers_unsized_frame_font_uses_constructor_fontsize_like_main() {
-    use neovm_eval::emacs_core::eval::FrameFontSize;
+    use crate::emacs_core::display_host::{FrameFontSize, PositiveFontScalar};
     let host = RecordingDisplayHost::new();
     let mut ev = hosted_on(host.clone());
     on_main(&mut ev, "(x-create-frame '((name . \"opening\")))");
     let create = "(x-create-frame '((font . \"Neo Mono\") (fontsize . 17)))";
     on_main(&mut ev, create);
-    let size = host.font_requests.borrow().last().unwrap().1.size();
-    assert_eq!(Some(size), FrameFontSize::points(17.0));
+    let main_req = host.font_requests.borrow().last().unwrap().1.clone();
+    assert_eq!(main_req.size(), FrameFontSize::Default);
+    assert_eq!(main_req.frame_fontsize(), PositiveFontScalar::new(17.0));
     assert_eq!(on_worker(&mut ev, create), "ok");
-    assert_eq!(host.frame_font_queries.borrow().last().unwrap().size, size);
+    let worker_query = host.frame_font_queries.borrow().last().unwrap().clone();
+    assert_eq!(worker_query.size, FrameFontSize::Default);
+    assert_eq!(worker_query.frame_fontsize, PositiveFontScalar::new(17.0));
 }
 
 /// faces.el removes the delayed font before calling x-create-frame.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_workers_unsized_frame_font_uses_the_host_family_before_delayed_font() {
+    use crate::emacs_core::display_host::{FrameFontSize, PositiveFontScalar};
     let mut host = RecordingDisplayHost::new();
-    host.initial_gui_defaults = Some(sample_initial_gui_defaults("ns-default").1);
+    let mut defaults = sample_initial_gui_defaults("ns-default").1;
+    // Include digits in the family name to ensure the synthetic host-default
+    // selector is built as a literal `:family` font-spec rather than parsed as
+    // a font-name size selector.
+    defaults.font.font.resolved.family = "Initial Mono 12".to_owned();
+    host.initial_gui_defaults = Some(defaults);
     let mut ev = hosted_on(host.clone());
     let create = "(setq child (x-create-frame (list (cons 'parent-frame (selected-frame)) \
                   '(fontsize . 17) '(visibility . nil))))";
     assert_eq!(on_worker(&mut ev, create), "ok");
     let queries = host.frame_font_queries.borrow();
     let query = queries.last().expect("host default family opened");
-    assert_eq!(query.family.as_deref(), Some("Initial Mono"));
-    assert_eq!(
-        Some(query.size),
-        neovm_eval::emacs_core::eval::FrameFontSize::points(17.0)
-    );
+    assert_eq!(query.family.as_deref(), Some("Initial Mono 12"));
+    assert_eq!(query.size, FrameFontSize::Default);
+    assert_eq!(query.frame_fontsize, PositiveFontScalar::new(17.0));
     assert_eq!(
         on_main(&mut ev, "(frame-parameter child 'font-parameter)"),
         "nil"
     );
     assert!(host.opening_adopted.borrow().is_empty());
+}
+
+#[test]
+fn default_frame_alist_fontsize_propagates_to_x_create_frame() {
+    use crate::emacs_core::display_host::PositiveFontScalar;
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host.clone());
+    on_main(&mut ev, "(x-create-frame '((name . \"opening\")))");
+    on_main(
+        &mut ev,
+        "(let ((default-frame-alist '((fontsize . 19)))) \
+           (x-create-frame '((font . \"Neo Mono\"))))",
+    );
+    let req = host.font_requests.borrow().last().unwrap().1.clone();
+    assert_eq!(req.frame_fontsize(), PositiveFontScalar::new(19.0));
 }
 
 #[test]

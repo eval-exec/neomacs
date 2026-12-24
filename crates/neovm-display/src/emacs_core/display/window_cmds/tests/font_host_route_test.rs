@@ -324,9 +324,13 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         {
             return Ok(None);
         }
-        // Points open at 96 dpi; the default size is 13 px.
+        // Points open at 96 dpi; the default size is 13 px (or `frame_fontsize`
+        // when supplied on an unsized frame-font specification).
         let pixels = match query.size {
-            FrameFontSize::Default => 13,
+            FrameFontSize::Default => match query.frame_fontsize {
+                Some(points) => ((points.get() * 96.0 / 72.0).round() as u32).max(1),
+                None => 13,
+            },
             FrameFontSize::Pixels(pixels) => pixels.get(),
             FrameFontSize::Points(points) => (points.get() * 96.0 / 72.0).round() as u32,
             FrameFontSize::Relative(scale) => (13.0 * scale.get()).round() as u32,
@@ -776,7 +780,6 @@ fn a_workers_frame_font_parameter_matches_main() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn a_workers_unsized_frame_font_rechecks_fontsize_after_the_host_hop() {
     use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
