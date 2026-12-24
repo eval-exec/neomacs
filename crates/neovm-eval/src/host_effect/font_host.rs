@@ -4,6 +4,6 @@
 //! compile fixtures can name them; this module is the stable import path.
 
 pub use super::contracts::{
-    FontCoverageRepr, FontGlyphMetricsRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr,
-    GraphicalFaceAttributeRepr, OtfSideRepr,
+    FontCoverageRepr, FontDriverKindRepr, FontGlyphMetricsRepr, FontHostReply, FontHostRequest,
+    FontOpeningSizeRepr, GraphicalFaceAttributeRepr, OtfSideRepr,
 };

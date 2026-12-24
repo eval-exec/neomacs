@@ -197,7 +197,7 @@ pub(crate) fn sync_gui_frame_ns_chrome(
         eval.frame_host(
             neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Appearance {
                 frame: frame.0,
-                appearance,
+                appearance: appearance.into(),
             },
         )?;
     }
@@ -3521,7 +3521,8 @@ fn modify_frame_parameters_rooted(
                                             appearance: native_window_appearance_from_value(
                                                 pair_cdr,
                                                 symbol_mode,
-                                            ),
+                                            )
+                                            .into(),
                                         },
                                     )?;
                                 }

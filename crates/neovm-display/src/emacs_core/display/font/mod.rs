@@ -3945,7 +3945,7 @@ pub(crate) fn font_family_list(
     let drivers = eval
         .frame_manager()
         .get(frame_id)
-        .map(|frame| frame.font_drivers.list_order().collect())
+        .map(|frame| frame.font_drivers.list_order().map(Into::into).collect())
         .unwrap_or_default();
     // Where the display host is: main directly, a hosted worker over the
     // host-service hop (S3b.1 class 1a).

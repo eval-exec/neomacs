@@ -61,11 +61,11 @@ fn host_cache(root: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Test fixture: a fontconfig version alias inside this test's temp directory."
-)]
 fn alias(directory: &Path, name: &str, target: &str) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test fixture: a fontconfig version alias inside this test's temp directory."
+    )]
     std::os::unix::fs::symlink(target, directory.join(name)).expect("alias link");
 }
 
