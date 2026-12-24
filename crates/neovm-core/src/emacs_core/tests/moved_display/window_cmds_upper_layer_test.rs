@@ -116,7 +116,9 @@ fn graphical_recenter_context(
                 let by_stop = ((stop_after.as_i64() - start.as_i64()).max(0) / 5 + 1) as usize;
                 (start, by_height.min(by_stop))
             }
-            WindowLayoutQueryScope::Viewport => (viewport_start, viewport_count),
+            WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::CoordinateY { .. } => {
+                (viewport_start, viewport_count)
+            }
             WindowLayoutQueryScope::Position { target } => {
                 let through_target =
                     ((target.as_i64() - viewport_start.as_i64()).max(0) / 5 + 1) as usize;

@@ -22,7 +22,9 @@ use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
 mod native_policy;
+mod ranges;
 mod rescale;
+mod script_ranges;
 pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
     AsciiFontProbe, CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision,
@@ -32,6 +34,7 @@ pub use native_policy::{
     stored_spec_matches_ascii_font,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
+use ranges::{FontsetRanges, RangeEntry};
 pub use rescale::{
     FontRescaleMatcher, FontRescaleRule, FontRescaleRules, FontRescaleSpec,
     capture_face_font_rescale_rules, capture_face_font_rescale_rules_arc, rescale_pattern_string,
@@ -78,16 +81,9 @@ enum FontsetTarget {
     Fallback,
 }
 
-#[derive(Clone, Debug)]
-struct RangeEntry {
-    from: u32,
-    to: u32,
-    entries: SharedFontsetEntries,
-}
-
 #[derive(Clone, Debug, Default)]
 struct FontsetData {
-    ranges: Vec<RangeEntry>,
+    ranges: FontsetRanges,
     fallback: Option<SharedFontsetEntries>,
     /// GNU `FONTSET_ASCII` (char-table extras[2]): the fontset's ASCII font
     /// name. `new-fontset` derives it from the XLFD with registry
@@ -575,11 +571,7 @@ impl FontsetData {
     }
 
     fn update_target(&mut self, target: FontsetTarget, entry: FontSpecEntry, add: FontsetAddMode) {
-        let entry = StoredFontsetEntry::from(entry);
-        match target {
-            FontsetTarget::Fallback => self.update_fallback(entry, add),
-            FontsetTarget::Range(from, to) => self.update_range(from, to, entry, add),
-        }
+        self.update_targets(vec![target], entry, add);
     }
 
     fn update_targets(
@@ -589,146 +581,14 @@ impl FontsetData {
         add: FontsetAddMode,
     ) {
         let entry = StoredFontsetEntry::from(entry);
-        let mut new_ranges = Vec::new();
+        let mut ranges = Vec::new();
         for target in targets {
             match target {
                 FontsetTarget::Fallback => self.update_fallback(entry.clone(), add),
-                FontsetTarget::Range(from, to) => {
-                    if from <= to {
-                        new_ranges.push((from, to));
-                    }
-                }
+                FontsetTarget::Range(from, to) => ranges.push((from, to)),
             }
         }
-        if !new_ranges.is_empty() {
-            self.update_ranges(new_ranges, entry, add);
-        }
-    }
-
-    fn update_ranges(
-        &mut self,
-        mut new_ranges: Vec<(u32, u32)>,
-        entry: StoredFontsetEntry,
-        add: FontsetAddMode,
-    ) {
-        if new_ranges.is_empty() {
-            return;
-        }
-
-        new_ranges.sort_unstable_by_key(|&(from, _)| from);
-        // GNU `set-fontset-font` calls `fontset_add` once per target range,
-        // so a character that two targets cover gets an `append`ed or
-        // `prepend`ed entry twice.  Only `overwrite` is idempotent, so only it
-        // may merge overlapping targets.  Merging targets that merely touch
-        // is exact in every mode.  Sorted by start, any overlap shows up
-        // between neighbours.
-        let overlapping = new_ranges.windows(2).any(|pair| pair[1].0 <= pair[0].1);
-        match add {
-            FontsetAddMode::Append | FontsetAddMode::Prepend if overlapping => {
-                // The repeated entry is the same one, so the order of the
-                // per-target updates does not change the result.
-                for (from, to) in new_ranges {
-                    self.update_range(from, to, entry.clone(), add);
-                }
-                return;
-            }
-            FontsetAddMode::Overwrite | FontsetAddMode::Append | FontsetAddMode::Prepend => {}
-        }
-
-        let mut coalesced: Vec<(u32, u32)> = Vec::with_capacity(new_ranges.len());
-        for (from, to) in new_ranges {
-            if let Some(last) = coalesced.last_mut() {
-                if from <= last.1.saturating_add(1) {
-                    last.1 = last.1.max(to);
-                } else {
-                    coalesced.push((from, to));
-                }
-            } else {
-                coalesced.push((from, to));
-            }
-        }
-
-        let mut next = Vec::with_capacity(self.ranges.len() + coalesced.len() * 2);
-        let mut old_iter = std::mem::take(&mut self.ranges).into_iter().peekable();
-        let mut new_iter = coalesced.into_iter().peekable();
-
-        while let Some(&(n_from, n_to)) = new_iter.peek() {
-            let mut cursor = n_from;
-            while let Some(mut old) = old_iter.peek().cloned() {
-                if old.to < cursor {
-                    old_iter.next();
-                    push_range_entry(&mut next, old);
-                    continue;
-                }
-                if old.from > n_to {
-                    break;
-                }
-
-                // old overlaps with [cursor, n_to]
-                if old.from < cursor {
-                    push_range_entry(
-                        &mut next,
-                        RangeEntry {
-                            from: old.from,
-                            to: cursor - 1,
-                            entries: old.entries.clone(),
-                        },
-                    );
-                    old.from = cursor;
-                }
-
-                if cursor < old.from {
-                    push_range_entry(
-                        &mut next,
-                        RangeEntry {
-                            from: cursor,
-                            to: old.from - 1,
-                            entries: apply_fontset_add(None, entry.clone(), add),
-                        },
-                    );
-                    cursor = old.from;
-                }
-
-                let overlap_to = old.to.min(n_to);
-                push_range_entry(
-                    &mut next,
-                    RangeEntry {
-                        from: cursor,
-                        to: overlap_to,
-                        entries: apply_fontset_add(Some(&old.entries), entry.clone(), add),
-                    },
-                );
-                cursor = overlap_to.saturating_add(1);
-
-                if old.to > n_to {
-                    // The rest of OLD lies past this target; a later target
-                    // or the final copy loop takes it.
-                    if let Some(rest) = old_iter.peek_mut() {
-                        rest.from = n_to + 1;
-                    }
-                    break;
-                }
-                old_iter.next();
-            }
-
-            if cursor <= n_to {
-                push_range_entry(
-                    &mut next,
-                    RangeEntry {
-                        from: cursor,
-                        to: n_to,
-                        entries: apply_fontset_add(None, entry.clone(), add),
-                    },
-                );
-            }
-            new_iter.next();
-        }
-
-        for old in old_iter {
-            push_range_entry(&mut next, old);
-        }
-
-        self.ranges = next;
+        self.ranges.add(ranges, entry, add);
     }
 
     #[cfg(test)]
@@ -746,109 +606,11 @@ impl FontsetData {
     }
 
     fn find_range(&self, code: u32) -> Option<&RangeEntry> {
-        let mut low = 0usize;
-        let mut high = self.ranges.len();
-        while low < high {
-            let mid = low + (high - low) / 2;
-            let range = &self.ranges[mid];
-            if code < range.from {
-                high = mid;
-            } else if code > range.to {
-                low = mid + 1;
-            } else {
-                return Some(range);
-            }
-        }
-        None
+        self.ranges.find(code)
     }
 
     fn update_fallback(&mut self, entry: StoredFontsetEntry, add: FontsetAddMode) {
         self.fallback = Some(apply_fontset_add(self.fallback.as_deref(), entry, add));
-    }
-
-    fn update_range(&mut self, from: u32, to: u32, entry: StoredFontsetEntry, add: FontsetAddMode) {
-        let mut next = Vec::with_capacity(self.ranges.len() + 2);
-        let mut cursor = from;
-
-        for range in &self.ranges {
-            if range.to < from {
-                push_range_entry(&mut next, range.clone());
-                continue;
-            }
-            if range.from > to {
-                if cursor <= to {
-                    push_range_entry(
-                        &mut next,
-                        RangeEntry {
-                            from: cursor,
-                            to,
-                            entries: apply_fontset_add(None, entry.clone(), add),
-                        },
-                    );
-                    cursor = to.saturating_add(1);
-                }
-                push_range_entry(&mut next, range.clone());
-                continue;
-            }
-
-            if range.from < from {
-                push_range_entry(
-                    &mut next,
-                    RangeEntry {
-                        from: range.from,
-                        to: from - 1,
-                        entries: range.entries.clone(),
-                    },
-                );
-            }
-
-            if cursor < range.from {
-                push_range_entry(
-                    &mut next,
-                    RangeEntry {
-                        from: cursor,
-                        to: range.from - 1,
-                        entries: apply_fontset_add(None, entry.clone(), add),
-                    },
-                );
-            }
-
-            let overlap_from = range.from.max(from);
-            let overlap_to = range.to.min(to);
-            push_range_entry(
-                &mut next,
-                RangeEntry {
-                    from: overlap_from,
-                    to: overlap_to,
-                    entries: apply_fontset_add(Some(&range.entries), entry.clone(), add),
-                },
-            );
-            cursor = overlap_to.saturating_add(1);
-
-            if range.to > to {
-                push_range_entry(
-                    &mut next,
-                    RangeEntry {
-                        from: to + 1,
-                        to: range.to,
-                        entries: range.entries.clone(),
-                    },
-                );
-            }
-        }
-
-        if cursor <= to {
-            push_range_entry(
-                &mut next,
-                RangeEntry {
-                    from: cursor,
-                    to,
-                    entries: apply_fontset_add(None, entry, add),
-                },
-            );
-        }
-
-        self.ranges = next;
     }
 }
 
@@ -949,20 +711,6 @@ fn apply_fontset_add(
     SharedFontsetEntries::from_stored_entries(entries)
 }
 
-fn push_range_entry(ranges: &mut Vec<RangeEntry>, entry: RangeEntry) {
-    if entry.from > entry.to {
-        return;
-    }
-    if let Some(last) = ranges.last_mut()
-        && last.entries == entry.entries
-        && last.to.checked_add(1) == Some(entry.from)
-    {
-        last.to = entry.to;
-        return;
-    }
-    ranges.push(entry);
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, IntoStaticStr)]
 enum FontsetAddMode {
     #[strum(to_string = "overwrite")]
@@ -1025,6 +773,7 @@ pub fn snapshot_fontset_registry() -> FontsetRegistrySnapshot {
                         FontsetDataSnapshot {
                             ranges: data
                                 .ranges
+                                .as_slice()
                                 .iter()
                                 .map(|range| FontsetRangeEntrySnapshot {
                                     from: range.from,
@@ -2367,17 +2116,13 @@ fn expand_script_symbol(
     char_script_table: Option<&Value>,
 ) -> Option<Vec<FontsetTarget>> {
     let table = char_script_table?;
-    let target = Value::from_sym_id(intern(name));
-    let mut ranges = Vec::new();
-    for_each_non_nil_char_table_run(table, |key, value| {
-        if value != target {
-            return;
-        }
-        if let Some((from, to)) = value_to_range(&key) {
-            ranges.push(FontsetTarget::Range(from, to));
-        }
-    });
-    (!ranges.is_empty()).then_some(ranges)
+    let ranges = script_ranges::script_ranges(table, Value::from_sym_id(intern(name)));
+    (!ranges.is_empty()).then(|| {
+        ranges
+            .iter()
+            .map(|&(from, to)| FontsetTarget::Range(from, to))
+            .collect()
+    })
 }
 
 fn lookup_charset_script(alist: &Value, charset_name: &str) -> Option<String> {

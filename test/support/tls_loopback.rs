@@ -14,6 +14,18 @@ pub fn resources() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test/lisp/net/tls-loopback-resources")
 }
 
+pub fn default_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    static PROVIDER: std::sync::OnceLock<Arc<rustls::crypto::CryptoProvider>> =
+        std::sync::OnceLock::new();
+    Arc::clone(PROVIDER.get_or_init(|| {
+        #[expect(
+            deprecated,
+            reason = "workspace pins rustls `ring` feature without aws-lc-rs for portable builds"
+        )]
+        Arc::new(rustls::crypto::ring::default_provider())
+    }))
+}
+
 /// Upper bound on any single wait inside a peer.  It exists only so a client
 /// that hangs cannot wedge the suite; it is a watchdog, never a pacing
 /// assumption, and is far above the worst stall seen on a saturated machine.
@@ -57,7 +69,9 @@ pub struct TlsPeer {
 
 impl TlsPeer {
     pub fn spawn(connections: usize, delay: Duration, echo: bool) -> Self {
-        let config = rustls::ServerConfig::builder()
+        let config = rustls::ServerConfig::builder_with_provider(default_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from_pem_file(resources().join("server.pem")).unwrap()],
@@ -127,7 +141,9 @@ pub struct FramedEchoPeer {
 
 impl FramedEchoPeer {
     pub fn spawn(expected: &'static [u8], delay: Duration) -> Self {
-        let config = rustls::ServerConfig::builder()
+        let config = rustls::ServerConfig::builder_with_provider(default_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from_pem_file(resources().join("server.pem")).unwrap()],

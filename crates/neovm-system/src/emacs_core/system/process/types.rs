@@ -5,6 +5,21 @@
 
 pub use neovm_eval::emacs_core::eval::data::process_state::*;
 
+mod net_pal;
+mod pipe_io;
+
+use self::net_pal::{
+    apply_network_socket_option_to_socket, process_pending_connect_ready_for_poll,
+};
+#[cfg(unix)]
+pub(super) use self::net_pal::{
+    bind_unix_datagram_socket, bind_unix_listener_socket, bind_unix_seqpacket_listener_socket,
+    start_nonblocking_unix_stream_socket, unbound_unix_datagram_socket,
+};
+use self::pipe_io::duplicate_module_pipe_writer;
+#[cfg(unix)]
+use self::pipe_io::write_exec_failure_diagnostic_to_tty;
+
 use super::*;
 use neovm_eval::host_effect::wake::NotificationLatch;
 use neovm_text::encoding::RuntimeCodingSystem;
@@ -364,101 +379,6 @@ pub(super) fn process_keyword_already_seen(
     }
 }
 
-#[cfg(unix)]
-pub(super) fn duplicate_module_pipe_writer(
-    writer: &os_pipe::PipeWriter,
-) -> Option<std::ffi::c_int> {
-    use std::os::fd::AsRawFd;
-
-    sys::dup_fd(writer.as_raw_fd())
-}
-
-/// Duplicate a pipe writer as a CRT file descriptor for `open_channel`.
-///
-/// On Windows the executable resolves these CRT calls through the OS-supplied
-/// dynamic UCRT (`.cargo/config.toml` excludes static `libucrt.lib` and links
-/// `ucrt.lib`). The returned descriptor must live in the shared UCRT table so
-/// native modules can write to it through `ucrtbase.dll`, and the executable's
-/// PE imports must advertise `_dup` so modules such as Ghostel can detect the
-/// host CRT family (issue #994). Do not switch these to a statically linked
-/// CRT.
-#[cfg(windows)]
-pub(super) fn duplicate_module_pipe_writer(
-    writer: &os_pipe::PipeWriter,
-) -> Option<std::ffi::c_int> {
-    use std::os::windows::io::IntoRawHandle;
-    use windows_sys::Win32::Foundation::CloseHandle;
-
-    unsafe extern "C" {
-        fn _open_osfhandle(os_handle: isize, flags: std::ffi::c_int) -> std::ffi::c_int;
-        fn _dup(fd: std::ffi::c_int) -> std::ffi::c_int;
-        fn _close(fd: std::ffi::c_int) -> std::ffi::c_int;
-    }
-
-    pub(super) const O_WRONLY: std::ffi::c_int = 0x0001;
-    pub(super) const O_BINARY: std::ffi::c_int = 0x8000;
-
-    let handle = writer.try_clone().ok()?.into_raw_handle();
-    let fd = unsafe { _open_osfhandle(handle as isize, O_WRONLY | O_BINARY) };
-    if fd == -1 {
-        unsafe {
-            CloseHandle(handle as windows_sys::Win32::Foundation::HANDLE);
-        }
-        return None;
-    }
-
-    let duplicate = unsafe { _dup(fd) };
-    unsafe {
-        _close(fd);
-    }
-    (duplicate != -1).then_some(duplicate)
-}
-
-#[cfg(windows)]
-pub(super) fn peek_child_output_readiness(
-    stdout: &ChildOutputReader,
-) -> std::io::Result<Option<usize>> {
-    use std::ffi::c_void;
-    use std::os::windows::io::AsRawHandle;
-    use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::{
-        ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED, GetLastError,
-    };
-
-    unsafe extern "system" {
-        fn PeekNamedPipe(
-            named_pipe: *mut c_void,
-            buffer: *mut c_void,
-            buffer_size: u32,
-            bytes_read: *mut u32,
-            total_bytes_available: *mut u32,
-            bytes_left_this_message: *mut u32,
-        ) -> i32;
-    }
-
-    let mut available = 0u32;
-    let ok = unsafe {
-        PeekNamedPipe(
-            stdout.as_raw_handle(),
-            null_mut(),
-            0,
-            null_mut(),
-            &mut available,
-            null_mut(),
-        )
-    };
-    if ok != 0 {
-        return Ok(Some(available as usize));
-    }
-
-    let error = unsafe { GetLastError() };
-    match error {
-        ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED => Ok(None),
-        ERROR_NO_DATA => Ok(Some(0)),
-        error => Err(std::io::Error::from_raw_os_error(error as i32)),
-    }
-}
-
 /// Transactional ownership of a `make-pipe-process` writer while a child is
 /// being spawned.
 ///
@@ -674,17 +594,9 @@ pub(super) fn accepted_network_process_name(server_name: &str, addr: SocketAddr)
 }
 
 pub(super) fn process_is_datagram_network(proc: &Process) -> bool {
-    let is_datagram = matches!(
-        proc.live_io().network_socket().map(|s| &**s),
-        Some(NetworkSocket::UdpSocket(_))
-    );
-    #[cfg(unix)]
-    let is_datagram = is_datagram
-        || matches!(
-            proc.live_io().network_socket().map(|s| &**s),
-            Some(NetworkSocket::UnixDatagram(_))
-        );
-    is_datagram
+    proc.live_io()
+        .network_socket()
+        .is_some_and(|s| net_pal::socket_is_datagram(s))
 }
 
 /// Durable GNU `DATAGRAM_CONN_P` semantics for cold control paths.
@@ -723,14 +635,9 @@ pub(super) fn lisp_bytes_to_os_string(bytes: &[u8], _multibyte: bool) -> OsStrin
     // byte-faithful boundary in `fileio::lisp_file_name_to_path_buf`. A raw
     // eight-bit byte therefore reaches the kernel as itself rather than as an
     // in-Unicode storage sentinel.
-    #[cfg(unix)]
-    {
-        OsString::from_vec(bytes.to_vec())
-    }
-
-    #[cfg(not(unix))]
-    {
-        OsString::from(neovm_value::emacs_char::to_utf8_lossy(bytes))
+    std::cfg_select! {
+        unix => OsString::from_vec(bytes.to_vec()),
+        _ => OsString::from(neovm_value::emacs_char::to_utf8_lossy(bytes)),
     }
 }
 
@@ -1479,185 +1386,6 @@ pub(super) fn process_read_buffer_len(proc: &Process) -> usize {
     proc.readmax.clamp(1, READ_PROCESS_OUTPUT_MAX_CEILING)
 }
 
-/// Choose the uninitialized buffer size for a raw-fd Unix read of up to
-/// `read_len` bytes.
-///
-/// For `read_len <= READ_SCRATCH_RETAIN_CAP` (1 MiB), returns `read_len`
-/// directly so normal reads incur no extra syscall and reuse the retained
-/// scratch buffer in place. For huge `read-process-output-max` settings
-/// (`read_len > READ_SCRATCH_RETAIN_CAP`, up to `i32::MAX`), queries
-/// `FIONREAD` so small/normal chunks reuse the retained 1 MiB scratch instead
-/// of mapping/unmapping up to 2 GiB on every read, while a genuine multi-MiB
-/// burst still drains up to `avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)`
-/// in a single `read(2)` syscall (#896).
-#[cfg(unix)]
-fn raw_fd_read_target_len(fd: std::os::unix::io::RawFd, read_len: usize) -> usize {
-    if read_len <= READ_SCRATCH_RETAIN_CAP {
-        return read_len;
-    }
-    let mut avail: libc::c_int = 0;
-    // SAFETY: `FIONREAD` writes one `c_int` byte count into `avail` for an open fd.
-    let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut avail) };
-    if rc == 0 {
-        let avail = avail.max(0) as usize;
-        avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)
-    } else {
-        read_len
-    }
-}
-
-/// Choose the initialized buffer size for a Unix datagram `recv_from`.
-///
-/// Unlike [`raw_fd_read_target_len`] (which feeds uninitialized `libc::read`),
-/// `UnixDatagram::recv_from` takes an initialized `&mut [u8]` from
-/// `ReadScratchGuard::acquire`. If `FIONREAD` fails, fall back to
-/// `READ_SCRATCH_RETAIN_CAP` rather than zero-filling `read_len` (up to 2 GiB).
-#[cfg(unix)]
-fn unix_datagram_read_target_len(fd: std::os::unix::io::RawFd, read_len: usize) -> usize {
-    if read_len <= READ_SCRATCH_RETAIN_CAP {
-        return read_len;
-    }
-    let mut avail: libc::c_int = 0;
-    // SAFETY: `FIONREAD` writes one `c_int` byte count into `avail` for an open fd.
-    let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut avail) };
-    if rc == 0 {
-        let avail = avail.max(0) as usize;
-        avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)
-    } else {
-        READ_SCRATCH_RETAIN_CAP
-    }
-}
-
-/// Non-blocking readiness check (`poll(fd, POLLIN, 0)`) matching GNU's
-/// `FD_ISSET(channel, &Available)` gate (`src/process.c:5993`) before
-/// allocating/acquiring the read scratch or invoking `accept`/`read` on an
-/// idle descriptor (#897).
-///
-/// Returns `false` only when `poll` returns `0` (definitively idle). Any
-/// readiness/hangup/error bit (`revents != 0`) or a `poll` error (e.g.
-/// `EINTR`) returns `true` so real data, EOF, or errors are never suppressed.
-#[cfg(unix)]
-fn fd_poll_ready_for_read(fd: std::os::unix::io::RawFd) -> bool {
-    let mut pfd = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: `pfd` is a valid single-element `pollfd` and `timeout == 0`
-    // never blocks.
-    let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
-    rc != 0
-}
-
-#[cfg(unix)]
-fn fd_poll_ready_for_write(fd: std::os::unix::io::RawFd) -> bool {
-    let mut pfd = libc::pollfd {
-        fd,
-        events: libc::POLLOUT,
-        revents: 0,
-    };
-    // SAFETY: `pfd` is a valid single-element `pollfd` and `timeout == 0`
-    // never blocks.
-    let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
-    rc > 0 && (pfd.revents & (libc::POLLOUT | libc::POLLERR | libc::POLLHUP)) != 0
-}
-
-fn process_pending_connect_ready_for_poll(proc: &Process) -> bool {
-    let Some(pending) = proc.live_io().pending_network_connect() else {
-        return false;
-    };
-    if matches!(pending, PendingNetworkConnect::Dns(_)) {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        let fd = if let Some(socket) = proc.live_io().network_socket() {
-            match &**socket {
-                NetworkSocket::TcpStream(stream) => Some(stream.as_raw_fd()),
-                NetworkSocket::UnixStream(stream) => Some(stream.as_raw_fd()),
-                NetworkSocket::SeqpacketStream(sock) => Some(sock.as_raw_fd()),
-                _ => None,
-            }
-        } else {
-            proc.live_io()
-                .tls_stream()
-                .map(|tls| tls.tcp_stream().as_raw_fd())
-        };
-        fd.is_some_and(fd_poll_ready_for_write)
-    }
-    #[cfg(not(unix))]
-    {
-        // Do not complete `:nowait` connects when nonblocking writability
-        // cannot be probed; calling `complete_pending_network_connect` on an
-        // in-progress connect could observe `SO_ERROR == 0` and mark it open
-        // prematurely.
-        false
-    }
-}
-
-/// Read up to `buf.len()` bytes from `fd` into uninitialized memory via `libc::read`.
-///
-/// Retries on `EINTR` to match GNU `emacs_read` (`src/sysdep.c:2764-2790`) so
-/// signals (`SIGCHLD`, `SIGALRM`, `SIGWINCH`, `SIGPROF`) cannot be misclassified
-/// as terminal read errors that retire the process and drop unread bytes.
-///
-/// On `Ok(n)`, the OS initialized the first `n <= buf.len()` bytes of `buf`.
-#[cfg(unix)]
-fn read_raw_fd_uninit(
-    fd: std::os::unix::io::RawFd,
-    buf: &mut [std::mem::MaybeUninit<u8>],
-) -> std::io::Result<usize> {
-    #[cfg(target_os = "macos")]
-    let max_count = (i32::MAX as usize).min(buf.len());
-    #[cfg(not(target_os = "macos"))]
-    let max_count = (isize::MAX as usize).min(buf.len());
-    loop {
-        // SAFETY: `buf.as_mut_ptr()` is valid for writes of `max_count` bytes and
-        // `libc::read` never reads uninitialized buffer memory.
-        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast::<libc::c_void>(), max_count) };
-        if n < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(err);
-        }
-        return Ok(n as usize);
-    }
-}
-
-/// GNU `create_process` enlarges the child's stdout pipe to the process's
-/// `readmax` (`src/process.c:2223-2227`) so that a single `read_process_output`
-/// read can fill the whole `read-process-output-max` buffer.
-///
-/// Linux caps a pipe at 64 KiB by default.  Without this, a consumer that
-/// raises `read-process-output-max` (consult sets it to 1 MiB for its async
-/// pipeline) still gets one process-filter call per 64 KiB instead of one per
-/// buffer: for the same `rg` output, consult's filter, refresh and vertico
-/// re-filtering run 16 times as often, which is the difference between a
-/// bounded search and an unusably slow, memory-hungry one (#625).
-///
-/// GNU ignores both `fcntl` results: the pipe is usable at its old size, and
-/// requests above `/proc/sys/fs/pipe-max-size` are allowed to fail.  Platforms
-/// without `F_SETPIPE_SZ` keep the default capacity in GNU too.
-#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
-fn enlarge_child_output_pipe<F: std::os::unix::io::AsRawFd>(pipe: &F, readmax: usize) {
-    let fd = pipe.as_raw_fd();
-    // SAFETY: `fd` is an open pipe descriptor owned by `pipe`, and both
-    // commands only inspect/resize that pipe's capacity; neither retains the
-    // descriptor.  Both results are ignored, exactly as GNU ignores them.
-    let current = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
-    // GNU's condition is `readmax > fcntl (fd, F_GETPIPE_SZ)` with no success
-    // test, so a failed query (-1) still attempts the resize; keep that shape.
-    if readmax as i64 > current as i64 {
-        unsafe { libc::fcntl(fd, libc::F_SETPIPE_SZ, readmax as libc::c_int) };
-    }
-}
-
-#[cfg(not(all(unix, any(target_os = "linux", target_os = "android"))))]
-fn enlarge_child_output_pipe<F>(_pipe: &F, _readmax: usize) {}
-
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(super) fn update_process_adaptive_read_buffering(
     proc: &mut Process,
@@ -1904,14 +1632,9 @@ pub(super) fn process_run_from_bytes(
 }
 
 pub(super) fn env_var_name_bytes_eq(left: &[u8], right: &[u8]) -> bool {
-    #[cfg(windows)]
-    {
-        left.eq_ignore_ascii_case(right)
-    }
-
-    #[cfg(not(windows))]
-    {
-        left == right
+    std::cfg_select! {
+        windows => left.eq_ignore_ascii_case(right),
+        _ => left == right,
     }
 }
 
@@ -1988,17 +1711,7 @@ pub(super) fn process_status_failed_message_value(message: String) -> Value {
 /// non-Unix arm of `ReapableChild::probe`.
 #[cfg(not(unix))]
 pub(super) fn process_status_from_exit(status: &std::process::ExitStatus) -> Value {
-    if let Some(code) = status.code() {
-        return process_status_exit_value(code);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(sig) = status.signal() {
-            return process_status_signal_value_with_core(sig, status.core_dumped());
-        }
-    }
-    process_status_exit_value(1)
+    process_status_exit_value(status.code().unwrap_or(1))
 }
 
 /// Map a `sys::ChildWait` (the outcome of a non-blocking child-status probe, or
@@ -2060,21 +1773,22 @@ pub(super) fn process_status_signal_value_with_core(signal_num: i32, core_dumped
 /// Convert a finished `portable_pty::ExitStatus` (PTY child) to an Emacs process
 /// status. GNU distinguishes signal death from a normal exit via
 /// `WIFSIGNALED`/`WTERMSIG`; portable_pty preserves this as `signal()`/`exit_code()`.
-#[cfg(unix)]
 pub(super) fn process_status_from_pty_exit(status: &portable_pty::ExitStatus) -> Value {
-    if let Some(sig_name) = status.signal() {
-        let signum = sys::signal_number_from_description(sig_name).unwrap_or(0);
-        return process_status_signal_value(signum);
-    }
-    process_status_exit_value(status.exit_code() as i32)
-}
-
-#[cfg(not(unix))]
-pub(super) fn process_status_from_pty_exit(status: &portable_pty::ExitStatus) -> Value {
-    if status.success() {
-        process_status_exit_value(0)
-    } else {
-        process_status_exit_value(status.exit_code() as i32)
+    std::cfg_select! {
+        unix => {
+            if let Some(sig_name) = status.signal() {
+                let signum = sys::signal_number_from_description(sig_name).unwrap_or(0);
+                return process_status_signal_value(signum);
+            }
+            process_status_exit_value(status.exit_code() as i32)
+        }
+        _ => {
+            if status.success() {
+                process_status_exit_value(0)
+            } else {
+                process_status_exit_value(status.exit_code() as i32)
+            }
+        }
     }
 }
 
@@ -2165,56 +1879,6 @@ impl ChildSpawnOutcome {
     /// GNU's `exec_failed` exit code (src/callproc.c:1215).
     pub(super) fn exec_failure_exit_code(errno: i32) -> i32 {
         if errno == libc::ENOENT { 127 } else { 126 }
-    }
-}
-
-/// GNU's `initial_argv0`: the name Emacs was invoked as, which `emacs_perror`
-/// prefixes to every diagnostic (src/sysdep.c:2870-2871, "emacs" when unset).
-pub(super) fn emacs_invocation_argv0() -> String {
-    std::env::args_os()
-        .next()
-        .map(|arg| std::path::Path::new(&arg).display().to_string())
-        .unwrap_or_else(|| "emacs".to_string())
-}
-
-/// Write the line GNU's failed child writes, to the file its stderr would
-/// have been.
-///
-/// `exec_failed` reaches `emacs_perror` (src/sysdep.c:2867-2887), which writes
-/// `"<argv0>: <program>: <strerror>\n"` to STDERR.  For a pty process that
-/// STDERR is the pty slave, so the parent reads the line as ordinary process
-/// output before the exit status arrives.  No child ever exists here --
-/// `Command::spawn` reports the exec failure to the parent and reaps it -- so
-/// the parent opens the slave under the same name the child would have had on
-/// fd 2 and writes the same bytes.  `O_NOCTTY` keeps that open from claiming a
-/// controlling terminal for the editor.
-#[cfg(unix)]
-
-pub(super) fn write_exec_failure_diagnostic_to_tty(
-    tty: &std::path::Path,
-    program: &std::ffi::OsStr,
-    errno: i32,
-) {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let message = format!(
-        "{}: {}: {}\n",
-        emacs_invocation_argv0(),
-        std::path::Path::new(program).display(),
-        sys::errno_description(errno)
-    );
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
-    )]
-    if let Ok(mut slave) = std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NOCTTY)
-        .open(tty)
-    {
-        let _ = slave.write_all(message.as_bytes());
-        let _ = slave.flush();
     }
 }
 
@@ -3481,17 +3145,6 @@ pub(super) fn network_server_backlog(server_value: Value) -> Result<i32, Flow> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub(super) fn signal_bad_network_option_value(keyword: ProcessKeyword) -> Flow {
-    signal(
-        "error",
-        vec![Value::string(format!(
-            "Bad option value for {}",
-            keyword.keyword()
-        ))],
-    )
-}
-
 pub(super) fn signal_network_option_io_error(
     keyword: ProcessKeyword,
     value: Value,
@@ -3505,71 +3158,6 @@ pub(super) fn signal_network_option_io_error(
         keyword.value(),
         value,
     )
-}
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub(super) fn network_option_i32_value(keyword: ProcessKeyword, value: Value) -> Result<i32, Flow> {
-    match value.as_fixnum().and_then(|n| i32::try_from(n).ok()) {
-        Some(n) => Ok(n),
-        None => Err(signal_bad_network_option_value(keyword)),
-    }
-}
-
-#[cfg(any(unix, windows))]
-pub(super) fn apply_network_socket_option_to_socket(
-    socket: &Socket,
-    spec: NetworkSocketOptionSpec,
-) -> EvalResult {
-    let value = spec.value;
-    let result = match spec.option {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        NetworkSocketOption::Bindtodevice => {
-            if value.is_nil() {
-                socket.bind_device(None)
-            } else if let Some(name) = value.as_lisp_string() {
-                socket.bind_device(Some(name.as_bytes()))
-            } else {
-                return Err(signal_bad_network_option_value(spec.keyword));
-            }
-        }
-        NetworkSocketOption::Broadcast => socket.set_broadcast(value.is_truthy()),
-        NetworkSocketOption::Dontroute => sys::set_socket_dontroute(socket, value.is_truthy()),
-        NetworkSocketOption::Keepalive => socket.set_keepalive(value.is_truthy()),
-        NetworkSocketOption::Linger => {
-            let onoff = !value.is_nil();
-            let linger = value
-                .as_fixnum()
-                .and_then(|n| i32::try_from(n).ok())
-                .unwrap_or(0);
-            sys::set_socket_linger(socket, onoff, linger)
-        }
-        NetworkSocketOption::Oobinline => socket.set_out_of_band_inline(value.is_truthy()),
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        NetworkSocketOption::Priority => {
-            let priority = network_option_i32_value(spec.keyword, value)?;
-            sys::set_socket_priority(socket.as_raw_fd(), priority)
-        }
-        NetworkSocketOption::Reuseaddr => socket.set_reuse_address(value.is_truthy()),
-        NetworkSocketOption::Nodelay => socket.set_tcp_nodelay(value.is_truthy()),
-    };
-
-    result
-        .map(|_| Value::T)
-        .map_err(|err| signal_network_option_io_error(spec.keyword, value, err))
-}
-
-#[cfg(not(any(unix, windows)))]
-pub(super) fn apply_network_socket_option_to_socket(
-    _socket: &Socket,
-    spec: NetworkSocketOptionSpec,
-) -> EvalResult {
-    Err(signal(
-        "error",
-        vec![Value::string(format!(
-            "Unsupported network option {}",
-            spec.keyword.keyword()
-        ))],
-    ))
 }
 
 pub(super) fn apply_network_socket_options(
@@ -3602,37 +3190,10 @@ pub(super) fn apply_network_socket_option_to_process(
     spec: NetworkSocketOptionSpec,
 ) -> EvalResult {
     if let Some(socket) = proc.live_io().network_socket() {
-        return match &**socket {
-            NetworkSocket::TcpStream(stream) => {
-                apply_network_socket_option_to_socket(&SockRef::from(stream), spec)
-            }
-            NetworkSocket::TcpListener(listener) => {
-                apply_network_socket_option_to_socket(&SockRef::from(listener), spec)
-            }
-            NetworkSocket::UdpSocket(socket) => {
-                apply_network_socket_option_to_socket(&SockRef::from(socket), spec)
-            }
-            #[cfg(unix)]
-            NetworkSocket::SeqpacketStream(socket) => {
-                apply_network_socket_option_to_socket(&SockRef::from(socket), spec)
-            }
-            #[cfg(unix)]
-            NetworkSocket::SeqpacketListener(socket) => {
-                apply_network_socket_option_to_socket(&SockRef::from(socket), spec)
-            }
-            #[cfg(unix)]
-            NetworkSocket::UnixStream(stream) => {
-                apply_network_socket_option_to_socket(&SockRef::from(stream), spec)
-            }
-            #[cfg(unix)]
-            NetworkSocket::UnixListener(listener) => {
-                apply_network_socket_option_to_socket(&SockRef::from(listener), spec)
-            }
-            #[cfg(unix)]
-            NetworkSocket::UnixDatagram(socket) => {
-                apply_network_socket_option_to_socket(&SockRef::from(socket), spec)
-            }
-        };
+        return apply_network_socket_option_to_socket(
+            &net_pal::sock_ref_for_network_socket(socket),
+            spec,
+        );
     }
 
     if let Some(tls) = proc.live_io().tls_stream() {
@@ -4062,29 +3623,6 @@ pub(super) fn connect_tcp_stream_host(
 }
 
 #[cfg(unix)]
-pub(super) fn bind_unix_listener_socket(
-    path: &Path,
-    backlog: i32,
-    options: &[NetworkSocketOptionSpec],
-) -> Result<UnixListener, Flow> {
-    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)
-        .map_err(|err| network_socket_io_error("Cannot create server socket", err))?;
-    apply_network_socket_options(&socket, options)?;
-    let sock_addr = SockAddr::unix(path)
-        .map_err(|err| network_socket_io_error("Cannot bind server socket", err))?;
-    socket
-        .bind(&sock_addr)
-        .map_err(|err| network_socket_io_error("Cannot bind server socket", err))?;
-    socket
-        .listen(backlog)
-        .map_err(|err| network_socket_io_error("Cannot listen on server socket", err))?;
-    socket
-        .set_nonblocking(true)
-        .map_err(|err| network_socket_io_error("set_nonblocking", err))?;
-    Ok(socket.into())
-}
-
-#[cfg(unix)]
 pub(super) fn connect_unix_stream_socket(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     path: &Path,
@@ -4106,59 +3644,6 @@ pub(super) fn connect_unix_stream_socket(
 }
 
 #[cfg(unix)]
-pub(super) fn start_nonblocking_unix_stream_socket(
-    path: &Path,
-    options: &[NetworkSocketOptionSpec],
-) -> Result<Result<UnixStream, std::io::Error>, Flow> {
-    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)
-        .map_err(|err| network_socket_io_error("Cannot create client socket", err))?;
-    apply_network_socket_options(&socket, options)?;
-    socket
-        .set_nonblocking(true)
-        .map_err(|err| network_socket_io_error("set_nonblocking", err))?;
-    let sock_addr = SockAddr::unix(path)
-        .map_err(|err| network_socket_io_error("make client process failed", err))?;
-    match socket.connect(&sock_addr) {
-        Ok(()) => Ok(Ok(socket.into())),
-        Err(err) if sys::net::connect_is_pending(&err) => Ok(Ok(socket.into())),
-        Err(err) => Ok(Err(err)),
-    }
-}
-
-#[cfg(unix)]
-pub(super) fn bind_unix_seqpacket_listener_socket(
-    path: &Path,
-    backlog: i32,
-    options: &[NetworkSocketOptionSpec],
-    contact: Value,
-) -> Result<Socket, Flow> {
-    let socket = Socket::new(Domain::UNIX, Type::SEQPACKET, None).map_err(|err| {
-        #[cfg(target_os = "macos")]
-        {
-            network_socket_io_error_with_name("make server process failed", contact, err)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = contact;
-            network_socket_io_error("Cannot create server socket", err)
-        }
-    })?;
-    apply_network_socket_options(&socket, options)?;
-    let sock_addr = SockAddr::unix(path)
-        .map_err(|err| network_socket_io_error("Cannot bind server socket", err))?;
-    socket
-        .bind(&sock_addr)
-        .map_err(|err| network_socket_io_error("Cannot bind server socket", err))?;
-    socket
-        .listen(backlog)
-        .map_err(|err| network_socket_io_error("Cannot listen on server socket", err))?;
-    socket
-        .set_nonblocking(true)
-        .map_err(|err| network_socket_io_error("set_nonblocking", err))?;
-    Ok(socket)
-}
-
-#[cfg(unix)]
 pub(super) fn connect_unix_seqpacket_socket(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     path: &Path,
@@ -4166,14 +3651,14 @@ pub(super) fn connect_unix_seqpacket_socket(
     contact: Value,
 ) -> Result<Socket, Flow> {
     let socket = Socket::new(Domain::UNIX, Type::SEQPACKET, None).map_err(|err| {
-        #[cfg(target_os = "macos")]
-        {
-            network_socket_io_error_with_name("make client process failed", contact, err)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = contact;
-            network_socket_io_error("Cannot create client socket", err)
+        std::cfg_select! {
+            target_os = "macos" => {
+                network_socket_io_error_with_name("make client process failed", contact, err)
+            }
+            _ => {
+                let _ = contact;
+                network_socket_io_error("Cannot create client socket", err)
+            }
         }
     })?;
     apply_network_socket_options(&socket, options)?;
@@ -4189,38 +3674,6 @@ pub(super) fn connect_unix_seqpacket_socket(
     Ok(socket)
 }
 
-#[cfg(unix)]
-pub(super) fn bind_unix_datagram_socket(
-    path: &Path,
-    options: &[NetworkSocketOptionSpec],
-) -> Result<UnixDatagram, Flow> {
-    let socket = Socket::new(Domain::UNIX, Type::DGRAM, None)
-        .map_err(|err| network_socket_io_error("Cannot create datagram socket", err))?;
-    apply_network_socket_options(&socket, options)?;
-    let sock_addr = SockAddr::unix(path)
-        .map_err(|err| network_socket_io_error("Cannot bind datagram socket", err))?;
-    socket
-        .bind(&sock_addr)
-        .map_err(|err| network_socket_io_error("Cannot bind datagram socket", err))?;
-    socket
-        .set_nonblocking(true)
-        .map_err(|err| network_socket_io_error("set_nonblocking", err))?;
-    Ok(socket.into())
-}
-
-#[cfg(unix)]
-pub(super) fn unbound_unix_datagram_socket(
-    options: &[NetworkSocketOptionSpec],
-) -> Result<UnixDatagram, Flow> {
-    let socket = Socket::new(Domain::UNIX, Type::DGRAM, None)
-        .map_err(|err| network_socket_io_error("Cannot create datagram socket", err))?;
-    apply_network_socket_options(&socket, options)?;
-    socket
-        .set_nonblocking(true)
-        .map_err(|err| network_socket_io_error("set_nonblocking", err))?;
-    Ok(socket.into())
-}
-
 use super::child_status::{
     ObservedProcess, Recording, STATUS_NOTIFY_STAMPED, STATUS_NOTIFY_WALKS, SweepableChild,
     UpdateStatusSite,
@@ -4231,7 +3684,6 @@ use super::child_status::{
 /// so every registered descriptor carries `Arc<Poller>` and unregisters itself
 /// on drop (soundness B5).
 pub(crate) trait ChildPipePollerExt {
-    #[cfg(unix)]
     fn register_child_stdout_with_poller(
         poller: &Arc<polling::Poller>,
         withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
@@ -4239,34 +3691,17 @@ pub(crate) trait ChildPipePollerExt {
             ChildOutputReader,
         >,
         id: ProcessId,
-    );
-    #[cfg(not(unix))]
-    fn register_child_stdout_with_poller(
-        _poller: &Arc<polling::Poller>,
-        _withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
-        _stdout: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<
-            ChildOutputReader,
-        >,
-        _id: ProcessId,
     );
     fn unregister_child_stdout_from_poller(
         stdout: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<
             ChildOutputReader,
         >,
     );
-    #[cfg(unix)]
     fn register_child_stdin_writable_with_poller(
         poller: &Arc<polling::Poller>,
         withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
         id: ProcessId,
-    );
-    #[cfg(not(unix))]
-    fn register_child_stdin_writable_with_poller(
-        _poller: &Arc<polling::Poller>,
-        _withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
-        _stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
-        _id: ProcessId,
     );
     fn unregister_child_stdin_writable_from_poller(
         stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
@@ -4277,7 +3712,6 @@ pub(crate) trait ChildPipePollerExt {
 }
 
 impl ChildPipePollerExt for ProcessManager {
-    #[cfg(unix)]
     fn register_child_stdout_with_poller(
         poller: &Arc<polling::Poller>,
         withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
@@ -4286,30 +3720,7 @@ impl ChildPipePollerExt for ProcessManager {
         >,
         id: ProcessId,
     ) {
-        use std::os::unix::io::AsRawFd;
-        let _ = sys::set_fd_nonblocking(stdout.as_raw_fd());
-        let _ = stdout.register_with_withhold(
-            poller,
-            withhold,
-            id,
-            polling::Event::readable(id as usize),
-            polling::PollMode::Level,
-        );
-    }
-
-    #[cfg(not(unix))]
-    fn register_child_stdout_with_poller(
-        _poller: &Arc<polling::Poller>,
-        _withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
-        _stdout: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<
-            ChildOutputReader,
-        >,
-        _id: ProcessId,
-    ) {
-        // GNU Emacs does not pass Windows subprocess pipe handles to Winsock
-        // select.  Its w32 layer uses a reader thread plus event objects.  Until
-        // Neomacs has the same backend, child pipe output is serviced by the
-        // regular non-blocking wait pass instead of the socket poller.
+        pipe_io::register_child_stdout_with_poller(poller, withhold, stdout, id);
     }
 
     fn unregister_child_stdout_from_poller(
@@ -4320,32 +3731,13 @@ impl ChildPipePollerExt for ProcessManager {
         stdout.unregister();
     }
 
-    #[cfg(unix)]
     fn register_child_stdin_writable_with_poller(
         poller: &Arc<polling::Poller>,
         withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
         id: ProcessId,
     ) {
-        use std::os::unix::io::AsRawFd;
-        let _ = sys::set_fd_nonblocking(stdin.as_raw_fd());
-        let _ = stdin.register_with_withhold(
-            poller,
-            withhold,
-            id,
-            polling::Event::writable(id as usize),
-            polling::PollMode::Level,
-        );
-    }
-
-    #[cfg(not(unix))]
-    fn register_child_stdin_writable_with_poller(
-        _poller: &Arc<polling::Poller>,
-        _withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
-        _stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
-        _id: ProcessId,
-    ) {
-        // Windows subprocess stdin is not integrated into the poller yet.
+        pipe_io::register_child_stdin_writable_with_poller(poller, withhold, stdin, id);
     }
 
     fn unregister_child_stdin_writable_from_poller(
@@ -4968,7 +4360,6 @@ impl SystemProcessExt for ProcessManager {
             }
             return;
         }
-        #[cfg(unix)]
         if let Some(master) = proc.live_io().pty_master() {
             match event {
                 Some(event) => {
@@ -5274,7 +4665,7 @@ impl SystemProcessExt for ProcessManager {
             let (reader, writer) = crate::emacs_core::cloexec_pipe::os_pipe()
                 .map_err(|error| format!("Failed to create child output pipe: {error}"))?;
             // GNU enlarges the child's stdout pipe before forking it.
-            enlarge_child_output_pipe(&reader, readmax);
+            pipe_io::enlarge_child_output_pipe(&reader, readmax);
             let stderr_writer = writer
                 .try_clone()
                 .map_err(|error| format!("Failed to duplicate child output pipe: {error}"))?;
@@ -5324,7 +4715,7 @@ impl SystemProcessExt for ProcessManager {
             // A separate `:stderr` leaves stdout on the pipe `Command::spawn`
             // created; enlarge it here, where its read end first exists.
             None => child.stdout.take().map(|stdout| {
-                enlarge_child_output_pipe(&stdout, readmax);
+                pipe_io::enlarge_child_output_pipe(&stdout, readmax);
                 ChildOutputReader::Stdout(stdout)
             }),
         };
@@ -5696,135 +5087,15 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
         let read_len = process_read_buffer_len(proc);
-
-        // Use non-blocking read via set_nonblocking on Unix (once per fd).
-        #[cfg(unix)]
-        if !proc.live_io().is_child_stdout_nonblocking() {
-            use std::os::unix::io::AsRawFd;
-            let Some(stdout) = proc.live_io().child_stdout() else {
-                return ProcessBytesRead::NoSource;
-            };
-            let fd = stdout.as_raw_fd();
-            if sys::set_fd_nonblocking(fd).is_ok() {
-                proc.live_io_mut().mark_child_stdout_nonblocking();
-            }
-        }
-
-        let Some(stdout) = proc.live_io_mut().child_stdout_mut() else {
-            return ProcessBytesRead::NoSource;
-        };
-
-        #[cfg(unix)]
-        {
-            if let Some(fd) = stdout.raw_os_fd() {
-                if !fd_poll_ready_for_read(fd) {
-                    return ProcessBytesRead::WouldBlock;
-                }
-                let target_len = raw_fd_read_target_len(fd, read_len);
-                let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
-                let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
-                let outcome = ProcessReadOutcome::from_stream_read(&result);
-                let bytes = match outcome {
-                    ProcessReadOutcome::Bytes(n) => {
-                        // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
-                        // initialized the first `n <= buf.capacity_len()` bytes.
-                        unsafe { buf.assume_init_prefix(n) }
-                    }
-                    _ => &[],
-                };
-                return process_output_read_from_io_result(
-                    proc,
-                    coding_systems,
-                    destination,
-                    outcome,
-                    bytes,
-                    read_len,
-                    mode,
-                    global_null_inhibition,
-                );
-            }
-            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
-            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
-            let result = stdout.read(&mut buf);
-            return process_output_read_from_io_result(
-                proc,
-                coding_systems,
-                destination,
-                ProcessReadOutcome::from_stream_read(&result),
-                &buf,
-                read_len,
-                mode,
-                global_null_inhibition,
-            );
-        }
-
-        #[cfg(windows)]
-        {
-            match peek_child_output_readiness(stdout) {
-                Ok(Some(0)) => process_output_read_from_io_result(
-                    proc,
-                    coding_systems,
-                    destination,
-                    ProcessReadOutcome::WouldBlock,
-                    &[],
-                    read_len,
-                    mode,
-                    global_null_inhibition,
-                ),
-                Ok(Some(available)) => {
-                    let target_len = available.min(read_len);
-                    let mut buf = ReadScratchGuard::acquire(scratch, target_len);
-                    let result = stdout.read(&mut buf);
-                    process_output_read_from_io_result(
-                        proc,
-                        coding_systems,
-                        destination,
-                        ProcessReadOutcome::from_stream_read(&result),
-                        &buf,
-                        read_len,
-                        mode,
-                        global_null_inhibition,
-                    )
-                }
-                Ok(None) => process_output_read_from_io_result(
-                    proc,
-                    coding_systems,
-                    destination,
-                    ProcessReadOutcome::EndOfStream,
-                    &[],
-                    read_len,
-                    mode,
-                    global_null_inhibition,
-                ),
-                Err(error) => process_output_read_from_io_result(
-                    proc,
-                    coding_systems,
-                    destination,
-                    ProcessReadOutcome::from_stream_read(&Err(error)),
-                    &[],
-                    read_len,
-                    mode,
-                    global_null_inhibition,
-                ),
-            }
-        }
-
-        #[cfg(not(any(unix, windows)))]
-        {
-            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
-            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
-            let result = stdout.read(&mut buf);
-            process_output_read_from_io_result(
-                proc,
-                coding_systems,
-                destination,
-                ProcessReadOutcome::from_stream_read(&result),
-                &buf,
-                read_len,
-                mode,
-                global_null_inhibition,
-            )
-        }
+        pipe_io::read_child_stdout_output(
+            proc,
+            scratch,
+            read_len,
+            destination,
+            coding_systems,
+            mode,
+            global_null_inhibition,
+        )
     }
 
     /// Read available output from a serial process's device.
@@ -5845,57 +5116,15 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
         let read_len = process_read_buffer_len(proc);
-        let Some(port) = proc.live_io_mut().serial_port_mut() else {
-            return ProcessBytesRead::NoSource;
-        };
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::io::AsRawFd;
-            let fd = port.0.fd.as_raw_fd();
-            if !fd_poll_ready_for_read(fd) {
-                return ProcessBytesRead::WouldBlock;
-            }
-            let target_len = raw_fd_read_target_len(fd, read_len);
-            let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
-            let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
-            let outcome = ProcessReadOutcome::from_stream_read(&result);
-            let bytes = match outcome {
-                ProcessReadOutcome::Bytes(n) => {
-                    // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
-                    // initialized the first `n <= buf.capacity_len()` bytes.
-                    unsafe { buf.assume_init_prefix(n) }
-                }
-                _ => &[],
-            };
-            process_output_read_from_io_result(
-                proc,
-                coding_systems,
-                destination,
-                outcome,
-                bytes,
-                read_len,
-                mode,
-                global_null_inhibition,
-            )
-        }
-
-        #[cfg(not(unix))]
-        {
-            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
-            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
-            let result = port.read(&mut buf);
-            process_output_read_from_io_result(
-                proc,
-                coding_systems,
-                destination,
-                ProcessReadOutcome::from_stream_read(&result),
-                &buf,
-                read_len,
-                mode,
-                global_null_inhibition,
-            )
-        }
+        pipe_io::read_serial_output(
+            proc,
+            scratch,
+            read_len,
+            destination,
+            coding_systems,
+            mode,
+            global_null_inhibition,
+        )
     }
 
     /// Read available output from a PTY master reader.
@@ -5978,53 +5207,21 @@ impl SystemProcessExt for ProcessManager {
                 return ProcessBytesRead::WouldBlock;
             }
 
-            #[cfg(unix)]
-            {
-                use std::os::unix::io::AsRawFd;
-                let stream_fd = match &**proc.live_io().network_socket().expect("checked above") {
-                    NetworkSocket::TcpStream(stream) => Some(stream.as_raw_fd()),
-                    NetworkSocket::SeqpacketStream(socket) => Some(socket.as_raw_fd()),
-                    NetworkSocket::UnixStream(stream) => Some(stream.as_raw_fd()),
-                    _ => None,
-                };
-                if let Some(fd) = stream_fd {
-                    if !fd_poll_ready_for_read(fd) {
-                        return ProcessBytesRead::WouldBlock;
-                    }
-                    let target_len = raw_fd_read_target_len(fd, read_len);
-                    let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
-                    let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
-                    let outcome = ProcessReadOutcome::from_stream_read(&result);
-                    let bytes = match outcome {
-                        ProcessReadOutcome::Bytes(n) => {
-                            // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
-                            // initialized the first `n <= buf.capacity_len()` bytes.
-                            unsafe { buf.assume_init_prefix(n) }
-                        }
-                        _ => &[],
-                    };
-                    return process_output_read_from_io_result(
-                        proc,
-                        coding_systems,
-                        destination,
-                        outcome,
-                        bytes,
-                        read_len,
-                        mode,
-                        global_null_inhibition,
-                    );
-                }
-
-                let datagram_fd = match &**proc.live_io().network_socket().expect("checked above") {
-                    NetworkSocket::UdpSocket(socket) => Some(socket.as_raw_fd()),
-                    NetworkSocket::UnixDatagram(socket) => Some(socket.as_raw_fd()),
-                    _ => None,
-                };
-                if let Some(fd) = datagram_fd
-                    && !fd_poll_ready_for_read(fd)
-                {
-                    return ProcessBytesRead::WouldBlock;
-                }
+            if let Some(read) = net_pal::try_read_network_stream_fast_path(
+                proc,
+                scratch,
+                read_len,
+                destination,
+                coding_systems,
+                mode,
+                global_null_inhibition,
+            ) {
+                return read;
+            }
+            if !net_pal::network_datagram_poll_ready(
+                proc.live_io().network_socket().expect("checked above"),
+            ) {
+                return ProcessBytesRead::WouldBlock;
             }
 
             enum RawNetworkRead {
@@ -6035,22 +5232,10 @@ impl SystemProcessExt for ProcessManager {
                 Unsupported,
             }
 
-            let init_len = {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::io::AsRawFd;
-                    match &**proc.live_io().network_socket().expect("checked above") {
-                        NetworkSocket::UnixDatagram(socket) => {
-                            unix_datagram_read_target_len(socket.as_raw_fd(), read_len)
-                        }
-                        _ => read_len.min(READ_SCRATCH_RETAIN_CAP),
-                    }
-                }
-                #[cfg(not(unix))]
-                {
-                    read_len.min(READ_SCRATCH_RETAIN_CAP)
-                }
-            };
+            let init_len = net_pal::network_read_init_len(
+                proc.live_io().network_socket().expect("checked above"),
+                read_len,
+            );
             let mut buf = ReadScratchGuard::acquire(scratch, init_len);
             let full_read_len = read_len;
             let raw_read = {
@@ -6365,7 +5550,6 @@ impl SystemProcessExt for ProcessManager {
             {
                 return;
             }
-            #[cfg(unix)]
             if let Some(master) = proc.live_io().pty_master() {
                 master.unregister();
             }
@@ -6603,128 +5787,7 @@ impl SystemProcessExt for ProcessManager {
                 "readiness child has no owned stdout",
             )
         })?;
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            let deadline = Instant::now() + timeout;
-            loop {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "child stdout readiness witness missing",
-                    ));
-                }
-                let milliseconds = i32::try_from(remaining.as_millis()).map_err(|_| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "readiness bound exceeds poll domain",
-                    )
-                })?;
-                let mut descriptor = libc::pollfd {
-                    fd: stdout.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                // SAFETY: stdout remains borrowed from its owner for the full
-                // poll; descriptor is initialized, exclusive local storage.
-                let result = unsafe { libc::poll(&mut descriptor, 1, milliseconds) };
-                if result < 0 {
-                    let error = std::io::Error::last_os_error();
-                    if error.kind() == std::io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    return Err(error);
-                }
-                if result == 0 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "child stdout readiness witness missing",
-                    ));
-                }
-                if descriptor.revents & libc::POLLIN == 0 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "child pipe closed or failed without readable output",
-                    ));
-                }
-                let mut available: libc::c_int = 0;
-                // SAFETY: the same owned live pipe is borrowed; available is
-                // writable native integer storage. FIONREAD consumes no bytes.
-                if unsafe { libc::ioctl(stdout.as_raw_fd(), libc::FIONREAD, &mut available) } < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                return if available > 0 {
-                    Ok(())
-                } else {
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "readable child pipe contained no buffered output",
-                    ))
-                };
-            }
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-            use windows_sys::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
-            use windows_sys::Win32::System::Threading::{
-                OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-            };
-            let pid = process.live_io().child().pid_if_unreaped().ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "readiness child ownership missing",
-                )
-            })?;
-            // The still-owned Windows child handle pins this process object
-            // and PID during the shared ProcessManager borrow. This opens only
-            // SYNCHRONIZE access, never termination or status/reap authority.
-            // SAFETY: native scalar arguments; the returned handle is checked.
-            let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-            if raw.is_null() {
-                return Err(std::io::Error::last_os_error());
-            }
-            // SAFETY: OpenProcess returned one successful, exclusively owned handle.
-            let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
-            let milliseconds = u32::try_from(timeout.as_millis()).map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "readiness bound exceeds Windows wait domain",
-                )
-            })?;
-            // SAFETY: handle stays owned through this bounded, non-reaping wait.
-            match unsafe { WaitForSingleObject(handle.as_raw_handle(), milliseconds) } {
-                WAIT_OBJECT_0 => {}
-                WAIT_TIMEOUT => {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "child exit/readiness witness missing",
-                    ));
-                }
-                WAIT_FAILED => return Err(std::io::Error::last_os_error()),
-                _ => {
-                    return Err(std::io::Error::other(
-                        "unexpected process-object wait result",
-                    ));
-                }
-            }
-            match peek_child_output_readiness(stdout)? {
-                Some(available) if available > 0 => Ok(()),
-                Some(_) | None => Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "completed child had no buffered stdout",
-                )),
-            }
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (stdout, timeout);
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "no native child-output readiness witness on this platform",
-            ))
-        }
+        pipe_io::wait_child_stdout_ready_for_test(process, stdout, timeout)
     }
 
     fn open_channel_for_module(&self, process: Value) -> Result<std::ffi::c_int, Flow> {
@@ -7323,7 +6386,6 @@ impl SystemProcessExt for ProcessManager {
         // syscalls when neither a `SIGCHLD` nor a deferred fallback child is
         // pending. Unit tests that never call `os_signal::install()` keep the
         // unconditional poll.
-        #[cfg(unix)]
         if crate::emacs_core::os_signal::child_signal_handler_installed()
             && !crate::emacs_core::os_signal::child_signal_seen()
             && !super::reap::has_safe_point_fallback()
@@ -7439,11 +6501,7 @@ impl SystemProcessInternalExt
         });
         let writer = transferable_id
             .and_then(|stderr_id| self.get_mut(stderr_id))
-            .and_then(|stderr_proc| {
-                #[cfg(windows)]
-                {}
-                stderr_proc.take_module_pipe_writer()
-            });
+            .and_then(|stderr_proc| stderr_proc.take_module_pipe_writer());
         let transferred_id = writer.as_ref().and(transferable_id);
         StderrPipeWriterTransfer {
             processes: self,
@@ -7767,21 +6825,13 @@ impl SystemProcessInternalExt
 
         let mut accepted = Vec::new();
 
-        #[cfg(unix)]
+        match self
+            .get(id)
+            .and_then(|server| server.live_io().network_socket())
+            .and_then(|socket| net_pal::listener_ready_for_accept(socket))
         {
-            let listener_fd = self.get(id).and_then(|server| {
-                match server.live_io().network_socket().map(|s| &**s) {
-                    Some(NetworkSocket::TcpListener(listener)) => Some(listener.as_raw_fd()),
-                    Some(NetworkSocket::SeqpacketListener(listener)) => Some(listener.as_raw_fd()),
-                    Some(NetworkSocket::UnixListener(listener)) => Some(listener.as_raw_fd()),
-                    _ => None,
-                }
-            });
-            match listener_fd {
-                Some(fd) if !fd_poll_ready_for_read(fd) => return Ok(accepted),
-                None => return Ok(accepted),
-                Some(_) => {}
-            }
+            Some(true) => {}
+            Some(false) | None => return Ok(accepted),
         }
 
         loop {
@@ -9030,19 +8080,15 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         if owner_already_notified {
             return Ok(true);
         }
-        let mut owner_pending = self
+        let owner_pending = self
             .processes()
             .get(owner_id)
-            .is_some_and(|owner| owner.status_notify_pending);
-        #[cfg(not(windows))]
-        {
-            owner_pending = owner_pending
-                || (self.processes_mut().check_child_status_change(owner_id)
-                    && self
-                        .processes()
-                        .get(owner_id)
-                        .is_some_and(|owner| owner.status_notify_pending));
-        }
+            .is_some_and(|owner| owner.status_notify_pending)
+            || (self.processes_mut().check_child_status_change(owner_id)
+                && self
+                    .processes()
+                    .get(owner_id)
+                    .is_some_and(|owner| owner.status_notify_pending));
         // The owner has status work pending: run it FIRST, then let the pipe
         // notify in this same pass.
         //
@@ -9065,18 +8111,6 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         if owner_pending {
             outcome.absorb(self.run_process_status_notification(owner_id, target_process)?);
             return Ok(true);
-        }
-        #[cfg(windows)]
-        {
-            owner_pending = self.processes_mut().check_child_status_change(owner_id)
-                && self
-                    .processes()
-                    .get(owner_id)
-                    .is_some_and(|owner| owner.status_notify_pending);
-            if owner_pending {
-                outcome.absorb(self.run_process_status_notification(owner_id, target_process)?);
-                return Ok(true);
-            }
         }
 
         // The owner has not exited yet.  Let the pipe notify anyway -- GNU does.
@@ -10838,10 +9872,8 @@ mod borrowed_fd_tests {
 
 #[cfg(all(test, unix))]
 mod raw_fd_uninit_read_tests {
-    use super::{
-        ProcessReadScratch, READ_SCRATCH_RETAIN_CAP, UninitReadScratchGuard, read_raw_fd_uninit,
-        unix_datagram_read_target_len,
-    };
+    use super::pipe_io::{read_raw_fd_uninit, unix_datagram_read_target_len};
+    use super::{ProcessReadScratch, READ_SCRATCH_RETAIN_CAP, UninitReadScratchGuard};
     use std::io::Write;
     use std::os::unix::io::AsRawFd;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

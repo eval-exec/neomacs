@@ -8841,6 +8841,7 @@ fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_2
             | WindowLayoutQueryScope::PixelsUntil { start, .. }
             | WindowLayoutQueryScope::PixelsGeometryUntil { start, .. } => Some(start),
             WindowLayoutQueryScope::Viewport
+            | WindowLayoutQueryScope::CoordinateY { .. }
             | WindowLayoutQueryScope::TextExtent { .. }
             | WindowLayoutQueryScope::TextExtentGeometry { .. }
             | WindowLayoutQueryScope::Position { .. } => None,

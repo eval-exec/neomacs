@@ -166,11 +166,25 @@ pub(super) struct FontsetChain {
 
 impl PartialEq for SharedFontsetEntries {
     fn eq(&self, other: &Self) -> bool {
-        self.0.entries == other.0.entries
+        // Ranges split from one chain, and every piece one update rewrote
+        // from the same chain, share it; only distinct chains compare entries.
+        Arc::ptr_eq(&self.0, &other.0) || self.0.entries == other.0.entries
     }
 }
 
 impl Eq for SharedFontsetEntries {}
+
+/// Which chain allocation a [`SharedFontsetEntries`] holds. Two holders of
+/// one chain have the same identity; an identity names a chain only while
+/// some holder keeps it alive, since a freed address can be reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ChainIdentity(*const FontsetChain);
+
+impl SharedFontsetEntries {
+    pub(super) fn identity(&self) -> ChainIdentity {
+        ChainIdentity(Arc::as_ptr(&self.0))
+    }
+}
 
 /// The preferred charsets by canonical name: GNU's `Vcharset_ordered_list`
 /// up to `Vcharset_non_preferred_head`, published by the charset registry

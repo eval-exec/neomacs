@@ -92,10 +92,6 @@ fn captured_profile_artifact_links_raw_data_report_and_scenario_run_without_timi
 
 #[cfg(target_os = "linux")]
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
-)]
 fn edit_loop_gate_forwards_only_acknowledged_enable_disable_sequence() {
     let scratch = tempfile::Builder::new()
         .prefix("neomacs-perf-gate-sequence-")
@@ -105,10 +101,18 @@ fn edit_loop_gate_forwards_only_acknowledged_enable_disable_sequence() {
         ProfileGate::start(scratch.path(), Duration::from_secs(2)).expect("start profile gate");
     let control = gate.control_paths().to_owned();
     let fake_perf = thread::spawn(move || {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test stimulus: open run-owned FIFO for read-only command receipt"
+        )]
         let mut control_reader = fs::OpenOptions::new()
             .read(true)
             .open(&control.command)
             .expect("open perf command FIFO");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test stimulus: open run-owned FIFO to write acknowledgement"
+        )]
         let mut ack_writer = fs::OpenOptions::new()
             .write(true)
             .open(&control.acknowledgement)
@@ -154,10 +158,6 @@ fn edit_loop_gate_forwards_only_acknowledged_enable_disable_sequence() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
-)]
 fn edit_loop_gate_rejects_a_command_after_disable() {
     let scratch = tempfile::Builder::new()
         .prefix("neomacs-perf-gate-after-disable-")
@@ -167,10 +167,18 @@ fn edit_loop_gate_rejects_a_command_after_disable() {
         ProfileGate::start(scratch.path(), Duration::from_secs(2)).expect("start profile gate");
     let control = gate.control_paths().to_owned();
     let fake_perf = thread::spawn(move || {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test stimulus: open run-owned FIFO for read-only command receipt"
+        )]
         let mut control_reader = fs::OpenOptions::new()
             .read(true)
             .open(&control.command)
             .expect("open perf command FIFO");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test stimulus: open run-owned FIFO to write acknowledgement"
+        )]
         let mut ack_writer = fs::OpenOptions::new()
             .write(true)
             .open(&control.acknowledgement)
@@ -297,10 +305,6 @@ fn edit_loop_gate_rejects_missing_perf_acknowledgement() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
-)]
 fn edit_loop_gate_rejects_disconnect_before_disable() {
     let scratch = tempfile::Builder::new()
         .prefix("neomacs-perf-gate-incomplete-sequence-")
@@ -310,10 +314,18 @@ fn edit_loop_gate_rejects_disconnect_before_disable() {
         ProfileGate::start(scratch.path(), Duration::from_secs(2)).expect("start profile gate");
     let control = gate.control_paths().to_owned();
     let fake_perf = thread::spawn(move || {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test stimulus: open run-owned FIFO for read-only command receipt"
+        )]
         let mut control_reader = fs::OpenOptions::new()
             .read(true)
             .open(&control.command)
             .expect("open perf command FIFO");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test stimulus: open run-owned FIFO to write acknowledgement"
+        )]
         let mut ack_writer = fs::OpenOptions::new()
             .write(true)
             .open(&control.acknowledgement)
@@ -344,16 +356,16 @@ fn edit_loop_gate_rejects_disconnect_before_disable() {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
-)]
 fn malformed_perf_data_is_rejected_by_the_binary_parser() {
     let scratch = tempfile::Builder::new()
         .prefix("neomacs-perf-malformed-data-")
         .tempdir_in(crate::workspace_root().join("tmp"))
         .expect("create workspace-local profile scratch directory");
     let perf_data = scratch.path().join("perf.data");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: write malformed perf.data scratch fixture in tempdir"
+    )]
     fs::write(&perf_data, b"not perf data").expect("write malformed profile");
 
     let error = perf_data_sample_count(&perf_data).expect_err("malformed profile must fail");
@@ -744,10 +756,6 @@ fn tui_adapter_clears_the_opposite_inherited_sampling_rate() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
-)]
 fn pty_runner_uses_period_recording_without_a_frequency_argument() {
     use std::os::unix::fs::PermissionsExt;
     let scratch = tempfile::Builder::new()
@@ -755,6 +763,10 @@ fn pty_runner_uses_period_recording_without_a_frequency_argument() {
         .tempdir_in(crate::workspace_root().join("tmp"))
         .unwrap();
     let fake_perf = scratch.path().join("perf");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: write fake perf script fixture in tempdir"
+    )]
     fs::write(
         &fake_perf,
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FAKE_PERF_ARGUMENTS\"\n: > \"$SENTINEL\"\n",

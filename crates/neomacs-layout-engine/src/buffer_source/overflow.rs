@@ -272,9 +272,22 @@ impl<'a> BufferSourceOverflowRenderRequest<'a> {
                     row_carryover.render_state(context.has_prefix),
                     progress.row_progress_mut().col_mut(),
                 );
-                BufferSourceOverflowRenderOutcome::Transition(
-                    truncation_skip.transition_continuation(row_transition),
-                )
+                let continuation = truncation_skip.transition_continuation(row_transition);
+                if matches!(continuation, DisplayRowTransitionContinuation::Continue)
+                    && source_render.output_emitter().collects_query_restarts()
+                    && truncation_skip.reached_line_break
+                    && truncation_skip.source_position.dpvec_index() == 0
+                    && !context.has_prefix
+                    && !row_carryover.line_numbers.is_enabled()
+                    && !row_build.box_face.is_active()
+                    && !row_build.min_width.is_active()
+                    && source_walk.can_restart_after_truncation_newline(progress.charpos())
+                {
+                    source_render.output_emitter().note_query_restart(
+                        crate::coords::layout_i64_char_pos_to_lisp_char_pos(progress.charpos()),
+                    );
+                }
+                BufferSourceOverflowRenderOutcome::Transition(continuation)
             }
             DisplaySourceTextCharOverflowAction::WordWrap {
                 break_candidate: wrap_break,
@@ -1176,6 +1189,20 @@ impl<'a> BufferSourceSpecialOverflowRenderRequest<'a> {
                 source_walk
                     .source_position_update(source_position)
                     .apply_to_progress(&mut progress);
+                if matches!(continuation, DisplayRowTransitionContinuation::Continue)
+                    && source_render.output_emitter().collects_query_restarts()
+                    && truncation_skip.reached_line_break
+                    && truncation_skip.source_position.dpvec_index() == 0
+                    && !context.has_prefix
+                    && !row_carryover.line_numbers.is_enabled()
+                    && !row_build.box_face.is_active()
+                    && !row_build.min_width.is_active()
+                    && source_walk.can_restart_after_truncation_newline(progress.charpos())
+                {
+                    source_render.output_emitter().note_query_restart(
+                        crate::coords::layout_i64_char_pos_to_lisp_char_pos(progress.charpos()),
+                    );
+                }
                 BufferSourceSpecialOverflowRenderOutcome::ContinueBufferWalk(continuation)
             }
             Some(DisplaySourceSpecialCharOverflowAction::Wrap { transition }) => {

@@ -30,6 +30,7 @@ impl PreparedViewports {
             | WindowLayoutQueryScope::PixelsGeometry { start, .. }
             | WindowLayoutQueryScope::PixelsGeometryUntil { start, .. } => start,
             WindowLayoutQueryScope::Viewport
+            | WindowLayoutQueryScope::CoordinateY { .. }
             | WindowLayoutQueryScope::Position { .. }
             | WindowLayoutQueryScope::TextExtent { .. }
             | WindowLayoutQueryScope::TextExtentGeometry { .. } => {
@@ -168,6 +169,7 @@ pub(in crate::engine) fn measure_retained_rows(
             take_until_stop_after(None, stop_after, pixel_bottom)
         }
         WindowLayoutQueryScope::Viewport
+        | WindowLayoutQueryScope::CoordinateY { .. }
         | WindowLayoutQueryScope::Position { .. }
         | WindowLayoutQueryScope::TextExtent { .. }
         | WindowLayoutQueryScope::TextExtentGeometry { .. } => {

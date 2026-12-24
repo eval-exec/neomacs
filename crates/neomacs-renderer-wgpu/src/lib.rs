@@ -119,11 +119,54 @@ pub mod effect_config {
     pub use neomacs_display_protocol::effect_config::*;
 }
 
-/// Read GPU power preference from `NEOMACS_GPU`.
-pub fn gpu_power_preference() -> wgpu::PowerPreference {
-    match std::env::var("NEOMACS_GPU").as_deref() {
-        Ok("low") | Ok("integrated") => wgpu::PowerPreference::LowPower,
-        Ok("high") | Ok("discrete") => wgpu::PowerPreference::HighPerformance,
-        _ => wgpu::PowerPreference::HighPerformance,
+/// Which GPU `NEOMACS_GPU` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuRequest {
+    /// Unset (or unrecognised): the low-power GPU that drives the display.
+    /// On Linux only the display GPUs' Vulkan drivers load, so a sleeping
+    /// discrete GPU stays asleep.
+    Default,
+    /// `low` or `integrated`: as [`GpuRequest::Default`], and discrete
+    /// adapters are skipped unless nothing else can present.
+    Integrated,
+    /// `high` or `discrete`: every driver loads and the discrete GPU ranks
+    /// first.
+    Discrete,
+}
+
+impl GpuRequest {
+    /// Read `NEOMACS_GPU`.
+    pub fn from_env() -> Self {
+        let value = std::env::var("NEOMACS_GPU").ok();
+        Self::parse(value.as_deref()).unwrap_or_else(|unrecognized| {
+            tracing::warn!(
+                value = unrecognized,
+                "NEOMACS_GPU: unrecognized value (use low, integrated, high or discrete); \
+                 using the default GPU"
+            );
+            Self::Default
+        })
     }
+
+    /// `Err` carries an unrecognised value.
+    pub fn parse(value: Option<&str>) -> Result<Self, &str> {
+        match value {
+            None => Ok(Self::Default),
+            Some("low" | "integrated") => Ok(Self::Integrated),
+            Some("high" | "discrete") => Ok(Self::Discrete),
+            Some(other) => Err(other),
+        }
+    }
+
+    pub fn power_preference(self) -> wgpu::PowerPreference {
+        match self {
+            Self::Default | Self::Integrated => wgpu::PowerPreference::LowPower,
+            Self::Discrete => wgpu::PowerPreference::HighPerformance,
+        }
+    }
+}
+
+/// GPU power preference from `NEOMACS_GPU` ([`GpuRequest`]).
+pub fn gpu_power_preference() -> wgpu::PowerPreference {
+    GpuRequest::from_env().power_preference()
 }

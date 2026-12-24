@@ -362,6 +362,9 @@ pub enum ArtifactKind {
     FrontendLog,
     CompositorLog,
     InputProvenance,
+    /// The fontconfig cache the run's sandbox started with
+    /// (`harness::font_cache`).
+    FontCacheSeed,
     PortableDumpStatus,
     NativeProfileData,
     NativeProfileReport,

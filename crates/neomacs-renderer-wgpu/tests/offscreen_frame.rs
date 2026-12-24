@@ -3744,3 +3744,169 @@ fn child_frame_styled_box_border_draws_solid_until_its_pipeline_compiles() {
         );
     });
 }
+
+/// Issue #1372: while a filled-box cursor is in flight (`FilledBoxPresentation::InFlight`),
+/// the animated cursor quad/rect is painted behind the text with `cursor_inverse_video = None`.
+/// Glyphs overlapping that behind-text cursor must alpha-blend (`fs_transparent`) over the
+/// moving cursor instead of baking `face.bg` into opaque edge pixels (which produces a white
+/// halo/outline on light themes until the cursor settles).
+fn in_flight_cursor_halo_frame() -> FrameGlyphBuffer {
+    let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
+    frame.background = Color::WHITE;
+    frame.set_face(
+        FaceId::default(),
+        Color::rgb(0.85, 0.0, 0.0), // pure red glyph (G = 0)
+        Some(Color::WHITE),         // pure white cell bg (G = 255)
+        400,
+        false,
+        0,
+        None,
+        0,
+        None,
+        0,
+        None,
+    );
+    frame.add_char('0', 20.0, 16.0, 10.0, 18.0, 14.0, false);
+    frame.set_phys_cursor(PhysCursor {
+        window_id: DisplayWindowId::new(1),
+        charpos: 0,
+        row: 0,
+        col: 0,
+        slot_id: DisplaySlotId {
+            window_id: DisplayWindowId::new(1),
+            row: 0,
+            col: 0,
+        },
+        x: 20.0,
+        y: 16.0,
+        width: 10.0,
+        height: 18.0,
+        ascent: 14.0,
+        style: CursorStyle::FilledBox,
+        color: Color::rgb(0.0, 0.0, 0.85), // pure blue cursor (G = 0)
+        cursor_fg: Color::WHITE,
+        anchor: None,
+    });
+    frame
+}
+
+fn assert_no_white_halo_over_in_flight_cursor(
+    rgba: &[u8],
+    offset_x: u32,
+    offset_y: u32,
+    label: &str,
+) {
+    let mut max_green = 0u8;
+    let mut saw_red_fg = false;
+    let mut saw_blue_cursor = false;
+    // Sample strictly inside the blue in-flight cursor covering '0' at
+    // (20 + offset_x .. 30 + offset_x, 16 + offset_y .. 34 + offset_y).
+    for y in (18 + offset_y)..(33 + offset_y) {
+        for x in (21 + offset_x)..(29 + offset_x) {
+            let [r, g, b, _a] = pxb(rgba, x, y);
+            max_green = max_green.max(g);
+            if r > 60 {
+                saw_red_fg = true;
+            }
+            if b > 60 && r < 20 {
+                saw_blue_cursor = true;
+            }
+        }
+    }
+    assert!(
+        saw_red_fg,
+        "{label}: expected red glyph '0' strokes inside cursor box"
+    );
+    assert!(
+        saw_blue_cursor,
+        "{label}: expected blue in-flight cursor background inside cursor box"
+    );
+    // Any convex blend of pure red (G=0) over pure blue (G=0) must have G == 0.
+    // A baked white cell background (G=255) leaks G >> 0 around anti-aliased edges.
+    assert!(
+        max_green <= 4,
+        "{label}: white face.bg halo leaked into in-flight cursor cell (max_green={max_green})"
+    );
+}
+
+#[test]
+fn in_flight_filled_box_cursor_has_no_background_halo_in_primary_render() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    h.renderer.effects.cursor_color_cycle.enabled = false;
+    let frame = in_flight_cursor_halo_frame();
+    h.atlas.set_current_frame_fonts(frame.font_bindings());
+
+    let animated = Some(AnimatedCursor {
+        window_id: DisplayWindowId::new(1),
+        x: 20.0,
+        y: 16.0,
+        width: 10.0,
+        height: 18.0,
+        corners: Some([(20.0, 17.0), (30.0, 16.0), (30.0, 34.0), (20.0, 34.0)]),
+        frame_id: DisplayFrameId::new(0),
+    });
+    h.renderer.render_frame_glyphs(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        true,
+        animated,
+        None,
+        None,
+        None,
+        None,
+    );
+    let rgba = read_tex(&h.renderer, &h.target);
+    assert_no_white_halo_over_in_flight_cursor(&rgba, 0, 0, "primary in-flight quad");
+}
+
+#[test]
+fn in_flight_filled_box_cursor_has_no_background_halo_in_child_render() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    h.renderer.effects.cursor_color_cycle.enabled = false;
+    let frame = in_flight_cursor_halo_frame();
+    h.atlas.set_current_frame_fonts(frame.font_bindings());
+
+    let animated = Some(AnimatedCursor {
+        window_id: DisplayWindowId::new(1),
+        x: 20.0,
+        y: 16.0,
+        width: 10.0,
+        height: 18.0,
+        corners: Some([(20.0, 17.0), (30.0, 16.0), (30.0, 34.0), (20.0, 34.0)]),
+        frame_id: DisplayFrameId::new(0),
+    });
+    // Use a non-zero child-frame offset so offset_x/offset_y alignment between
+    // animated_cursor_with_offset, behind_text_backdrop, and glyph cells is exercised.
+    let offset_x = 12.0;
+    let offset_y = 8.0;
+    h.renderer.render_frame_content(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        W,
+        H,
+        offset_x,
+        offset_y,
+        true,
+        animated,
+        0.0,
+        None,
+        None,
+        1.0,
+        1.0,
+        [0.0; 2],
+    );
+    let rgba = read_tex(&h.renderer, &h.target);
+    assert_no_white_halo_over_in_flight_cursor(
+        &rgba,
+        offset_x as u32,
+        offset_y as u32,
+        "child in-flight quad",
+    );
+}

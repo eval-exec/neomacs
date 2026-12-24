@@ -1229,6 +1229,7 @@ impl WgpuRenderer {
         cursor_bg_vertices: &mut Vec<RectVertex>,
         behind_text_cursor_vertices: &mut Vec<RectVertex>,
         cursor_vertices: &mut Vec<RectVertex>,
+        wake_overflow_backdrop: &mut super::frame_pass::BehindTextBackdrop,
     ) {
         let paint = self.presented_cursor_paint(style, *color, cursor_fg, effects);
         let effective_color = &paint.body_background;
@@ -1260,7 +1261,14 @@ impl WgpuRenderer {
                 match presentation {
                     FilledBoxPresentation::Settled { rect, .. } => {
                         let (x, y, width, height) = if wake_active {
-                            Self::scale_rect(rect.x, rect.y, rect.width, rect.height, wake)
+                            let scaled =
+                                Self::scale_rect(rect.x, rect.y, rect.width, rect.height, wake);
+                            if let Some((cx, cy, cw, ch)) = Self::clip_rect_to_bounds(
+                                scaled.0, scaled.1, scaled.2, scaled.3, clip_rect,
+                            ) {
+                                wake_overflow_backdrop.push_rect(Rect::new(cx, cy, cw, ch));
+                            }
+                            scaled
                         } else {
                             (rect.x, rect.y, rect.width, rect.height)
                         };
@@ -1848,10 +1856,17 @@ impl WgpuRenderer {
         };
 
         let box_spans = self.collect_box_spans(&params);
-        let (non_overlay_rect_vertices, foreground_rect_vertices) =
+        let (mut non_overlay_rect_vertices, foreground_rect_vertices) =
             self.collect_non_overlay_backgrounds(&params, &box_spans);
         let overlay_rect_vertices = self.collect_overlay_backgrounds(&params, &box_spans);
         let chrome = self.collect_chrome_layers(&params);
+        if load_existing && scissor.is_some() {
+            self.prepend_scissored_cell_backdrop_reset(
+                frame_glyphs,
+                &chrome.behind_text_backdrop,
+                &mut non_overlay_rect_vertices,
+            );
+        }
 
         let mut stats = GlyphRenderStats::new();
         stats.total_frame_glyphs = frame_glyphs.glyphs.len();
@@ -1994,6 +2009,7 @@ impl WgpuRenderer {
                 &mut ctx,
                 &box_spans,
                 &overlay_rect_vertices,
+                &chrome.behind_text_backdrop,
                 glyph_atlas,
                 &mut stats,
                 &mut seen_single_keys,
@@ -2349,11 +2365,16 @@ impl WgpuRenderer {
                     mode_line_chrome: super::frame_pass::ModeLineChromePass::Inline,
                 };
                 let box_spans = self.collect_box_spans(&cell_params);
-                let (non_overlay_rect_vertices, foreground_rect_vertices) =
+                let (mut non_overlay_rect_vertices, foreground_rect_vertices) =
                     self.collect_non_overlay_backgrounds(&cell_params, &box_spans);
                 let overlay_rect_vertices =
                     self.collect_overlay_backgrounds(&cell_params, &box_spans);
                 let cell_chrome = self.collect_chrome_layers(&cell_params);
+                self.prepend_scissored_cell_backdrop_reset(
+                    mini,
+                    &cell_chrome.behind_text_backdrop,
+                    &mut non_overlay_rect_vertices,
+                );
                 prepared_cells.push((
                     scissor,
                     mini,
@@ -2501,6 +2522,7 @@ impl WgpuRenderer {
                         &mut ctx,
                         box_spans,
                         overlay_rect_vertices,
+                        &cell_chrome.behind_text_backdrop,
                         atlas,
                         &mut stats,
                         &mut seen_single_keys,
@@ -2516,6 +2538,54 @@ impl WgpuRenderer {
         }
 
         self.submit_command_buffers(std::iter::once(encoder.finish()));
+    }
+
+    /// For scissored `LoadOp::Load` retained-cell redraws during in-flight
+    /// cursor motion, reset only those character cells whose face background is
+    /// transparent (`bg.a < 1.0`, so `collect_non_overlay_backgrounds` did not
+    /// already repaint them) back to `frame_glyphs.background` before drawing
+    /// the cursor and alpha-blended glyph.
+    ///
+    /// Scoped strictly to `!behind_text_backdrop.is_empty()` and to each
+    /// affected cell's logical bounds so settled cursors and fractional-HiDPI
+    /// border pixels outside the cell stay untouched from the retained scene.
+    fn prepend_scissored_cell_backdrop_reset(
+        &self,
+        frame_glyphs: &FrameGlyphBuffer,
+        behind_text_backdrop: &super::frame_pass::BehindTextBackdrop,
+        non_overlay_rect_vertices: &mut Vec<RectVertex>,
+    ) {
+        if behind_text_backdrop.is_empty() {
+            return;
+        }
+        let mut reset_rects = Vec::new();
+        for glyph in &frame_glyphs.glyphs {
+            if let FrameGlyph::Char {
+                x,
+                y,
+                width,
+                height,
+                face_id,
+                ..
+            } = glyph
+                && !glyph.is_overlay()
+                && frame_glyphs.resolved_face(*face_id).bg.a < 1.0
+                && behind_text_backdrop.intersects_glyph_cell(Rect::new(*x, *y, *width, *height))
+            {
+                self.add_rect(
+                    &mut reset_rects,
+                    *x,
+                    *y,
+                    *width,
+                    *height,
+                    &frame_glyphs.background,
+                );
+            }
+        }
+        if !reset_rects.is_empty() {
+            reset_rects.append(non_overlay_rect_vertices);
+            *non_overlay_rect_vertices = reset_rects;
+        }
     }
 
     fn refresh_frame_animation_state(&mut self, frame_glyphs: &FrameGlyphBuffer) {

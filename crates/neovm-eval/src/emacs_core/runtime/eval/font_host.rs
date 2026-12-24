@@ -19,13 +19,42 @@ use super::protocol::{
     DisplayHost, FontOpeningSize, NonPositivePixelSize, PositiveFontScalar, SystemFontRole,
 };
 pub use crate::host_effect::font_host::{
-    FontCoverageRepr, FontGlyphMetricsRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr,
-    GraphicalFaceAttributeRepr, OtfSideRepr,
+    FontCoverageRepr, FontDriverKindRepr, FontGlyphMetricsRepr, FontHostReply, FontHostRequest,
+    FontOpeningSizeRepr, GraphicalFaceAttributeRepr, OtfSideRepr,
 };
 use neovm_value::display_vocab::FrameId;
 use neovm_value::error::{Flow, signal};
+use neovm_value::font_driver::FontDriverKind;
 use neovm_value::value::Value;
 use std::num::NonZeroU32;
+
+impl From<FontDriverKind> for FontDriverKindRepr {
+    fn from(kind: FontDriverKind) -> Self {
+        match kind {
+            FontDriverKind::FtCr => Self::FtCr,
+            FontDriverKind::FtCrHb => Self::FtCrHb,
+            FontDriverKind::X => Self::X,
+            FontDriverKind::MacCt => Self::MacCt,
+            FontDriverKind::Harfbuzz => Self::Harfbuzz,
+            FontDriverKind::Uniscribe => Self::Uniscribe,
+            FontDriverKind::Gdi => Self::Gdi,
+        }
+    }
+}
+
+impl From<FontDriverKindRepr> for FontDriverKind {
+    fn from(repr: FontDriverKindRepr) -> Self {
+        match repr {
+            FontDriverKindRepr::FtCr => Self::FtCr,
+            FontDriverKindRepr::FtCrHb => Self::FtCrHb,
+            FontDriverKindRepr::X => Self::X,
+            FontDriverKindRepr::MacCt => Self::MacCt,
+            FontDriverKindRepr::Harfbuzz => Self::Harfbuzz,
+            FontDriverKindRepr::Uniscribe => Self::Uniscribe,
+            FontDriverKindRepr::Gdi => Self::Gdi,
+        }
+    }
+}
 
 /// The host half: exactly the catalog call the direct body makes.
 pub(crate) fn perform_font_host(
@@ -42,6 +71,7 @@ pub(crate) fn perform_font_host(
             FontHostReply::SystemFont(host.system_font(role).map(|name| name.as_str().to_owned()))
         }
         FontHostRequest::ListFontFamilies { frame, drivers } => {
+            let drivers: Vec<FontDriverKind> = drivers.into_iter().map(Into::into).collect();
             match host.list_font_families(FrameId(frame), &drivers) {
                 Ok(families) => FontHostReply::Families(
                     families

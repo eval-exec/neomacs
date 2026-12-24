@@ -1217,7 +1217,8 @@ fn row_order_splits_text_around_inline_media_preserving_neighbor_cacheability() 
         draw_segments,
         vec![
             RowOrderDrawSegment::Text {
-                mask_range: 0..1,     // f
+                mask_range: 0..1, // f
+                transparent_mask_range: 0..0,
                 subpixel_range: 0..1, // a
                 color_range: 0..1,    // b
             },
@@ -1225,7 +1226,8 @@ fn row_order_splits_text_around_inline_media_preserving_neighbor_cacheability() 
                 glyph_indices: 3..4
             },
             RowOrderDrawSegment::Text {
-                mask_range: 1..2,     // c
+                mask_range: 1..2, // c
+                transparent_mask_range: 0..0,
                 subpixel_range: 1..2, // X
                 color_range: 1..1,
             },

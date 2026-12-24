@@ -33,12 +33,10 @@ use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 #[cfg(unix)]
-use std::os::unix::net::{SocketAddr as UnixSocketAddr, UnixDatagram, UnixListener, UnixStream};
+use std::os::unix::net::{SocketAddr as UnixSocketAddr, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-#[cfg(any(test, feature = "test-support"))]
-use std::time::Instant;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use strum::{EnumString, IntoStaticStr};
 

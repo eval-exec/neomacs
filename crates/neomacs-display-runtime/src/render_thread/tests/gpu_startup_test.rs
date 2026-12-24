@@ -605,6 +605,7 @@ fn windows_startup_instance_honors_wgpu_backend() {
         vec![InstanceBackendAttempt {
             backends: wgpu::Backends::VULKAN,
             fallback: false,
+            drivers: AttemptDrivers::Installed,
         }]
     );
 
@@ -618,6 +619,7 @@ fn windows_startup_instance_honors_wgpu_backend() {
         vec![InstanceBackendAttempt {
             backends: wgpu::Backends::GL,
             fallback: false,
+            drivers: AttemptDrivers::Installed,
         }]
     );
     assert_eq!(
@@ -635,6 +637,7 @@ fn windows_startup_instance_honors_wgpu_backend() {
         vec![InstanceBackendAttempt {
             backends: wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
             fallback: false,
+            drivers: AttemptDrivers::Installed,
         }]
     );
 }
@@ -652,14 +655,17 @@ fn windows_startup_instance_falls_back_gl_then_vulkan() {
             InstanceBackendAttempt {
                 backends: wgpu::Backends::DX12,
                 fallback: false,
+                drivers: AttemptDrivers::Installed,
             },
             InstanceBackendAttempt {
                 backends: wgpu::Backends::GL,
                 fallback: true,
+                drivers: AttemptDrivers::Installed,
             },
             InstanceBackendAttempt {
                 backends: wgpu::Backends::VULKAN,
                 fallback: true,
+                drivers: AttemptDrivers::Installed,
             },
         ]
     );
@@ -727,10 +733,12 @@ fn linux_default_startup_instance_stages_vulkan_before_gl_fallback() {
             InstanceBackendAttempt {
                 backends: wgpu::Backends::VULKAN,
                 fallback: false,
+                drivers: AttemptDrivers::Installed,
             },
             InstanceBackendAttempt {
                 backends: wgpu::Backends::GL,
                 fallback: true,
+                drivers: AttemptDrivers::Installed,
             },
         ]
     );
@@ -747,6 +755,7 @@ fn linux_explicit_and_limited_wgpu_backend_keep_requested_set() {
         vec![InstanceBackendAttempt {
             backends: wgpu::Backends::GL,
             fallback: false,
+            drivers: AttemptDrivers::Installed,
         }]
     );
     assert_eq!(
@@ -758,6 +767,7 @@ fn linux_explicit_and_limited_wgpu_backend_keep_requested_set() {
         vec![InstanceBackendAttempt {
             backends: wgpu::Backends::VULKAN,
             fallback: false,
+            drivers: AttemptDrivers::Installed,
         }]
     );
     let limited = wgpu::Backends::VULKAN | wgpu::Backends::GL;
@@ -770,6 +780,7 @@ fn linux_explicit_and_limited_wgpu_backend_keep_requested_set() {
         vec![InstanceBackendAttempt {
             backends: limited,
             fallback: false,
+            drivers: AttemptDrivers::Installed,
         }]
     );
 }
@@ -783,6 +794,7 @@ fn macos_startup_instance_keeps_descriptor_backends() {
         vec![InstanceBackendAttempt {
             backends,
             fallback: false,
+            drivers: AttemptDrivers::Installed,
         }]
     );
 }
@@ -889,10 +901,10 @@ fn linux_hardware_vulkan_never_probes_gl_or_takes_display_handle() {
         StartupOs::Other,
         plan,
         Some("display-handle"),
-        |backends, display| {
+        by_backends(|backends, display| {
             probed.push((backends, display));
             (backends, vec![StartupAttemptTier::Hardware])
-        },
+        }),
         |tiers| tiers[0],
     )
     .expect("hardware Vulkan succeeds");
@@ -909,6 +921,7 @@ fn linux_hardware_vulkan_never_probes_gl_or_takes_display_handle() {
             attempts: vec![InstanceBackendAttempt {
                 backends: wgpu::Backends::GL,
                 fallback: true,
+                drivers: AttemptDrivers::Installed,
             }],
             display: Some("display-handle"),
         },
@@ -954,7 +967,7 @@ fn linux_surface_incompatible_or_failed_device_vulkan_advances_lazily_to_same_gp
         StartupOs::Other,
         plan,
         Some("display-handle"),
-        |backends, display| {
+        by_backends(|backends, display| {
             probed.push((backends, display));
             let infos = if backends == wgpu::Backends::VULKAN {
                 vec![vk_gpu.clone()]
@@ -962,7 +975,7 @@ fn linux_surface_incompatible_or_failed_device_vulkan_advances_lazily_to_same_gp
                 vec![gl_gpu.clone()]
             };
             (backends, infos)
-        },
+        }),
         |infos| classify_startup_attempt_infos(infos, false, &choice),
     )
     .expect("stage 0 opens Vulkan");
@@ -1024,10 +1037,10 @@ fn linux_surface_incompatible_or_failed_device_vulkan_advances_lazily_to_same_gp
         StartupOs::Other,
         stage0.remaining.attempts,
         stage0.remaining.display,
-        |backends, display| {
+        by_backends(|backends, display| {
             probed.push((backends, display));
             (backends, vec![gl_gpu.clone()])
-        },
+        }),
         |infos| classify_startup_attempt_infos(infos, false, &choice),
     )
     .expect("lazy GL fallback stage succeeds");
@@ -1189,6 +1202,13 @@ where
     }
 }
 
+/// A probe that only looks at an attempt's backends.
+fn by_backends<D, R>(
+    mut probe: impl FnMut(wgpu::Backends, Option<D>) -> R,
+) -> impl FnMut(&InstanceBackendAttempt, Option<D>) -> R {
+    move |attempt, display| probe(attempt.backends, display)
+}
+
 fn open_fake_stages<Probe>(
     stages: RemainingStartupPlan<&'static str>,
     choice: &StartupAdapterChoice,
@@ -1202,7 +1222,7 @@ where
         StartupOs::Other,
         stages.attempts,
         stages.display,
-        probe,
+        by_backends(probe),
         |adapters| {
             let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(|a| a.info.clone()).collect();
             classify_startup_attempt_infos(&infos, display_is_x11, choice)
@@ -2524,7 +2544,7 @@ fn linux_pre_present_vulkan_failure_reopens_into_same_gpu_gl_then_exhausts() {
         StartupOs::Other,
         plan.clone(),
         Some("display-handle"),
-        |backends, display| {
+        by_backends(|backends, display| {
             probed.push((backends, display));
             let infos = if backends == wgpu::Backends::VULKAN {
                 vec![vk_gpu.clone()]
@@ -2532,7 +2552,7 @@ fn linux_pre_present_vulkan_failure_reopens_into_same_gpu_gl_then_exhausts() {
                 vec![gl_gpu.clone()]
             };
             (backends, infos)
-        },
+        }),
         |infos| classify_startup_attempt_infos(infos, false, &choice),
     )
     .expect("reopen after Vulkan pre-present failure must select same-GPU GL");
@@ -2552,14 +2572,14 @@ fn linux_pre_present_vulkan_failure_reopens_into_same_gpu_gl_then_exhausts() {
         StartupOs::Other,
         plan,
         Some("display-handle"),
-        |backends, _display| {
+        by_backends(|backends, _display| {
             let infos = if backends == wgpu::Backends::VULKAN {
                 vec![vk_gpu.clone()]
             } else {
                 vec![gl_gpu.clone()]
             };
             (backends, infos)
-        },
+        }),
         |infos| classify_startup_attempt_infos(infos, false, &choice),
     )
     .expect("probe itself still returns last instance for adapter filtering");
@@ -2601,13 +2621,13 @@ fn panicking_backend_probe_falls_through_to_next_stage() {
         StartupOs::Other,
         plan,
         Some("display-handle"),
-        |backends, display| {
+        by_backends(|backends, display| {
             probed.push((backends, display));
             if backends == wgpu::Backends::VULKAN {
                 panic!("simulated Vulkan loader panic");
             }
             (backends, vec![StartupAttemptTier::Hardware])
-        },
+        }),
         |tiers| tiers[0],
     )
     .expect("fallback stage must succeed after primary stage panics");
@@ -2635,14 +2655,14 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
         StartupOs::Other,
         plan.clone(),
         Some("display-handle"),
-        |backends, _display| {
+        by_backends(|backends, _display| {
             let tier = if backends == wgpu::Backends::VULKAN {
                 StartupAttemptTier::Software
             } else {
                 StartupAttemptTier::Hardware
             };
             (backends, vec![tier])
-        },
+        }),
         |tiers| tiers[0],
     )
     .expect("GL hardware must beat Vulkan CPU");
@@ -2653,12 +2673,12 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
         StartupOs::Other,
         plan.clone(),
         Some("display-handle"),
-        |backends, _display| {
+        by_backends(|backends, _display| {
             if backends == wgpu::Backends::GL {
                 panic!("simulated khronos-egl EGL_NO_DISPLAY panic");
             }
             (backends, vec![StartupAttemptTier::Software])
-        },
+        }),
         |tiers| tiers[0],
     )
     .expect("Vulkan software must survive a panicking EGL fallback");
@@ -2669,14 +2689,14 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
         StartupOs::Other,
         plan.clone(),
         Some("display-handle"),
-        |backends, _display| {
+        by_backends(|backends, _display| {
             let tier = if backends == wgpu::Backends::VULKAN {
                 StartupAttemptTier::DegradedSoftware
             } else {
                 StartupAttemptTier::Software
             };
             (backends, vec![tier])
-        },
+        }),
         |tiers| tiers[0],
     )
     .expect("usable GL software must beat degraded X11 lavapipe");
@@ -3046,6 +3066,7 @@ fn missing_loader_fails_the_startup_machine_as_startup_interrupted() {
             attempts: vec![InstanceBackendAttempt {
                 backends: wgpu::Backends::VULKAN,
                 fallback: false,
+                drivers: AttemptDrivers::Installed,
             }],
             display: None,
         },

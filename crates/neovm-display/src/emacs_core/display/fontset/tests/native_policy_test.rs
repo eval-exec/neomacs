@@ -114,16 +114,28 @@ fn shared_capture_clones_only_owner_references_and_shares_range_splits() {
     let second = CapturedFontsetChain::from_data(revision(), &data, 'a');
     assert!(Arc::ptr_eq(&first.specific.0, &second.specific.0));
     assert!(Arc::ptr_eq(&first.fallback.0, &second.fallback.0));
-    assert!(Arc::ptr_eq(&first.specific.0, &data.ranges[0].entries.0));
+    assert!(Arc::ptr_eq(
+        &first.specific.0,
+        &data.ranges.as_slice()[0].entries.0
+    ));
     assert_eq!(Arc::strong_count(&first.specific.0), 3);
     data.update_target(
         FontsetTarget::Range('m' as u32, 'm' as u32),
         family_entry("middle"),
         FontsetAddMode::Overwrite,
     );
-    assert!(Arc::ptr_eq(&data.ranges[0].entries.0, &first.specific.0));
-    assert!(Arc::ptr_eq(&data.ranges[2].entries.0, &first.specific.0));
-    assert!(!Arc::ptr_eq(&data.ranges[1].entries.0, &first.specific.0));
+    assert!(Arc::ptr_eq(
+        &data.ranges.as_slice()[0].entries.0,
+        &first.specific.0
+    ));
+    assert!(Arc::ptr_eq(
+        &data.ranges.as_slice()[2].entries.0,
+        &first.specific.0
+    ));
+    assert!(!Arc::ptr_eq(
+        &data.ranges.as_slice()[1].entries.0,
+        &first.specific.0
+    ));
     assert_eq!(family(first.iter().next().unwrap()), Some("range"));
 }
 

@@ -930,13 +930,27 @@ pub(crate) fn rustls_root_store(
     Ok(root_store)
 }
 
+fn rustls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    static PROVIDER: std::sync::OnceLock<Arc<rustls::crypto::CryptoProvider>> =
+        std::sync::OnceLock::new();
+    Arc::clone(PROVIDER.get_or_init(|| {
+        #[expect(
+            deprecated,
+            reason = "workspace pins rustls `ring` feature without aws-lc-rs for portable builds"
+        )]
+        Arc::new(rustls::crypto::ring::default_provider())
+    }))
+}
+
 impl TlsClientBackend for RustlsBackend {
     fn start_client(
         tcp_stream: TcpStream,
         parameters: &TlsClientParameters,
     ) -> Result<TlsStream, TlsBackendError> {
         let root_store = rustls_root_store(&parameters.trust_roots)?;
-        let config = rustls::ClientConfig::builder()
+        let config = rustls::ClientConfig::builder_with_provider(rustls_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|err| TlsBackendError::Connect(err.to_string()))?
             .with_root_certificates(root_store)
             .with_no_client_auth();
 

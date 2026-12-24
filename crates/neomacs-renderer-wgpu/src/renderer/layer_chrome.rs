@@ -6,7 +6,7 @@ use neomacs_display_protocol::types::Color;
 
 use super::super::vertex::RectVertex;
 use super::WgpuRenderer;
-use super::frame_pass::{ChromeLayerVertices, FrameParams, FramePassCtx};
+use super::frame_pass::{BehindTextBackdrop, ChromeLayerVertices, FrameParams, FramePassCtx};
 
 /// Cross-axis offset and thickness of the painted scroll bar inside its
 /// allocated band.
@@ -59,6 +59,7 @@ impl WgpuRenderer {
         // Scroll bar tracks AND thumbs are collected into cursor_vertices too,
         // so both draw through the reliable rect pipeline in draw_cursor_layer.
         let mut cursor_vertices: Vec<RectVertex> = Vec::new();
+        let mut wake_overflow_backdrop = BehindTextBackdrop::default();
 
         for glyph in &frame_glyphs.glyphs {
             match glyph {
@@ -206,13 +207,18 @@ impl WgpuRenderer {
                 &mut cursor_bg_vertices,
                 &mut behind_text_cursor_vertices,
                 &mut cursor_vertices,
+                &mut wake_overflow_backdrop,
             );
         }
+
+        let mut behind_text_backdrop = wake_overflow_backdrop;
+        behind_text_backdrop.extend_from_rect_vertices(&behind_text_cursor_vertices);
 
         ChromeLayerVertices {
             cursor_bg: cursor_bg_vertices,
             behind_text_cursor: behind_text_cursor_vertices,
             cursors: cursor_vertices,
+            behind_text_backdrop,
         }
     }
 

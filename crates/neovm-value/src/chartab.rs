@@ -1980,6 +1980,23 @@ fn slot_may_hold_value_from(value: Value, from: i64, pred: &mut dyn FnMut(Value)
             end >= from && slot_may_hold_value_from(child, from, pred)
         })
 }
+/// Every maximal run of characters with one non-nil looked-up value (as
+/// `ct_lookup` finds it: the table's own entry, else its default, else its
+/// parent's), ascending, as `(start, end, value)`.
+///
+/// These are the runs [`for_each_non_nil_char_table_run`] reports, without a
+/// Lisp key per run, so a caller can index a whole table in one walk.
+#[doc(hidden)]
+pub fn char_table_value_runs(table: &Value) -> Vec<(i64, i64, Value)> {
+    if !is_char_table(table) {
+        return Vec::new();
+    }
+    ct_effective_runs(table, SymbolMode::Bare)
+        .into_iter()
+        .filter(|run| !run.value.is_nil())
+        .map(|run| (run.start, run.end, run.value))
+        .collect()
+}
 #[doc(hidden)]
 pub fn for_each_non_nil_char_table_run<F>(table: &Value, f: F)
 where

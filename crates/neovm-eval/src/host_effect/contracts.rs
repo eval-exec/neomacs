@@ -377,6 +377,19 @@ pub enum FrameIconRequest {
     WindowsStandard(WindowsStandardIcon),
 }
 
+/// Native window appearance carried on the host-service hop.
+///
+/// Plain variants only. This module is compiled into the standalone
+/// `host-service-transport` harness, which must not depend on display crates.
+/// Converted exhaustively to/from `neomacs_display_protocol::NativeWindowAppearance`
+/// at the eval frame-host boundary (`eval/frame_host.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameAppearanceMode {
+    System,
+    Light,
+    Dark,
+}
+
 /// A GUI frame's native-window property change from a Green worker (S3b.1
 /// class 2). The worker updates the Lisp frame model as main does; only
 /// this plain owned request crosses to the owner holding the display host,
@@ -395,7 +408,7 @@ pub enum FrameHostRequest {
     },
     Appearance {
         frame: u64,
-        appearance: neomacs_display_protocol::NativeWindowAppearance,
+        appearance: FrameAppearanceMode,
     },
     TransparentTitlebar {
         frame: u64,
@@ -1012,6 +1025,23 @@ pub struct FontGlyphMetricsRepr {
     pub descent: i64,
 }
 
+/// Font driver kind carried on the host-service hop.
+///
+/// Plain variants only. This module is compiled into the standalone
+/// `host-service-transport` harness, which must not depend on `neovm-value`.
+/// Converted exhaustively to/from `neovm_value::font_driver::FontDriverKind`
+/// at the eval font-host boundary (`eval/font_host.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FontDriverKindRepr {
+    FtCr,
+    FtCrHb,
+    X,
+    MacCt,
+    Harfbuzz,
+    Uniscribe,
+    Gdi,
+}
+
 /// A font catalog query from a Green worker (S3b.1 class 1a): plain owned
 /// data; the host answers from its font catalog and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1022,7 +1052,7 @@ pub enum FontHostRequest {
     /// DRIVERS in list order.
     ListFontFamilies {
         frame: u64,
-        drivers: Vec<neovm_value::font_driver::FontDriverKind>,
+        drivers: Vec<FontDriverKindRepr>,
     },
     /// `clear-font-cache`'s host half.
     ClearFontCache,

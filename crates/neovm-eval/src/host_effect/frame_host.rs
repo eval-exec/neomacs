@@ -4,7 +4,8 @@
 //! compile fixtures can name them; this module is the stable import path.
 
 pub use super::contracts::{
-    FrameFocusActivation, FrameFocusTarget, FrameFullscreenMode, FrameHostReply, FrameHostRequest,
-    FrameIconRequest, FrameVisibilityMode, GraphicalDisplayIdentityPayload, GuiFrameResize,
-    InitialGuiDefaultsReply, PrepareInitialGuiFrameReply, SharedHandle, WindowsStandardIcon,
+    FrameAppearanceMode, FrameFocusActivation, FrameFocusTarget, FrameFullscreenMode,
+    FrameHostReply, FrameHostRequest, FrameIconRequest, FrameVisibilityMode,
+    GraphicalDisplayIdentityPayload, GuiFrameResize, InitialGuiDefaultsReply,
+    PrepareInitialGuiFrameReply, SharedHandle, WindowsStandardIcon,
 };

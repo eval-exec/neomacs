@@ -9133,8 +9133,8 @@ impl LayoutEngine {
                     }
                 }
             }
-            if matches!(scope, neovm_core::window::WindowLayoutQueryScope::Viewport)
-                && let Some(query) = self
+            if let Some(query) = match scope {
+                neovm_core::window::WindowLayoutQueryScope::Viewport => self
                     .query_published_motion_snapshot(
                         evaluator,
                         frame_id,
@@ -9145,8 +9145,21 @@ impl LayoutEngine {
                         self.query_shifted_retained_viewport_snapshot(
                             evaluator, frame_id, window_id,
                         )
-                    })
-            {
+                    }),
+                neovm_core::window::WindowLayoutQueryScope::CoordinateY { y } => self
+                    .query_published_motion_snapshot(
+                        evaluator,
+                        frame_id,
+                        window_id,
+                        retained_rows_query::PublishedMotionSnapshotScope::Viewport,
+                    )
+                    .or_else(|| {
+                        self.query_shifted_retained_coordinate_y_snapshot(
+                            evaluator, frame_id, window_id, y,
+                        )
+                    }),
+                _ => None,
+            } {
                 self.query_body_cache_state = QueryBodyCacheState::Reused;
                 return Ok(query);
             }

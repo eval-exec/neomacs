@@ -43,6 +43,13 @@ pub struct WindowLayoutQuery {
 pub enum WindowLayoutQueryScope {
     #[default]
     Viewport,
+    /// A live-viewport query targeting a single window-relative pixel Y
+    /// coordinate (`posn-at-x-y`, matching GNU `buffer_posn_from_coords` ->
+    /// `move_it_to(..., MOVE_TO_X | MOVE_TO_Y)`). When a shifted retained
+    /// snapshot covers `y` (including forward scroll where `dy < 0` exposes
+    /// unmeasured rows below `y`, or backward scroll via cached prefix
+    /// metrics), it can answer without a full viewport relayout.
+    CoordinateY { y: i64 },
     /// Inert pixel measurement of a source buffer, including an offscreen one.
     /// Width is absolute logical pixels; None means unbounded. The source
     /// projection never changes the live window or publishes a presentation.
@@ -142,6 +149,7 @@ impl WindowLayoutQueryScope {
                 | Self::PixelsGeometryUntil { .. }
                 | Self::TextExtentGeometry { .. } => SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY,
                 Self::Viewport
+                | Self::CoordinateY { .. }
                 | Self::Position { .. }
                 | Self::TextExtent { .. }
                 | Self::Rows { .. }
@@ -161,6 +169,7 @@ impl WindowLayoutQueryScope {
                     SnapshotContentKind::TTY_GEOMETRY_WITH_POINTS
                 }
                 Self::Viewport
+                | Self::CoordinateY { .. }
                 | Self::Position { .. }
                 | Self::TextExtent { .. }
                 | Self::Pixels { .. }
