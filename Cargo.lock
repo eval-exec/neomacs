@@ -3841,6 +3841,7 @@ dependencies = [
  "neovm-value",
  "objc2",
  "objc2-foundation",
+ "rustc-hash 2.1.3",
  "rustix 1.1.6",
  "serde",
  "serde_json",

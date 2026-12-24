@@ -15,10 +15,12 @@
 //! GPU acquisition and texture residency do not gate full image validation.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
+
+use rustc_hash::FxHashMap;
 
 use neomacs_display_protocol::image_diagnostic::ImageDiagnostic;
 use neomacs_display_protocol::{
@@ -99,7 +101,7 @@ impl CatalogEntry {
 /// flight for the previous one is ignored rather than adopted. `None` records
 /// a header this crate could not measure, so a request is probed once.
 type HeaderLayouts =
-    Arc<Mutex<HashMap<ImageResolveRequest, (ImageLoadToken, Option<ImageLayoutExtent>)>>>;
+    Arc<Mutex<FxHashMap<ImageResolveRequest, (ImageLoadToken, Option<ImageLayoutExtent>)>>>;
 
 /// Asks the evaluator to republish layout from a producer thread.
 ///
@@ -136,7 +138,7 @@ pub(super) struct AsyncImageCatalog {
     header_layouts: HeaderLayouts,
     /// Woken once per header probe that produced geometry.
     redisplay_waker: Option<RedisplayWaker>,
-    entries: RefCell<HashMap<ImageResolveRequest, CatalogEntry>>,
+    entries: RefCell<FxHashMap<ImageResolveRequest, CatalogEntry>>,
     /// Resolved geometry keyed by everything the header probe reads *except*
     /// the animation frame (see [`geometry_key`]).
     ///
@@ -145,14 +147,14 @@ pub(super) struct AsyncImageCatalog {
     /// frame lets frame N+1 of an animation start life already resolved instead
     /// of reserving a provisional extent and moving when its own probe lands —
     /// which, at animation rates, is a layout shift the user sees.
-    geometry_layouts: Mutex<HashMap<ImageResolveRequest, ImageLayoutExtent>>,
+    geometry_layouts: Mutex<FxHashMap<ImageResolveRequest, ImageLayoutExtent>>,
     /// Slots that moved when resolved geometry landed (see [`SlotChange`]).
     ///
     /// The invariant is zero for a spec that pins both axes: the reservation is
     /// computed by the same resolution the header and the decoder use. Anything
     /// else is a geometry disagreement being paid for by a frame.
     slot_moves: Cell<u64>,
-    sequence_ids: RefCell<HashMap<ImageResolveSource, ImageSequenceId>>,
+    sequence_ids: RefCell<FxHashMap<ImageResolveSource, ImageSequenceId>>,
     /// An invalidation or animation prune has been queued, so the published
     /// usage snapshot is known stale.  The first `image-cache-size` after it
     /// waits for the render thread to execute the ordered invalidation
@@ -210,7 +212,7 @@ pub(super) struct AsyncImageCatalog {
     /// cadence a user sees the same as GNU's: one line when the image first
     /// fails to draw, none while the frame merely redisplays, and another
     /// whenever the image is loaded again.
-    reported_failures: RefCell<HashMap<ImageId, ImageLoadToken>>,
+    reported_failures: RefCell<FxHashMap<ImageId, ImageLoadToken>>,
 }
 
 impl AsyncImageCatalog {
@@ -230,12 +232,12 @@ impl AsyncImageCatalog {
             render_waker,
             image_metadata,
             image_decode_client,
-            header_layouts: Arc::new(Mutex::new(HashMap::new())),
+            header_layouts: Arc::new(Mutex::new(FxHashMap::default())),
             redisplay_waker,
-            entries: RefCell::new(HashMap::new()),
-            geometry_layouts: Mutex::new(HashMap::new()),
+            entries: RefCell::new(FxHashMap::default()),
+            geometry_layouts: Mutex::new(FxHashMap::default()),
             slot_moves: Cell::new(0),
-            sequence_ids: RefCell::new(HashMap::new()),
+            sequence_ids: RefCell::new(FxHashMap::default()),
             usage_sync_pending: Cell::new(false),
             usage_sync_clear_all: Cell::new(false),
             pending_invalidations: RefCell::new(VecDeque::new()),
@@ -247,7 +249,7 @@ impl AsyncImageCatalog {
             home_directory: home_directory_from_environment(),
             search_path: vec![image_data_directory().to_string_lossy().into_owned()],
             failed_diagnostics: RefCell::new(Vec::new()),
-            reported_failures: RefCell::new(HashMap::new()),
+            reported_failures: RefCell::new(FxHashMap::default()),
         }
     }
 
@@ -1261,42 +1263,48 @@ impl AsyncImageCatalog {
         let (classified, resolution) = self.classify_request_ref(request);
         let request = classified.as_ref();
         let mut entries = self.entries.borrow_mut();
-        if !entries.contains_key(&request) {
-            let image_id = next_host_image_id();
-            let load = self.next_load(image_id);
-            // Another frame of the same image may already have resolved this
-            // geometry: reserving the resolved extent means this slot never
-            // moves, and the probe below has nothing left to learn.
-            let known = self.known_geometry(&request);
-            let layout = known.unwrap_or_else(|| placeholder_image_extent(&request));
-            let pending = match known {
-                Some(_) => PendingImage::resolved(load, layout),
-                None => PendingImage::new(load, layout),
-            };
-            let command =
-                image_load_command(&request, load, self.sequence_id(&request.source), limit);
-            let state = match self.schedule_image_command_ordered(command, resolution.as_ref()) {
-                Ok(()) => CatalogEntry::Pending(pending),
-                Err(error) => {
-                    // Not a decode failure: the render thread could not be
-                    // handed the job at all. GNU has no sentence for this,
-                    // because it has no second thread to lose.
-                    tracing::warn!(%error, "image load command could not be scheduled");
-                    CatalogEntry::Failed(pending.failed_with(
-                        ImageDiagnostic::NotDrawable,
-                        request.failed_extent,
-                        neomacs_display_protocol::ImageEmbeddedMetadata::EMPTY,
-                    ))
+        match entries.get(request) {
+            Some(CatalogEntry::Resident(image)) => return ImageLookup::Ready(image.clone()),
+            Some(CatalogEntry::Failed(image)) => return ImageLookup::Failed(image.clone()),
+            Some(CatalogEntry::Pending(_) | CatalogEntry::Evicted(_)) => {}
+            None => {
+                let image_id = next_host_image_id();
+                let load = self.next_load(image_id);
+                // Another frame of the same image may already have resolved this
+                // geometry: reserving the resolved extent means this slot never
+                // moves, and the probe below has nothing left to learn.
+                let known = self.known_geometry(request);
+                let layout = known.unwrap_or_else(|| placeholder_image_extent(request));
+                let pending = match known {
+                    Some(_) => PendingImage::resolved(load, layout),
+                    None => PendingImage::new(load, layout),
+                };
+                let command =
+                    image_load_command(request, load, self.sequence_id(&request.source), limit);
+                let state = match self.schedule_image_command_ordered(command, resolution.as_ref())
+                {
+                    Ok(()) => CatalogEntry::Pending(pending),
+                    Err(error) => {
+                        // Not a decode failure: the render thread could not be
+                        // handed the job at all. GNU has no sentence for this,
+                        // because it has no second thread to lose.
+                        tracing::warn!(%error, "image load command could not be scheduled");
+                        CatalogEntry::Failed(pending.failed_with(
+                            ImageDiagnostic::NotDrawable,
+                            request.failed_extent,
+                            neomacs_display_protocol::ImageEmbeddedMetadata::EMPTY,
+                        ))
+                    }
+                };
+                entries.insert(request.to_owned(), state);
+                if known.is_none() {
+                    self.schedule_header_probe(request, resolution.as_ref(), load);
                 }
-            };
-            entries.insert(request.to_owned(), state);
-            if known.is_none() {
-                self.schedule_header_probe(&request, resolution.as_ref(), load);
             }
         }
 
         let state = entries
-            .get_mut(&request)
+            .get_mut(request)
             .expect("image catalog entry inserted above");
         if let CatalogEntry::Evicted(placement) = state {
             let load = self.next_load(placement.image_id());
@@ -1369,7 +1377,7 @@ impl AsyncImageCatalog {
         &self,
     ) -> std::sync::MutexGuard<
         '_,
-        HashMap<ImageResolveRequest, (ImageLoadToken, Option<ImageLayoutExtent>)>,
+        FxHashMap<ImageResolveRequest, (ImageLoadToken, Option<ImageLayoutExtent>)>,
     > {
         self.header_layouts
             .lock()
@@ -1663,7 +1671,7 @@ fn probe_layout(probe: &HeaderProbeRequest) -> Option<ImageLayoutExtent> {
 }
 
 fn probed_layout(
-    layouts: &HashMap<ImageResolveRequest, (ImageLoadToken, Option<ImageLayoutExtent>)>,
+    layouts: &FxHashMap<ImageResolveRequest, (ImageLoadToken, Option<ImageLayoutExtent>)>,
     request: &ImageResolveRequest,
     load: ImageLoadToken,
 ) -> Option<ImageLayoutExtent> {
