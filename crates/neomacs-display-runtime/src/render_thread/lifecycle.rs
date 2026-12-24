@@ -805,10 +805,7 @@ impl RenderApp {
             self.exit_after_webview_shutdown(event_loop);
             return;
         }
-        #[cfg(target_os = "linux")]
-        self.flush_pending_wayland_selections(event_loop, now.into_instant());
-        #[cfg(target_os = "linux")]
-        self.report_wayland_selection_loss(event_loop);
+        self.flush_and_report_platform_selections(event_loop, now);
         #[cfg(target_os = "macos")]
         {
             self.macos_menu_bar.service_test_control();
