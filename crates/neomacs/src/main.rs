@@ -220,12 +220,13 @@ use neovm_core::emacs_core::display_host::{
     TerminalCreateRequest, TerminalFloatPlacement, TerminalGridSize, TerminalId,
 };
 use neovm_core::emacs_core::eval::{
-    FontEntityMetricsRequest, FontOtfCapability, FontSpecResolveRequest, FrameFontSelection,
-    GuiFrameHostSize, ResolvedFontEntityMetrics, ResolvedFontMatch, ResolvedFontSpecMatch,
-    ResolvedFrameFont, ResolvedOpenedFont, ResolvedSurface, ResolvedVideo, ResolvedWebKit,
-    ShaderSurfaceContent, ShaderSurfaceCreateRequest, ShaderSurfaceLanguage,
-    ShaderSurfaceUniformInit, SurfaceChannelKind, SurfaceResolveRequest, VideoResolveRequest,
-    WebKitResolveRequest, WebKitResolveSource,
+    FontEntityMetricsRequest, FontOpeningSize, FontOtfCapability, FontSpecResolveRequest,
+    FrameFontSelection, FrameFontSize, GuiFrameHostSize, ResolvedFontEntityMetrics,
+    ResolvedFontMatch, ResolvedFontSpecMatch, ResolvedFrameFont, ResolvedOpenedFont,
+    ResolvedSurface, ResolvedVideo, ResolvedWebKit, ShaderSurfaceContent,
+    ShaderSurfaceCreateRequest, ShaderSurfaceLanguage, ShaderSurfaceUniformInit,
+    SurfaceChannelKind, SurfaceResolveRequest, VideoResolveRequest, WebKitResolveRequest,
+    WebKitResolveSource,
 };
 use neovm_core::emacs_core::image_catalog::{ImageCatalog, ImageResolveRequest, ImageSizeLimit};
 use neovm_core::emacs_core::intern::intern;
@@ -3443,10 +3444,6 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let requested_slant = query.slant.unwrap_or(neovm_core::face::FontSlant::Normal);
         let requested_width = query.width.unwrap_or(neovm_core::face::FontWidth::Normal);
         let foundry = query.foundry.as_deref();
-        let Some(font_size) = font_sizing.font_size_px_for_request(query.size) else {
-            return Ok(None);
-        };
-        let pixel_size = (font_size.get().round() as u32).max(1);
         let selection = query.selection;
         let selected = self.synchronized_font_metrics().with_query_context(
             query.device_scale,
@@ -3459,14 +3456,33 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     .with_selection(neovm_core::emacs_core::eval::FontSpecSelection::OpenBySpec)
                     .with_weight(requested_weight)
                     .with_slant(requested_slant)
-                    .with_width(requested_width)
-                    .with_selection_size(metrics.selection_size(font_size.get()));
-                    metrics
-                        .resolve_font_entity(&entity_query)
-                        .and_then(|entity| {
-                            metrics.open_platform_match_font(&entity.matched, pixel_size)
-                        })
+                    .with_width(requested_width);
+                    // GNU NS opens an unsized spec at zero after the lface and
+                    // frame `fontsize` fallbacks. Let the matched driver choose
+                    // as for `font-info`; rescaling zero still gives zero.
+                    if query.size == FrameFontSize::Default
+                        && font_sizing == FontSizing::gnu_cocoa()
+                    {
+                        let entity = metrics.resolve_font_entity(&entity_query)?;
+                        let opening =
+                            font_sizing.font_opening_size(FontOpeningSize::NamedDefault {
+                                frame_fontsize: None,
+                            });
+                        let size = metrics.query_opening(&entity.matched, opening)?;
+                        return metrics
+                            .open_platform_match_font_opened(&entity.matched, size.render.get());
+                    }
+                    let font_size = font_sizing.font_size_px_for_request(query.size)?.get();
+                    let entity_query =
+                        entity_query.with_selection_size(metrics.selection_size(font_size));
+                    let entity = metrics.resolve_font_entity(&entity_query)?;
+                    metrics.open_platform_match_font(
+                        &entity.matched,
+                        (font_size.round() as u32).max(1),
+                    )
                 } else {
+                    let font_size = font_sizing.font_size_px_for_request(query.size)?.get();
+                    let pixel_size = (font_size.round() as u32).max(1);
                     metrics.open_face_font(
                         requested_family,
                         foundry,

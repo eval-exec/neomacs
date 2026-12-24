@@ -643,6 +643,8 @@ struct LiveFrameFontFacts {
     retained: bool,
     /// The frame's realized font object when REQUESTED names its parameter.
     current: Option<Value>,
+    /// NS `fontsize` fallback for a spec with no size or lface height.
+    default_size: Option<FrameFontSize>,
     /// The frame's opened size, for GNU's whole-name retry.
     retry_size: Option<FrameFontSize>,
 }
@@ -659,6 +661,11 @@ impl LiveFrameFontFacts {
                     .flatten()
                     .filter(is_font)
             }),
+            default_size: if cfg!(target_os = "macos") {
+                frame.and_then(frame_fontsize).map(FrameFontSize::Points)
+            } else {
+                None
+            },
             retry_size: frame
                 .and_then(|frame| FrameFontSize::pixels(frame.font_pixel_size.round() as i64)),
         }
@@ -714,7 +721,11 @@ fn resolve_live_frame_font_with(
         if let Some(lface) = lface {
             request = request.with_lface(lface);
         }
-        if let Some(size) = retry_size.take() {
+        if let Some(size) = retry_size.take().or_else(|| {
+            facts
+                .default_size
+                .filter(|_| request.size() == FrameFontSize::Default)
+        }) {
             request =
                 FrameFontRequest::with_size(request.face().clone(), size).for_font_specification();
         }
@@ -1323,6 +1334,7 @@ pub(crate) fn resolve_new_frame_font_where_hosted(
     let facts = LiveFrameFontFacts {
         retained: is_font_object(requested),
         current: None,
+        default_size: None,
         retry_size: FrameFontSize::pixels(retry_pixels.round() as i64),
     };
     Ok(
@@ -6286,6 +6298,15 @@ impl<'a> FontInfoTarget<'a> {
     }
 }
 
+fn frame_fontsize(frame: &crate::window::Frame) -> Option<PositiveFontScalar> {
+    let value = frame.fixed_parameter(crate::window::FrameQueryParam::Fontsize)?;
+    PositiveFontScalar::new(match value.kind() {
+        ValueKind::Fixnum(points) => points as f64,
+        ValueKind::Float => value.xfloat(),
+        _ => return None,
+    })
+}
+
 fn named_font_opening_size(spec: Value, frame: &crate::window::Frame) -> FontOpeningSize {
     let fields = font_value_fields(&spec).expect("parsed font spec");
     // `font_prop_validate_non_neg` admits only sizes and DPIs >= 0, so the
@@ -6312,16 +6333,7 @@ fn named_font_opening_size(spec: Value, frame: &crate::window::Frame) -> FontOpe
         // Keep the default distinct from an explicit point size: GNU uses
         // different DPI conversion and NS frame policy for unsized names.
         _ => FontOpeningSize::NamedDefault {
-            frame_fontsize: frame
-                .fixed_parameter(crate::window::FrameQueryParam::Fontsize)
-                .and_then(|value| {
-                    let points = match value.kind() {
-                        ValueKind::Fixnum(points) => points as f64,
-                        ValueKind::Float => value.xfloat(),
-                        _ => return None,
-                    };
-                    PositiveFontScalar::new(points)
-                }),
+            frame_fontsize: frame_fontsize(frame),
         },
     }
 }
