@@ -422,7 +422,9 @@ pub(super) fn render_frame_content_overlays_with_backdrop(
             if (child_frame.background_alpha < 1.0 || alpha < 1.0)
                 && let Some(backdrop_source) = backdrop_source
                 && let neomacs_display_protocol::SurfaceBackdropBlur::Enabled(material) =
-                    renderer.effects.backdrop_blur.child_frame_material()
+                    child_frame
+                        .backdrop_blur
+                        .resolve_child_frame_material(&renderer.effects.backdrop_blur)
             {
                 let child_y = base_y + offset_y;
                 let scaled_w = child_frame.width * scale;

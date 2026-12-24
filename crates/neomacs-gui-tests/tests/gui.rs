@@ -586,3 +586,7 @@ mod issue_963_overlay_string_click_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "exwm_support.rs"]
 mod exwm_support;
+
+#[cfg(target_os = "linux")]
+#[path = "backdrop_blur_gui.rs"]
+mod backdrop_blur_gui;

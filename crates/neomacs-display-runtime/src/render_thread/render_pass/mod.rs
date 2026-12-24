@@ -79,14 +79,26 @@ impl FrameBackdropBlurDemand {
         renderer: &WgpuRenderer,
         render: &GuiFrameRenderState,
         frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+        accept_derived_effects: bool,
     ) -> Self {
-        let blur = &renderer.effects.backdrop_blur;
-        let child_frames = blur.child_frame_material().is_enabled()
-            && (!render.compositor.child_frames.is_empty()
-                || render.compositor.child_frames.has_dying());
-        let mode_line = blur
-            .mode_line_material(&renderer.effects.frosted_glass)
-            .is_enabled()
+        Self::for_effects(&renderer.effects, render, frame, accept_derived_effects)
+    }
+
+    fn for_effects(
+        effects: &neomacs_display_protocol::effect_config::EffectsConfig,
+        render: &GuiFrameRenderState,
+        frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+        accept_derived_effects: bool,
+    ) -> Self {
+        if !accept_derived_effects {
+            return Self::default();
+        }
+        let blur = &effects.backdrop_blur;
+        let child_frames = render
+            .compositor
+            .child_frames
+            .any_backdrop_blur_enabled(blur);
+        let mode_line = blur.mode_line_material(&effects.frosted_glass).is_enabled()
             && frame
                 .window_infos
                 .iter()
@@ -477,7 +489,12 @@ fn render_frame_window_contents_reserved(
     // whole frames before a morph begins so the picture the morph fades *from*
     // has been kept; the blits are a floor for the case where one is already
     // running.
-    let backdrop_blur_demand = FrameBackdropBlurDemand::for_frame(renderer, render, &frame);
+    let backdrop_blur_demand = FrameBackdropBlurDemand::for_frame(
+        renderer,
+        render,
+        &frame,
+        feature_plan.accept_derived_effects,
+    );
     if !backdrop_blur_demand.any() {
         renderer.release_backdrop_blur_targets();
     }

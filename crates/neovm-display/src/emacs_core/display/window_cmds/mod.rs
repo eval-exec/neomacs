@@ -8588,6 +8588,14 @@ pub(crate) fn make_frame_plain_on_terminal(
                 let pair_car = item.cons_car();
                 let pair_cdr = item.cons_cdr();
                 if let Some(key) = pair_car.as_bare_symbol_id() {
+                    if let Some(neomacs_param) =
+                        neovm_value::display_vocab::NeomacsFrameParam::from_symbol_id(key)
+                    {
+                        crate::window::frame_backdrop_blur::validate_neomacs_frame_param(
+                            neomacs_param,
+                            pair_cdr,
+                        )?;
+                    }
                     all_params.push((pair_car, pair_cdr));
                     match resolve_sym(key) {
                         "width" => {
@@ -9305,7 +9313,16 @@ fn validate_gui_frame_alpha_params(parsed: &ParsedGuiFrameParams) -> Result<(), 
             FrameParamKey::Known(FrameParam::AlphaBackground) => {
                 crate::window::frame_alpha::component(*value, 1.0)?;
             }
-            _ => {}
+            _ => {
+                if let Some(neomacs_param) =
+                    neovm_value::display_vocab::NeomacsFrameParam::from_symbol_id(*key)
+                {
+                    crate::window::frame_backdrop_blur::validate_neomacs_frame_param(
+                        neomacs_param,
+                        *value,
+                    )?;
+                }
+            }
         }
     }
     Ok(())

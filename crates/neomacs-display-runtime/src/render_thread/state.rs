@@ -956,8 +956,24 @@ pub(super) struct WindowChrome {
     pub(super) last_titlebar_click: Option<EventTime>,
     pub(super) is_fullscreen: bool,
     pub(super) corner_radius: f32,
-    /// Native OS behind-window blur applied to this top-level window.
-    pub(super) backdrop_blur: neomacs_display_protocol::OsBackdropBlur,
+    /// Global OS behind-window blur configuration; combined with each frame's
+    /// `backdrop_blur` override inside [`Self::effective_backdrop_blur`].
+    pub(super) window_backdrop_blur: neomacs_display_protocol::WindowBackdropBlurConfig,
+    /// Master `neomacs-visual-effects-mode` opt-out; when `false`, per-frame
+    /// `backdrop-blur` overrides cannot re-enable OS behind-window blur.
+    pub(super) visual_effects_enabled: bool,
+}
+
+impl WindowChrome {
+    pub(super) fn effective_backdrop_blur(
+        &self,
+        frame_override: neomacs_display_protocol::FrameBackdropBlurOverride,
+    ) -> neomacs_display_protocol::OsBackdropBlur {
+        if !self.visual_effects_enabled {
+            return neomacs_display_protocol::OsBackdropBlur::Disabled;
+        }
+        frame_override.resolve_os_backdrop_blur(self.window_backdrop_blur)
+    }
 }
 
 impl Default for WindowChrome {
@@ -976,7 +992,8 @@ impl Default for WindowChrome {
             last_titlebar_click: None,
             is_fullscreen: false,
             corner_radius: 0.0,
-            backdrop_blur: neomacs_display_protocol::OsBackdropBlur::Disabled,
+            window_backdrop_blur: neomacs_display_protocol::WindowBackdropBlurConfig::default(),
+            visual_effects_enabled: true,
         }
     }
 }
@@ -1636,8 +1653,10 @@ impl RenderApp {
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.effects = self.effects.clone();
         }
-        self.frame_windows
-            .set_top_level_backdrop_blur(effective.window_backdrop_blur.resolve());
+        self.frame_windows.set_top_level_backdrop_blur(
+            effective.visual_effects.enabled,
+            effective.window_backdrop_blur,
+        );
         self.frame_windows
             .sync_top_level_cursor_config(&self.cursor_defaults, true);
         if !self.cursor_defaults.blink_enabled {

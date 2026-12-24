@@ -931,6 +931,152 @@ impl WindowBackdropBlurConfig {
     }
 }
 
+/// Decoded value of a frame's `backdrop-blur` parameter independent of any
+/// separate `backdrop-blur-radius` parameter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum BackdropBlurParamValue {
+    /// `nil`: inherit global blur configuration.
+    #[default]
+    Inherit,
+    /// `disabled`, `none`, or `0`: explicitly disable blur for this frame.
+    Disabled,
+    /// `t`, `auto`, a positive blur radius, or a native OS material symbol.
+    Enabled {
+        radius: Option<NonZeroBlurRadius>,
+        os_material: Option<OsBackdropMaterial>,
+    },
+}
+
+/// Per-frame backdrop blur override propagated from Emacs frame parameters
+/// (`backdrop-blur`, `backdrop-blur-radius`) through layout to both:
+/// - **Child frames** (GPU Dual Kawase blur via [`Self::resolve_child_frame_material`])
+/// - **Top-level frames** (OS behind-window blur via [`Self::resolve_os_backdrop_blur`])
+///
+/// Carrying [`NonZeroBlurRadius`] makes "enabled with zero radius" unrepresentable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum FrameBackdropBlurOverride {
+    /// Inherit the global `BackdropBlurConfig` / `WindowBackdropBlurConfig`.
+    #[default]
+    Inherit,
+    /// Inherit global enable/disable state, overriding only the active blur radius.
+    InheritWithRadius(NonZeroBlurRadius),
+    /// Explicitly disable backdrop blur for this frame regardless of global config.
+    Disabled,
+    /// Explicitly enable backdrop blur for this frame regardless of global config.
+    Enabled {
+        radius: Option<NonZeroBlurRadius>,
+        os_material: Option<OsBackdropMaterial>,
+    },
+}
+
+impl FrameBackdropBlurOverride {
+    /// Combine independent `backdrop-blur` and `backdrop-blur-radius` parameter
+    /// values into a single canonical override.
+    ///
+    /// - Explicit `Disabled` or `backdrop-blur-radius = 0` always resolves to [`Self::Disabled`].
+    /// - An explicit positive `backdrop-blur-radius` overrides any shorthand
+    ///   radius encoded in `backdrop-blur`.
+    #[must_use]
+    pub fn compose(mode: BackdropBlurParamValue, radius_param: Option<BlurRadius>) -> Self {
+        if matches!(mode, BackdropBlurParamValue::Disabled) {
+            return Self::Disabled;
+        }
+        let explicit_radius = match radius_param {
+            Some(r) => match r.into_non_zero() {
+                Some(nz) => Some(nz),
+                None => return Self::Disabled,
+            },
+            None => None,
+        };
+        match mode {
+            BackdropBlurParamValue::Inherit => match explicit_radius {
+                Some(radius) => Self::InheritWithRadius(radius),
+                None => Self::Inherit,
+            },
+            BackdropBlurParamValue::Disabled => Self::Disabled,
+            BackdropBlurParamValue::Enabled {
+                radius,
+                os_material,
+            } => Self::Enabled {
+                radius: explicit_radius.or(radius),
+                os_material,
+            },
+        }
+    }
+
+    /// Resolve the effective GPU Dual Kawase material for a child frame given
+    /// the global [`BackdropBlurConfig`].
+    #[must_use]
+    pub fn resolve_child_frame_material(self, config: &BackdropBlurConfig) -> SurfaceBackdropBlur {
+        match self {
+            Self::Inherit => config.child_frame_material(),
+            Self::InheritWithRadius(radius) => match config.child_frame_material() {
+                SurfaceBackdropBlur::Enabled(material) => {
+                    SurfaceBackdropBlur::Enabled(BackdropMaterial { radius, ..material })
+                }
+                SurfaceBackdropBlur::Disabled => SurfaceBackdropBlur::Disabled,
+            },
+            Self::Disabled => SurfaceBackdropBlur::Disabled,
+            Self::Enabled { radius, .. } => {
+                let effective_radius = radius
+                    .or_else(|| config.radius.into_non_zero())
+                    .unwrap_or(NonZeroBlurRadius::DEFAULT_FROSTED);
+                SurfaceBackdropBlur::Enabled(BackdropMaterial::new(
+                    effective_radius,
+                    config.saturation,
+                    config.frosted_tint(),
+                    config.noise_opacity,
+                ))
+            }
+        }
+    }
+
+    /// Resolve the effective OS behind-window blur request for a top-level
+    /// native frame given the global [`WindowBackdropBlurConfig`].
+    #[must_use]
+    pub fn resolve_os_backdrop_blur(self, config: WindowBackdropBlurConfig) -> OsBackdropBlur {
+        match self {
+            Self::Inherit => config.resolve(),
+            Self::InheritWithRadius(radius) => match config.resolve() {
+                OsBackdropBlur::Disabled => OsBackdropBlur::Disabled,
+                OsBackdropBlur::Auto | OsBackdropBlur::Radius(_) => {
+                    OsBackdropBlur::Radius(os_blur_radius_from_logical(radius))
+                }
+                OsBackdropBlur::Material(material) => OsBackdropBlur::Material(material),
+            },
+            Self::Disabled => OsBackdropBlur::Disabled,
+            Self::Enabled {
+                radius,
+                os_material,
+            } => {
+                if let Some(material) = os_material {
+                    return OsBackdropBlur::Material(material);
+                }
+                if let Some(radius) = radius {
+                    return OsBackdropBlur::Radius(os_blur_radius_from_logical(radius));
+                }
+                let global_enabled = WindowBackdropBlurConfig {
+                    enabled: true,
+                    ..config
+                }
+                .resolve();
+                match global_enabled {
+                    OsBackdropBlur::Disabled => OsBackdropBlur::Auto,
+                    other => other,
+                }
+            }
+        }
+    }
+}
+
+fn os_blur_radius_from_logical(radius: NonZeroBlurRadius) -> OsBlurRadius {
+    let clamped = radius
+        .as_px()
+        .round()
+        .clamp(1.0, f32::from(MAX_OS_BLUR_RADIUS)) as u8;
+    OsBlurRadius::try_new(clamped).unwrap_or(OsBlurRadius::DEFAULT)
+}
+
 #[cfg(test)]
 #[path = "backdrop_blur/tests/backdrop_blur_test.rs"]
 mod tests;

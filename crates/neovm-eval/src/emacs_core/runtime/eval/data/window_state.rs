@@ -1,6 +1,7 @@
 //! Window state records owned by the evaluator layer (stage-4 W1 E2).
 
 use super::frame_alpha;
+use super::frame_backdrop_blur;
 use super::layout_input::WindowDisplaySnapshotFreshness;
 use neomacs_display_protocol::PresentedWindowChromeArea;
 use neomacs_display_protocol::TransitionDirection;
@@ -8,6 +9,7 @@ use neomacs_display_protocol::frame_glyphs::PresentedWindowRegions;
 use neomacs_display_protocol::posn_frame_pool::PosnFramePool;
 use neomacs_display_protocol::posn_object_extent::PosnPointRole as DisplayPointRole;
 use neomacs_display_protocol::types::Rect as TransportRect;
+use neomacs_display_protocol::{BackdropBlurParamValue, BlurRadius, FrameBackdropBlurOverride};
 use neovm_edit::buffer::{
     BufferId, BufferManager, CharLen, CharPos0, EmacsByteLen, EmacsBytePos, LispCharPos1,
     MarkerRef, TextPositionAnchor,
@@ -20,7 +22,7 @@ use neovm_edit::emacs_core::display_metrics::{Rect, WindowId, WindowMargins};
 use neovm_edit::emacs_core::textprop::WindowBufferLookup;
 use neovm_value::display_vocab::{
     ChangeStamp, DisplayTerminalId, FRAME_ID_BASE, FrameId, FrameParam, FrameQueryParam,
-    FrameVisibility, GuiResizeRequestId, RenderFrameVisibility,
+    FrameVisibility, GuiResizeRequestId, NeomacsFrameParam, RenderFrameVisibility,
     SourcePreloadWindowRetirementRefusal, SplitDirection, WindowHistoryState, WindowLayoutVariable,
     WindowSystemKind,
 };
@@ -4732,6 +4734,13 @@ pub struct Frame {
     /// GNU stores a new raw value before its handler can signal an error.
     pub background_alpha: f32,
     pub frame_alpha: [f32; 2],
+    /// Accepted per-frame backdrop blur override (`backdrop-blur`, `backdrop-blur-radius`).
+    pub backdrop_blur: FrameBackdropBlurOverride,
+    /// Independently accepted `backdrop-blur` parameter so an invalid raw value
+    /// in one parameter can never poison subsequent valid updates to the other.
+    backdrop_blur_param: BackdropBlurParamValue,
+    /// Independently accepted `backdrop-blur-radius` parameter.
+    backdrop_blur_radius_param: Option<BlurRadius>,
     /// Whether the frame is visible, iconified, or invisible.
     pub visibility: FrameVisibility,
     /// Whether the mouse pointer on this frame is currently visible or hidden
@@ -10022,6 +10031,9 @@ impl Frame {
             },
             background_alpha: 1.0,
             frame_alpha: [-1.0; 2],
+            backdrop_blur: FrameBackdropBlurOverride::Inherit,
+            backdrop_blur_param: BackdropBlurParamValue::Inherit,
+            backdrop_blur_radius_param: None,
             visibility: FrameVisibility::Visible,
             pointer_visibility: FramePointerVisibility::Visible,
             // Set true only once an interactive frontend displays this frame.
@@ -10089,6 +10101,39 @@ impl Frame {
         }
     }
 
+    pub fn neomacs_parameter(&self, key: NeomacsFrameParam) -> Option<Value> {
+        self.parameters.get(&key.symbol()).copied()
+    }
+
+    pub fn set_neomacs_parameter(&mut self, key: NeomacsFrameParam, value: Value) -> Option<Value> {
+        self.set_parameter(key.symbol(), value)
+    }
+
+    fn update_backdrop_blur_param(&mut self, param: NeomacsFrameParam, value: Option<Value>) {
+        match (param, value) {
+            (NeomacsFrameParam::BackdropBlur, Some(v)) => {
+                if let Ok(parsed) = frame_backdrop_blur::parse_backdrop_blur(v) {
+                    self.backdrop_blur_param = parsed;
+                }
+            }
+            (NeomacsFrameParam::BackdropBlur, None) => {
+                self.backdrop_blur_param = BackdropBlurParamValue::Inherit;
+            }
+            (NeomacsFrameParam::BackdropBlurRadius, Some(v)) => {
+                if let Ok(parsed) = frame_backdrop_blur::parse_backdrop_blur_radius(v) {
+                    self.backdrop_blur_radius_param = parsed;
+                }
+            }
+            (NeomacsFrameParam::BackdropBlurRadius, None) => {
+                self.backdrop_blur_radius_param = None;
+            }
+        }
+        self.backdrop_blur = FrameBackdropBlurOverride::compose(
+            self.backdrop_blur_param,
+            self.backdrop_blur_radius_param,
+        );
+    }
+
     pub fn set_parameter(&mut self, key: Value, value: Value) -> Option<Value> {
         // Only successful decoding changes the backend state. The raw value
         // remains observable even when the GUI parameter handler later errors.
@@ -10105,7 +10150,14 @@ impl Frame {
             }
             _ => {}
         }
-        self.parameters.insert(key, value)
+        let previous = self.parameters.insert(key, value);
+        if let Some(neomacs_param) = key
+            .as_bare_symbol_id()
+            .and_then(NeomacsFrameParam::from_symbol_id)
+        {
+            self.update_backdrop_blur_param(neomacs_param, Some(value));
+        }
+        previous
     }
 
     /// Remove one Lisp-visible frame parameter.
@@ -10115,7 +10167,14 @@ impl Frame {
     /// matches GNU, where deleting the parameter cannot change
     /// `FRAME_WINDOW_P`.
     pub fn remove_parameter(&mut self, key: Value) -> Option<Value> {
-        self.parameters.remove(&key)
+        let removed = self.parameters.remove(&key);
+        if let Some(neomacs_param) = key
+            .as_bare_symbol_id()
+            .and_then(NeomacsFrameParam::from_symbol_id)
+        {
+            self.update_backdrop_blur_param(neomacs_param, None);
+        }
+        removed
     }
 
     pub(crate) fn default_left_fringe_width(&self) -> i64 {

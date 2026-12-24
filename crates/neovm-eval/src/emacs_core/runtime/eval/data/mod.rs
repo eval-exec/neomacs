@@ -16,6 +16,7 @@ pub mod file_name_expand;
 pub mod font_rescale;
 pub mod fontset_state;
 pub mod frame_alpha;
+pub mod frame_backdrop_blur;
 pub mod layout_input;
 pub mod minibuffer;
 pub mod minibuffer_entry;

@@ -2336,6 +2336,9 @@ pub struct FrameDisplayState {
     #[serde(default)]
     pub outer_border_color: Color,
     pub background_alpha: f32,
+    /// Per-frame backdrop blur override (`backdrop-blur` / `backdrop-blur-radius`).
+    #[serde(default)]
+    pub backdrop_blur: crate::backdrop_blur::FrameBackdropBlurOverride,
     /// GNU whole-frame active/inactive opacity; negative means leave unchanged.
     #[serde(default = "default_frame_alpha")]
     pub frame_alpha: [f32; 2],
@@ -2891,6 +2894,7 @@ impl FrameDisplayState {
                 a: 1.0,
             },
             background_alpha: 1.0,
+            backdrop_blur: crate::backdrop_blur::FrameBackdropBlurOverride::Inherit,
             frame_alpha: [-1.0; 2],
             no_accept_focus: false,
             window_infos: Vec::new(),
@@ -2967,6 +2971,7 @@ impl FrameDisplayState {
         state.outer_border_width = buf.outer_border_width;
         state.outer_border_color = buf.outer_border_color;
         state.background_alpha = buf.background_alpha;
+        state.backdrop_blur = buf.backdrop_blur;
         state.frame_alpha = buf.frame_alpha;
         state.no_accept_focus = buf.no_accept_focus;
         state.faces = buf.faces.clone();
@@ -3268,6 +3273,7 @@ impl FrameDisplayState {
         buf.outer_border_width = self.outer_border_width;
         buf.outer_border_color = self.outer_border_color;
         buf.background_alpha = self.background_alpha;
+        buf.backdrop_blur = self.backdrop_blur;
         buf.frame_alpha = self.frame_alpha;
         buf.no_accept_focus = self.no_accept_focus;
 

@@ -238,3 +238,179 @@ fn kawase_plan_spread_remains_monotonic_across_level_boundaries_and_beyond_level
     let t64 = KawaseBlurPlan::plan(tiny, tiny, 64.0);
     assert!(t64.downsample_offset() > t16.downsample_offset());
 }
+
+#[test]
+fn frame_backdrop_blur_override_composes_mode_and_radius_deterministically() {
+    let r12 = NonZeroBlurRadius::try_new(12.0).unwrap();
+    let r24 = NonZeroBlurRadius::try_new(24.0).unwrap();
+
+    assert_eq!(
+        FrameBackdropBlurOverride::compose(BackdropBlurParamValue::Inherit, None),
+        FrameBackdropBlurOverride::Inherit
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::compose(
+            BackdropBlurParamValue::Inherit,
+            Some(BlurRadius::try_new(12.0).unwrap()),
+        ),
+        FrameBackdropBlurOverride::InheritWithRadius(r12)
+    );
+    // Explicit radius 0 always disables even when mode is Inherit or Enabled.
+    assert_eq!(
+        FrameBackdropBlurOverride::compose(
+            BackdropBlurParamValue::Enabled {
+                radius: Some(r12),
+                os_material: Some(OsBackdropMaterial::Acrylic),
+            },
+            Some(BlurRadius::ZERO),
+        ),
+        FrameBackdropBlurOverride::Disabled
+    );
+    // Explicit Disabled wins over any positive backdrop-blur-radius.
+    assert_eq!(
+        FrameBackdropBlurOverride::compose(
+            BackdropBlurParamValue::Disabled,
+            Some(BlurRadius::try_new(24.0).unwrap()),
+        ),
+        FrameBackdropBlurOverride::Disabled
+    );
+    // Explicit backdrop-blur-radius overrides shorthand radius in backdrop-blur.
+    assert_eq!(
+        FrameBackdropBlurOverride::compose(
+            BackdropBlurParamValue::Enabled {
+                radius: Some(r12),
+                os_material: None,
+            },
+            Some(BlurRadius::try_new(24.0).unwrap()),
+        ),
+        FrameBackdropBlurOverride::Enabled {
+            radius: Some(r24),
+            os_material: None,
+        }
+    );
+}
+
+#[test]
+fn frame_backdrop_blur_override_resolves_child_and_os_blur_layers() {
+    let global_off = BackdropBlurConfig::default();
+    let mut global_on = BackdropBlurConfig::default();
+    global_on.enabled = true;
+    global_on.radius = BlurRadius::try_new(16.0).unwrap();
+
+    let r10 = NonZeroBlurRadius::try_new(10.0).unwrap();
+
+    // Child frame resolution:
+    assert!(
+        !FrameBackdropBlurOverride::Inherit
+            .resolve_child_frame_material(&global_off)
+            .is_enabled()
+    );
+    assert!(
+        FrameBackdropBlurOverride::Inherit
+            .resolve_child_frame_material(&global_on)
+            .is_enabled()
+    );
+    assert!(
+        !FrameBackdropBlurOverride::Disabled
+            .resolve_child_frame_material(&global_on)
+            .is_enabled()
+    );
+
+    // InheritWithRadius only activates when global child-frame blur is enabled.
+    assert!(
+        !FrameBackdropBlurOverride::InheritWithRadius(r10)
+            .resolve_child_frame_material(&global_off)
+            .is_enabled()
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::InheritWithRadius(r10)
+            .resolve_child_frame_material(&global_on)
+            .material()
+            .unwrap()
+            .radius,
+        r10
+    );
+
+    // Explicit Enabled activates even when global blur mode is off.
+    let enabled_off = FrameBackdropBlurOverride::Enabled {
+        radius: Some(r10),
+        os_material: None,
+    }
+    .resolve_child_frame_material(&global_off)
+    .material()
+    .expect("per-frame enabled overrides global off");
+    assert_eq!(enabled_off.radius, r10);
+
+    // Top-level OS behind-window blur resolution:
+    let os_off = WindowBackdropBlurConfig::default();
+    let os_mica = WindowBackdropBlurConfig {
+        enabled: true,
+        material: OsBackdropMode::Mica,
+        radius: WindowBlurRadius::DEFAULT,
+    };
+    let os_auto = WindowBackdropBlurConfig {
+        enabled: true,
+        material: OsBackdropMode::Auto,
+        radius: WindowBlurRadius::DEFAULT,
+    };
+    assert_eq!(
+        FrameBackdropBlurOverride::Inherit.resolve_os_backdrop_blur(os_off),
+        OsBackdropBlur::Disabled
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::Disabled.resolve_os_backdrop_blur(os_mica),
+        OsBackdropBlur::Disabled
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::Enabled {
+            radius: None,
+            os_material: None,
+        }
+        .resolve_os_backdrop_blur(os_off),
+        OsBackdropBlur::Auto
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::Enabled {
+            radius: None,
+            os_material: Some(OsBackdropMaterial::Acrylic),
+        }
+        .resolve_os_backdrop_blur(os_off),
+        OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::Enabled {
+            radius: Some(r10),
+            os_material: None,
+        }
+        .resolve_os_backdrop_blur(os_off),
+        OsBackdropBlur::Radius(OsBlurRadius::try_new(10).unwrap())
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::InheritWithRadius(r10).resolve_os_backdrop_blur(os_auto),
+        OsBackdropBlur::Radius(OsBlurRadius::try_new(10).unwrap())
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::InheritWithRadius(r10).resolve_os_backdrop_blur(os_off),
+        OsBackdropBlur::Disabled
+    );
+
+    // Boundary clamping when mapping logical BlurRadius (0, 128] to OsBlurRadius [1, 100]:
+    let tiny_subpixel = NonZeroBlurRadius::try_new(0.4).unwrap();
+    let max_logical = NonZeroBlurRadius::try_new(MAX_BLUR_RADIUS_PX).unwrap();
+    assert_eq!(
+        FrameBackdropBlurOverride::Enabled {
+            radius: Some(tiny_subpixel),
+            os_material: None,
+        }
+        .resolve_os_backdrop_blur(os_off),
+        OsBackdropBlur::Radius(OsBlurRadius::try_new(1).unwrap())
+    );
+    assert_eq!(
+        FrameBackdropBlurOverride::Enabled {
+            radius: Some(max_logical),
+            os_material: None,
+        }
+        .resolve_os_backdrop_blur(os_off),
+        OsBackdropBlur::Radius(OsBlurRadius::try_new(MAX_OS_BLUR_RADIUS).unwrap())
+    );
+}

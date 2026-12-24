@@ -3141,6 +3141,8 @@ fn modify_frame_parameters_rooted(
                     }
                     _ => {
                         let param_key = FrameParamKey::from_symbol_id(key);
+                        let neomacs_param =
+                            neovm_value::display_vocab::NeomacsFrameParam::from_symbol_id(key);
                         // Compute the redisplay effect BEFORE mutating the frame
                         // or running callbacks/hops: `frame.set_known_parameter`
                         // drops the frame's reference to `old_value`, and
@@ -3157,6 +3159,16 @@ fn modify_frame_parameters_rooted(
                                 old_value != Some(pair_cdr),
                                 pair_cdr,
                             )
+                        } else if let Some(neomacs_param) = neomacs_param {
+                            let old_value = eval
+                                .frame_manager()
+                                .get(fid)
+                                .and_then(|frame| frame.neomacs_parameter(neomacs_param));
+                            if old_value != Some(pair_cdr) {
+                                FrameParamRedisplayEffect::Garbaged
+                            } else {
+                                FrameParamRedisplayEffect::None
+                            }
                         } else {
                             FrameParamRedisplayEffect::None
                         };
@@ -3678,6 +3690,12 @@ fn modify_frame_parameters_rooted(
                                 apply_icon_type(eval, fid, pair_cdr)?;
                             }
                             key => {
+                                if let Some(neomacs_param) = neomacs_param {
+                                    crate::window::frame_backdrop_blur::validate_neomacs_frame_param(
+                                        neomacs_param,
+                                        pair_cdr,
+                                    )?;
+                                }
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                     frame.set_parameter_key(key, pair_cdr);
                                 }

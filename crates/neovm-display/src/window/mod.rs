@@ -136,6 +136,7 @@ pub use neovm_eval::emacs_core::eval::data::window_state::{
 };
 
 pub mod frame_alpha;
+pub mod frame_backdrop_blur;
 
 /// GNU-compatible lifecycle state for a live frame.
 ///

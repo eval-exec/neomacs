@@ -1172,6 +1172,53 @@ impl FrameQueryParam {
     }
 }
 
+/// Neomacs-specific frame parameters outside GNU's indexed `frame_parms[]`
+/// table. Resolved via fixed `WellKnown` `SymId`s with zero interning so
+/// GNU's 54-entry `FrameParam` table stays exact.
+#[repr(u8)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, EnumString, EnumCount, IntoStaticStr, VariantArray,
+)]
+#[strum(serialize_all = "kebab-case")]
+pub enum NeomacsFrameParam {
+    BackdropBlur,
+    BackdropBlurRadius,
+}
+
+const _: [(); NeomacsFrameParam::COUNT] = [(); NeomacsFrameParam::VARIANTS.len()];
+
+impl NeomacsFrameParam {
+    /// The fixed DEFSYM identity this parameter is spelled as.
+    pub const fn well_known(self) -> WellKnown {
+        match self {
+            Self::BackdropBlur => WellKnown::BackdropBlur,
+            Self::BackdropBlurRadius => WellKnown::BackdropBlurRadius,
+        }
+    }
+
+    pub fn symbol_id(self) -> SymId {
+        self.well_known().id()
+    }
+
+    pub fn symbol(self) -> Value {
+        Value::from_sym_id(self.symbol_id())
+    }
+
+    pub fn name(self) -> &'static str {
+        self.into()
+    }
+
+    pub fn from_symbol_id(id: SymId) -> Option<Self> {
+        if id == WellKnown::BackdropBlur.id() {
+            Some(Self::BackdropBlur)
+        } else if id == WellKnown::BackdropBlurRadius.id() {
+            Some(Self::BackdropBlurRadius)
+        } else {
+            None
+        }
+    }
+}
+
 #[repr(u8)]
 #[derive(
     Clone,

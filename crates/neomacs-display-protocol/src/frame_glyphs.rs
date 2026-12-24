@@ -1443,6 +1443,8 @@ pub struct FrameGlyphBuffer {
     pub outer_border_color: Color,
     /// Background opacity (1.0 = opaque, 0.0 = transparent)
     pub background_alpha: f32,
+    /// Per-frame backdrop blur override (`backdrop-blur` / `backdrop-blur-radius`).
+    pub backdrop_blur: crate::backdrop_blur::FrameBackdropBlurOverride,
     /// GNU whole-frame active/inactive opacity; negative means leave unchanged.
     pub frame_alpha: [f32; 2],
     /// Whether this frame should not accept keyboard focus
@@ -1832,6 +1834,7 @@ impl FrameGlyphBuffer {
             outer_border_width: 0.0,
             outer_border_color: Color::BLACK,
             background_alpha: 1.0,
+            backdrop_blur: crate::backdrop_blur::FrameBackdropBlurOverride::Inherit,
             frame_alpha: [-1.0; 2],
             no_accept_focus: false,
             glyphs: Vec::with_capacity(10000),

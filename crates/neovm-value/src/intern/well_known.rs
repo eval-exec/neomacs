@@ -305,6 +305,8 @@ well_known_table! {
     AutoSaveHook = "auto-save-hook",
     AutoSaveInterval = "auto-save-interval",
     AutoSaveTimeout = "auto-save-timeout",
+    BackdropBlur = "backdrop-blur",
+    BackdropBlurRadius = "backdrop-blur-radius",
     BackgroundColor = "background-color",
     Bar = "bar",
     BarfIfBufferReadOnly = "barf-if-buffer-read-only",
