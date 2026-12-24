@@ -8,6 +8,9 @@ use super::request::{
     DeviceFontPixelSize, DeviceFontProbeError, DeviceFontWeight, DeviceGlyphAdvance,
     ExactDeviceFontRequest, FreeTypeFaceSelector, LinuxDeviceProbeError,
 };
+use sized_ascii::{PRINTABLE, SizedAsciiRecord, SizedFaceKey, WeightReplay, sized_ascii_record};
+
+mod sized_ascii;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeviceGlyphProbe {
@@ -65,6 +68,15 @@ pub(crate) fn reset_font_px_metric_probes() {
         .clear();
 }
 
+/// Why one size of [`probe_font_px_metrics_with_policy`] has no record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PxProbeFailure {
+    /// The face does not open: no size can be measured.
+    Unopenable,
+    /// FreeType refuses this pixel size; a larger one may still work.
+    Unsizable,
+}
+
 /// The font backend supplies policy from the authority that selected it.
 pub(crate) fn probe_font_px_metrics_with_policy(
     file: &str,
@@ -75,19 +87,42 @@ pub(crate) fn probe_font_px_metrics_with_policy(
 ) -> Option<FontPxMetrics> {
     #[cfg(test)]
     FONT_PX_METRIC_PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let library = Library::init().ok()?;
-    let mut face = library.new_face(file, face_index as isize).ok()?;
     // Variable fonts: GNU probes the MATCHED named instance (the
     // cairo scaled font carries the fontconfig pattern's wght), not
     // the default instance — thin/bold advances differ from regular
     // at real sizes.
-    if let Some(wght) = wght {
-        apply_wght_axis(&library, &mut face, wght);
-    }
+    let weight = wght.map_or(WeightReplay::Default, |wght| {
+        WeightReplay::BestEffort(wght.to_bits())
+    });
+    // Opened only when a size's record is not shared yet.
+    let mut opened: Option<(Library, freetype::Face)> = None;
     let start = pixel_size.max(1);
     for psize in start..=start + 15 {
         let load_flags = policy(psize)?.metrics_load_flags();
-        if let Some(metrics) = probe_at_exact_px(&face, psize, load_flags)
+        let key = SizedFaceKey::new(file, face_index, weight, psize, load_flags);
+        let record = sized_ascii_record(key, || {
+            if opened.is_none() {
+                let library = Library::init().map_err(|_| PxProbeFailure::Unopenable)?;
+                let mut face = library
+                    .new_face(file, face_index as isize)
+                    .map_err(|_| PxProbeFailure::Unopenable)?;
+                if let Some(wght) = wght {
+                    apply_wght_axis(&library, &mut face, wght);
+                }
+                opened = Some((library, face));
+            }
+            let (_, face) = opened.as_ref().ok_or(PxProbeFailure::Unopenable)?;
+            face.set_pixel_sizes(psize, psize)
+                .map_err(|_| PxProbeFailure::Unsizable)?;
+            Ok(SizedAsciiRecord::measure(face, load_flags))
+        });
+        let record = match record {
+            Ok(record) => record,
+            Err(PxProbeFailure::Unopenable) => return None,
+            // GNU font_open_entity bumps the size of an unmanageable font.
+            Err(PxProbeFailure::Unsizable) => continue,
+        };
+        if let Some(metrics) = px_metrics(&record, psize)
             && metrics.average_width > 0
             && metrics.height > 0
         {
@@ -126,22 +161,41 @@ pub fn probe_device_ascii_advances(
 pub(crate) fn probe_device_ascii_advances_for_request(
     request: &ExactDeviceFontRequest<'_>,
 ) -> Result<DeviceAsciiAdvances, DeviceFontProbeError> {
-    with_device_sized_face(request, |face, flags| {
-        let mut widths = [0; 128];
-        for byte in 32u8..127 {
-            let glyph = face.get_char_index(usize::from(byte)).unwrap_or(0);
-            // GNU ftcrfont_open deliberately probes glyph 0 for missing ASCII.
-            if let Ok(advance) = hinted_device_advance(face, glyph, request.size, flags)
-                .or_else(|_| hinted_device_advance(face, 0, request.size, flags))
-            {
-                widths[usize::from(byte)] = advance.advance_px;
-            }
+    let flags = device_load_flags(request)?;
+    let key = SizedFaceKey::new(
+        request.file,
+        request.selector.0,
+        request.weight.into(),
+        request.size.get(),
+        flags,
+    );
+    let record = sized_ascii_record(key, || {
+        let library = Library::init()?;
+        let face = open_unscaled_device_face(&library, request)?;
+        face.set_pixel_sizes(request.size.get(), request.size.get())?;
+        Ok::<_, DeviceFontProbeError>(SizedAsciiRecord::measure(&face, flags))
+    })?;
+    // GNU ftcrfont_glyph_extents uses lround of the hinted advance;
+    // ftcrfont_open deliberately probes glyph 0 for missing ASCII.
+    let mut widths = [0; 128];
+    for byte in PRINTABLE {
+        if let Some(advance) =
+            device_advance_px(record.printable(byte)).or_else(|| device_advance_px(record.notdef()))
+        {
+            widths[usize::from(byte)] = advance;
         }
-        Ok(DeviceAsciiAdvances {
-            device_pixel_size: request.size.get(),
-            widths,
-        })
+    }
+    Ok(DeviceAsciiAdvances {
+        device_pixel_size: request.size.get(),
+        widths,
     })
+}
+
+/// A hinted 26.6 advance as `hinted_device_advance` rounds it: `None` for a
+/// failed load or an advance that is negative or does not fit.
+fn device_advance_px(advance: Option<freetype::ffi::FT_Pos>) -> Option<i32> {
+    let rounded = advance?.checked_add(32)? >> 6;
+    i32::try_from(rounded).ok().filter(|advance| *advance >= 0)
 }
 
 /// Measure an ordinary selected character using GNU's native device grid.
@@ -387,6 +441,9 @@ pub(crate) fn exact_face_opens() -> usize {
     EXACT_FACE_OPENS.get()
 }
 
+/// Open and size REQUEST's face for one ad hoc measurement; the ASCII
+/// probes share [`sized_ascii_record`] instead.
+#[cfg(test)]
 fn with_device_sized_face<T>(
     request: &ExactDeviceFontRequest<'_>,
     measure: impl FnOnce(&freetype::Face, LoadFlag) -> Result<T, DeviceFontProbeError>,
@@ -665,35 +722,27 @@ fn replay_wght_axis(
     Ok(())
 }
 
-fn probe_at_exact_px(
-    face: &freetype::Face,
-    pixel_size: u32,
-    load_flags: LoadFlag,
-) -> Option<FontPxMetrics> {
-    face.set_pixel_sizes(pixel_size, pixel_size).ok()?;
-
+/// GNU `ftcrfont_open`'s metrics of one sized face, from its ASCII record.
+fn px_metrics(record: &SizedAsciiRecord, pixel_size: u32) -> Option<FontPxMetrics> {
     // ASCII printables loop (ftcrfont.c ftcrfont_open): per-glyph
     // width is the hinted advance rounded to integer pixels (cairo
     // lround of x_advance with hint-metrics on). Glyphs a char is
     // missing fall back to glyph id 0, mirroring the cairo
-    // text_to_glyphs failure path.
+    // text_to_glyphs failure path. The record was measured with the same
+    // prepared rendering policy as the opened font: at small sizes full and
+    // slight hinting can differ in advance, even when their integer average
+    // width happens to agree.
     let mut max_width = 0i32;
     let mut space_width = 0i32;
     let mut average_width = 0i64;
     let mut n = 0i64;
-    // Match the same prepared rendering policy as the opened font.
-    // At small sizes full and slight hinting can differ in advance,
-    // even when their integer average width happens to agree.
-    for c in 32u8..127 {
-        if face.load_char(c as usize, load_flags).is_err()
-            && face.load_glyph(0, load_flags).is_err()
-        {
+    for c in PRINTABLE {
+        let Some(advance) = record.loaded_char(c).or(record.notdef()) else {
             continue;
-        }
+        };
         // 26.6 fixed-point hinted advance → integer pixels, round
         // half up (lround semantics for the non-negative advances
         // fonts produce).
-        let advance = face.glyph().advance().x;
         let this_width = ((advance + 32) >> 6) as i32;
         if this_width > 0 {
             if this_width > max_width {
@@ -713,9 +762,9 @@ fn probe_at_exact_px(
     // Font extents (cairo_scaled_font_extents → lround): for an FT
     // backend with hint-metrics on these are the grid-fitted size
     // metrics.
-    let size_metrics = face.size_metrics()?;
-    let ascent = ((size_metrics.ascender + 32) >> 6) as i32;
-    let descent = ((-size_metrics.descender + 32) >> 6) as i32;
+    let (ascender, descender) = record.extents()?;
+    let ascent = ((ascender + 32) >> 6) as i32;
+    let descent = ((-descender + 32) >> 6) as i32;
 
     Some(FontPxMetrics {
         pixel_size,

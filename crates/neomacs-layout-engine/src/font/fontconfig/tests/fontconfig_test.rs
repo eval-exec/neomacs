@@ -1201,3 +1201,64 @@ fn generic_family_aliases_resolve_through_canonical_fontconfig_names() {
     assert_eq!(super::resolve_family(owner, "Serif"), expected_serif);
     assert_eq!(super::resolve_family(owner, "DejaVu Sans"), "DejaVu Sans");
 }
+
+/// One exact face's rendering policy is matched once per native catalog
+/// publication, however many services ask and reset.
+#[test]
+fn render_policy_matches_once_per_catalog_publication() {
+    use super::test_config::QueryOwner;
+    use crate::font_backend::FontBackend;
+    let file = neomacs_test_fonts::dejavu_2_37()
+        .mono_regular()
+        .to_str()
+        .unwrap();
+    let before = super::render_policy_queries();
+    // `FontRenderOptions` has no `PartialEq`; its `Debug` names every field.
+    let policy = |size, weight| {
+        format!(
+            "{:?}",
+            super::render_policy(QueryOwner::System, file, 0, size, weight).into_options()
+        )
+    };
+    let first = policy(14.0, None);
+    for _ in 0..3 {
+        assert_eq!(policy(14.0, None), first);
+    }
+    assert_eq!(super::render_policy_queries() - before, 1);
+
+    // Size and weight are part of the policy's inputs.
+    policy(15.0, None);
+    policy(14.0, Some(700.0));
+    assert_eq!(super::render_policy_queries() - before, 3);
+
+    // A service-local reset (display identity, symbol policy, worker
+    // install) is no catalog change: every service keeps the answer.
+    let mut backend = crate::font_backend::FontconfigBackend::default();
+    backend.advance_catalog_generation();
+    assert_eq!(policy(14.0, None), first);
+    assert_eq!(super::render_policy_queries() - before, 3);
+
+    // A native publication retires it.
+    let _ = backend.force_refresh_catalog();
+    assert_eq!(policy(14.0, None), first);
+    assert_eq!(super::render_policy_queries() - before, 4);
+}
+
+/// A query that ran outside the lock while the answers retired keeps its
+/// answer out of the next publication's set.
+#[test]
+fn an_answer_raced_by_a_retirement_is_not_stored() {
+    let mut caches = super::FontconfigCaches::default();
+    let computed_for = caches.generation();
+    caches.retire(None);
+    caches.store_into(computed_for, |caches| {
+        caches.spacing.insert("Raced".into(), Some(100));
+    });
+    assert!(caches.spacing.is_empty());
+
+    let current = caches.generation();
+    caches.store_into(current, |caches| {
+        caches.spacing.insert("Current".into(), Some(100));
+    });
+    assert_eq!(caches.spacing.get("Current"), Some(&Some(100)));
+}

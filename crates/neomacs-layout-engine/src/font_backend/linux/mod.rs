@@ -520,6 +520,10 @@ impl FontBackend for FontconfigBackend {
         self.finalize_fontconfig_cached(matched).into_file_match()
     }
 
+    /// Drop this backend's lookups. The process-wide Fontconfig answers are
+    /// not this backend's: they retire when the native catalog publishes, so
+    /// a service-local reset (display identity, symbol policy, worker
+    /// install) keeps them.
     fn advance_catalog_generation(&mut self) {
         self.opened_charsets
             .get_mut()
@@ -537,17 +541,6 @@ impl FontBackend for FontconfigBackend {
             .catalog_coverage
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        crate::font::fontconfig::invalidate_catalog_caches(
-            #[cfg(test)]
-            match &self.catalog {
-                FontconfigCatalog::System(_) => {
-                    crate::font::fontconfig::test_config::QueryOwner::System
-                }
-                FontconfigCatalog::Fixture(authority) => {
-                    crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
-                }
-            },
-        );
     }
 
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
@@ -561,8 +554,15 @@ impl FontBackend for FontconfigBackend {
     fn force_refresh_catalog(&mut self) -> crate::font::catalog::FontCatalogChange {
         let change = match &mut self.catalog {
             FontconfigCatalog::System(observer) => observer.refresh(),
+            // A fixture publishes nothing, so its forced refresh drops its
+            // answers directly.
             #[cfg(test)]
-            FontconfigCatalog::Fixture(_) => crate::font::catalog::FontCatalogChange::Changed,
+            FontconfigCatalog::Fixture(authority) => {
+                crate::font::fontconfig::invalidate_catalog_caches(
+                    crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config()),
+                );
+                crate::font::catalog::FontCatalogChange::Changed
+            }
         };
         self.advance_catalog_generation();
         change

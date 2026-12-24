@@ -145,12 +145,10 @@ impl<'a> ExactDeviceFontRequest<'a> {
     pub(crate) fn system_render_policy(
         &self,
     ) -> neomacs_font_materializer::fontconfig::PolicyLookup {
-        use neomacs_font_materializer::fontconfig::{FontconfigContext, PolicyLookup};
-        let Some(context) = FontconfigContext::system() else {
-            return PolicyLookup::Unavailable;
-        };
-        context.policy_for_file_with_weight(
-            std::path::Path::new(self.file),
+        crate::font::fontconfig::render_policy(
+            #[cfg(test)]
+            crate::font::fontconfig::test_config::QueryOwner::System,
+            self.file,
             self.selector.0,
             self.size.get() as f32,
             match self.weight {
