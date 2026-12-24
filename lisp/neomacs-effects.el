@@ -910,8 +910,9 @@ windows, with zero GPU cost when disabled.
 
 OS behind-window blur (`neomacs-window-backdrop-blur-mode') asks the native
 compositor (macOS WindowServer, Windows 11 DWM Acrylic/Mica, Linux X11
-KWin/picom, or Wayland compositor rules) to blur desktop content behind
-translucent frames when `alpha-background' is below 100."
+KWin/picom, or Wayland `ext-background-effect-v1' / `org_kde_kwin_blur_manager'
+/ compositor rules) to blur desktop content behind translucent frames when
+`alpha-background' is below 100."
   :group 'neomacs
   :prefix "neomacs-")
 
