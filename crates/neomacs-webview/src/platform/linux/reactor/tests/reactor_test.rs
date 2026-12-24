@@ -199,3 +199,42 @@ fn configure_before_threads_with_discovered_nodes_exports_selected_device() {
         Some(std::ffi::OsStr::new("/dev/dri/renderD129"))
     );
 }
+
+fn fixture_symlink(target: &std::path::Path, link: &std::path::Path) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "fixture inside a temporary directory this test owns; nothing is published"
+    )]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[test]
+fn sysfs_drm_scan_reads_driver_symlink_basenames_without_udev() {
+    let scratch = neomacs_test_env::TestScratchDir::new("wpe-sysfs-drm").expect("scratch");
+    let drm_dir = scratch.path().join("drm");
+    let drivers_dir = scratch.path().join("drivers");
+    std::fs::create_dir_all(drivers_dir.join("nvidia")).unwrap();
+    std::fs::create_dir_all(drivers_dir.join("amdgpu")).unwrap();
+    std::fs::create_dir_all(drm_dir.join("renderD128/device")).unwrap();
+    std::fs::create_dir_all(drm_dir.join("renderD129/device")).unwrap();
+    std::fs::create_dir_all(drm_dir.join("card0/device")).unwrap();
+    fixture_symlink(
+        &drivers_dir.join("nvidia"),
+        &drm_dir.join("renderD128/device/driver"),
+    );
+    fixture_symlink(
+        &drivers_dir.join("amdgpu"),
+        &drm_dir.join("renderD129/device/driver"),
+    );
+
+    let mut nodes = super::scan_drm_render_nodes_in(&drm_dir).expect("drm scan");
+    nodes.sort();
+    assert_eq!(
+        nodes,
+        vec![
+            ("renderD128".to_owned(), "nvidia".to_owned()),
+            ("renderD129".to_owned(), "amdgpu".to_owned()),
+        ]
+    );
+    assert_eq!(pick_render_node(nodes), Some("renderD129".to_owned()));
+}

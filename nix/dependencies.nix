@@ -121,11 +121,7 @@ let
       wpeWebkit
       pkgs.libwpe
       pkgs.libwpe-fdo
-      westonPatched
       pkgs.xdg-dbus-proxy
-      # Runtime library for the `udev` crate, which enumerates DRM render
-      # nodes for the webview reactor's device selection.
-      pkgs.udev
     ]
   );
 in
@@ -137,9 +133,14 @@ in
     webviewBuildInputs
     ;
 
-  # Development exposes every optional native capability. Distribution
+  # Development exposes every optional native capability plus the patched
+  # Weston compositor used by local/CI Wayland GUI tests. Distribution
   # packages select capabilities using the typed production policy.
-  developmentBuildInputs = baseBuildInputs ++ videoBuildInputs ++ webviewBuildInputs;
+  developmentBuildInputs =
+    baseBuildInputs
+    ++ videoBuildInputs
+    ++ webviewBuildInputs
+    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ westonPatched ];
 
   productionBuildInputs =
     capabilities:

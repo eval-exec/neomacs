@@ -51,7 +51,10 @@ resolver = "2"
 schema-version = 1
 
 [workspace.metadata.neomacs-production-capabilities.linux]
-cargo-features = ["video"]
+# Linux production builds ship linked GStreamer for video and default-on
+# runtime-loaded WPE WebKit (`dlopen` of `libWPEWebKit-2.0.so.1`, zero
+# DT_NEEDED linkage so the binary launches cleanly without WPE installed).
+cargo-features = ["video", "webview"]
 video-backend = "linked-gstreamer"
 
 [workspace.metadata.neomacs-production-capabilities.darwin]
@@ -62,7 +65,7 @@ cargo-features = ["webview"]
 video-backend = "none"
 
 [workspace.metadata.neomacs-production-capabilities.windows]
-cargo-features = ["windows-tools"]
+cargo-features = ["windows-tools", "webview"]
 video-backend = "none"
 
 # Configuration for cross-rs (`cross`), folded in from a root-level
@@ -122,9 +125,6 @@ neomacs-infra = { path = "crates/neomacs-infra" }
 neomacs-melpa-test-support = { path = "crates/neomacs-melpa-test-support" }
 neomacs-parity-reference = { path = "crates/neomacs-parity-reference" }
 neomacs-gui-tests = { path = "crates/neomacs-gui-tests" }
-
-# Native build glue
-glib = "0.22"
 
 # Cranelift is one API-coupled release train: these crates exchange nominal IR
 # types and must move together. Dependabot groups the family, and xtask verifies
@@ -377,7 +377,6 @@ smallvec = "1.13"
 static_assertions = "1.1"
 
 # Build dependencies
-bindgen = "0.72"
 pkg-config = "0.3"
 regex = "1.12"
 

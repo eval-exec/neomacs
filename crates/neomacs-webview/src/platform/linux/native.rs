@@ -1,16 +1,24 @@
-//! Rust-owned WPEPlatform GObject subclasses.
+//! Pure-FFI Rust-owned WPEPlatform GObject subclasses.
 //!
 //! WPE exposes frame acceptance through the `WPEViewClass::render_buffer`
-//! virtual method. These wrappers use gtk-rs' GObject subclass machinery so
-//! the platform adapter, its state, and every lifetime rule remain Rust code.
+//! virtual method. Registering the three tiny subclasses (`NeomacsWpeView`,
+//! `NeomacsWpeToplevel`, `NeomacsWpeDisplay`) directly via runtime-loaded
+//! `g_type_query` + `g_type_register_static_simple` and attaching Rust state
+//! via `g_object_set_qdata_full` keeps every lifetime rule in Rust with zero
+//! compile-time or link-time GLib/WPE dependencies, while supporting both WPE
+//! 2.50.x and WPE 2.52.x vtable layouts from one binary.
 
 use std::cell::RefCell;
+use std::ptr::NonNull;
+use std::sync::OnceLock;
 
-use glib::prelude::*;
-use glib::subclass::prelude::*;
-use glib::translate::*;
-
-use super::sys::platform as plat;
+use super::sys::{
+    self, GError, GObject, GQuark, GType, GTypeInstance, GTypeQuery, WPEBuffer,
+    WPEBufferDMABufFormats, WPEBufferFormats, WPEClipboard, WPEDRMDevice, WPEDisplay,
+    WPEDisplayClassV2_50, WPEDisplayClassV2_52, WPEGamepadManager, WPEKeymap, WPERectangle,
+    WPEScreen, WPEToplevel, WPEToplevelClass, WPEView, WPEViewClassV2_50, WPEViewClassV2_52,
+    WpeBufferFormatsApi, WpePlatformAbi, gboolean, gpointer, guint,
+};
 
 /// Contain panics at every Rust vfunc exported through WPE's C ABI.
 fn guard_native_vfunc<T>(name: &str, neutral: T, body: impl FnOnce() -> T) -> T {
@@ -27,96 +35,156 @@ fn guard_native_vfunc<T>(name: &str, neutral: T, body: impl FnOnce() -> T) -> T 
 }
 
 pub(super) type RenderBufferCallback = unsafe extern "C" fn(
-    *mut plat::WPEView,
-    *mut plat::WPEBuffer,
-    *const plat::WPERectangle,
-    plat::guint,
-    *mut *mut plat::GError,
-    plat::gpointer,
-) -> plat::gboolean;
-
-glib::wrapper! {
-    struct WpeDisplay(Object<plat::WPEDisplay, plat::WPEDisplayClass>);
-
-    match fn {
-        type_ => || unsafe { plat::wpe_display_get_type() as glib::ffi::GType },
-    }
-}
-
-trait WpeDisplayImpl: ObjectImpl + ObjectSubclass<Type: IsA<WpeDisplay>> {}
-
-unsafe impl<T: WpeDisplayImpl> IsSubclassable<T> for WpeDisplay {}
-
-glib::wrapper! {
-    struct WpeView(Object<plat::WPEView, plat::WPEViewClass>);
-
-    match fn {
-        type_ => || unsafe { plat::wpe_view_get_type() as glib::ffi::GType },
-    }
-}
-
-trait WpeViewImpl: ObjectImpl + ObjectSubclass<Type: IsA<WpeView>> {}
-
-unsafe impl<T: WpeViewImpl> IsSubclassable<T> for WpeView {}
-
-glib::wrapper! {
-    struct WpeToplevel(Object<plat::WPEToplevel, plat::WPEToplevelClass>);
-
-    match fn {
-        type_ => || unsafe { plat::wpe_toplevel_get_type() as glib::ffi::GType },
-    }
-}
-
-trait WpeToplevelImpl: ObjectImpl + ObjectSubclass<Type: IsA<WpeToplevel>> {}
-
-unsafe impl<T: WpeToplevelImpl> IsSubclassable<T> for WpeToplevel {}
+    *mut WPEView,
+    *mut WPEBuffer,
+    *const WPERectangle,
+    guint,
+    *mut *mut GError,
+    gpointer,
+) -> gboolean;
 
 struct RenderBufferSink {
     callback: RenderBufferCallback,
-    user_data: plat::gpointer,
+    user_data: gpointer,
 }
 
-mod view_imp {
-    use super::*;
+type ViewState = RefCell<Option<RenderBufferSink>>;
 
-    #[derive(Default)]
-    pub(super) struct NeomacsWpeView {
-        pub(super) sink: RefCell<Option<RenderBufferSink>>,
+/// Refcounted handle to the delegate `WPEDisplay` owned by `NeomacsWpeDisplay`.
+struct DelegateDisplay(NonNull<WPEDisplay>);
+
+impl DelegateDisplay {
+    unsafe fn retain(raw: *mut WPEDisplay) -> Option<Self> {
+        let ptr = NonNull::new(raw)?;
+        (sys::loaded_api().g_object_ref)(ptr.as_ptr().cast());
+        Some(Self(ptr))
     }
 
-    #[glib::object_subclass]
-    impl ObjectSubclass for NeomacsWpeView {
-        const NAME: &'static str = "NeomacsWpeView";
-        type Type = super::NeomacsWpeView;
-        type ParentType = WpeView;
+    fn as_ptr(&self) -> *mut WPEDisplay {
+        self.0.as_ptr()
+    }
+}
 
-        fn class_init(class: &mut Self::Class) {
-            let class = unsafe { &mut *(class as *mut _ as *mut plat::WPEViewClass) };
-            class.render_buffer = Some(super::render_buffer);
+impl Drop for DelegateDisplay {
+    fn drop(&mut self) {
+        // SAFETY: `DelegateDisplay` owns one GObject ref acquired in `retain`.
+        unsafe {
+            (sys::loaded_api().g_object_unref)(self.0.as_ptr().cast());
         }
     }
-
-    impl ObjectImpl for NeomacsWpeView {}
-    impl WpeViewImpl for NeomacsWpeView {}
 }
 
-glib::wrapper! {
-    struct NeomacsWpeView(ObjectSubclass<view_imp::NeomacsWpeView>) @extends WpeView;
+type DisplayState = RefCell<Option<DelegateDisplay>>;
+
+unsafe extern "C" fn drop_boxed<T>(raw: gpointer) {
+    if !raw.is_null() {
+        // SAFETY: `raw` was produced by `Box::into_raw` in `attach_qdata`.
+        let _ = Box::from_raw(raw.cast::<T>());
+    }
+}
+
+unsafe fn attach_qdata<T>(object: *mut GObject, quark: GQuark, state: T) {
+    let boxed = Box::into_raw(Box::new(state)).cast::<libc::c_void>();
+    (sys::loaded_api().g_object_set_qdata_full)(object, quark, boxed, Some(drop_boxed::<T>));
+}
+
+unsafe fn borrow_qdata<'a, T>(object: *mut GObject, quark: GQuark) -> Option<&'a T> {
+    if object.is_null() {
+        return None;
+    }
+    let ptr = (sys::loaded_api().g_object_get_qdata)(object, quark);
+    if ptr.is_null() {
+        None
+    } else {
+        Some(&*(ptr.cast::<T>()))
+    }
+}
+
+fn view_state_quark() -> GQuark {
+    static QUARK: OnceLock<GQuark> = OnceLock::new();
+    *QUARK.get_or_init(|| unsafe {
+        (sys::loaded_api().g_quark_from_static_string)(c"neomacs-wpe-view-state".as_ptr())
+    })
+}
+
+fn display_state_quark() -> GQuark {
+    static QUARK: OnceLock<GQuark> = OnceLock::new();
+    *QUARK.get_or_init(|| unsafe {
+        (sys::loaded_api().g_quark_from_static_string)(c"neomacs-wpe-display-state".as_ptr())
+    })
+}
+
+unsafe fn register_subclass(
+    parent_type: GType,
+    name: &'static std::ffi::CStr,
+    class_init: unsafe extern "C" fn(gpointer, gpointer),
+    instance_init: Option<unsafe extern "C" fn(*mut GTypeInstance, gpointer)>,
+) -> GType {
+    let api = sys::loaded_api();
+    let mut query = GTypeQuery {
+        r#type: 0,
+        type_name: std::ptr::null(),
+        class_size: 0,
+        instance_size: 0,
+    };
+    (api.g_type_query)(parent_type, &mut query);
+    assert!(
+        query.class_size > 0 && query.instance_size > 0,
+        "g_type_query failed for parent type {parent_type}"
+    );
+    (api.g_type_register_static_simple)(
+        parent_type,
+        name.as_ptr(),
+        query.class_size,
+        Some(class_init),
+        query.instance_size,
+        instance_init,
+        0,
+    )
+}
+
+unsafe extern "C" fn view_class_init(class: gpointer, _class_data: gpointer) {
+    match sys::loaded_api().abi {
+        WpePlatformAbi::V2_50 => {
+            let class = &mut *(class.cast::<WPEViewClassV2_50>());
+            class.render_buffer = Some(render_buffer);
+        }
+        WpePlatformAbi::V2_52 => {
+            let class = &mut *(class.cast::<WPEViewClassV2_52>());
+            class.render_buffer = Some(render_buffer);
+        }
+    }
+}
+
+unsafe extern "C" fn view_instance_init(instance: *mut GTypeInstance, _class: gpointer) {
+    attach_qdata::<ViewState>(instance.cast(), view_state_quark(), RefCell::new(None));
+}
+
+fn neomacs_wpe_view_type() -> GType {
+    static TYPE: OnceLock<GType> = OnceLock::new();
+    *TYPE.get_or_init(|| unsafe {
+        let parent = (sys::loaded_api().wpe_view_get_type)();
+        register_subclass(
+            parent,
+            c"NeomacsWpeView",
+            view_class_init,
+            Some(view_instance_init),
+        )
+    })
 }
 
 unsafe extern "C" fn render_buffer(
-    view: *mut plat::WPEView,
-    buffer: *mut plat::WPEBuffer,
-    damage_rects: *const plat::WPERectangle,
-    damage_rect_count: plat::guint,
-    error: *mut *mut plat::GError,
-) -> plat::gboolean {
+    view: *mut WPEView,
+    buffer: *mut WPEBuffer,
+    damage_rects: *const WPERectangle,
+    damage_rect_count: guint,
+    error: *mut *mut GError,
+) -> gboolean {
     guard_native_vfunc("render-buffer", 0, || unsafe {
-        if view.is_null() {
+        let Some(state) = borrow_qdata::<ViewState>(view.cast(), view_state_quark()) else {
             return 0;
-        }
-        let instance = &*(view as *mut <view_imp::NeomacsWpeView as ObjectSubclass>::Instance);
-        let Ok(sink) = instance.imp().sink.try_borrow() else {
+        };
+        let Ok(sink) = state.try_borrow() else {
             return 0;
         };
         let Some(sink) = sink.as_ref() else {
@@ -133,60 +201,48 @@ unsafe extern "C" fn render_buffer(
     })
 }
 
-mod toplevel_imp {
-    use super::*;
-
-    #[derive(Default)]
-    pub(super) struct NeomacsWpeToplevel;
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for NeomacsWpeToplevel {
-        const NAME: &'static str = "NeomacsWpeToplevel";
-        type Type = super::NeomacsWpeToplevel;
-        type ParentType = WpeToplevel;
-
-        fn class_init(class: &mut Self::Class) {
-            let class = unsafe { &mut *(class as *mut _ as *mut plat::WPEToplevelClass) };
-            class.resize = Some(super::resize_toplevel);
-            class.set_fullscreen = Some(super::set_toplevel_fullscreen);
-        }
-    }
-
-    impl ObjectImpl for NeomacsWpeToplevel {}
-    impl WpeToplevelImpl for NeomacsWpeToplevel {}
+unsafe extern "C" fn toplevel_class_init(class: gpointer, _class_data: gpointer) {
+    let class = &mut *(class.cast::<WPEToplevelClass>());
+    class.resize = Some(resize_toplevel);
+    class.set_fullscreen = Some(set_toplevel_fullscreen);
 }
 
-glib::wrapper! {
-    struct NeomacsWpeToplevel(ObjectSubclass<toplevel_imp::NeomacsWpeToplevel>) @extends WpeToplevel;
+fn neomacs_wpe_toplevel_type() -> GType {
+    static TYPE: OnceLock<GType> = OnceLock::new();
+    *TYPE.get_or_init(|| unsafe {
+        let parent = (sys::loaded_api().wpe_toplevel_get_type)();
+        register_subclass(parent, c"NeomacsWpeToplevel", toplevel_class_init, None)
+    })
 }
 
 unsafe extern "C" fn resize_view(
-    _toplevel: *mut plat::WPEToplevel,
-    view: *mut plat::WPEView,
-    dimensions: plat::gpointer,
-) -> plat::gboolean {
+    _toplevel: *mut WPEToplevel,
+    view: *mut WPEView,
+    dimensions: gpointer,
+) -> gboolean {
     guard_native_vfunc("resize-view", 0, || unsafe {
         if view.is_null() || dimensions.is_null() {
             return 0;
         }
         let dimensions = &*(dimensions.cast::<(i32, i32)>());
-        plat::wpe_view_resized(view, dimensions.0, dimensions.1);
+        (sys::loaded_api().wpe_view_resized)(view, dimensions.0, dimensions.1);
         0
     })
 }
 
 unsafe extern "C" fn resize_toplevel(
-    toplevel: *mut plat::WPEToplevel,
+    toplevel: *mut WPEToplevel,
     width: i32,
     height: i32,
-) -> plat::gboolean {
+) -> gboolean {
     guard_native_vfunc("resize-toplevel", 0, || unsafe {
         if toplevel.is_null() {
             return 0;
         }
-        plat::wpe_toplevel_resized(toplevel, width, height);
+        let api = sys::loaded_api();
+        (api.wpe_toplevel_resized)(toplevel, width, height);
         let dimensions = (width, height);
-        plat::wpe_toplevel_foreach_view(
+        (api.wpe_toplevel_foreach_view)(
             toplevel,
             Some(resize_view),
             (&raw const dimensions).cast_mut().cast(),
@@ -196,177 +252,197 @@ unsafe extern "C" fn resize_toplevel(
 }
 
 unsafe extern "C" fn set_toplevel_fullscreen(
-    toplevel: *mut plat::WPEToplevel,
-    fullscreen: plat::gboolean,
-) -> plat::gboolean {
+    toplevel: *mut WPEToplevel,
+    fullscreen: gboolean,
+) -> gboolean {
     guard_native_vfunc("set-toplevel-fullscreen", 0, || unsafe {
         if toplevel.is_null() {
             return 0;
         }
-        let mut state = plat::wpe_toplevel_get_state(toplevel);
+        let api = sys::loaded_api();
+        let mut state = (api.wpe_toplevel_get_state)(toplevel);
         if fullscreen != 0 {
-            state |= plat::WPEToplevelState_WPE_TOPLEVEL_STATE_FULLSCREEN;
+            state |= sys::WPE_TOPLEVEL_STATE_FULLSCREEN;
         } else {
-            state &= !plat::WPEToplevelState_WPE_TOPLEVEL_STATE_FULLSCREEN;
+            state &= !sys::WPE_TOPLEVEL_STATE_FULLSCREEN;
         }
-        plat::wpe_toplevel_state_changed(toplevel, state);
+        (api.wpe_toplevel_state_changed)(toplevel, state);
         1
     })
 }
 
-mod display_imp {
-    use super::*;
-
-    #[derive(Default)]
-    pub(super) struct NeomacsWpeDisplay {
-        pub(super) delegate: RefCell<Option<WpeDisplay>>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for NeomacsWpeDisplay {
-        const NAME: &'static str = "NeomacsWpeDisplay";
-        type Type = super::NeomacsWpeDisplay;
-        type ParentType = WpeDisplay;
-
-        fn class_init(class: &mut Self::Class) {
-            let class = unsafe { &mut *(class as *mut _ as *mut plat::WPEDisplayClass) };
-            class.connect = Some(super::connect_display);
-            class.create_view = Some(super::create_view);
-            class.get_egl_display = Some(super::egl_display);
-            class.get_keymap = Some(super::keymap);
-            class.get_clipboard = Some(super::clipboard);
-            #[cfg(not(wpe_buffer_formats_api_v2))]
-            {
-                class.get_preferred_dma_buf_formats = Some(super::preferred_dma_buf_formats);
-            }
-            #[cfg(wpe_buffer_formats_api_v2)]
-            {
-                class.get_preferred_buffer_formats = Some(super::preferred_buffer_formats);
-            }
-            class.get_n_screens = Some(super::screen_count);
-            class.get_screen = Some(super::screen);
-            class.get_drm_device = Some(super::drm_device);
-            class.use_explicit_sync = Some(super::uses_explicit_sync);
-            class.create_gamepad_manager = Some(super::create_gamepad_manager);
+unsafe extern "C" fn display_class_init(class: gpointer, _class_data: gpointer) {
+    match sys::loaded_api().abi {
+        WpePlatformAbi::V2_50 => {
+            let class = &mut *(class.cast::<WPEDisplayClassV2_50>());
+            class.connect = Some(connect_display);
+            class.create_view = Some(create_view);
+            class.get_egl_display = Some(egl_display);
+            class.get_keymap = Some(keymap);
+            class.get_clipboard = Some(clipboard);
+            class.get_preferred_dma_buf_formats = Some(preferred_dma_buf_formats);
+            class.get_n_screens = Some(screen_count);
+            class.get_screen = Some(screen);
+            class.get_drm_device = Some(drm_device);
+            class.use_explicit_sync = Some(uses_explicit_sync);
+            class.create_gamepad_manager = Some(create_gamepad_manager);
+        }
+        WpePlatformAbi::V2_52 => {
+            let class = &mut *(class.cast::<WPEDisplayClassV2_52>());
+            class.connect = Some(connect_display);
+            class.create_view = Some(create_view);
+            class.get_egl_display = Some(egl_display);
+            class.get_keymap = Some(keymap);
+            class.get_clipboard = Some(clipboard);
+            class.get_preferred_buffer_formats = Some(preferred_buffer_formats);
+            class.get_n_screens = Some(screen_count);
+            class.get_screen = Some(screen);
+            class.get_drm_device = Some(drm_device);
+            class.use_explicit_sync = Some(uses_explicit_sync);
+            class.create_gamepad_manager = Some(create_gamepad_manager);
         }
     }
-
-    impl ObjectImpl for NeomacsWpeDisplay {}
-    impl WpeDisplayImpl for NeomacsWpeDisplay {}
 }
 
-glib::wrapper! {
-    struct NeomacsWpeDisplay(ObjectSubclass<display_imp::NeomacsWpeDisplay>) @extends WpeDisplay;
+unsafe extern "C" fn display_instance_init(instance: *mut GTypeInstance, _class: gpointer) {
+    attach_qdata::<DisplayState>(instance.cast(), display_state_quark(), RefCell::new(None));
 }
 
-unsafe fn delegate(display: *mut plat::WPEDisplay) -> Option<*mut plat::WPEDisplay> {
-    let instance = &*(display as *mut <display_imp::NeomacsWpeDisplay as ObjectSubclass>::Instance);
-    instance
-        .imp()
-        .delegate
-        .try_borrow()
-        .ok()?
-        .as_ref()
-        .map(|delegate| delegate.to_glib_none().0)
-}
-
-unsafe extern "C" fn connect_display(
-    display: *mut plat::WPEDisplay,
-    error: *mut *mut plat::GError,
-) -> plat::gboolean {
-    guard_native_vfunc("connect-display", 0, || unsafe {
-        delegate(display).map_or(0, |delegate| plat::wpe_display_connect(delegate, error))
+fn neomacs_wpe_display_type() -> GType {
+    static TYPE: OnceLock<GType> = OnceLock::new();
+    *TYPE.get_or_init(|| unsafe {
+        let parent = (sys::loaded_api().wpe_display_get_type)();
+        register_subclass(
+            parent,
+            c"NeomacsWpeDisplay",
+            display_class_init,
+            Some(display_instance_init),
+        )
     })
 }
 
-unsafe extern "C" fn create_view(display: *mut plat::WPEDisplay) -> *mut plat::WPEView {
+unsafe fn delegate(display: *mut WPEDisplay) -> Option<*mut WPEDisplay> {
+    let state = borrow_qdata::<DisplayState>(display.cast(), display_state_quark())?;
+    state
+        .try_borrow()
+        .ok()?
+        .as_ref()
+        .map(DelegateDisplay::as_ptr)
+}
+
+unsafe extern "C" fn connect_display(
+    display: *mut WPEDisplay,
+    error: *mut *mut GError,
+) -> gboolean {
+    guard_native_vfunc("connect-display", 0, || unsafe {
+        delegate(display).map_or(0, |d| (sys::loaded_api().wpe_display_connect)(d, error))
+    })
+}
+
+unsafe extern "C" fn create_view(display: *mut WPEDisplay) -> *mut WPEView {
     guard_native_vfunc("create-view", std::ptr::null_mut(), || unsafe {
         if display.is_null() {
             return std::ptr::null_mut();
         }
-        let view = plat::g_object_new(
-            NeomacsWpeView::static_type().into_glib() as plat::GType,
+        let api = sys::loaded_api();
+        let view = (api.g_object_new)(
+            neomacs_wpe_view_type(),
             c"display".as_ptr(),
             display.cast::<libc::c_void>(),
             std::ptr::null::<libc::c_char>(),
         )
-        .cast::<plat::WPEView>();
+        .cast::<WPEView>();
         if view.is_null() {
             return std::ptr::null_mut();
         }
-        let toplevel = plat::g_object_new(
-            NeomacsWpeToplevel::static_type().into_glib() as plat::GType,
+        let toplevel = (api.g_object_new)(
+            neomacs_wpe_toplevel_type(),
             c"display".as_ptr(),
             display.cast::<libc::c_void>(),
             c"max-views".as_ptr(),
             1u32,
             std::ptr::null::<libc::c_char>(),
         )
-        .cast::<plat::WPEToplevel>();
+        .cast::<WPEToplevel>();
         if toplevel.is_null() {
-            plat::g_object_unref(view.cast());
+            (api.g_object_unref)(view.cast());
             return std::ptr::null_mut();
         }
-        plat::wpe_toplevel_state_changed(
-            toplevel,
-            plat::WPEToplevelState_WPE_TOPLEVEL_STATE_ACTIVE,
-        );
-        plat::wpe_view_set_toplevel(view, toplevel);
-        plat::g_object_unref(toplevel.cast());
+        (api.wpe_toplevel_state_changed)(toplevel, sys::WPE_TOPLEVEL_STATE_ACTIVE);
+        (api.wpe_view_set_toplevel)(view, toplevel);
+        (api.g_object_unref)(toplevel.cast());
         view
     })
 }
 
-unsafe extern "C" fn egl_display(
-    display: *mut plat::WPEDisplay,
-    error: *mut *mut plat::GError,
-) -> plat::gpointer {
+unsafe extern "C" fn egl_display(display: *mut WPEDisplay, error: *mut *mut GError) -> gpointer {
     guard_native_vfunc("get-egl-display", std::ptr::null_mut(), || unsafe {
-        delegate(display).map_or(std::ptr::null_mut(), |delegate| {
-            plat::wpe_display_get_egl_display(delegate, error)
+        delegate(display).map_or(std::ptr::null_mut(), |d| {
+            (sys::loaded_api().wpe_display_get_egl_display)(d, error)
         })
     })
 }
 
-unsafe extern "C" fn keymap(display: *mut plat::WPEDisplay) -> *mut plat::WPEKeymap {
+unsafe extern "C" fn keymap(display: *mut WPEDisplay) -> *mut WPEKeymap {
     guard_native_vfunc("get-keymap", std::ptr::null_mut(), || unsafe {
-        delegate(display).map_or(std::ptr::null_mut(), |delegate| {
-            plat::wpe_display_get_keymap(delegate)
+        delegate(display).map_or(std::ptr::null_mut(), |d| {
+            (sys::loaded_api().wpe_display_get_keymap)(d)
         })
     })
 }
 
-unsafe extern "C" fn clipboard(display: *mut plat::WPEDisplay) -> *mut plat::WPEClipboard {
+unsafe extern "C" fn clipboard(display: *mut WPEDisplay) -> *mut WPEClipboard {
     guard_native_vfunc("get-clipboard", std::ptr::null_mut(), || unsafe {
-        delegate(display).map_or(std::ptr::null_mut(), |delegate| {
-            plat::wpe_display_get_clipboard(delegate)
+        delegate(display).map_or(std::ptr::null_mut(), |d| {
+            (sys::loaded_api().wpe_display_get_clipboard)(d)
         })
     })
 }
 
-#[cfg(not(wpe_buffer_formats_api_v2))]
 unsafe extern "C" fn preferred_dma_buf_formats(
-    display: *mut plat::WPEDisplay,
-) -> *mut plat::WPEBufferDMABufFormats {
+    display: *mut WPEDisplay,
+) -> *mut WPEBufferDMABufFormats {
     guard_native_vfunc(
         "get-preferred-dma-buf-formats",
         std::ptr::null_mut(),
         || unsafe {
-            delegate(display).map_or(std::ptr::null_mut(), |delegate| {
-                plat::wpe_display_get_preferred_dma_buf_formats(delegate)
-            })
+            let api = sys::loaded_api();
+            let WpeBufferFormatsApi::V2_50 {
+                display_get_preferred_dma_buf_formats,
+                ..
+            } = api.buffer_formats
+            else {
+                return std::ptr::null_mut();
+            };
+            let Some(delegate) = delegate(display) else {
+                return std::ptr::null_mut();
+            };
+            // `WPEDisplay::get_preferred_dma_buf_formats` stores this vfunc's
+            // return with `adoptGRef` (transfer full), while the delegate getter
+            // returns transfer none. Retain a new ref so display finalize does
+            // not double-unref the delegate's object.
+            let formats = display_get_preferred_dma_buf_formats(delegate);
+            if !formats.is_null() {
+                (api.g_object_ref)(formats.cast());
+            }
+            formats
         },
     )
 }
 
-#[cfg(wpe_buffer_formats_api_v2)]
-unsafe extern "C" fn preferred_buffer_formats(
-    display: *mut plat::WPEDisplay,
-) -> *mut plat::WPEBufferFormats {
+unsafe extern "C" fn preferred_buffer_formats(display: *mut WPEDisplay) -> *mut WPEBufferFormats {
     guard_native_vfunc(
         "get-preferred-buffer-formats",
         std::ptr::null_mut(),
         || unsafe {
+            let api = sys::loaded_api();
+            let WpeBufferFormatsApi::V2_52 {
+                display_get_preferred_buffer_formats,
+                ..
+            } = api.buffer_formats
+            else {
+                return std::ptr::null_mut();
+            };
             let Some(delegate) = delegate(display) else {
                 return std::ptr::null_mut();
             };
@@ -375,75 +451,75 @@ unsafe extern "C" fn preferred_buffer_formats(
             // transfer none, so return one new ref and leave the delegate's
             // ref in place. Returning the borrowed pointer makes display
             // finalize unref an object the delegate already released.
-            let formats = plat::wpe_display_get_preferred_buffer_formats(delegate);
+            let formats = display_get_preferred_buffer_formats(delegate);
             if !formats.is_null() {
-                plat::g_object_ref(formats.cast());
+                (api.g_object_ref)(formats.cast());
             }
             formats
         },
     )
 }
 
-unsafe extern "C" fn screen_count(display: *mut plat::WPEDisplay) -> plat::guint {
+unsafe extern "C" fn screen_count(display: *mut WPEDisplay) -> guint {
     guard_native_vfunc("get-screen-count", 0, || unsafe {
-        delegate(display).map_or(0, |delegate| plat::wpe_display_get_n_screens(delegate))
+        delegate(display).map_or(0, |d| (sys::loaded_api().wpe_display_get_n_screens)(d))
     })
 }
 
-unsafe extern "C" fn screen(
-    display: *mut plat::WPEDisplay,
-    index: plat::guint,
-) -> *mut plat::WPEScreen {
+unsafe extern "C" fn screen(display: *mut WPEDisplay, index: guint) -> *mut WPEScreen {
     guard_native_vfunc("get-screen", std::ptr::null_mut(), || unsafe {
-        delegate(display).map_or(std::ptr::null_mut(), |delegate| {
-            plat::wpe_display_get_screen(delegate, index)
+        delegate(display).map_or(std::ptr::null_mut(), |d| {
+            (sys::loaded_api().wpe_display_get_screen)(d, index)
         })
     })
 }
 
-unsafe extern "C" fn drm_device(display: *mut plat::WPEDisplay) -> *mut plat::WPEDRMDevice {
+unsafe extern "C" fn drm_device(display: *mut WPEDisplay) -> *mut WPEDRMDevice {
     guard_native_vfunc("get-drm-device", std::ptr::null_mut(), || unsafe {
-        delegate(display).map_or(std::ptr::null_mut(), |delegate| {
-            plat::wpe_display_get_drm_device(delegate)
+        delegate(display).map_or(std::ptr::null_mut(), |d| {
+            (sys::loaded_api().wpe_display_get_drm_device)(d)
         })
     })
 }
 
-unsafe extern "C" fn uses_explicit_sync(display: *mut plat::WPEDisplay) -> plat::gboolean {
+unsafe extern "C" fn uses_explicit_sync(display: *mut WPEDisplay) -> gboolean {
     guard_native_vfunc("uses-explicit-sync", 0, || unsafe {
-        delegate(display).map_or(0, |delegate| plat::wpe_display_use_explicit_sync(delegate))
+        delegate(display).map_or(0, |d| (sys::loaded_api().wpe_display_use_explicit_sync)(d))
     })
 }
 
-unsafe extern "C" fn create_gamepad_manager(
-    display: *mut plat::WPEDisplay,
-) -> *mut plat::WPEGamepadManager {
+unsafe extern "C" fn create_gamepad_manager(display: *mut WPEDisplay) -> *mut WPEGamepadManager {
     guard_native_vfunc("create-gamepad-manager", std::ptr::null_mut(), || unsafe {
-        delegate(display).map_or(std::ptr::null_mut(), |delegate| {
-            plat::wpe_display_create_gamepad_manager(delegate)
+        delegate(display).map_or(std::ptr::null_mut(), |d| {
+            (sys::loaded_api().wpe_display_create_gamepad_manager)(d)
         })
     })
 }
 
-pub(super) unsafe fn new_display(delegate: *mut plat::WPEDisplay) -> *mut plat::WPEDisplay {
-    if delegate.is_null() {
+pub(super) unsafe fn new_display(delegate: *mut WPEDisplay) -> *mut WPEDisplay {
+    let Some(retained) = DelegateDisplay::retain(delegate) else {
+        return std::ptr::null_mut();
+    };
+    let api = sys::loaded_api();
+    let display = (api.g_object_new)(neomacs_wpe_display_type(), std::ptr::null::<libc::c_char>())
+        .cast::<WPEDisplay>();
+    if display.is_null() {
         return std::ptr::null_mut();
     }
-    let display: NeomacsWpeDisplay = glib::Object::new();
+    if let Some(state) = borrow_qdata::<DisplayState>(display.cast(), display_state_quark()) {
+        state.replace(Some(retained));
+    } else {
+        (api.g_object_unref)(display.cast());
+        return std::ptr::null_mut();
+    }
     display
-        .imp()
-        .delegate
-        .replace(Some(from_glib_none(delegate)));
-    let display: *mut <display_imp::NeomacsWpeDisplay as ObjectSubclass>::Instance =
-        display.into_glib_ptr();
-    display.cast::<plat::WPEDisplay>()
 }
 
-pub(super) unsafe fn is_custom_view(view: *mut plat::WPEView) -> bool {
+pub(super) unsafe fn is_custom_view(view: *mut WPEView) -> bool {
     !view.is_null()
-        && plat::g_type_check_instance_is_a(
-            view.cast::<plat::GTypeInstance>(),
-            NeomacsWpeView::static_type().into_glib() as plat::GType,
+        && (sys::loaded_api().g_type_check_instance_is_a)(
+            view.cast::<GTypeInstance>(),
+            neomacs_wpe_view_type(),
         ) != 0
 }
 
@@ -455,15 +531,17 @@ pub(super) unsafe fn is_custom_view(view: *mut plat::WPEView) -> bool {
 /// - `user_data` must remain valid for every invocation of `callback` until
 ///   [`clear_render_buffer_callback`] returns `true` or `view` is finalized.
 pub(super) unsafe fn set_render_buffer_callback(
-    view: *mut plat::WPEView,
+    view: *mut WPEView,
     callback: RenderBufferCallback,
-    user_data: plat::gpointer,
+    user_data: gpointer,
 ) -> bool {
     if !is_custom_view(view) {
         return false;
     }
-    let instance = &*(view as *mut <view_imp::NeomacsWpeView as ObjectSubclass>::Instance);
-    let Ok(mut sink) = instance.imp().sink.try_borrow_mut() else {
+    let Some(state) = borrow_qdata::<ViewState>(view.cast(), view_state_quark()) else {
+        return false;
+    };
+    let Ok(mut sink) = state.try_borrow_mut() else {
         return false;
     };
     *sink = Some(RenderBufferSink {
@@ -483,12 +561,14 @@ pub(super) unsafe fn set_render_buffer_callback(
 /// # Safety
 /// `view` must be either null or a valid `WPEView` GObject owned on the current
 /// reactor thread.
-pub(super) unsafe fn clear_render_buffer_callback(view: *mut plat::WPEView) -> bool {
+pub(super) unsafe fn clear_render_buffer_callback(view: *mut WPEView) -> bool {
     if !is_custom_view(view) {
         return true;
     }
-    let instance = &*(view as *mut <view_imp::NeomacsWpeView as ObjectSubclass>::Instance);
-    let Ok(mut sink) = instance.imp().sink.try_borrow_mut() else {
+    let Some(state) = borrow_qdata::<ViewState>(view.cast(), view_state_quark()) else {
+        return true;
+    };
+    let Ok(mut sink) = state.try_borrow_mut() else {
         return false;
     };
     *sink = None;
@@ -497,26 +577,24 @@ pub(super) unsafe fn clear_render_buffer_callback(view: *mut plat::WPEView) -> b
 
 #[cfg(test)]
 pub(super) unsafe fn with_borrowed_render_buffer_sink<R>(
-    view: *mut plat::WPEView,
+    view: *mut WPEView,
     body: impl FnOnce() -> R,
 ) -> R {
     assert!(is_custom_view(view), "expected NeomacsWpeView");
-    let instance = &*(view as *mut <view_imp::NeomacsWpeView as ObjectSubclass>::Instance);
-    let _guard = instance.imp().sink.borrow();
+    let state = borrow_qdata::<ViewState>(view.cast(), view_state_quark())
+        .expect("NeomacsWpeView must carry ViewState qdata");
+    let _guard = state.borrow();
     body()
 }
 
 #[cfg(test)]
-pub(super) unsafe fn has_render_buffer_callback(view: *mut plat::WPEView) -> bool {
+pub(super) unsafe fn has_render_buffer_callback(view: *mut WPEView) -> bool {
     if !is_custom_view(view) {
         return false;
     }
-    let instance = &*(view as *mut <view_imp::NeomacsWpeView as ObjectSubclass>::Instance);
-    instance
-        .imp()
-        .sink
-        .try_borrow()
-        .is_ok_and(|sink| sink.is_some())
+    borrow_qdata::<ViewState>(view.cast(), view_state_quark())
+        .and_then(|state| state.try_borrow().ok())
+        .is_some_and(|sink| sink.is_some())
 }
 
 #[cfg(test)]

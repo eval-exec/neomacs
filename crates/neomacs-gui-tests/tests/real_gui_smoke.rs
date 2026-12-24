@@ -188,17 +188,13 @@ fn xwidget_skip_probe_matches_xwidget_internal_feature() {
     }
 }
 
-/// Whether the runtime under test was built with the Linux WPE backend.
+/// Whether the host running GUI tests has the Linux WPE runtime installed.
 ///
-/// The default production package enables Linux video but not `webview`:
-/// that policy lives in Cargo.toml's production capabilities and
-/// docs/building.md, and `.github/workflows/linux.yml` keeps even the
-/// webview *type-check* best-effort because a runner may not carry the WPE
-/// stack ("the wpe gate is verified locally where the WPE stack is
-/// installed").  A runtime without that feature has no backend to compose a
-/// page with, so the pixel proof is opt-in like NEOMACS_GUI_TEST_BACKEND:
-/// run `cargo xtask fresh-build --release --features webview` and set
-/// NEOMACS_GUI_TEST_WEBVIEW=1 to exercise it.
+/// The default Linux build enables `webview` and loads `libWPEWebKit-2.0.so.1`
+/// dynamically at runtime via `dlopen`, so the binary runs cleanly even on
+/// hosts without WPE installed. On hosts without WPE, xwidget layout still
+/// runs, while the deterministic magenta WPE pixel proof is opt-in via
+/// `NEOMACS_GUI_TEST_WEBVIEW=1` (matching `NEOMACS_GUI_TEST_BACKEND`).
 fn webview_runtime_expected() -> bool {
     std::env::var_os("NEOMACS_GUI_TEST_WEBVIEW").is_some()
 }
@@ -270,11 +266,9 @@ fn assert_oversized_xwidget_page_visible(
     if !xwidget_backend_available(&binary) {
         eprintln!(
             "skipping oversized xwidget composition regression: {binary:?} has no \
-             xwidget backend ((featurep 'xwidget-internal) is nil). The default \
-             Linux runtime is built without the `webview` feature. Run \
-             `cargo xtask fresh-build --release --features webview` and set \
-             NEOMACS_GUI_TEST_WEBVIEW=1 to exercise the glyph layout and the WPE \
-             pixel proof"
+             xwidget backend ((featurep 'xwidget-internal) is nil). Build with the \
+             `webview` feature and set NEOMACS_GUI_TEST_WEBVIEW=1 to exercise the \
+             glyph layout and the WPE pixel proof"
         );
         return None;
     }
@@ -372,8 +366,8 @@ fn assert_oversized_xwidget_page_visible(
     } else {
         eprintln!(
             "oversized xwidget layout contract passed; skipping the WPE pixel proof \
-             because NEOMACS_GUI_TEST_WEBVIEW is unset (the default Linux runtime is \
-             built without `webview`): {magenta_pixels} magenta pixels in {}",
+             because NEOMACS_GUI_TEST_WEBVIEW is unset (the host may not have \
+             libWPEWebKit-2.0.so.1 installed): {magenta_pixels} magenta pixels in {}",
             result.artifacts.png.display()
         );
     }

@@ -1,17 +1,16 @@
-//! Linux WPE WebKit backend using WPEPlatform.
-//!
-//! This module provides WPE WebKit integration for embedding web content
-//! in Emacs buffers using the WPE Platform API for GPU-accelerated rendering.
+//! Linux WPE WebKit backend using WPEPlatform loaded dynamically at runtime.
 //!
 //! Architecture:
-//! - WPE Platform API: Modern display/view/buffer abstraction
-//! - wpe-webkit: WebKit engine (GObject API)
-//! - dedicated GLib reactor: event-driven ownership of every WPE object
+//! - WPE Platform API: Modern display/view/buffer abstraction (2.50.x & 2.52.x)
+//! - wpe-webkit: WebKit engine (`libWPEWebKit-2.0.so.1` via `dlopen`)
+//! - lazy dedicated GLib reactor: spawned on first WebView creation so hosts
+//!   that never open a WebView or lack WPE WebKit pay zero startup cost
 //! - dma-buf: leased GPU buffer transfer into renderer-owned storage
 
-// The WPE submodules are FFI-heavy: `sys` is bindgen-generated and `engine`/`view`
-// wrap raw WPE/GObject C calls whose `unsafe fn` bodies call into C without an inner
-// `unsafe {}` block. Scoped here (feature-gated module) instead of crate-wide.
+// The WPE submodules are FFI-heavy: `sys` resolves raw C symbols and
+// `engine`/`view`/`native` wrap raw WPE/GObject C calls whose `unsafe fn`
+// bodies call into C without an inner `unsafe {}` block. Scoped here instead
+// of crate-wide.
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::collections::HashMap;
@@ -38,7 +37,7 @@ use reactor::{ReactorEvent, WpeReactorHandle};
 
 pub(crate) use reactor::configure_before_threads;
 
-use self::sys::{platform as plat, webkit as wk};
+use self::sys::WebKitNetworkSession;
 
 use crate::backend::{
     BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, Platform,
@@ -46,7 +45,8 @@ use crate::backend::{
 };
 use crate::{
     BrowsingRelationship, HostWindowId, StoragePartition, WebProfileId, WebViewEvent, WebViewFrame,
-    WebViewGeneration, WebViewHost, WebViewId, WebViewSystemConfig, WebViewWake,
+    WebViewGeneration, WebViewHost, WebViewId, WebViewRuntimeAvailability, WebViewSystemConfig,
+    WebViewWake,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,15 +64,18 @@ impl From<&StoragePartition> for LinuxProfileKey {
     }
 }
 
-pub(super) struct NetworkSession(NonNull<wk::WebKitNetworkSession>);
+pub(super) struct NetworkSession(NonNull<WebKitNetworkSession>);
 
 impl NetworkSession {
     pub(super) fn create(
         storage: &StoragePartition,
         profile_root: Option<&Path>,
     ) -> Result<Self, String> {
+        let api = sys::api().map_err(|err| err.to_string())?;
         let raw = match *storage {
-            StoragePartition::Ephemeral(_) => unsafe { wk::webkit_network_session_new_ephemeral() },
+            StoragePartition::Ephemeral(_) => unsafe {
+                (api.webkit_network_session_new_ephemeral)()
+            },
             StoragePartition::Persistent(profile) => {
                 let root = profile_root.ok_or_else(|| {
                     "persistent WebView storage requires WebViewSystemConfig::profile_root"
@@ -90,7 +93,7 @@ impl NetworkSession {
                     })?;
                 let data = path_c_string(&data)?;
                 let cache = path_c_string(&cache)?;
-                unsafe { wk::webkit_network_session_new(data.as_ptr(), cache.as_ptr()) }
+                unsafe { (api.webkit_network_session_new)(data.as_ptr(), cache.as_ptr()) }
             }
         };
         NonNull::new(raw)
@@ -98,14 +101,14 @@ impl NetworkSession {
             .ok_or_else(|| "WebKit failed to create a network session".to_owned())
     }
 
-    pub(super) fn raw(&self) -> NonNull<wk::WebKitNetworkSession> {
+    pub(super) fn raw(&self) -> NonNull<WebKitNetworkSession> {
         self.0
     }
 }
 
 impl Drop for NetworkSession {
     fn drop(&mut self) {
-        unsafe { plat::g_object_unref(self.0.as_ptr().cast()) };
+        unsafe { (sys::loaded_api().g_object_unref)(self.0.as_ptr().cast()) };
     }
 }
 
@@ -120,8 +123,50 @@ pub(super) fn file_navigation_uri(path: &Path) -> Result<String, String> {
         .map_err(|()| format!("cannot convert file path {path:?} to a URI"))
 }
 
+/// Lifecycle of the Linux WPE reactor thread.
+///
+/// Stays [`Idle`](Self::Idle) until the first WebView creation request so
+/// startup never `dlopen`s `libWPEWebKit-2.0.so.1`, spawns sandbox checks, or
+/// opens an EGL context when the user does not use WebViews (or when WPE
+/// WebKit is not installed on the host).
+enum ReactorState {
+    Idle {
+        config: WebViewSystemConfig,
+        wake: WebViewWake,
+    },
+    Running(WpeReactorHandle),
+}
+
+impl ReactorState {
+    fn ensure_running(&mut self) -> &WpeReactorHandle {
+        if let Self::Idle { .. } = self {
+            let Self::Idle { config, wake } = std::mem::replace(
+                self,
+                Self::Idle {
+                    config: WebViewSystemConfig::default(),
+                    wake: WebViewWake::noop(),
+                },
+            ) else {
+                unreachable!()
+            };
+            *self = Self::Running(WpeReactorHandle::spawn(config, wake));
+        }
+        match self {
+            Self::Running(reactor) => reactor,
+            Self::Idle { .. } => unreachable!(),
+        }
+    }
+
+    fn running(&self) -> Option<&WpeReactorHandle> {
+        match self {
+            Self::Running(reactor) => Some(reactor),
+            Self::Idle { .. } => None,
+        }
+    }
+}
+
 pub(crate) struct LinuxPlatform {
-    reactor: WpeReactorHandle,
+    reactor: ReactorState,
     ready_generations: HashMap<WebViewId, WebViewGeneration>,
     pending_events: HashMap<(WebViewId, WebViewGeneration), Vec<WebViewEvent>>,
 }
@@ -137,9 +182,21 @@ impl LinuxPlatform {
         )
     }
 
+    /// Probe whether `libWPEWebKit-2.0.so.1` is present and ABI-compatible on
+    /// this host.
+    pub(crate) fn runtime_availability() -> WebViewRuntimeAvailability {
+        match sys::api() {
+            Ok(_) => WebViewRuntimeAvailability::Available(Self::capabilities()),
+            Err(err) => WebViewRuntimeAvailability::Unavailable {
+                compiled: Self::capabilities(),
+                reason: err.to_string(),
+            },
+        }
+    }
+
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
         Self {
-            reactor: WpeReactorHandle::spawn(config, wake),
+            reactor: ReactorState::Idle { config, wake },
             ready_generations: HashMap::new(),
             pending_events: HashMap::new(),
         }
@@ -158,7 +215,13 @@ impl Platform for LinuxPlatform {
         &mut self,
         formats: neomacs_display_protocol::DmaBufImportFormats,
     ) -> Result<(), String> {
-        self.reactor.set_dma_buf_import_formats(formats)
+        match &mut self.reactor {
+            ReactorState::Idle { config, .. } => {
+                config.dma_buf_import_formats = formats;
+                Ok(())
+            }
+            ReactorState::Running(reactor) => reactor.set_dma_buf_import_formats(formats),
+        }
     }
 
     type Host = WebViewHost;
@@ -188,13 +251,16 @@ impl Platform for LinuxPlatform {
         &mut self,
         request: PlatformCreateRequest,
     ) -> Result<CreateOutcome<Self::View, Self::PendingCreate>, String> {
-        self.reactor.create(request)?;
+        self.reactor.ensure_running().create(request)?;
         Ok(CreateOutcome::Pending(()))
     }
 
     fn drain_events(&mut self) -> Vec<BackendEvent<Self::View>> {
+        let Some(reactor) = self.reactor.running() else {
+            return Vec::new();
+        };
         let mut lifecycle = Vec::new();
-        for event in self.reactor.drain_events() {
+        for event in reactor.drain_events() {
             match event {
                 ReactorEvent::CreateFinished {
                     id,
@@ -237,15 +303,19 @@ impl Platform for LinuxPlatform {
     }
 
     fn take_frame(&mut self, view: &mut Self::View) -> Option<WebViewFrame> {
-        self.reactor.take_frame(view.id, view.generation)
+        self.reactor.running()?.take_frame(view.id, view.generation)
     }
 
     fn has_pending_frame(&self, view: &Self::View) -> bool {
-        self.reactor.has_frame(view.id, view.generation)
+        self.reactor
+            .running()
+            .is_some_and(|reactor| reactor.has_frame(view.id, view.generation))
     }
 
     fn update(&mut self, view: &mut Self::View, update: PlatformUpdate<'_>) -> Result<(), String> {
-        self.reactor.update(view.id, view.generation, update)
+        self.reactor
+            .ensure_running()
+            .update(view.id, view.generation, update)
     }
 
     fn present(
@@ -259,7 +329,9 @@ impl Platform for LinuxPlatform {
             PlatformPresentation::Visible { placement, .. } => {
                 let scale = placement.device_scale();
                 if view.last_scale != Some(scale) {
-                    self.reactor.set_scale(view.id, generation, scale)?;
+                    self.reactor
+                        .ensure_running()
+                        .set_scale(view.id, generation, scale)?;
                     view.last_scale = Some(scale);
                 }
             }
@@ -278,7 +350,9 @@ impl Platform for LinuxPlatform {
         input: crate::WebViewInput,
     ) -> Result<(), String> {
         debug_assert_eq!(generation, view.generation);
-        self.reactor.input(view.id, generation, input)
+        self.reactor
+            .ensure_running()
+            .input(view.id, generation, input)
     }
 
     fn close(&mut self, view: Self::View) {
@@ -286,7 +360,9 @@ impl Platform for LinuxPlatform {
             self.ready_generations.remove(&view.id);
         }
         self.pending_events.remove(&(view.id, view.generation));
-        if let Err(error) = self.reactor.close(view.id, view.generation) {
+        if let Some(reactor) = self.reactor.running()
+            && let Err(error) = reactor.close(view.id, view.generation)
+        {
             tracing::warn!(view = ?view.id, %error, "failed to close WPE reactor view");
         }
     }

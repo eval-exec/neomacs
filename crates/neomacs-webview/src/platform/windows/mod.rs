@@ -1832,6 +1832,10 @@ impl WindowsPlatform {
         )
     }
 
+    pub(crate) fn runtime_availability() -> crate::WebViewRuntimeAvailability {
+        crate::WebViewRuntimeAvailability::Available(Self::capabilities())
+    }
+
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
         let lifecycle = Rc::new(RefCell::new(WebViewLifecycle::default()));
         match ComApartment::initialize() {

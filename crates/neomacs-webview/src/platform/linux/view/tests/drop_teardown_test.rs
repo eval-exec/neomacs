@@ -3,18 +3,18 @@ use std::ptr;
 use super::super::NetworkSession;
 use super::super::engine::WpeBackend;
 use super::super::native;
-use super::super::sys::platform as plat;
+use super::super::sys::{self, GObject};
 use super::{CallbackDataState, WpeFrameTransport, WpeViewCreation, WpeWebView};
 use crate::{
     StoragePartition, WebContentSize, WebProfileId, WebViewGeneration, WebViewId, WebViewPolicy,
     WebViewWake,
 };
 
-struct GObjectRefGuard(*mut plat::GObject);
+struct GObjectRefGuard(*mut GObject);
 
 impl GObjectRefGuard {
     unsafe fn retain(obj: *mut libc::c_void) -> Self {
-        plat::g_object_ref(obj.cast());
+        (sys::loaded_api().g_object_ref)(obj.cast());
         Self(obj.cast())
     }
 }
@@ -22,13 +22,16 @@ impl GObjectRefGuard {
 impl Drop for GObjectRefGuard {
     fn drop(&mut self) {
         unsafe {
-            plat::g_object_unref(self.0.cast());
+            (sys::loaded_api().g_object_unref)(self.0.cast());
         }
     }
 }
 
 #[test]
 fn drop_disconnects_callbacks_even_when_external_gobject_ref_survives() {
+    let Some(api) = sys::require_wpe_for_test() else {
+        return;
+    };
     let backend = unsafe { WpeBackend::new(ptr::null_mut()) }.expect("WPE backend");
     let session = NetworkSession::create(&StoragePartition::Ephemeral(WebProfileId::new(1)), None)
         .expect("ephemeral network session");
@@ -61,12 +64,12 @@ fn drop_disconnects_callbacks_even_when_external_gobject_ref_survives() {
         assert_ne!(decide_policy_id, 0);
         assert_ne!(process_failed_id, 0);
         assert_ne!(
-            plat::g_signal_handler_is_connected(raw_web_view.cast(), decide_policy_id),
+            (api.g_signal_handler_is_connected)(raw_web_view.cast(), decide_policy_id),
             0,
             "decide-policy signal handler should be connected while view is live"
         );
         assert_ne!(
-            plat::g_signal_handler_is_connected(raw_web_view.cast(), process_failed_id),
+            (api.g_signal_handler_is_connected)(raw_web_view.cast(), process_failed_id),
             0,
             "web-process-terminated signal handler should be connected while view is live"
         );
@@ -74,9 +77,9 @@ fn drop_disconnects_callbacks_even_when_external_gobject_ref_survives() {
             native::has_render_buffer_callback(raw_wpe_view),
             "render_buffer callback should be installed while view is live"
         );
-        let before = plat::g_signal_handler_find(
+        let before = (api.g_signal_handler_find)(
             raw_web_view.cast(),
-            plat::GSignalMatchType_G_SIGNAL_MATCH_DATA,
+            sys::G_SIGNAL_MATCH_DATA,
             0,
             0,
             ptr::null_mut(),
@@ -99,18 +102,18 @@ fn drop_disconnects_callbacks_even_when_external_gobject_ref_survives() {
             "WpeWebView::drop must clear the WPEView render_buffer callback before freeing callback_data"
         );
         assert_eq!(
-            plat::g_signal_handler_is_connected(raw_web_view.cast(), decide_policy_id),
+            (api.g_signal_handler_is_connected)(raw_web_view.cast(), decide_policy_id),
             0,
             "WpeWebView::drop must disconnect decide-policy signal handler"
         );
         assert_eq!(
-            plat::g_signal_handler_is_connected(raw_web_view.cast(), process_failed_id),
+            (api.g_signal_handler_is_connected)(raw_web_view.cast(), process_failed_id),
             0,
             "WpeWebView::drop must disconnect web-process-terminated signal handler"
         );
-        let after = plat::g_signal_handler_find(
+        let after = (api.g_signal_handler_find)(
             raw_web_view.cast(),
-            plat::GSignalMatchType_G_SIGNAL_MATCH_DATA,
+            sys::G_SIGNAL_MATCH_DATA,
             0,
             0,
             ptr::null_mut(),
@@ -126,6 +129,9 @@ fn drop_disconnects_callbacks_even_when_external_gobject_ref_survives() {
 
 #[test]
 fn disconnect_fails_closed_and_leaks_callback_data_when_render_sink_is_borrowed() {
+    if sys::require_wpe_for_test().is_none() {
+        return;
+    }
     let backend = unsafe { WpeBackend::new(ptr::null_mut()) }.expect("WPE backend");
     let session = NetworkSession::create(&StoragePartition::Ephemeral(WebProfileId::new(2)), None)
         .expect("ephemeral network session");

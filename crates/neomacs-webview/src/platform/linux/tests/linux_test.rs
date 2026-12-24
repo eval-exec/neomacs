@@ -23,6 +23,9 @@ fn local_file_navigation_uses_a_percent_encoded_file_uri() {
 /// only logging. Nextest runs this test in its own process.
 #[test]
 fn webview_create_destroy_cycle_exits_clean_under_fatal_criticals() {
+    if super::sys::require_wpe_for_test().is_none() {
+        return;
+    }
     // SAFETY: this is the only thread so far. GLib reads `G_DEBUG` from the
     // process environment on its first log, which happens on the reactor
     // thread spawned below.
@@ -80,7 +83,9 @@ fn reactor_startup_does_not_mutate_process_environment() {
         std::env::remove_var("WPE_DRM_RENDER_NODE");
     }
 
-    let system = WebViewSystem::new(
+    // Spawn the reactor directly so the lazy LinuxPlatform wrapper does not
+    // skip `WpeRuntime::new` before drop joins the thread.
+    let reactor = super::reactor::WpeReactorHandle::spawn(
         WebViewSystemConfig {
             profile_root: None,
             profile_slot_policy: Default::default(),
@@ -88,12 +93,11 @@ fn reactor_startup_does_not_mutate_process_environment() {
             dma_buf_import_formats: Default::default(),
         },
         WebViewWake::noop(),
-    )
-    .expect("WPE webview system");
+    );
 
     // Joining the reactor thread on drop ensures `WpeRuntime::new` has run to
     // completion on the background reactor thread.
-    drop(system);
+    drop(reactor);
 
     assert_eq!(
         std::env::var_os("WPE_DRM_DEVICE"),
@@ -105,6 +109,46 @@ fn reactor_startup_does_not_mutate_process_environment() {
         None,
         "WpeRuntime::new must not call std::env::set_var on the reactor thread"
     );
+}
+
+#[test]
+fn disabled_wpe_runtime_degrades_gracefully_without_crashing() {
+    // SAFETY: nextest runs each test in its own isolated process.
+    unsafe {
+        std::env::set_var(super::sys::DISABLE_WPE_ENV, "1");
+    }
+
+    assert!(!WebViewSystem::is_runtime_available());
+    assert!(matches!(
+        WebViewSystem::runtime_availability(),
+        crate::WebViewRuntimeAvailability::Unavailable { .. }
+    ));
+
+    let (mut system, id) = create_pixel_view();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut failed_error = None;
+    while Instant::now() < deadline && failed_error.is_none() {
+        system.service();
+        for event in system.drain_events() {
+            if let crate::WebViewEvent::Failed {
+                id: failed_id,
+                error,
+                ..
+            } = event
+                && failed_id == id
+            {
+                failed_error = Some(error);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let error = failed_error.expect("create must fail cleanly when WPE runtime is unavailable");
+    assert!(
+        error.contains(super::sys::DISABLE_WPE_ENV),
+        "unexpected error message: {error}"
+    );
+    assert_eq!(system.state(id), Some(WebViewState::Failed));
 }
 
 #[test]
@@ -203,6 +247,9 @@ fn backing_scale_clamps_oversize_hidpi_views_to_buffer_dimension_ceiling() {
 
 #[test]
 fn presentation_scale_changes_pixel_buffer_without_a_model_resize() {
+    if super::sys::require_wpe_for_test().is_none() {
+        return;
+    }
     use crate::{
         HostWindowId, ResolvedWebViewPlacement, ResolvedWebViewScene, ScriptRequest,
         ScriptRequestId, ScriptWorld, WebValue, WebViewCommand, WebViewEvent, WebViewFrame,
