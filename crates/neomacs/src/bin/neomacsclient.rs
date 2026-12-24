@@ -388,6 +388,7 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
         .set_read_timeout(Some(options.reply_timeout()))
         .map_err(|err| format!("failed to set socket timeout: {err}"))?;
 
+    let mut lifecycle: Option<TtyLifecycle> = None;
     let mut retry: Option<FrameTransport> = None;
     let mut skip_line_feed = true;
     loop {
@@ -406,16 +407,14 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
         request.extend_from_slice(&config.auth_key);
         request.push(b' ');
         request.extend_from_slice(&plan.request);
-        let lifecycle = plan
-            .tty
-            .is_some()
-            .then(|| {
+        if plan.tty.is_some() && lifecycle.is_none() {
+            lifecycle = Some(
                 stream
                     .try_clone()
                     .map_err(|err| format!("failed to clone server connection: {err}"))
-                    .and_then(TtyLifecycle::start)
-            })
-            .transpose()?;
+                    .and_then(TtyLifecycle::start)?,
+            );
+        }
         if let Some(lifecycle) = &lifecycle {
             lifecycle.write_request(&request)?;
         } else {
