@@ -577,7 +577,7 @@ strip = "none"
 # run loop after queuing a closure and queries borderless maximize state
 # without changing the style mask. Android preserves named keys, modifier
 # changes, and IME context transitions.
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "a0985aeda26d95824a25a4d41e75affd88cf253d" }
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "12cfea140044ae22ed0b7e06cdd0ca0e8922ffce" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

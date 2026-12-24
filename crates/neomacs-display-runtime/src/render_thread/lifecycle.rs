@@ -497,6 +497,7 @@ impl RenderApp {
             // has not been told about, so Emacs still assumes the first one.
             self.requested_content_size
                 .get_or_insert(super::startup::RequestedContentSize::new(width, height));
+            tracing::info!("NPROBE create_window start");
             match event_loop.create_window(attrs) {
                 Ok(window) => {
                     // Consume the staged outer position only after `create_window`
@@ -506,11 +507,14 @@ impl RenderApp {
                         .primary_window_mut()
                         .unwrap()
                         .take_pending_position();
+                    tracing::info!("NPROBE create_window returned");
                     // The compositor has configured the window, so a wait for
                     // the GPU now ends without Lisp having to act first.
                     self.image_metadata.mark_primary_window_mapped();
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);
+                    tracing::info!("NPROBE minimized/mapped");
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
+                    tracing::info!("NPROBE text input policy");
                     apply_option_key_policy(window.as_ref(), self.frame_windows.option_as_alt);
                     // Publish the X11 window ids under the pending primary id
                     // (0); AdoptPrimaryFrame rekeys them to the real frame id.
@@ -520,6 +524,7 @@ impl RenderApp {
                         window.as_ref(),
                     );
 
+                    tracing::info!("NPROBE native ids");
                     if self.clipboard.is_err() {
                         self.clipboard = crate::clipboard::ClipboardService::for_display(
                             event_loop.owned_display_handle(),
@@ -535,8 +540,10 @@ impl RenderApp {
                     if let Ok(clipboard) = &self.clipboard {
                         self.macos_menu_bar.set_clipboard_sender(clipboard.sender());
                     }
+                    tracing::info!("NPROBE clipboard");
                     self.presentation_observer
                         .attach_display(event_loop.owned_display_handle());
+                    tracing::info!("NPROBE presentation observer");
 
                     let raw_scale_factor =
                         super::surface_resize::observe_live_window_scale(window.as_ref()).raw_scale;
@@ -554,6 +561,7 @@ impl RenderApp {
                         effective_scale
                     );
 
+                    tracing::info!("NPROBE scale");
                     let phys =
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
                             window.as_ref(),
@@ -574,6 +582,7 @@ impl RenderApp {
                             *ph = phys.height;
                         }
                     }
+                    tracing::info!("NPROBE initial content size");
 
                     // Configure native chrome (titlebar style, appearance, and
                     // opaque frame background) and hints/icon BEFORE revealing
@@ -610,6 +619,7 @@ impl RenderApp {
                         window.as_ref(),
                         presentation_policy.post_configure_reveal(visibility),
                     );
+                    tracing::info!("NPROBE pre-reveal chrome");
                     neomacs_display_protocol::startup_timeline::record(
                         neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
                     );
