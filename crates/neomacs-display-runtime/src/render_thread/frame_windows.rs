@@ -921,16 +921,16 @@ impl GuiFrameNativeWindowState {
     }
 }
 
+/// The native IME state every GUI frame's window starts with: enabled, as
+/// GNU's frame windows keep their thread's default input context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct NativeTextInputPolicy {
-    pub(super) ime_allowed_on_create: bool,
     pub(super) initial_cursor_area: ImeCursorArea,
 }
 
 impl NativeTextInputPolicy {
     pub(super) fn for_gui_frame() -> Self {
         Self {
-            ime_allowed_on_create: true,
             initial_cursor_area: ImeCursorArea {
                 x: 0,
                 y: 0,
@@ -940,35 +940,44 @@ impl NativeTextInputPolicy {
         }
     }
 
+    /// The request that enables the IME. Enabling declares the capabilities
+    /// the IME may drive from here on, so the initial cursor area rides along
+    /// with the request that enables the cursor-area capability instead of
+    /// trailing it.
+    pub(super) fn enable_request(self) -> ImeEnableRequest {
+        let capabilities = ImeCapabilities::new()
+            .with_hint_and_purpose()
+            .with_cursor_area();
+        let data = ImeRequestData::default()
+            .with_hint_and_purpose(ImeHint::NONE, ImePurpose::Normal)
+            .with_cursor_area(
+                PhysicalPosition::new(
+                    self.initial_cursor_area.x as f64,
+                    self.initial_cursor_area.y as f64,
+                )
+                .into(),
+                PhysicalSize::new(
+                    self.initial_cursor_area.width as f64,
+                    self.initial_cursor_area.height as f64,
+                )
+                .into(),
+            );
+        ImeEnableRequest::new(capabilities, data)
+            .expect("every requested IME capability carries its initial value")
+    }
+
+    /// The request that brings a window whose IME has `current` capabilities
+    /// to this policy, or `None` when the platform already created it so
+    /// (Windows takes the enable request as a creation attribute).
+    pub(super) fn request_for(self, current: Option<ImeCapabilities>) -> Option<ImeRequest> {
+        let enable = self.enable_request();
+        (current != Some(*enable.capabilities())).then_some(ImeRequest::Enable(enable))
+    }
+
     pub(super) fn apply_to_window(self, window: &dyn Window) {
-        let request = if self.ime_allowed_on_create {
-            // Enabling declares the capabilities the IME may drive from here
-            // on, so the initial cursor area rides along with the request that
-            // enables the cursor-area capability instead of trailing it.
-            let capabilities = ImeCapabilities::new()
-                .with_hint_and_purpose()
-                .with_cursor_area();
-            let data = ImeRequestData::default()
-                .with_hint_and_purpose(ImeHint::NONE, ImePurpose::Normal)
-                .with_cursor_area(
-                    PhysicalPosition::new(
-                        self.initial_cursor_area.x as f64,
-                        self.initial_cursor_area.y as f64,
-                    )
-                    .into(),
-                    PhysicalSize::new(
-                        self.initial_cursor_area.width as f64,
-                        self.initial_cursor_area.height as f64,
-                    )
-                    .into(),
-                );
-            let enable = ImeEnableRequest::new(capabilities, data)
-                .expect("every requested IME capability carries its initial value");
-            ImeRequest::Enable(enable)
-        } else {
-            ImeRequest::Disable
-        };
-        let _ = window.request_ime_update(request);
+        if let Some(request) = self.request_for(window.ime_capabilities()) {
+            let _ = window.request_ime_update(request);
+        }
     }
 }
 
@@ -4222,6 +4231,7 @@ impl GuiFrameWindowManager {
                 event_loop,
                 &self.window_identity,
                 req.override_redirect,
+                NativeTextInputPolicy::for_gui_frame().enable_request(),
             );
 
             match event_loop.create_window(attrs) {

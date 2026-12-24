@@ -150,7 +150,6 @@ fn wayland_preferences_reach_current_future_and_recreated_frame_atlases() {
 fn gui_text_input_policy_enables_native_ime_on_window_creation() {
     let policy = NativeTextInputPolicy::for_gui_frame();
 
-    assert!(policy.ime_allowed_on_create);
     assert_eq!(
         policy.initial_cursor_area,
         ImeCursorArea {
@@ -160,6 +159,24 @@ fn gui_text_input_policy_enables_native_ime_on_window_creation() {
             height: 1,
         }
     );
+    let enable = policy.enable_request();
+    assert!(enable.capabilities().cursor_area());
+    assert!(enable.capabilities().hint_and_purpose());
+    assert_eq!(
+        policy.request_for(None),
+        Some(ImeRequest::Enable(enable)),
+        "a window created with the IME disabled is enabled after creation"
+    );
+}
+
+/// Windows creates the window with the enable request, so the request sent
+/// after creation would attach the input context a second time.
+#[test]
+fn a_window_created_with_the_policy_ime_gets_no_second_enable_request() {
+    let policy = NativeTextInputPolicy::for_gui_frame();
+    let enabled = *policy.enable_request().capabilities();
+
+    assert_eq!(policy.request_for(Some(enabled)), None);
 }
 
 /// GNU's compiled-in `ns-alternate-modifier' default is meta

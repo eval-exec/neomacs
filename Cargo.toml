@@ -577,11 +577,14 @@ strip = "none"
 # `ActiveEventLoopExtWayland::take_selection_events`.
 # Windows retains opt-in precision touchpad panning and named Ctrl+Alt command
 # chords, and prepares the event loop thread's keyboard layout on another thread
-# so the first window's focus does not build it inside `ShowWindow`. Native input events keep their backend timestamps. AppKit wakes the
+# so the first window's focus does not build it inside `ShowWindow`.
+# `WindowAttributesWindows::with_ime` creates a window with the IME enabled, so
+# it keeps its default input context instead of attaching it again after
+# creation. Native input events keep their backend timestamps. AppKit wakes the
 # run loop after queuing a closure and queries borderless maximize state
 # without changing the style mask. Android preserves named keys, modifier
 # changes, and IME context transitions.
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "f9d3831b09176a3bd9ab1150902fbda97467f370" }
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "a0985aeda26d95824a25a4d41e75affd88cf253d" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

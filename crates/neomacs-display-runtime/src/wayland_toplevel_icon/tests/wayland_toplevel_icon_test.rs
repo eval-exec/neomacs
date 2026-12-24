@@ -21,6 +21,11 @@ fn private_wayland_compositor_accepts_native_toplevel_icon() {
                     event_loop,
                     &crate::window_identity::WindowIdentity::default(),
                     false,
+                    winit::window::ImeEnableRequest::new(
+                        winit::window::ImeCapabilities::new(),
+                        winit::window::ImeRequestData::default(),
+                    )
+                    .expect("no capability needs an initial value"),
                 ))
                 .expect("create private Wayland window");
             let pixels = crate::window_icon::load_window_icon().expect("decode canonical icon");
