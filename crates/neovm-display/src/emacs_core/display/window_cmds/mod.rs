@@ -9087,7 +9087,7 @@ pub fn builtin_x_create_frame(
     eval.sync_pending_resize_events();
     // `parameters` now holds freshly consed defaults: parse and validate alpha ONCE
     // before hopping to the host, and keep `parameters` rooted across all hops.
-    let parsed = parse_gui_frame_params(Some(&parameters));
+    let mut parsed = parse_gui_frame_params(Some(&parameters));
     validate_gui_frame_alpha_params(&parsed)?;
     // GNU resolves the minibuffer before anything else about the new frame
     // exists (`src/xfns.c:4980-4992`); `make-initial-minibuffer-frame' may
@@ -9118,9 +9118,20 @@ pub fn builtin_x_create_frame(
     let override_redirect = eval
         .visible_variable_value_or_nil("x-no-window-manager")
         .is_truthy();
-    let claim = if parent_id.is_none() {
+    // faces.el delays applying the font until after x-create-frame. GNU NS
+    // first opens its fixed-pitch family at the requested fontsize, so the
+    // delayed :font inherits that height (nsfns.m:1323-1336).
+    let needs_ns_font = cfg!(target_os = "macos")
+        && !parsed.all.contains_key(&font_key)
+        && parsed
+            .all
+            .contains_key(&crate::window::FrameQueryParam::Fontsize.symbol_id());
+    let claim = if parent_id.is_none() || needs_ns_font {
         eval.routed_host_hop(&parameters, |eval| {
-            eval.prepare_or_claim_initial_gui_frame_where_hosted(true, need_defaults_if_not_claimed)
+            eval.prepare_or_claim_initial_gui_frame_where_hosted(
+                parent_id.is_none(),
+                need_defaults_if_not_claimed || needs_ns_font,
+            )
         })?
     } else {
         neovm_eval::emacs_core::eval::OpeningGuiFrameClaim::NotClaimed {
@@ -9139,6 +9150,16 @@ pub fn builtin_x_create_frame(
             primary_size,
         } => (None, defaults, primary_size),
     };
+    if needs_ns_font && let Some(defaults) = &initial_defaults {
+        let family = Value::string(&defaults.font.font.resolved.family);
+        parsed.all.insert(font_key, family);
+        // Keep the synthetic selector rooted alongside the caller's parameters.
+        parameters = Value::cons(Value::cons(Value::symbol("font"), family), parameters);
+    }
+    // Only an opening or daemon frame adopts the host's window geometry.
+    let needs_graphical_face_defaults = opening_claim.is_some() || need_defaults_if_not_claimed;
+    let initial_defaults = initial_defaults.filter(|_| needs_graphical_face_defaults);
+    let primary_size = primary_size.filter(|_| parent_id.is_none());
     // GNU registers the port's font drivers and applies `font-backend` while
     // it builds the frame, and unwinds the frame when that signals
     // (`src/xfns.c:5070`, `:5130-5150`).  Resolve it before anything is
@@ -9174,7 +9195,6 @@ pub fn builtin_x_create_frame(
     let has_explicit_icon_type = Value::symbol("icon-type")
         .as_bare_symbol_id()
         .is_some_and(|key| parsed.all.contains_key(&key));
-    let needs_graphical_face_defaults = opening_claim.is_some() || need_defaults_if_not_claimed;
     let prepared = PreparedGuiFrameCreation {
         minibuffer,
         parameters,
@@ -9222,6 +9242,10 @@ pub fn builtin_x_create_frame(
     {
         let frame_id = FrameId(id);
         register_default_minibuffer_frame(eval, frame_id);
+        if needs_ns_font && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+            // A platform default is not a user-specified font parameter.
+            super::font::FrameFontOrigin::DefaultFace.record(frame);
+        }
         if let Some(plan) = font_backend_plan
             && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
         {
@@ -9400,6 +9424,10 @@ fn x_create_frame_routed(
                     query_frame,
                     &font_value,
                     retry_pixels,
+                    parsed
+                        .all
+                        .get(&crate::window::FrameQueryParam::Fontsize.symbol_id())
+                        .copied(),
                 )?))
             }
             None => Ok(None),

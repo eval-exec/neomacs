@@ -776,6 +776,29 @@ fn a_workers_frame_font_parameter_matches_main() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_unsized_frame_font_rechecks_fontsize_after_the_host_hop() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let (mut ev, state) = hosted();
+    let open = "(modify-frame-parameters nil '((font . \"Neo Mono\")))";
+    assert_eq!(
+        eval(&mut ev, "(modify-frame-parameters nil '((fontsize . 12)))"),
+        "nil"
+    );
+    park_worker_at_next_host_call_return_for_test(&mut ev, "font-worker", open);
+    assert_eq!(state.frame_queries.borrow().len(), 1);
+    assert_eq!(
+        eval(&mut ev, "(modify-frame-parameters nil '((fontsize . 18)))"),
+        "nil"
+    );
+    assert_eq!(eval(&mut ev, open), "nil");
+    let height = "(frame-char-height)";
+    let current = eval(&mut ev, height);
+    assert_eq!(eval(&mut ev, "(thread-join font-worker)"), "nil");
+    assert_eq!(eval(&mut ev, height), current);
+}
+
 /// A font the catalog cannot open is GNU's "not defined" error on both.
 #[test]
 fn a_workers_undefined_frame_font_errors_like_main() {

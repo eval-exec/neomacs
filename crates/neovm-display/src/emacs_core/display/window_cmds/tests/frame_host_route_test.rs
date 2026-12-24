@@ -706,6 +706,45 @@ fn a_workers_x_create_frame_matches_mains() {
     assert_eq!(on_main(&mut ev, NEW_FRAME_SHAPE), main_shape);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_unsized_frame_font_uses_constructor_fontsize_like_main() {
+    use neovm_eval::emacs_core::eval::FrameFontSize;
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host.clone());
+    on_main(&mut ev, "(x-create-frame '((name . \"opening\")))");
+    let create = "(x-create-frame '((font . \"Neo Mono\") (fontsize . 17)))";
+    on_main(&mut ev, create);
+    let size = host.font_requests.borrow().last().unwrap().1.size();
+    assert_eq!(Some(size), FrameFontSize::points(17.0));
+    assert_eq!(on_worker(&mut ev, create), "ok");
+    assert_eq!(host.frame_font_queries.borrow().last().unwrap().size, size);
+}
+
+/// faces.el removes the delayed font before calling x-create-frame.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_unsized_frame_font_uses_the_host_family_before_delayed_font() {
+    let mut host = RecordingDisplayHost::new();
+    host.initial_gui_defaults = Some(sample_initial_gui_defaults("ns-default").1);
+    let mut ev = hosted_on(host.clone());
+    let create = "(setq child (x-create-frame (list (cons 'parent-frame (selected-frame)) \
+                  '(fontsize . 17) '(visibility . nil))))";
+    assert_eq!(on_worker(&mut ev, create), "ok");
+    let queries = host.frame_font_queries.borrow();
+    let query = queries.last().expect("host default family opened");
+    assert_eq!(query.family.as_deref(), Some("Initial Mono"));
+    assert_eq!(
+        Some(query.size),
+        neovm_eval::emacs_core::eval::FrameFontSize::points(17.0)
+    );
+    assert_eq!(
+        on_main(&mut ev, "(frame-parameter child 'font-parameter)"),
+        "nil"
+    );
+    assert!(host.opening_adopted.borrow().is_empty());
+}
+
 #[test]
 fn a_workers_x_create_frame_with_a_font_matches_mains() {
     let host = RecordingDisplayHost::with_resolved_frame_font(
