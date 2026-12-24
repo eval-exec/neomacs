@@ -32,8 +32,8 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
 note: constructor is not visible here due to private fields
  --> $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/data/process_state.rs
   |
-  |     #[cfg(unix)] Option<std::os::fd::RawFd>,
-  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
+  | pub struct MasterPtyRegistrationToken(poll_impls::MasterPtyTokenInner);
+  |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
 
 error[E0277]: the trait bound `neovm_core::emacs_core::process::MasterPtyRegistrationToken: std::default::Default` is not satisfied
  --> $WORKSPACE/crates/neovm-system/tests/poller_registration_ui/poll_registration_forbids_deref_mut.rs
