@@ -362,12 +362,8 @@ impl RenderApp {
                         super::surface_resize::ScaleReconciliationTrigger::WindowFocused,
                     );
                 }
-                #[cfg(target_os = "linux")]
                 if focused {
-                    self.retry_pending_wayland_selections(
-                        event_loop,
-                        neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
-                    );
+                    self.retry_pending_platform_selections(event_loop);
                 }
                 if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
                     window_state.set_os_focused(focused);

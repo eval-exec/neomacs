@@ -1,619 +1,515 @@
-use super::RenderApp;
-#[cfg(target_os = "linux")]
-use crate::thread_comm::ClipboardSelection;
-use crate::thread_comm::{ClipboardCommand, LifecycleCommand, RenderCommand, WindowCommand};
+use crate::render_thread::RenderApp;
+use crate::thread_comm::{ClipboardCommand, ClipboardSelection, RenderCommand};
 use neomacs_display_protocol::frame_time::EventTime;
 use winit::event_loop::ActiveEventLoop;
 
-impl RenderApp {
-    /// Process pending commands from Emacs.
-    pub(super) fn process_commands(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        now: EventTime,
-    ) -> bool {
-        self.process_commands_impl(Some((event_loop, now)))
-    }
-
-    /// Process pending commands outside an event loop.
-    ///
-    /// Only tests construct the render state without one.
-    #[cfg(test)]
-    pub(super) fn process_commands_for_test(&mut self) -> bool {
-        self.process_commands_impl(None)
-    }
-
-    fn process_commands_impl(
-        &mut self,
-        event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
-    ) -> bool {
-        // A menu was open while a recompute arrived: apply what waited for it
-        // before anything queued behind it (GH #983 N2).
-        #[cfg(target_os = "macos")]
-        self.macos_menu_bar.apply_held_plans();
-        #[cfg(target_os = "linux")]
-        if let Some((event_loop, _)) = event_loop_now {
-            drain_wayland_selection_events(&mut self.wayland_selections, event_loop);
-            // Report confirmed drain losses before queued reads can clear
-            // the lost local offer; later lifecycle reports still catch a
-            // foreign owner that did not send a Lost event.
-            self.report_wayland_selection_loss(event_loop);
-        }
-        let mut should_exit = false;
-        if self.image_metadata.shutdown_requested() {
-            tracing::info!("Render thread observed out-of-band shutdown request");
-            self.lifecycle_flags
-                .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
-            should_exit = true;
-        }
-
-        while let Some(cmd) = self
-            .startup_commands
-            .pop_front()
-            .or_else(|| {
-                #[cfg(target_os = "macos")]
-                {
-                    self.macos_menu_bar.pop_deferred_command()
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    None
-                }
-            })
-            .or_else(|| self.comms.cmd_rx.try_recv().ok())
-        {
-            match cmd {
-                RenderCommand::Lifecycle(c) => {
-                    if let LifecycleCommand::Shutdown = c {
-                        tracing::info!("Render thread received shutdown command");
-                        self.lifecycle_flags.request_shutdown(
-                            super::state::RenderShutdownReason::EvaluatorShutdown,
-                        );
-                        should_exit = true;
-                        continue;
-                    }
-                }
-                RenderCommand::Window(c) => {
-                    if matches!(c, WindowCommand::ScrollBlit { .. }) {
-                        tracing::debug!("ScrollBlit ignored (full-frame rendering mode)");
-                        continue;
-                    }
-                    self.handle_window(c);
-                }
-                RenderCommand::Asset(c) => self.handle_asset(c),
-                #[cfg(feature = "neo-term")]
-                RenderCommand::Terminal(c) => self.handle_terminal(c),
-                RenderCommand::Ui(c) => self.handle_ui(c),
-                RenderCommand::Config(c) => self.handle_config(c),
-                RenderCommand::Clipboard(c) => self.handle_clipboard(c, event_loop_now),
-            }
-        }
-
-        should_exit
-    }
-
-    /// Serve CLIPBOARD while GPU startup holds every other command
-    /// ([`crate::thread_comm::HeldCommandClass`]). The clipboard service
-    /// exists from the native window on, so Lisp's selection queries during
-    /// the first redisplay need not wait for the renderer.
-    pub(super) fn serve_held_clipboard(
-        &mut self,
-        clipboard: ClipboardCommand,
-        event_loop: &dyn ActiveEventLoop,
-        now: EventTime,
-    ) {
-        #[cfg(target_os = "linux")]
-        {
-            drain_wayland_selection_events(&mut self.wayland_selections, event_loop);
-            self.report_wayland_selection_loss(event_loop);
-        }
-        self.handle_clipboard(clipboard, Some((event_loop, now)));
-    }
-
-    fn handle_clipboard(
-        &mut self,
-        command: ClipboardCommand,
-        event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
-    ) {
-        #[cfg(not(target_os = "linux"))]
-        let _ = event_loop_now;
-        #[cfg(target_os = "linux")]
-        if let Some(reader) = self
-            .clipboard
-            .as_ref()
-            .ok()
-            .and_then(|c| c.wayland_reader())
-        {
-            self.handle_wayland_selection(command, event_loop_now, &reader);
-            return;
-        }
-        match &self.clipboard {
-            Ok(clipboard) => clipboard.submit(command),
-            Err(err) => {
-                let operation = command.operation();
-                crate::clipboard::reject_command(
-                    command,
-                    &neomacs_display_protocol::SelectionError::Transport {
-                        operation,
-                        detail: err.clone(),
-                    },
-                )
-            }
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn selection_refresh_client(&self) -> crate::clipboard::SelectionRefreshClient {
-        match &self.clipboard {
-            Ok(service) => service.selection_refresh(),
-            Err(_) => crate::clipboard::SelectionRefreshClient::default(),
-        }
-    }
-
-    /// Serve one selection command on Winit's single per-seat device.
-    ///
-    /// Winit owns `wl_data_device` and `zwp_primary_selection_device_v1` for
-    /// the process. Stores, disowns and ownership queries must run here, on
-    /// the event-loop thread; only an incoming foreign transfer is handed to
-    /// the pipe reader.
-    #[cfg(target_os = "linux")]
-    fn handle_wayland_selection(
-        &mut self,
-        command: ClipboardCommand,
-        event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
-        reader: &crate::clipboard::WinitWaylandClient,
-    ) {
-        if command.is_expired() {
-            crate::clipboard::reject_command(
-                command,
-                &neomacs_display_protocol::SelectionError::TimedOut { timeout_ms: 0 },
-            );
-            return;
-        }
-        let Some((event_loop, now)) = event_loop_now else {
-            let operation = command.operation();
-            let error = neomacs_display_protocol::SelectionError::Transport {
-                operation,
-                detail: "Wayland selection command requires the event loop".to_owned(),
-            };
-            crate::clipboard::reject_command(command, &error);
-            return;
-        };
-        match command {
-            ClipboardCommand::SetSelection {
-                selection,
-                offer,
-                reply,
-                ..
-            } => {
-                let result = self.wayland_store_selection(
-                    event_loop,
-                    selection,
-                    Some(offer),
-                    now.into_instant(),
-                );
-                let _ = reply.send(result);
-            }
-            ClipboardCommand::ClearSelection {
-                selection, reply, ..
-            } => {
-                let result =
-                    self.wayland_store_selection(event_loop, selection, None, now.into_instant());
-                let _ = reply.send(result);
-            }
-            ClipboardCommand::GetSelection {
-                selection,
-                request,
-                reply,
-                expires_at,
-                ..
-            } => {
-                self.wayland_read_selection(
-                    event_loop, reader, selection, request, expires_at, reply,
-                );
-            }
-            ClipboardCommand::GetExistence {
-                selection, reply, ..
-            } => {
-                let _ = reply.send(Ok(self.wayland_existence(event_loop, selection)));
-            }
-            ClipboardCommand::GetOwnership {
-                selection, reply, ..
-            } => {
-                let _ = reply.send(Ok(self.wayland_owner(event_loop, selection)));
-            }
-        }
-    }
-
-    /// Store or disown `selection` through Winit. Ownership of the candidate
-    /// source comes back as an unforgeable token; rapid bursts swap the shared
-    /// live payload in place and coalesce protocol re-announcements into one
-    /// trailing-edge `set_selection` once the burst settles.
-    #[cfg(target_os = "linux")]
-    fn wayland_store_selection(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        selection: ClipboardSelection,
-        offer: Option<std::sync::Arc<neomacs_display_protocol::SelectionOfferData>>,
-        now: std::time::Instant,
-    ) -> Result<(), neomacs_display_protocol::SelectionError> {
-        use crate::clipboard::wayland_selection::StorePlan;
-        use neomacs_display_protocol::{SelectionError, SelectionOperation};
-        use winit::platform::wayland::{
-            ActiveEventLoopExtWayland, SelectionError as WinitSelectionError,
-        };
-
-        let (kind, slot) = wayland_selection(&selection)?;
-        if self.uses_private_primary(event_loop, &selection) {
-            self.wayland_private_primary.store(offer);
-            return Ok(());
-        }
-        let refresh = self.selection_refresh_client();
-        match offer {
-            Some(offer) => {
-                let ownership = live_wayland_ownership(event_loop, kind);
-                match self
-                    .wayland_selections
-                    .prepare_store(slot, offer.clone(), ownership, now)
-                {
-                    StorePlan::Unchanged | StorePlan::CoalescedInPlace | StorePlan::Deferred => {
-                        Ok(())
-                    }
-                    StorePlan::AnnounceNow { payload } => {
-                        let send_data = build_wayland_send_data(
-                            payload.clone(),
-                            self.wayland_selections.live_generation(slot),
-                            selection.clone(),
-                            refresh,
-                        );
-                        match event_loop.set_selection(kind, send_data) {
-                            Ok(token) => {
-                                self.wayland_selections
-                                    .commit_announced(slot, token, offer, payload, ownership, now);
-                                Ok(())
-                            }
-                            Err(WinitSelectionError::NoFocus) => {
-                                // Wayland forbids owning a selection without a
-                                // focused seat serial; background Lisp kills must
-                                // not signal. Keep the offer locally and announce
-                                // it on the next focused-seat retry.
-                                self.wayland_selections
-                                    .defer_unfocused(slot, offer, payload);
-                                tracing::debug!(
-                                    "Wayland selection store deferred: no focused seat input serial yet"
-                                );
-                                Ok(())
-                            }
-                            Err(err) => Err(SelectionError::Transport {
-                                operation: SelectionOperation::Set,
-                                detail: format!("Wayland selection store: {err}"),
-                            }),
-                        }
-                    }
-                }
-            }
-            None => match event_loop.clear_selection(kind) {
-                // Winit releases our sources without a serial, so the local
-                // value is cleared even while unfocused; only clearing the
-                // compositor's selection needs focus.
-                Ok(_released) => {
-                    self.wayland_selections.clear(slot);
-                    Ok(())
-                }
-                Err(err) => Err(SelectionError::Transport {
-                    operation: SelectionOperation::Clear,
-                    detail: format!("Wayland selection disown: {err}"),
-                }),
-            },
-        }
-    }
-
-    /// Announce any offer stored while Wayland had no focused seat serial.
-    ///
-    /// Called when a window gains focus; a successful store replaces the
-    /// pending local snapshot with the committed token-backed slot. If the
-    /// compositor still has no seat serial the offer stays pending and local
-    /// reads keep serving it.
-    #[cfg(target_os = "linux")]
-    pub(super) fn retry_pending_wayland_selections(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        now: std::time::Instant,
-    ) {
-        use crate::clipboard::wayland_selection::FlushPlan;
-        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
-
-        let refresh = self.selection_refresh_client();
-        for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
-            if self.uses_private_primary(event_loop, &selection) {
-                continue;
-            }
-            let Ok((kind, slot)) = wayland_selection(&selection) else {
-                continue;
-            };
-            let ownership = live_wayland_ownership(event_loop, kind);
-            let FlushPlan::Announce { offer, payload } = self
-                .wayland_selections
-                .prepare_pending_flush(slot, ownership)
-            else {
-                continue;
-            };
-            let send_data = build_wayland_send_data(
-                payload.clone(),
-                self.wayland_selections.live_generation(slot),
-                selection.clone(),
-                refresh.clone(),
-            );
-            match event_loop.set_selection(kind, send_data) {
-                Ok(token) => {
-                    self.wayland_selections
-                        .commit_announced(slot, token, offer, payload, ownership, now);
-                }
-                Err(SelectionError::NoFocus) => {
-                    tracing::debug!(
-                        ?selection,
-                        "Wayland pending selection announce still has no focused seat serial"
-                    );
-                }
-                Err(err) => {
-                    tracing::debug!(
-                        ?selection,
-                        "Wayland pending selection announce skipped: {err}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Report a selection whose compositor ownership was taken by another
-    /// client or lost because our confirmed source vanished. Runs on the
-    /// event-loop thread where Winit's selection state can be observed.
-    #[cfg(target_os = "linux")]
-    pub(super) fn report_wayland_selection_loss(&mut self, event_loop: &dyn ActiveEventLoop) {
-        let wayland = self
-            .clipboard
-            .as_ref()
-            .ok()
-            .and_then(|clipboard| clipboard.wayland_reader())
-            .is_some();
-        if !wayland {
-            return;
-        }
-        for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
-            if self.uses_private_primary(event_loop, &selection) {
-                continue;
-            }
-            let Ok((kind, slot)) = wayland_selection(&selection) else {
-                continue;
-            };
-            let ownership = live_wayland_ownership(event_loop, kind);
-            if let Some(offer) = self.wayland_selections.take_lost_offer(slot, ownership) {
-                self.comms
-                    .send_input(crate::thread_comm::InputEvent::SelectionLost {
-                        selection: selection.clone(),
-                        generation: offer.generation(),
-                    });
-            }
-        }
-    }
-
-    /// Emit any due trailing-edge Wayland `set_selection` re-announcement so
-    /// clipboard managers and XWayland observe the settled value after a burst.
-    #[cfg(target_os = "linux")]
-    pub(super) fn flush_pending_wayland_selections(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        now: std::time::Instant,
-    ) {
-        use crate::clipboard::wayland_selection::FlushPlan;
-        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
-
-        if !self
-            .wayland_selections
-            .next_flush_deadline()
-            .is_some_and(|deadline| now >= deadline)
-        {
-            return;
-        }
-        let refresh = self.selection_refresh_client();
-        for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
-            if self.uses_private_primary(event_loop, &selection) {
-                continue;
-            }
-            let Ok((kind, slot)) = wayland_selection(&selection) else {
-                continue;
-            };
-            let ownership = live_wayland_ownership(event_loop, kind);
-            let FlushPlan::Announce { offer, payload } =
-                self.wayland_selections.prepare_flush(slot, ownership, now)
-            else {
-                continue;
-            };
-            let send_data = build_wayland_send_data(
-                payload.clone(),
-                self.wayland_selections.live_generation(slot),
-                selection.clone(),
-                refresh.clone(),
-            );
-            match event_loop.set_selection(kind, send_data) {
-                Ok(token) => {
-                    self.wayland_selections
-                        .commit_announced(slot, token, offer, payload, ownership, now);
-                }
-                Err(SelectionError::NoFocus) => {
-                    self.wayland_selections.settle_unfocused_flush(slot, now);
-                }
-                Err(err) => {
-                    tracing::debug!(
-                        ?selection,
-                        "Wayland trailing selection announce skipped: {err}"
-                    );
-                    self.wayland_selections.settle_unfocused_flush(slot, now);
-                }
-            }
-        }
-    }
-
-    /// Answer `selection` on `reply`: the local stored offer while Winit
-    /// reports this process as owning `selection` on the focused seat, else
-    /// the focused seat's current offer.
-    #[cfg(target_os = "linux")]
-    fn wayland_read_selection(
-        &mut self,
-        event_loop: &dyn ActiveEventLoop,
-        reader: &crate::clipboard::WinitWaylandClient,
-        selection: ClipboardSelection,
-        request: neomacs_display_protocol::SelectionRequest,
-        expires_at: std::time::Instant,
-        reply: crossbeam_channel::Sender<
-            Result<
-                neomacs_display_protocol::SelectionReply,
-                neomacs_display_protocol::SelectionError,
-            >,
-        >,
-    ) {
-        use neomacs_display_protocol::{
-            SelectionAbsence, SelectionReply, SelectionRequest, TargetList,
-        };
-        use winit::platform::wayland::ActiveEventLoopExtWayland;
-
-        let Ok((kind, slot)) = wayland_selection(&selection) else {
-            let _ = reply.send(Err(neomacs_display_protocol::SelectionError::Unsupported(
-                neomacs_display_protocol::SelectionCapability::NamedSelections,
-            )));
-            return;
-        };
-        if self.uses_private_primary(event_loop, &selection) {
-            let _ = reply.send(Ok(self.wayland_private_primary.reply(&request)));
-            return;
-        }
-        let ownership = live_wayland_ownership(event_loop, kind);
-        if let Some(offer) = self.wayland_selections.local_offer(slot, ownership) {
-            match &request {
-                SelectionRequest::Targets => {
-                    let targets = TargetList::new(
-                        offer
-                            .entries()
-                            .iter()
-                            .map(|entry| entry.advertised().clone()),
-                    );
-                    let _ = reply.send(Ok(SelectionReply::Targets(targets)));
-                    return;
-                }
-                SelectionRequest::Timestamp => {
-                    let _ = reply.send(Ok(SelectionReply::Absent(
-                        SelectionAbsence::TargetUnavailable,
-                    )));
-                    return;
-                }
-                SelectionRequest::Target(target) => {
-                    if let Some(entry) = offer.entry_for(target) {
-                        let _ = reply.send(Ok(SelectionReply::Data(
-                            crate::clipboard::local_value_from_entry(entry, offer.decoded_text()),
-                        )));
-                        return;
-                    }
-                }
-            }
-        }
-        // Not owned locally for this target: read the offer the focused seat
-        // currently shows. The pipe reader owns the transfer and applies the
-        // data-control fallback for CLIPBOARD text reads when no offer is
-        // observable.
-        let offer = event_loop.selection_offer(kind);
-        reader.start_read(selection, offer, request, expires_at, reply);
-    }
-
-    #[cfg(target_os = "linux")]
-    fn wayland_existence(
-        &self,
-        event_loop: &dyn ActiveEventLoop,
-        selection: ClipboardSelection,
-    ) -> neomacs_display_protocol::SelectionExistence {
-        use neomacs_display_protocol::SelectionExistence;
-        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
-
-        let Ok((kind, slot)) = wayland_selection(&selection) else {
-            return SelectionExistence::Absent;
-        };
-        if self.uses_private_primary(event_loop, &selection) {
-            return self.wayland_private_primary.existence();
-        }
-        match event_loop.selection_ownership(kind) {
-            SelectionOwnership::Owned(_) | SelectionOwnership::Foreign => {
-                return SelectionExistence::Present;
-            }
-            SelectionOwnership::Unobservable => {
-                if self.wayland_selections.has_local_offer(slot)
-                    || event_loop.selection_offer(kind).is_some()
-                {
-                    return SelectionExistence::Present;
-                }
-                return SelectionExistence::Unknown;
-            }
-            SelectionOwnership::None => {
-                if self.wayland_selections.has_pending(slot) {
-                    return SelectionExistence::Present;
-                }
-            }
-        }
-        if event_loop.selection_offer(kind).is_some() {
-            SelectionExistence::Present
-        } else {
-            SelectionExistence::Absent
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn wayland_owner(
-        &self,
-        event_loop: &dyn ActiveEventLoop,
-        selection: ClipboardSelection,
-    ) -> neomacs_display_protocol::SelectionOwner {
-        use neomacs_display_protocol::SelectionOwner;
-        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
-
-        let Ok((kind, slot)) = wayland_selection(&selection) else {
-            return SelectionOwner::Unknown;
-        };
-        if self.uses_private_primary(event_loop, &selection) {
-            return self.wayland_private_primary.owner();
-        }
-        match event_loop.selection_ownership(kind) {
-            SelectionOwnership::Owned(_) => SelectionOwner::ThisProcess,
-            SelectionOwnership::Foreign => SelectionOwner::OtherProcess,
-            SelectionOwnership::None => {
-                if self.wayland_selections.has_pending(slot) {
-                    SelectionOwner::ThisProcess
-                } else {
-                    SelectionOwner::None
-                }
-            }
-            SelectionOwnership::Unobservable => {
-                if self.wayland_selections.has_local_offer(slot) {
-                    SelectionOwner::ThisProcess
-                } else {
-                    SelectionOwner::Unknown
-                }
-            }
-        }
-    }
-
-    /// True when the compositor advertises no PRIMARY protocol, so PRIMARY is
-    /// process-local as in GTK3 / GNU `pgtkselect.c` on the same compositor.
-    #[cfg(target_os = "linux")]
-    fn uses_private_primary(
-        &self,
-        event_loop: &dyn ActiveEventLoop,
-        selection: &ClipboardSelection,
-    ) -> bool {
-        use winit::platform::wayland::{ActiveEventLoopExtWayland, Selection};
-
-        selection.is_primary() && !event_loop.selection_supported(Selection::Primary)
+pub(in super::super) fn prepare_command_processing(
+    app: &mut RenderApp,
+    event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
+) {
+    if let Some((event_loop, _)) = event_loop_now {
+        drain_wayland_selection_events(&mut app.wayland_selections, event_loop);
+        // Report confirmed drain losses before queued reads can clear the lost
+        // local offer; later lifecycle reports still catch a foreign owner that
+        // did not send a Lost event.
+        report_wayland_selection_loss(app, event_loop);
     }
 }
 
-#[cfg(target_os = "linux")]
+pub(in super::super) fn pop_deferred_command(_app: &mut RenderApp) -> Option<RenderCommand> {
+    None
+}
+
+pub(in super::super) fn prepare_held_clipboard(
+    app: &mut RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+) {
+    drain_wayland_selection_events(&mut app.wayland_selections, event_loop);
+    report_wayland_selection_loss(app, event_loop);
+}
+
+pub(in super::super) fn handle_clipboard(
+    app: &mut RenderApp,
+    command: ClipboardCommand,
+    event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
+) {
+    if let Some(reader) = app.clipboard.as_ref().ok().and_then(|c| c.wayland_reader()) {
+        handle_wayland_selection(app, command, event_loop_now, &reader);
+        return;
+    }
+    app.submit_generic_clipboard(command);
+}
+
+pub(in super::super) fn retry_pending_selections(
+    app: &mut RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+) {
+    retry_pending_wayland_selections(
+        app,
+        event_loop,
+        neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+    );
+}
+
+pub(in super::super) fn flush_and_report_selections(
+    app: &mut RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+    now: EventTime,
+) {
+    flush_pending_wayland_selections(app, event_loop, now.into_instant());
+    report_wayland_selection_loss(app, event_loop);
+}
+
+fn selection_refresh_client(app: &RenderApp) -> crate::clipboard::SelectionRefreshClient {
+    match &app.clipboard {
+        Ok(service) => service.selection_refresh(),
+        Err(_) => crate::clipboard::SelectionRefreshClient::default(),
+    }
+}
+
+/// Serve one selection command on Winit's single per-seat device.
+///
+/// Winit owns `wl_data_device` and `zwp_primary_selection_device_v1` for the
+/// process. Stores, disowns and ownership queries must run here, on the
+/// event-loop thread; only an incoming foreign transfer is handed to the pipe
+/// reader.
+fn handle_wayland_selection(
+    app: &mut RenderApp,
+    command: ClipboardCommand,
+    event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
+    reader: &crate::clipboard::WinitWaylandClient,
+) {
+    if command.is_expired() {
+        crate::clipboard::reject_command(
+            command,
+            &neomacs_display_protocol::SelectionError::TimedOut { timeout_ms: 0 },
+        );
+        return;
+    }
+    let Some((event_loop, now)) = event_loop_now else {
+        let operation = command.operation();
+        let error = neomacs_display_protocol::SelectionError::Transport {
+            operation,
+            detail: "Wayland selection command requires the event loop".to_owned(),
+        };
+        crate::clipboard::reject_command(command, &error);
+        return;
+    };
+    match command {
+        ClipboardCommand::SetSelection {
+            selection,
+            offer,
+            reply,
+            ..
+        } => {
+            let result = wayland_store_selection(
+                app,
+                event_loop,
+                selection,
+                Some(offer),
+                now.into_instant(),
+            );
+            let _ = reply.send(result);
+        }
+        ClipboardCommand::ClearSelection {
+            selection, reply, ..
+        } => {
+            let result =
+                wayland_store_selection(app, event_loop, selection, None, now.into_instant());
+            let _ = reply.send(result);
+        }
+        ClipboardCommand::GetSelection {
+            selection,
+            request,
+            reply,
+            expires_at,
+            ..
+        } => {
+            wayland_read_selection(
+                app, event_loop, reader, selection, request, expires_at, reply,
+            );
+        }
+        ClipboardCommand::GetExistence {
+            selection, reply, ..
+        } => {
+            let _ = reply.send(Ok(wayland_existence(app, event_loop, selection)));
+        }
+        ClipboardCommand::GetOwnership {
+            selection, reply, ..
+        } => {
+            let _ = reply.send(Ok(wayland_owner(app, event_loop, selection)));
+        }
+    }
+}
+
+/// Store or disown `selection` through Winit. Ownership of the candidate source
+/// comes back as an unforgeable token; rapid bursts swap the shared live
+/// payload in place and coalesce protocol re-announcements into one
+/// trailing-edge `set_selection` once the burst settles.
+fn wayland_store_selection(
+    app: &mut RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+    selection: ClipboardSelection,
+    offer: Option<std::sync::Arc<neomacs_display_protocol::SelectionOfferData>>,
+    now: std::time::Instant,
+) -> Result<(), neomacs_display_protocol::SelectionError> {
+    use crate::clipboard::wayland_selection::StorePlan;
+    use neomacs_display_protocol::{SelectionError, SelectionOperation};
+    use winit::platform::wayland::{
+        ActiveEventLoopExtWayland, SelectionError as WinitSelectionError,
+    };
+
+    let (kind, slot) = wayland_selection(&selection)?;
+    if uses_private_primary(event_loop, &selection) {
+        app.wayland_private_primary.store(offer);
+        return Ok(());
+    }
+    let refresh = selection_refresh_client(app);
+    match offer {
+        Some(offer) => {
+            let ownership = live_wayland_ownership(event_loop, kind);
+            match app
+                .wayland_selections
+                .prepare_store(slot, offer.clone(), ownership, now)
+            {
+                StorePlan::Unchanged | StorePlan::CoalescedInPlace | StorePlan::Deferred => Ok(()),
+                StorePlan::AnnounceNow { payload } => {
+                    let send_data = build_wayland_send_data(
+                        payload.clone(),
+                        app.wayland_selections.live_generation(slot),
+                        selection.clone(),
+                        refresh,
+                    );
+                    match event_loop.set_selection(kind, send_data) {
+                        Ok(token) => {
+                            app.wayland_selections
+                                .commit_announced(slot, token, offer, payload, ownership, now);
+                            Ok(())
+                        }
+                        Err(WinitSelectionError::NoFocus) => {
+                            // Wayland forbids owning a selection without a
+                            // focused seat serial; background Lisp kills must
+                            // not signal. Keep the offer locally and announce
+                            // it on the next focused-seat retry.
+                            app.wayland_selections.defer_unfocused(slot, offer, payload);
+                            tracing::debug!(
+                                "Wayland selection store deferred: no focused seat input serial yet"
+                            );
+                            Ok(())
+                        }
+                        Err(err) => Err(SelectionError::Transport {
+                            operation: SelectionOperation::Set,
+                            detail: format!("Wayland selection store: {err}"),
+                        }),
+                    }
+                }
+            }
+        }
+        None => match event_loop.clear_selection(kind) {
+            // Winit releases our sources without a serial, so the local value
+            // is cleared even while unfocused; only clearing the compositor's
+            // selection needs focus.
+            Ok(_released) => {
+                app.wayland_selections.clear(slot);
+                Ok(())
+            }
+            Err(err) => Err(SelectionError::Transport {
+                operation: SelectionOperation::Clear,
+                detail: format!("Wayland selection disown: {err}"),
+            }),
+        },
+    }
+}
+
+/// Announce any offer stored while Wayland had no focused seat serial.
+///
+/// Called when a window gains focus; a successful store replaces the pending
+/// local snapshot with the committed token-backed slot. If the compositor still
+/// has no seat serial the offer stays pending and local reads keep serving it.
+fn retry_pending_wayland_selections(
+    app: &mut RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+    now: std::time::Instant,
+) {
+    use crate::clipboard::wayland_selection::FlushPlan;
+    use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
+
+    let refresh = selection_refresh_client(app);
+    for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
+        if uses_private_primary(event_loop, &selection) {
+            continue;
+        }
+        let Ok((kind, slot)) = wayland_selection(&selection) else {
+            continue;
+        };
+        let ownership = live_wayland_ownership(event_loop, kind);
+        let FlushPlan::Announce { offer, payload } = app
+            .wayland_selections
+            .prepare_pending_flush(slot, ownership)
+        else {
+            continue;
+        };
+        let send_data = build_wayland_send_data(
+            payload.clone(),
+            app.wayland_selections.live_generation(slot),
+            selection.clone(),
+            refresh.clone(),
+        );
+        match event_loop.set_selection(kind, send_data) {
+            Ok(token) => {
+                app.wayland_selections
+                    .commit_announced(slot, token, offer, payload, ownership, now);
+            }
+            Err(SelectionError::NoFocus) => {
+                tracing::debug!(
+                    ?selection,
+                    "Wayland pending selection announce still has no focused seat serial"
+                );
+            }
+            Err(err) => {
+                tracing::debug!(
+                    ?selection,
+                    "Wayland pending selection announce skipped: {err}"
+                );
+            }
+        }
+    }
+}
+
+/// Report a selection whose compositor ownership was taken by another client or
+/// lost because our confirmed source vanished. Runs on the event-loop thread
+/// where Winit's selection state can be observed.
+fn report_wayland_selection_loss(app: &mut RenderApp, event_loop: &dyn ActiveEventLoop) {
+    let wayland = app
+        .clipboard
+        .as_ref()
+        .ok()
+        .and_then(|clipboard| clipboard.wayland_reader())
+        .is_some();
+    if !wayland {
+        return;
+    }
+    for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
+        if uses_private_primary(event_loop, &selection) {
+            continue;
+        }
+        let Ok((kind, slot)) = wayland_selection(&selection) else {
+            continue;
+        };
+        let ownership = live_wayland_ownership(event_loop, kind);
+        if let Some(offer) = app.wayland_selections.take_lost_offer(slot, ownership) {
+            app.comms
+                .send_input(crate::thread_comm::InputEvent::SelectionLost {
+                    selection: selection.clone(),
+                    generation: offer.generation(),
+                });
+        }
+    }
+}
+
+/// Emit any due trailing-edge Wayland `set_selection` re-announcement so
+/// clipboard managers and XWayland observe the settled value after a burst.
+fn flush_pending_wayland_selections(
+    app: &mut RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+    now: std::time::Instant,
+) {
+    use crate::clipboard::wayland_selection::FlushPlan;
+    use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
+
+    if !app
+        .wayland_selections
+        .next_flush_deadline()
+        .is_some_and(|deadline| now >= deadline)
+    {
+        return;
+    }
+    let refresh = selection_refresh_client(app);
+    for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
+        if uses_private_primary(event_loop, &selection) {
+            continue;
+        }
+        let Ok((kind, slot)) = wayland_selection(&selection) else {
+            continue;
+        };
+        let ownership = live_wayland_ownership(event_loop, kind);
+        let FlushPlan::Announce { offer, payload } =
+            app.wayland_selections.prepare_flush(slot, ownership, now)
+        else {
+            continue;
+        };
+        let send_data = build_wayland_send_data(
+            payload.clone(),
+            app.wayland_selections.live_generation(slot),
+            selection.clone(),
+            refresh.clone(),
+        );
+        match event_loop.set_selection(kind, send_data) {
+            Ok(token) => {
+                app.wayland_selections
+                    .commit_announced(slot, token, offer, payload, ownership, now);
+            }
+            Err(SelectionError::NoFocus) => {
+                app.wayland_selections.settle_unfocused_flush(slot, now);
+            }
+            Err(err) => {
+                tracing::debug!(
+                    ?selection,
+                    "Wayland trailing selection announce skipped: {err}"
+                );
+                app.wayland_selections.settle_unfocused_flush(slot, now);
+            }
+        }
+    }
+}
+
+/// Answer `selection` on `reply`: the local stored offer while Winit reports
+/// this process as owning `selection` on the focused seat, else the focused
+/// seat's current offer.
+fn wayland_read_selection(
+    app: &mut RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+    reader: &crate::clipboard::WinitWaylandClient,
+    selection: ClipboardSelection,
+    request: neomacs_display_protocol::SelectionRequest,
+    expires_at: std::time::Instant,
+    reply: crossbeam_channel::Sender<
+        Result<neomacs_display_protocol::SelectionReply, neomacs_display_protocol::SelectionError>,
+    >,
+) {
+    use neomacs_display_protocol::{
+        SelectionAbsence, SelectionReply, SelectionRequest, TargetList,
+    };
+    use winit::platform::wayland::ActiveEventLoopExtWayland;
+
+    let Ok((kind, slot)) = wayland_selection(&selection) else {
+        let _ = reply.send(Err(neomacs_display_protocol::SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        )));
+        return;
+    };
+    if uses_private_primary(event_loop, &selection) {
+        let _ = reply.send(Ok(app.wayland_private_primary.reply(&request)));
+        return;
+    }
+    let ownership = live_wayland_ownership(event_loop, kind);
+    if let Some(offer) = app.wayland_selections.local_offer(slot, ownership) {
+        match &request {
+            SelectionRequest::Targets => {
+                let targets = TargetList::new(
+                    offer
+                        .entries()
+                        .iter()
+                        .map(|entry| entry.advertised().clone()),
+                );
+                let _ = reply.send(Ok(SelectionReply::Targets(targets)));
+                return;
+            }
+            SelectionRequest::Timestamp => {
+                let _ = reply.send(Ok(SelectionReply::Absent(
+                    SelectionAbsence::TargetUnavailable,
+                )));
+                return;
+            }
+            SelectionRequest::Target(target) => {
+                if let Some(entry) = offer.entry_for(target) {
+                    let _ = reply.send(Ok(SelectionReply::Data(
+                        crate::clipboard::local_value_from_entry(entry, offer.decoded_text()),
+                    )));
+                    return;
+                }
+            }
+        }
+    }
+    // Not owned locally for this target: read the offer the focused seat
+    // currently shows. The pipe reader owns the transfer and applies the
+    // data-control fallback for CLIPBOARD text reads when no offer is
+    // observable.
+    let offer = event_loop.selection_offer(kind);
+    reader.start_read(selection, offer, request, expires_at, reply);
+}
+
+fn wayland_existence(
+    app: &RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+    selection: ClipboardSelection,
+) -> neomacs_display_protocol::SelectionExistence {
+    use neomacs_display_protocol::SelectionExistence;
+    use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
+
+    let Ok((kind, slot)) = wayland_selection(&selection) else {
+        return SelectionExistence::Absent;
+    };
+    if uses_private_primary(event_loop, &selection) {
+        return app.wayland_private_primary.existence();
+    }
+    match event_loop.selection_ownership(kind) {
+        SelectionOwnership::Owned(_) | SelectionOwnership::Foreign => {
+            return SelectionExistence::Present;
+        }
+        SelectionOwnership::Unobservable => {
+            if app.wayland_selections.has_local_offer(slot)
+                || event_loop.selection_offer(kind).is_some()
+            {
+                return SelectionExistence::Present;
+            }
+            return SelectionExistence::Unknown;
+        }
+        SelectionOwnership::None => {
+            if app.wayland_selections.has_pending(slot) {
+                return SelectionExistence::Present;
+            }
+        }
+    }
+    if event_loop.selection_offer(kind).is_some() {
+        SelectionExistence::Present
+    } else {
+        SelectionExistence::Absent
+    }
+}
+
+fn wayland_owner(
+    app: &RenderApp,
+    event_loop: &dyn ActiveEventLoop,
+    selection: ClipboardSelection,
+) -> neomacs_display_protocol::SelectionOwner {
+    use neomacs_display_protocol::SelectionOwner;
+    use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
+
+    let Ok((kind, slot)) = wayland_selection(&selection) else {
+        return SelectionOwner::Unknown;
+    };
+    if uses_private_primary(event_loop, &selection) {
+        return app.wayland_private_primary.owner();
+    }
+    match event_loop.selection_ownership(kind) {
+        SelectionOwnership::Owned(_) => SelectionOwner::ThisProcess,
+        SelectionOwnership::Foreign => SelectionOwner::OtherProcess,
+        SelectionOwnership::None => {
+            if app.wayland_selections.has_pending(slot) {
+                SelectionOwner::ThisProcess
+            } else {
+                SelectionOwner::None
+            }
+        }
+        SelectionOwnership::Unobservable => {
+            if app.wayland_selections.has_local_offer(slot) {
+                SelectionOwner::ThisProcess
+            } else {
+                SelectionOwner::Unknown
+            }
+        }
+    }
+}
+
+/// True when the compositor advertises no PRIMARY protocol, so PRIMARY is
+/// process-local as in GTK3 / GNU `pgtkselect.c` on the same compositor.
+fn uses_private_primary(event_loop: &dyn ActiveEventLoop, selection: &ClipboardSelection) -> bool {
+    use winit::platform::wayland::{ActiveEventLoopExtWayland, Selection};
+
+    selection.is_primary() && !event_loop.selection_supported(Selection::Primary)
+}
+
 fn wayland_selection(
     selection: &ClipboardSelection,
 ) -> Result<
@@ -634,7 +530,6 @@ fn wayland_selection(
     Ok((kind, slot))
 }
 
-#[cfg(target_os = "linux")]
 fn live_wayland_ownership(
     event_loop: &dyn ActiveEventLoop,
     kind: winit::platform::wayland::Selection,
@@ -652,7 +547,6 @@ fn live_wayland_ownership(
 
 /// Drain Winit's outgoing selection settlement events into the Wayland
 /// selection state machine.
-#[cfg(target_os = "linux")]
 fn drain_wayland_selection_events(
     selections: &mut crate::clipboard::wayland_selection::WaylandSelectionState<
         winit::platform::wayland::SelectionToken,
@@ -677,7 +571,6 @@ fn drain_wayland_selection_events(
     }
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Debug)]
 struct WaylandSendData {
     payload: crate::clipboard::wayland_selection::LiveSelectionPayload,
@@ -687,7 +580,6 @@ struct WaylandSendData {
     refresh: crate::clipboard::SelectionRefreshClient,
 }
 
-#[cfg(target_os = "linux")]
 impl winit::data_transfer::DataTransfer for WaylandSendData {
     fn for_each_available_type<'this>(
         &'this self,
@@ -703,14 +595,12 @@ impl winit::data_transfer::DataTransfer for WaylandSendData {
     }
 }
 
-#[cfg(target_os = "linux")]
 enum OfferServeResult {
     Data(std::sync::Arc<[u8]>),
     TargetUnavailable,
     RefreshFailed,
 }
 
-#[cfg(target_os = "linux")]
 impl winit::data_transfer::DataTransferSend for WaylandSendData {
     fn data_for_type(
         &self,
@@ -726,7 +616,6 @@ impl winit::data_transfer::DataTransferSend for WaylandSendData {
     }
 }
 
-#[cfg(target_os = "linux")]
 impl WaylandSendData {
     fn serve_offer(
         &self,
@@ -752,7 +641,6 @@ impl WaylandSendData {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn serve_offer_bytes(
     offer: &neomacs_display_protocol::SelectionOfferData,
     requested: &dyn winit::data_transfer::TransferType,
@@ -811,7 +699,6 @@ fn serve_offer_bytes(
     })
 }
 
-#[cfg(target_os = "linux")]
 fn build_wayland_send_data(
     payload: crate::clipboard::wayland_selection::LiveSelectionPayload,
     current_generation: crate::clipboard::wayland_selection::LiveSelectionGeneration,
@@ -832,7 +719,7 @@ fn build_wayland_send_data(
     })
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::clipboard::wayland_selection::{LiveOwnership, WaylandSelectionState, WaylandSlot};
