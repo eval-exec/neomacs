@@ -124,7 +124,7 @@ mod native {
                 let scale_factor = screen.backingScaleFactor();
                 let (mm_width, mm_height) = screen_display_id(&screen)
                     .and_then(|display_id| {
-                        crate::render_thread::lifecycle::query_macos_monitor_mm(u64::from(
+                        crate::render_thread::lifecycle::query_monitor_mm_by_native_id(u64::from(
                             display_id,
                         ))
                     })

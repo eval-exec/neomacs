@@ -350,8 +350,7 @@ struct StartingApp<F> {
     phase: Phase<F>,
     shared_monitors: SharedMonitorInfo,
     monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate,
-    #[cfg(target_os = "linux")]
-    linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker,
+    monitor_tracker: super::lifecycle::PlatformMonitorTracker,
     #[cfg(target_os = "macos")]
     screen_parameters_observer: Option<super::macos_monitors::ScreenParametersObserverHandle>,
     can_create_surfaces: bool,
@@ -434,8 +433,7 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
             {
                 let snapshot = RenderApp::collect_monitor_snapshot_with_tracker(
                     event_loop,
-                    #[cfg(target_os = "linux")]
-                    &mut self.linux_monitor_tracker,
+                    &mut self.monitor_tracker,
                 );
                 super::lifecycle::publish_monitor_snapshot(&self.shared_monitors, &snapshot);
             }
@@ -527,10 +525,7 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
                     &mut self.monitor_refresh_gate,
                     super::monitor_tracker::MonitorRefreshGate::for_platform(),
                 );
-                #[cfg(target_os = "linux")]
-                {
-                    app.linux_monitor_tracker = std::mem::take(&mut self.linux_monitor_tracker);
-                }
+                app.monitor_tracker = std::mem::take(&mut self.monitor_tracker);
                 app.can_create_surfaces(event_loop);
                 self.evaluator = evaluator;
                 self.phase = Phase::Running(app);
@@ -600,8 +595,7 @@ pub(super) fn run(
         },
         shared_monitors,
         monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate::for_platform(),
-        #[cfg(target_os = "linux")]
-        linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker::default(),
+        monitor_tracker: super::lifecycle::PlatformMonitorTracker::default(),
         #[cfg(target_os = "macos")]
         screen_parameters_observer: None,
         can_create_surfaces: false,

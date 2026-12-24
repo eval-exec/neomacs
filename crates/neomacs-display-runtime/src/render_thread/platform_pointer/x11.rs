@@ -42,10 +42,10 @@ impl X11RootPoint {
 mod native {
     use super::super::{AbsolutePointerPoint, PointerWarpOutcome};
     use super::X11RootPoint;
-    use crate::render_thread::lifecycle::LinuxMonitorTracker;
+    use crate::render_thread::lifecycle::PlatformMonitorTracker;
 
     pub(in super::super) fn query_pointer(
-        tracker: &mut LinuxMonitorTracker,
+        tracker: &mut PlatformMonitorTracker,
         screen: Option<usize>,
     ) -> Option<AbsolutePointerPoint> {
         let x11 = tracker.x11_tracker_for_x11_window()?;
@@ -54,7 +54,7 @@ mod native {
     }
 
     pub(in super::super) fn query_pointer_if_connected(
-        tracker: &LinuxMonitorTracker,
+        tracker: &PlatformMonitorTracker,
     ) -> Option<AbsolutePointerPoint> {
         let x11 = tracker.existing_x11_tracker()?;
         let (x, y) = x11.query_root_pointer(None)?;
@@ -62,7 +62,7 @@ mod native {
     }
 
     pub(in super::super) fn warp_pointer(
-        tracker: &mut LinuxMonitorTracker,
+        tracker: &mut PlatformMonitorTracker,
         screen: Option<usize>,
         pos: AbsolutePointerPoint,
     ) -> PointerWarpOutcome {
@@ -80,7 +80,7 @@ mod native {
     }
 
     pub(in super::super) fn warp_pointer_if_connected(
-        tracker: &LinuxMonitorTracker,
+        tracker: &PlatformMonitorTracker,
         pos: AbsolutePointerPoint,
     ) -> PointerWarpOutcome {
         let Some(point) = X11RootPoint::from_emacs(pos) else {
@@ -143,7 +143,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn live_x11_warp_and_query_roundtrip_on_xvfb() {
-        use crate::render_thread::lifecycle::LinuxMonitorTracker;
+        use crate::render_thread::lifecycle::PlatformMonitorTracker;
         use crate::render_thread::x11_monitors::X11MonitorTracker;
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -165,7 +165,7 @@ mod tests {
         }
 
         let x11 = X11MonitorTracker::connect(Some(display_str)).expect("X11MonitorTracker");
-        let mut tracker = LinuxMonitorTracker::X11(x11);
+        let mut tracker = PlatformMonitorTracker::from_x11(x11);
 
         let target = AbsolutePointerPoint { x: 17, y: 23 };
         assert_eq!(
