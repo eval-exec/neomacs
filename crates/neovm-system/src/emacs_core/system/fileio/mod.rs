@@ -9,18 +9,8 @@ use neovm_value::args::LispArgsExt;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{expect_args, expect_fixnum, expect_max_args, expect_min_args};
 use std::collections::{HashMap, VecDeque};
-#[cfg(unix)]
-use std::ffi::CString;
-// The Apple ACL arms (`native_get_file_acl`) copy `acl_to_text`'s
-// NUL-terminated buffer with `CStr::from_ptr`; the import moved out of the
-// file when fileio was extracted, leaving the target_vendor = "apple" code
-// without the type on macOS.
-#[cfg(target_vendor = "apple")]
-use std::ffi::CStr;
 use std::fs;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -61,11 +51,10 @@ use neovm_eval::emacs_core::eval::data::file_name_expand::{
     expand_file_name_bytes_with_home, fallback_root_default_directory, file_name_lisp_from_bytes,
     lisp_file_name_absolute_system_p,
 };
-#[cfg(windows)]
-use neovm_value::system_vocab::file_names::dostounix_filename_bytes;
 
 #[cfg(unix)]
 pub(crate) mod directory_stream;
+mod sys;
 
 // ===========================================================================
 // Path operations (pure, no evaluator needed)
@@ -297,14 +286,7 @@ pub fn directory_name_p(name: &str) -> bool {
 }
 
 fn file_name_directory_separator_byte(byte: u8) -> bool {
-    #[cfg(windows)]
-    {
-        byte == b'/' || byte == b'\\'
-    }
-    #[cfg(not(windows))]
-    {
-        byte == b'/'
-    }
+    sys::is_directory_separator_byte(byte)
 }
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -313,11 +295,8 @@ static DEFAULT_FILE_MODE_MASK_INIT: Once = Once::new();
 
 fn init_default_file_mode_mask() {
     DEFAULT_FILE_MODE_MASK_INIT.call_once(|| {
-        #[cfg(unix)]
-        unsafe {
-            let old = libc::umask(0);
-            libc::umask(old);
-            DEFAULT_FILE_MODE_MASK.store(old as u32, Ordering::Relaxed);
+        if let Some(old) = sys::query_process_umask() {
+            DEFAULT_FILE_MODE_MASK.store(old, Ordering::Relaxed);
         }
     });
 }
@@ -342,44 +321,7 @@ pub fn file_readable_p(filename: &str) -> bool {
 /// The tuple layout matches Emacs `file-system-info`:
 /// `(TOTAL-BYTES FREE-BYTES AVAILABLE-BYTES)`.
 fn file_system_info_path(path: &Path) -> std::io::Result<(i64, i64, i64)> {
-    #[cfg(unix)]
-    {
-        fn saturating_i64(v: u128) -> i64 {
-            if v > i64::MAX as u128 {
-                i64::MAX
-            } else {
-                v as i64
-            }
-        }
-
-        let c_path = path_to_cstring(path).map_err(|_| {
-            std::io::Error::new(ErrorKind::InvalidInput, "embedded NUL in file name")
-        })?;
-        let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statvfs(c_path.as_ptr(), &mut stats as *mut libc::statvfs) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-
-        let block_size = if stats.f_frsize > 0 {
-            stats.f_frsize as u128
-        } else {
-            stats.f_bsize as u128
-        };
-        let total = (stats.f_blocks as u128) * block_size;
-        let free = (stats.f_bfree as u128) * block_size;
-        let available = (stats.f_bavail as u128) * block_size;
-        Ok((
-            saturating_i64(total),
-            saturating_i64(free),
-            saturating_i64(available),
-        ))
-    }
-
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok((0, 0, 0))
-    }
+    sys::file_system_info(path)
 }
 
 /// Return true if FILENAME is a directory.
@@ -586,13 +528,7 @@ fn write_bytes_to_file_with_mode(
 ) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(creation_mode);
-    }
-    #[cfg(not(unix))]
-    let _ = creation_mode;
+    sys::apply_open_creation_mode(&mut options, creation_mode);
     match mode {
         FileWriteMode::Truncate => {
             options.create(true).truncate(true);
@@ -624,97 +560,28 @@ fn write_bytes_to_file_with_mode(
 // Directory operations
 // ===========================================================================
 
-#[cfg(not(unix))]
-fn read_directory_names_lisp(
-    dir: &neovm_value::heap_types::LispString,
-) -> Result<Vec<neovm_value::heap_types::LispString>, DirectoryFilesError> {
-    let entries =
-        fs::read_dir(lisp_file_name_to_path_buf(dir)).map_err(|e| DirectoryFilesError::Io {
-            action: "Opening directory",
-            err: e,
-        })?;
-    let mut names = vec![
-        neovm_value::heap_types::LispString::from_unibyte(b".".to_vec()),
-        neovm_value::heap_types::LispString::from_unibyte(b"..".to_vec()),
-    ];
-    for entry in entries {
-        let entry = entry.map_err(|e| DirectoryFilesError::Io {
-            action: "Reading directory entry",
-            err: e,
-        })?;
-        // Keep the host entry bytes intact here.  Public directory primitives
-        // apply GNU's DECODE_FILE step before matching or returning names.
-        names.push(path_to_lisp_file_name(Path::new(&entry.file_name())));
-    }
-    Ok(names)
-}
-
-/// A directory scan owns its stream and filename for this invocation only.
+/// A directory scan owns its platform stream or entry list for this invocation only.
 /// Unix keeps native dot positions; other platforms preserve their host reader.
 #[doc(hidden)]
 pub struct DirectoryNameSource {
-    directory: LispString,
-    #[cfg(unix)]
-    stream: directory_stream::DirectoryStream,
-    #[cfg(not(unix))]
-    names: std::vec::IntoIter<LispString>,
+    reader: sys::DirectoryNameReader,
 }
+
 impl DirectoryNameSource {
     pub fn open(directory: &LispString) -> Result<Self, Flow> {
-        #[cfg(unix)]
-        let stream =
-            directory_stream::DirectoryStream::open(&lisp_file_name_to_path_buf(directory))
-                .map_err(|error| {
-                    let (action, err) = error.into_parts();
-                    signal_file_action_error_value(
-                        err,
-                        action,
-                        Value::heap_string(directory.clone()),
-                    )
-                })?;
-        #[cfg(not(unix))]
-        let names = read_directory_names_lisp(directory)
-            .map_err(|err| signal_directory_files_error(err, directory))?
-            .into_iter();
         Ok(Self {
-            directory: directory.clone(),
-            #[cfg(unix)]
-            stream,
-            #[cfg(not(unix))]
-            names,
+            reader: sys::DirectoryNameReader::open(directory)?,
         })
     }
+
     pub fn next_name(&mut self, ctx: &mut Context) -> Result<Option<LispString>, Flow> {
-        #[cfg(unix)]
-        {
-            self.stream
-                .next_name(|| ctx.maybe_quit())
-                .map_err(|err| match err {
-                    directory_stream::DirectoryNextError::Quit(flow) => flow,
-                    directory_stream::DirectoryNextError::Io(err) => {
-                        signal_file_action_error_value(
-                            err,
-                            "Reading directory",
-                            Value::heap_string(self.directory.clone()),
-                        )
-                    }
-                })
-        }
-        #[cfg(not(unix))]
-        {
-            Ok(self.names.next())
-        }
+        self.reader.next_name(ctx)
     }
 }
 
 #[derive(Debug)]
 enum DirectoryFilesError {
     Flow(Flow),
-    #[cfg(not(unix))]
-    Io {
-        action: &'static str,
-        err: std::io::Error,
-    },
     InvalidRegexp(String),
     MatchSyntax(neovm_eval::emacs_core::builtins::search::FastStringMatchError),
 }
@@ -968,32 +835,7 @@ fn copy_symlink(from_path: &Path, to_path: &Path) -> std::io::Result<()> {
     if fs::symlink_metadata(to_path).is_ok() {
         let _ = fs::remove_file(to_path).or_else(|_| fs::remove_dir_all(to_path));
     }
-    #[cfg(unix)]
-    {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
-        )]
-        std::os::unix::fs::symlink(&target, to_path)
-    }
-    #[cfg(windows)]
-    {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "GNU file or process primitive: creates the user-named symbolic link with GNU semantics; not the artifact seam."
-        )]
-        let link = if fs::metadata(from_path).map(|m| m.is_dir()).unwrap_or(false) {
-            std::os::windows::fs::symlink_dir(&target, to_path)
-        } else {
-            std::os::windows::fs::symlink_file(&target, to_path)
-        };
-        link
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = target;
-        Err(std::io::Error::from(ErrorKind::Unsupported))
-    }
+    sys::copy_symlink_target(from_path, &target, to_path)
 }
 
 /// Recursively copy directory `from` to `to`, preserving directory permissions,
@@ -1061,40 +903,7 @@ pub struct LstatFileIdentity {
 
 /// Query lstat identity (`nlinks`, `inode`, `device`) without following symlinks.
 pub fn lstat_file_identity(path: &Path, sym_meta: &fs::Metadata) -> LstatFileIdentity {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let _ = path;
-        LstatFileIdentity {
-            nlinks: sym_meta.nlink(),
-            inode: sym_meta.ino(),
-            device: sym_meta.dev(),
-        }
-    }
-    #[cfg(windows)]
-    {
-        let _ = sym_meta;
-        crate::emacs_core::w32::filesystem::lstat_identity(path)
-            .map(|id| LstatFileIdentity {
-                nlinks: id.nlinks,
-                inode: id.inode,
-                device: id.device,
-            })
-            .unwrap_or(LstatFileIdentity {
-                nlinks: 1,
-                inode: 0,
-                device: 0,
-            })
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (path, sym_meta);
-        LstatFileIdentity {
-            nlinks: 1,
-            inode: 0,
-            device: 0,
-        }
-    }
+    sys::lstat_file_identity(path, sym_meta)
 }
 
 /// Return file attributes for FILENAME, or None if the file doesn't exist.
@@ -1108,33 +917,13 @@ pub fn file_attributes(filename: &str) -> Option<FileAttributes> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs_f64());
 
-    #[cfg(unix)]
-    let modes = {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode()
-    };
-    #[cfg(not(unix))]
-    let modes = if meta.permissions().readonly() {
-        0o444
-    } else {
-        0o644
-    };
-
-    #[cfg(unix)]
-    let nlinks = {
-        use std::os::unix::fs::MetadataExt;
-        meta.nlink()
-    };
-    #[cfg(not(unix))]
-    let nlinks = 1;
-
     Some(FileAttributes {
         size: meta.len(),
-        nlinks,
+        nlinks: sys::metadata_nlinks(&meta),
         is_dir: meta.is_dir(),
         is_symlink: symlink_meta.is_some_and(|m| m.file_type().is_symlink()),
         modified,
-        modes,
+        modes: sys::metadata_modes(&meta),
     })
 }
 
@@ -1258,19 +1047,7 @@ fn lisp_file_name_directory(
             &file_name_lisp_from_bytes(bytes[..=pos].to_vec(), filename.is_multibyte()),
         ));
     }
-    // GNU `file_name_directory` (fileio.c) treats the drive `:` as a directory
-    // boundary under DOS_NT: the directory of a drive-relative name (`c:` or
-    // `c:foo`, with no slash) is the drive `c:`, so it never returns nil for one.
-    // Without this, walking such a path up to the bare drive -- e.g.
-    // `org-persist--check-write-access`'s parent loop -- evaluates
-    // `(directory-file-name (file-name-directory "c:"))` and signals
-    // `wrong-type-argument stringp,nil`, which broke byte-compiling org on
-    // Windows.  Mirrors the windows drive branch already in
-    // `lisp_directory_file_name`.
-    #[cfg(windows)]
-    if matches!(bytes, [drive, b':', ..] if drive.is_ascii_alphabetic()) {
-        let mut drive_bytes = bytes[..2].to_vec();
-        dostounix_filename_bytes(&mut drive_bytes);
+    if let Some(drive_bytes) = sys::drive_prefix_directory(bytes) {
         return Some(file_name_lisp_from_bytes(
             drive_bytes,
             filename.is_multibyte(),
@@ -1279,26 +1056,15 @@ fn lisp_file_name_directory(
     None
 }
 
-#[cfg(windows)]
 fn lisp_file_name_normalize_directory_separators(
     filename: &neovm_value::heap_types::LispString,
 ) -> neovm_value::heap_types::LispString {
-    // GNU's Ffile_name_directory always builds a fresh string
-    // (`make_specified_string`) and runs `dostounix_filename` under DOS_NT
-    // (src/fileio.c:480-500), so text properties never leak and both drive
-    // letter casing and separators are normalized.
+    // GNU's Ffile_name_directory allocates (`make_specified_string`), so text
+    // properties never leak, and under DOS_NT normalizes drive letter casing
+    // and separators via `dostounix_filename`.
     let mut bytes = filename.as_bytes().to_vec();
-    dostounix_filename_bytes(&mut bytes);
+    sys::normalize_directory_separators(&mut bytes);
     file_name_lisp_from_bytes(bytes, filename.is_multibyte())
-}
-
-#[cfg(not(windows))]
-fn lisp_file_name_normalize_directory_separators(
-    filename: &neovm_value::heap_types::LispString,
-) -> neovm_value::heap_types::LispString {
-    // Ffile_name_directory allocates (`make_specified_string`); do not leak
-    // the input's text properties through a clone.
-    file_name_lisp_from_bytes(filename.as_bytes().to_vec(), filename.is_multibyte())
 }
 
 fn lisp_file_name_nondirectory(
@@ -1341,8 +1107,7 @@ fn lisp_file_name_as_directory(
     {
         bytes.push(b'/');
     }
-    #[cfg(windows)]
-    dostounix_filename_bytes(&mut bytes);
+    sys::normalize_directory_separators(&mut bytes);
     file_name_lisp_from_bytes(bytes, filename.is_multibyte())
 }
 
@@ -1364,20 +1129,14 @@ fn lisp_directory_file_name(
         && file_name_directory_separator_byte(bytes[1]))
     {
         while srclen > 1
-            && !(cfg!(windows) && srclen > 2 && bytes[srclen - 2] == b':')
+            && !sys::is_drive_root_slash(bytes, srclen)
             && file_name_directory_separator_byte(bytes[srclen - 1])
         {
             srclen -= 1;
         }
     }
-    #[cfg(windows)]
-    let out = {
-        let mut out = bytes[..srclen].to_vec();
-        dostounix_filename_bytes(&mut out);
-        out
-    };
-    #[cfg(not(windows))]
-    let out = bytes[..srclen].to_vec();
+    let mut out = bytes[..srclen].to_vec();
+    sys::normalize_directory_separators(&mut out);
     file_name_lisp_from_bytes(out, filename.is_multibyte())
 }
 
@@ -1615,11 +1374,7 @@ impl TempCreateKind {
 fn private_temp_file_open_options() -> fs::OpenOptions {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    sys::apply_open_creation_mode(&mut options, 0o600);
     options
 }
 
@@ -1629,15 +1384,7 @@ fn private_temp_file_open_options() -> fs::OpenOptions {
 /// before umask.  On Unix we mirror that explicit 0700 mode; other platforms
 /// fall back to `fs::create_dir`.
 fn create_private_temp_dir(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new().mode(0o700).create(path)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir(path)
-    }
+    sys::create_dir_with_mode(path, 0o700)
 }
 
 fn make_temp_file_internal_impl(
@@ -1826,35 +1573,7 @@ fn make_temp_name_suffix() -> String {
 // absolute spelling needs no normalization. Equal output bytes do not imply
 // this path: Unix /.. is normalized into a fresh string with the same bytes.
 fn expand_file_name_can_return_working_name(bytes: &[u8]) -> bool {
-    #[cfg(windows)]
-    {
-        // DOS_NT additionally handles drive/UNC, /: escape, separator and
-        // downcase rules. Keep the existing allocating Windows native path;
-        // a Unix spelling predicate cannot establish its identity contract.
-        let _ = bytes;
-        false
-    }
-    #[cfg(not(windows))]
-    {
-        if bytes.first() != Some(&b'/') {
-            return false;
-        }
-        for (index, byte) in bytes.iter().enumerate() {
-            if *byte != b'/' {
-                continue;
-            }
-            let rest = &bytes[index + 1..];
-            if rest == b"."
-                || rest.starts_with(b"./")
-                || rest == b".."
-                || rest.starts_with(b"../")
-                || (rest.first() == Some(&b'/') && (index != 0 || rest.get(1) == Some(&b'/')))
-            {
-                return false;
-            }
-        }
-        true
-    }
+    sys::expand_file_name_can_return_working_name(bytes)
 }
 
 /// `(expand-file-name NAME &optional DEFAULT-DIRECTORY)` — falls back
@@ -2001,8 +1720,7 @@ pub fn builtin_expand_file_name(eval: &mut Context, args: &[Value]) -> EvalResul
             };
             let result = Value::heap_string(file_name_lisp_from_bytes(bytes, multibyte));
             eval.push_specpdl_root(result);
-            #[cfg(not(windows))]
-            {
+            if sys::SHOULD_REDISPATCH_EXPANDED_HANDLER {
                 // A newly canonical spelling can acquire a handler even
                 // though NAME and its default directory had none. Windows
                 // retains its old allocating path until its distinct native
@@ -2323,20 +2041,15 @@ pub(crate) fn builtin_substitute_in_file_name(eval: &mut Context, args: &[Value]
     // GNU `Fsubstitute_in_file_name` (src/fileio.c:2092-2124): normalize
     // separators and drive letter via `dostounix_filename` under DOS_NT before
     // checking embedded absolute names or invoking `substitute-env-in-file-name`.
-    #[cfg(windows)]
-    let (filename, working_arg) = {
-        let mut normalized = filename.as_bytes().to_vec();
-        dostounix_filename_bytes(&mut normalized);
-        if normalized != filename.as_bytes() {
-            let ls = file_name_lisp_from_bytes(normalized, filename.is_multibyte());
-            let val = Value::heap_string(ls.clone());
-            (ls, val)
-        } else {
-            (filename, args[0])
-        }
+    let (filename, working_arg) = if let Some(normalized) =
+        sys::normalize_directory_separators_if_changed(filename.as_bytes())
+    {
+        let ls = file_name_lisp_from_bytes(normalized, filename.is_multibyte());
+        let val = Value::heap_string(ls.clone());
+        (ls, val)
+    } else {
+        (filename, args[0])
     };
-    #[cfg(not(windows))]
-    let working_arg = args[0];
 
     if let Some(idx) = embedded_absfilename_start(filename.as_bytes()) {
         let suffix =
@@ -2475,15 +2188,8 @@ fn signal_file_io_path(err: std::io::Error, action: &str, path: &str) -> Flow {
     signal_file_io_error(err, format!("{action} {path}"))
 }
 
-fn signal_directory_files_error(
-    err: DirectoryFilesError,
-    _dir: &neovm_value::heap_types::LispString,
-) -> Flow {
+fn signal_directory_files_error(err: DirectoryFilesError) -> Flow {
     match err {
-        #[cfg(not(unix))]
-        DirectoryFilesError::Io { action, err } => {
-            signal_file_action_error_value(err, action, Value::heap_string(_dir.clone()))
-        }
         DirectoryFilesError::Flow(flow) => flow,
         DirectoryFilesError::InvalidRegexp(msg) => {
             signal(LispCondition::InvalidRegexp, vec![Value::string(msg)])
@@ -2648,127 +2354,28 @@ fn dispatch_expanded_file_handler(
     )
 }
 
-#[cfg(unix)]
-fn path_to_cstring(path: &Path) -> Result<CString, std::ffi::NulError> {
-    CString::new(path.as_os_str().as_bytes())
-}
-
 fn file_exists_path(path: &Path) -> bool {
     path.exists()
 }
 
 fn file_readable_path(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        let Ok(c_path) = path_to_cstring(path) else {
-            return false;
-        };
-        unsafe { libc::access(c_path.as_ptr(), libc::R_OK) == 0 }
-    }
-
-    #[cfg(not(unix))]
-    {
-        // GNU's Windows faccessat(R_OK) checks file attributes, so directories
-        // are readable even though opening them as regular files fails.
-        fs::metadata(path).is_ok()
-    }
+    sys::file_readable(path)
 }
 
 fn file_writable_path(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        let Ok(c_path) = path_to_cstring(path) else {
-            return false;
-        };
-        if unsafe { libc::access(c_path.as_ptr(), libc::W_OK) == 0 } {
-            return true;
-        }
-        if std::io::Error::last_os_error().kind() != ErrorKind::NotFound {
-            return false;
-        }
-        let Some(parent) = path.parent() else {
-            return false;
-        };
-        let Ok(c_parent) = path_to_cstring(parent) else {
-            return false;
-        };
-        let mode = libc::W_OK | libc::X_OK;
-        unsafe { libc::access(c_parent.as_ptr(), mode) == 0 }
-    }
-
-    #[cfg(not(unix))]
-    {
-        match fs::metadata(path) {
-            // GNU's Windows faccessat(W_OK) is an attribute query: content
-            // writability is denied only by FILE_ATTRIBUTE_READONLY.  In
-            // particular, a directory must not be opened as a regular file.
-            Ok(metadata) => !metadata.permissions().readonly(),
-            // If FILENAME does not exist, GNU asks whether its parent is a
-            // directory.  The parent's read-only attribute does not control
-            // whether entries can be created within a Windows directory.
-            Err(err) if err.kind() == ErrorKind::NotFound => {
-                path.parent().is_some_and(Path::is_dir)
-            }
-            Err(_) => false,
-        }
-    }
+    sys::file_writable(path)
 }
 
 pub(crate) fn file_accessible_directory_path(path: &Path) -> bool {
-    if !path.is_dir() {
-        return false;
-    }
-
-    #[cfg(unix)]
-    {
-        let Ok(c_path) = path_to_cstring(path) else {
-            return false;
-        };
-        let mode = libc::R_OK | libc::X_OK;
-        unsafe { libc::access(c_path.as_ptr(), mode) == 0 }
-    }
-
-    #[cfg(not(unix))]
-    {
-        fs::read_dir(path).is_ok()
-    }
+    sys::file_accessible_directory(path)
 }
 
 fn file_executable_path(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        let Ok(c_path) = path_to_cstring(path) else {
-            return false;
-        };
-        unsafe { libc::access(c_path.as_ptr(), libc::X_OK) == 0 }
-    }
-
-    #[cfg(not(unix))]
-    {
-        path.exists()
-    }
+    sys::file_executable(path)
 }
 
 fn access_file_path(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        let c_path = path_to_cstring(path).map_err(|err| {
-            std::io::Error::new(
-                ErrorKind::InvalidInput,
-                format!("embedded NUL in file name: {err}"),
-            )
-        })?;
-        if unsafe { libc::access(c_path.as_ptr(), libc::R_OK) == 0 } {
-            Ok(())
-        } else {
-            Err(std::io::Error::last_os_error())
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        fs::File::open(path).map(|_| ())
-    }
+    sys::access_file(path)
 }
 
 fn file_directory_path(path: &Path) -> bool {
@@ -2779,88 +2386,8 @@ fn file_regular_path(path: &Path) -> bool {
     path.is_file()
 }
 
-/// GNU `file_name_case_insensitive_err` (src/fileio.c:2647-2686).
-///
-/// `Some(true)`/`Some(false)` are GNU's `-1`/`0` answers; `None` is GNU's
-/// `1`, "no answer for this path, climb to the parent and ask again".
-#[cfg(target_vendor = "apple")]
-fn file_name_case_insensitive_probe(path: &Path) -> Option<bool> {
-    use std::os::unix::ffi::OsStrExt;
-    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    // SAFETY: `c_path` is a valid NUL-terminated path and pathconf only reads
-    // it.
-    let result = unsafe { libc::pathconf(c_path.as_ptr(), libc::_PC_CASE_SENSITIVE) };
-    if result >= 0 {
-        // GNU: `return - (res == 0)` -- 0 means case-insensitive.
-        return Some(result == 0);
-    }
-    if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINVAL) {
-        // The file system could not answer; GNU assumes case-sensitivity on
-        // macOS when the probe is inconclusive.
-        Some(false)
-    } else {
-        None
-    }
-}
-
-/// GNU's platform fallback when the C library cannot answer:
-/// case-sensitive on every non-DOS system, insensitive on Windows.
-#[cfg(not(target_vendor = "apple"))]
-fn file_name_case_insensitive_probe(_path: &Path) -> Option<bool> {
-    Some(cfg!(windows))
-}
-
 fn file_name_case_insensitive_path(path: &Path) -> bool {
-    let mut probe = path.to_path_buf();
-    loop {
-        match file_name_case_insensitive_probe(&probe) {
-            Some(answer) => return answer,
-            None => {
-                let Some(parent) = case_probe_parent(&probe) else {
-                    return false;
-                };
-                if parent == probe {
-                    return false;
-                }
-                probe = parent;
-            }
-        }
-    }
-}
-
-/// GNU `Ffile_name_directory` (src/fileio.c) as the case probe's climb uses
-/// it: the directory part of `path`, keeping its trailing separator.
-///
-/// A name that already ends in a separator IS its own directory part, so GNU
-/// returns it unchanged and `file-name-case-insensitive-p`'s climb stops on
-/// its `parent == filename` guard.  This is observable: on Darwin a missing
-/// path reached through a directory form answers nil, while the same path
-/// without the trailing separator climbs to the existing parent and answers
-/// that filesystem's case behavior.
-#[cfg(target_vendor = "apple")]
-fn case_probe_parent(path: &Path) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let bytes = path.as_os_str().as_bytes();
-    if bytes.is_empty() {
-        return None;
-    }
-    if bytes.last() == Some(&b'/') {
-        // The filesystem root is its own directory part; report no parent so
-        // the caller's fixed-point guard terminates the climb.
-        return path.parent().map(|_| path.to_path_buf());
-    }
-    let separator = bytes.iter().rposition(|byte| *byte == b'/')?;
-    Some(PathBuf::from(std::ffi::OsStr::from_bytes(
-        &bytes[..separator + 1],
-    )))
-}
-
-/// The non-Apple probe always answers (GNU compiles the climb only with
-/// `_PC_CASE_INSENSITIVE`/`_PC_CASE_SENSITIVE`, i.e. Cygwin and macOS), so the
-/// parent step is unreachable there.
-#[cfg(not(target_vendor = "apple"))]
-fn case_probe_parent(_path: &Path) -> Option<PathBuf> {
-    None
+    sys::file_name_case_insensitive(path)
 }
 
 fn file_modes_path(path: &Path, nofollow: bool) -> Option<u32> {
@@ -2875,68 +2402,11 @@ fn stat_file_modes(path: &Path, nofollow: bool) -> std::io::Result<u32> {
     } else {
         fs::metadata(path)?
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        Ok(meta.permissions().mode() & 0o7777)
-    }
-    #[cfg(not(unix))]
-    {
-        Ok(if meta.permissions().readonly() {
-            0o444
-        } else {
-            0o644
-        })
-    }
+    Ok(sys::metadata_permission_bits(&meta))
 }
 
 fn set_file_modes_path(path: &Path, mode: i64, nofollow: bool) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if nofollow {
-            let c_path = path_to_cstring(path).map_err(|err| {
-                std::io::Error::new(
-                    ErrorKind::InvalidInput,
-                    format!("embedded NUL in file name: {err}"),
-                )
-            })?;
-            let result = unsafe {
-                libc::fchmodat(
-                    libc::AT_FDCWD,
-                    c_path.as_ptr(),
-                    (mode as libc::mode_t) & 0o7777,
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
-            };
-            if result == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error())
-            }
-        } else {
-            fs::set_permissions(path, fs::Permissions::from_mode((mode as u32) & 0o7777))
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        let _ = nofollow;
-        let mut perms = fs::metadata(path)?.permissions();
-        let writable = (mode & 0o222) != 0;
-        perms.set_readonly(!writable);
-        fs::set_permissions(path, perms)
-    }
-}
-
-#[cfg(not(unix))]
-fn build_file_times(timestamp: Option<UnixTimestamp>) -> std::io::Result<std::fs::FileTimes> {
-    let t = match timestamp {
-        Some(timestamp) => std::time::SystemTime::try_from(timestamp)
-            .map_err(|error| std::io::Error::new(ErrorKind::InvalidInput, error))?,
-        None => std::time::SystemTime::now(),
-    };
-    Ok(std::fs::FileTimes::new().set_accessed(t).set_modified(t))
+    sys::set_file_modes(path, mode, nofollow)
 }
 
 /// Whether timestamp updates follow a symbolic link or update the link itself.
@@ -2967,101 +2437,7 @@ fn set_file_times_path(
     timestamp: Option<UnixTimestamp>,
     symlinks: FileTimeSymlinks,
 ) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
-            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
-        };
-
-        // GNU's w32 utimensat replacement requests metadata write access,
-        // not GENERIC_WRITE (src/w32.c:5998-6034).  That distinction lets
-        // `set-file-times' work on a read-only file without racing another
-        // observer by temporarily changing its attributes.  OpenOptionsExt is
-        // a safe wrapper around the same CreateFileW contract.
-        let flags = match symlinks {
-            FileTimeSymlinks::Follow => FILE_FLAG_BACKUP_SEMANTICS,
-            FileTimeSymlinks::NoFollow => FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        };
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "GNU set-file-times on Windows: opens the user-named path for a FILE_WRITE_ATTRIBUTES metadata update; not an artifact publication."
-        )]
-        let file = fs::OpenOptions::new()
-            .access_mode(FILE_WRITE_ATTRIBUTES)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-            .custom_flags(flags)
-            .open(path)?;
-        return file.set_times(build_file_times(timestamp)?);
-    }
-
-    #[cfg(unix)]
-    {
-        let c_path = path_to_cstring(path).map_err(|_| {
-            std::io::Error::new(ErrorKind::InvalidInput, "embedded NUL in file name")
-        })?;
-
-        let mut ts = [
-            libc::timespec {
-                tv_sec: 0,
-                tv_nsec: 0,
-            },
-            libc::timespec {
-                tv_sec: 0,
-                tv_nsec: 0,
-            },
-        ];
-        if let Some(timestamp) = timestamp {
-            let secs = timestamp.seconds();
-            let nanos = timestamp.nanoseconds();
-            let tv_sec = secs as libc::time_t;
-            if i64::from(tv_sec) != secs {
-                return Err(std::io::Error::new(
-                    ErrorKind::InvalidInput,
-                    "timestamp out of range for time_t",
-                ));
-            }
-            ts[0].tv_sec = tv_sec;
-            ts[1].tv_sec = tv_sec;
-            ts[0].tv_nsec = nanos as libc::c_long;
-            ts[1].tv_nsec = nanos as libc::c_long;
-        } else {
-            ts[0].tv_nsec = libc::UTIME_NOW as libc::c_long;
-            ts[1].tv_nsec = libc::UTIME_NOW as libc::c_long;
-        }
-        // SAFETY: c_path is NUL-terminated, ts has two initialized entries,
-        // and both borrowed arrays remain alive through the syscall.
-        let result = unsafe {
-            libc::utimensat(
-                libc::AT_FDCWD,
-                c_path.as_ptr(),
-                ts.as_ptr(),
-                match symlinks {
-                    FileTimeSymlinks::Follow => 0,
-                    FileTimeSymlinks::NoFollow => libc::AT_SYMLINK_NOFOLLOW,
-                },
-            )
-        };
-        if result == 0 {
-            Ok(())
-        } else {
-            Err(std::io::Error::last_os_error())
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        match symlinks {
-            FileTimeSymlinks::Follow => {
-                let file = fs::OpenOptions::new().write(true).open(path)?;
-                file.set_times(build_file_times(timestamp)?)
-            }
-            FileTimeSymlinks::NoFollow => Err(std::io::Error::new(
-                ErrorKind::Unsupported,
-                "nofollow set-file-times is unsupported on this platform",
-            )),
-        }
-    }
+    sys::set_file_times(path, timestamp, symlinks)
 }
 
 #[cfg(feature = "test-support")]
@@ -3189,38 +2565,18 @@ pub(crate) fn builtin_file_executable_p(eval: &mut Context, args: &[Value]) -> E
     )))
 }
 
-/// GNU's `USE_ACL` is fixed when the C library is probed: macOS libSystem
-/// provides the POSIX.1e entry points (`acl_get_file`, `acl_to_text`,
-/// `acl_set_file`), while the Linux oracle reference GNU is built without
-/// libacl and compiles the whole `#if USE_ACL` body out of `Ffile_acl`
-/// (src/fileio.c:3541-3577) and `Fset_file_acl` (src/fileio.c:3597-3631).
-/// The enum records which body this host's GNU reference has, so the no-ACL
-/// branch is a property of the platform, not a silent stub.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AclSupport {
-    /// GNU's no-ACL build: arity only, then nil.
-    Absent,
-    /// macOS libSystem ACL calls, the `HAVE_ACL_SET_FILE` arm.
-    Native,
-}
-
-const ACL_SUPPORT: AclSupport = if cfg!(target_vendor = "apple") {
-    AclSupport::Native
-} else {
-    AclSupport::Absent
-};
-
 /// `(file-acl FILENAME)` — GNU `src/fileio.c:Ffile_acl`.
 ///
-/// On a no-ACL build the function only has the DEFUN arity contract and then
-/// returns nil: FILENAME is neither type-checked nor expanded and no file-name
-/// handler runs.  A native-ACL build expands FILENAME first (so a non-string
-/// signals `wrong-type-argument`), dispatches the file-name handler, then asks
-/// the C library for the extended ACL and returns its textual form.
+/// On a no-ACL build (`!sys::HAS_NATIVE_ACL`) the function only has the DEFUN
+/// arity contract and then returns nil: FILENAME is neither type-checked nor
+/// expanded and no file-name handler runs.  A native-ACL build expands FILENAME
+/// first (so a non-string signals `wrong-type-argument`), dispatches the
+/// file-name handler, then asks the C library for the extended ACL and returns
+/// its textual form.
 #[doc(hidden)]
 pub(crate) fn builtin_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("file-acl", &args, 1)?;
-    if ACL_SUPPORT == AclSupport::Absent {
+    if !sys::HAS_NATIVE_ACL {
         return Ok(Value::NIL);
     }
     let filename = expect_lisp_string_strict(&args[0])?;
@@ -3228,7 +2584,7 @@ pub(crate) fn builtin_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-acl", &absname)? {
         return Ok(result);
     }
-    native_file_acl(&absname)
+    sys::native_file_acl(&absname)
 }
 
 /// `(set-file-acl FILENAME ACL-STRING)` — GNU `src/fileio.c:Fset_file_acl`.
@@ -3239,7 +2595,7 @@ pub(crate) fn builtin_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult
 #[doc(hidden)]
 pub(crate) fn builtin_set_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult {
     expect_args("set-file-acl", &args, 2)?;
-    if ACL_SUPPORT == AclSupport::Absent {
+    if !sys::HAS_NATIVE_ACL {
         return Ok(Value::NIL);
     }
     let filename = expect_lisp_string_strict(&args[0])?;
@@ -3248,170 +2604,7 @@ pub(crate) fn builtin_set_file_acl(eval: &mut Context, args: &[Value]) -> EvalRe
     if let Some(result) = dispatch_expanded_file_handler(eval, "set-file-acl", &absname)? {
         return Ok(result);
     }
-    native_set_file_acl(&absname, &args[1])
-}
-
-/// GNU `lib/acl-errno-valid.c:acl_errno_valid`: does ERRNUM mean the system
-/// supports ACLs at all?  EBUSY/EINVAL/ENOSYS/ENOTSUP/EOPNOTSUPP describe a
-/// mount or platform without ACLs; ENOENT joins them on Apple.
-#[cfg(target_vendor = "apple")]
-fn acl_errno_valid(errno: i32) -> bool {
-    if matches!(
-        errno,
-        libc::EBUSY | libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP
-    ) {
-        return false;
-    }
-    if errno == libc::ENOENT {
-        return false;
-    }
-    if libc::ENOTSUP != libc::EOPNOTSUPP && errno == libc::ENOTSUP {
-        return false;
-    }
-    true
-}
-
-/// GNU `USE_ACL` is absent here, so the body is compile-time unreachable.
-#[cfg(not(target_vendor = "apple"))]
-fn native_file_acl(_filename: &LispString) -> EvalResult {
-    Ok(Value::NIL)
-}
-
-#[cfg(not(target_vendor = "apple"))]
-fn native_set_file_acl(_filename: &LispString, _acl_string: &Value) -> EvalResult {
-    Ok(Value::NIL)
-}
-
-/// The Apple `HAVE_ACL_SET_FILE` arm of `Ffile_acl`.
-///
-/// macOS exposes extended (NFSv4-style) ACLs through `ACL_TYPE_EXTENDED`;
-/// `acl_get_file` fails with ENOENT for a file that simply has no extended
-/// entries, which GNU maps to nil.
-#[cfg(target_vendor = "apple")]
-fn native_file_acl(filename: &LispString) -> EvalResult {
-    let encoded = acl_c_string(&lisp_file_name_to_path_buf(filename));
-    // SAFETY: `encoded` is a valid C string; the returned ACL is freed below.
-    let acl = unsafe { apple_acl::acl_get_file(encoded.as_ptr(), apple_acl::ACL_TYPE_EXTENDED) };
-    if acl.is_null() {
-        let error = std::io::Error::last_os_error();
-        let errno = error.raw_os_error().unwrap_or(0);
-        if errno == libc::ENOENT || errno == libc::ENOTDIR || !acl_errno_valid(errno) {
-            return Ok(Value::NIL);
-        }
-        return Err(get_file_errno_data(
-            &error,
-            "Getting ACLs",
-            vec![Value::heap_string(filename.clone())],
-        ));
-    }
-    let mut length: isize = 0;
-    // SAFETY: `acl` is live; `length` is an out-parameter.
-    let text = unsafe { apple_acl::acl_to_text(acl, &raw mut length) };
-    if text.is_null() {
-        let error = std::io::Error::last_os_error();
-        // GNU captures errno before acl_free (src/fileio.c:3564-3568).
-        unsafe { apple_acl::acl_free(acl) };
-        return Err(get_file_errno_data(
-            &error,
-            "Getting ACLs",
-            vec![Value::heap_string(filename.clone())],
-        ));
-    }
-    // SAFETY: acl_to_text returned a NUL-terminated buffer of `length` bytes;
-    // it is copied before both allocations are freed.
-    let bytes = unsafe { CStr::from_ptr(text) }.to_bytes().to_vec();
-    unsafe {
-        apple_acl::acl_free(text as *mut std::ffi::c_void);
-        apple_acl::acl_free(acl);
-    }
-    Ok(Value::make_string(
-        String::from_utf8_lossy(&bytes).into_owned(),
-    ))
-}
-
-/// The Apple `HAVE_ACL_SET_FILE` arm of `Fset_file_acl`.
-#[cfg(target_vendor = "apple")]
-fn native_set_file_acl(filename: &LispString, acl_string: &Value) -> EvalResult {
-    let ValueKind::String = acl_string.kind() else {
-        return Ok(Value::NIL);
-    };
-    let text = acl_string
-        .as_lisp_string()
-        .expect("ValueKind::String must carry LispString payload");
-    let c_text = acl_c_string_bytes(text.as_bytes());
-    // SAFETY: `c_text` is a valid C string.
-    let acl = unsafe { apple_acl::acl_from_text(c_text.as_ptr()) };
-    if acl.is_null() {
-        let error = std::io::Error::last_os_error();
-        let errno = error.raw_os_error().unwrap_or(0);
-        if !acl_errno_valid(errno) {
-            return Ok(Value::NIL);
-        }
-        return Err(get_file_errno_data(
-            &error,
-            "Converting ACL",
-            vec![Value::heap_string(filename.clone())],
-        ));
-    }
-    let encoded = acl_c_string(&lisp_file_name_to_path_buf(filename));
-    // SAFETY: both arguments are valid; the ACL is freed afterwards.
-    let fail =
-        unsafe { apple_acl::acl_set_file(encoded.as_ptr(), apple_acl::ACL_TYPE_ACCESS, acl) } != 0;
-    unsafe { apple_acl::acl_free(acl) };
-    if fail {
-        // GNU reads errno after acl_free (src/fileio.c:3625-3628).
-        let error = std::io::Error::last_os_error();
-        let errno = error.raw_os_error().unwrap_or(0);
-        if !acl_errno_valid(errno) {
-            return Ok(Value::NIL);
-        }
-        return Err(get_file_errno_data(
-            &error,
-            "Setting ACL",
-            vec![Value::heap_string(filename.clone())],
-        ));
-    }
-    Ok(Value::T)
-}
-
-/// GNU passes `SSDATA (ENCODE_FILE (absname))` to the ACL calls: a C string,
-/// so an embedded NUL ends the name.
-#[cfg(target_vendor = "apple")]
-fn acl_c_string(path: &Path) -> CString {
-    acl_c_string_bytes(path.as_os_str().as_bytes())
-}
-
-#[cfg(target_vendor = "apple")]
-fn acl_c_string_bytes(bytes: &[u8]) -> CString {
-    let end = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    CString::new(&bytes[..end]).expect("the prefix before a NUL contains no NUL")
-}
-
-/// The macOS libSystem ACL entry points GNU links through `-lacl` on other
-/// systems; on Apple they live in libSystem.
-#[cfg(target_vendor = "apple")]
-mod apple_acl {
-    use std::ffi::{c_char, c_int, c_void};
-
-    /// `sys/acl.h`: extended ACL entries, the type GNU requests for
-    /// `file-acl` (`HAVE_ACL_TYPE_EXTENDED`).
-    pub(super) const ACL_TYPE_EXTENDED: c_int = 0x0000_0100;
-    /// `sys/acl.h`: access ACL, the type GNU applies in `set-file-acl`.
-    pub(super) const ACL_TYPE_ACCESS: c_int = 0x0000_0000;
-
-    /// `acl_t` (`struct __acl *`).
-    pub(super) type Acl = *mut c_void;
-
-    unsafe extern "C" {
-        pub(super) fn acl_get_file(path: *const c_char, acl_type: c_int) -> Acl;
-        pub(super) fn acl_to_text(acl: Acl, len_p: *mut isize) -> *mut c_char;
-        pub(super) fn acl_from_text(text: *const c_char) -> Acl;
-        pub(super) fn acl_set_file(path: *const c_char, acl_type: c_int, acl: Acl) -> c_int;
-        pub(super) fn acl_free(obj: *mut c_void) -> c_int;
-    }
+    sys::native_set_file_acl(&absname, &args[1])
 }
 
 /// `(file-selinux-context FILENAME)` — stub returning a four-element
@@ -3964,10 +3157,7 @@ pub(crate) fn builtin_set_default_file_modes(args: &[Value]) -> EvalResult {
     init_default_file_mode_mask();
     let mode = expect_fixnum(&args[0])?;
     let new_mask = (!mode) & 0o777;
-    #[cfg(unix)]
-    unsafe {
-        libc::umask(new_mask as libc::mode_t);
-    }
+    sys::set_process_umask(new_mask as u32);
     DEFAULT_FILE_MODE_MASK.store(new_mask as u32, Ordering::Relaxed);
     Ok(Value::NIL)
 }
@@ -4074,32 +3264,6 @@ pub(crate) fn builtin_delete_directory(eval: &mut Context, args: &[Value]) -> Ev
     Ok(Value::NIL)
 }
 
-/// One `symlink` attempt. `Ok(())` is GNU's zero return. `Err` is the POSIX
-/// errno GNU would leave in `errno`, including Windows codes already mapped
-/// by `w32::filesystem::symlink` (`src/w32.c:6190-6220`).
-#[cfg(unix)]
-fn symlink_errno_attempt(
-    target: &LispString,
-    link_path: &Path,
-) -> Result<(), crate::emacs_core::errno::Errno> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "GNU make-temp-file primitive: creates the private temp file the caller named, with GNU semantics; not the artifact publication seam."
-    )]
-    std::os::unix::fs::symlink(lisp_file_name_to_path_buf(target), link_path)
-        .map_err(|err| crate::emacs_core::errno::Errno::from_io(&err))
-}
-
-#[cfg(windows)]
-fn symlink_errno_attempt(
-    target: &LispString,
-    link_path: &Path,
-) -> Result<(), crate::emacs_core::errno::Errno> {
-    let target_str = neovm_value::emacs_char::to_utf8_lossy(target.as_bytes());
-    crate::emacs_core::w32::filesystem::symlink(&target_str, link_path)
-        .map_err(crate::emacs_core::errno::Errno::new)
-}
-
 /// `(make-symbolic-link TARGET LINKNAME &optional OK-IF-EXISTS)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
@@ -4155,50 +3319,46 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: &[Value]) -> 
     let interactive = matches!(ok_arg.kind(), ValueKind::Fixnum(_));
     let link_path = lisp_file_name_to_path_buf(&linkname);
 
-    #[cfg(any(unix, windows))]
-    {
-        let report = |errno| {
-            get_file_errno_data_from_errno(
-                errno,
-                "Making symbolic link",
-                vec![
-                    Value::heap_string(target.clone()),
-                    Value::heap_string(linkname.clone()),
-                ],
-            )
-        };
-        match symlink_errno_attempt(&target, &link_path) {
-            Ok(()) => Ok(Value::NIL),
-            Err(err) if err.get() == libc::EEXIST => {
-                if ok_arg.is_nil() || interactive {
-                    barf_or_query_if_file_exists(
-                        eval,
-                        &linkname,
-                        true,
-                        "make it a link",
-                        interactive,
-                        false,
-                    )?;
-                }
-                let _ = unlink_file_path(&link_path);
-                match symlink_errno_attempt(&target, &link_path) {
-                    Ok(()) => Ok(Value::NIL),
-                    Err(err) => Err(report(err)),
-                }
-            }
-            Err(err) => Err(report(err)),
-        }
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (target, linkname, ok_arg, interactive, link_path);
-        Err(signal(
+    let report = |errno| {
+        get_file_errno_data_from_errno(
+            errno,
+            "Making symbolic link",
+            vec![
+                Value::heap_string(target.clone()),
+                Value::heap_string(linkname.clone()),
+            ],
+        )
+    };
+    let unsupported = || {
+        signal(
             LispCondition::FileError,
             vec![Value::string(
                 "Symbolic links are unsupported on this platform",
             )],
-        ))
+        )
+    };
+    match sys::symlink_attempt(&target, &link_path) {
+        Some(Ok(())) => Ok(Value::NIL),
+        None => Err(unsupported()),
+        Some(Err(err)) if err.get() == libc::EEXIST => {
+            if ok_arg.is_nil() || interactive {
+                barf_or_query_if_file_exists(
+                    eval,
+                    &linkname,
+                    true,
+                    "make it a link",
+                    interactive,
+                    false,
+                )?;
+            }
+            let _ = unlink_file_path(&link_path);
+            match sys::symlink_attempt(&target, &link_path) {
+                Some(Ok(())) => Ok(Value::NIL),
+                None => Err(unsupported()),
+                Some(Err(err)) => Err(report(err)),
+            }
+        }
+        Some(Err(err)) => Err(report(err)),
     }
 }
 
@@ -4301,32 +3461,7 @@ impl CopyTimestampPolicy {
     }
 
     fn apply(self, source: &fs::Metadata, destination: &Path) -> std::io::Result<()> {
-        std::cfg_select! {
-            windows => {
-                let _ = source;
-                match self {
-                    // CopyFileW already preserves the source modification time.
-                    Self::Preserve => Ok(()),
-                    // GNU w32_copy_file explicitly counters CopyFileW's default
-                    // when KEEP-TIME is nil (src/w32.c:6982-7029).
-                    Self::Refresh => {
-                        set_file_times_path(destination, None, FileTimeSymlinks::Follow)
-                    }
-                }
-            }
-            _ => {
-                match self {
-                    // Writing the destination naturally refreshes its mtime.
-                    Self::Refresh => Ok(()),
-                    Self::Preserve => {
-                        let times = fs::FileTimes::new()
-                            .set_accessed(source.accessed()?)
-                            .set_modified(source.modified()?);
-                        fs::File::open(destination)?.set_times(times)
-                    }
-                }
-            }
-        }
+        sys::apply_copy_timestamp_policy(self, source, destination)
     }
 }
 
@@ -4398,25 +3533,16 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: &[Value]) -> EvalResul
     //  list2 (file, newname), 0)` — errno 0, so the message text is the
     // platform C library's `strerror (0)` (fileio.c:2396-2403), not a fixed
     // string.
-    #[cfg(unix)]
-    if dest_exists {
-        use std::os::unix::fs::MetadataExt;
-        if let Ok(to_meta) = fs::metadata(&to_path)
-            && from_meta.dev() == to_meta.dev()
-            && from_meta.ino() == to_meta.ino()
-        {
-            return Err(get_file_errno_data_from_errno(
-                crate::emacs_core::errno::Errno::new(0),
-                "Input and output files are the same",
-                vec![
-                    Value::heap_string(from.clone()),
-                    Value::heap_string(to.clone()),
-                ],
-            ));
-        }
+    if dest_exists && sys::same_file(&from_meta, &to_path) {
+        return Err(get_file_errno_data_from_errno(
+            crate::emacs_core::errno::Errno::new(0),
+            "Input and output files are the same",
+            vec![
+                Value::heap_string(from.clone()),
+                Value::heap_string(to.clone()),
+            ],
+        ));
     }
-    #[cfg(not(unix))]
-    let _ = &from_meta;
 
     #[expect(
         clippy::disallowed_methods,
@@ -4518,21 +3644,11 @@ pub(crate) fn builtin_make_directory_internal(eval: &mut Context, args: &[Value]
     let dir = expect_lisp_string_strict(&args[0])?;
     let resolved = resolve_filename_lisp_for_eval(eval, &dir);
     let path = lisp_file_name_to_path_buf(&resolved);
-    let created = {
-        // GNU passes `0777 & ~auto_saving_dir_umask` to mkdir; the umask is
-        // the owner slab's `native_fileio_dir_umask`, zero outside the
-        // list-file directory-creation window.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            let mode = 0o777 & !eval.auto_saving_dir_umask();
-            std::fs::DirBuilder::new().mode(mode).create(&path)
-        }
-        #[cfg(not(unix))]
-        {
-            fs::create_dir(&path)
-        }
-    };
+    // GNU passes `0777 & ~auto_saving_dir_umask` to mkdir; the umask is
+    // the owner slab's `native_fileio_dir_umask`, zero outside the
+    // list-file directory-creation window.
+    let mode = 0o777 & !eval.auto_saving_dir_umask();
+    let created = sys::create_dir_with_mode(&path, mode);
     created.map_err(|e| {
         signal_file_action_error_value(e, "Creating directory", Value::heap_string(resolved))
     })?;
@@ -4858,7 +3974,7 @@ pub(crate) fn builtin_directory_files(eval: &mut Context, args: &[Value]) -> Eva
         syntax,
         decode_file_name_lisp,
     )
-    .map_err(|e| signal_directory_files_error(e, &dir))?;
+    .map_err(signal_directory_files_error)?;
     Ok(Value::list(
         files.into_iter().map(Value::heap_string).collect(),
     ))
