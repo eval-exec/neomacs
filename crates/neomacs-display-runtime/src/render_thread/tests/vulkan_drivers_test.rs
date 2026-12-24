@@ -11,11 +11,11 @@ struct FakeCard<'a> {
 }
 
 /// sysfs names a device's kernel driver and a card's device by symlinks.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "fixture inside a temporary directory this test owns; nothing is published"
-)]
 fn fixture_symlink(target: &Path, link: &Path) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "fixture inside a temporary directory this test owns; nothing is published"
+    )]
     std::os::unix::fs::symlink(target, link).unwrap();
 }
 

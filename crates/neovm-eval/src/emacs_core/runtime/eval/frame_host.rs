@@ -23,9 +23,10 @@ use super::protocol::{
     OpeningGuiFrameToken,
 };
 pub use crate::host_effect::frame_host::{
-    FrameFocusActivation, FrameFocusTarget, FrameFullscreenMode, FrameHostReply, FrameHostRequest,
-    FrameIconRequest, FrameVisibilityMode, GraphicalDisplayIdentityPayload, GuiFrameResize,
-    InitialGuiDefaultsReply, PrepareInitialGuiFrameReply, SharedHandle, WindowsStandardIcon,
+    FrameAppearanceMode, FrameFocusActivation, FrameFocusTarget, FrameFullscreenMode,
+    FrameHostReply, FrameHostRequest, FrameIconRequest, FrameVisibilityMode,
+    GraphicalDisplayIdentityPayload, GuiFrameResize, InitialGuiDefaultsReply,
+    PrepareInitialGuiFrameReply, SharedHandle, WindowsStandardIcon,
 };
 use neovm_value::display_vocab::{FrameFullscreen, FrameId, FrameVisibility};
 use neovm_value::error::{Flow, signal};
@@ -128,7 +129,7 @@ pub(crate) fn perform_frame_host(
             host.set_gui_frame_undecorated(FrameId(frame), undecorated)
         }
         FrameHostRequest::Appearance { frame, appearance } => {
-            host.set_gui_frame_appearance(FrameId(frame), appearance)
+            host.set_gui_frame_appearance(FrameId(frame), appearance.into())
         }
         FrameHostRequest::TransparentTitlebar { frame, transparent } => {
             host.set_gui_frame_transparent_titlebar(FrameId(frame), transparent)
@@ -369,6 +370,26 @@ pub fn visibility_mode(visibility: FrameVisibility) -> FrameVisibilityMode {
         FrameVisibility::Visible => FrameVisibilityMode::Visible,
         FrameVisibility::Iconified => FrameVisibilityMode::Iconified,
         FrameVisibility::Invisible => FrameVisibilityMode::Invisible,
+    }
+}
+
+impl From<neomacs_display_protocol::NativeWindowAppearance> for FrameAppearanceMode {
+    fn from(appearance: neomacs_display_protocol::NativeWindowAppearance) -> Self {
+        match appearance {
+            neomacs_display_protocol::NativeWindowAppearance::System => Self::System,
+            neomacs_display_protocol::NativeWindowAppearance::Light => Self::Light,
+            neomacs_display_protocol::NativeWindowAppearance::Dark => Self::Dark,
+        }
+    }
+}
+
+impl From<FrameAppearanceMode> for neomacs_display_protocol::NativeWindowAppearance {
+    fn from(mode: FrameAppearanceMode) -> Self {
+        match mode {
+            FrameAppearanceMode::System => Self::System,
+            FrameAppearanceMode::Light => Self::Light,
+            FrameAppearanceMode::Dark => Self::Dark,
+        }
     }
 }
 
