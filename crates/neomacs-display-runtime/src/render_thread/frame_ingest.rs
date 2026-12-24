@@ -1143,25 +1143,19 @@ impl RenderApp {
         }
 
         let cursor_config = self.cursor_defaults.config_snapshot();
-        if let Some(primary_frame) = self
-            .frame_windows
-            .primary_window_mut()
-            .map(|ws| &mut ws.render)
-        {
-            let cursor_sync = Self::sync_render_cursor(primary_frame, cursor_config);
-            primary_frame.sync_visual_cursors_from_current_frame(
+        if let Some(window_state) = self.frame_windows.primary_window_mut() {
+            let cursor_sync = Self::sync_render_cursor(&mut window_state.render, cursor_config);
+            window_state.render.sync_visual_cursors_from_current_frame(
                 |cursor| cursor.apply_config(cursor_config),
                 neomacs_display_protocol::frame_time::observe_platform_now(),
             );
             if let Some(cursor_sync) = cursor_sync {
-                self.update_ime_cursor_area_if_needed(&cursor_sync.target);
+                Self::update_frame_window_ime_cursor_area_if_needed(
+                    window_state,
+                    &cursor_sync.target,
+                );
             } else {
-                if let Some(window_state) = self.frame_windows.primary_window_mut() {
-                    window_state.reset_ime_cursor_area()
-                };
-                if let Some(ws) = self.frame_windows.primary_window_mut() {
-                    ws.render.clear_ime_preedit()
-                };
+                window_state.reset_ime_cursor_area();
             }
         }
     }

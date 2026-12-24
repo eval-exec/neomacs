@@ -1686,8 +1686,7 @@ impl RenderApp {
                 height,
                 scale_factor: 1.0,
                 mouse_hidden_for_typing: false,
-                ime_enabled: false,
-                last_ime_cursor_area: None,
+                ime: super::frame_windows::ImeSessionState::Disabled,
                 chrome: WindowChrome {
                     title,
                     ..WindowChrome::default()

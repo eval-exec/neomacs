@@ -2118,3 +2118,74 @@ fn single_move_after_auto_repeat_restores_full_neovide_trail() {
         assert_eq!(corners[i].1, start_y);
     }
 }
+
+#[test]
+fn set_target_snaps_on_frame_id_change_across_coordinate_spaces() {
+    let at = t0();
+    let mut state = CursorState::new(at);
+    state.size_transition_enabled = true;
+    let mut root_target = make_target(40.0, 60.0, 10.0, 20.0, CursorStyle::FilledBox);
+    root_target.frame_id = 1;
+    let (had_target, moved) = state.set_target(root_target, at);
+    assert!(!had_target);
+    assert!(moved);
+    assert!(!state.size_animating);
+
+    // Moving cursor to a child frame at a different frame_id snaps immediately
+    // (including cell size) rather than animating across unrelated coordinate spaces.
+    let mut child_target = make_target(8.0, 12.0, 18.0, 28.0, CursorStyle::Bar(2.0));
+    child_target.frame_id = 2;
+    let (had_target, moved) =
+        state.set_target(child_target.clone(), at.plus(Duration::from_millis(16)));
+    assert!(had_target);
+    assert!(moved);
+    assert!(!state.animating);
+    assert!(!state.size_animating);
+    assert_eq!((state.current_x, state.current_y), (8.0, 12.0));
+    assert_eq!((state.current_w, state.current_h), (18.0, 28.0));
+    assert_eq!((state.size_target_w, state.size_target_h), (18.0, 28.0));
+    let expected_corners = CursorState::target_corners(&child_target);
+    for (spring, (ex, ey)) in state.corner_springs.iter().zip(expected_corners) {
+        assert_eq!((spring.x, spring.y), (ex, ey));
+        assert_eq!((spring.target_x, spring.target_y), (ex, ey));
+    }
+}
+
+#[test]
+fn set_target_in_place_style_change_updates_corners_without_phantom_move() {
+    let at = t0();
+    let mut state = CursorState::new(at);
+    let bar = make_target(100.0, 40.0, 10.0, 20.0, CursorStyle::Bar(2.0));
+    state.set_target(bar, at);
+    assert_eq!(state.corner_springs[1].x, 102.0);
+
+    // Evil-mode switching from insert (Bar) to normal (FilledBox) at the same
+    // cell updates corner geometry without triggering motion effects or animation.
+    let box_target = make_target(100.0, 40.0, 10.0, 20.0, CursorStyle::FilledBox);
+    let (had_target, moved) =
+        state.set_target(box_target.clone(), at.plus(Duration::from_millis(16)));
+    assert!(had_target);
+    assert!(!moved);
+    assert!(!state.animating);
+    let expected_corners = CursorState::target_corners(&box_target);
+    for (spring, (ex, ey)) in state.corner_springs.iter().zip(expected_corners) {
+        assert_eq!((spring.x, spring.y), (ex, ey));
+        assert_eq!((spring.target_x, spring.target_y), (ex, ey));
+        assert_eq!((spring.vx, spring.vy), (0.0, 0.0));
+    }
+}
+
+#[test]
+fn set_target_reports_moved_when_window_id_changes_at_same_coords() {
+    let at = t0();
+    let mut state = CursorState::new(at);
+    let mut win1 = make_target(50.0, 50.0, 10.0, 20.0, CursorStyle::FilledBox);
+    win1.window_id = 1;
+    state.set_target(win1, at);
+
+    let mut win2 = make_target(50.0, 50.0, 10.0, 20.0, CursorStyle::FilledBox);
+    win2.window_id = 2;
+    let (had_target, moved) = state.set_target(win2, at.plus(Duration::from_millis(16)));
+    assert!(had_target);
+    assert!(moved);
+}

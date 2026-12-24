@@ -1239,8 +1239,17 @@ pub(super) struct InputMethodState {
 }
 
 impl InputMethodState {
-    pub(super) fn replace_preedit(&mut self, text: String, cursor_range: Option<(usize, usize)>) {
-        self.preedit = (!text.is_empty()).then_some(ImePreedit { text, cursor_range });
+    pub(super) fn replace_preedit(
+        &mut self,
+        text: String,
+        cursor_range: Option<(usize, usize)>,
+    ) -> bool {
+        let next = (!text.is_empty()).then_some(ImePreedit { text, cursor_range });
+        if self.preedit == next {
+            return false;
+        }
+        self.preedit = next;
+        true
     }
 
     pub(super) fn clear(&mut self) {
@@ -1329,6 +1338,103 @@ pub(crate) struct GuiFrameWindowState {
     pub render: GuiFrameRenderState,
 }
 
+/// Native IME session and cursor-area sync state for one top-level window.
+///
+/// Unifying `ime_enabled` and `last_cursor_area` makes a disabled session with
+/// a cached cursor rectangle unrepresentable and prevents repeated platform
+/// `reset_ime_cursor_area` calls (such as macOS `invalidateCharacterCoordinates`
+/// / `IMKCFRunLoopWakeUpReliable` Mach IPCs) when no area is active.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ImeSessionState {
+    #[default]
+    Disabled,
+    Enabled {
+        last_cursor_area: Option<ImeCursorArea>,
+    },
+}
+
+/// Platform `Window::request_ime_update` action required after an
+/// [`ImeSessionState`] transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ImeCursorAreaAction {
+    NoOp,
+    Update(ImeCursorArea),
+    ResetToOrigin,
+}
+
+impl ImeSessionState {
+    pub(super) const fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled { .. })
+    }
+
+    /// Preserve whether IME is enabled when attaching a newly created native
+    /// window, but clear any cached cursor area so the first real update is not
+    /// suppressed on the fresh native handle.
+    pub(super) const fn on_window_activated(self) -> Self {
+        match self {
+            Self::Disabled => Self::Disabled,
+            Self::Enabled { .. } => Self::Enabled {
+                last_cursor_area: None,
+            },
+        }
+    }
+
+    pub(super) fn enable(&mut self) {
+        *self = Self::Enabled {
+            last_cursor_area: None,
+        };
+    }
+
+    pub(super) fn disable(&mut self) -> ImeCursorAreaAction {
+        match std::mem::replace(self, Self::Disabled) {
+            Self::Enabled {
+                last_cursor_area: Some(_),
+            } => ImeCursorAreaAction::ResetToOrigin,
+            Self::Enabled {
+                last_cursor_area: None,
+            }
+            | Self::Disabled => ImeCursorAreaAction::NoOp,
+        }
+    }
+
+    pub(super) fn reset_cursor_area(&mut self) -> ImeCursorAreaAction {
+        match self {
+            Self::Enabled { last_cursor_area } => {
+                if last_cursor_area.take().is_some() {
+                    ImeCursorAreaAction::ResetToOrigin
+                } else {
+                    ImeCursorAreaAction::NoOp
+                }
+            }
+            Self::Disabled => ImeCursorAreaAction::NoOp,
+        }
+    }
+
+    pub(super) fn update_cursor_area(
+        &mut self,
+        area: ImeCursorArea,
+        preedit_active: bool,
+    ) -> ImeCursorAreaAction {
+        match self {
+            Self::Enabled { last_cursor_area } => {
+                if *last_cursor_area == Some(area) {
+                    ImeCursorAreaAction::NoOp
+                } else {
+                    *last_cursor_area = Some(area);
+                    ImeCursorAreaAction::Update(area)
+                }
+            }
+            Self::Disabled if preedit_active => {
+                *self = Self::Enabled {
+                    last_cursor_area: Some(area),
+                };
+                ImeCursorAreaAction::Update(area)
+            }
+            Self::Disabled => ImeCursorAreaAction::NoOp,
+        }
+    }
+}
+
 /// Window lifecycle state machine.
 ///
 /// Mirrors GNU Emacs's frame lifecycle: created, mapped (active),
@@ -1342,8 +1448,7 @@ pub(super) enum FrameLifecycle {
         height: u32,
         scale_factor: f64,
         mouse_hidden_for_typing: bool,
-        ime_enabled: bool,
-        last_ime_cursor_area: Option<ImeCursorArea>,
+        ime: ImeSessionState,
         chrome: WindowChrome,
         geometry_hints: Option<GuiFrameGeometryHints>,
         /// Outer position requested before the native window went active.
@@ -1353,8 +1458,7 @@ pub(super) enum FrameLifecycle {
     Active {
         native: GuiFrameNativeWindowState,
         mouse_hidden_for_typing: bool,
-        ime_enabled: bool,
-        last_ime_cursor_area: Option<ImeCursorArea>,
+        ime: ImeSessionState,
         /// Last geometry hints applied to the native window so unchanged
         /// hints do not re-issue `set_min_surface_size` (which on Wayland
         /// unconditionally triggers `request_redraw` / `platform_redraw`).
@@ -2043,19 +2147,27 @@ impl GuiFrameRenderState {
             })
     }
 
-    pub(super) fn set_ime_preedit(&mut self, text: String, cursor_range: Option<(usize, usize)>) {
-        self.input_method.replace_preedit(text, cursor_range);
+    pub(super) fn set_ime_preedit(
+        &mut self,
+        text: String,
+        cursor_range: Option<(usize, usize)>,
+    ) -> bool {
+        if !self.input_method.replace_preedit(text, cursor_range) {
+            return false;
+        }
         self.compositor.dirty = true;
+        true
     }
 
-    pub(super) fn clear_ime_preedit(&mut self) {
+    pub(super) fn clear_ime_preedit(&mut self) -> bool {
         // Cursor synchronization calls this on every poll when the selected
         // window hides its cursor. An already-empty composition owes no paint.
         if !self.input_method.has_preedit() {
-            return;
+            return false;
         }
         self.input_method.clear();
         self.compositor.dirty = true;
+        true
     }
 
     pub(super) fn has_ime_preedit(&self) -> bool {
@@ -2591,22 +2703,15 @@ impl FrameLifecycle {
         }
     }
 
-    pub fn ime_enabled(&self) -> bool {
+    pub fn ime_state(&self) -> ImeSessionState {
         match self {
-            Self::Active { ime_enabled, .. } => *ime_enabled,
-            Self::Pending { ime_enabled, .. } => *ime_enabled,
+            Self::Active { ime, .. } => *ime,
+            Self::Pending { ime, .. } => *ime,
         }
     }
 
-    pub fn set_ime_enabled(&mut self, enabled: bool) {
-        match self {
-            Self::Active {
-                ime_enabled: ie, ..
-            } => *ie = enabled,
-            Self::Pending {
-                ime_enabled: ie, ..
-            } => *ie = enabled,
-        }
+    pub fn ime_enabled(&self) -> bool {
+        self.ime_state().is_enabled()
     }
 
     pub fn mouse_hidden_for_typing(&self) -> bool {
@@ -2632,19 +2737,6 @@ impl FrameLifecycle {
                 mouse_hidden_for_typing: m,
                 ..
             } => *m = hidden,
-        }
-    }
-
-    pub fn last_ime_cursor_area(&self) -> Option<ImeCursorArea> {
-        match self {
-            Self::Active {
-                last_ime_cursor_area,
-                ..
-            } => *last_ime_cursor_area,
-            Self::Pending {
-                last_ime_cursor_area,
-                ..
-            } => *last_ime_cursor_area,
         }
     }
 
@@ -3246,58 +3338,70 @@ impl GuiFrameWindowState {
         self.lifecycle.set_mouse_hidden_for_typing(hidden);
     }
 
-    pub(super) fn reset_ime_cursor_area(&mut self) {
-        match &mut self.lifecycle {
-            FrameLifecycle::Active {
-                native,
-                last_ime_cursor_area,
-                ..
-            } => {
-                *last_ime_cursor_area = None;
+    fn apply_ime_cursor_area_action(window: &dyn Window, action: ImeCursorAreaAction) {
+        match action {
+            ImeCursorAreaAction::NoOp => {}
+            ImeCursorAreaAction::Update(area) => {
                 request_ime_cursor_area(
-                    native.window.as_ref(),
+                    window,
+                    PhysicalPosition::new(area.x as f64, area.y as f64).into(),
+                    PhysicalSize::new(area.width as f64, area.height as f64).into(),
+                );
+            }
+            ImeCursorAreaAction::ResetToOrigin => {
+                request_ime_cursor_area(
+                    window,
                     PhysicalPosition::new(0.0, 0.0).into(),
                     PhysicalSize::new(1.0, 1.0).into(),
                 );
             }
-            FrameLifecycle::Pending {
-                last_ime_cursor_area,
-                ..
-            } => {
-                *last_ime_cursor_area = None;
+        }
+    }
+
+    pub(super) fn enable_ime(&mut self) {
+        match &mut self.lifecycle {
+            FrameLifecycle::Active { ime, .. } | FrameLifecycle::Pending { ime, .. } => {
+                ime.enable();
+            }
+        }
+    }
+
+    pub(super) fn disable_ime(&mut self) {
+        let _ = self.render.clear_ime_preedit();
+        match &mut self.lifecycle {
+            FrameLifecycle::Active { native, ime, .. } => {
+                let action = ime.disable();
+                Self::apply_ime_cursor_area_action(native.window.as_ref(), action);
+            }
+            FrameLifecycle::Pending { ime, .. } => {
+                let _ = ime.disable();
+            }
+        }
+    }
+
+    pub(super) fn reset_ime_cursor_area(&mut self) {
+        match &mut self.lifecycle {
+            FrameLifecycle::Active { native, ime, .. } => {
+                let action = ime.reset_cursor_area();
+                Self::apply_ime_cursor_area_action(native.window.as_ref(), action);
+            }
+            FrameLifecycle::Pending { ime, .. } => {
+                let _ = ime.reset_cursor_area();
             }
         }
     }
 
     pub(super) fn update_ime_cursor_area(&mut self, area: ImeCursorArea) {
+        let preedit_active = self.render.has_ime_preedit();
         match &mut self.lifecycle {
-            FrameLifecycle::Active {
-                native,
-                last_ime_cursor_area,
-                ..
-            } => {
-                if *last_ime_cursor_area == Some(area) {
-                    return;
-                }
-                request_ime_cursor_area(
-                    native.window.as_ref(),
-                    PhysicalPosition::new(area.x as f64, area.y as f64).into(),
-                    PhysicalSize::new(area.width as f64, area.height as f64).into(),
-                );
-                *last_ime_cursor_area = Some(area);
+            FrameLifecycle::Active { native, ime, .. } => {
+                let action = ime.update_cursor_area(area, preedit_active);
+                Self::apply_ime_cursor_area_action(native.window.as_ref(), action);
             }
-            FrameLifecycle::Pending {
-                last_ime_cursor_area,
-                ..
-            } => {
-                *last_ime_cursor_area = Some(area);
+            FrameLifecycle::Pending { ime, .. } => {
+                let _ = ime.update_cursor_area(area, preedit_active);
             }
         }
-    }
-
-    pub(super) fn clear_ime_preedit(&mut self) {
-        self.render.clear_ime_preedit();
-        self.reset_ime_cursor_area();
     }
 
     pub(super) fn input_focus_frame_id(&self) -> u64 {
@@ -3502,10 +3606,6 @@ impl GuiFrameWindowState {
 
     pub fn ime_enabled(&self) -> bool {
         self.lifecycle.ime_enabled()
-    }
-
-    pub fn set_ime_enabled(&mut self, enabled: bool) {
-        self.lifecycle.set_ime_enabled(enabled);
     }
 
     pub fn request_redraw(&self) {
@@ -3827,12 +3927,12 @@ impl GuiFrameWindowManager {
             let surface_state = native.surface_state();
             self.primary_winit_id = Some(winit_id);
             let mouse_hidden = window_state.lifecycle.mouse_hidden_for_typing();
+            let ime = window_state.lifecycle.ime_state().on_window_activated();
             window_state.os_focused = os_focused;
             window_state.lifecycle = FrameLifecycle::Active {
                 native,
                 mouse_hidden_for_typing: mouse_hidden,
-                ime_enabled: window_state.lifecycle.ime_enabled(),
-                last_ime_cursor_area: window_state.lifecycle.last_ime_cursor_area(),
+                ime,
                 applied_geometry_hints: pending_geometry_hints,
             };
             if mouse_hidden && let Some(window) = window_state.window() {
@@ -4392,8 +4492,7 @@ impl GuiFrameWindowManager {
                                     macos_tool_bar: None,
                                 },
                                 mouse_hidden_for_typing: false,
-                                ime_enabled: false,
-                                last_ime_cursor_area: None,
+                                ime: ImeSessionState::Disabled,
                                 applied_geometry_hints: Some(req.geometry_hints),
                             },
                             render,

@@ -41,6 +41,7 @@ impl RenderApp {
     }
 
     /// Compute physical IME cursor rectangle for the current cursor target.
+    #[cfg(test)]
     pub(super) fn ime_cursor_area_for_target(&self, target: &CursorTarget) -> ImeCursorArea {
         Self::ime_cursor_area_for_window_target(
             self.frame_windows.primary_window().expect("primary frame"),
@@ -48,27 +49,7 @@ impl RenderApp {
         )
     }
 
-    /// Update IME cursor area only when IME is active and the rectangle changed.
-    pub(super) fn update_ime_cursor_area_if_needed(&mut self, target: &CursorTarget) {
-        if !self
-            .frame_windows
-            .primary_window()
-            .is_some_and(|ws| ws.ime_enabled())
-            && !self
-                .frame_windows
-                .primary_window()
-                .is_some_and(|ws| ws.render.has_ime_preedit())
-        {
-            return;
-        }
-        let area = self.ime_cursor_area_for_target(target);
-        let Some(window_state) = self.frame_windows.primary_window_mut() else {
-            return;
-        };
-        window_state.update_ime_cursor_area(area);
-    }
-
-    /// Update a secondary frame window's IME cursor area when composition is active.
+    /// Update a frame window's IME cursor area when IME or composition is active.
     pub(super) fn update_frame_window_ime_cursor_area_if_needed(
         window_state: &mut GuiFrameWindowState,
         target: &CursorTarget,
