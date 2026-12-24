@@ -347,7 +347,7 @@ pub(super) fn through_composition_ring(
         inputs.child_frame_style,
         inputs.scroll_indicators_enabled,
         inputs.toolbar,
-        Some(backdrop_source),
+        accept_derived_effects.then_some(backdrop_source),
     )?;
     Ok(())
 }

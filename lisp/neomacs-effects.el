@@ -916,7 +916,13 @@ translucent frames when `alpha-background' is below 100."
   :prefix "neomacs-")
 
 (define-minor-mode neomacs-backdrop-blur-mode
-  "Toggle GPU Dual Kawase backdrop blur for child frames and mode-lines."
+  "Toggle GPU Dual Kawase backdrop blur for child frames and mode-lines.
+
+Individual frames can override the global setting via frame parameters:
+- `backdrop-blur': nil (inherit), t / `auto' (enable), `disabled' / `none' / 0
+  (disable), a positive number in (0, 128] (enable with radius), or an OS material
+  symbol (`acrylic', `mica', `tabbed', `hud', `popover', `sidebar', `under-window').
+- `backdrop-blur-radius': nil (inherit) or a number in 0..128 (0 disables)."
   :global t
   :init-value nil
   :group 'neomacs-backdrop-blur
@@ -929,7 +935,9 @@ translucent frames when `alpha-background' is below 100."
 
 (defcustom neomacs-window-backdrop-blur-enabled nil
   "When non-nil, request OS behind-window blur for translucent top-level frames.
-Pair with a frame `alpha-background' value below 100."
+Pair with a frame `alpha-background' value below 100.
+Individual top-level frames may override this with the `backdrop-blur' and
+`backdrop-blur-radius' frame parameters."
   :type 'boolean
   :group 'neomacs-backdrop-blur
   :set (lambda (symbol value)
@@ -937,7 +945,9 @@ Pair with a frame `alpha-background' value below 100."
          (neomacs-effects--set 'window-backdrop-blur :enabled (and value t))))
 
 (define-minor-mode neomacs-window-backdrop-blur-mode
-  "Toggle native OS behind-window blur for translucent top-level frames."
+  "Toggle native OS behind-window blur for translucent top-level frames.
+Individual top-level frames may override the global setting via the
+`backdrop-blur' and `backdrop-blur-radius' frame parameters."
   :global t
   :variable neomacs-window-backdrop-blur-enabled
   :group 'neomacs-backdrop-blur

@@ -5006,6 +5006,7 @@ impl LayoutEngine {
                             .unwrap_or(Color::BLACK)
                     },
                     background_alpha: frame.background_alpha,
+                    backdrop_blur: frame.backdrop_blur,
                     frame_alpha: {
                         let mut alpha = frame.frame_alpha;
                         let limit = neovm_core::window::frame_alpha::lower_limit(

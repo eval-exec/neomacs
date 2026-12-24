@@ -23,13 +23,23 @@ use super::*;
 fn gnu_frame_alpha_survives_display_snapshot_materialization() {
     let mut glyphs = FrameGlyphBuffer::with_size(640.0, 480.0);
     glyphs.background_alpha = 0.25;
+    glyphs.backdrop_blur = crate::FrameBackdropBlurOverride::Enabled {
+        radius: Some(crate::NonZeroBlurRadius::try_new(14.0).unwrap()),
+        os_material: Some(crate::OsBackdropMaterial::Mica),
+    };
     glyphs.frame_alpha = [0.8, -1.0];
     let state = FrameDisplayState::from_frame_glyph_buffer(&glyphs);
     assert_eq!(state.background_alpha, 0.25);
+    assert_eq!(state.backdrop_blur, glyphs.backdrop_blur);
     assert_eq!(state.frame_alpha, [0.8, -1.0]);
     let materialized = state.materialize();
     assert_eq!(materialized.background_alpha, 0.25);
+    assert_eq!(materialized.backdrop_blur, glyphs.backdrop_blur);
     assert_eq!(materialized.frame_alpha, [0.8, -1.0]);
+    assert_eq!(
+        FrameDisplayState::new(80, 25, 8.0, 16.0).backdrop_blur,
+        crate::FrameBackdropBlurOverride::Inherit
+    );
     assert_eq!(
         FrameDisplayState::new(80, 25, 8.0, 16.0).frame_alpha,
         [-1.0; 2]

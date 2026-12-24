@@ -289,6 +289,28 @@ impl ChildFrameManager {
         !self.dying.is_empty()
     }
 
+    /// Whether any live or dying child frame resolves to an enabled GPU
+    /// backdrop blur (honoring per-frame `backdrop-blur` overrides).
+    pub fn any_backdrop_blur_enabled(
+        &self,
+        config: &neomacs_display_protocol::BackdropBlurConfig,
+    ) -> bool {
+        self.frames.values().any(|entry| {
+            entry
+                .frame
+                .backdrop_blur
+                .resolve_child_frame_material(config)
+                .is_enabled()
+        }) || self.dying.iter().any(|dying| {
+            dying
+                .entry
+                .frame
+                .backdrop_blur
+                .resolve_child_frame_material(config)
+                .is_enabled()
+        })
+    }
+
     /// Attach a resize content crossfade to a freshly updated entry.
     ///
     /// Called after `update_frame` replaced the payload: the leased picture

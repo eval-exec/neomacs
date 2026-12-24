@@ -614,6 +614,7 @@ impl DisplayOutputBuilder {
         outer_border_width: f32,
         outer_border_color: Color,
         background_alpha: f32,
+        backdrop_blur: neomacs_display_protocol::FrameBackdropBlurOverride,
         frame_alpha: [f32; 2],
         no_accept_focus: bool,
     ) {
@@ -631,6 +632,7 @@ impl DisplayOutputBuilder {
                 outer_border_width,
                 outer_border_color,
                 background_alpha,
+                backdrop_blur,
                 frame_alpha,
                 no_accept_focus,
             },

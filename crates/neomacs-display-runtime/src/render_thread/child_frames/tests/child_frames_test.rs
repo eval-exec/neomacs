@@ -1372,3 +1372,42 @@ fn root_child_origin_offsets_child_placement_clip_and_hit_test() {
     let updated = mgr.frames.get(&1).expect("updated child entry");
     assert_eq!((updated.abs_x, updated.abs_y), (236.0, 478.0));
 }
+
+#[test]
+fn any_backdrop_blur_enabled_honors_per_frame_overrides_for_live_and_dying_children() {
+    use neomacs_display_protocol::{
+        BackdropBlurConfig, FrameBackdropBlurOverride, NonZeroBlurRadius,
+    };
+
+    let global_off = BackdropBlurConfig::default();
+    let mut global_on = BackdropBlurConfig::default();
+    global_on.enabled = true;
+
+    let mut mgr = make_manager();
+    assert!(!mgr.any_backdrop_blur_enabled(&global_off));
+    assert!(!mgr.any_backdrop_blur_enabled(&global_on));
+
+    // A child with explicit per-frame Enabled demands blur even when global mode is off.
+    let mut enabled_child = make_child_buf(1, 10.0, 10.0, 120.0, 80.0, 1);
+    enabled_child.backdrop_blur = FrameBackdropBlurOverride::Enabled {
+        radius: Some(NonZeroBlurRadius::try_new(12.0).unwrap()),
+        os_material: None,
+    };
+    mgr.update_frame(enabled_child);
+    assert!(mgr.any_backdrop_blur_enabled(&global_off));
+    assert!(mgr.any_backdrop_blur_enabled(&global_on));
+
+    // Retiring that child into a close animation keeps demand active until it finishes dying.
+    let origin = origin_now();
+    assert!(mgr.retire_frame(1, tween_100ms(), origin, 0.0, 1.0));
+    assert!(mgr.any_backdrop_blur_enabled(&global_off));
+
+    mgr.prune_dying(sample_at(origin, 200));
+    assert!(!mgr.any_backdrop_blur_enabled(&global_off));
+
+    // A child with explicit per-frame Disabled does NOT demand blur even when global mode is on.
+    let mut disabled_child = make_child_buf(2, 20.0, 20.0, 120.0, 80.0, 1);
+    disabled_child.backdrop_blur = FrameBackdropBlurOverride::Disabled;
+    mgr.update_frame(disabled_child);
+    assert!(!mgr.any_backdrop_blur_enabled(&global_on));
+}

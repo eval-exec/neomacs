@@ -229,3 +229,93 @@ fn budget_child_wait_times_out_and_kills_stuck_child() {
         }
     }
 }
+
+#[test]
+fn backdrop_blur_demand_and_window_chrome_respect_quality_policy_and_master_opt_out() {
+    use crate::render_thread::state::WindowChrome;
+    use neomacs_display_protocol::effect_config::EffectsConfig;
+    use neomacs_display_protocol::{
+        DisplayFrameId, FrameBackdropBlurOverride, FrameGlyphBuffer, NonZeroBlurRadius,
+        OsBackdropBlur, OsBackdropMaterial, OsBackdropMode, WindowBackdropBlurConfig,
+        WindowBlurRadius,
+    };
+
+    // 1. FrameBackdropBlurDemand must honor `accept_derived_effects = false`
+    //    (QualityMode::SoftwareCompatibility or neomacs-visual-effects-mode = nil)
+    //    even when a child frame explicitly sets per-frame Enabled.
+    let mut render = GuiFrameRenderState::new_without_device(
+        1,
+        false,
+        neomacs_display_protocol::frame_time::EventTime::from_observed_instant(
+            std::time::Instant::now(),
+        ),
+    );
+    let mut root = FrameGlyphBuffer::with_size(800.0, 600.0);
+    root.set_frame_identity(
+        DisplayFrameId::new(1),
+        DisplayFrameId::new(0),
+        0.0,
+        0.0,
+        0,
+        false,
+        0.0,
+        neomacs_display_protocol::Color::BLACK,
+        false,
+        1.0,
+    );
+    render.compositor.child_frames.set_root_frame(Some(&root));
+    let mut child = FrameGlyphBuffer::with_size(200.0, 120.0);
+    child.set_frame_identity(
+        DisplayFrameId::new(2),
+        DisplayFrameId::new(1),
+        10.0,
+        10.0,
+        1,
+        true,
+        0.0,
+        neomacs_display_protocol::Color::BLACK,
+        false,
+        0.5,
+    );
+    child.backdrop_blur = FrameBackdropBlurOverride::Enabled {
+        radius: Some(NonZeroBlurRadius::try_new(16.0).unwrap()),
+        os_material: None,
+    };
+    render.compositor.child_frames.update_frame(child);
+
+    let effects = EffectsConfig::default();
+
+    assert!(
+        FrameBackdropBlurDemand::for_effects(&effects, &render, &root, true).child_frames,
+        "when derived effects are accepted, per-frame Enabled child demands blur"
+    );
+    assert!(
+        !FrameBackdropBlurDemand::for_effects(&effects, &render, &root, false).any(),
+        "when derived effects are suppressed (SoftwareCompatibility or master opt-out), per-frame Enabled must not demand blur"
+    );
+
+    // 2. WindowChrome::effective_backdrop_blur must return Disabled when master
+    //    visual_effects_enabled is false, even for explicit per-frame Enabled overrides.
+    let mut chrome = WindowChrome {
+        window_backdrop_blur: WindowBackdropBlurConfig {
+            enabled: true,
+            material: OsBackdropMode::Mica,
+            radius: WindowBlurRadius::DEFAULT,
+        },
+        visual_effects_enabled: true,
+        ..WindowChrome::default()
+    };
+    let explicit_acrylic = FrameBackdropBlurOverride::Enabled {
+        radius: None,
+        os_material: Some(OsBackdropMaterial::Acrylic),
+    };
+    assert_eq!(
+        chrome.effective_backdrop_blur(explicit_acrylic),
+        OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)
+    );
+    chrome.visual_effects_enabled = false;
+    assert_eq!(
+        chrome.effective_backdrop_blur(explicit_acrylic),
+        OsBackdropBlur::Disabled
+    );
+}

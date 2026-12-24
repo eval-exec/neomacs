@@ -79,6 +79,7 @@ pub(crate) struct FrameOutputIdentity {
     pub(crate) outer_border_width: f32,
     pub(crate) outer_border_color: Color,
     pub(crate) background_alpha: f32,
+    pub(crate) backdrop_blur: neomacs_display_protocol::FrameBackdropBlurOverride,
     pub(crate) frame_alpha: [f32; 2],
     pub(crate) no_accept_focus: bool,
 }
@@ -350,6 +351,7 @@ impl<'a> FrameOutputTarget<'a> {
             identity.outer_border_width,
             identity.outer_border_color,
             identity.background_alpha,
+            identity.backdrop_blur,
             identity.frame_alpha,
             identity.no_accept_focus,
         );
