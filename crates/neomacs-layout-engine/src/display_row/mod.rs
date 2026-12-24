@@ -1389,7 +1389,6 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                     row_faces,
                     face_realizer.font_metrics_service_mut(),
                     char_width,
-                    crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
                     measurement_mode,
                     overline_margin,
                 );
@@ -1557,7 +1556,6 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                         &row_faces,
                         face_realizer.font_metrics_service_mut(),
                         char_width,
-                        crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
                         self.measurement_mode,
                         self.overline_margin,
                     );
@@ -1583,7 +1581,6 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                         &row_faces,
                         face_realizer.font_metrics_service_mut(),
                         char_width,
-                        crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
                         self.measurement_mode,
                         self.overline_margin,
                     );

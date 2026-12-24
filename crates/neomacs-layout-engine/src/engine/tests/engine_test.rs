@@ -255,7 +255,7 @@ use crate::display_row::{
 };
 use crate::display_source::DisplaySpaceGeometry;
 use crate::frame_face_arena::FrameFaceAttempt;
-use crate::glyph_advance::GlyphAdvanceQuantization;
+use crate::glyph_advance::resolve_integer_glyph_advance_px;
 use crate::neovm_bridge::{
     FaceResolver, LayoutBufferSnapshot, RustBufferAccess, RustTextPropAccess,
 };
@@ -2443,7 +2443,7 @@ fn expected_gui_glyph_advance(
     // GNU `gui_produce_glyphs` uses the concrete character metric directly.
     // The face's logical cell width is a fallback, not a lower bound: CJK
     // fontset fallbacks can legitimately be narrower than two primary cells.
-    GlyphAdvanceQuantization::PreserveLogicalPixels.resolve(Some(measured), logical_fallback, 1.0)
+    resolve_integer_glyph_advance_px(Some(measured), logical_fallback, 1.0)
 }
 
 fn assert_point_width_matches_advance(
@@ -23292,7 +23292,7 @@ fn display_row_measurement_face_distinguishes_semantic_font_identity() {
 }
 
 #[test]
-fn display_row_measurement_face_preserves_fractional_gui_cell_width_without_font_metrics() {
+fn display_row_measurement_face_snaps_fractional_gui_cell_width_without_font_metrics() {
     let mut resolved = crate::neovm_bridge::ResolvedFace::default();
     resolved.font_family = std::sync::Arc::from("JetBrainsMono Nerd Font");
     resolved.font_size = 12.0;
@@ -23305,7 +23305,7 @@ fn display_row_measurement_face_preserves_fractional_gui_cell_width_without_font
     let width =
         current_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics_svc), 'x', 7.2);
 
-    assert_eq!(width, 7.2);
+    assert_eq!(width, 7.0);
 }
 
 #[test]

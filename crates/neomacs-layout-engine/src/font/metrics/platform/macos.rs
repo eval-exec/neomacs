@@ -3,10 +3,12 @@ use std::sync::Arc;
 
 use cosmic_text::FontSystem;
 use neomacs_display_protocol::DesktopFontRenderOptions;
-use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
+use neomacs_display_protocol::font::{
+    FontBackendKind, ResolvedFontIdentity, round_integer_advance_px,
+};
 use neomacs_font_materializer::{FontFileCache, GlyphTextMetrics};
 
-use super::super::{LayoutFontHandle, macos_round_advance_px};
+use super::super::LayoutFontHandle;
 use super::{ASCII_PRINTABLE, ascii_advances_from_glyph_metrics};
 use crate::font::probe::{DeviceAsciiAdvances, FontPxMetrics};
 use crate::font::resolver::FontResolver;
@@ -65,18 +67,6 @@ impl PlatformFaceCache {
             .flatten()
     }
 
-    pub(in super::super) fn refine_swash_glyph_advance(
-        &self,
-        resolver: &FontResolver,
-        desktop_render_options: Option<DesktopFontRenderOptions>,
-        materialized: &LayoutFontHandle,
-        ch: char,
-        swash_advance: f32,
-    ) -> f32 {
-        self.direct_glyph_advance(resolver, desktop_render_options, materialized, ch)
-            .unwrap_or_else(|| macos_round_advance_px(swash_advance))
-    }
-
     pub(in super::super) fn directwrite_glyph_advance(
         &mut self,
         _materialized: &LayoutFontHandle,
@@ -107,7 +97,7 @@ impl PlatformFaceCache {
         Some(ascii_advances_from_glyph_metrics(
             measured,
             materialized,
-            macos_round_advance_px(font_size * 0.6),
+            round_integer_advance_px(font_size * 0.6),
         ))
     }
 }
@@ -151,8 +141,4 @@ pub(in super::super) fn probe_opened_font_ascii_advances(
     _metric_size: crate::font_backend::FontSelectionSize,
 ) -> Option<Arc<DeviceAsciiAdvances>> {
     None
-}
-
-pub(in super::super) fn round_shaped_ascii_advance(width: f32) -> f32 {
-    macos_round_advance_px(width)
 }

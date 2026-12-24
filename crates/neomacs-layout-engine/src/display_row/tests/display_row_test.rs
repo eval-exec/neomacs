@@ -11,7 +11,6 @@ use crate::display_text_output_install::install_display_row;
 use crate::font::frame_fonts::FrameFonts;
 use crate::font::metrics::FontMetrics;
 use crate::font::metrics::FontMetricsService;
-use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::neovm_bridge::{FaceResolver, LayoutBufferSnapshot, LayoutBufferView};
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphRow, GlyphType};
@@ -2972,7 +2971,7 @@ fn display_row_glyph_measurer_uses_face_specific_widths() {
 }
 
 #[test]
-fn display_row_glyph_measurer_preserves_fractional_gui_advances() {
+fn display_row_glyph_measurer_snaps_fractional_gui_advances_to_integer_pixels() {
     let mut base = base_face();
     base.set_measured_char_width_px(7.2);
     let faces = vec![DisplayRowFace::from_resolved(FaceId::new(1), &base)];
@@ -2980,20 +2979,21 @@ fn display_row_glyph_measurer_preserves_fractional_gui_advances() {
 
     assert_eq!(
         measurer.glyph_advance_px('x', FaceId::new(1), 1, 7.2),
-        Some(7.2)
+        Some(7.0)
     );
 }
 
 #[test]
-fn display_row_glyph_measurer_can_snap_terminal_advances() {
+fn display_row_glyph_measurer_snaps_terminal_advances_to_integer_pixels() {
     let mut base = base_face();
     base.set_measured_char_width_px(7.2);
     let faces = vec![DisplayRowFace::from_resolved(FaceId::new(1), &base)];
-    let mut measurer = DisplayRowGlyphMeasurer::with_quantization(
+    let mut measurer = DisplayRowGlyphMeasurer::with_mode(
         &faces,
         None,
         7.2,
-        GlyphAdvanceQuantization::SnapToIntegerPixels,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
 
     assert_eq!(
@@ -3011,7 +3011,6 @@ fn display_row_glyph_measurement_face_measures_single_char_columns() {
         face,
         DisplayRowMeasurementMode::LogicalCells,
         7.2,
-        GlyphAdvanceQuantization::SnapToIntegerPixels,
     );
     let mut font_metrics = None;
 
@@ -3057,7 +3056,7 @@ fn display_row_measurement_policy_builds_faces_from_frame_mode() {
     );
     assert_eq!(
         gui_face.advance_for_char(FrameFonts::of_optional(&mut font_metrics), '.', 7.2),
-        7.2
+        7.0
     );
 }
 
@@ -3392,7 +3391,6 @@ fn display_text_run_measurement_plan_builds_from_shaped_glyphs() {
             [shaped(0, 2.0), shaped(1, 7.0), shaped(3, 8.5)],
             6.0,
             4.0,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
             true,
         );
 
@@ -3406,7 +3404,7 @@ fn display_text_run_measurement_plan_builds_from_shaped_glyphs() {
             .iter()
             .map(|advance| (advance.char_offset, advance.byte_offset, advance.advance_px))
             .collect::<Vec<_>>(),
-        vec![(0, 0, 6.0), (1, 1, 7.0), (2, 3, 8.5)]
+        vec![(0, 0, 6.0), (1, 1, 7.0), (2, 3, 9.0)]
     );
 }
 
@@ -4897,7 +4895,6 @@ fn shaped_complex_script_advances_are_not_cell_clamped() {
             [shaped(0, 5.0), shaped(2, 3.5), shaped(4, 6.0)],
             8.4,
             8.4,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
             true,
         );
 
@@ -4911,8 +4908,8 @@ fn shaped_complex_script_advances_are_not_cell_clamped() {
             .iter()
             .map(|advance| advance.advance_px)
             .collect::<Vec<_>>(),
-        vec![5.0, 3.5, 6.0],
-        "joined complex-script advances must pass through unclamped"
+        vec![5.0, 4.0, 6.0],
+        "joined complex-script advances must pass through unclamped on the integer grid"
     );
 }
 

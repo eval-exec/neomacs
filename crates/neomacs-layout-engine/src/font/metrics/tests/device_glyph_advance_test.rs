@@ -71,7 +71,7 @@ fn opened_proportional_font_metrics_and_layout_share_advances_at_two_x_scale() {
         assert_eq!(font.font.pixel_size, 14.0);
         assert!(matches!(
             font.font.glyph_advance,
-            ResolvedFontAdvance::PerGlyph
+            ResolvedFontAdvance::IntegerPerGlyph
         ));
         let metrics = service
             .font_glyph_metrics_in_identity(
@@ -264,7 +264,7 @@ fn per_glyph_device_path_remeasures_with_new_flags_after_policy_edge() {
             assert_eq!(font.font.identity.file_path.as_deref(), file.to_str());
             assert!(matches!(
                 font.font.glyph_advance,
-                ResolvedFontAdvance::PerGlyph
+                ResolvedFontAdvance::IntegerPerGlyph
             ));
             let metric_size = FontMetricsService::opened_font_metric_size(font.font.pixel_size);
             let request = ExactDeviceFontRequest::new(&font.font.identity, metric_size).unwrap();

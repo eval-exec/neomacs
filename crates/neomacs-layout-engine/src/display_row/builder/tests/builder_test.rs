@@ -2848,7 +2848,6 @@ fn resolved_text_concrete_font_output_matches_on_an_evaluator_free_worker() {
     use crate::display_row::face_state::{
         DisplayRowFace, DisplayRowGlyphMeasurer, DisplayRowMeasurementMode,
     };
-    use crate::glyph_advance::GlyphAdvanceQuantization;
     use crate::neovm_bridge::ResolvedFace;
 
     fn produce(input: crate::row_layout::ResolvedTextInput) -> (GlyphRow, DisplayRowPosition) {
@@ -2863,7 +2862,6 @@ fn resolved_text_concrete_font_output_matches_on_an_evaluator_free_worker() {
             &faces,
             Some(&mut fonts),
             8.0,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
             DisplayRowMeasurementMode::ConcreteFont,
             crate::types::OverlineMargin::GNU_DEFAULT,
         );
@@ -3224,7 +3222,6 @@ fn printable_ascii_bulk_fast_path_matches_per_char_path_bit_for_bit() {
         DisplayRowFace, DisplayRowGlyphMeasurer, DisplayRowMeasurementMode,
     };
     use crate::font::metrics::FontMetricsService;
-    use crate::glyph_advance::GlyphAdvanceQuantization;
 
     struct ToggleBulkMeasurer<'a> {
         inner: DisplayRowGlyphMeasurer<'a>,
@@ -3301,7 +3298,6 @@ fn printable_ascii_bulk_fast_path_matches_per_char_path_bit_for_bit() {
                     &faces,
                     Some(&mut font_metrics),
                     8.0,
-                    GlyphAdvanceQuantization::PreserveLogicalPixels,
                     DisplayRowMeasurementMode::ConcreteFont,
                     crate::types::OverlineMargin::GNU_DEFAULT,
                 ),

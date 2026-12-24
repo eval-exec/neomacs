@@ -10,7 +10,7 @@ use crate::display_text_run_measurement::{
 };
 use crate::font::frame_fonts::FrameFonts;
 use crate::font::metrics::{FontMetrics, FontMetricsService};
-use crate::glyph_advance::GlyphAdvanceQuantization;
+use crate::glyph_advance::resolve_integer_glyph_advance_px;
 use crate::neovm_bridge::ResolvedFace;
 use crate::unicode::EmacsTextSlice;
 use neomacs_display_protocol::DeviceScale;
@@ -686,7 +686,7 @@ impl DisplayRowMeasurementMode {
     ) -> f32 {
         let measured = Some(measured);
         let minimum = self.minimum_glyph_advance_px(measured, face_char_w);
-        self.quantization().resolve(measured, fallback_adv, minimum)
+        resolve_integer_glyph_advance_px(measured, fallback_adv, minimum)
     }
 
     fn minimum_glyph_advance_px(self, measured: Option<f32>, logical_advance_px: f32) -> f32 {
@@ -696,13 +696,6 @@ impl DisplayRowMeasurementMode {
             // the fallback when no font measurement exists.
             Self::ConcreteFont if measured.is_some() => 1.0,
             Self::ConcreteFont | Self::LogicalCells => logical_advance_px,
-        }
-    }
-
-    fn quantization(self) -> GlyphAdvanceQuantization {
-        match self {
-            Self::ConcreteFont => GlyphAdvanceQuantization::PreserveLogicalPixels,
-            Self::LogicalCells => GlyphAdvanceQuantization::SnapToIntegerPixels,
         }
     }
 }
@@ -788,9 +781,9 @@ pub(crate) fn resolve_gui_ascii_face_metrics(
 /// Zero-allocation printable-ASCII measurement for `GUI_ROW_GEOMETRY_ONLY` on
 /// classified plain-text segments (`!has_tab && !has_wide && composed.is_empty()`).
 ///
-/// Shares the exact same `resolved_face_ascii_metrics`, `quantization`,
-/// `minimum_glyph_advance_px`, `resolve_ascii_vertical_metrics`, and
-/// `positive_box_edge_px_for_parts` rules as [`DisplayRowGlyphMeasurer`] so
+/// Shares the exact same `resolved_face_ascii_metrics`, integer advance
+/// quantization, `minimum_glyph_advance_px`, `resolve_ascii_vertical_metrics`,
+/// and `positive_box_edge_px_for_parts` rules as [`DisplayRowGlyphMeasurer`] so
 /// pixel widths, column counts, and row heights match `FullPresentation`
 /// bit-for-bit.
 #[allow(clippy::too_many_arguments)]
@@ -809,7 +802,6 @@ pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView
 ) -> GuiAsciiSegmentMeasure {
     let fallback_char_w = row_char_width.max(1.0);
     let face_char_w = fallback.char_width().max(0.0);
-    let quantization = mode.quantization();
 
     let (ascii_widths, vertical) = if let Some(service) = font_metrics.as_mut() {
         let Some(resolved) =
@@ -829,7 +821,7 @@ pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView
     let fallback_adv = fallback_char_w.max(face_char_w);
     let fixed_adv = ascii_widths.is_none().then(|| {
         let minimum = mode.minimum_glyph_advance_px(None, face_char_w);
-        quantization.resolve(None, fallback_adv, minimum)
+        resolve_integer_glyph_advance_px(None, fallback_adv, minimum)
     });
 
     enum StopReason {
@@ -845,7 +837,7 @@ pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView
                 }
                 let measured = Some(widths[b as usize]);
                 let minimum = mode.minimum_glyph_advance_px(measured, face_char_w);
-                let adv = quantization.resolve(measured, fallback_adv, minimum);
+                let adv = resolve_integer_glyph_advance_px(measured, fallback_adv, minimum);
                 x_px += adv;
                 if x_px > right_edge {
                     return Err(StopReason::Overflow);
@@ -905,7 +897,6 @@ pub(crate) struct DisplayRowGlyphMeasurer<'a> {
     faces: &'a [DisplayRowFace],
     font_metrics: Option<&'a mut FontMetricsService>,
     fallback_char_width: f32,
-    quantization: GlyphAdvanceQuantization,
     mode: DisplayRowMeasurementMode,
     overline_margin: crate::types::OverlineMargin,
     cached_face_run: Option<CachedFaceRunMetrics>,
@@ -945,11 +936,12 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
         font_metrics: Option<&'a mut FontMetricsService>,
         fallback_char_width: f32,
     ) -> Self {
-        Self::with_quantization(
+        Self::with_mode(
             faces,
             font_metrics,
             fallback_char_width,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
+            DisplayRowMeasurementMode::LogicalCells,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         )
     }
 
@@ -957,7 +949,6 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
         faces: &'a [DisplayRowFace],
         font_metrics: Option<&'a mut FontMetricsService>,
         fallback_char_width: f32,
-        quantization: GlyphAdvanceQuantization,
         mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
     ) -> Self {
@@ -965,28 +956,10 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
             faces,
             font_metrics,
             fallback_char_width,
-            quantization,
             mode,
             overline_margin,
             cached_face_run: None,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_quantization(
-        faces: &'a [DisplayRowFace],
-        font_metrics: Option<&'a mut FontMetricsService>,
-        fallback_char_width: f32,
-        quantization: GlyphAdvanceQuantization,
-    ) -> Self {
-        Self::with_mode(
-            faces,
-            font_metrics,
-            fallback_char_width,
-            quantization,
-            DisplayRowMeasurementMode::LogicalCells,
-            crate::types::OverlineMargin::GNU_DEFAULT,
-        )
     }
 
     fn face(&self, face_id: FaceId) -> Option<&'a DisplayRowFace> {
@@ -1041,12 +1014,11 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
         GLYPH_MEASURE_CALLS.with(|calls| calls.set(calls.get() + 1));
         if (ch as u32) < 128 {
             let mode = self.mode;
-            let quantization = self.quantization;
             if let Some(cached) = self.face_run_metrics(face) {
                 let measured = Some(cached.ascii_widths[ch as usize]);
                 let column_advance = f32::from(columns) * cached.face_char_width;
                 let minimum = mode.minimum_glyph_advance_px(measured, column_advance);
-                return quantization.resolve(
+                return resolve_integer_glyph_advance_px(
                     measured,
                     fallback_advance_px.max(column_advance),
                     minimum,
@@ -1061,8 +1033,7 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
             .as_mut()
             .map(|service| service.char_width_for_realized_face(ch, selection));
         let minimum = self.mode.minimum_glyph_advance_px(measured, column_advance);
-        self.quantization
-            .resolve(measured, fallback_advance_px.max(column_advance), minimum)
+        resolve_integer_glyph_advance_px(measured, fallback_advance_px.max(column_advance), minimum)
     }
 }
 
@@ -1094,8 +1065,7 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         let advance = |columns: u8| {
             let column_advance = f32::from(columns) * face_width;
             let fallback = fallback_char_width_px.max(1.0) * f32::from(columns);
-            self.quantization
-                .resolve(None, fallback.max(column_advance), column_advance)
+            resolve_integer_glyph_advance_px(None, fallback.max(column_advance), column_advance)
         };
         FixedTerminalCellAdvances::new(advance(1), advance(2))
     }
@@ -1119,7 +1089,7 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
             let measured = Some(cached.ascii_widths[ch as usize]);
             let column_advance = f32::from(columns) * cached.face_char_width;
             let minimum = self.mode.minimum_glyph_advance_px(measured, column_advance);
-            return Some(self.quantization.resolve(
+            return Some(resolve_integer_glyph_advance_px(
                 measured,
                 fallback_advance_px.max(column_advance),
                 minimum,
@@ -1365,9 +1335,8 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
             let face = self.face(face_id)?;
             let column_advance = face.char_width_px(self.fallback_char_width);
             let minimum = self.mode.minimum_glyph_advance_px(None, column_advance);
-            let adv = self
-                .quantization
-                .resolve(None, fallback_w.max(column_advance), minimum);
+            let adv =
+                resolve_integer_glyph_advance_px(None, fallback_w.max(column_advance), minimum);
             return Some(PrintableAsciiFaceMetrics {
                 advances: PrintableAsciiAdvances::Uniform(adv),
                 vertical: None,
@@ -1375,16 +1344,11 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         }
         let face = self.face(face_id)?;
         let mode = self.mode;
-        let quantization = self.quantization;
         let overline_margin_setting = self.overline_margin;
         let column_advance = face.char_width_px(self.fallback_char_width);
         let fallback = fallback_w.max(column_advance);
-        let advance_key = crate::font::metrics::PrintableAsciiAdvanceKey::new(
-            column_advance,
-            fallback_w,
-            mode,
-            quantization,
-        );
+        let advance_key =
+            crate::font::metrics::PrintableAsciiAdvanceKey::new(column_advance, fallback_w, mode);
         let service = self.font_metrics.as_mut()?;
         let selection = realized_selection(Some(&*service), face);
         let device_scale = service.device_scale();
@@ -1396,7 +1360,7 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
                 for (i, slot) in table.iter_mut().enumerate() {
                     let measured = Some(ascii_widths[usize::from(PRINTABLE_ASCII_START) + i]);
                     let minimum = mode.minimum_glyph_advance_px(measured, column_advance);
-                    *slot = quantization.resolve(measured, fallback, minimum);
+                    *slot = resolve_integer_glyph_advance_px(measured, fallback, minimum);
                 }
                 let first = table[0];
                 if table[1..].iter().all(|&w| w.to_bits() == first.to_bits()) {
@@ -1437,7 +1401,6 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         let geometry = DisplayTextRunMeasurementGeometry::new(
             face_char_width,
             DisplayRowCharWidthPolicy::new(fallback_char_width_px).fallback(),
-            self.quantization,
             !self.mode.uses_concrete_font_geometry(),
         );
         let mut policy = DisplayRowTextRunAdvancePolicy {
@@ -1487,7 +1450,6 @@ impl DisplayRowMeasurementPolicy {
             resolved_display_row_face(face_id, face, metrics),
             self.mode,
             fallback_char_width,
-            self.mode.quantization(),
         )
     }
 
@@ -1561,7 +1523,6 @@ pub(crate) struct DisplayRowGlyphMeasurementFace {
     face: DisplayRowFace,
     mode: DisplayRowMeasurementMode,
     fallback_char_width: f32,
-    quantization: GlyphAdvanceQuantization,
 }
 
 impl DisplayRowGlyphMeasurementFace {
@@ -1573,14 +1534,12 @@ impl DisplayRowGlyphMeasurementFace {
         face: DisplayRowFace,
         mode: DisplayRowMeasurementMode,
         fallback_char_width: f32,
-        quantization: GlyphAdvanceQuantization,
     ) -> Self {
         let width_policy = DisplayRowCharWidthPolicy::new(fallback_char_width);
         Self {
             face,
             mode,
             fallback_char_width: width_policy.fallback(),
-            quantization,
         }
     }
 
@@ -1601,7 +1560,6 @@ impl DisplayRowGlyphMeasurementFace {
             faces,
             font_metrics,
             self.fallback_char_width,
-            self.quantization,
             self.mode,
             crate::types::OverlineMargin::ZERO,
         );
@@ -1636,7 +1594,6 @@ impl DisplayRowGlyphMeasurementFace {
             faces,
             font_metrics.as_mut(),
             self.fallback_char_width,
-            self.quantization,
             self.mode,
             crate::types::OverlineMargin::ZERO,
         );

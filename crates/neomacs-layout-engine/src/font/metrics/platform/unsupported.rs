@@ -40,17 +40,6 @@ impl PlatformFaceCache {
         None
     }
 
-    pub(in super::super) fn refine_swash_glyph_advance(
-        &self,
-        _resolver: &FontResolver,
-        _desktop_render_options: Option<DesktopFontRenderOptions>,
-        _materialized: &LayoutFontHandle,
-        _ch: char,
-        swash_advance: f32,
-    ) -> f32 {
-        swash_advance
-    }
-
     pub(in super::super) fn directwrite_glyph_advance(
         &mut self,
         _materialized: &LayoutFontHandle,
@@ -107,8 +96,4 @@ pub(in super::super) fn probe_opened_font_ascii_advances(
     _metric_size: crate::font_backend::FontSelectionSize,
 ) -> Option<Arc<DeviceAsciiAdvances>> {
     None
-}
-
-pub(in super::super) const fn round_shaped_ascii_advance(width: f32) -> f32 {
-    width
 }

@@ -10,7 +10,6 @@ use crate::display_row::face_state::{
 };
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::frame_face_arena::{FrameFaceAttempt, PreparedFaceSnapshot};
-use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::neovm_bridge::{BorrowedLayoutBuffer, LayoutBufferView, LayoutVar};
 use crate::row_layout::program::{
     RowMeasurements, RowProgram, RowProgramError, RowProgramGeometry, RowProgramLimits,
@@ -1658,7 +1657,6 @@ impl LayoutEngine {
                 &faces,
                 realizer.font_metrics_service_mut(),
                 metrics.char_width(),
-                GlyphAdvanceQuantization::PreserveLogicalPixels,
                 DisplayRowMeasurementMode::ConcreteFont,
                 key.overline_margin,
             );

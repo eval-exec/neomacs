@@ -1,7 +1,6 @@
 use super::*;
 use crate::display_row::face_state::DisplayRowGlyphMeasurer;
 use crate::font::frame_fonts::FrameFonts;
-use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::neovm_bridge::ResolvedFace;
 
 fn geometry(width: f32) -> RowProgramGeometry {
@@ -122,7 +121,6 @@ fn assert_captured_newline_matches_canonical_width(
             &faces,
             None,
             20.0,
-            GlyphAdvanceQuantization::PreserveLogicalPixels,
             mode,
             crate::types::OverlineMargin::GNU_DEFAULT,
         );
@@ -354,7 +352,6 @@ fn complete_row_program_uses_exact_captured_fonts_on_worker() {
         &faces,
         Some(&mut fonts),
         8.0,
-        GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::ConcreteFont,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -689,7 +686,6 @@ fn contextual_gui_resume_requires_its_native_font_authority() {
         &faces,
         Some(&mut fonts),
         8.0,
-        GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::ConcreteFont,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );
@@ -709,7 +705,6 @@ fn contextual_gui_resume_requires_its_native_font_authority() {
         &faces,
         None,
         8.0,
-        GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::LogicalCells,
         crate::types::OverlineMargin::GNU_DEFAULT,
     );

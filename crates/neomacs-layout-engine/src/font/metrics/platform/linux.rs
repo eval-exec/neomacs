@@ -67,7 +67,7 @@ impl PlatformFaceCache {
         ch: char,
     ) -> Option<f32> {
         match materialized.font.glyph_advance {
-            ResolvedFontAdvance::PerGlyph | ResolvedFontAdvance::IntegerPerGlyph => {}
+            ResolvedFontAdvance::IntegerPerGlyph => {}
             ResolvedFontAdvance::FixedCell(_) | ResolvedFontAdvance::MonospaceCells(_) => {
                 return None;
             }
@@ -102,18 +102,6 @@ impl PlatformFaceCache {
                 None
             }
         }
-    }
-
-    pub(in super::super) fn refine_swash_glyph_advance(
-        &self,
-        resolver: &FontResolver,
-        desktop_render_options: Option<DesktopFontRenderOptions>,
-        materialized: &LayoutFontHandle,
-        ch: char,
-        swash_advance: f32,
-    ) -> f32 {
-        self.direct_glyph_advance(resolver, desktop_render_options, materialized, ch)
-            .unwrap_or(swash_advance)
     }
 
     pub(in super::super) fn directwrite_glyph_advance(
@@ -194,10 +182,6 @@ pub(in super::super) fn probe_opened_font_ascii_advances(
     crate::font::probe::probe_device_ascii_advances_for_request(&request)
         .ok()
         .map(Arc::new)
-}
-
-pub(in super::super) const fn round_shaped_ascii_advance(width: f32) -> f32 {
-    width
 }
 
 #[cfg(test)]

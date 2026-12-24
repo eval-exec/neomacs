@@ -1,6 +1,6 @@
 use crate::display_row::width::DisplayRowCharWidthPolicy;
 use crate::font::metrics::ShapedGlyph;
-use crate::glyph_advance::GlyphAdvanceQuantization;
+use crate::glyph_advance::resolve_integer_glyph_advance_px;
 use crate::unicode::{EmacsTextSlice, is_cluster_extender, is_regional_indicator};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -178,7 +178,6 @@ enum DisplayTextRunMeasurementSpan {
 pub(crate) struct DisplayTextRunMeasurementGeometry {
     face_char_width_px: f32,
     fallback_char_width_px: f32,
-    quantization: GlyphAdvanceQuantization,
     standalone_cell_floor: bool,
 }
 
@@ -186,13 +185,11 @@ impl DisplayTextRunMeasurementGeometry {
     pub(crate) fn new(
         face_char_width_px: f32,
         fallback_char_width_px: f32,
-        quantization: GlyphAdvanceQuantization,
         standalone_cell_floor: bool,
     ) -> Self {
         Self {
             face_char_width_px,
             fallback_char_width_px,
-            quantization,
             standalone_cell_floor,
         }
     }
@@ -456,7 +453,6 @@ impl DisplayTextRunMeasurementPlan {
                         shaped,
                         geometry.face_char_width_px,
                         geometry.fallback_char_width_px,
-                        geometry.quantization,
                         geometry.standalone_cell_floor,
                     );
                     if let Some(span_advances) = measured.measured_advances() {
@@ -534,7 +530,6 @@ impl DisplayTextRunMeasurementPlan {
         glyphs: impl IntoIterator<Item = ShapedGlyph>,
         face_char_width_px: f32,
         fallback_char_width_px: f32,
-        quantization: GlyphAdvanceQuantization,
         standalone_cell_floor: bool,
     ) -> DisplayTextRunMeasurement {
         let cluster_advances =
@@ -570,7 +565,7 @@ impl DisplayTextRunMeasurementPlan {
                 Some(DisplayTextRunAdvance::new(
                     char_offset,
                     byte_offset,
-                    quantization.resolve(Some(measured), fallback, minimum),
+                    resolve_integer_glyph_advance_px(Some(measured), fallback, minimum),
                 ))
             })
             .collect::<Vec<_>>();

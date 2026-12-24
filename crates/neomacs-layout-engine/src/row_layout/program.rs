@@ -671,7 +671,6 @@ impl RowProgram {
             &self.faces,
             Some(&mut *fonts),
             self.geometry.metrics.char_width(),
-            crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
             DisplayRowMeasurementMode::ConcreteFont,
             self.geometry.overline_margin,
         );
@@ -882,7 +881,6 @@ impl RowProgram {
                             &self.faces,
                             Some(&mut **fonts),
                             self.geometry.metrics.char_width(),
-                            crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
                             DisplayRowMeasurementMode::ConcreteFont,
                             self.geometry.overline_margin,
                         );
