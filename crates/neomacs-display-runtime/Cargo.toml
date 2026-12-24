@@ -72,7 +72,6 @@ parking_lot = { workspace = true, optional = true }
 portable-pty = { workspace = true, optional = true }
 
 [dev-dependencies]
-arboard.workspace = true
 neomacs-infra.workspace = true
 neomacs-test-env.workspace = true
 # The menu-bar slot-state unit tests build snapshots in a chosen generation
@@ -150,7 +149,7 @@ windows-sys = { workspace = true, features = [
 ] }
 winreg.workspace = true
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 arboard.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

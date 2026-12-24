@@ -1,7 +1,8 @@
 use super::*;
 use neomacs_display_protocol::{
-    KnownTarget, SelectionAbsence, SelectionError, SelectionExistence, SelectionOfferData,
-    SelectionReply, SelectionRequest, SelectionTarget, SelectionValue, TargetList,
+    KnownTarget, SelectionAbsence, SelectionData, SelectionError, SelectionExistence,
+    SelectionOfferData, SelectionReply, SelectionRequest, SelectionTarget, SelectionValue,
+    TargetList,
 };
 use std::collections::HashMap;
 use std::time::Instant;
@@ -543,86 +544,103 @@ fn process_local_primary_contract_when_the_protocol_is_absent() {
     assert_eq!(selection.owner(), SelectionOwner::None);
 }
 
-#[cfg(not(target_os = "linux"))]
 #[test]
-fn arboard_backend_keeps_primary_in_process_local_state() {
-    let mut backend = ArboardClipboard::new().expect("system clipboard should open");
+fn windows_backend_keeps_primary_local_and_rejects_clipboard_for_w32select() {
+    let mut backend = windows_backend::WindowsClipboard::new();
 
     backend
         .set(&ClipboardSelection::Primary, &text_offer("selected"))
-        .expect("PRIMARY store must not fail on this platform");
+        .expect("PRIMARY store must stay process-local on Windows");
     assert_eq!(
         backend.get(&ClipboardSelection::Primary, &get_text_request()),
         Ok(SelectionReply::Data(SelectionValue::decoded("selected")))
     );
+    assert_eq!(
+        backend.existence(&ClipboardSelection::Primary),
+        Ok(SelectionExistence::Present)
+    );
+    assert_eq!(
+        backend.owner(&ClipboardSelection::Primary),
+        Ok(SelectionOwner::ThisProcess)
+    );
 
     backend
         .clear(&ClipboardSelection::Primary)
-        .expect("PRIMARY disown must not fail on this platform");
+        .expect("PRIMARY clear must succeed on Windows");
     assert_eq!(
         backend.get(&ClipboardSelection::Primary, &get_text_request()),
         Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
     );
-}
-
-#[test]
-fn windows_clipboard_arm_does_not_call_arboard() {
-    let source = include_str!("../../clipboard.rs");
-    assert!(
-        windows_cfg_arm_os_calls(source).is_empty(),
-        "windows clipboard arm calls the OS clipboard: {:?}",
-        windows_cfg_arm_os_calls(source)
+    assert_eq!(
+        backend.owner(&ClipboardSelection::Primary),
+        Ok(SelectionOwner::None)
     );
-    let leak = "target_os = \"windows\" => { self.clipboard.set_text(text.to_owned()) }\n_ => {}";
-    assert_eq!(windows_cfg_arm_os_calls(leak), vec!["set_text".to_string()]);
-}
 
-fn windows_cfg_arm_os_calls(source: &str) -> Vec<String> {
-    let mut hits = Vec::new();
-    let mut in_windows = false;
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if in_windows
-            && (trimmed.starts_with("target_os =") || trimmed.starts_with("_ =>"))
-            && !trimmed.contains("windows")
-        {
-            in_windows = false;
-        }
-        if trimmed.contains("target_os = \"windows\" =>") {
-            in_windows = true;
-        }
-        if !in_windows {
-            continue;
-        }
-        for needle in ["set_text(", "get_text(", ".clear(", "Clipboard::new"] {
-            if line.contains(needle) {
-                let name = needle.trim_end_matches('(').trim_start_matches('.');
-                hits.push(name.to_string());
+    // CLIPBOARD is owned exclusively by w32select on Windows.
+    for (op, err) in [
+        (
+            SelectionOperation::Set,
+            backend
+                .set(&ClipboardSelection::Clipboard, &text_offer("nope"))
+                .unwrap_err(),
+        ),
+        (
+            SelectionOperation::Clear,
+            backend.clear(&ClipboardSelection::Clipboard).unwrap_err(),
+        ),
+        (
+            SelectionOperation::Get,
+            backend
+                .get(&ClipboardSelection::Clipboard, &get_text_request())
+                .unwrap_err(),
+        ),
+        (
+            SelectionOperation::Get,
+            backend
+                .get(&ClipboardSelection::Clipboard, &SelectionRequest::Targets)
+                .unwrap_err(),
+        ),
+        (
+            SelectionOperation::Get,
+            backend
+                .get(&ClipboardSelection::Clipboard, &SelectionRequest::Timestamp)
+                .unwrap_err(),
+        ),
+        (
+            SelectionOperation::Get,
+            backend
+                .existence(&ClipboardSelection::Clipboard)
+                .unwrap_err(),
+        ),
+    ] {
+        assert_eq!(
+            err,
+            SelectionError::Transport {
+                operation: op,
+                detail: "Windows clipboard is owned by w32select".to_owned(),
             }
-        }
+        );
     }
-    hits
-}
+    assert_eq!(
+        backend.owner(&ClipboardSelection::Clipboard),
+        Ok(SelectionOwner::Unknown)
+    );
 
-#[test]
-fn sequence_write_cache_skips_only_identical_unmodified_writes() {
-    let mut cache = SequenceWriteCache::<isize, String>::default();
-    assert!(!cache.is_unchanged(Some(10), "hello"));
-    assert!(!cache.is_unchanged(None, "hello"));
-
-    cache.record(Some(10), "hello".to_owned());
-    assert!(cache.is_unchanged(Some(10), "hello"));
-    assert!(!cache.is_unchanged(Some(10), "world"));
-    assert!(!cache.is_unchanged(Some(11), "hello"));
-    assert!(!cache.is_unchanged(None, "hello"));
-
-    cache.record(None, "hello".to_owned());
-    assert!(!cache.is_unchanged(Some(10), "hello"));
-
-    cache.record(Some(12), "hello".to_owned());
-    assert!(cache.is_unchanged(Some(12), "hello"));
-    cache.clear();
-    assert!(!cache.is_unchanged(Some(12), "hello"));
+    // Named selections other than CLIPBOARD/PRIMARY are unsupported.
+    let named = ClipboardSelection::secondary();
+    let unsupported =
+        SelectionError::Unsupported(neomacs_display_protocol::SelectionCapability::NamedSelections);
+    assert_eq!(
+        backend.set(&named, &text_offer("sec")),
+        Err(unsupported.clone())
+    );
+    assert_eq!(backend.clear(&named), Err(unsupported.clone()));
+    assert_eq!(
+        backend.get(&named, &get_text_request()),
+        Err(unsupported.clone())
+    );
+    assert_eq!(backend.existence(&named), Err(unsupported));
+    assert_eq!(backend.owner(&named), Ok(SelectionOwner::Unknown));
 }
 
 #[test]
