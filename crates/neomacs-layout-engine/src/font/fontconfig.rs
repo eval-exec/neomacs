@@ -22,6 +22,7 @@ use fontconfig_sys::constants::{
     FC_RGBA, FC_RGBA_BGR, FC_RGBA_NONE, FC_RGBA_RGB, FC_RGBA_VBGR, FC_RGBA_VRGB,
 };
 use neomacs_display_protocol::font::FontVariationCoord;
+use neomacs_font_materializer::native_catalog::{Publication, native_catalog};
 use neovm_core::emacs_core::fontset::StoredFontSpec;
 use neovm_core::emacs_core::intern::{intern, resolve_sym};
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
@@ -40,17 +41,129 @@ pub(crate) mod test_config;
 /// Generation-local Fontconfig query results. One owner makes catalog
 /// invalidation exhaustive instead of requiring every new query cache to grow
 /// another unrelated global reset hook.
+///
+/// The answers belong to one native catalog publication, the same rule the
+/// catalog's discovered snapshots follow
+/// (`neomacs_font_materializer::native_catalog`). [`current_answers`] retires
+/// them when the monitor publishes, so a font service resetting its own state
+/// neither needs nor is able to drop them.
 #[derive(Default)]
 struct FontconfigCaches {
-    candidate_epoch: u64,
+    generation: AnswerGeneration,
+    /// The publication these answers were computed under; `None` for a test
+    /// fixture, whose catalog never changes.
+    publication: Option<Publication>,
     candidate_queries: candidate_cache::CandidateQueries,
-    /// `FcFontSort` families for one `(family, lang)` inside this catalog epoch.
-    /// [`invalidate_catalog_caches`] replaces the whole cache, so the epoch is
-    /// the third part of the key.
+    /// `FcFontSort` families for one `(family, lang)` inside this generation.
+    /// Retiring replaces the whole cache, so the generation is the third part
+    /// of the key.
     sorted_families: HashMap<(String, String), Vec<String>>,
     aliases: Option<HashMap<String, String>>,
     spacing: HashMap<String, Option<i32>>,
     subpixel_order: Option<FontconfigSubpixelOrder>,
+    /// Rendering policy of one exact face at one physical size: the
+    /// `FcFreeTypeQuery` + `FcFontMatch` answer every service would otherwise
+    /// repeat. It depends on the configuration and the file, which are this
+    /// publication's.
+    render_policies: HashMap<RenderPolicyKey, neomacs_font_materializer::fontconfig::PolicyLookup>,
+}
+
+/// Which set of answers a query outside the lock was computed for. Retiring
+/// the answers advances it, so a query that raced a publication cannot store
+/// the previous catalog's answer into the next one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct AnswerGeneration(u64);
+
+impl FontconfigCaches {
+    fn retire(&mut self, publication: Option<Publication>) {
+        let generation = AnswerGeneration(self.generation.0.wrapping_add(1));
+        *self = Self {
+            generation,
+            publication,
+            ..Self::default()
+        };
+    }
+
+    const fn generation(&self) -> AnswerGeneration {
+        self.generation
+    }
+
+    /// Store an answer computed outside the lock, only into the generation
+    /// it was computed for.
+    fn store_into(&mut self, computed_for: AnswerGeneration, store: impl FnOnce(&mut Self)) {
+        if self.generation == computed_for {
+            store(self);
+        }
+    }
+}
+
+/// The inputs of [`render_policy`]: exact file and selector, physical size and
+/// replayed weight. Floats are keyed by their bits, as the resolver's own
+/// policy cache keys them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct RenderPolicyKey {
+    file: String,
+    selector: u32,
+    size_bits: u32,
+    weight_bits: Option<u32>,
+}
+
+/// Native `policy_for_file_with_weight` lookups behind [`render_policy`]. A
+/// cache hit must not increment this.
+#[cfg(test)]
+static RENDER_POLICY_QUERIES: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn render_policy_queries() -> usize {
+    RENDER_POLICY_QUERIES.load(Ordering::Relaxed)
+}
+
+/// The system configuration's rendering policy for one exact face, shared by
+/// every font service in the process. GNU opens a font once per display and
+/// keeps its options on the opened font (`ftfont_open`); here each service
+/// asks again, so the answer lives with the other answers of the current
+/// native catalog publication and retires with them.
+pub(crate) fn render_policy(
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
+    file: &str,
+    selector: u32,
+    size: f32,
+    weight: Option<f32>,
+) -> neomacs_font_materializer::fontconfig::PolicyLookup {
+    use neomacs_font_materializer::fontconfig::{FontconfigContext, PolicyLookup};
+    let key = RenderPolicyKey {
+        file: file.to_owned(),
+        selector,
+        size_bits: size.to_bits(),
+        weight_bits: weight.map(f32::to_bits),
+    };
+    let generation = {
+        let caches = current_answers(
+            #[cfg(test)]
+            owner,
+        );
+        if let Some(policy) = caches.render_policies.get(&key) {
+            return *policy;
+        }
+        caches.generation()
+    };
+    #[cfg(test)]
+    RENDER_POLICY_QUERIES.fetch_add(1, Ordering::Relaxed);
+    // Query outside the lock: the match scores every installed font.
+    let policy = match FontconfigContext::system() {
+        Some(context) => {
+            context.policy_for_file_with_weight(std::path::Path::new(file), selector, size, weight)
+        }
+        None => PolicyLookup::Unavailable,
+    };
+    current_answers(
+        #[cfg(test)]
+        owner,
+    )
+    .store_into(generation, |caches| {
+        caches.render_policies.insert(key, policy);
+    });
+    policy
 }
 
 static FC_CACHES: OnceLock<Mutex<FontconfigCaches>> = OnceLock::new();
@@ -124,17 +237,55 @@ fn caches_for() -> &'static Mutex<FontconfigCaches> {
     fontconfig_caches()
 }
 
-/// Drop every answer derived from the previous native catalog generation.
-pub(crate) fn invalidate_catalog_caches(#[cfg(test)] owner: test_config::QueryOwner<'_>) {
-    let mut caches = caches_for(
-        #[cfg(test)]
-        owner,
-    )
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let next = caches.candidate_epoch.wrapping_add(1);
-    *caches = FontconfigCaches::default();
-    caches.candidate_epoch = next;
+/// The publication OWNER's answers must belong to: the process's native
+/// catalog, or none for a fixture.
+fn current_publication(#[cfg(test)] owner: test_config::QueryOwner<'_>) -> Option<Publication> {
+    #[cfg(test)]
+    if let test_config::QueryOwner::Fixture(_) = owner {
+        return None;
+    }
+    Some(native_catalog().publication())
+}
+
+/// OWNER's answers for the current native catalog publication. Answers from
+/// an earlier publication are retired first.
+#[cfg(test)]
+fn current_answers(
+    owner: test_config::QueryOwner<'_>,
+) -> std::sync::MutexGuard<'_, FontconfigCaches> {
+    answers_for(current_publication(owner), caches_for(owner))
+}
+
+/// The process's answers for the current native catalog publication.
+/// Answers from an earlier publication are retired first.
+#[cfg(not(test))]
+fn current_answers() -> std::sync::MutexGuard<'static, FontconfigCaches> {
+    answers_for(current_publication(), caches_for())
+}
+
+fn answers_for(
+    publication: Option<Publication>,
+    answers: &Mutex<FontconfigCaches>,
+) -> std::sync::MutexGuard<'_, FontconfigCaches> {
+    let mut caches = answers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if caches.publication != publication {
+        caches.retire(publication);
+    }
+    caches
+}
+
+/// Drop every answer OWNER holds. The system answers retire on their own
+/// when the native catalog publishes; a fixture's catalog publishes nothing,
+/// so its tests change it through this.
+#[cfg(test)]
+pub(crate) fn invalidate_catalog_caches(owner: test_config::QueryOwner<'_>) {
+    let publication = current_publication(owner);
+    caches_for(owner)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retire(publication);
 }
 
 impl FontMatch {
@@ -272,18 +423,19 @@ pub fn resolve_family(
     };
     #[cfg(test)]
     let access = owner.acquire();
-    let cached = caches_for(
-        #[cfg(test)]
-        owner,
-    )
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner())
-    .aliases
-    .as_ref()
-    .map(|aliases| aliases.get(canonical).cloned());
-    if let Some(resolved) = cached {
-        return resolved.unwrap_or_else(|| generic_name.to_owned());
-    }
+    let generation = {
+        let caches = current_answers(
+            #[cfg(test)]
+            owner,
+        );
+        if let Some(aliases) = &caches.aliases {
+            return aliases
+                .get(canonical)
+                .cloned()
+                .unwrap_or_else(|| generic_name.to_owned());
+        }
+        caches.generation()
+    };
 
     let aliases = {
         let mut map = HashMap::new();
@@ -310,13 +462,13 @@ pub fn resolve_family(
         .get(canonical)
         .cloned()
         .unwrap_or_else(|| generic_name.to_owned());
-    let mut caches = caches_for(
+    current_answers(
         #[cfg(test)]
         owner,
     )
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner());
-    caches.aliases.get_or_insert(aliases);
+    .store_into(generation, |caches| {
+        caches.aliases.get_or_insert(aliases);
+    });
     resolved
 }
 
@@ -1384,17 +1536,15 @@ fn fc_query_candidates(
             kind,
         );
     };
-    let epoch = {
-        let mut caches = caches_for(
+    let generation = {
+        let mut caches = current_answers(
             #[cfg(test)]
             owner,
-        )
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        );
         if let Some(answer) = caches.candidate_queries.get(&query) {
             return answer;
         }
-        caches.candidate_epoch
+        caches.generation()
     };
     // Native enumeration stays outside the cache lock. A catalog change during
     // discovery prevents its old answer from entering the new generation.
@@ -1408,15 +1558,13 @@ fn fc_query_candidates(
         langs,
         kind,
     );
-    let mut caches = caches_for(
+    current_answers(
         #[cfg(test)]
         owner,
     )
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if caches.candidate_epoch == epoch {
+    .store_into(generation, |caches| {
         caches.candidate_queries.insert(query, &answer);
-    }
+    });
     answer
 }
 
@@ -1666,18 +1814,16 @@ pub(crate) fn fc_sorted_families(
         return Vec::new();
     }
     let cache_key = (family.to_owned(), lang.to_owned());
-    if let Some(cached) = caches_for(
-        #[cfg(test)]
-        owner,
-    )
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner())
-    .sorted_families
-    .get(&cache_key)
-    .cloned()
-    {
-        return cached;
-    }
+    let generation = {
+        let caches = current_answers(
+            #[cfg(test)]
+            owner,
+        );
+        if let Some(cached) = caches.sorted_families.get(&cache_key) {
+            return cached.clone();
+        }
+        caches.generation()
+    };
     #[cfg(test)]
     let access = owner.acquire();
     #[cfg(test)]
@@ -1770,14 +1916,13 @@ pub(crate) fn fc_sorted_families(
         }
         families.push(name);
     }
-    caches_for(
+    current_answers(
         #[cfg(test)]
         owner,
     )
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner())
-    .sorted_families
-    .insert(cache_key, families.clone());
+    .store_into(generation, |caches| {
+        caches.sorted_families.insert(cache_key, families.clone());
+    });
     families
 }
 
@@ -1844,17 +1989,16 @@ fn fc_match_family(generic: &str) -> Option<String> {
 fn family_spacing(#[cfg(test)] owner: test_config::QueryOwner<'_>, family: &str) -> Option<i32> {
     #[cfg(test)]
     let access = owner.acquire();
-    if let Some(cached) = caches_for(
-        #[cfg(test)]
-        owner,
-    )
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner())
-    .spacing
-    .get(family)
-    {
-        return *cached;
-    }
+    let generation = {
+        let caches = current_answers(
+            #[cfg(test)]
+            owner,
+        );
+        if let Some(cached) = caches.spacing.get(family) {
+            return *cached;
+        }
+        caches.generation()
+    };
 
     #[cfg(test)]
     let spacing = access.borrow().match_spacing(family);
@@ -1865,31 +2009,34 @@ fn family_spacing(#[cfg(test)] owner: test_config::QueryOwner<'_>, family: &str)
         })
     });
 
-    caches_for(
+    current_answers(
         #[cfg(test)]
         owner,
     )
-    .lock()
-    .unwrap_or_else(|poisoned| poisoned.into_inner())
-    .spacing
-    .insert(family.to_string(), spacing);
+    .store_into(generation, |caches| {
+        caches.spacing.insert(family.to_string(), spacing);
+    });
 
     spacing
 }
 
 pub fn default_subpixel_order() -> FontconfigSubpixelOrder {
-    if let Some(order) = fontconfig_caches()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .subpixel_order
-    {
-        return order;
-    }
+    let generation = {
+        let caches = current_answers(
+            #[cfg(test)]
+            test_config::QueryOwner::System,
+        );
+        if let Some(order) = caches.subpixel_order {
+            return order;
+        }
+        caches.generation()
+    };
     let order = query_default_subpixel_order();
-    fontconfig_caches()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .subpixel_order = Some(order);
+    current_answers(
+        #[cfg(test)]
+        test_config::QueryOwner::System,
+    )
+    .store_into(generation, |caches| caches.subpixel_order = Some(order));
     order
 }
 

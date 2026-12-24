@@ -1168,22 +1168,20 @@ pub trait FontBackend: Send {
         size: f32,
         weight: Option<f32>,
     ) -> neomacs_font_materializer::fontconfig::PolicyLookup {
-        use neomacs_font_materializer::fontconfig::{FontconfigContext, PolicyLookup};
         #[cfg(test)]
         if let crate::font::metrics::test_catalog::TestFontCatalogSource::Fixture(catalog) =
             self.test_catalog()
         {
             return catalog.render_policy(file, selector, size, weight);
         }
-        match FontconfigContext::system() {
-            Some(context) => context.policy_for_file_with_weight(
-                std::path::Path::new(file),
-                selector,
-                size,
-                weight,
-            ),
-            None => PolicyLookup::Unavailable,
-        }
+        crate::font::fontconfig::render_policy(
+            #[cfg(test)]
+            crate::font::fontconfig::test_config::QueryOwner::System,
+            file,
+            selector,
+            size,
+            weight,
+        )
     }
 
     fn match_font_spec(&self, query: &FontCandidateQuery) -> FontDriverMatch {

@@ -1729,9 +1729,9 @@ impl FontResolver {
         if let Some(policy) = &mut self.worker_policy {
             policy.admitted_queries.clear();
         }
-        // On Linux this also drops the process-wide fontconfig query cache,
-        // so a worker rebuild invalidates main's queries. Fallback orders
-        // are not cleared here.
+        // Backend lookups only. Process-wide native answers (Linux
+        // Fontconfig queries) follow the catalog publication, and fallback
+        // orders are not cleared here.
         self.backend.advance_catalog_generation();
         #[cfg(target_os = "linux")]
         self.render_options_cache
