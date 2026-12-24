@@ -475,12 +475,14 @@ impl OrderedTreeQuery<EndpointRecord> for DirectEndpointRangeQuery {
 /// Property-filtered endpoint range query for `[start, end)`: includes
 /// endpoints at `start` (including byte 0) while excluding `end`. Used by
 /// backward property-change scans (`previous_before_filtered`).
+#[cfg(test)]
 #[derive(Clone, Copy)]
 struct InclusiveStartEndpointRangeQuery {
     bounds: EmacsByteRange,
     property_filter: OverlayPropertyFilter,
 }
 
+#[cfg(test)]
 impl OrderedTreeQuery<EndpointRecord> for InclusiveStartEndpointRangeQuery {
     #[inline]
     fn subtree_may_match(
@@ -1022,6 +1024,7 @@ impl EndpointBPlusTree {
         self.records.previous_position_before(position, limit)
     }
 
+    #[cfg(test)]
     fn previous_before_filtered(
         &self,
         position: EmacsBytePos,
@@ -1724,6 +1727,7 @@ pub(super) struct OverlayIndex {
 }
 
 /// Search direction for filtered overlay boundary queries.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BoundarySearchDirection {
     /// Find the smallest matching boundary in `(pos, limit]`.
@@ -1732,6 +1736,7 @@ enum BoundarySearchDirection {
     Backward,
 }
 
+#[cfg(test)]
 impl BoundarySearchDirection {
     #[inline]
     fn is_empty_span(self, pos: EmacsBytePos, limit: EmacsBytePos) -> bool {
@@ -3252,7 +3257,9 @@ impl OverlayIndex {
     /// Minimum byte span for a cold filtered boundary query to justify
     /// publishing the whole-buffer endpoint tree; narrower or small-buffer
     /// queries stay on the existing interval tree without allocating.
+    #[cfg(test)]
     const COLD_FILTERED_PUBLISH_MIN_SPAN_BYTES: usize = 256;
+    #[cfg(test)]
     const COLD_FILTERED_PUBLISH_MIN_OVERLAYS: usize = 64;
 
     /// Find the next overlay boundary in `(pos, limit]` whose property mask
@@ -3260,6 +3267,7 @@ impl OverlayIndex {
     /// scans the cold interval tree with the same `property_filter` for
     /// narrow/small queries without allocating an endpoint tree, and publishes
     /// the endpoint tree once for wide queries on overlay-heavy buffers.
+    #[cfg(test)]
     pub(super) fn next_boundary_after_matching_published(
         &self,
         pos: EmacsBytePos,
@@ -3280,6 +3288,7 @@ impl OverlayIndex {
     /// for narrow/small queries without allocating an endpoint tree, and
     /// publishes the endpoint tree once for wide queries on overlay-heavy
     /// buffers.
+    #[cfg(test)]
     pub(super) fn previous_boundary_before_matching_published(
         &self,
         pos: EmacsBytePos,
@@ -3294,6 +3303,7 @@ impl OverlayIndex {
         )
     }
 
+    #[cfg(test)]
     fn boundary_matching_published(
         &self,
         direction: BoundarySearchDirection,
@@ -3328,6 +3338,7 @@ impl OverlayIndex {
         })
     }
 
+    #[cfg(test)]
     fn boundary_matching_cold(
         &self,
         direction: BoundarySearchDirection,

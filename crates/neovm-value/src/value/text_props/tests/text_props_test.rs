@@ -3598,7 +3598,7 @@ fn admitted_syntax_run_end_is_bounded_by_the_proven_range() {
 #[test]
 fn admitted_syntax_run_end_keeps_the_neutral_exposure_checks() {
     let face = Value::symbol("face");
-    let mut table = TextPropertyTable::from_interval_runs_preserving_shape(vec![
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(vec![
         IntervalRun::new_in_char_range(
             CharRange::from_usize(0, 4),
             Value::list(vec![face, Value::T]),

@@ -83,19 +83,14 @@ impl TextRead {
     /// runtime so callers can tell "nothing is selected" from "something is
     /// selected that we cannot read", and can see when the backend does not
     /// know which.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "shared vocabulary for tests and boundary adapters"
-        )
-    )]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn into_option(self) -> Option<SelectionValue> {
         match self {
             Self::Text(value) => Some(value),
-            Self::NoSelection | Self::Indeterminate => None,
-            #[cfg(target_os = "linux")]
-            Self::TargetUnavailable | Self::NotObservable => None,
+            Self::NoSelection
+            | Self::Indeterminate
+            | Self::TargetUnavailable
+            | Self::NotObservable => None,
         }
     }
 }

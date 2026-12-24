@@ -606,7 +606,7 @@ impl GpuAllocationTracker {
     pub(crate) fn track(&self, bytes: usize) -> Arc<GpuAllocation> {
         self.0
             .bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 current.checked_add(bytes)
             })
             .expect("video GPU allocation accounting overflow");

@@ -554,6 +554,7 @@ impl WaitRequest {
         Self::read_command_input(WaitDeadline::Forever)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn with_command_read_unbounded(mut self, command_read_unbounded: bool) -> Self {
         self.command_read_unbounded = command_read_unbounded;

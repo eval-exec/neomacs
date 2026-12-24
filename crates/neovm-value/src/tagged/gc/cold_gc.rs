@@ -21,7 +21,7 @@ fn current_mutator_id() -> NonZeroUsize {
             return id;
         }
         let raw = NEXT_MUTATOR_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
             .expect("concurrent hash mutator registration IDs exhausted");

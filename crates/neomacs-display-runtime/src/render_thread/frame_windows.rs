@@ -49,7 +49,7 @@ const TITLEBAR_DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration:
 /// Unique across resize, device loss, destruction and recreation (no handle ABA).
 pub(super) fn next_surface_generation() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    NEXT.fetch_update(
+    NEXT.try_update(
         std::sync::atomic::Ordering::Relaxed,
         std::sync::atomic::Ordering::Relaxed,
         |id| id.checked_add(1),

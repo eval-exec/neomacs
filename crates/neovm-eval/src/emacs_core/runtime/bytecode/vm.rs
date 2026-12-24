@@ -477,13 +477,13 @@ pub(crate) mod vm_profile {
 /// Local marker for catch/condition-case frames mirrored into the shared
 /// condition runtime.
 #[derive(Clone, Debug)]
-enum Handler {
+pub(super) enum Handler {
     /// Local marker corresponding to a catch/condition-case frame already
     /// stored in `Context.condition_stack`.
     Condition,
 }
 
-type HandlerStack = SmallVec<[Handler; 4]>;
+pub(super) type HandlerStack = SmallVec<[Handler; 4]>;
 #[cfg(test)]
 thread_local! {
     static RUN_LOOP_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1621,20 +1621,6 @@ impl InterpreterFrame {
         #[cfg(not(feature = "jit"))]
         {
             let _ = osr_tried;
-        }
-    }
-
-    #[inline(always)]
-    #[doc(hidden)]
-    pub fn save_execution_state(&mut self, pc: usize, osr_tried: bool) {
-        #[cfg(feature = "jit")]
-        {
-            self.resume = InterpreterResumePoint::new(pc, osr_tried);
-        }
-        #[cfg(not(feature = "jit"))]
-        {
-            let _ = osr_tried;
-            self.pc = pc;
         }
     }
 }

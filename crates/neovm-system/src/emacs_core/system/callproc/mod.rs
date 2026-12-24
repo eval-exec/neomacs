@@ -1564,15 +1564,8 @@ pub(crate) fn builtin_process_file(
     } else {
         Vec::new()
     };
-    let operation_args = args.clone();
-    let result = run_process_command_in_state(
-        eval,
-        &program,
-        infile,
-        &destination,
-        &cmd_args,
-        &operation_args,
-    )?;
+    let result =
+        run_process_command_in_state(eval, &program, infile, &destination, &cmd_args, args)?;
     maybe_redisplay_sync_output(eval, &destination, display)?;
     Ok(result)
 }

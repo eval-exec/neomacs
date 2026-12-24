@@ -30,7 +30,7 @@ use std::cell::Cell;
 
 use super::{Context, lexical_symbols};
 use neovm_value::intern::{NIL_SYM_ID, SymId, T_SYM_ID};
-use neovm_value::value::{Value, lexenv_assq, lexenv_assq_indexed};
+use neovm_value::value::{Value, lexenv_assq_indexed};
 
 /// Fourteen dynamic slots followed by the two constant slots.  The table is
 /// still sixteen entries, so the field keeps its place in `Context`; a

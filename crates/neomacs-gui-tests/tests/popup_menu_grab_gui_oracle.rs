@@ -515,7 +515,7 @@ fn observe(editor: &Editor) -> Grab {
     // the release of button 3 then closes the menu, and the unchanged `EVENT`
     // count proves the click never reached Lisp.
     let before = editor.selects();
-    let popup = editor.press_open(margin_x, margin_y);
+    let _popup = editor.press_open(margin_x, margin_y);
     let clicks = editor.click_events();
     editor.click_text(400, 400);
     editor.xdotool(&["mouseup", "3"]);

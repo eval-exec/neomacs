@@ -64,12 +64,15 @@ fn before_change_hands_fetched_bounds_to_overlay_hooks() {
 
 #[test]
 fn raw_inserters_stay_crate_private() {
-    for relative in [
-        "neovm-edit/src/buffer/insdel.rs",
-        "neovm-edit/src/buffer/manager_view.rs",
+    for (relative, required) in [
+        ("neovm-edit/src/buffer/insdel.rs", INSERTERS),
+        (
+            "neovm-edit/src/buffer/manager_view.rs",
+            &["insert_lisp_string_into_buffer"][..],
+        ),
     ] {
         let file = parse_repo(relative);
-        let violations = inserter_visibility_violations(&file);
+        let violations = inserter_visibility_violations(&file, required);
         assert!(
             violations.is_empty(),
             "{relative} rejects a public raw inserter, got {violations:?}"
@@ -174,7 +177,7 @@ fn public_raw_inserter_rejects() {
             pub fn insert_lisp_string_into_buffer_before_markers(&mut self) {}
         }
     "#;
-    let violations = inserter_visibility_violations(&parse(source));
+    let violations = inserter_visibility_violations(&parse(source), INSERTERS);
     assert!(
         violations.len() == 2,
         "a public raw inserter rejects the crate-private door, got {violations:?}"
@@ -256,7 +259,7 @@ fn lease_marker_error(file: &syn::File) -> Option<String> {
     None
 }
 
-fn inserter_visibility_violations(file: &syn::File) -> Vec<String> {
+fn inserter_visibility_violations(file: &syn::File, required: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
     let mut violations = Vec::new();
     for_each_method(file, &mut |method| {
@@ -272,7 +275,7 @@ fn inserter_visibility_violations(file: &syn::File) -> Vec<String> {
             ));
         }
     });
-    for name in INSERTERS {
+    for name in required {
         if !found.iter().any(|found| found == name) {
             violations.push(format!("missing {name}"));
         }

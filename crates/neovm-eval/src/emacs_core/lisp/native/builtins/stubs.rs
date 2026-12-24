@@ -2352,21 +2352,8 @@ pub fn builtin_fontset_list(args: &[Value]) -> EvalResult {
 // eval.c gap-fill stubs
 // =========================================================================
 
-/// GNU eval.c:838 — return SYMBOL's toplevel buffer-local value in BUFFER.
-///
-/// "Toplevel" means outside any let binding.  This pure stub returns nil;
-/// a full implementation needs eval access (buffer manager + dynamic stack)
-/// and is dispatched via the eval-backed path in builtins/mod.rs.
-pub(crate) fn builtin_buffer_local_toplevel_value(args: &[Value]) -> EvalResult {
-    expect_args_range("buffer-local-toplevel-value", &args, 1, 2)?;
-    Ok(Value::NIL)
-}
-
-/// GNU eval.c:857 — set SYMBOL's toplevel buffer-local value in BUFFER.
-pub(crate) fn builtin_set_buffer_local_toplevel_value(args: &[Value]) -> EvalResult {
-    expect_args_range("set-buffer-local-toplevel-value", &args, 2, 3)?;
-    Ok(args[1])
-}
+// `buffer-local-toplevel-value` and `set-buffer-local-toplevel-value` are
+// implemented in `crates/neovm-eval/src/emacs_core/lisp/custom/mod.rs`.
 
 #[doc(hidden)]
 pub fn builtin_debugger_trap(args: &[Value]) -> EvalResult {
@@ -2383,20 +2370,11 @@ pub fn builtin_debugger_trap(args: &[Value]) -> EvalResult {
 // =========================================================================
 
 // =========================================================================
-// =========================================================================
 // thread.c gap-fill stubs
 // =========================================================================
 
-pub(crate) fn builtin_thread_buffer_disposition(args: &[Value]) -> EvalResult {
-    expect_args("thread-buffer-disposition", &args, 1)?;
-    Ok(Value::NIL)
-}
-
-pub(crate) fn builtin_thread_set_buffer_disposition(args: &[Value]) -> EvalResult {
-    expect_args("thread-set-buffer-disposition", &args, 2)?;
-    // Stub: ignore the set
-    Ok(Value::NIL)
-}
+// `thread-buffer-disposition` and `thread-set-buffer-disposition` are
+// implemented in `crates/neovm-eval/src/emacs_core/runtime/threads/mod.rs`.
 
 // =========================================================================
 // window.c gap-fill stubs

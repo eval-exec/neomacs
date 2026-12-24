@@ -345,7 +345,7 @@ impl ParallelRootBatchLease {
         ownership
             .control
             .readers
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |readers| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |readers| {
                 readers.checked_add(1)
             })
             .map_err(|_| RootBatchError::ReaderCountExhausted)?;
@@ -435,7 +435,7 @@ impl ParallelRootBatchReader<'_> {
     pub(crate) fn finish(mut self) -> Result<(), ParallelRootBatchError> {
         self.control
             .readers
-            .fetch_update(Ordering::Release, Ordering::Relaxed, |readers| {
+            .try_update(Ordering::Release, Ordering::Relaxed, |readers| {
                 readers.checked_sub(1)
             })
             .map_err(|_| RootBatchError::ReaderCompletion)?;
@@ -449,16 +449,17 @@ impl Drop for ParallelRootBatchReader<'_> {
         if self.obligation == ReadObligation::Active {
             // Match serial readers: abandonment is visible before the final
             // Release decrement that retirement observes with Acquire.
-            let _ = self.control.abandoned.fetch_update(
+            let _ = self.control.abandoned.try_update(
                 Ordering::Release,
                 Ordering::Relaxed,
                 |abandoned| abandoned.checked_add(1),
             );
-            let _ = self.control.readers.fetch_update(
-                Ordering::Release,
-                Ordering::Relaxed,
-                |readers| readers.checked_sub(1),
-            );
+            let _ =
+                self.control
+                    .readers
+                    .try_update(Ordering::Release, Ordering::Relaxed, |readers| {
+                        readers.checked_sub(1)
+                    });
         }
     }
 }

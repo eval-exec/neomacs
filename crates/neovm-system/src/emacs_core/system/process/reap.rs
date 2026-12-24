@@ -163,7 +163,7 @@ impl DeferredChildId {
         // Identity allocation alone needs no publication ordering. The mutex
         // publishes each initialized owner/completion before event collection.
         NEXT_DEFERRED_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
             .ok()

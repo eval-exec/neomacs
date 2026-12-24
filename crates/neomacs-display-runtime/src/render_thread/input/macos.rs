@@ -33,6 +33,8 @@ pub(super) fn appkit_keysym(event: &KeyEvent) -> Option<u32> {
 }
 
 // GNU nsterm.m convert_ns_to_X_keysym and ns_convert_key.
+// AppKit exports these key constants in Objective-C CamelCase.
+#[allow(non_upper_case_globals)]
 fn function_keysym(raw: u32) -> Option<u32> {
     let code = match raw {
         NSHomeFunctionKey => 0x50,

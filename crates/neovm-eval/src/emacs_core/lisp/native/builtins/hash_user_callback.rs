@@ -126,7 +126,7 @@ pub(crate) fn with_user_test_guard<T>(
     // SAFETY: `table_object` is a live `HashTableObj` rooted by the caller,
     // and `test_depth` is an `AtomicU8` designed for shared atomic access.
     let previous = unsafe { &*depth.as_ptr() }
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
             cur.checked_add(1)
         })
         .expect("user test nesting deeper than the count byte");

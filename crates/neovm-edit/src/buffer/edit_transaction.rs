@@ -1889,14 +1889,6 @@ impl ReplaceTextPlan {
         self.replacement.old_range()
     }
 
-    pub(in crate::buffer) const fn old_char_start(&self) -> CharPos0 {
-        self.replacement.old_range().char_start()
-    }
-
-    pub(in crate::buffer) const fn old_char_end(&self) -> CharPos0 {
-        self.replacement.old_range().char_end()
-    }
-
     pub(in crate::buffer) const fn new_extent(&self) -> TextExtent {
         self.replacement.new_extent()
     }

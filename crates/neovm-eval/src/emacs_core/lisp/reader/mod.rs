@@ -643,14 +643,8 @@ pub fn read_from_active_load_cursor(
     };
     let eof_source = ctx.load_read_cursors[cursor_idx].eof_source;
     let pos = ctx.load_read_cursors[cursor_idx].pos;
-    let shorthands = match &ctx.load_read_cursors[cursor_idx].shorthands {
-        super::eval::LoadReadShorthands::Snapshot(snapshot) => Some(snapshot.clone()),
-        super::eval::LoadReadShorthands::CurrentBinding => None,
-    };
-    let live_shorthands = match &shorthands {
-        Some(snapshot) => super::value_reader::LiveShorthands::FileSnapshot(snapshot.as_ref()),
-        None => super::value_reader::LiveShorthands::Live,
-    };
+    let shorthands = ctx.load_read_cursors[cursor_idx].shorthands.clone();
+    let live_shorthands = super::value_reader::LiveShorthands::FileSnapshot(shorthands.as_ref());
 
     let (value, next_pos) = match &mut ctx.load_read_cursors[cursor_idx].source {
         super::eval::LoadReadCursorSource::LispString(source) => {

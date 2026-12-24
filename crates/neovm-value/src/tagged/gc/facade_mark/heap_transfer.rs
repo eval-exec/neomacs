@@ -99,7 +99,7 @@ impl TransferPhaseWord {
     }
 
     fn abandon_pending(&self) {
-        let _ = self.0.fetch_update(
+        let _ = self.0.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |raw| match Self::decode(raw) {
@@ -645,7 +645,7 @@ impl PreparedHeapTransfer {
             heap.validate_source_observation_receipt(&armed.parts.observations)
                 .map_err(TransferError::Observations)?;
             let generation = NEXT_TRANSFER
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                     value.checked_add(1)
                 })
                 .map_err(|_| TransferError::Exhausted)?;

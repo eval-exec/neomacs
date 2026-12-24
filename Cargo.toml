@@ -80,11 +80,11 @@ authors = ["Eval Exec <execvy@gmail.com>"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/eval-exec/neomacs"
 
-# Lint baseline shared by the frontend crates that opt in with `[lints]
-# workspace = true` (display-protocol, layout-engine, renderer-wgpu,
-# display-runtime, neomacs). Deliberately modest: Rust defaults plus an
-# explicit `unsafe_op_in_unsafe_fn` warn, with Clippy's default lints left at
-# warn. CI runs `clippy -- -D warnings`, which promotes them to hard errors.
+# Lint baseline shared by the non-`neovm-*` workspace crates that opt in with
+# `[lints] workspace = true` (frontend, tooling, and test-harness crates).
+# Deliberately modest: Rust defaults plus an explicit `unsafe_op_in_unsafe_fn`
+# warn, with Clippy's default lints left at warn. CI runs `clippy -- -D warnings`
+# on the frontend crates, which promotes them to hard errors.
 # The neovm-* crates do NOT opt in, so their lint behavior is unchanged.
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
@@ -104,7 +104,6 @@ neovm-core = { path = "crates/neovm-core", default-features = false }
 neovm-display-identity = { path = "crates/neovm-display-identity", default-features = false }
 neovm-gnu-ledgers = { path = "crates/neovm-gnu-ledgers", default-features = false }
 neovm-host-abi = { path = "crates/neovm-host-abi", default-features = false }
-neovm-oracle-tests = { path = "crates/neovm-oracle-tests", default-features = false }
 neovm-value = { path = "crates/neovm-value", default-features = false }
 neomacs-display-runtime = { path = "crates/neomacs-display-runtime", default-features = false }
 neomacs-display-protocol = { path = "crates/neomacs-display-protocol", default-features = false }
@@ -117,13 +116,11 @@ neomacs-webview = { path = "crates/neomacs-webview", default-features = false }
 neomacs-renderer-wgpu = { path = "crates/neomacs-renderer-wgpu", default-features = false }
 neomacs-diagnostics = { path = "crates/neomacs-diagnostics", default-features = false }
 neomacs-atomic-publish = { path = "crates/neomacs-atomic-publish" }
-neomacs-perf = { path = "crates/neomacs-perf", default-features = false }
 neomacs-test-env = { path = "crates/neomacs-test-env" }
 neomacs-test-oracle = { path = "crates/neomacs-test-oracle" }
 neomacs-infra = { path = "crates/neomacs-infra" }
 neomacs-melpa-test-support = { path = "crates/neomacs-melpa-test-support" }
 neomacs-parity-reference = { path = "crates/neomacs-parity-reference" }
-neomacs-tui-tests = { path = "crates/neomacs-tui-tests" }
 neomacs-gui-tests = { path = "crates/neomacs-gui-tests" }
 
 # Native build glue
@@ -149,7 +146,6 @@ vergen-gitcl = { version = "10.0.3", default-features = false, features = ["carg
 
 # Concurrency & threading
 crossbeam-channel = "0.5"
-crossbeam-deque = "0.8"
 rayon = "1"
 signal-hook = "0.4"
 
@@ -196,7 +192,6 @@ enum-map = "3.1.0"
 typed-index-collections = "3.5"
 strum = { version = "0.28", features = ["derive"] }
 unicode_names2 = "4.0.0"
-unicode-script = "0.5"
 unicode-general-category = "1.1.0"
 stacker = "0.1"
 dns-lookup = "4"
@@ -210,7 +205,6 @@ yeslogic-fontconfig-sys = "6.0.0"
 x11-dl = "2.21"
 x11rb = { version = "0.13.2", default-features = false, features = ["randr", "xkb"] }
 core-foundation = "0.10.1"
-core-text = "22.0.0"
 dwrote = { version = "0.11.5", default-features = false }
 winapi = { version = "0.3", features = ["dwrite"] }
 wio = "0.2.2"
@@ -383,7 +377,6 @@ smallvec = "1.13"
 static_assertions = "1.1"
 
 # Build dependencies
-which = "7.0"
 bindgen = "0.72"
 pkg-config = "0.3"
 regex = "1.12"

@@ -9173,7 +9173,7 @@ fn panicking_empty_file_coding_probe(eval: &mut Context, _args: &[Value]) -> Eva
 
 fn assert_empty_file_coding_panic_restores_source(filename_fallback: bool) {
     use neovm_eval::emacs_core::eval::SpecBinding;
-    use neovm_eval::emacs_core::subr::{FixedMin2, FixedMin3, SubrSpec};
+    use neovm_eval::emacs_core::subr::{FixedMin2, SubrSpec};
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("coding-panic.txt");
@@ -9275,7 +9275,7 @@ fn panicking_nonempty_file_coding_probe(eval: &mut Context, args: &[Value]) -> E
 
 #[test]
 fn nonempty_auto_coding_native_panic_restores_current_buffer() {
-    use neovm_eval::emacs_core::subr::{FixedMin2, FixedMin3, SubrSpec};
+    use neovm_eval::emacs_core::subr::{FixedMin2, SubrSpec};
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nonempty-coding-panic.txt");
@@ -9533,7 +9533,7 @@ fn p410_panicking_format_decode(eval: &mut Context, _args: &[Value]) -> EvalResu
 /// the callback-selected buffer and the disabled undo list (fileio.c:5198).
 #[test]
 fn decoding_panic_cleans_dynamic_suffix_and_roots_but_keeps_inverse_state() {
-    use neovm_eval::emacs_core::subr::{FixedMin2, FixedMin3, SubrSpec};
+    use neovm_eval::emacs_core::subr::{FixedMin3, SubrSpec};
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let source = eval.edit.buffers.current_buffer_id().expect("source");
     let target = eval.edit.buffers.create_buffer(" *p410-panic-target*");

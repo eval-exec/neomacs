@@ -45,7 +45,7 @@ static HOST_IMAGE_ID_ALLOCATOR: AtomicU32 = AtomicU32::new(HOST_IMAGE_ID_START);
 
 fn next_host_image_id() -> ImageId {
     let raw = HOST_IMAGE_ID_ALLOCATOR
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
         .expect("host image identity space exhausted");

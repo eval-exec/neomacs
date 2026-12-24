@@ -510,9 +510,7 @@ impl TaggedHeap {
                         if (*obj).kind == HeapObjectKind::VecLike {
                             // SAFETY: `obj` is a live vec-like header in this
                             // heap's promotion walk.
-                            unsafe {
-                                self.register_always_swept_weak_header(obj.cast::<VecLikeHeader>());
-                            }
+                            self.register_always_swept_weak_header(obj.cast::<VecLikeHeader>());
                         }
                         // Publish each proven image resident directly into
                         // the canonical list. A second head-only splice would

@@ -74,7 +74,6 @@ crossbeam-channel.workspace = true
 encoding_rs.workspace = true
 enum-map.workspace = true
 enumflags2.workspace = true
-errno.workspace = true
 fs4.workspace = true
 getrandom.workspace = true
 hashbrown.workspace = true
@@ -108,13 +107,15 @@ tracing.workspace = true
 tree-sitter.workspace = true
 tree-sitter-language.workspace = true
 unicode_names2.workspace = true
-whoami = "2.1.2"
 md-5.workspace = true
 os_pipe.workspace = true
 portable-pty.workspace = true
 rustls.workspace = true
 socket2.workspace = true
 neomacs-video-model.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+whoami = "2.1.2"
 windows-sys.workspace = true
 
 # `inotify` is the Linux file-notification adapter's dependency

@@ -95,7 +95,7 @@ impl<'root> UserTestHold<'root> {
         // could observe as `test_depth == 0`.
         let depth = unsafe { &(*table).test_depth };
         depth
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |was| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |was| {
                 was.checked_add(1)
             })
             .map_err(|_| RegistrationError::Exhausted)?;

@@ -155,9 +155,11 @@ impl FilesystemTrust {
 #[derive(Debug)]
 pub(crate) struct ProfileSlot {
     directory: PathBuf,
+    #[cfg(target_os = "macos")]
     index: u32,
     owner_path: PathBuf,
-    lock: neomacs_atomic_publish::LockFile,
+    // RAII lock guard held for the lifetime of this ProfileSlot.
+    _lock: neomacs_atomic_publish::LockFile,
     heartbeat: Cell<Option<SystemTime>>,
 }
 
@@ -258,6 +260,7 @@ fn own_host() -> String {
 /// cookies and logins. Later slots use a fixed SHA-256 mapping over the slot
 /// index and profile, never the absolute path: it is stable across Rust
 /// releases and a home-directory rename does not re-key the store.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn store_uuid_parts(index: u32, profile: u64) -> (u16, u64) {
     if index == 1 {
         return (
@@ -438,6 +441,7 @@ impl ProfileSlot {
     }
 
     /// The slot index: 1 for the configured root, k for `<root>-k`.
+    #[cfg(target_os = "macos")]
     pub(crate) fn index(&self) -> u32 {
         self.index
     }
@@ -517,11 +521,14 @@ impl ProfileSlot {
                         path: owner_path.clone(),
                         source,
                     })?;
+                #[cfg(not(target_os = "macos"))]
+                let _ = index;
                 Ok(SlotAttempt::Acquired(Self {
                     directory: directory.to_path_buf(),
+                    #[cfg(target_os = "macos")]
                     index,
                     owner_path,
-                    lock,
+                    _lock: lock,
                     heartbeat: Cell::new(None),
                 }))
             }

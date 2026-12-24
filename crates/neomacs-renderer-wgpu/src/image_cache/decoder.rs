@@ -213,7 +213,7 @@ impl ImageDecoder {
     pub(super) fn allocate_image_id(&self) -> ImageId {
         let raw = self
             .next_id
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
                 current.checked_add(1)
             })
             .expect("image identity space exhausted");

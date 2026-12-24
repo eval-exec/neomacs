@@ -51,7 +51,7 @@ impl YoungRegistrationId {
     pub(super) fn issue_parallel(heap: HeapIdentity) -> Result<Self, ParallelYoungIdExhausted> {
         // MAX remains the exhausted sentinel; wrapping would alias an old ID.
         let ordinal = NEXT_PARALLEL_ORDINAL
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
             .map_err(|_| ParallelYoungIdExhausted)?;

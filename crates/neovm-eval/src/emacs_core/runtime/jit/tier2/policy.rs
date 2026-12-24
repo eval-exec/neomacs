@@ -518,7 +518,7 @@ pub(crate) fn revert_if_t2(
     source.reopen_numeric_feedback();
     source
         .t2_reopts_ref()
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
             Some(n.saturating_add(1))
         })
         .ok();

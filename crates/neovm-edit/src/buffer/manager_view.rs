@@ -593,16 +593,6 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
-    pub(crate) fn insert_lisp_string_into_buffer_before_markers(
-        &mut self,
-        permit: &super::ModificationPermit,
-        text: &LispString,
-    ) -> Option<()> {
-        self.manager
-            .insert_lisp_string_into_buffer_before_markers(permit, text)
-    }
-
-    #[inline]
     pub fn delete_emacs_bytes(
         &mut self,
         permit: &super::ModificationPermit,

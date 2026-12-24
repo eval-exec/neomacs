@@ -28,6 +28,10 @@
 //!   sequence capture before re-scanning against `epoch_state.store(..., SeqCst)`
 //!   + `backpressure.waiters.load(SeqCst) > 0` notification so no wakeup is lost.
 
+// Compiled against both `std::sync::atomic` and `loom::sync::atomic` (which
+// does not yet provide `try_update`, so `fetch_update` remains required here).
+#![allow(deprecated)]
+
 use super::sync::{Arc, AtomicBool, AtomicU64, AtomicUsize, Condvar, Mutex, Ordering, fence};
 use std::time::Duration;
 

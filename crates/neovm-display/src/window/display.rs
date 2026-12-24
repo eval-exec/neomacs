@@ -13,7 +13,7 @@ use neovm_edit::buffer::{
     Buffer, BufferId, BufferManager, CharRange, EmacsByteLen, EmacsByteRange, LispCharPos1,
 };
 use neovm_eval::emacs_core::eval::data::window_layout_query::{
-    LayoutQueryEntry, LayoutQueryExit, LayoutQueryInstallError, WindowLayoutQueryAdapter,
+    LayoutQueryEntry, LayoutQueryExit, LayoutQueryInstallError,
 };
 use neovm_eval::emacs_core::eval::data::window_state::GnuWindowAccuracy;
 use neovm_value::error::Flow;
