@@ -5,9 +5,24 @@ use neomacs_display_protocol::{
 use winit::dpi::PhysicalSize;
 use winit::window::{Window, WindowAttributes};
 
+/// Outcome of an OS behind-window blur call.
+///
+/// Separates transient failures (which should be retried on the next
+/// synchronize, e.g. window handle not ready, macOS `windowNumber <= 0`,
+/// transient X11/DWM failure) from settled outcomes (applied, compositor-
+/// managed Wayland, or permanently unsupported OS builds like Windows 10
+/// `E_INVALIDARG`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BackdropBlurOutcome {
+    /// Applied or settled; controller may acknowledge this blur state.
+    Applied,
+    /// Transient failure; controller must retry on the next synchronize.
+    Retryable,
+}
+
 /// Tracks whether OS behind-window blur has been explicitly programmed on this
 /// native window so disabled windows pay zero OS IPC calls across theme/color
-/// updates.
+/// updates while failed blur calls remain retryable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum AppliedBackdropBlur {
     /// OS window is at its default disabled state; no blur call was made.
@@ -15,8 +30,9 @@ enum AppliedBackdropBlur {
     UnsetDisabled,
     /// Explicitly applied to the OS window.
     Applied(OsBackdropBlur),
-    /// Previously enabled and invalidated by an external native style reset.
-    Invalidated,
+    /// Previously enabled and invalidated by an external native style reset,
+    /// or a prior blur attempt returned [`BackdropBlurOutcome::Retryable`].
+    RetryPending,
 }
 
 impl AppliedBackdropBlur {
@@ -36,7 +52,7 @@ impl AppliedBackdropBlur {
                     BackdropBlurSync::Apply(desired)
                 }
             }
-            Self::Invalidated => BackdropBlurSync::Apply(desired),
+            Self::RetryPending => BackdropBlurSync::Apply(desired),
         }
     }
 
@@ -52,7 +68,7 @@ impl AppliedBackdropBlur {
         match self {
             Self::UnsetDisabled => Self::UnsetDisabled,
             Self::Applied(blur) if !blur.is_enabled() => Self::UnsetDisabled,
-            Self::Applied(_) | Self::Invalidated => Self::Invalidated,
+            Self::Applied(_) | Self::RetryPending => Self::RetryPending,
         }
     }
 }
@@ -161,21 +177,29 @@ impl WindowChromeController {
         desired: NativeAppearance,
         native: impl FnOnce(NativeAppearance) -> Result<(), E>,
     ) -> Result<(), E> {
-        self.apply_with_blur_sync(desired, |state, _| native(state))
+        self.apply_with_blur_sync(desired, |state, _| {
+            native(state)?;
+            Ok(BackdropBlurOutcome::Applied)
+        })
     }
 
     pub(super) fn apply_with_blur_sync<E>(
         &mut self,
         desired: NativeAppearance,
-        native: impl FnOnce(NativeAppearance, BackdropBlurSync) -> Result<(), E>,
+        native: impl FnOnce(NativeAppearance, BackdropBlurSync) -> Result<BackdropBlurOutcome, E>,
     ) -> Result<(), E> {
         let blur_sync = self
             .applied_backdrop_blur
             .sync_action(desired.backdrop_blur);
         if self.applied != Some(desired) || matches!(blur_sync, BackdropBlurSync::Apply(_)) {
-            native(desired, blur_sync)?;
+            let outcome = native(desired, blur_sync)?;
             self.applied = Some(desired);
-            self.applied_backdrop_blur = AppliedBackdropBlur::record_applied(desired.backdrop_blur);
+            self.applied_backdrop_blur = match outcome {
+                BackdropBlurOutcome::Applied => {
+                    AppliedBackdropBlur::record_applied(desired.backdrop_blur)
+                }
+                BackdropBlurOutcome::Retryable => AppliedBackdropBlur::RetryPending,
+            };
         }
         Ok(())
     }

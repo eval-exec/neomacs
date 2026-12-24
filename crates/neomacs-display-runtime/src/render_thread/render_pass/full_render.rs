@@ -49,6 +49,24 @@ pub(super) fn through_composition_ring(
         frame,
         accept_derived_effects,
     );
+    let mode_line_blur_active = renderer
+        .effects
+        .backdrop_blur
+        .mode_line_material(&renderer.effects.frosted_glass)
+        .is_enabled()
+        && frame
+            .window_infos
+            .iter()
+            .any(|info| info.mode_line_height > 0.0 && !info.is_minibuffer);
+    let mode_line_chrome = if mode_line_blur_active
+        && !seed_retained
+        && pane_blits.is_empty()
+        && !render.compositor.transitions.has_active()
+    {
+        neomacs_renderer_wgpu::ModeLineChromePass::DeferredToBackdropBlur
+    } else {
+        neomacs_renderer_wgpu::ModeLineChromePass::Inline
+    };
     super::render_frame_window_contents(
         renderer,
         native,
@@ -58,6 +76,7 @@ pub(super) fn through_composition_ring(
         inputs,
         if seed_retained { false } else { cursor_visible },
         false,
+        mode_line_chrome,
     )?;
 
     detect_transitions(acquired, renderer, render, frame, accept_derived_effects);
@@ -205,6 +224,43 @@ pub(super) fn through_composition_ring(
             frame,
             inputs.present_mapping,
         );
+    } else if matches!(
+        mode_line_chrome,
+        neomacs_renderer_wgpu::ModeLineChromePass::DeferredToBackdropBlur
+    ) {
+        // Fallback when `detect_transitions` started a transition mid-frame
+        // after mode-line chrome was deferred: paint the deferred mode-line
+        // labels directly so they are never missing during the transition.
+        let mode_line_rects: Vec<neomacs_display_protocol::FrameRect> = frame
+            .window_infos
+            .iter()
+            .filter(|info| info.mode_line_height > 0.0 && !info.is_minibuffer)
+            .filter_map(|info| {
+                let b = &info.bounds;
+                let ml_y = (b.y + b.height - info.mode_line_height).max(0.0);
+                neomacs_display_protocol::FrameRect::new(
+                    b.x.max(0.0),
+                    ml_y,
+                    b.width.max(0.0),
+                    info.mode_line_height.max(0.0),
+                )
+                .ok()
+            })
+            .collect();
+        let pointer_selection = render.pointer_selection_for(frame);
+        if !mode_line_rects.is_empty()
+            && let Some(atlas) = render.compositor.glyph_atlas.as_mut()
+        {
+            atlas.set_current_frame_fonts(frame.font_bindings());
+            renderer.render_chrome_text_overlay(
+                composition_view,
+                frame,
+                atlas,
+                inputs.present_mapping,
+                pointer_selection,
+                &mode_line_rects,
+            );
+        }
     }
     super::chrome::render_frame_window_overlays_with_backdrop(
         renderer,
@@ -449,6 +505,7 @@ pub(super) fn onto_target(
             inputs,
             false,
             true,
+            neomacs_renderer_wgpu::ModeLineChromePass::Inline,
         )?;
         let cells = super::retained_static::build_filled_box_cursor_cells(
             frame,
@@ -488,6 +545,7 @@ pub(super) fn onto_target(
         inputs,
         cursor_visible,
         true,
+        neomacs_renderer_wgpu::ModeLineChromePass::Inline,
     )?;
     detect_transitions(acquired, renderer, render, frame, accept_derived_effects);
     render.mark_active_visuals_dirty();

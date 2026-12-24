@@ -1,4 +1,4 @@
-use super::controller::BackdropBlurSync;
+use super::controller::{BackdropBlurOutcome, BackdropBlurSync};
 use neomacs_display_protocol::{
     Color, NativeChromeSupport, NativeWindowAppearance, UnsupportedChrome, WindowChromePolicy,
 };
@@ -33,7 +33,7 @@ pub(super) fn apply(
     appearance: NativeWindowAppearance,
     color: Option<Color>,
     backdrop_blur: BackdropBlurSync,
-) -> Result<(), ChromeError> {
+) -> Result<BackdropBlurOutcome, ChromeError> {
     let support = std::cfg_select! {
         target_os = "macos" => { NativeChromeSupport::AppKit }
         _ => { NativeChromeSupport::SystemOnly }
@@ -43,18 +43,23 @@ pub(super) fn apply(
         target_os = "macos" => { macos::apply(window, policy, appearance, color, backdrop_blur) }
         target_os = "windows" => {
             let _ = (appearance, color);
-            if let BackdropBlurSync::Apply(blur) = backdrop_blur {
-                windows::apply_backdrop_blur(window, blur);
-            }
-            Ok(())
+            let outcome = match backdrop_blur {
+                BackdropBlurSync::Apply(blur) => windows::apply_backdrop_blur(window, blur),
+                BackdropBlurSync::Unchanged(_) => BackdropBlurOutcome::Applied,
+            };
+            Ok(outcome)
         }
         target_os = "linux" => {
             let _ = (appearance, color);
-            if let BackdropBlurSync::Apply(blur) = backdrop_blur {
-                linux::apply_backdrop_blur(window, blur);
-            }
-            Ok(())
+            let outcome = match backdrop_blur {
+                BackdropBlurSync::Apply(blur) => linux::apply_backdrop_blur(window, blur),
+                BackdropBlurSync::Unchanged(_) => BackdropBlurOutcome::Applied,
+            };
+            Ok(outcome)
         }
-        _ => { let _ = (window, appearance, color, backdrop_blur); Ok(()) }
+        _ => {
+            let _ = (window, appearance, color, backdrop_blur);
+            Ok(BackdropBlurOutcome::Applied)
+        }
     }
 }

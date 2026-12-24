@@ -234,6 +234,7 @@ fn render_frame_window_contents(
     inputs: &FrameDrawInputs<'_>,
     cursor_visible: bool,
     include_overlays: bool,
+    mode_line_chrome: neomacs_renderer_wgpu::ModeLineChromePass,
 ) -> Result<(), FrameRenderFailure> {
     // A disabled effect family can never drain through its own emit -- every
     // emit returns early when its config is disabled, before it would have
@@ -259,6 +260,7 @@ fn render_frame_window_contents(
         inputs.root_animated_cursor,
         inputs.bg_gradient,
         inputs.retain_scroll_body,
+        mode_line_chrome,
     );
     let renderer_effects_still_active = render.compositor.renderer_effects.needs_redraw();
 

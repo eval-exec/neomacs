@@ -85,6 +85,13 @@ pub enum UnpooledTexture {
     /// a hole: the ceiling is a ceiling, and a megabyte nobody counts is a
     /// megabyte the pool believes it can lease twice.
     StencilClip,
+    /// The renderer's Dual Kawase mip-pyramid textures used by
+    /// `BackdropBlurPass` (1/2, 1/4, ..., 1/32 of the surface extent).
+    ///
+    /// Allocated lazily via [`FullFrameTexture::allocate`] only when a frame
+    /// renders blurred surfaces and retired to zero bytes by
+    /// `release_backdrop_blur_targets` as soon as blur becomes inactive.
+    BackdropBlurPyramid,
 }
 
 /// Why a request for GPU memory was refused.
@@ -244,6 +251,23 @@ impl GpuBudget {
     /// a category argument nobody else may pass.
     pub(crate) fn record_glyph_atlas_bytes(&mut self, owner: GpuBudgetOwner, bytes: u64) {
         self.record_unpooled(owner, UnpooledTexture::GlyphAtlas, bytes);
+    }
+
+    /// Report the combined byte cost of the renderer's active Dual Kawase
+    /// backdrop-blur mip pyramid directly from its [`FullFrameTexture`] levels.
+    pub(crate) fn record_backdrop_blur_pyramid<'a>(
+        &mut self,
+        levels: impl IntoIterator<Item = &'a FullFrameTexture>,
+    ) {
+        let bytes = levels.into_iter().fold(0u64, |acc, texture| {
+            debug_assert_eq!(texture.kind(), UnpooledTexture::BackdropBlurPyramid);
+            acc.saturating_add(texture.budget_bytes())
+        });
+        self.record_unpooled(
+            GpuBudgetOwner::Renderer,
+            UnpooledTexture::BackdropBlurPyramid,
+            bytes,
+        );
     }
 
     /// Retire every census entry belonging to a frame window that is gone.

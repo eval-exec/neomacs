@@ -527,6 +527,7 @@ fn commit_then_cursor_motion_reuses_root_glyph_pass_without_second_build() {
             &settled_inputs,
             true,
             true,
+            neomacs_renderer_wgpu::ModeLineChromePass::Inline,
         )
         .expect("reference full render");
         let ref_pixels = gpu_read_pixels(&renderer, &ref_tex, W, H);

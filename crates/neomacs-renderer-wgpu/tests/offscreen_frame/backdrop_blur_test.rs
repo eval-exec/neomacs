@@ -583,3 +583,123 @@ fn chrome_text_overlay_scissor_protects_header_line_while_redrawing_mode_line() 
         "mode-line overlay must draw inside its scissor band, got max={mode_line_max}"
     );
 }
+
+#[test]
+fn dual_kawase_pyramid_is_counted_and_retired_in_gpu_budget() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    let baseline_unpooled = h.renderer.gpu_budget().unpooled_bytes();
+    let frame = make_stripe_frame();
+    let size = SnapshotSize::new(W, H).expect("non-zero test extent");
+    let source = h
+        .renderer
+        .acquire_snapshot(size)
+        .expect("acquire offscreen backdrop snapshot");
+    h.renderer.render_frame_glyphs(
+        source.view(),
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+
+    let region = make_region(
+        FrameRect::new(0.0, 0.0, W as f32, H as f32).expect("full-frame rect"),
+        BackdropMaterial::soft_focus(NonZeroBlurRadius::try_new(16.0).expect("positive radius")),
+    );
+    h.renderer
+        .render_backdrop_blur_regions(source.view(), &h.view, size, &[region]);
+
+    let after_blur_unpooled = h.renderer.gpu_budget().unpooled_bytes();
+    assert!(
+        after_blur_unpooled > baseline_unpooled,
+        "Dual Kawase pyramid must be charged in GpuBudget unpooled_bytes ({baseline_unpooled} -> {after_blur_unpooled})"
+    );
+
+    h.renderer.release_backdrop_blur_targets();
+    assert_eq!(
+        h.renderer.gpu_budget().unpooled_bytes(),
+        baseline_unpooled,
+        "releasing backdrop blur targets must retire the pyramid from GpuBudget"
+    );
+}
+
+#[test]
+fn deferred_mode_line_pass_omits_mode_line_from_backdrop_and_overlay_preserves_glass() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
+    // Bright blue window backdrop with fully opaque `background_alpha = 1.0`.
+    frame.background = Color::BLUE;
+    frame.background_alpha = 1.0;
+
+    // Mode-line face has a pure black opaque background and white foreground.
+    let ml_face = FaceId::new(2);
+    frame.set_face(
+        ml_face,
+        Color::WHITE,
+        Some(Color::BLACK),
+        400,
+        false,
+        0,
+        None,
+        0,
+        None,
+        0,
+        None,
+    );
+    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
+    frame.add_stretch(0.0, 48.0, W as f32, 16.0, Color::BLACK, ml_face, true);
+    frame.add_char('A', 16.0, 48.0, 12.0, 16.0, 12.0, true);
+
+    // 1. Render with `ModeLineChromePass::DeferredToBackdropBlur`: the mode-line
+    //    band (y = 48..64) must remain pure blue backdrop (NO black mode-line fill
+    //    or white text baked into the blur source!).
+    h.renderer.render_frame_glyphs_with_mode_line_pass(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+        neomacs_renderer_wgpu::ModeLineChromePass::DeferredToBackdropBlur,
+    );
+    let backdrop = read_back(&h);
+    let ml_backdrop_px = px(&backdrop, 20, 56);
+    assert!(
+        ml_backdrop_px[2] > 240 && ml_backdrop_px[0] < 10 && ml_backdrop_px[1] < 10,
+        "deferred mode-line pass must leave clean blue backdrop without mode-line fill/labels, got RGBA {ml_backdrop_px:?}"
+    );
+
+    // 2. Now draw the mode-line text overlay onto the blue backdrop even though
+    //    `background_alpha == 1.0`: `TransparentOverlay` must NOT paint opaque
+    //    black face-background quads over the blue glass around the glyph!
+    let ml_clip = FrameRect::new(0.0, 48.0, W as f32, 16.0).expect("mode-line rect");
+    h.renderer.render_chrome_text_overlay(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        None,
+        &[ml_clip],
+    );
+    let overlay = read_back(&h);
+    // Inside the glyph's bounding cell (16..28, 48..64), empty corners of the
+    // character cell must still show pure blue backdrop (not black `ml_face` bg!).
+    let cell_corner = px(&overlay, 16, 49);
+    assert!(
+        cell_corner[2] > 220,
+        "overlay glyph must blend transparently onto frosted glass without painting old black face background, got RGBA {cell_corner:?}"
+    );
+}

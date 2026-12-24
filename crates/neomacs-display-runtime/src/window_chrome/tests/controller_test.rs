@@ -1,6 +1,6 @@
 use super::{
     WindowChromeController,
-    controller::{BackdropBlurSync, NativeAppearance},
+    controller::{BackdropBlurOutcome, BackdropBlurSync, NativeAppearance},
 };
 use neomacs_display_protocol::{
     Color, NativeTitlebarStyle, NativeWindowAppearance, OsBackdropBlur, OsBackdropMaterial,
@@ -260,7 +260,7 @@ fn disabled_backdrop_blur_emits_zero_os_blur_apply_calls_across_theme_changes_an
     chrome
         .apply_with_blur_sync(base, |_state, blur_sync| {
             sync_log.push(blur_sync);
-            Ok::<_, ()>(())
+            Ok::<_, ()>(BackdropBlurOutcome::Applied)
         })
         .unwrap();
     chrome
@@ -272,7 +272,7 @@ fn disabled_backdrop_blur_emits_zero_os_blur_apply_calls_across_theme_changes_an
             },
             |_state, blur_sync| {
                 sync_log.push(blur_sync);
-                Ok::<_, ()>(())
+                Ok::<_, ()>(BackdropBlurOutcome::Applied)
             },
         )
         .unwrap();
@@ -280,7 +280,7 @@ fn disabled_backdrop_blur_emits_zero_os_blur_apply_calls_across_theme_changes_an
     chrome
         .apply_with_blur_sync(base, |_state, blur_sync| {
             sync_log.push(blur_sync);
-            Ok::<_, ()>(())
+            Ok::<_, ()>(BackdropBlurOutcome::Applied)
         })
         .unwrap();
 
@@ -304,7 +304,7 @@ fn disabled_backdrop_blur_emits_zero_os_blur_apply_calls_across_theme_changes_an
     chrome
         .apply_with_blur_sync(acrylic, |_state, blur_sync| {
             sync_log.push(blur_sync);
-            Ok::<_, ()>(())
+            Ok::<_, ()>(BackdropBlurOutcome::Applied)
         })
         .unwrap();
     chrome
@@ -315,7 +315,7 @@ fn disabled_backdrop_blur_emits_zero_os_blur_apply_calls_across_theme_changes_an
             },
             |_state, blur_sync| {
                 sync_log.push(blur_sync);
-                Ok::<_, ()>(())
+                Ok::<_, ()>(BackdropBlurOutcome::Applied)
             },
         )
         .unwrap();
@@ -323,13 +323,13 @@ fn disabled_backdrop_blur_emits_zero_os_blur_apply_calls_across_theme_changes_an
     chrome
         .apply_with_blur_sync(acrylic, |_state, blur_sync| {
             sync_log.push(blur_sync);
-            Ok::<_, ()>(())
+            Ok::<_, ()>(BackdropBlurOutcome::Applied)
         })
         .unwrap();
     chrome
         .apply_with_blur_sync(base, |_state, blur_sync| {
             sync_log.push(blur_sync);
-            Ok::<_, ()>(())
+            Ok::<_, ()>(BackdropBlurOutcome::Applied)
         })
         .unwrap();
 
@@ -340,6 +340,47 @@ fn disabled_backdrop_blur_emits_zero_os_blur_apply_calls_across_theme_changes_an
             BackdropBlurSync::Unchanged(OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)),
             BackdropBlurSync::Apply(OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)),
             BackdropBlurSync::Apply(OsBackdropBlur::Disabled),
+        ]
+    );
+}
+
+#[test]
+fn retryable_backdrop_blur_failure_retries_until_applied() {
+    let mut chrome = WindowChromeController::default();
+    let acrylic = NativeAppearance {
+        policy: WindowChromePolicy::Native(NativeTitlebarStyle::System),
+        appearance: NativeWindowAppearance::System,
+        background: Some(Color::BLACK),
+        backdrop_blur: OsBackdropBlur::Material(OsBackdropMaterial::Acrylic),
+    };
+
+    let mut attempts = Vec::new();
+    // Attempt 1: transient OS failure (e.g. window not mapped / X11 hiccup).
+    chrome
+        .apply_with_blur_sync(acrylic, |_state, blur_sync| {
+            attempts.push(blur_sync);
+            Ok::<_, ()>(BackdropBlurOutcome::Retryable)
+        })
+        .unwrap();
+    // Attempt 2 with the IDENTICAL desired appearance must retry Apply!
+    chrome
+        .apply_with_blur_sync(acrylic, |_state, blur_sync| {
+            attempts.push(blur_sync);
+            Ok::<_, ()>(BackdropBlurOutcome::Applied)
+        })
+        .unwrap();
+    // Attempt 3 after success must be skipped completely.
+    chrome
+        .apply_with_blur_sync(acrylic, |_, _| {
+            panic!("applied blur must not re-invoke platform adapter when unchanged")
+        })
+        .unwrap_or_else(|_: ()| unreachable!());
+
+    assert_eq!(
+        attempts,
+        vec![
+            BackdropBlurSync::Apply(OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)),
+            BackdropBlurSync::Apply(OsBackdropBlur::Material(OsBackdropMaterial::Acrylic)),
         ]
     );
 }

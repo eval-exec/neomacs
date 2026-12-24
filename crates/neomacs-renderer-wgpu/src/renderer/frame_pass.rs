@@ -28,6 +28,49 @@ use super::super::vertex::RectVertex;
 use super::cursor_presentation::InverseVideoCell;
 use super::pointer_override::PointerOverrideResolver;
 
+/// Controls whether `GlyphRowRole::ModeLine` overlay chrome (background fills,
+/// box borders, labels, inline media, decorations) is painted inline during
+/// the root glyph pass or deferred until after the GPU Dual Kawase backdrop
+/// blur pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModeLineChromePass {
+    #[default]
+    Inline,
+    DeferredToBackdropBlur,
+}
+
+impl ModeLineChromePass {
+    #[inline]
+    pub(super) fn includes_overlay_role(self, role: GlyphRowRole) -> bool {
+        match self {
+            Self::Inline => role.is_chrome(),
+            Self::DeferredToBackdropBlur => {
+                role.is_chrome() && !matches!(role, GlyphRowRole::ModeLine)
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn matches_role(self, role: GlyphRowRole, want_overlay: bool) -> bool {
+        if want_overlay {
+            self.includes_overlay_role(role)
+        } else {
+            !role.is_chrome()
+        }
+    }
+
+    #[inline]
+    pub(super) fn matches_glyph(self, glyph: &FrameGlyph, want_overlay: bool) -> bool {
+        if !want_overlay {
+            return !glyph.is_overlay();
+        }
+        match glyph.row_role() {
+            Some(role) => self.includes_overlay_role(role),
+            None => glyph.is_overlay(),
+        }
+    }
+}
+
 /// Immutable per-frame inputs shared by every render phase.
 pub(super) struct FrameParams<'a> {
     pub(super) frame_glyphs: &'a FrameGlyphBuffer,
@@ -61,6 +104,9 @@ pub(super) struct FrameParams<'a> {
     /// Layout row damage for this frame (built by display-runtime from the
     /// same FrameDisplayState the glyph buffer was materialized from).
     pub(super) row_damage: Option<&'a super::row_reuse::FrameRowDamage>,
+    /// Whether mode-line overlay chrome is drawn inline or deferred until after
+    /// the GPU Dual Kawase backdrop blur pass.
+    pub(super) mode_line_chrome: ModeLineChromePass,
 }
 
 /// Active frame render pass that records into a `VideoRenderPass` when native

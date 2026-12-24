@@ -503,10 +503,11 @@ impl WgpuRenderer {
         #[cfg(feature = "video")] submitted_video_ids: &mut Vec<VideoId>,
     ) {
         let glyphs = &ctx.params.frame_glyphs.glyphs;
+        let mode_line_chrome = ctx.params.mode_line_chrome;
         let mut cursor = glyph_indices.start;
         while cursor < glyph_indices.end {
             let Some(kind) = inline_media_kind(&glyphs[cursor])
-                .filter(|_| glyphs[cursor].is_overlay() == want_overlay)
+                .filter(|_| mode_line_chrome.matches_glyph(&glyphs[cursor], want_overlay))
             else {
                 cursor += 1;
                 continue;
@@ -515,7 +516,7 @@ impl WgpuRenderer {
             cursor += 1;
             while cursor < glyph_indices.end {
                 let g = &glyphs[cursor];
-                if g.is_overlay() == want_overlay
+                if mode_line_chrome.matches_glyph(g, want_overlay)
                     && let Some(next_kind) = inline_media_kind(g)
                     && next_kind != kind
                 {
@@ -567,7 +568,11 @@ impl WgpuRenderer {
 
         for glyph_index in glyph_indices {
             let glyph = &frame_glyphs.glyphs[glyph_index];
-            if glyph.is_overlay() != want_overlay {
+            if !ctx
+                .params
+                .mode_line_chrome
+                .matches_glyph(glyph, want_overlay)
+            {
                 continue;
             }
             if let FrameGlyph::Image {
@@ -758,7 +763,11 @@ impl WgpuRenderer {
         {
             let mut quads = Vec::new();
             for glyph in &frame_glyphs.glyphs[glyph_indices] {
-                if glyph.is_overlay() != want_overlay {
+                if !ctx
+                    .params
+                    .mode_line_chrome
+                    .matches_glyph(glyph, want_overlay)
+                {
                     continue;
                 }
                 if let Some(quad) = inline_webview_quad(glyph, 0.0, 0.0) {
@@ -817,7 +826,11 @@ impl WgpuRenderer {
         let frame_glyphs = ctx.params.frame_glyphs;
         let mut quads = Vec::new();
         for glyph in &frame_glyphs.glyphs[glyph_indices] {
-            if glyph.is_overlay() != want_overlay {
+            if !ctx
+                .params
+                .mode_line_chrome
+                .matches_glyph(glyph, want_overlay)
+            {
                 continue;
             }
             if let FrameGlyph::Surface {
