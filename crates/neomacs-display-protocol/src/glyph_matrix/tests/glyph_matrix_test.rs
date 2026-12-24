@@ -30,10 +30,12 @@ fn gnu_frame_alpha_survives_display_snapshot_materialization() {
     glyphs.frame_alpha = [0.8, -1.0];
     let state = FrameDisplayState::from_frame_glyph_buffer(&glyphs);
     assert_eq!(state.background_alpha, 0.25);
+    assert_eq!(state.effective_background().a, 0.25);
     assert_eq!(state.backdrop_blur, glyphs.backdrop_blur);
     assert_eq!(state.frame_alpha, [0.8, -1.0]);
     let materialized = state.materialize();
     assert_eq!(materialized.background_alpha, 0.25);
+    assert_eq!(materialized.effective_background().a, 0.25);
     assert_eq!(materialized.backdrop_blur, glyphs.backdrop_blur);
     assert_eq!(materialized.frame_alpha, [0.8, -1.0]);
     assert_eq!(

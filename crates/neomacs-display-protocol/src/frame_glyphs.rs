@@ -1946,6 +1946,30 @@ impl FrameGlyphBuffer {
         self.background_alpha = background_alpha;
     }
 
+    /// Frame background color with `background_alpha` (`alpha-background`)
+    /// folded into its alpha channel.
+    ///
+    /// `self.background` stores the frame's base color (normally `a == 1.0`),
+    /// while `self.background_alpha` carries the separate `alpha-background`
+    /// parameter. Native window chrome must fold both so translucent live
+    /// frames never paint a solid native backdrop behind GPU content.
+    #[must_use]
+    pub fn effective_background(&self) -> Color {
+        let mut color = self.background;
+        let base_alpha = if color.a.is_finite() {
+            color.a.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let bg_alpha = if self.background_alpha.is_finite() {
+            self.background_alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        color.a = (base_alpha * bg_alpha).clamp(0.0, 1.0);
+        color
+    }
+
     /// Set the origin of child frames' coordinate system inside this frame's
     /// surface (below any client-drawn external menu/tool/compact bars).
     pub fn set_child_origin_in_frame(&mut self, origin: crate::presented_frame::ChildFrameOrigin) {

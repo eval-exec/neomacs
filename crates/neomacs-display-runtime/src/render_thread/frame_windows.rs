@@ -2920,19 +2920,30 @@ impl GuiFrameWindowState {
     }
 
     /// Compute the effective background color + opacity handed to native window
-    /// chrome, folding whole-frame `applied_frame_alpha` into the frame's
-    /// `alpha-background` so translucent whole-frame `alpha` never marks an
-    /// `NSWindow` opaque behind a translucent Metal surface.
+    /// chrome, combining a live frame's `background` + `background_alpha`
+    /// (`alpha-background`) with whole-frame `applied_frame_alpha` so
+    /// translucent frames never mark an `NSWindow` opaque behind a translucent
+    /// Metal surface.
     pub(super) fn effective_chrome_background(
-        frame_background: Option<neomacs_display_protocol::Color>,
+        live_frame: Option<&neomacs_display_protocol::FrameGlyphBuffer>,
         initial_background: Option<neomacs_display_protocol::Color>,
         applied_frame_alpha: f32,
     ) -> Option<neomacs_display_protocol::Color> {
-        let frame_alpha = applied_frame_alpha.clamp(0.0, 1.0);
-        frame_background
+        let frame_alpha = if applied_frame_alpha.is_finite() {
+            applied_frame_alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        live_frame
+            .map(neomacs_display_protocol::FrameGlyphBuffer::effective_background)
             .or(initial_background)
             .map(|mut color| {
-                color.a = (color.a * frame_alpha).clamp(0.0, 1.0);
+                let base_alpha = if color.a.is_finite() {
+                    color.a.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                color.a = (base_alpha * frame_alpha).clamp(0.0, 1.0);
                 color
             })
             .or_else(|| {
@@ -2954,11 +2965,7 @@ impl GuiFrameWindowState {
         };
         let previous_size = native.content_size();
         let background = Self::effective_chrome_background(
-            self.render
-                .compositor
-                .current_frame
-                .as_ref()
-                .map(|frame| frame.background),
+            self.render.compositor.current_frame.as_ref(),
             native.chrome.initial_background,
             self.render.applied_frame_alpha,
         );
@@ -4711,12 +4718,7 @@ impl GuiFrameWindowManager {
                         let effective_backdrop_blur =
                             native.chrome.effective_backdrop_blur(frame_blur_override);
                         let initial_background = GuiFrameWindowState::effective_chrome_background(
-                            state
-                                .render
-                                .compositor
-                                .current_frame
-                                .as_ref()
-                                .map(|frame| frame.background),
+                            state.render.compositor.current_frame.as_ref(),
                             native.chrome.initial_background,
                             state.render.applied_frame_alpha,
                         );

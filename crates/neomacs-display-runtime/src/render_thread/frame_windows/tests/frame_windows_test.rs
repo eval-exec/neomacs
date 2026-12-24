@@ -4031,19 +4031,51 @@ fn apply_initial_preparation_seeds_pending_chrome_hints_position_and_background(
 }
 
 #[test]
-fn effective_chrome_background_folds_whole_frame_alpha_for_macos_translucency() {
+fn effective_chrome_background_folds_live_background_alpha_and_whole_frame_alpha() {
     let opaque = Color::new(0.2, 0.3, 0.4, 1.0);
     let initial = Color::new(0.1, 0.1, 0.1, 1.0);
+    let mut live_frame = FrameGlyphBuffer::with_size(800.0, 600.0);
+    live_frame.background = opaque;
+    live_frame.background_alpha = 1.0;
 
-    // Opaque frame with default frame alpha remains fully opaque.
+    // Opaque live frame with default frame alpha remains fully opaque.
     assert_eq!(
-        GuiFrameWindowState::effective_chrome_background(Some(opaque), Some(initial), 1.0),
+        GuiFrameWindowState::effective_chrome_background(Some(&live_frame), Some(initial), 1.0),
         Some(opaque)
     );
 
-    // Whole-frame `alpha < 1.0` scales the background alpha below 1.0 even when
-    // `alpha-background == 100` so macOS marks the NSWindow non-opaque.
-    let scaled = GuiFrameWindowState::effective_chrome_background(Some(opaque), None, 0.8).unwrap();
+    // Live frame with `alpha-background < 100` (`background.a == 1.0`,
+    // `background_alpha == 0.85`), whole-frame `alpha == 100`, and blur off:
+    // transitioning from translucent `initial_background` to the first live
+    // frame must stay translucent (not snap to opaque `a == 1.0`).
+    let initial_translucent = Color::new(0.2, 0.3, 0.4, 0.85);
+    let pre_frame =
+        GuiFrameWindowState::effective_chrome_background(None, Some(initial_translucent), 1.0)
+            .unwrap();
+    assert!((pre_frame.a - 0.85).abs() < 1e-6);
+
+    live_frame.background_alpha = 0.85;
+    let first_live = GuiFrameWindowState::effective_chrome_background(
+        Some(&live_frame),
+        Some(initial_translucent),
+        1.0,
+    )
+    .unwrap();
+    assert_eq!((first_live.r, first_live.g, first_live.b), (0.2, 0.3, 0.4));
+    assert!((first_live.a - 0.85).abs() < 1e-6);
+
+    // Combining both `alpha-background < 100` and whole-frame `alpha < 100`
+    // multiplies their opacities.
+    live_frame.background_alpha = 0.8;
+    let combined =
+        GuiFrameWindowState::effective_chrome_background(Some(&live_frame), None, 0.5).unwrap();
+    assert!((combined.a - 0.4).abs() < 1e-6);
+
+    // Whole-frame `alpha < 1.0` scales an opaque live frame below 1.0 so macOS
+    // marks the NSWindow non-opaque.
+    live_frame.background_alpha = 1.0;
+    let scaled =
+        GuiFrameWindowState::effective_chrome_background(Some(&live_frame), None, 0.8).unwrap();
     assert!((scaled.a - 0.8).abs() < 1e-6);
 
     // Before a frame arrives, `initial_background` is used and scaled by frame alpha.
