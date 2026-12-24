@@ -709,6 +709,9 @@ mod obarray_growth_test;
 mod obarray_order_test;
 
 #[cfg(test)]
+#[path = "tests/append_gc_test.rs"]
+mod append_gc_test;
+#[cfg(test)]
 #[path = "tests/assoc_callbacks_test.rs"]
 mod assoc_callbacks_test;
 #[cfg(test)]
