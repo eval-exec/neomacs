@@ -955,8 +955,21 @@ pub(super) fn poll_termination_for_leaf() -> bool {
 #[doc(hidden)]
 pub fn drain_wake_pipe(fd: libc::c_int) {
     let mut bytes = [0u8; 128];
-    // SAFETY: fd is the process-lifetime nonblocking pipe's read end.
-    while unsafe { libc::read(fd, bytes.as_mut_ptr().cast(), bytes.len()) } > 0 {}
+    // SAFETY: fd is the process-lifetime O_NONBLOCK self-pipe read end.
+    loop {
+        let n = unsafe { libc::read(fd, bytes.as_mut_ptr().cast(), bytes.len()) };
+        if n > 0 {
+            continue;
+        }
+        if n == 0 {
+            break;
+        }
+        match std::io::Error::last_os_error().kind() {
+            std::io::ErrorKind::Interrupted => continue,
+            std::io::ErrorKind::WouldBlock => break,
+            _ => break,
+        }
+    }
 }
 
 /// Test-support access to the signal-capture state the moved core tests
