@@ -111,11 +111,15 @@ fn nonblocking_tls_reads_drain_buffered_plaintext_before_waiting_for_ciphertext(
         "/test/lisp/net/network-stream-resources/key.pem"
     )))
     .expect("test private key");
-    let server_config = ServerConfig::builder()
+    let server_config = ServerConfig::builder_with_provider(loopback::default_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("default protocol versions")
         .with_no_client_auth()
         .with_single_cert(vec![certificate], private_key)
         .expect("server certificate and key");
-    let client_config = ClientConfig::builder()
+    let client_config = ClientConfig::builder_with_provider(loopback::default_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("default protocol versions")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AcceptAnyServerCertificate))
         .with_no_client_auth();
@@ -751,7 +755,9 @@ fn tls_backend_keeps_final_handshake_writes_pending_until_flushed() {
         .unwrap();
     let mut client = ClientConnection::new(
         Arc::new(
-            ClientConfig::builder()
+            ClientConfig::builder_with_provider(loopback::default_crypto_provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
                 .with_root_certificates(roots)
                 .with_no_client_auth(),
         ),
@@ -759,7 +765,9 @@ fn tls_backend_keeps_final_handshake_writes_pending_until_flushed() {
     )
     .unwrap();
     let mut server = ServerConnection::new(Arc::new(
-        ServerConfig::builder()
+        ServerConfig::builder_with_provider(loopback::default_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from_pem_file(resources.join("server.pem")).unwrap()],

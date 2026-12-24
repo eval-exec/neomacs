@@ -21632,7 +21632,9 @@ fn build_loopback_rustls_server_config() -> std::sync::Arc<rustls::ServerConfig>
     let cert = CertificateDer::from_pem_file(resources.join("server.pem")).expect("server.pem");
     let key =
         PrivateKeyDer::from_pem_file(resources.join("server-key.pem")).expect("server-key.pem");
-    let mut cfg = rustls::ServerConfig::builder()
+    let mut cfg = rustls::ServerConfig::builder_with_provider(loopback::default_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("default protocol versions")
         .with_no_client_auth()
         .with_single_cert(vec![cert], key)
         .expect("server config");
