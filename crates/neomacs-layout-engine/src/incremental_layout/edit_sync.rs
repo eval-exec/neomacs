@@ -817,6 +817,7 @@ pub(crate) fn shifted_snapshots(
             let mut row = row.clone();
             row.start_buffer_pos = row.start_buffer_pos.map(shift);
             row.end_buffer_pos = row.end_buffer_pos.map(shift);
+            row.truncated_end_buffer_pos = row.truncated_end_buffer_pos.map(shift);
             row
         })
         .collect();

@@ -8057,6 +8057,7 @@ impl LayoutEngine {
                     }
                     let displayed_window_start = displayed_key.window_start;
                     let displayed_buffer_id = displayed_key.buffer_id;
+                    let displayed_overlay_modified_tick = displayed_key.overlay_modified_tick;
                     retained.insert(
                         window_id,
                         RetainedWindowMatrix {
@@ -8105,6 +8106,66 @@ impl LayoutEngine {
                                     .map(neovm_core::buffer::Buffer::text_props_mutation_tick)
                             },
                             unchanged_modified_tick: None,
+                            recorded_overlay_start_bound: if self
+                                .prepared_window_ids
+                                .contains(&window_id)
+                            {
+                                crate::incremental_layout::RecordedOverlayStartBound::Unknown
+                            } else if gnu_skipped
+                                || self.verbatim_body_replays.contains_key(&window_id)
+                            {
+                                self.retained_window_matrices
+                                    .get(&window_id)
+                                    .filter(|prev| {
+                                        prev.key.buffer_id == displayed_buffer_id
+                                            && prev.key.overlay_modified_tick
+                                                == displayed_overlay_modified_tick
+                                    })
+                                    .map_or(
+                                        crate::incremental_layout::RecordedOverlayStartBound::Unknown,
+                                        |prev| prev.recorded_overlay_start_bound,
+                                    )
+                            } else if self.scroll_window_ids.contains_key(&window_id) {
+                                self.retained_window_matrices
+                                    .get(&window_id)
+                                    .filter(|prev| prev.key.buffer_id == displayed_buffer_id)
+                                    .map_or(
+                                        crate::incremental_layout::RecordedOverlayStartBound::Unknown,
+                                        |prev| {
+                                            if prev.key.overlay_modified_tick
+                                                == displayed_overlay_modified_tick
+                                            {
+                                                prev.recorded_overlay_start_bound
+                                            } else {
+                                                // Face-overlay scroll replay remeasured
+                                                // overlay-affected rows while carrying
+                                                // unchanged rows from `prev`; combine both
+                                                // generations conservatively so a newly
+                                                // introduced overlay cannot be hidden if
+                                                // deleted before the next redisplay.
+                                                let live_bound = evaluator
+                                                    .buffer_manager()
+                                                    .get(neovm_core::buffer::BufferId(
+                                                        displayed_buffer_id,
+                                                    ))
+                                                    .map_or(
+                                                        crate::incremental_layout::RecordedOverlayStartBound::Unknown,
+                                                        crate::incremental_layout::RecordedOverlayStartBound::capture,
+                                                    );
+                                                prev.recorded_overlay_start_bound
+                                                    .combine_conservative(live_bound)
+                                            }
+                                        },
+                                    )
+                            } else {
+                                evaluator
+                                    .buffer_manager()
+                                    .get(neovm_core::buffer::BufferId(displayed_buffer_id))
+                                    .map_or(
+                                        crate::incremental_layout::RecordedOverlayStartBound::Unknown,
+                                        crate::incremental_layout::RecordedOverlayStartBound::capture,
+                                    )
+                            },
                             // A window that SKIPPED its chrome this frame has
                             // no generation record, and its retained chrome is
                             // the same chrome as last frame — so carry the

@@ -199,6 +199,18 @@ impl BufferWindowGeometry {
         self.mode_line_display_row + self.matrix_body_rows.saturating_sub(self.display_text_rows)
     }
 
+    /// Remaining body matrix slots available to a walk starting at
+    /// `display_text_row_base`. Equals `matrix_body_rows` on a full walk and
+    /// subtracts the reused prefix rows (`display_text_row_base -
+    /// body_text_row_base`) on a partial scroll/edit replay so the walk cannot
+    /// spill into `allocated_mode_line_row()` on fractional-height windows.
+    pub(crate) fn remaining_body_rows(self) -> usize {
+        let reused_prefix = self
+            .display_text_row_base
+            .saturating_sub(self.body_text_row_base);
+        self.matrix_body_rows.saturating_sub(reused_prefix)
+    }
+
     /// Reserve body slots when `face_line_px` is a shorter realized line box.
     ///
     /// GNU `required_matrix_height` (src/dispnew.c) divides the pixel box by

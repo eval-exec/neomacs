@@ -1150,6 +1150,8 @@ impl LayoutEngine {
             face_generation: retained.face_generation,
             text_props_mutation_tick: retained.text_props_mutation_tick,
             unchanged_modified_tick: retained.unchanged_modified_tick,
+            recorded_overlay_start_bound:
+                crate::incremental_layout::RecordedOverlayStartBound::Unknown,
             chrome_uses_column: false,
             chrome_modified_flag: retained.chrome_modified_flag,
             chrome_fingerprints: None,

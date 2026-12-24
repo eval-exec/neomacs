@@ -254,11 +254,20 @@ impl BufferSourceWalkSetupRequest {
             geometry.row_origin_y(),
             params.bounds.y,
             geometry.line_number_pixel_width,
-            geometry
-                .desired_matrix_rows
-                .map(|rows| rows.saturating_sub(geometry.display_text_row_base))
-                .unwrap_or(geometry.max_rows)
-                .max(geometry.matrix_body_rows),
+            if geometry.display_text_row_base > geometry.body_text_row_base {
+                let remaining = geometry.remaining_body_rows();
+                geometry
+                    .desired_matrix_rows
+                    .map(|rows| rows.saturating_sub(geometry.display_text_row_base))
+                    .unwrap_or(remaining)
+                    .max(remaining)
+            } else {
+                geometry
+                    .desired_matrix_rows
+                    .map(|rows| rows.saturating_sub(geometry.display_text_row_base))
+                    .unwrap_or(geometry.max_rows)
+                    .max(geometry.matrix_body_rows)
+            },
             default_face.row_metrics_for_body_width(geometry.char_width),
             default_face.measurement_policy().mode(),
             params.wrap_mode,

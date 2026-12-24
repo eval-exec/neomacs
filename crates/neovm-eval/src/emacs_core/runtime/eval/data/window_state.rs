@@ -5747,12 +5747,16 @@ impl WindowDisplaySnapshotFreshness {
             return false;
         }
         let mut expected = current.clone();
+        expected.window.window_start = self.window.window_start;
+        expected.window.vscroll = self.window.vscroll;
         expected.window.point = self.window.point;
         expected.window.preserve_vscroll_p = self.window.preserve_vscroll_p;
         expected.redisplay_generation = self.redisplay_generation;
         expected.buffer.modified_tick = self.buffer.modified_tick;
         expected.buffer.chars_modified_tick = self.buffer.chars_modified_tick;
         expected.buffer.props_modified_tick = self.buffer.props_modified_tick;
+        expected.buffer.overlay_modified_tick = self.buffer.overlay_modified_tick;
+        expected.overlays_face_only = self.overlays_face_only;
         expected.buffer.accessible_chars = self.buffer.accessible_chars;
         expected.buffer.accessible_bytes = self.buffer.accessible_bytes;
         expected.buffer.total_chars = self.buffer.total_chars;

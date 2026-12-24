@@ -152,6 +152,7 @@ pub(super) fn plan(
     for row in &mut row_snapshots {
         row.start_buffer_pos = row.start_buffer_pos.map(shift);
         row.end_buffer_pos = row.end_buffer_pos.map(shift);
+        row.truncated_end_buffer_pos = row.truncated_end_buffer_pos.map(shift);
     }
     let points = prev
         .display_snapshot
