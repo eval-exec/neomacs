@@ -26,6 +26,7 @@ use crate::{
 
 mod capture;
 mod dispatch;
+mod font_cache;
 mod launcher;
 mod passthrough;
 mod prepared;
@@ -518,13 +519,13 @@ impl PerfHarness {
         mut profile: Option<&mut PerfCapture>,
     ) -> Result<RunReport, PerfError> {
         let mut files = Vec::new();
-        let prepared = match prepare_scenario(&self.workspace_root, request, &context.directory) {
-            Ok(prepared) => prepared,
-            Err(message) => {
-                return context.infrastructure_failure(message, files);
-            }
-        };
+        let (prepared, font_cache) =
+            match prepare_scenario(&self.workspace_root, request, &context.directory) {
+                Ok(prepared) => prepared,
+                Err(message) => return context.infrastructure_failure(message, files),
+            };
         files.extend(prepared.input_artifacts());
+        files.push(font_cache.seed_artifact());
 
         let capture_route =
             crate::CaptureRoute::for_frontend(request.frontend(), prepared.uses_native_display());
@@ -672,6 +673,9 @@ impl PerfHarness {
             None
         };
 
+        if let Err(message) = font_cache.verify_no_rescan() {
+            return context.infrastructure_failure(message, files);
+        }
         if let Err(message) = prepared.verify_inputs_unchanged() {
             return context.infrastructure_failure(message, files);
         }

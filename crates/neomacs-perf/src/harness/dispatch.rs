@@ -13,10 +13,24 @@ use crate::native_video::NativeVideoExecutionIdentity;
 use crate::{Measurement, RunVerdict, ScenarioId};
 
 use super::RunRequest;
+use super::font_cache::SandboxFontCache;
 use super::prepared::PreparedScenario;
 use super::scenarios;
 
+/// Prepare the request's scenario, then seed its sandbox's font cache: every
+/// family's run starts from the host's fontconfig cache
+/// ([`super::font_cache`]).
 pub(super) fn prepare_scenario(
+    workspace_root: &Path,
+    request: &RunRequest,
+    run_directory: &Path,
+) -> Result<(PreparedScenario, SandboxFontCache), String> {
+    let prepared = prepare_family(workspace_root, request, run_directory)?;
+    let font_cache = SandboxFontCache::seed(&prepared.sandbox, run_directory)?;
+    Ok((prepared, font_cache))
+}
+
+fn prepare_family(
     workspace_root: &Path,
     request: &RunRequest,
     run_directory: &Path,
