@@ -6570,6 +6570,11 @@ fn partial_dirty_text_extent_reuses_prefix_with_divergent_point_and_disjoint_eob
     let spliced = warm
         .query_window_layout(&mut eval, frame_id, win_id, scope)
         .expect("spliced TextExtentGeometry");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "end-to-end TextExtentGeometry query must reuse the spliced prefix rather than falling back"
+    );
     let mut cold = crate::font::metrics::test_catalog::layout_engine();
     let canonical = cold
         .query_window_layout(&mut eval, frame_id, win_id, scope)
