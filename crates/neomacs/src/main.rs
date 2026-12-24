@@ -5587,6 +5587,9 @@ fn run_gui_main_thread(
     daemon_notifier: Option<neovm_core::emacs_core::eval::DaemonNotifier>,
     bootstrap_display: BootstrapDisplayConfig,
     font_observer: neomacs_display_runtime::font_defaults::FontDefaultsObserver,
+    startup_execution_speed: Option<
+        neomacs_display_runtime::startup_execution_speed::StartupExecutionSpeed,
+    >,
 ) {
     let daemon_args = startup
         .daemon
@@ -5642,6 +5645,7 @@ fn run_gui_main_thread(
         Arc::clone(&gui_image_metadata),
         Arc::clone(&shared_monitors),
         shared_terminals,
+        startup_execution_speed,
     );
     if let Err(err) = &render_result {
         match err {
@@ -6183,6 +6187,8 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                 gui_image_metadata,
                 shared_monitors,
                 shared_terminals,
+                // A daemon opens its display after its startup has run.
+                None,
             );
             drop(_mark_exited);
             drop(render_font_observer_owner);
@@ -7173,6 +7179,16 @@ fn should_discover_font_catalog_ahead(mode: RuntimeMode, startup: &StartupOption
     mode == RuntimeMode::FinalRun && startup.frontend == FrontendKind::Gui
 }
 
+/// Whether this start runs unthrottled until its first frame. A GUI start has
+/// no window for Windows to classify it by until Lisp creates the first frame,
+/// so the system would treat the dump load and init files as background work
+/// (`StartupExecutionSpeed`). Batch, script and daemon starts get the TTY
+/// frontend from `parse_startup_options` and keep the system's policy, as
+/// does `-nw`, which runs under its terminal's window.
+fn should_claim_startup_execution_speed(mode: RuntimeMode, startup: &StartupOptions) -> bool {
+    mode == RuntimeMode::FinalRun && startup.frontend == FrontendKind::Gui
+}
+
 /// Entrypoint for the Neomacs binary.
 ///
 /// # Safety
@@ -7274,6 +7290,9 @@ pub unsafe fn run(mode: RuntimeMode) {
         eprintln!("{message}");
         std::process::exit(1);
     });
+    let startup_execution_speed = should_claim_startup_execution_speed(mode, &startup)
+        .then(neomacs_display_runtime::startup_execution_speed::StartupExecutionSpeed::claim)
+        .flatten();
 
     // Export WPE DRM render-node overrides only for interactive GUI or daemon
     // sessions (never for --batch, -nw, or build-time temacs/bootstrap runs,
@@ -7471,10 +7490,13 @@ pub unsafe fn run(mode: RuntimeMode) {
             daemon_notifier,
             setup.display,
             setup.font_observer,
+            startup_execution_speed,
         );
         log_clean_process_exit(process_started_at, &process_args);
         return;
     }
+    // No GUI connection: the session has no first frame to end the claim.
+    drop(startup_execution_speed);
 
     debug_assert_eq!(startup.frontend, FrontendKind::Tty);
 

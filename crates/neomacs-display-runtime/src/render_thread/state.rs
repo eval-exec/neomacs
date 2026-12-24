@@ -1414,6 +1414,10 @@ pub(super) struct RenderGpuContext {
 
 pub(super) struct RenderApp {
     pub(super) font_raster_options: crate::display_raster::DisplayRasterOptions,
+    /// Held from process start to the first presented frame, when the
+    /// process's own window classifies it (see `startup_execution_speed`).
+    pub(super) startup_execution_speed:
+        Option<crate::startup_execution_speed::StartupExecutionSpeed>,
     pub(super) comms: RenderComms,
     pub(super) menus: crate::menus::MenuPresentation,
     pub(super) tooltips: crate::tooltips::Tooltips,
@@ -1717,6 +1721,7 @@ impl RenderApp {
         Self {
             comms,
             font_raster_options: Default::default(),
+            startup_execution_speed: None,
             window_icon: crate::window_icon::WindowIconService::new(),
             presentation_observer: crate::presentation_feedback::PresentationObserver::new(),
             clipboard: Err("clipboard is unavailable before display initialization".to_owned()),

@@ -785,6 +785,7 @@ pub(crate) fn run_render_loop_with_event_loop(
         poll_when_idle,
         #[cfg(feature = "neo-term")]
         shared_terminals,
+        None,
     )
     .map(|_| ())
     .map_err(|error| error.to_string())
@@ -833,6 +834,7 @@ fn run_render_loop_with_startup(
     shared_monitors: SharedMonitorInfo,
     poll_when_idle: bool,
     #[cfg(feature = "neo-term")] shared_terminals: crate::terminal::SharedTerminals,
+    startup_execution_speed: Option<crate::startup_execution_speed::StartupExecutionSpeed>,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
     tracing::info!("Render thread starting");
 
@@ -882,6 +884,7 @@ fn run_render_loop_with_startup(
                 shared_terminals,
             );
             let mut app = app;
+            app.startup_execution_speed = startup_execution_speed;
             app.font_raster_options = font_raster_options;
             app.frame_windows
                 .set_font_raster_options(font_raster_options);
@@ -966,6 +969,7 @@ pub fn run_render_loop_current_thread(
     image_metadata: SharedImageRenderState,
     shared_monitors: SharedMonitorInfo,
     shared_terminals: RenderLoopTerminals,
+    startup_execution_speed: Option<crate::startup_execution_speed::StartupExecutionSpeed>,
 ) -> Result<super::RenderLoopExit, RenderLoopError> {
     #[cfg(not(feature = "neo-term"))]
     let _ = shared_terminals;
@@ -979,6 +983,7 @@ pub fn run_render_loop_current_thread(
         false,
         #[cfg(feature = "neo-term")]
         shared_terminals.into_shared(),
+        startup_execution_speed,
     )
 }
 

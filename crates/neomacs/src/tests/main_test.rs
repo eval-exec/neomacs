@@ -12079,6 +12079,51 @@ fn graphical_startup_exposes_only_initial_terminal_before_lisp_frame_creation() 
 }
 
 #[test]
+fn only_an_interactive_gui_start_runs_unthrottled_until_its_first_frame() {
+    use super::super::should_claim_startup_execution_speed;
+
+    let parse = |args: &[&str]| {
+        parse_startup_options(args.iter().map(|arg| (*arg).to_owned())).expect("startup options")
+    };
+
+    assert!(
+        should_claim_startup_execution_speed(RuntimeMode::FinalRun, &parse(&["neomacs"])),
+        "a GUI start has no window to be classified by before its first frame"
+    );
+    for (args, why) in [
+        (
+            &["neomacs", "-nw"][..],
+            "a TTY start runs under its terminal's window",
+        ),
+        (
+            &["neomacs", "--batch"][..],
+            "a batch run has no first frame to end the claim",
+        ),
+        (&["neomacs", "--daemon"][..], "a daemon is background work"),
+        (
+            &["neomacs", "--fg-daemon=work"][..],
+            "a daemon is background work",
+        ),
+    ] {
+        assert!(
+            !should_claim_startup_execution_speed(RuntimeMode::FinalRun, &parse(args)),
+            "{args:?}: {why}"
+        );
+    }
+    assert!(
+        !should_claim_startup_execution_speed(RuntimeMode::Raw, &parse(&["neomacs-temacs"])),
+        "neomacs-temacs build runs are not user startups"
+    );
+    assert!(
+        !should_claim_startup_execution_speed(
+            RuntimeMode::BootstrapUse,
+            &parse(&["bootstrap-neomacs"])
+        ),
+        "bootstrap-neomacs build runs are not user startups"
+    );
+}
+
+#[test]
 fn the_font_catalog_is_discovered_ahead_only_for_interactive_gui_startup() {
     use super::super::should_discover_font_catalog_ahead;
 
