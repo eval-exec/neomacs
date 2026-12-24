@@ -1499,8 +1499,28 @@ impl LayoutEngine {
         )
     }
 
-    /// Unified shifted-retained-snapshot reuse path shared by `Position` and
-    /// `Viewport` queries.
+    /// Reuse the window's retained `display_snapshot` for a `CoordinateY` query
+    /// (`posn-at-x-y`) whenever the shifted retained rows cover the queried
+    /// window-relative `y` coordinate (supporting pure `vscroll`, forward
+    /// scroll where `dy < 0` leaves unmeasured rows below `y`, and backward
+    /// scroll via cached prefix metrics).
+    pub(super) fn query_shifted_retained_coordinate_y_snapshot(
+        &self,
+        evaluator: &Context,
+        frame: FrameId,
+        window: WindowId,
+        y: i64,
+    ) -> Option<WindowLayoutQuery> {
+        self.query_shifted_retained_snapshot(
+            evaluator,
+            frame,
+            window,
+            ShiftedRetainedQueryScope::CoordinateY { y },
+        )
+    }
+
+    /// Unified shifted-retained-snapshot reuse path shared by `Position`,
+    /// `Viewport`, and `CoordinateY` queries.
     fn query_shifted_retained_snapshot(
         &self,
         evaluator: &Context,
@@ -1605,6 +1625,20 @@ impl LayoutEngine {
                     return None;
                 }
             }
+            ShiftedRetainedQueryScope::CoordinateY { y } => {
+                if y >= prepared.body_top && y < prepared.body_bottom {
+                    let first_shifted_y = slice[0].y.checked_add(dy)?;
+                    let last_row = slice[kept_len - 1];
+                    let shifted_bottom = last_shifted_y.checked_add(last_row.height)?;
+                    let covers_y = (y >= first_shifted_y && y < shifted_bottom)
+                        || (y >= shifted_bottom
+                            && last_glyphs.ends_at_zv
+                            && prepared.edit_relation == RetainedEditRelation::Unchanged);
+                    if !covers_y {
+                        return None;
+                    }
+                }
+            }
         }
 
         let zv = prepared.buffer.accessible_char_region().end_lisp();
@@ -1612,7 +1646,7 @@ impl LayoutEngine {
             zv
         } else {
             neovm_core::buffer::LispCharPos1::from_one_based_usize(
-                last_glyphs.next_buffer_row_start()?.checked_add(1)?,
+                next_buffer_row_start_for_row(slice[kept_len - 1], last_glyphs)?.checked_add(1)?,
             )
             .min(zv)
         };
@@ -1663,7 +1697,7 @@ impl LayoutEngine {
                     params.is_minibuffer(),
                 )
             }
-            ShiftedRetainedQueryScope::Viewport => {
+            ShiftedRetainedQueryScope::Viewport | ShiftedRetainedQueryScope::CoordinateY { .. } => {
                 if live_frame.effective_window_system().is_none()
                     || live_frame.minibuffer_window == Some(window)
                 {
@@ -1721,10 +1755,12 @@ impl LayoutEngine {
                     layout.regions().text_body.bottom() - layout.regions().outer.y,
                 )
             }
-            ShiftedRetainedQueryScope::Viewport => (
-                published.regions.text_body.y - published.regions.outer.y,
-                published.regions.text_body.bottom() - published.regions.outer.y,
-            ),
+            ShiftedRetainedQueryScope::Viewport | ShiftedRetainedQueryScope::CoordinateY { .. } => {
+                (
+                    published.regions.text_body.y - published.regions.outer.y,
+                    published.regions.text_body.bottom() - published.regions.outer.y,
+                )
+            }
         };
         if body_top_f.fract() != 0.0 || body_bottom_f.fract() != 0.0 {
             return None;
@@ -1750,7 +1786,7 @@ impl LayoutEngine {
                 params.vscroll,
                 crate::coords::layout_i64_char_pos_to_lisp_char_pos(params.window_start),
             ),
-            ShiftedRetainedQueryScope::Viewport => {
+            ShiftedRetainedQueryScope::Viewport | ShiftedRetainedQueryScope::CoordinateY { .. } => {
                 (current.window.vscroll, current.window.window_start)
             }
         };
@@ -1860,9 +1896,9 @@ impl LayoutEngine {
                     .matrix
                     .rows
                     .get(usize::try_from(last_retained.row).ok()?)?;
-                let last_next_start_1 = last_retained_glyphs
-                    .next_buffer_row_start()?
-                    .checked_add(1)?;
+                let last_next_start_1 =
+                    next_buffer_row_start_for_row(last_retained, last_retained_glyphs)?
+                        .checked_add(1)?;
                 let last_next_lisp =
                     neovm_core::buffer::LispCharPos1::from_one_based_usize(last_next_start_1);
                 let live_zv = buffer.accessible_char_region().end_lisp();
@@ -1984,18 +2020,35 @@ impl LayoutEngine {
                     });
                 }
 
-                // Backward scroll prefix reuse is specific to `Position` queries
-                // whose `target` stays at or after `old_window_start`.
-                let ShiftedRetainedQueryScope::Position {
-                    target,
-                    params,
-                    layout,
-                } = scope
-                else {
-                    return None;
+                // Backward scroll prefix reuse applies to `Position` queries
+                // whose `target` stays at or after `old_window_start`, and to
+                // `CoordinateY` queries whose `y` falls at or below the shifted
+                // retained rows (or outside the text body).
+                let (text_body_width, paragraph_direction) = match scope {
+                    ShiftedRetainedQueryScope::Position {
+                        target,
+                        params,
+                        layout,
+                    } => {
+                        if target < prepared.old_window_start {
+                            return None;
+                        }
+                        (
+                            layout.regions().text_body.width,
+                            params.bidi_paragraph_directions.text,
+                        )
+                    }
+                    ShiftedRetainedQueryScope::CoordinateY { .. } => (
+                        prepared.published.regions.text_body.width,
+                        crate::neovm_bridge::layout_paragraph_directions(
+                            prepared.buffer,
+                            evaluator.variables(),
+                        )
+                        .text,
+                    ),
+                    ShiftedRetainedQueryScope::Viewport => return None,
                 };
                 if prepared.window_start >= prepared.old_window_start
-                    || target < prepared.old_window_start
                     || prepared.display_line_numbers.enabled()
                 {
                     return None;
@@ -2042,8 +2095,8 @@ impl LayoutEngine {
                         start: prepared.window_start,
                         end: prepared.old_window_start,
                         point_move_affects_geometry: prepared.point_move_affects_geometry,
-                        text_body_width: layout.regions().text_body.width,
-                        paragraph_direction: params.bidi_paragraph_directions.text,
+                        text_body_width,
+                        paragraph_direction,
                     },
                 )?;
                 if prepared.new_top_y > prepared.body_top
@@ -2051,10 +2104,14 @@ impl LayoutEngine {
                 {
                     return None;
                 }
-                let dy = prepared
-                    .new_top_y
-                    .checked_add(prefix.height)?
-                    .checked_sub(prepared.body_rows[0].y)?;
+                let first_shifted_y = prepared.new_top_y.checked_add(prefix.height)?;
+                if let ShiftedRetainedQueryScope::CoordinateY { y } = scope
+                    && y >= prepared.body_top
+                    && y < first_shifted_y
+                {
+                    return None;
+                }
+                let dy = first_shifted_y.checked_sub(prepared.body_rows[0].y)?;
                 Some(ShiftedRetainedScrollPlan::BackwardScroll {
                     prefix_rows: prefix.rows,
                     dy,
@@ -2072,6 +2129,9 @@ enum ShiftedRetainedQueryScope<'a> {
         layout: super::WindowLayoutBox,
     },
     Viewport,
+    CoordinateY {
+        y: i64,
+    },
 }
 
 /// Content-shift-only `vscroll` delta after `ViewportGeometryChanged` has been
@@ -2105,6 +2165,23 @@ enum ShiftedRetainedScrollPlan {
     BackwardScroll { prefix_rows: usize, dy: i64 },
 }
 
+/// Next 0-based buffer charpos after `row` / `glyphs`, accounting for
+/// right-truncated rows (`truncate-lines = t`) whose logical line terminator
+/// sits at `row.truncated_end_buffer_pos` rather than `glyphs.end_charpos`.
+fn next_buffer_row_start_for_row(
+    row: &neovm_core::window::DisplayRowSnapshot,
+    glyphs: &neomacs_display_protocol::GlyphRow,
+) -> Option<usize> {
+    if let Some(trunc_end) = row.truncated_end_buffer_pos {
+        if glyphs.continued {
+            return None;
+        }
+        trunc_end.to_char_pos().get().checked_add(1)
+    } else {
+        glyphs.next_buffer_row_start()
+    }
+}
+
 /// Prove `prepared.body_rows[start_row_idx]` is a clean non-continued
 /// source-line restart on an exact integer row origin with no leaked points
 /// from earlier buffer positions.
@@ -2126,13 +2203,16 @@ fn verify_forward_scroll_restart_row(
         .rows
         .get(usize::try_from(target_row.row).ok()?)?;
     let source_start = prepared.window_start.as_i64() - 1;
+    let start_byte = prepared
+        .buffer
+        .lisp_pos_to_emacs_byte_pos(prepared.window_start);
     if previous_glyphs.continued
         || target_glyphs.pixel_y.fract() != 0.0
-        || previous_glyphs.next_buffer_row_start()
+        || next_buffer_row_start_for_row(previous, previous_glyphs)
             != Some(prepared.window_start.to_char_pos().get())
         || !previous.end_source.is_buffer()
-        || previous.truncated_end_buffer_pos.is_some()
         || source_start <= 0
+        || prepared.buffer.char_before_emacs_byte_pos(start_byte) != Some('\n')
         || RustBufferAccess::new(prepared.buffer)
             .forward_scroll_measurement(source_start - 1, source_start)
             != ForwardScrollMeasurement::SourceLineEstimate
@@ -2180,8 +2260,7 @@ fn verify_shifted_position_target(
     let last_row_strictly_covers_viewport = last_row.y.checked_add(last_row.height)? >= body_bottom
         && last_glyphs.pixel_y.fract() == 0.0
         && last_glyphs.height_px.fract() == 0.0;
-    let next_row_start = last_glyphs
-        .next_buffer_row_start()
+    let next_row_start = next_buffer_row_start_for_row(last_row, last_glyphs)
         .and_then(|pos| pos.checked_add(1))
         .map(neovm_core::buffer::LispCharPos1::from_one_based_usize);
     // When another retained row follows `last_row` in `published`, its
@@ -2202,14 +2281,21 @@ fn verify_shifted_position_target(
                 && last_row.end_source == neovm_core::window::DisplayRowEndSource::BufferNewline
         }
     };
+    // When `last_row` is right-truncated (`truncate-lines = t`), its full source
+    // extent ends at `truncated_end_buffer_pos` (the line's terminator), while
+    // `end_buffer_pos` is only the last visible character. Require `target` to
+    // lie strictly past `truncated_end_buffer_pos` (and at or after
+    // `next_row_start`) so targets inside the truncated tail fail closed.
+    let last_row_end = last_row
+        .truncated_end_buffer_pos
+        .or(last_row.end_buffer_pos);
     let target_strictly_below_viewport = last_row_strictly_covers_viewport
-        && last_row.truncated_end_buffer_pos.is_none()
         && last_glyphs.displays_text
         && !last_glyphs.ends_at_zv
         && !last_glyphs.ends_in_ellipsis
         && !last_glyphs.ends_in_newline_from_string
         && boundary_proves_below
-        && last_row.end_buffer_pos.is_some_and(|end| target > end)
+        && last_row_end.is_some_and(|end| target > end)
         && next_row_start.is_some_and(|next| target >= next)
         && published_point
             .as_ref()

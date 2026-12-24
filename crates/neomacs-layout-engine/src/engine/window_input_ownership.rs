@@ -162,7 +162,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 ));
                 None
             }
-            WindowLayoutQueryScope::Viewport => None,
+            WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::CoordinateY { .. } => None,
         };
         if let Some(start) = start {
             params.window_start = start
@@ -367,7 +367,7 @@ pub(super) fn resolve_window_display_source_params(
                 ));
                 None
             }
-            WindowLayoutQueryScope::Viewport => None,
+            WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::CoordinateY { .. } => None,
         };
         if let Some(start) = start {
             params.window_start = start

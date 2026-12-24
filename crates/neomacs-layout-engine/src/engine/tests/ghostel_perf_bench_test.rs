@@ -5674,3 +5674,457 @@ fn partial_dirty_text_extent_prefix_folds_gnu_beg_unchanged_before_property_star
         }
     }
 }
+
+#[test]
+fn shifted_position_reuses_truncated_lines_on_forward_and_backward_scroll() {
+    // Build a buffer of long lines (~180 cols each) so every line is truncated
+    // in an 800px window with `truncate-lines = t` (matching ghostel).
+    let mut text = String::new();
+    let mut line_starts = Vec::with_capacity(200);
+    for i in 0..200usize {
+        line_starts.push(text.chars().count() + 1);
+        text.push_str(&format!(
+            "line-{i:03} | {} END-{i:03}\n",
+            "abcdefghij0123456789".repeat(8)
+        ));
+    }
+    let start0 = line_starts[80];
+    let start_fwd = line_starts[82];
+    let start_bwd = line_starts[78];
+    let visible_target = neovm_edit::buffer::LispCharPos1::new(line_starts[90] as i64);
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 500);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(&format!(
+        "(progn
+           (setq truncate-lines t)
+           (setq auto-hscroll-mode nil)
+           (set-window-start (selected-window) {start0} t)
+           (goto-char {}))",
+        visible_target.as_i64()
+    ))
+    .expect("setup truncated buffer");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Verify rows actually truncated in the published snapshot.
+    let published = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("published snapshot")
+        .clone();
+    let body_rows: Vec<_> = published
+        .rows
+        .iter()
+        .filter(|r| r.start_buffer_pos.is_some())
+        .collect();
+    assert!(
+        body_rows[0].truncated_end_buffer_pos.is_some()
+            && body_rows[1].truncated_end_buffer_pos.is_some(),
+        "test requires truncated body rows"
+    );
+
+    // 1. Forward scroll past truncated rows (line 80 -> line 82) with vscroll.
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {start_fwd} t)"
+    ))
+    .expect("forward start");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 6.0, true, true)
+        .expect("set vscroll");
+
+    let fwd_scope = neovm_core::window::WindowLayoutQueryScope::Position {
+        target: visible_target,
+    };
+    let warm_fwd = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            fwd_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm forward query");
+    assert_eq!(
+        warm.query_body_cache_state,
+        crate::engine::QueryBodyCacheState::Reused,
+        "forward scroll past truncated lines must reuse shifted retained snapshot"
+    );
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let cold_fwd = cold
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            fwd_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold forward query");
+    assert_eq!(
+        warm_fwd
+            .geometry()
+            .expect("warm fwd")
+            .point_for_buffer_pos(visible_target),
+        cold_fwd
+            .geometry()
+            .expect("cold fwd")
+            .point_for_buffer_pos(visible_target),
+        "forward shifted point must match cold canonical"
+    );
+
+    // 2. Backward scroll across truncated prefix rows (line 80 -> line 78):
+    // First populate QueryCache with `PixelsGeometry` (same as `backward_extent`).
+    eval.eval_str(&format!("(set-window-start (selected-window) {start0} t)"))
+        .expect("restore start0");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 0.0, true, true)
+        .expect("reset vscroll");
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    let px_scope = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(start_bwd as i64),
+        height: std::num::NonZeroUsize::new(200).unwrap(),
+    };
+    warm.query_window_layout_observed_with_policy(
+        &mut eval,
+        frame_id,
+        win_id,
+        px_scope,
+        &RowsQueryPolicy::disabled(),
+        None,
+    )
+    .expect("populate PixelsGeometry prefix");
+
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {start_bwd} t)"
+    ))
+    .expect("backward start");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 4.0, true, true)
+        .expect("set backward vscroll");
+
+    // 2a. Target strictly below the truncated bottom row of the shifted viewport.
+    let below_target = neovm_edit::buffer::LispCharPos1::new(line_starts[130] as i64);
+    let below_scope = neovm_core::window::WindowLayoutQueryScope::Position {
+        target: below_target,
+    };
+    let warm_below = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            below_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm backward below query");
+    assert_eq!(
+        warm.query_body_cache_state,
+        crate::engine::QueryBodyCacheState::Reused,
+        "backward scroll across truncated prefix with target strictly below truncated bottom row must reuse shifted retained snapshot"
+    );
+    let mut cold_bwd = crate::font::metrics::test_catalog::layout_engine();
+    let cold_below = cold_bwd
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            below_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold backward below query");
+    assert_eq!(
+        warm_below
+            .geometry()
+            .expect("warm below")
+            .point_for_buffer_pos(below_target),
+        cold_below
+            .geometry()
+            .expect("cold below")
+            .point_for_buffer_pos(below_target),
+        "backward shifted strictly-below disposition must match cold canonical"
+    );
+
+    // 2b. Fail-closed: target inside the truncated tail of the shifted bottom row
+    // must match cold canonical (must NOT falsely reuse as StrictlyBelowViewport).
+    let cold_last_row = cold_below
+        .geometry()
+        .expect("cold below geom")
+        .rows
+        .iter()
+        .rev()
+        .find(|r| r.start_buffer_pos.is_some())
+        .expect("cold last body row");
+    let trunc_end = cold_last_row
+        .truncated_end_buffer_pos
+        .expect("bottom row is truncated");
+    let vis_end = cold_last_row.end_buffer_pos.expect("visible end");
+    assert!(trunc_end > vis_end, "truncated tail must be non-empty");
+    let tail_target = neovm_edit::buffer::LispCharPos1::new(vis_end.as_i64() + 5);
+    let tail_scope = neovm_core::window::WindowLayoutQueryScope::Position {
+        target: tail_target,
+    };
+    let warm_tail = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            tail_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm tail query");
+    let mut cold_tail_engine = crate::font::metrics::test_catalog::layout_engine();
+    let cold_tail = cold_tail_engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            tail_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold tail query");
+    assert_eq!(
+        warm_tail
+            .geometry()
+            .expect("warm tail")
+            .point_for_buffer_pos(tail_target),
+        cold_tail
+            .geometry()
+            .expect("cold tail")
+            .point_for_buffer_pos(tail_target),
+        "truncated-tail target must match cold canonical"
+    );
+}
+
+#[test]
+fn shifted_coordinate_y_reuses_retained_on_forward_and_backward_scroll_and_fails_closed() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let start_fwd = line_starts[803];
+    let start_bwd = line_starts[797];
+    let pt0 = line_starts[810];
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+    eval.eval_str(&format!(
+        "(progn
+           (setq truncate-lines t)
+           (setq auto-hscroll-mode nil)
+           (set-window-start (selected-window) {start0} t)
+           (goto-char {pt0}))"
+    ))
+    .expect("setup");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    let published = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("published snapshot")
+        .clone();
+    let body_top = (published.regions.text_body.y - published.regions.outer.y) as i64;
+    let body_bottom = (published.regions.text_body.bottom() - published.regions.outer.y) as i64;
+
+    // 1. Forward scroll (`dy < 0`, matching `pixel-scroll-precision-scroll-down-page`):
+    //    `Viewport` fails `covers_viewport` because `dy < 0` leaves an unmeasured
+    //    bottom gap, whereas `CoordinateY { y }` near the top MUST reuse and match cold.
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {start_fwd} t)"
+    ))
+    .expect("forward start");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 8.0, true, true)
+        .expect("forward vscroll");
+
+    let top_y = body_top + 25;
+    let fwd_coord_scope = neovm_core::window::WindowLayoutQueryScope::CoordinateY { y: top_y };
+    let warm_fwd = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            fwd_coord_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm forward CoordinateY");
+    assert_eq!(
+        warm.query_body_cache_state,
+        crate::engine::QueryBodyCacheState::Reused,
+        "forward scroll CoordinateY inside shifted rows must reuse retained snapshot"
+    );
+    let mut cold_fwd_engine = crate::font::metrics::test_catalog::layout_engine();
+    let cold_fwd = cold_fwd_engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Viewport,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold forward Viewport");
+    let at_top = neovm_core::window::TextAreaCoordinate::new(0, top_y, body_top);
+    assert_eq!(
+        warm_fwd
+            .geometry()
+            .expect("warm fwd geom")
+            .point_at_coords(at_top),
+        cold_fwd
+            .geometry()
+            .expect("cold fwd geom")
+            .point_at_coords(at_top),
+        "forward CoordinateY hit must match cold canonical point_at_coords"
+    );
+
+    // 1b. Fail-closed: CoordinateY in the unmeasured bottom gap of a forward scroll
+    //     must NOT reuse shifted retained rows (must produce canonical).
+    let bottom_gap_y = body_bottom - 5;
+    let gap_scope = neovm_core::window::WindowLayoutQueryScope::CoordinateY { y: bottom_gap_y };
+    let warm_gap = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            gap_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm forward gap CoordinateY");
+    assert_eq!(
+        warm.query_body_cache_state,
+        crate::engine::QueryBodyCacheState::Produced,
+        "CoordinateY in unmeasured forward-scroll bottom gap must fail closed"
+    );
+    let at_gap = neovm_core::window::TextAreaCoordinate::new(0, bottom_gap_y, body_top);
+    assert_eq!(
+        warm_gap
+            .geometry()
+            .expect("warm gap geom")
+            .point_at_coords(at_gap),
+        cold_fwd
+            .geometry()
+            .expect("cold fwd geom")
+            .point_at_coords(at_gap),
+        "forward bottom-gap CoordinateY must match cold canonical"
+    );
+
+    // 2. Backward scroll (`dy > 0`, matching `pixel-scroll-precision-scroll-up-page`):
+    //    Restore published at `start0`, populate `PixelsGeometry` prefix `[start_bwd, start0)`,
+    //    then shift to `start_bwd` + vscroll.
+    eval.eval_str(&format!("(set-window-start (selected-window) {start0} t)"))
+        .expect("restore start0");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 0.0, true, true)
+        .expect("reset vscroll");
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    let px_scope = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(start_bwd as i64),
+        height: std::num::NonZeroUsize::new(200).unwrap(),
+    };
+    warm.query_window_layout_observed_with_policy(
+        &mut eval,
+        frame_id,
+        win_id,
+        px_scope,
+        &RowsQueryPolicy::disabled(),
+        None,
+    )
+    .expect("populate PixelsGeometry prefix");
+
+    eval.eval_str(&format!(
+        "(set-window-start (selected-window) {start_bwd} t)"
+    ))
+    .expect("backward start");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 5.0, true, true)
+        .expect("backward vscroll");
+
+    // 2a. CoordinateY near the bottom (matching `posn-at-x-y 0 (- max-y delta)`)
+    //     MUST reuse shifted retained rows and match cold canonical.
+    let bwd_bottom_y = body_bottom - 30;
+    let bwd_coord_scope =
+        neovm_core::window::WindowLayoutQueryScope::CoordinateY { y: bwd_bottom_y };
+    let warm_bwd = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            bwd_coord_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm backward CoordinateY");
+    assert_eq!(
+        warm.query_body_cache_state,
+        crate::engine::QueryBodyCacheState::Reused,
+        "backward scroll CoordinateY inside shifted rows must reuse retained snapshot"
+    );
+    let mut cold_bwd_engine = crate::font::metrics::test_catalog::layout_engine();
+    let cold_bwd = cold_bwd_engine
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            neovm_core::window::WindowLayoutQueryScope::Viewport,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold backward Viewport");
+    let at_bwd_bottom = neovm_core::window::TextAreaCoordinate::new(0, bwd_bottom_y, body_top);
+    assert_eq!(
+        warm_bwd
+            .geometry()
+            .expect("warm bwd geom")
+            .point_at_coords(at_bwd_bottom),
+        cold_bwd
+            .geometry()
+            .expect("cold bwd geom")
+            .point_at_coords(at_bwd_bottom),
+        "backward CoordinateY hit must match cold canonical point_at_coords"
+    );
+
+    // 2b. Fail-closed: CoordinateY in the newly revealed top prefix of a backward
+    //     scroll (`y < first_shifted_y`) must NOT reuse shifted retained rows.
+    let bwd_top_y = body_top + 5;
+    let bwd_top_scope = neovm_core::window::WindowLayoutQueryScope::CoordinateY { y: bwd_top_y };
+    let warm_bwd_top = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            bwd_top_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm backward top-prefix CoordinateY");
+    assert_eq!(
+        warm.query_body_cache_state,
+        crate::engine::QueryBodyCacheState::Produced,
+        "CoordinateY in newly revealed backward-scroll top prefix must fail closed"
+    );
+    let at_bwd_top = neovm_core::window::TextAreaCoordinate::new(0, bwd_top_y, body_top);
+    assert_eq!(
+        warm_bwd_top
+            .geometry()
+            .expect("warm bwd top geom")
+            .point_at_coords(at_bwd_top),
+        cold_bwd
+            .geometry()
+            .expect("cold bwd geom")
+            .point_at_coords(at_bwd_top),
+        "backward top-prefix CoordinateY must match cold canonical"
+    );
+}
