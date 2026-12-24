@@ -236,6 +236,7 @@ impl WgpuRenderer {
         let mut cursor_bg_vertices: Vec<RectVertex> = Vec::new();
         let mut cursor_vertices: Vec<RectVertex> = Vec::new();
         let mut cursor_inverse_video = None;
+        let mut behind_text_backdrop = super::frame_pass::BehindTextBackdrop::default();
         let mut fringe_vertices: Vec<RectVertex> = Vec::new();
         let mut scroll_bar_thumbs: Vec<(f32, f32, f32, f32, f32, Color)> = Vec::new();
 
@@ -581,21 +582,39 @@ impl WgpuRenderer {
                             &paint.body_background,
                         ),
                         FilledBoxPresentation::InFlight { shape, .. } => match shape {
-                            CursorShape::Rect(rect) => self.add_rect_clipped(
-                                &mut cursor_bg_vertices,
-                                rect.x,
-                                rect.y,
-                                rect.width,
-                                rect.height,
-                                clip_rect,
-                                &paint.body_background,
-                            ),
-                            CursorShape::Quad(corners) => self.add_quad_clipped(
-                                &mut cursor_bg_vertices,
-                                &corners,
-                                clip_rect,
-                                &paint.body_background,
-                            ),
+                            CursorShape::Rect(rect) => {
+                                if let Some((cx, cy, cw, ch)) = Self::clip_rect_to_bounds(
+                                    rect.x,
+                                    rect.y,
+                                    rect.width,
+                                    rect.height,
+                                    clip_rect,
+                                ) {
+                                    behind_text_backdrop.push_rect(Rect::new(cx, cy, cw, ch));
+                                }
+                                self.add_rect_clipped(
+                                    &mut cursor_bg_vertices,
+                                    rect.x,
+                                    rect.y,
+                                    rect.width,
+                                    rect.height,
+                                    clip_rect,
+                                    &paint.body_background,
+                                );
+                            }
+                            CursorShape::Quad(corners) => {
+                                if let Some(clamped) =
+                                    Self::clip_quad_to_bounds(&corners, clip_rect)
+                                {
+                                    behind_text_backdrop.push_quad(&clamped);
+                                }
+                                self.add_quad_clipped(
+                                    &mut cursor_bg_vertices,
+                                    &corners,
+                                    clip_rect,
+                                    &paint.body_background,
+                                );
+                            }
                         },
                     }
                     if cursor.active {
@@ -668,6 +687,7 @@ impl WgpuRenderer {
 
         // --- Step 2: Collect text glyphs (with overstrike and composed) ---
         let mut mask_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])> = Vec::new();
+        let mut transparent_mask_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])> = Vec::new();
         let mut subpixel_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])> = Vec::new();
         let mut color_data: Vec<(AnyAtlasEntry, [GlyphVertex; 6])> = Vec::new();
         let enable_subpixel = glyph_atlas.subpixel_enabled() && frame.background_alpha == 1.0;
@@ -724,7 +744,19 @@ impl WgpuRenderer {
                     let (x_int, y_int, x_bin, y_bin) = snap_glyph_origin(phys_x, phys_y);
                     let font_identity = glyph_atlas.glyph_font_identity_for_char(face, *ch);
 
-                    let subpixel_request = if enable_subpixel {
+                    let is_cursor_inverse_video = cursor_visible
+                        && cursor_inverse_video.is_some_and(|inverse| {
+                            glyph.slot_id().is_some_and(|slot| slot == inverse.slot_id)
+                        });
+                    let over_behind_text_backdrop = !is_cursor_inverse_video
+                        && behind_text_backdrop.intersects_glyph_cell(Rect::new(
+                            *x + offset_x,
+                            *y + offset_y,
+                            *width,
+                            *height,
+                        ));
+
+                    let subpixel_request = if enable_subpixel && !over_behind_text_backdrop {
                         SubpixelRequest::Enabled
                     } else {
                         SubpixelRequest::Disabled
@@ -961,6 +993,11 @@ impl WgpuRenderer {
                             color_data.push((entry, vertices));
                             if let Some(ov) = overstrike_vertices {
                                 color_data.push((entry, ov));
+                            }
+                        } else if over_behind_text_backdrop {
+                            transparent_mask_data.push((entry, subpixel_vertices));
+                            if let Some(ov) = overstrike_subpixel_vertices {
+                                transparent_mask_data.push((entry, ov));
                             }
                         } else if matches!(entry, AnyAtlasEntry::Subpixel(_)) {
                             subpixel_data.push((entry, subpixel_vertices));
@@ -1307,12 +1344,13 @@ impl WgpuRenderer {
                 *channel *= frame.background_alpha;
             }
         }
+        let transparent_glyph_pl = if use_stencil {
+            &self.pipelines.stencil_transparent_glyph
+        } else {
+            &self.pipelines.transparent_glyph
+        };
         let glyph_pl = if frame.background_alpha != 1.0 {
-            if use_stencil {
-                &self.pipelines.stencil_transparent_glyph
-            } else {
-                &self.pipelines.transparent_glyph
-            }
+            transparent_glyph_pl
         } else if use_stencil {
             &self.pipelines.stencil_grayscale_glyph
         } else {
@@ -1565,6 +1603,57 @@ impl WgpuRenderer {
                         Ok(bg) => bg,
                         Err(err) => {
                             tracing::warn!(?err, "skipping stale content subpixel glyph batch");
+                            continue;
+                        }
+                    };
+                    let vert_start = (batch_start * 6) as u32;
+                    let vert_end = (i * 6) as u32;
+                    pass.set_bind_group(1, bg, &[]);
+                    stats.glyph_bind_group_changes += 1;
+                    pass.draw(vert_start..vert_end, 0..1);
+                    stats.glyph_draw_calls += 1;
+                }
+            }
+
+            // --- Draw alpha-blended mask glyphs overlapping behind-text cursors ---
+            // Drawn after opaque coverage passes so adjacent opaque patches
+            // never stamp over alpha-blended overhang pixels.
+            if !transparent_mask_data.is_empty() {
+                let all_vertices: Vec<CoverageGlyphVertex> = transparent_mask_data
+                    .iter()
+                    .flat_map(|(_, verts)| verts.iter().copied())
+                    .collect();
+
+                let transparent_upload =
+                    self.arenas
+                        .coverage
+                        .upload(&self.device, &self.queue, &all_vertices);
+                stats.glyph_vertex_buffer_creations += 1;
+
+                pass.set_pipeline(transparent_glyph_pl);
+                pass.set_bind_group(0, draw.binding(), &[]);
+                if let Some(ref upload) = transparent_upload {
+                    pass.set_vertex_buffer(0, self.arenas.coverage.slice(upload));
+                }
+
+                let mut i = 0;
+                while i < transparent_mask_data.len() {
+                    let (entry, _) = &transparent_mask_data[i];
+                    let page_id = entry.binding_id_value();
+                    let batch_start = i;
+                    i += 1;
+                    while i < transparent_mask_data.len()
+                        && transparent_mask_data[i].0.binding_id_value() == page_id
+                    {
+                        i += 1;
+                    }
+                    let bg = match glyph_atlas.atlas_bind_group(*entry) {
+                        Ok(bg) => bg,
+                        Err(err) => {
+                            tracing::warn!(
+                                ?err,
+                                "skipping stale content transparent mask glyph batch"
+                            );
                             continue;
                         }
                     };
