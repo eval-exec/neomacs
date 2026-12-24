@@ -18,7 +18,6 @@ use crate::font::selection::width_distance;
 use crate::font::selection::{CandidateSelectionScore, candidate_selection_score};
 pub use crate::font::subpixel::FontconfigSubpixelOrder;
 use crate::font_backend::{FontFamilyName, PlatformFontSize};
-#[cfg(unix)]
 use fontconfig_sys::constants::{
     FC_RGBA, FC_RGBA_BGR, FC_RGBA_NONE, FC_RGBA_RGB, FC_RGBA_VBGR, FC_RGBA_VRGB,
 };
@@ -27,21 +26,15 @@ use neovm_core::emacs_core::fontset::StoredFontSpec;
 use neovm_core::emacs_core::intern::{intern, resolve_sym};
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
 use std::collections::HashMap;
-#[cfg(unix)]
 use std::ffi::{CStr, CString};
-#[cfg(not(unix))]
-use std::process::Command;
-#[cfg(unix)]
 use std::ptr;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-#[cfg(unix)]
 use {fontconfig::Pattern, fontconfig_sys};
 
-#[cfg(unix)]
 mod candidate_cache;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) mod test_config;
 
 /// Generation-local Fontconfig query results. One owner makes catalog
@@ -49,14 +42,11 @@ pub(crate) mod test_config;
 /// another unrelated global reset hook.
 #[derive(Default)]
 struct FontconfigCaches {
-    #[cfg(unix)]
     candidate_epoch: u64,
-    #[cfg(unix)]
     candidate_queries: candidate_cache::CandidateQueries,
     /// `FcFontSort` families for one `(family, lang)` inside this catalog epoch.
     /// [`invalidate_catalog_caches`] replaces the whole cache, so the epoch is
     /// the third part of the key.
-    #[cfg(unix)]
     sorted_families: HashMap<(String, String), Vec<String>>,
     aliases: Option<HashMap<String, String>>,
     spacing: HashMap<String, Option<i32>>,
@@ -66,44 +56,43 @@ struct FontconfigCaches {
 static FC_CACHES: OnceLock<Mutex<FontconfigCaches>> = OnceLock::new();
 
 /// Native `FcFontSort` calls. A cache hit must not increment this.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 static FC_SORT_QUERIES: AtomicUsize = AtomicUsize::new(0);
 
 /// Native `FcFontMatch` calls inside `fc_query_candidates_uncached`. A cache
 /// hit must not increment this.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 static FC_MATCH_QUERIES: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn fc_match_queries() -> usize {
     FC_MATCH_QUERIES.load(Ordering::Relaxed)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn reset_fc_match_queries() {
     FC_MATCH_QUERIES.store(0, Ordering::Relaxed);
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn reset_sort_queries_for_test() {
     FC_SORT_QUERIES.store(0, Ordering::Relaxed);
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn sort_query_count() -> usize {
     FC_SORT_QUERIES.load(Ordering::Relaxed)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn reset_list_queries_for_test() {
     NATIVE_CANDIDATE_QUERIES.with(|count| count.set(0));
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn list_query_count() -> usize {
     NATIVE_CANDIDATE_QUERIES.with(|count| count.get())
 }
-#[cfg(unix)]
 static FC_HANDLE: OnceLock<Option<fontconfig::Fontconfig>> = OnceLock::new();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,29 +114,27 @@ fn fontconfig_caches() -> &'static Mutex<FontconfigCaches> {
     FC_CACHES.get_or_init(|| Mutex::new(FontconfigCaches::default()))
 }
 
+#[cfg(test)]
+fn caches_for<'a>(owner: test_config::QueryOwner<'a>) -> &'a Mutex<FontconfigCaches> {
+    owner.caches()
+}
+
+#[cfg(not(test))]
+fn caches_for() -> &'static Mutex<FontconfigCaches> {
+    fontconfig_caches()
+}
+
 /// Drop every answer derived from the previous native catalog generation.
-pub(crate) fn invalidate_catalog_caches(
-    #[cfg(all(test, unix))] owner: test_config::QueryOwner<'_>,
-) {
-    let mut caches = ({
-        #[cfg(all(test, unix))]
-        {
-            owner.caches()
-        }
-        #[cfg(not(all(test, unix)))]
-        {
-            fontconfig_caches()
-        }
-    })
+pub(crate) fn invalidate_catalog_caches(#[cfg(test)] owner: test_config::QueryOwner<'_>) {
+    let mut caches = caches_for(
+        #[cfg(test)]
+        owner,
+    )
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner());
-    #[cfg(unix)]
     let next = caches.candidate_epoch.wrapping_add(1);
     *caches = FontconfigCaches::default();
-    #[cfg(unix)]
-    {
-        caches.candidate_epoch = next;
-    }
+    caches.candidate_epoch = next;
 }
 
 impl FontMatch {
@@ -177,7 +164,6 @@ pub struct SpecFontMatch {
 
 /// Enumerate Fontconfig families using GNU `ftfont_list_family`'s projection:
 /// an empty pattern and an object set containing only `FC_FAMILY`.
-#[cfg(unix)]
 pub(crate) fn list_families(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
 ) -> Vec<FontFamilyName> {
@@ -222,29 +208,6 @@ pub(crate) fn list_families(
         .patterns()
         .filter_map(|pattern| raw_pattern_string(pattern, fontconfig::FC_FAMILY))
         .filter_map(FontFamilyName::listed)
-        .collect()
-}
-
-#[cfg(not(unix))]
-pub(crate) fn list_families() -> Vec<FontFamilyName> {
-    let output = match Command::new("fc-list")
-        .arg(":")
-        .arg("--format=%{family}\n")
-        .output()
-    {
-        Ok(output) if output.status.success() => output,
-        _ => return Vec::new(),
-    };
-    String::from_utf8(output.stdout)
-        .ok()
-        .into_iter()
-        .flat_map(|output| {
-            output
-                .lines()
-                .flat_map(|line| line.split(','))
-                .filter_map(FontFamilyName::new)
-                .collect::<Vec<_>>()
-        })
         .collect()
 }
 
@@ -301,24 +264,18 @@ fn canonical_generic_family(family: &str) -> Option<&'static str> {
 /// original name unchanged for non-generic families or if fontconfig is
 /// unavailable.
 pub fn resolve_family(
-    #[cfg(all(test, unix))] owner: test_config::QueryOwner<'_>,
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
     generic_name: &str,
 ) -> String {
     let Some(canonical) = canonical_generic_family(generic_name) else {
         return generic_name.to_owned();
     };
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     let access = owner.acquire();
-    let cached = ({
-        #[cfg(all(test, unix))]
-        {
-            owner.caches()
-        }
-        #[cfg(not(all(test, unix)))]
-        {
-            fontconfig_caches()
-        }
-    })
+    let cached = caches_for(
+        #[cfg(test)]
+        owner,
+    )
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .aliases
@@ -332,11 +289,11 @@ pub fn resolve_family(
         let mut map = HashMap::new();
         for generic in &["monospace", "serif", "sans-serif"] {
             let matched = {
-                #[cfg(all(test, unix))]
+                #[cfg(test)]
                 {
                     access.borrow().match_family(generic)
                 }
-                #[cfg(not(all(test, unix)))]
+                #[cfg(not(test))]
                 {
                     fc_match_family(generic)
                 }
@@ -353,16 +310,10 @@ pub fn resolve_family(
         .get(canonical)
         .cloned()
         .unwrap_or_else(|| generic_name.to_owned());
-    let mut caches = ({
-        #[cfg(all(test, unix))]
-        {
-            owner.caches()
-        }
-        #[cfg(not(all(test, unix)))]
-        {
-            fontconfig_caches()
-        }
-    })
+    let mut caches = caches_for(
+        #[cfg(test)]
+        owner,
+    )
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner());
     caches.aliases.get_or_insert(aliases);
@@ -373,7 +324,7 @@ pub fn resolve_family(
 /// characters, matching GNU Emacs' fontset behavior more closely than
 /// cosmic-text's generic fallback.
 pub fn family_prefers_monospace(
-    #[cfg(all(test, unix))] owner: test_config::QueryOwner<'_>,
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: &str,
 ) -> bool {
     let lower = family.to_lowercase();
@@ -385,14 +336,14 @@ pub fn family_prefers_monospace(
     }
 
     family_spacing(
-        #[cfg(all(test, unix))]
+        #[cfg(test)]
         owner,
         family,
     ) == Some(100)
 }
 
 pub fn find_font_for_spec(
-    #[cfg(all(test, unix))] owner: test_config::QueryOwner<'_>,
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: Option<&str>,
     registry: Option<&str>,
     lang: Option<&str>,
@@ -404,9 +355,9 @@ pub fn find_font_for_spec(
         .map(str::trim)
         .filter(|family| !family.is_empty())
         .map(
-            #[cfg(all(test, unix))]
+            #[cfg(test)]
             |family| resolve_family(owner, family),
-            #[cfg(not(all(test, unix)))]
+            #[cfg(not(test))]
             resolve_family,
         )
         .map(|family| intern(&family));
@@ -427,7 +378,7 @@ pub fn find_font_for_spec(
     let registry_lang = spec.registry.map(resolve_sym).and_then(registry_language);
     let query_langs = combined_query_langs(registry_lang, spec.lang.map(resolve_sym));
     let candidates = fc_list_candidates(
-        #[cfg(all(test, unix))]
+        #[cfg(test)]
         owner,
         spec.family.map(resolve_sym),
         &query_charset_ranges,
@@ -537,18 +488,13 @@ fn best_candidate_for_pass(
 
 #[cfg(test)]
 fn family_search_order(
-    #[cfg(all(test, unix))] owner: test_config::QueryOwner<'_>,
+    owner: test_config::QueryOwner<'_>,
     requested_family: &str,
     spec: &StoredFontSpec,
 ) -> Vec<Option<String>> {
     crate::font::policy::FontFamilySource::for_spec(requested_family, spec)
         .capture()
-        .search_order(
-            #[cfg(all(test, unix))]
-            |family| resolve_family(owner, family),
-            #[cfg(not(all(test, unix)))]
-            resolve_family,
-        )
+        .search_order(|family| resolve_family(owner, family))
         .map(Option::<String>::from)
         .collect()
 }
@@ -702,15 +648,12 @@ fn style_slant(style: &str) -> neovm_core::face::FontSlant {
     }
 }
 
-#[cfg(unix)]
 fn fontconfig_handle() -> Option<&'static fontconfig::Fontconfig> {
     FC_HANDLE.get_or_init(fontconfig::Fontconfig::new).as_ref()
 }
 
-#[cfg(unix)]
 struct FcObjectSetGuard(*mut fontconfig_sys::FcObjectSet);
 
-#[cfg(unix)]
 impl Drop for FcObjectSetGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -719,14 +662,12 @@ impl Drop for FcObjectSetGuard {
     }
 }
 
-#[cfg(unix)]
 #[derive(Clone, Copy)]
 struct PatternRef<'a> {
     ptr: ptr::NonNull<fontconfig_sys::FcPattern>,
     _owner: std::marker::PhantomData<&'a fontconfig_sys::FcPattern>,
 }
 
-#[cfg(unix)]
 impl<'a> PatternRef<'a> {
     /// # Safety
     /// If non-null, `ptr` must point to a live `FcPattern` that remains valid
@@ -743,10 +684,8 @@ impl<'a> PatternRef<'a> {
     }
 }
 
-#[cfg(unix)]
 struct FcPatternGuard(*mut fontconfig_sys::FcPattern);
 
-#[cfg(unix)]
 impl FcPatternGuard {
     fn as_ref(&self) -> Option<PatternRef<'_>> {
         // SAFETY: `self.0` is owned by this guard and remains live for `'_`.
@@ -754,7 +693,6 @@ impl FcPatternGuard {
     }
 }
 
-#[cfg(unix)]
 impl Drop for FcPatternGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -763,10 +701,8 @@ impl Drop for FcPatternGuard {
     }
 }
 
-#[cfg(unix)]
 struct FcFontSetGuard(*mut fontconfig_sys::FcFontSet);
 
-#[cfg(unix)]
 impl FcFontSetGuard {
     fn patterns(&self) -> impl Iterator<Item = PatternRef<'_>> {
         let slice: &[*mut fontconfig_sys::FcPattern] = if self.0.is_null() {
@@ -794,7 +730,6 @@ impl FcFontSetGuard {
     }
 }
 
-#[cfg(unix)]
 impl Drop for FcFontSetGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -803,13 +738,11 @@ impl Drop for FcFontSetGuard {
     }
 }
 
-#[cfg(unix)]
 fn add_string_property(pattern: &mut Pattern<'_>, key: &std::ffi::CStr, value: &str) -> Option<()> {
     let value = CString::new(value).ok()?;
     pattern.add_string(key, &value).ok()
 }
 
-#[cfg(unix)]
 fn with_matched_family_pattern<T>(
     fc: &fontconfig::Fontconfig,
     family: &str,
@@ -821,10 +754,8 @@ fn with_matched_family_pattern<T>(
     read(&matched)
 }
 
-#[cfg(unix)]
 struct FcLangSetGuard(*mut fontconfig_sys::FcLangSet);
 
-#[cfg(unix)]
 impl Drop for FcLangSetGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -833,10 +764,8 @@ impl Drop for FcLangSetGuard {
     }
 }
 
-#[cfg(unix)]
 struct FcCharSetGuard(*mut fontconfig_sys::FcCharSet);
 
-#[cfg(unix)]
 impl Drop for FcCharSetGuard {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -845,14 +774,12 @@ impl Drop for FcCharSetGuard {
     }
 }
 
-#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GnuEntityProjection {
     Metadata,
     MetadataAndCharset,
 }
 
-#[cfg(unix)]
 fn build_candidate_object_set(projection: GnuEntityProjection) -> Option<FcObjectSetGuard> {
     let object_set = unsafe { fontconfig_sys::FcObjectSetCreate() };
     if object_set.is_null() {
@@ -897,7 +824,6 @@ fn build_candidate_object_set(projection: GnuEntityProjection) -> Option<FcObjec
     Some(guard)
 }
 
-#[cfg(unix)]
 fn raw_pattern_string(pattern: PatternRef<'_>, key: &CStr) -> Option<String> {
     let mut raw_value: *mut fontconfig_sys::FcChar8 = ptr::null_mut();
     // SAFETY: `pattern` borrows a live `FcPattern` and `key` is NUL-terminated.
@@ -919,7 +845,6 @@ fn raw_pattern_string(pattern: PatternRef<'_>, key: &CStr) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-#[cfg(unix)]
 fn raw_pattern_int(pattern: PatternRef<'_>, key: &CStr) -> Option<i32> {
     let mut value = 0;
     // SAFETY: `pattern` borrows a live `FcPattern` and `key` is NUL-terminated.
@@ -941,7 +866,6 @@ fn parse_font_variations(value: &str) -> Vec<FontVariationCoord> {
         .collect()
 }
 
-#[cfg(unix)]
 fn raw_pattern_bool(pattern: PatternRef<'_>, key: &CStr) -> Option<bool> {
     let mut value = 0;
     // SAFETY: `pattern` borrows a live `FcPattern` and `key` is NUL-terminated.
@@ -950,7 +874,6 @@ fn raw_pattern_bool(pattern: PatternRef<'_>, key: &CStr) -> Option<bool> {
     (result == fontconfig_sys::FcResultMatch).then_some(value != 0)
 }
 
-#[cfg(unix)]
 fn raw_pattern_double(pattern: PatternRef<'_>, key: &CStr) -> Option<f64> {
     let mut value = 0.0;
     // SAFETY: `pattern` borrows a live `FcPattern` and `key` is NUL-terminated.
@@ -960,7 +883,6 @@ fn raw_pattern_double(pattern: PatternRef<'_>, key: &CStr) -> Option<f64> {
     (result == fontconfig_sys::FcResultMatch && value.is_finite()).then_some(value)
 }
 
-#[cfg(unix)]
 fn raw_pattern_supports_any_char(pattern: PatternRef<'_>, query_chars: &[u32]) -> bool {
     if query_chars.is_empty() {
         return true;
@@ -986,7 +908,6 @@ fn raw_pattern_supports_any_char(pattern: PatternRef<'_>, query_chars: &[u32]) -
     })
 }
 
-#[cfg(unix)]
 fn listed_font_from_raw_pattern(pattern: PatternRef<'_>) -> Option<ListedFont> {
     let file = raw_pattern_string(pattern, fontconfig::FC_FILE)?;
     let face_index = u32::try_from(raw_pattern_int(pattern, fontconfig::FC_INDEX)?).ok()?;
@@ -1032,7 +953,6 @@ fn listed_font_from_raw_pattern(pattern: PatternRef<'_>) -> Option<ListedFont> {
     })
 }
 
-#[cfg(unix)]
 fn map_fontconfig_weight_raw(weight: i32) -> u16 {
     // FONT_SET_STYLE in ftfont_pattern_entity uses font_style_to_value's
     // nearest GNU weight-table category, with equal distances rounded down.
@@ -1058,7 +978,6 @@ fn map_fontconfig_weight_raw(weight: i32) -> u16 {
     closest.css_weight()
 }
 
-#[cfg(unix)]
 fn map_fontconfig_slant_raw(slant: i32) -> FontSlant {
     match slant {
         fontconfig::FC_SLANT_ITALIC => FontSlant::Italic,
@@ -1067,7 +986,6 @@ fn map_fontconfig_slant_raw(slant: i32) -> FontSlant {
     }
 }
 
-#[cfg(unix)]
 fn map_fontconfig_width_raw(width: i32) -> FontWidth {
     match width {
         i32::MIN..=56 => FontWidth::UltraCondensed,
@@ -1094,7 +1012,7 @@ pub fn foundry_for_file(file: &str) -> Option<String> {
         return cached.clone();
     }
     let found = foundry_for_file_uncached(
-        #[cfg(all(test, unix))]
+        #[cfg(test)]
         test_config::ConfigBorrow::System,
         file,
     );
@@ -1104,7 +1022,6 @@ pub fn foundry_for_file(file: &str) -> Option<String> {
     found
 }
 
-#[cfg(unix)]
 fn foundry_for_file_uncached(
     #[cfg(test)] config: test_config::ConfigBorrow<'_>,
     file: &str,
@@ -1162,11 +1079,6 @@ fn foundry_for_file_uncached(
     None
 }
 
-#[cfg(not(unix))]
-fn foundry_for_file_uncached(_file: &str) -> Option<String> {
-    None
-}
-
 /// Snapshot Fontconfig's `FC_CHARSET` pages for one exact `(file, face_index)`
 /// face without enumerating the full system catalog.
 ///
@@ -1174,7 +1086,6 @@ fn foundry_for_file_uncached(_file: &str) -> Option<String> {
 /// FC_WEIGHT.is_none()` excluded) so coverage matches `fc_list_candidates`
 /// bit-for-bit across outline, variable, and bitmap fonts. Callers cache the
 /// returned pages on their own backend instance (no global cache here).
-#[cfg(unix)]
 pub(crate) fn fc_charset_for_file_index(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     file: &str,
@@ -1288,7 +1199,6 @@ pub(crate) fn fc_charset_for_file_index(
 /// in minimal font setups or PUA/unassigned codepoints) return empty in O(1)
 /// instead of repeating full-catalog `FcFontList` scans. Callers own and clear
 /// this snapshot on their backend instance.
-#[cfg(unix)]
 pub(crate) fn fc_catalog_coverage_union(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
 ) -> Option<crate::font_backend::FontCoveragePages> {
@@ -1364,7 +1274,6 @@ pub(crate) fn fc_catalog_coverage_union(
     Some(pages)
 }
 
-#[cfg(unix)]
 pub(crate) fn fc_list_candidates(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: Option<&str>,
@@ -1390,7 +1299,6 @@ pub(crate) fn fc_list_candidates(
 /// optionally at least one codepoint in `any_of_chars` (GNU vector
 /// `script-representative-chars`, `src/ftfont.c:889-899`, `:937-938`,
 /// `:1043-1056`, the only case that adds `FC_CHARSET` to `FcObjectSet`).
-#[cfg(unix)]
 pub(crate) fn fc_list_candidates_with_any_of(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: Option<&str>,
@@ -1411,7 +1319,6 @@ pub(crate) fn fc_list_candidates_with_any_of(
     )
 }
 
-#[cfg(unix)]
 pub(crate) fn fc_match_candidate(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: Option<&str>,
@@ -1435,20 +1342,18 @@ pub(crate) fn fc_match_candidate(
     })
 }
 
-#[cfg(unix)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FcQueryKind {
     List,
     Match,
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 thread_local! {
     static NATIVE_CANDIDATE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static NATIVE_UNSUPPORTED_PATTERNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(unix)]
 fn fc_query_candidates(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: Option<&str>,
@@ -1480,16 +1385,10 @@ fn fc_query_candidates(
         );
     };
     let epoch = {
-        let mut caches = ({
-            #[cfg(all(test, unix))]
-            {
-                owner.caches()
-            }
-            #[cfg(not(all(test, unix)))]
-            {
-                fontconfig_caches()
-            }
-        })
+        let mut caches = caches_for(
+            #[cfg(test)]
+            owner,
+        )
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(answer) = caches.candidate_queries.get(&query) {
@@ -1509,16 +1408,10 @@ fn fc_query_candidates(
         langs,
         kind,
     );
-    let mut caches = ({
-        #[cfg(all(test, unix))]
-        {
-            owner.caches()
-        }
-        #[cfg(not(all(test, unix)))]
-        {
-            fontconfig_caches()
-        }
-    })
+    let mut caches = caches_for(
+        #[cfg(test)]
+        owner,
+    )
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner());
     if caches.candidate_epoch == epoch {
@@ -1527,7 +1420,6 @@ fn fc_query_candidates(
     answer
 }
 
-#[cfg(unix)]
 fn fc_query_candidates_uncached(
     #[cfg(test)] config: test_config::ConfigBorrow<'_>,
     family: Option<&str>,
@@ -1686,7 +1578,7 @@ fn fc_query_candidates_uncached(
             }
             unsafe { fontconfig_sys::FcDefaultSubstitute(pattern.0) };
             let mut result = fontconfig_sys::FcResultNoMatch;
-            #[cfg(all(test, unix))]
+            #[cfg(test)]
             FC_MATCH_QUERIES.fetch_add(1, Ordering::Relaxed);
             // SAFETY: configuration and pattern remain live; result is a
             // writable scalar and the returned match is immediately guarded.
@@ -1765,7 +1657,6 @@ fn fc_query_candidates_uncached(
 ///
 /// This is the order `fc-match -s` reports. It is a tie-break only: discovery
 /// stays on `FcFontList`, and a missing sort leaves the caller unranked.
-#[cfg(unix)]
 pub(crate) fn fc_sorted_families(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     family: &str,
@@ -1775,16 +1666,10 @@ pub(crate) fn fc_sorted_families(
         return Vec::new();
     }
     let cache_key = (family.to_owned(), lang.to_owned());
-    if let Some(cached) = ({
+    if let Some(cached) = caches_for(
         #[cfg(test)]
-        {
-            owner.caches()
-        }
-        #[cfg(not(test))]
-        {
-            fontconfig_caches()
-        }
-    })
+        owner,
+    )
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .sorted_families
@@ -1885,16 +1770,10 @@ pub(crate) fn fc_sorted_families(
         }
         families.push(name);
     }
-    ({
+    caches_for(
         #[cfg(test)]
-        {
-            owner.caches()
-        }
-        #[cfg(not(test))]
-        {
-            fontconfig_caches()
-        }
-    })
+        owner,
+    )
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .sorted_families
@@ -1902,147 +1781,6 @@ pub(crate) fn fc_sorted_families(
     families
 }
 
-#[cfg(not(unix))]
-pub(crate) fn fc_list_candidates(
-    family: Option<&str>,
-    query_charset_ranges: &[(u32, u32)],
-    required_char: Option<u32>,
-    langs: &[String],
-) -> Vec<ListedFont> {
-    let mut candidates = Vec::new();
-    let query_langs = if langs.is_empty() {
-        vec![None]
-    } else {
-        langs.iter().map(|lang| Some(lang.as_str())).collect()
-    };
-
-    for lang in query_langs {
-        let mut pattern = String::from(":charset=");
-        let mut all_query_chars = Vec::new();
-        for &(from, to) in query_charset_ranges {
-            all_query_chars.extend(from.min(to)..=from.max(to));
-        }
-        if let Some(required_char) = required_char
-            && !all_query_chars.contains(&required_char)
-        {
-            all_query_chars.push(required_char);
-        }
-        for (index, codepoint) in all_query_chars.iter().enumerate() {
-            if index > 0 {
-                pattern.push(' ');
-            }
-            pattern.push_str(&format!("0x{:x}", codepoint));
-        }
-        if let Some(family) = family.filter(|family| !family.is_empty()) {
-            pattern.push_str(":family=");
-            pattern.push_str(family);
-        }
-        if let Some(lang) = lang.filter(|lang| !lang.is_empty()) {
-            pattern.push_str(":lang=");
-            pattern.push_str(lang);
-        }
-
-        let output = match Command::new("fc-list")
-            .arg(pattern)
-            .arg(
-                "--format=%{family}\t%{style}\t%{weight}\t%{spacing}\t%{postscriptname}\t%{file}\n",
-            )
-            .output()
-        {
-            Ok(output) if output.status.success() => output,
-            _ => continue,
-        };
-
-        let Ok(stdout) = String::from_utf8(output.stdout) else {
-            continue;
-        };
-
-        for line in stdout.lines() {
-            let mut fields = line.splitn(6, '\t');
-            let Some(families) = fields.next() else {
-                continue;
-            };
-            let style = fields.next().unwrap_or_default().trim().to_string();
-            let weight_css = parse_fontconfig_weight(fields.next().unwrap_or_default());
-            let spacing = fields
-                .next()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .and_then(|value| value.parse::<i32>().ok());
-            let postscript_name = fields
-                .next()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(ToOwned::to_owned);
-            let file = fields
-                .next()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(ToOwned::to_owned);
-            let Some(matched_family) = choose_display_family(families, family) else {
-                continue;
-            };
-            let candidate = ListedFont {
-                matched: FontMatch {
-                    family: matched_family,
-                    file,
-                    face_index: 0,
-                    variation_coords: Vec::new(),
-                    postscript_name,
-                    weight: weight_css,
-                    slant: style_slant(&style),
-                    size: PlatformFontSize::Unknown,
-                },
-                style,
-                weight_css,
-                width: None,
-                spacing,
-                foundry: None,
-            };
-            candidates.push(candidate);
-        }
-    }
-    candidates
-}
-
-#[cfg(not(unix))]
-fn choose_display_family(families: &str, requested_family: Option<&str>) -> Option<String> {
-    let mut names = families
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    if let Some(requested) = requested_family
-        && let Some(exact) = names
-            .clone()
-            .find(|candidate| candidate.eq_ignore_ascii_case(requested))
-    {
-        return Some(exact.to_string());
-    }
-    names.next().map(ToOwned::to_owned)
-}
-
-#[cfg(any(not(unix), test))]
-fn parse_fontconfig_weight(raw: &str) -> Option<u16> {
-    let raw = raw.trim();
-    if raw.is_empty() || raw.starts_with('[') {
-        return None;
-    }
-    let weight = raw.parse::<i32>().ok()?;
-    Some(match weight {
-        i32::MIN..=20 => 100,
-        21..=45 => 200,
-        46..=62 => 300,
-        63..=89 => 400,
-        90..=139 => 500,
-        140..=189 => 600,
-        190..=204 => 700,
-        205..=209 => 800,
-        210..=212 => 900,
-        _ => 900,
-    })
-}
-
-#[cfg(unix)]
 /// Query Fontconfig for the concrete family name matching a canonical generic
 /// family, mirroring GNU `ftfont_resolve_generic_family` (`src/ftfont.c:333-364`):
 /// sets `FC_FAMILY` and `FC_LANG = "en"` (to avoid locale-dependent generic
@@ -2103,44 +1841,13 @@ fn fc_match_family(generic: &str) -> Option<String> {
     (!concrete.is_empty()).then(|| concrete.to_owned())
 }
 
-#[cfg(not(unix))]
-/// Query `fc-match` for the concrete family name matching a generic family.
-fn fc_match_family(generic: &str) -> Option<String> {
-    let output = Command::new("fc-match")
-        .arg("--format=%{family}")
-        .arg(generic)
-        .output()
-        .ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-
-    let family = String::from_utf8(output.stdout).ok()?;
-    let family = family.trim().to_string();
-    let family = family.split(',').next()?.trim().to_string();
-
-    if family.is_empty() {
-        None
-    } else {
-        Some(family)
-    }
-}
-
-#[cfg(unix)]
 fn family_spacing(#[cfg(test)] owner: test_config::QueryOwner<'_>, family: &str) -> Option<i32> {
     #[cfg(test)]
     let access = owner.acquire();
-    if let Some(cached) = ({
-        #[cfg(all(test, unix))]
-        {
-            owner.caches()
-        }
-        #[cfg(not(all(test, unix)))]
-        {
-            fontconfig_caches()
-        }
-    })
+    if let Some(cached) = caches_for(
+        #[cfg(test)]
+        owner,
+    )
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .spacing
@@ -2158,53 +1865,14 @@ fn family_spacing(#[cfg(test)] owner: test_config::QueryOwner<'_>, family: &str)
         })
     });
 
-    ({
-        #[cfg(all(test, unix))]
-        {
-            owner.caches()
-        }
-        #[cfg(not(all(test, unix)))]
-        {
-            fontconfig_caches()
-        }
-    })
+    caches_for(
+        #[cfg(test)]
+        owner,
+    )
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .spacing
     .insert(family.to_string(), spacing);
-
-    spacing
-}
-
-#[cfg(not(unix))]
-fn family_spacing(family: &str) -> Option<i32> {
-    if let Some(cached) = fontconfig_caches()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .spacing
-        .get(family)
-    {
-        return *cached;
-    }
-
-    let spacing = Command::new("fc-match")
-        .arg("--format=%{spacing}")
-        .arg(family)
-        .output()
-        .ok()
-        .and_then(|output| {
-            if !output.status.success() {
-                return None;
-            }
-            String::from_utf8(output.stdout).ok()
-        })
-        .and_then(|stdout| stdout.trim().parse::<i32>().ok());
-
-    fontconfig_caches()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .spacing
-        .insert(family.to_string(), spacing);
 
     spacing
 }
@@ -2225,7 +1893,6 @@ pub fn default_subpixel_order() -> FontconfigSubpixelOrder {
     order
 }
 
-#[cfg(unix)]
 fn query_default_subpixel_order() -> FontconfigSubpixelOrder {
     let Some(fc) = fontconfig_handle() else {
         return FontconfigSubpixelOrder::Unknown;
@@ -2241,11 +1908,6 @@ fn query_default_subpixel_order() -> FontconfigSubpixelOrder {
         Some(FC_RGBA_VBGR) => FontconfigSubpixelOrder::VBgr,
         _ => FontconfigSubpixelOrder::Unknown,
     }
-}
-
-#[cfg(not(unix))]
-fn query_default_subpixel_order() -> FontconfigSubpixelOrder {
-    FontconfigSubpixelOrder::Unknown
 }
 
 #[cfg(test)]
