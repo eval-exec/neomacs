@@ -119,6 +119,12 @@ pub struct InitialWindowPreparation {
     pub decorated: bool,
     pub override_redirect: bool,
     pub window_identity: crate::window_identity::WindowIdentity,
+    pub title: Option<String>,
+    pub position: Option<(i32, i32)>,
+    pub geometry_hints: Option<neovm_core::window::GuiFrameGeometryHints>,
+    pub appearance: neomacs_display_protocol::NativeWindowAppearance,
+    pub transparent_titlebar: Option<bool>,
+    pub background: Option<neomacs_display_protocol::Color>,
 }
 
 /// Consuming preparation reply. Success, failure and unwind all wake the native
@@ -507,13 +513,12 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
                 let mut app = Box::new(create(preparation.size));
                 app.startup_commands.append(&mut commands.0);
                 app.frame_windows
-                    .set_window_identity(preparation.window_identity);
+                    .set_window_identity(preparation.window_identity.clone());
                 let primary = app
                     .frame_windows
                     .primary_window_mut()
                     .expect("initial primary window state");
-                primary.set_visibility(preparation.visibility);
-                primary.set_decorations(preparation.decorated);
+                primary.apply_initial_preparation(&preparation);
                 app.frame_windows
                     .set_primary_override_redirect(preparation.override_redirect);
                 app.gpu_startup_cancelled = self.gpu_cancelled.clone();

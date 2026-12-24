@@ -2764,6 +2764,91 @@ impl FrameLifecycle {
     }
 }
 
+/// Platform policy governing when a newly created native window is mapped.
+// Each host target constructs one variant via `for_host()`; both are unit-tested.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InitialWindowPresentationPolicy {
+    /// Pass the requested initial visibility directly to `create_window`
+    /// (Wayland, X11, Windows: compositor/WM manages initial mapping and
+    /// configure-before-commit).
+    MapAtCreate,
+    /// Create the native window hidden, synchronously apply initial content
+    /// size, titlebar/appearance/background chrome, geometry hints, and icon,
+    /// then reveal it (macOS AppKit: avoids showing an unconfigured transparent
+    /// window and suppresses the post-map resize/style-mask border animation).
+    ConfigureHiddenThenReveal,
+}
+
+/// Reveal action executed once initial native chrome and geometry are applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InitialRevealAction {
+    /// Window stays hidden (`WindowVisibility::Invisible`).
+    KeepHidden,
+    /// Map the already-configured window (`WindowVisibility::Visible`).
+    ShowVisible,
+    /// Map and immediately miniaturize (`WindowVisibility::Iconified`).
+    ShowIconified,
+    /// Window was already mapped at creation; only miniaturize if iconified.
+    AlreadyMapped { iconify: bool },
+}
+
+impl InitialWindowPresentationPolicy {
+    pub(super) const fn for_host() -> Self {
+        std::cfg_select! {
+            target_os = "macos" => { Self::ConfigureHiddenThenReveal }
+            _ => { Self::MapAtCreate }
+        }
+    }
+
+    pub(super) const fn create_visible(self, visibility: WindowVisibility) -> bool {
+        match self {
+            Self::MapAtCreate => visibility.is_visible_or_iconified(),
+            Self::ConfigureHiddenThenReveal => false,
+        }
+    }
+
+    pub(super) const fn post_configure_reveal(
+        self,
+        visibility: WindowVisibility,
+    ) -> InitialRevealAction {
+        match (self, visibility) {
+            (Self::MapAtCreate, WindowVisibility::Iconified) => {
+                InitialRevealAction::AlreadyMapped { iconify: true }
+            }
+            (Self::MapAtCreate, WindowVisibility::Visible | WindowVisibility::Invisible) => {
+                InitialRevealAction::AlreadyMapped { iconify: false }
+            }
+            (Self::ConfigureHiddenThenReveal, WindowVisibility::Visible) => {
+                InitialRevealAction::ShowVisible
+            }
+            (Self::ConfigureHiddenThenReveal, WindowVisibility::Iconified) => {
+                InitialRevealAction::ShowIconified
+            }
+            (Self::ConfigureHiddenThenReveal, WindowVisibility::Invisible) => {
+                InitialRevealAction::KeepHidden
+            }
+        }
+    }
+}
+
+pub(super) fn apply_initial_reveal(window: &dyn Window, action: InitialRevealAction) {
+    match action {
+        InitialRevealAction::KeepHidden | InitialRevealAction::AlreadyMapped { iconify: false } => {
+        }
+        InitialRevealAction::AlreadyMapped { iconify: true } => {
+            window.set_minimized(true);
+        }
+        InitialRevealAction::ShowVisible => {
+            window.set_visible(true);
+        }
+        InitialRevealAction::ShowIconified => {
+            window.set_visible(true);
+            window.set_minimized(true);
+        }
+    }
+}
+
 pub(super) fn apply_window_visibility(window: &dyn Window, visibility: WindowVisibility) {
     match visibility {
         WindowVisibility::Visible => {
@@ -2789,6 +2874,77 @@ impl GuiFrameWindowState {
         }
     }
 
+    /// Seed pending primary window metadata from [`super::startup::InitialWindowPreparation`]
+    /// before native window creation so the first window opens with its final
+    /// title, chrome, position, geometry hints, and background color.
+    pub(super) fn apply_initial_preparation(
+        &mut self,
+        preparation: &super::startup::InitialWindowPreparation,
+    ) {
+        self.set_visibility(preparation.visibility);
+        self.set_decorations(preparation.decorated);
+        let chrome = self.chrome_mut();
+        if let Some(title) = &preparation.title {
+            chrome.title = title.clone();
+        }
+        chrome.appearance = preparation.appearance;
+        chrome.transparent_titlebar = preparation.transparent_titlebar;
+        chrome.initial_background = preparation.background;
+        if let Some(hints) = preparation.geometry_hints {
+            self.apply_geometry_hints(hints);
+        }
+        if let Some((x, y)) = preparation.position {
+            self.set_outer_position(x, y);
+        }
+    }
+
+    /// Inspect any queued outer position on a `Pending` window without consuming it.
+    pub(super) fn pending_position(&self) -> Option<(i32, i32)> {
+        match &self.lifecycle {
+            FrameLifecycle::Pending {
+                pending_position, ..
+            } => *pending_position,
+            FrameLifecycle::Active { .. } => None,
+        }
+    }
+
+    /// Take any queued outer position from a `Pending` window once applied via
+    /// `WindowAttributes::with_position` after `create_window` succeeds.
+    pub(super) fn take_pending_position(&mut self) -> Option<(i32, i32)> {
+        match &mut self.lifecycle {
+            FrameLifecycle::Pending {
+                pending_position, ..
+            } => pending_position.take(),
+            FrameLifecycle::Active { .. } => None,
+        }
+    }
+
+    /// Compute the effective background color + opacity handed to native window
+    /// chrome, folding whole-frame `applied_frame_alpha` into the frame's
+    /// `alpha-background` so translucent whole-frame `alpha` never marks an
+    /// `NSWindow` opaque behind a translucent Metal surface.
+    pub(super) fn effective_chrome_background(
+        frame_background: Option<neomacs_display_protocol::Color>,
+        initial_background: Option<neomacs_display_protocol::Color>,
+        applied_frame_alpha: f32,
+    ) -> Option<neomacs_display_protocol::Color> {
+        let frame_alpha = applied_frame_alpha.clamp(0.0, 1.0);
+        frame_background
+            .or(initial_background)
+            .map(|mut color| {
+                color.a = (color.a * frame_alpha).clamp(0.0, 1.0);
+                color
+            })
+            .or_else(|| {
+                (frame_alpha < 1.0).then_some(neomacs_display_protocol::Color::new(
+                    0.0,
+                    0.0,
+                    0.0,
+                    frame_alpha,
+                ))
+            })
+    }
+
     /// Redraw is also winit's safe-area-change notification. Observe native
     /// chrome here so an inset-only change reaches layout without requiring
     /// a surface resize event.
@@ -2797,12 +2953,15 @@ impl GuiFrameWindowState {
             return None;
         };
         let previous_size = native.content_size();
-        let background = self
-            .render
-            .compositor
-            .current_frame
-            .as_ref()
-            .map(|frame| frame.background);
+        let background = Self::effective_chrome_background(
+            self.render
+                .compositor
+                .current_frame
+                .as_ref()
+                .map(|frame| frame.background),
+            native.chrome.initial_background,
+            self.render.applied_frame_alpha,
+        );
         let frame_blur_override = self.render.compositor.current_frame.as_ref().map_or(
             neomacs_display_protocol::FrameBackdropBlurOverride::Inherit,
             |frame| frame.backdrop_blur,
@@ -3717,6 +3876,8 @@ pub(crate) struct PendingWindow {
     pub appearance: neomacs_display_protocol::NativeWindowAppearance,
     /// Explicit transparent titlebar override requested before the window exists.
     pub transparent_titlebar: Option<bool>,
+    /// Optional initial linear frame background + alpha for pre-reveal styling.
+    pub background: Option<neomacs_display_protocol::Color>,
 }
 
 impl GuiFrameWindowManager {
@@ -3999,6 +4160,7 @@ impl GuiFrameWindowManager {
     }
 
     /// Schedule a new window to be created on the next event loop iteration.
+    #[cfg(test)]
     pub fn request_create(
         &mut self,
         emacs_frame_id: u64,
@@ -4008,6 +4170,31 @@ impl GuiFrameWindowManager {
         geometry_hints: GuiFrameGeometryHints,
         override_redirect: bool,
         visibility: WindowVisibility,
+    ) {
+        self.request_create_with_background(
+            emacs_frame_id,
+            width,
+            height,
+            title,
+            geometry_hints,
+            override_redirect,
+            visibility,
+            None,
+        );
+    }
+
+    /// Schedule a new window with an optional initial linear frame background.
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_create_with_background(
+        &mut self,
+        emacs_frame_id: u64,
+        width: u32,
+        height: u32,
+        title: String,
+        geometry_hints: GuiFrameGeometryHints,
+        override_redirect: bool,
+        visibility: WindowVisibility,
+        background: Option<neomacs_display_protocol::Color>,
     ) {
         self.pending_creates.push(PendingWindow {
             emacs_frame_id,
@@ -4022,6 +4209,7 @@ impl GuiFrameWindowManager {
             input_focus: WindowInputFocus::RootFrame,
             appearance: self.chrome_defaults.appearance,
             transparent_titlebar: self.chrome_defaults.transparent_titlebar,
+            background,
         });
     }
 
@@ -4315,9 +4503,10 @@ impl GuiFrameWindowManager {
                 continue;
             }
 
+            let presentation_policy = InitialWindowPresentationPolicy::for_host();
             let attrs = winit::window::WindowAttributes::default()
                 .with_title(&req.title)
-                .with_visible(req.visibility.is_visible_or_iconified())
+                .with_visible(presentation_policy.create_visible(req.visibility))
                 .with_surface_size(window_size_from_emacs_pixels(req.width, req.height))
                 .with_transparent(true)
                 .with_decorations(self.chrome_defaults.decorations_enabled);
@@ -4342,9 +4531,6 @@ impl GuiFrameWindowManager {
             match event_loop.create_window(attrs) {
                 Ok(window) => {
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);
-                    if matches!(req.visibility, WindowVisibility::Iconified) {
-                        window.set_minimized(true);
-                    }
                     window_icon.apply(
                         req.emacs_frame_id,
                         window.as_ref(),
@@ -4416,11 +4602,6 @@ impl GuiFrameWindowManager {
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
                     apply_option_key_policy(window.as_ref(), self.option_as_alt);
                     apply_window_geometry_hints(window.as_ref(), req.geometry_hints);
-                    if req.focus {
-                        // Activation requested before the window existed; GNU's
-                        // Fx_focus_frame focuses a window that already exists.
-                        window.focus_window();
-                    }
 
                     let winit_id = window.id();
                     // Publish this frame's X11 window ids (if any) before the
@@ -4448,6 +4629,7 @@ impl GuiFrameWindowManager {
                         titlebar_hover: 0,
                         resize_edge: None,
                         last_titlebar_click: None,
+                        initial_background: req.background,
                         ..self.chrome_defaults.clone()
                     };
                     let mut render = GuiFrameRenderState::new(
@@ -4528,14 +4710,34 @@ impl GuiFrameWindowManager {
                             );
                         let effective_backdrop_blur =
                             native.chrome.effective_backdrop_blur(frame_blur_override);
+                        let initial_background = GuiFrameWindowState::effective_chrome_background(
+                            state
+                                .render
+                                .compositor
+                                .current_frame
+                                .as_ref()
+                                .map(|frame| frame.background),
+                            native.chrome.initial_background,
+                            state.render.applied_frame_alpha,
+                        );
                         native.window_chrome.synchronize(
                             native.window.as_ref(),
                             native.chrome.decorations_enabled,
                             native.chrome.transparent_titlebar,
                             native.chrome.appearance,
-                            None,
+                            initial_background,
                             effective_backdrop_blur,
                         );
+                        apply_initial_reveal(
+                            native.window.as_ref(),
+                            presentation_policy.post_configure_reveal(req.visibility),
+                        );
+                        if req.focus {
+                            // Activation requested before the window existed; GNU's
+                            // Fx_focus_frame focuses a window that already exists.
+                            native.window.focus_window();
+                        }
+                        state.os_focused = native.window.has_focus();
                         native.refresh_content_geometry();
                         state.render.set_surface_state(native.surface_state());
                         native.seed_published_content_size(req.emacs_frame_id);

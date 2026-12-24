@@ -276,7 +276,10 @@ impl RenderApp {
 
         self.frame_windows
             .populate_primary_native(GuiFrameNativeWindowState {
-                window_chrome: Default::default(),
+                window_chrome: self
+                    .pending_primary_window_chrome
+                    .take()
+                    .unwrap_or_default(),
                 content_insets: Default::default(),
                 window,
                 surface,
@@ -767,6 +770,12 @@ pub(crate) fn run_render_loop_with_event_loop(
                 decorated: true,
                 override_redirect: false,
                 window_identity: crate::window_identity::WindowIdentity::default(),
+                title: None,
+                position: None,
+                geometry_hints: None,
+                appearance: neomacs_display_protocol::NativeWindowAppearance::System,
+                transparent_titlebar: None,
+                background: None,
             },
             evaluator: None,
         },

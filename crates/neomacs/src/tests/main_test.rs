@@ -3951,6 +3951,7 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
             },
             fullscreen: None,
             override_redirect: false,
+            background: None,
         },
     )
     .expect("adopt opening gui frame");
@@ -4041,6 +4042,7 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
             },
             fullscreen: Some(FrameFullscreen::Maximized),
             override_redirect: false,
+            background: None,
         },
     )
     .expect("adopt opening gui frame");
@@ -5445,6 +5447,7 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
             },
             fullscreen: None,
             override_redirect: false,
+            background: None,
         },
     )
     .expect("primary resize should succeed");
@@ -12255,6 +12258,7 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
             geometry_hints: hints_a,
             fullscreen: None,
             override_redirect: false,
+            background: None,
         },
     )
     .expect("realize primary frame");
@@ -12310,6 +12314,7 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
             geometry_hints: hints_c,
             fullscreen: None,
             override_redirect: false,
+            background: None,
         },
     )
     .expect("resize frame");

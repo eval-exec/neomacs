@@ -2996,6 +2996,54 @@ pub fn restore_scratch_gc_roots(saved_len: usize) {
     SCRATCH_GC_ROOTS.with(|scratch| scratch.borrow_mut().truncate(saved_len));
 }
 
+/// Initial frame background in 8-bit sRGB + alpha for native window
+/// configuration before first paint (preserves `Eq` on [`GuiFrameHostRequest`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InitialFrameBackground {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub alpha: u8,
+}
+
+impl InitialFrameBackground {
+    pub fn from_frame(frame: &crate::emacs_core::eval::data::window_state::Frame) -> Option<Self> {
+        let color = frame
+            .known_parameter(neovm_value::display_vocab::FrameParam::BackgroundColor)
+            .and_then(|value| crate::emacs_core::eval::data::face::parse_color_value(&value))?;
+        let active_frame_alpha = if frame.frame_alpha[0] >= 0.0 {
+            frame.frame_alpha[0].clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let effective_alpha =
+            (frame.background_alpha.clamp(0.0, 1.0) * active_frame_alpha).clamp(0.0, 1.0);
+        let alpha = (effective_alpha * 255.0).round() as u8;
+        Some(Self {
+            r: color.r,
+            g: color.g,
+            b: color.b,
+            alpha,
+        })
+    }
+
+    pub const fn to_rgba_bytes(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.alpha]
+    }
+
+    pub const fn from_rgba_bytes([r, g, b, alpha]: [u8; 4]) -> Self {
+        Self { r, g, b, alpha }
+    }
+
+    pub fn to_linear_color(self) -> neomacs_display_protocol::Color {
+        let mut color = neomacs_display_protocol::Color::from_pixel(
+            ((self.r as u32) << 16) | ((self.g as u32) << 8) | (self.b as u32),
+        );
+        color.a = self.alpha as f32 / 255.0;
+        color
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuiFrameHostRequest {
     pub frame_id: neovm_value::display_vocab::FrameId,
@@ -3012,6 +3060,10 @@ pub struct GuiFrameHostRequest {
     /// (notably EXWM, which otherwise tiles its floating frames as clients).
     /// Ignored by resize requests.
     pub override_redirect: bool,
+    /// Initial frame background color + alpha when known at creation/finalization
+    /// time so native windows can paint an opaque background before first GPU
+    /// presentation. `None` on resize-only requests.
+    pub background: Option<InitialFrameBackground>,
 }
 
 impl GuiFrameHostRequest {
@@ -3039,6 +3091,7 @@ impl GuiFrameHostRequest {
             // when the window was created; finalizing a live frame does not
             // recreate the native window.
             override_redirect: false,
+            background: InitialFrameBackground::from_frame(frame),
         }
     }
 }

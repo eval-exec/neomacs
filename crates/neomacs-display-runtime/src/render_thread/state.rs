@@ -962,6 +962,9 @@ pub(super) struct WindowChrome {
     /// Master `neomacs-visual-effects-mode` opt-out; when `false`, per-frame
     /// `backdrop-blur` overrides cannot re-enable OS behind-window blur.
     pub(super) visual_effects_enabled: bool,
+    /// Initial frame background color (linear RGB + alpha) used by native
+    /// window chrome before the first rendered `FrameGlyphBuffer` arrives.
+    pub(super) initial_background: Option<neomacs_display_protocol::Color>,
 }
 
 impl WindowChrome {
@@ -994,6 +997,7 @@ impl Default for WindowChrome {
             corner_radius: 0.0,
             window_backdrop_blur: neomacs_display_protocol::WindowBackdropBlurConfig::default(),
             visual_effects_enabled: true,
+            initial_background: None,
         }
     }
 }
@@ -1452,6 +1456,10 @@ pub(super) struct RenderApp {
     /// ready. `None` afterwards, including a device-loss rebuild, means Emacs
     /// was already told a size.
     pub(super) requested_content_size: Option<super::startup::RequestedContentSize>,
+    /// Native chrome controller synchronized during primary window creation
+    /// (before mapping on macOS) and handed off to `GuiFrameNativeWindowState`
+    /// once `init_wgpu` activates the window.
+    pub(super) pending_primary_window_chrome: Option<crate::window_chrome::WindowChromeController>,
     pub(super) gpu_startup_cancelled: Arc<std::sync::atomic::AtomicBool>,
     pub(super) startup_error: Option<super::gpu_startup::GpuStartupError>,
     pub(super) startup_commands: std::collections::VecDeque<crate::thread_comm::RenderCommand>,
@@ -1722,6 +1730,7 @@ impl RenderApp {
             startup_input: None,
             pending_content_size: super::startup::InitialWindowSize { width, height },
             requested_content_size: None,
+            pending_primary_window_chrome: None,
             gpu_startup_cancelled: Default::default(),
             startup_error: None,
             startup_commands: Default::default(),

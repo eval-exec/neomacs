@@ -7,7 +7,9 @@
 //! becomes shared renderer state.
 use std::sync::OnceLock;
 
-use super::super::controller::{BackdropBlurOutcome, BackdropBlurSync};
+use super::super::controller::{
+    BackdropBlurOutcome, BackdropBlurSync, MacosWindowBackground, resolve_macos_window_background,
+};
 use super::ChromeError;
 use neomacs_display_protocol::{
     Color, NativeTitlebarStyle, NativeWindowAppearance, OsBackdropBlur, OsBackdropMaterial,
@@ -178,33 +180,38 @@ pub(super) fn apply(
             NativeTitlebarStyle::FrameBackground | NativeTitlebarStyle::Overlay
         )
     ));
-    let blur_enabled = backdrop_blur.active_blur().is_enabled();
-    if blur_enabled {
-        // Behind-window blur requires a non-opaque clear NSWindow background
-        // so WindowServer composites the blurred desktop behind translucent
-        // GPU pixels (even under `FrameBackground`).
-        native.setOpaque(false);
-        native.setBackgroundColor(Some(&NSColor::clearColor()));
-    } else if let Some(color) = color {
-        // A full-size GPU surface paints its own background. An opaque native
-        // fill behind it would double-composite translucent editor backgrounds.
-        let native_color = match policy {
-            WindowChromePolicy::Native(NativeTitlebarStyle::FrameBackground) => {
-                let srgb = color.linear_to_srgb();
-                NSColor::colorWithSRGBRed_green_blue_alpha(
-                    srgb.r as _,
-                    srgb.g as _,
-                    srgb.b as _,
-                    srgb.a as _,
-                )
+    match resolve_macos_window_background(policy, color, backdrop_blur) {
+        MacosWindowBackground::TransparentClear => {
+            native.setOpaque(false);
+            native.setBackgroundColor(Some(&NSColor::clearColor()));
+        }
+        MacosWindowBackground::OpaqueColor(color) => {
+            let srgb = color.linear_to_srgb();
+            let native_color = NSColor::colorWithSRGBRed_green_blue_alpha(
+                srgb.r as _,
+                srgb.g as _,
+                srgb.b as _,
+                1.0,
+            );
+            native.setOpaque(true);
+            native.setBackgroundColor(Some(&native_color));
+        }
+        MacosWindowBackground::TranslucentColor(color) => {
+            let srgb = color.linear_to_srgb();
+            let native_color = NSColor::colorWithSRGBRed_green_blue_alpha(
+                srgb.r as _,
+                srgb.g as _,
+                srgb.b as _,
+                srgb.a as _,
+            );
+            native.setOpaque(false);
+            native.setBackgroundColor(Some(&native_color));
+        }
+        MacosWindowBackground::Unchanged { restore_opaque } => {
+            if restore_opaque {
+                native.setOpaque(true);
             }
-            _ => NSColor::clearColor(),
-        };
-        native.setOpaque(color.a >= 1.0);
-        native.setBackgroundColor(Some(&native_color));
-    } else if matches!(backdrop_blur, BackdropBlurSync::Apply(_)) {
-        // Restore opacity when blur is explicitly turned off without a color override.
-        native.setOpaque(true);
+        }
     }
     let outcome = match backdrop_blur {
         BackdropBlurSync::Apply(blur) => apply_macos_backdrop_blur(native.windowNumber(), blur),

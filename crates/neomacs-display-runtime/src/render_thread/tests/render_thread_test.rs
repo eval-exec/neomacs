@@ -986,6 +986,7 @@ fn set_frame_appearance_and_transparent_titlebar_update_primary_and_pending_wind
         },
         visibility: crate::thread_comm::WindowVisibility::Visible,
         override_redirect: false,
+        background: None,
     });
     app.handle_window(WindowCommand::SetFrameAppearance {
         frame: FrameRef::Frame(0x42),

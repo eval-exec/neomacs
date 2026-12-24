@@ -2180,6 +2180,9 @@ impl PrimaryWindowDisplayHost {
                     geometry_hints: request.geometry_hints,
                     override_redirect: request.override_redirect,
                     visibility: request.visibility.into(),
+                    background: request
+                        .background
+                        .map(neovm_core::emacs_core::InitialFrameBackground::to_linear_color),
                 }),
                 "failed to create additional GUI window",
             )?;
@@ -2430,16 +2433,6 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 "failed to finalize initial GUI frame",
             )?;
         }
-        if let Some((x, y)) = startup.pending_position {
-            self.send_render_command(
-                RenderCommand::Window(WindowCommand::SetWindowPosition {
-                    frame: FrameRef::Primary,
-                    x,
-                    y,
-                }),
-                "failed to finalize initial GUI frame",
-            )?;
-        }
         if let Some(icon) = pending_icon {
             self.send_render_command(
                 RenderCommand::Window(WindowCommand::SetFrameWindowIcon {
@@ -2449,24 +2442,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 "failed to finalize initial GUI frame icon",
             )?;
         }
-        if let Some(appearance) = startup.pending_appearance {
-            self.send_render_command(
-                RenderCommand::Window(WindowCommand::SetFrameAppearance {
-                    frame: FrameRef::Primary,
-                    appearance,
-                }),
-                "failed to finalize initial GUI frame appearance",
-            )?;
-        }
-        if let Some(transparent) = startup.pending_transparent_titlebar {
-            self.send_render_command(
-                RenderCommand::Window(WindowCommand::SetFrameTransparentTitlebar {
-                    frame: FrameRef::Primary,
-                    transparent,
-                }),
-                "failed to finalize initial GUI frame transparent titlebar",
-            )?;
-        }
+        // `position`, `appearance`, and `transparent_titlebar` are delivered
+        // directly on `InitialWindowPreparation` below so the primary window
+        // applies them before mapping rather than replaying post-reveal moves.
         self.last_geometry_hints
             .lock()
             .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
@@ -2477,6 +2455,15 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .map_or(request.override_redirect, |pending| {
                 pending.override_redirect
             });
+        let initial_background = request
+            .background
+            .or_else(|| {
+                startup
+                    .pending_request
+                    .as_ref()
+                    .and_then(|pending| pending.background)
+            })
+            .map(neovm_core::emacs_core::InitialFrameBackground::to_linear_color);
         startup.publisher.complete(
             neomacs_display_runtime::render_thread::InitialWindowPreparation {
                 size: neomacs_display_runtime::render_thread::InitialWindowSize {
@@ -2487,6 +2474,14 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 decorated: request.decorated,
                 override_redirect,
                 window_identity: startup.window_identity.clone().unwrap_or_default(),
+                title: Some(request.title.as_utf8_str().unwrap_or("Neomacs").to_owned()),
+                position: startup.pending_position,
+                geometry_hints: Some(request.geometry_hints),
+                appearance: startup
+                    .pending_appearance
+                    .unwrap_or(neomacs_display_protocol::NativeWindowAppearance::System),
+                transparent_titlebar: startup.pending_transparent_titlebar,
+                background: initial_background,
             },
         )
     }
@@ -2969,12 +2964,14 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             // Resize requests carry geometry; a staged fullscreen change
             // remains part of this constructor until Lisp finalizes it.
             let fullscreen = request.fullscreen.or(pending.fullscreen);
+            let background = request.background.or(pending.background);
             let hints = request.geometry_hints;
             let frame_id = request.frame_id;
             let override_redirect = pending.override_redirect;
             *pending = GuiFrameHostRequest {
                 fullscreen,
                 override_redirect,
+                background,
                 ..request
             };
             self.last_geometry_hints
@@ -4732,7 +4729,7 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
     {
         return Ok(());
     }
-    let Some((frame_id, width, height, visibility, decorated)) =
+    let Some((frame_id, width, height, visibility, decorated, background)) =
         eval.frame_manager().selected_frame().map(|frame| {
             (
                 frame.id,
@@ -4742,6 +4739,7 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
                 frame
                     .known_parameter(FrameParam::Undecorated)
                     .is_none_or(|value| value.is_nil()),
+                neovm_core::emacs_core::InitialFrameBackground::from_frame(frame),
             )
         })
     else {
@@ -4781,6 +4779,7 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
             decorated,
             fullscreen,
             override_redirect: false,
+            background,
         })
     })
     .unwrap_or(Ok(()))
