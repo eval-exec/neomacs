@@ -58,10 +58,13 @@ pub(crate) use tty::{
 #[cfg(unix)]
 mod fd;
 #[cfg(unix)]
-pub(crate) use fd::dup_fd;
-#[cfg(unix)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use fd::set_fd_nonblocking;
+#[cfg(unix)]
+pub(crate) use fd::{
+    dup_fd, enlarge_pipe_fd, fd_poll_ready_for_read, fd_poll_ready_for_write,
+    raw_fd_read_target_len, read_raw_fd_uninit, unix_datagram_read_target_len,
+};
 
 mod fs;
 pub(crate) use fs::executable_path_access;
