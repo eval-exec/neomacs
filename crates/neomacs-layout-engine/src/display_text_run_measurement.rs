@@ -544,11 +544,13 @@ impl DisplayTextRunMeasurementPlan {
                 let measured = cluster_advances.advance_at(byte_offset)?;
                 let columns = crate::composition::base_width_cols(ch);
                 let columns = columns.max(1);
-                // Complex-script (composed) runs take the shaped advance
-                // as-is: GNU measures compositions by the shaped gstring
-                // width, and joined forms are legitimately narrower than a
-                // character cell. Standalone shaped chars keep the cell
-                // fallback only for terminal/fixed-pitch measurement.
+                // Complex-script (composed) runs round the shaped advance to
+                // whole pixels without flooring to the character cell (using a
+                // 1.0px fallback/minimum): GNU measures compositions by the
+                // shaped gstring width, and joined forms are legitimately
+                // narrower than a character cell. Standalone shaped chars keep
+                // the cell floor/fallback only for terminal/fixed-pitch
+                // measurement.
                 let cell_floor =
                     standalone_cell_floor && crate::composition::complex_script(ch).is_none();
                 let minimum = if cell_floor {
