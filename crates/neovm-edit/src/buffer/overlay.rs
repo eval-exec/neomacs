@@ -334,14 +334,16 @@ pub(crate) fn overlay_content_component_scan_count() -> usize {
     OVERLAY_CONTENT_COMPONENT_SCANS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Every overlay hashed, by a rebuild or by an incremental update.
 #[cfg(test)]
-static OVERLAY_CONTENT_COMPONENT_HASHES: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// Every overlay hashed on this thread, by a rebuild or by an incremental
+    /// update. Per thread, so tests sharing a process do not count each other.
+    static OVERLAY_CONTENT_COMPONENT_HASHES: Cell<usize> = const { Cell::new(0) };
+}
 
 #[cfg(test)]
 pub(crate) fn take_overlay_content_component_hash_count() -> usize {
-    OVERLAY_CONTENT_COMPONENT_HASHES.swap(0, std::sync::atomic::Ordering::Relaxed)
+    OVERLAY_CONTENT_COMPONENT_HASHES.take()
 }
 
 #[cfg(test)]
@@ -2606,7 +2608,7 @@ impl OverlayList {
         use std::hash::Hasher;
 
         #[cfg(test)]
-        OVERLAY_CONTENT_COMPONENT_HASHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        OVERLAY_CONTENT_COMPONENT_HASHES.with(|count| count.set(count.get() + 1));
         let mut hasher = rustc_hash::FxHasher::default();
         hasher.write_u64(range.map_or(u64::MAX, |range| range.start().get() as u64));
         hasher.write_u64(range.map_or(u64::MAX, |range| range.end().get() as u64));
