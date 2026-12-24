@@ -6243,3 +6243,97 @@ fn shifted_coordinate_y_reuses_retained_on_forward_and_backward_scroll_and_fails
         "backward top-prefix CoordinateY must match cold canonical"
     );
 }
+
+#[test]
+fn newer_partial_pixels_geometry_with_invalid_hop_boundary_falls_back_to_older_full_span_entry() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let start2 = line_starts[796];
+    let full_start = line_starts[795];
+    let partial_start = line_starts[794];
+    let target = neovm_edit::buffer::LispCharPos1::new(line_starts[810] as i64);
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+    eval.eval_str(&format!(
+        "(progn
+           (setq truncate-lines t)
+           (setq auto-hscroll-mode nil)
+           (set-window-display-table (selected-window) (make-char-table 'display-table))
+           (set-window-start (selected-window) {start0} t)
+           (goto-char {}))",
+        target.as_i64()
+    ))
+    .expect("setup");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Older entry covers `[full_start..start0]` completely (direct 1-hop match from `start2`).
+    let full_scope = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(full_start as i64),
+        height: std::num::NonZeroUsize::new(300).unwrap(),
+    };
+    let full_res = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            full_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("older full-span PixelsGeometry");
+    assert!(
+        full_res.end().as_i64() > start0 as i64,
+        "older PixelsGeometry must span past start0"
+    );
+
+    // Newer partial entry starts earlier (`partial_start < full_start`) with a tight
+    // pixel budget covering `start2` and at least one restart row past `start2`,
+    // while stopping before `start0`. With an active window-display-table,
+    // intermediate hop boundaries are invalid, so `cached_prefix_hop` must skip
+    // this newer partial entry and fall back to the older full-span entry.
+    let partial_scope = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(partial_start as i64),
+        height: std::num::NonZeroUsize::new(80).unwrap(),
+    };
+    let partial_res = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            partial_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("newer partial PixelsGeometry");
+    assert!(
+        partial_res.end().as_i64() < start0 as i64,
+        "newer partial PixelsGeometry must stop before start0"
+    );
+
+    let metrics = warm
+        .query_cache
+        .cached_prefix_metrics_to(
+            &eval,
+            crate::engine::query_cache::CachedPrefixMetricsRequest {
+                frame: frame_id,
+                window: win_id,
+                start: neovm_edit::buffer::LispCharPos1::new(start2 as i64),
+                end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                point_move_affects_geometry: false,
+                text_body_width: 1200.0,
+                paragraph_direction: crate::bidi::ParagraphDirection::LeftToRight,
+            },
+        )
+        .expect(
+            "newer partial entry with invalid intermediate hop boundary must fall back to older full-span entry",
+        );
+    assert_eq!(metrics.rows, 4, "4 lines between line 796 and line 800");
+    assert!(metrics.height > 0);
+}

@@ -509,15 +509,7 @@ impl QueryCache {
             // literal '\n' (not invisible, not `'display`-replaced, not
             // overlaid, no active display table) so the next hop's row layout
             // is independent of earlier rows.
-            let next_source = cursor.as_i64() - 1;
-            let next_byte = buffer.lisp_pos_to_emacs_byte_pos(cursor);
-            if next_source <= 0
-                || window_display_table_active
-                || buffer.char_before_emacs_byte_pos(next_byte) != Some('\n')
-                || RustBufferAccess::new(buffer)
-                    .forward_scroll_measurement(next_source - 1, next_source)
-                    != ForwardScrollMeasurement::SourceLineEstimate
-            {
+            if !is_valid_intermediate_hop_boundary(buffer, window_display_table_active, cursor) {
                 return None;
             }
         }
@@ -577,6 +569,13 @@ impl QueryCache {
             };
             let hop_end = if is_text_extent {
                 if query.end() > start && query.end() < final_end {
+                    if !is_valid_intermediate_hop_boundary(
+                        buffer,
+                        ctx.window_display_table_active,
+                        query.end(),
+                    ) {
+                        return None;
+                    }
                     query.end()
                 } else {
                     final_end
@@ -587,17 +586,25 @@ impl QueryCache {
                 // `[start, final_end)` during queued backward scroll events
                 // (e.g. `backward_extent` querying `[backtrack_k .. S_{k-1}]`).
                 // Pick the furthest certified restart row in `(start, final_end]`
-                // (preferring `final_end` directly when present) so
-                // `cached_prefix_metrics_to` can chain across consecutive
-                // `PixelsGeometry` hops.
+                // that either reaches `final_end` directly or sits at a valid
+                // intermediate hop boundary; otherwise return `None` so
+                // `find_map` continues to older entries that may cover the span.
                 entry
                     .translation_proof
                     .restart_rows()
                     .iter()
                     .map(|(anchor, _)| *anchor)
-                    .filter(|anchor| *anchor > start && *anchor <= final_end)
-                    .max()
-                    .unwrap_or(final_end)
+                    .filter(|&anchor| {
+                        anchor > start
+                            && (anchor == final_end
+                                || (anchor < final_end
+                                    && is_valid_intermediate_hop_boundary(
+                                        buffer,
+                                        ctx.window_display_table_active,
+                                        anchor,
+                                    )))
+                    })
+                    .max()?
             };
             if is_text_extent
                 && !text_extent_prefix_span_is_bidi_and_width_invariant(
@@ -1192,4 +1199,22 @@ impl QueryCache {
             self.entries.pop_front();
         }
     }
+}
+
+/// Intermediate hop boundaries must sit right after an uncollapsed literal
+/// `'\n'` (not invisible, not `'display`-replaced, not overlaid, no active
+/// window display table) so the next hop's row layout is independent of earlier
+/// rows.
+fn is_valid_intermediate_hop_boundary(
+    buffer: &neovm_core::buffer::Buffer,
+    window_display_table_active: bool,
+    boundary: neovm_core::buffer::LispCharPos1,
+) -> bool {
+    let next_source = boundary.as_i64() - 1;
+    let next_byte = buffer.lisp_pos_to_emacs_byte_pos(boundary);
+    next_source > 0
+        && !window_display_table_active
+        && buffer.char_before_emacs_byte_pos(next_byte) == Some('\n')
+        && RustBufferAccess::new(buffer).forward_scroll_measurement(next_source - 1, next_source)
+            == ForwardScrollMeasurement::SourceLineEstimate
 }
