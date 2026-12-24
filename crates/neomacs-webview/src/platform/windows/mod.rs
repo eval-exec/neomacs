@@ -1844,9 +1844,11 @@ impl WindowsPlatform {
                 crate::WebViewRuntimeAvailability::Available(Self::capabilities())
             }
             Ok(_) => crate::WebViewRuntimeAvailability::Unavailable {
+                compiled: Self::capabilities(),
                 reason: "Microsoft Edge WebView2 runtime version string was empty".to_owned(),
             },
             Err(error) => crate::WebViewRuntimeAvailability::Unavailable {
+                compiled: Self::capabilities(),
                 reason: format!("Microsoft Edge WebView2 runtime unavailable: {error}"),
             },
         }
