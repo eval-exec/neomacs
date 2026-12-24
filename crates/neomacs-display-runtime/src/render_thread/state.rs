@@ -1566,8 +1566,7 @@ pub(super) struct RenderApp {
     pub(super) shared_monitors: Option<SharedMonitorInfo>,
     pub(super) last_monitor_snapshot: Option<Vec<MonitorInfo>>,
     pub(super) monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate,
-    #[cfg(target_os = "linux")]
-    pub(super) linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker,
+    pub(super) monitor_tracker: super::lifecycle::PlatformMonitorTracker,
     pub(super) debug_first_frame_readback_pending: bool,
     pub(super) debug_surface_readback_frames_remaining: u32,
     pub(super) lifecycle_flags: RenderLifecycle,
@@ -1794,8 +1793,7 @@ impl RenderApp {
             shared_monitors: Some(shared_monitors),
             last_monitor_snapshot: None,
             monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate::for_platform(),
-            #[cfg(target_os = "linux")]
-            linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker::default(),
+            monitor_tracker: super::lifecycle::PlatformMonitorTracker::default(),
             debug_first_frame_readback_pending: std::env::var_os(
                 "NEOMACS_DEBUG_FIRST_FRAME_READBACK",
             )

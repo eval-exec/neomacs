@@ -252,8 +252,7 @@ impl RenderApp {
                     .map(|w| w.as_ref());
                 let pos = super::platform_pointer::query_mouse_absolute_pixel_position(
                     window,
-                    #[cfg(target_os = "linux")]
-                    &mut self.linux_monitor_tracker,
+                    &mut self.monitor_tracker,
                 )
                 .map(|pt| (pt.x, pt.y));
                 let _ = reply.send(pos);
@@ -268,8 +267,7 @@ impl RenderApp {
                 let outcome = super::platform_pointer::set_mouse_absolute_pixel_position(
                     window,
                     super::platform_pointer::AbsolutePointerPoint { x, y },
-                    #[cfg(target_os = "linux")]
-                    &mut self.linux_monitor_tracker,
+                    &mut self.monitor_tracker,
                 );
                 let _ = reply.send(outcome.succeeded());
             }

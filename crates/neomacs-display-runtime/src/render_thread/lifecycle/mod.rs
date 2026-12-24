@@ -1,3 +1,7 @@
+mod platform;
+
+pub(super) use platform::{PlatformMonitorTracker, query_monitor_mm_by_native_id};
+
 use super::RenderApp;
 use super::frame_windows::{FrameLifecycle, NativeTextInputPolicy, apply_option_key_policy};
 use super::geometry_hints::apply_window_geometry_hints;
@@ -19,135 +23,8 @@ struct PhysicalMonitorSizes {
     /// `XDisplayWidthMM`/`XDisplayHeightMM` when an XRandR output such as Xvfb
     /// reports 0 mm, matching GNU `src/xfns.c:5863-5887`).
     screen_fallback: Option<(i32, i32)>,
-    /// Primary monitor native ID reported by XRandR (`XRRGetOutputPrimary`).
-    #[cfg(target_os = "linux")]
-    primary_native_id: Option<u64>,
-    /// Active X11 EWMH workarea state (`_GTK_WORKAREAS_D<n>` / `_NET_WORKAREA`).
-    #[cfg(target_os = "linux")]
-    x11_workareas: Option<super::x11_monitors::X11WorkareaState>,
-}
-
-#[cfg(target_os = "linux")]
-fn physical_sizes_from_x11_meta(
-    meta: super::x11_monitors::X11MonitorMetadata,
-) -> PhysicalMonitorSizes {
-    PhysicalMonitorSizes {
-        by_native_id: meta.by_native_id,
-        screen_fallback: meta.screen_fallback,
-        primary_native_id: meta.primary_crtc,
-        x11_workareas: Some(meta.workareas),
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-fn query_x11_monitor_mm_on(display_name: Option<&std::ffi::CStr>) -> PhysicalMonitorSizes {
-    let display_str = display_name.and_then(|name| name.to_str().ok());
-    physical_sizes_from_x11_meta(super::x11_monitors::query_x11_monitor_metadata_once(
-        display_str,
-    ))
-}
-
-/// Persistent Linux monitor metadata tracker: exactly one active backend
-/// (Wayland or X11), or `Unavailable` if the display provides neither.
-///
-/// Encoding the four lifecycle states as an enum prevents re-opening
-/// throwaway Wayland/X11 connections on every `about_to_wait` wakeup and
-/// prevents repeatedly retrying an unavailable backend.
-#[cfg(target_os = "linux")]
-#[derive(Default)]
-pub(super) enum LinuxMonitorTracker {
-    #[default]
-    Uninitialized,
-    Wayland(super::wayland_monitors::WaylandMonitorTracker),
-    X11(super::x11_monitors::X11MonitorTracker),
-    Unavailable,
-}
-
-#[cfg(target_os = "linux")]
-impl LinuxMonitorTracker {
-    fn connect(event_loop: &dyn ActiveEventLoop) -> Self {
-        use winit::platform::wayland::ActiveEventLoopExtWayland;
-
-        if event_loop.is_wayland() {
-            super::wayland_monitors::WaylandMonitorTracker::connect()
-                .map_or(Self::Unavailable, Self::Wayland)
-        } else {
-            super::x11_monitors::X11MonitorTracker::connect(None)
-                .map_or(Self::Unavailable, Self::X11)
-        }
-    }
-
-    fn query_physical_sizes(&mut self, event_loop: &dyn ActiveEventLoop) -> PhysicalMonitorSizes {
-        if matches!(self, Self::Uninitialized) {
-            *self = Self::connect(event_loop);
-        }
-        match self {
-            Self::Wayland(tracker) => PhysicalMonitorSizes {
-                by_native_id: tracker.by_native_id(),
-                ..Default::default()
-            },
-            Self::X11(tracker) => physical_sizes_from_x11_meta(tracker.metadata_snapshot()),
-            Self::Uninitialized | Self::Unavailable => PhysicalMonitorSizes::default(),
-        }
-    }
-
-    /// Return the persistent X11 tracker when the caller has verified that the
-    /// live winit window is on X11 (never called for Wayland windows).
-    pub(super) fn x11_tracker_for_x11_window(
-        &mut self,
-    ) -> Option<&super::x11_monitors::X11MonitorTracker> {
-        if matches!(self, Self::Uninitialized) {
-            *self = super::x11_monitors::X11MonitorTracker::connect(None)
-                .map_or(Self::Unavailable, Self::X11);
-        }
-        match self {
-            Self::X11(tracker) => Some(tracker),
-            Self::Wayland(_) | Self::Uninitialized | Self::Unavailable => None,
-        }
-    }
-
-    /// Return the persistent X11 tracker only if an X11 session is already active.
-    pub(super) fn existing_x11_tracker(&self) -> Option<&super::x11_monitors::X11MonitorTracker> {
-        match self {
-            Self::X11(tracker) => Some(tracker),
-            Self::Wayland(_) | Self::Uninitialized | Self::Unavailable => None,
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn query_macos_monitor_mm(native_id: u64) -> Option<(i32, i32)> {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGDisplayScreenSize(display: u32) -> objc2_core_foundation::CGSize;
-    }
-    let display_id = u32::try_from(native_id).ok()?;
-    // SAFETY: `CGDisplayScreenSize` is a pure CoreGraphics query returning
-    // physical millimeters (same call as GNU `src/nsfns.m:2003, 2826-2828`);
-    // invalid IDs return zero size, which is filtered below. Truncation via
-    // `as i32` matches GNU's C `(int)` / `make_fixnum` cast (`598.38 -> 598`,
-    // `340.77 -> 340`).
-    let size = unsafe { CGDisplayScreenSize(display_id) };
-    if size.width.is_finite() && size.height.is_finite() && size.width > 0.0 && size.height > 0.0 {
-        Some((size.width as i32, size.height as i32))
-    } else {
-        None
-    }
-}
-
-fn query_physical_monitor_sizes(
-    event_loop: &dyn ActiveEventLoop,
-    #[cfg(target_os = "linux")] tracker: &mut LinuxMonitorTracker,
-) -> PhysicalMonitorSizes {
-    #[cfg(target_os = "linux")]
-    {
-        tracker.query_physical_sizes(event_loop)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = event_loop;
-        PhysicalMonitorSizes::default()
-    }
+    /// Platform-specific display metadata (X11 primary output & workareas on Linux).
+    platform: platform::PlatformMonitorMetadata,
 }
 
 fn resolve_monitor_mm(
@@ -164,8 +41,7 @@ fn resolve_monitor_mm(
     {
         return (w_mm, h_mm);
     }
-    #[cfg(target_os = "macos")]
-    if let Some((w_mm, h_mm)) = query_macos_monitor_mm(native_id) {
+    if let Some((w_mm, h_mm)) = query_monitor_mm_by_native_id(native_id) {
         return (w_mm, h_mm);
     }
     if monitor_count == 1
@@ -217,27 +93,18 @@ impl RenderApp {
     /// of any editor window, surface permission, or GPU allocation.
     pub(super) fn collect_monitor_snapshot_with_tracker(
         event_loop: &dyn ActiveEventLoop,
-        #[cfg(target_os = "linux")] tracker: &mut LinuxMonitorTracker,
+        tracker: &mut PlatformMonitorTracker,
     ) -> Vec<crate::thread_comm::MonitorInfo> {
-        #[cfg(target_os = "macos")]
-        {
-            let monitors = super::macos_monitors::collect_macos_monitors();
-            if !monitors.is_empty() {
-                return monitors;
-            }
+        if let Some(monitors) = platform::collect_native_monitors() {
+            return monitors;
         }
         let handles: Vec<_> = event_loop.available_monitors().collect();
         let monitor_count = handles.len();
-        let physical = query_physical_monitor_sizes(
-            event_loop,
-            #[cfg(target_os = "linux")]
-            tracker,
-        );
-        let winit_primary_id = event_loop.primary_monitor().map(|m| m.native_id());
-        #[cfg(target_os = "linux")]
-        let preferred_primary_id = winit_primary_id.or(physical.primary_native_id);
-        #[cfg(not(target_os = "linux"))]
-        let preferred_primary_id = winit_primary_id;
+        let physical = platform::query_physical_sizes(event_loop, tracker);
+        let preferred_primary_id = event_loop
+            .primary_monitor()
+            .map(|m| m.native_id())
+            .or_else(|| platform::preferred_primary_native_id(&physical.platform));
 
         let mut monitors: Vec<(u64, crate::thread_comm::MonitorInfo)> =
             Vec::with_capacity(monitor_count);
@@ -284,25 +151,9 @@ impl RenderApp {
             monitors.insert(0, primary);
         }
 
-        let monitors: Vec<crate::thread_comm::MonitorInfo> =
+        let mut monitors: Vec<crate::thread_comm::MonitorInfo> =
             monitors.into_iter().map(|(_, info)| info).collect();
-
-        #[cfg(target_os = "linux")]
-        let monitors = {
-            let mut monitors = monitors;
-            if let Some(ref workareas) = physical.x11_workareas {
-                for (idx, monitor) in monitors.iter_mut().enumerate() {
-                    let geom = [monitor.x, monitor.y, monitor.width, monitor.height];
-                    monitor.workarea = super::x11_monitors::resolve_x11_monitor_workarea(
-                        geom,
-                        idx == 0,
-                        workareas,
-                    );
-                }
-            }
-            monitors
-        };
-
+        platform::apply_monitor_workareas(&mut monitors, &physical.platform);
         monitors
     }
 
@@ -318,11 +169,8 @@ impl RenderApp {
         if !self.monitor_refresh_gate.take_due_refresh(now) {
             return;
         }
-        let snapshot = Self::collect_monitor_snapshot_with_tracker(
-            event_loop,
-            #[cfg(target_os = "linux")]
-            &mut self.linux_monitor_tracker,
-        );
+        let snapshot =
+            Self::collect_monitor_snapshot_with_tracker(event_loop, &mut self.monitor_tracker);
         let changed = self
             .last_monitor_snapshot
             .as_ref()
@@ -332,12 +180,10 @@ impl RenderApp {
             return;
         }
 
-        #[cfg(target_os = "linux")]
-        let notify_monitors_changed = self.last_monitor_snapshot.as_ref().is_some_and(|previous| {
-            super::x11_monitors::monitor_topology_changed(previous, &snapshot)
-        });
-        #[cfg(not(target_os = "linux"))]
-        let notify_monitors_changed = self.last_monitor_snapshot.is_some();
+        let notify_monitors_changed = self
+            .last_monitor_snapshot
+            .as_ref()
+            .is_some_and(|previous| platform::monitor_topology_changed(previous, &snapshot));
 
         self.last_monitor_snapshot = Some(snapshot.clone());
 
@@ -377,21 +223,7 @@ impl RenderApp {
     }
 
     pub(super) fn handle_resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
-        // winit has installed the AppKit application menu by the time
-        // surfaces are requested; route its Quit command through Emacs.
-        #[cfg(target_os = "macos")]
-        {
-            super::macos_quit_redirect::install_quit_menu(&self.comms.input_tx);
-            self.macos_menu_bar.install(
-                &self.comms.input_tx,
-                &self.comms.cmd_rx,
-                event_loop.create_proxy(),
-            );
-            self.frame_windows
-                .install_macos_tool_bar(&self.comms.input_tx, event_loop.create_proxy());
-            self.frame_windows
-                .set_macos_tool_bar_modifier_policy(self.modifier_policy);
-        }
+        platform::on_resumed(self, event_loop);
 
         if !self.lifecycle_flags.resumed_seen {
             tracing::info!(
@@ -531,10 +363,7 @@ impl RenderApp {
                             tracing::error!("Failed to initialize clipboard service: {err}");
                         }
                     }
-                    #[cfg(target_os = "macos")]
-                    if let Ok(clipboard) = &self.clipboard {
-                        self.macos_menu_bar.set_clipboard_sender(clipboard.sender());
-                    }
+                    platform::on_clipboard_initialized(self);
                     self.presentation_observer
                         .attach_display(event_loop.owned_display_handle());
 
@@ -675,10 +504,7 @@ impl RenderApp {
     }
 
     pub(super) fn handle_about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
-        // An application Quit that found a full input queue is retried here
-        // rather than dropped or blocked on the AppKit main thread.
-        #[cfg(target_os = "macos")]
-        super::macos_quit_redirect::deliver_pending_quit(&self.comms.input_tx);
+        platform::on_about_to_wait_start(self);
 
         // One observation for the whole pass. Everything this pass ages,
         // schedules or services is dated to the same instant, so two windows
@@ -806,11 +632,7 @@ impl RenderApp {
             return;
         }
         self.flush_and_report_platform_selections(event_loop, now);
-        #[cfg(target_os = "macos")]
-        {
-            self.macos_menu_bar.service_test_control();
-            super::macos_tool_bar::service_test_control(&mut self.frame_windows);
-        }
+        platform::service_test_controls(self);
 
         let popup_commit = PopupCommit { event_loop };
         // Close popup descendants before their owner frame's native/GPU state.
@@ -1026,20 +848,8 @@ impl RenderApp {
         if let Some(watch) = self.startup_watch_deadline() {
             deadline = Some(deadline.map_or(watch, |existing| existing.min(watch)));
         }
-        #[cfg(target_os = "linux")]
-        if let Some(selection_flush) = self.wayland_selections.next_flush_deadline() {
-            deadline = Some(deadline.map_or(selection_flush, |d| d.min(selection_flush)));
-        }
-        // Retry native application requests even when no new event arrives.
-        #[cfg(target_os = "macos")]
-        {
-            let files_pending = super::macos_quit_redirect::deliver_pending_files();
-            if files_pending || super::macos_quit_redirect::quit_is_pending() {
-                const INPUT_RETRY_INTERVAL: std::time::Duration =
-                    std::time::Duration::from_millis(50);
-                let retry = now.plus(INPUT_RETRY_INTERVAL).into_instant();
-                deadline = Some(deadline.map_or(retry, |d| d.min(retry)));
-            }
+        if let Some(platform_deadline) = platform::next_platform_deadline(self, now) {
+            deadline = Some(deadline.map_or(platform_deadline, |d| d.min(platform_deadline)));
         }
         match deadline {
             Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
@@ -1857,7 +1667,7 @@ pub(super) fn hold_commands_during_gpu_startup(
 }
 
 #[cfg(test)]
-#[path = "tests/startup_hold_test.rs"]
+#[path = "../tests/startup_hold_test.rs"]
 mod startup_hold_tests;
 
 #[cfg(test)]
@@ -1891,38 +1701,5 @@ mod monitor_mm_tests {
             resolve_monitor_mm(&physical, 99, 1, 1280, 800, 1.0),
             (338, 211)
         );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn x11_monitor_mm_query_reads_real_xvfb_physical_dimensions() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let session = neomacs_infra::display::start_xvfb_with_dpi(dir.path(), 1280, 800, 100)
-            .expect("Xvfb must start cleanly to verify real X11 physical monitor mm dimensions");
-        let Some((_, display_str)) = session.env().iter().find(|(k, _)| k == "DISPLAY") else {
-            panic!("start_xvfb_with_dpi must populate DISPLAY");
-        };
-        let prev_xauth = std::env::var_os("XAUTHORITY");
-        // SAFETY: nextest runs each unit test in an isolated process.
-        unsafe {
-            match session.env().iter().find(|(k, _)| k == "XAUTHORITY") {
-                Some((_, xauth)) => std::env::set_var("XAUTHORITY", xauth),
-                None => std::env::remove_var("XAUTHORITY"),
-            }
-        }
-        let display_name = std::ffi::CString::new(display_str.as_str()).expect("DISPLAY cstring");
-        let physical = query_x11_monitor_mm_on(Some(&display_name));
-        // SAFETY: restore XAUTHORITY before returning.
-        unsafe {
-            match prev_xauth {
-                Some(val) => std::env::set_var("XAUTHORITY", val),
-                None => std::env::remove_var("XAUTHORITY"),
-            }
-        }
-        assert_eq!(physical.screen_fallback, Some((325, 203)));
-        let (w_mm, h_mm) = resolve_monitor_mm(&physical, 0, 1, 1280, 800, 1.0);
-        // Xvfb 1280x800 @ 100 DPI reports 325 x 203 mm (same as GNU xfns.c),
-        // distinct from a hardcoded 96 DPI calculation (338 x 211 mm).
-        assert_eq!((w_mm, h_mm), (325, 203));
     }
 }

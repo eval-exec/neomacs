@@ -100,8 +100,10 @@ fn backend_for_window(window: Option<&dyn Window>) -> PlatformPointerBackend {
 /// frame-local snapshot.
 pub(in crate::render_thread) fn query_mouse_absolute_pixel_position(
     window: Option<&dyn Window>,
-    #[cfg(target_os = "linux")] linux_monitor_tracker: &mut super::lifecycle::LinuxMonitorTracker,
+    monitor_tracker: &mut super::lifecycle::PlatformMonitorTracker,
 ) -> Option<AbsolutePointerPoint> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = monitor_tracker;
     let backend = backend_for_window(window);
     match backend {
         PlatformPointerBackend::MacOsAppKit => {
@@ -117,7 +119,7 @@ pub(in crate::render_thread) fn query_mouse_absolute_pixel_position(
         PlatformPointerBackend::LinuxX11 { screen } => {
             #[cfg(target_os = "linux")]
             {
-                x11::query_pointer(linux_monitor_tracker, screen)
+                x11::query_pointer(monitor_tracker, screen)
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -147,7 +149,7 @@ pub(in crate::render_thread) fn query_mouse_absolute_pixel_position(
             {
                 // Only reuse an already-established X11 tracker; never speculatively
                 // connect to `$DISPLAY` when Wayland might be active.
-                x11::query_pointer_if_connected(linux_monitor_tracker)
+                x11::query_pointer_if_connected(monitor_tracker)
             }
             #[cfg(target_os = "windows")]
             {
@@ -165,8 +167,10 @@ pub(in crate::render_thread) fn query_mouse_absolute_pixel_position(
 pub(in crate::render_thread) fn set_mouse_absolute_pixel_position(
     window: Option<&dyn Window>,
     pos: AbsolutePointerPoint,
-    #[cfg(target_os = "linux")] linux_monitor_tracker: &mut super::lifecycle::LinuxMonitorTracker,
+    monitor_tracker: &mut super::lifecycle::PlatformMonitorTracker,
 ) -> PointerWarpOutcome {
+    #[cfg(not(target_os = "linux"))]
+    let _ = monitor_tracker;
     let backend = backend_for_window(window);
     match backend {
         PlatformPointerBackend::MacOsAppKit => {
@@ -183,7 +187,7 @@ pub(in crate::render_thread) fn set_mouse_absolute_pixel_position(
         PlatformPointerBackend::LinuxX11 { screen } => {
             #[cfg(target_os = "linux")]
             {
-                x11::warp_pointer(linux_monitor_tracker, screen, pos)
+                x11::warp_pointer(monitor_tracker, screen, pos)
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -210,7 +214,7 @@ pub(in crate::render_thread) fn set_mouse_absolute_pixel_position(
             }
             #[cfg(target_os = "linux")]
             {
-                x11::warp_pointer_if_connected(linux_monitor_tracker, pos)
+                x11::warp_pointer_if_connected(monitor_tracker, pos)
             }
             #[cfg(target_os = "windows")]
             {
