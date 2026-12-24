@@ -324,7 +324,7 @@ fn impl_self_type_name(ty: &syn::Type) -> Option<String> {
             let name = last.ident.to_string();
             if matches!(
                 name.as_str(),
-                "Arc" | "Box" | "Option" | "MutexGuard" | "Ref" | "RefMut"
+                "Arc" | "Rc" | "Box" | "Option" | "MutexGuard" | "Ref" | "RefMut"
             ) && let syn::PathArguments::AngleBracketed(args) = &last.arguments
                 && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
             {
@@ -334,6 +334,22 @@ fn impl_self_type_name(ty: &syn::Type) -> Option<String> {
         }
         syn::Type::Reference(r) => impl_self_type_name(&r.elem),
         syn::Type::Paren(p) => impl_self_type_name(&p.elem),
+        syn::Type::ImplTrait(it) => it.bounds.iter().find_map(|bound| match bound {
+            syn::TypeParamBound::Trait(tb) => tb
+                .path
+                .segments
+                .last()
+                .map(|seg| format!("impl:{}", seg.ident)),
+            _ => None,
+        }),
+        syn::Type::TraitObject(to) => to.bounds.iter().find_map(|bound| match bound {
+            syn::TypeParamBound::Trait(tb) => tb
+                .path
+                .segments
+                .last()
+                .map(|seg| format!("dyn:{}", seg.ident)),
+            _ => None,
+        }),
         _ => None,
     }
 }
@@ -360,6 +376,13 @@ fn expr_constructed_type_name(expr: &syn::Expr) -> Option<String> {
                         | "VecDeque"
                 ) {
                     return None;
+                }
+                let fn_name = p.path.segments.last()?.ident.to_string();
+                if name == "io" && fn_name == "stdout" {
+                    return Some("Stdout".to_owned());
+                }
+                if name == "io" && fn_name == "stderr" {
+                    return Some("Stderr".to_owned());
                 }
                 if name
                     .chars()
@@ -981,9 +1004,12 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
         ));
         if let syn::Fields::Named(named) = &item.fields {
             for field in &named.named {
-                if let Some(ident) = &field.ident
-                    && let Some(ty_name) = impl_self_type_name(&field.ty)
-                {
+                if let Some(ident) = &field.ident {
+                    // Record an explicit wildcard sentinel when a field's type
+                    // is unmodeled (tuples, arrays, fn pointers, etc.) so
+                    // another struct's concrete field of the same name can
+                    // never mask dynamic or opaque dispatch on this field.
+                    let ty_name = impl_self_type_name(&field.ty).unwrap_or_else(|| "*".to_owned());
                     self.struct_field_types.push((ident.to_string(), ty_name));
                 }
             }
@@ -1018,6 +1044,14 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
             {
                 frame.local_var_types.insert(var_name, ty);
             }
+        } else if let syn::Pat::Tuple(tuple) = &local.pat
+            && let Some(syn::Pat::Ident(first)) = tuple.elems.first()
+            && let Some(init) = &local.init
+            && let Some(ty) = expr_constructed_type_name(&init.expr)
+            && ty == "RustConnection"
+            && let Some(frame) = self.frames.last_mut()
+        {
+            frame.local_var_types.insert(first.ident.to_string(), ty);
         }
         visit::visit_local(self, local);
     }
@@ -1277,11 +1311,27 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
                     }
                     _ => false,
                 };
+                let receiver_is_self = path.qself.is_none()
+                    && path.path.segments.len() == 2
+                    && path.path.segments[0].ident == "Self";
+                let receiver_ty = if receiver_is_self {
+                    None
+                } else if path.qself.is_none() && path.path.segments.len() >= 2 {
+                    let prev = path.path.segments[path.path.segments.len() - 2]
+                        .ident
+                        .to_string();
+                    prev.chars()
+                        .next()
+                        .is_some_and(|ch| ch.is_ascii_uppercase())
+                        .then_some(prev)
+                } else {
+                    None
+                };
                 self.record_edge(
                     callee,
                     false,
-                    false,
-                    None,
+                    receiver_is_self,
+                    receiver_ty,
                     None,
                     call.args.len(),
                     non_blocking,
@@ -1594,27 +1644,15 @@ fn f6_blocking_wait_reclaim_guard() {
                 ));
             }
         }
-        for (field, ty) in scan.struct_field_types {
-            field_type_candidates
-                .entry((crate_dir.clone(), field))
-                .or_default()
-                .insert(ty);
-        }
-        for (struct_name, vis) in scan.struct_vis {
-            struct_vis_map
-                .entry((crate_dir.clone(), struct_name))
-                .and_modify(|existing| {
-                    // If two structs share a name in one crate, keep the wider
-                    // visibility so we never over-restrict callers.
-                    if visibility_more_restrictive(existing, &vis) == *existing {
-                        *existing = vis.clone();
-                    }
-                })
-                .or_insert(vis);
-        }
-        for (trait_name, vis) in scan.trait_vis {
-            trait_vis_map.insert((crate_dir.clone(), trait_name), vis);
-        }
+        merge_scan_type_maps(
+            &crate_dir,
+            scan.struct_field_types,
+            scan.struct_vis,
+            scan.trait_vis,
+            &mut field_type_candidates,
+            &mut struct_vis_map,
+            &mut trait_vis_map,
+        );
         observed.extend(scan.sites);
         all_edges.extend(scan.edges);
         all_defs.extend(scan.fn_defs);
@@ -1627,21 +1665,7 @@ fn f6_blocking_wait_reclaim_guard() {
         callproc_os_block_guarded |= scan.callproc_os_block_guarded;
     }
 
-    // Refine trait-impl and inherent-impl visibility using the defining trait's
-    // or struct's own visibility when defined in the scanned crate (e.g.
-    // `pub(crate) trait SpawnedChildIo` stays `SameCrate`; `pub(in ...::green)
-    // struct MainNativePump` stays confined to `green/`!).
-    for def in &mut all_defs {
-        if let Some(trait_name) = &def.impl_trait_name {
-            if let Some(tvis) = trait_vis_map.get(&(def.id.crate_dir.clone(), trait_name.clone())) {
-                def.visibility = tvis.clone();
-            }
-        } else if let Some(self_ty) = &def.impl_self_ty
-            && let Some(svis) = struct_vis_map.get(&(def.id.crate_dir.clone(), self_ty.clone()))
-        {
-            def.visibility = visibility_more_restrictive(&def.visibility, svis);
-        }
-    }
+    refine_def_visibilities(&mut all_defs, &struct_vis_map, &trait_vis_map);
 
     assert!(
         forbidden_wrappers.is_empty(),
@@ -1682,51 +1706,21 @@ fn f6_blocking_wait_reclaim_guard() {
             .push(edge);
     }
 
+    let workspace_crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates/neovm-core has parent crates/");
+    let crate_deps = load_workspace_crate_transitive_deps(workspace_crates);
+    let trait_impl_types = collect_trait_impl_types(&all_defs);
     let edge_matches_def = |edge: &CallEdge, target: &FnId| -> bool {
-        let Some(defs) = def_by_id.get(target) else {
-            return true;
-        };
-        defs.iter().any(|d| {
-            if d.is_method != edge.is_method || d.param_count != edge.arg_count {
-                return false;
-            }
-            if edge.receiver_is_self && edge.caller_impl_self_ty != d.impl_self_ty {
-                return false;
-            }
-            if d.impl_trait_name.is_none()
-                && let (Some(edge_ty), Some(def_ty)) = (&edge.receiver_ty, &d.impl_self_ty)
-                && edge_ty != def_ty
-            {
-                return false;
-            }
-            if d.impl_trait_name.is_none()
-                && let (Some(field), Some(def_ty)) = (&edge.receiver_field, &d.impl_self_ty)
-                && let Some(cands) =
-                    field_type_candidates.get(&(edge.caller_crate.clone(), field.clone()))
-                && !cands.iter().any(|c| c.len() == 1)
-                && !cands.contains(def_ty)
-            {
-                return false;
-            }
-            match &d.visibility {
-                VisibilityScope::SameFile => {
-                    edge.caller_crate == d.id.crate_dir && edge.caller_rel_path == d.id.rel_path
-                }
-                VisibilityScope::ParentMod => {
-                    edge.caller_crate == d.id.crate_dir
-                        && path_within_mod_prefix(
-                            &edge.caller_rel_path,
-                            &parent_mod_prefix(&d.id.rel_path),
-                        )
-                }
-                VisibilityScope::InModTail(tail) => {
-                    edge.caller_crate == d.id.crate_dir
-                        && rel_path_in_mod_tail(&edge.caller_rel_path, tail)
-                }
-                VisibilityScope::SameCrate => edge.caller_crate == d.id.crate_dir,
-                VisibilityScope::AnyCrate => true,
-            }
-        })
+        call_edge_matches_def(
+            edge,
+            target,
+            &def_by_id,
+            &field_type_candidates,
+            &trait_vis_map,
+            &trait_impl_types,
+            &crate_deps,
+        )
     };
 
     // AST-verified barrier check for any edge in the reverse call graph:
@@ -2052,16 +2046,269 @@ fn collect_rs_files_in_dir(
     }
 }
 
-/// Scans `crates/neomacs/src`, `crates/neomacs-display-runtime/src`, and
-/// `crates/neovm-display/src` to discover every `impl DisplayHost` method that
-/// directly or transitively invokes a blocking wait primitive.
+/// Refine trait-impl and inherent-impl visibility using the defining trait's
+/// or struct's own visibility when defined in the scanned crate (e.g.
+/// `pub(crate) trait SpawnedChildIo` stays `SameCrate`; `pub(in ...::green)
+/// struct MainNativePump` stays confined to `green/`).
+fn refine_def_visibilities(
+    defs: &mut [FnDefMeta],
+    struct_vis_map: &BTreeMap<(String, String), VisibilityScope>,
+    trait_vis_map: &BTreeMap<(String, String), VisibilityScope>,
+) {
+    for def in defs {
+        if let Some(trait_name) = &def.impl_trait_name {
+            if let Some(tvis) = trait_vis_map.get(&(def.id.crate_dir.clone(), trait_name.clone())) {
+                def.visibility = tvis.clone();
+            }
+        } else if let Some(self_ty) = &def.impl_self_ty
+            && let Some(svis) = struct_vis_map.get(&(def.id.crate_dir.clone(), self_ty.clone()))
+        {
+            def.visibility = visibility_more_restrictive(&def.visibility, svis);
+        }
+    }
+}
+
+/// Parse `[dependencies]` in each scanned crate's `Cargo.toml` and compute the
+/// transitive workspace crate dependency graph so cross-crate `pub` edges only
+/// follow real Cargo dependency edges.
+fn load_workspace_crate_transitive_deps(
+    workspace_crates: &std::path::Path,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut direct: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(workspace_crates) else {
+        return direct;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let manifest_path = path.join("Cargo.toml");
+        let Ok(source) = std::fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Ok(cargo) = toml::from_str::<toml::Value>(&source) else {
+            continue;
+        };
+        let Some(crate_dir) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let mut deps = BTreeSet::new();
+        if let Some(table) = cargo.get("dependencies").and_then(toml::Value::as_table) {
+            for (dep_key, dep_val) in table {
+                let pkg = dep_val
+                    .as_table()
+                    .and_then(|t| t.get("package"))
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(dep_key.as_str());
+                deps.insert(pkg.to_owned());
+            }
+        }
+        if let Some(targets) = cargo.get("target").and_then(toml::Value::as_table) {
+            for target_cfg in targets.values() {
+                if let Some(table) = target_cfg
+                    .get("dependencies")
+                    .and_then(toml::Value::as_table)
+                {
+                    for (dep_key, dep_val) in table {
+                        let pkg = dep_val
+                            .as_table()
+                            .and_then(|t| t.get("package"))
+                            .and_then(toml::Value::as_str)
+                            .unwrap_or(dep_key.as_str());
+                        deps.insert(pkg.to_owned());
+                    }
+                }
+            }
+        }
+        direct.insert(crate_dir.to_owned(), deps);
+    }
+
+    let mut transitive: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for crate_dir in direct.keys() {
+        let mut visited = BTreeSet::new();
+        let mut queue: VecDeque<String> = VecDeque::new();
+        if let Some(deps) = direct.get(crate_dir) {
+            for dep in deps {
+                if visited.insert(dep.clone()) {
+                    queue.push_back(dep.clone());
+                }
+            }
+        }
+        while let Some(cur) = queue.pop_front() {
+            if let Some(deps) = direct.get(&cur) {
+                for dep in deps {
+                    if visited.insert(dep.clone()) {
+                        queue.push_back(dep.clone());
+                    }
+                }
+            }
+        }
+        transitive.insert(crate_dir.clone(), visited);
+    }
+    transitive
+}
+
+/// Collect all concrete `Self` types implementing each scanned trait.
+fn collect_trait_impl_types(defs: &[FnDefMeta]) -> BTreeMap<String, BTreeSet<String>> {
+    let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for def in defs {
+        if let (Some(trait_name), Some(self_ty)) = (&def.impl_trait_name, &def.impl_self_ty) {
+            map.entry(trait_name.clone())
+                .or_default()
+                .insert(self_ty.clone());
+        }
+    }
+    map
+}
+
+/// Merge one scanned file's field-type candidates and struct/trait visibilities
+/// into the crate-wide maps, always widening visibility on same-crate name
+/// collisions so callers are never over-restricted.
+fn merge_scan_type_maps(
+    crate_dir: &str,
+    struct_field_types: Vec<(String, String)>,
+    struct_vis: Vec<(String, VisibilityScope)>,
+    trait_vis: Vec<(String, VisibilityScope)>,
+    field_type_candidates: &mut BTreeMap<(String, String), BTreeSet<String>>,
+    struct_vis_map: &mut BTreeMap<(String, String), VisibilityScope>,
+    trait_vis_map: &mut BTreeMap<(String, String), VisibilityScope>,
+) {
+    for (field, ty) in struct_field_types {
+        field_type_candidates
+            .entry((crate_dir.to_owned(), field))
+            .or_default()
+            .insert(ty);
+    }
+    for (struct_name, vis) in struct_vis {
+        struct_vis_map
+            .entry((crate_dir.to_owned(), struct_name))
+            .and_modify(|existing| {
+                if visibility_more_restrictive(existing, &vis) == *existing {
+                    *existing = vis.clone();
+                }
+            })
+            .or_insert(vis);
+    }
+    for (trait_name, vis) in trait_vis {
+        trait_vis_map
+            .entry((crate_dir.to_owned(), trait_name))
+            .and_modify(|existing| {
+                if visibility_more_restrictive(existing, &vis) == *existing {
+                    *existing = vis.clone();
+                }
+            })
+            .or_insert(vis);
+    }
+}
+
+/// Disambiguate a call edge against a candidate definition using Rust's own
+/// `syn::Visibility` privacy rules, Cargo crate reachability, `(is_method,
+/// arg_count)`, and AST receiver types.
+fn call_edge_matches_def(
+    edge: &CallEdge,
+    target: &FnId,
+    def_by_id: &BTreeMap<FnId, Vec<&FnDefMeta>>,
+    field_type_candidates: &BTreeMap<(String, String), BTreeSet<String>>,
+    trait_vis_map: &BTreeMap<(String, String), VisibilityScope>,
+    trait_impl_types: &BTreeMap<String, BTreeSet<String>>,
+    crate_deps: &BTreeMap<String, BTreeSet<String>>,
+) -> bool {
+    let Some(defs) = def_by_id.get(target) else {
+        return true;
+    };
+    defs.iter().any(|d| {
+        if d.is_method != edge.is_method || d.param_count != edge.arg_count {
+            return false;
+        }
+        if edge.receiver_is_self
+            && edge.caller_impl_self_ty.is_some()
+            && edge.caller_impl_self_ty != d.impl_self_ty
+        {
+            return false;
+        }
+        if d.impl_trait_name.is_none()
+            && let (Some(edge_ty), Some(def_ty)) = (&edge.receiver_ty, &d.impl_self_ty)
+            && edge_ty != def_ty
+        {
+            return false;
+        }
+        if d.impl_trait_name.is_none()
+            && let (Some(field), Some(def_ty)) = (&edge.receiver_field, &d.impl_self_ty)
+            && let Some(cands) =
+                field_type_candidates.get(&(edge.caller_crate.clone(), field.clone()))
+            && !cands.contains("*")
+            && !cands.iter().any(|c| c.len() == 1)
+            && !cands.contains(def_ty)
+        {
+            return false;
+        }
+        if let Some(trait_name) = &d.impl_trait_name
+            && trait_vis_map.contains_key(&(d.id.crate_dir.clone(), trait_name.clone()))
+            && let Some(field) = &edge.receiver_field
+            && let Some(cands) =
+                field_type_candidates.get(&(edge.caller_crate.clone(), field.clone()))
+            && !cands.contains("*")
+            && !cands.iter().any(|c| c.len() == 1)
+            && !cands.contains(&format!("dyn:{trait_name}"))
+            && !cands.contains(&format!("impl:{trait_name}"))
+            && let Some(impls) = trait_impl_types.get(trait_name)
+            && !impls.iter().any(|i| i.len() == 1)
+            && !cands.iter().any(|c| impls.contains(c))
+        {
+            return false;
+        }
+        match &d.visibility {
+            VisibilityScope::SameFile => {
+                edge.caller_crate == d.id.crate_dir && edge.caller_rel_path == d.id.rel_path
+            }
+            VisibilityScope::ParentMod => {
+                edge.caller_crate == d.id.crate_dir
+                    && path_within_mod_prefix(
+                        &edge.caller_rel_path,
+                        &parent_mod_prefix(&d.id.rel_path),
+                    )
+            }
+            VisibilityScope::InModTail(tail) => {
+                edge.caller_crate == d.id.crate_dir
+                    && rel_path_in_mod_tail(&edge.caller_rel_path, tail)
+            }
+            VisibilityScope::SameCrate => edge.caller_crate == d.id.crate_dir,
+            VisibilityScope::AnyCrate => {
+                // Only require `caller_crate` to depend on `d.id.crate_dir` for
+                // free functions, inherent methods, and traits defined inside
+                // `d.id.crate_dir`. Cross-crate trait impls under dependency
+                // inversion (e.g. `neovm-eval` calling `&dyn ImageCatalog`
+                // implemented in `neomacs`) flow in the opposite Cargo direction.
+                let trait_defined_externally = d.impl_trait_name.as_ref().is_some_and(|t| {
+                    !trait_vis_map.contains_key(&(d.id.crate_dir.clone(), t.clone()))
+                });
+                trait_defined_externally
+                    || edge.caller_crate == d.id.crate_dir
+                    || crate_deps
+                        .get(&edge.caller_crate)
+                        .is_none_or(|deps| deps.contains(&d.id.crate_dir))
+            }
+        }
+    })
+}
+
+/// Scans `crates/neomacs/src`, `crates/neomacs-display-runtime/src`,
+/// `crates/neomacs-renderer-wgpu/src`, and `crates/neovm-display/src` to
+/// discover every `impl DisplayHost` method that directly or transitively
+/// invokes a blocking wait primitive.
 fn scan_frontend_display_host_blocking_methods() -> Vec<(String, usize, String)> {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace_crates = manifest_dir
         .parent()
         .expect("crates/neovm-core has parent crates/");
     let mut files = Vec::new();
-    for crate_dir in ["neomacs", "neomacs-display-runtime", "neovm-display"] {
+    for crate_dir in [
+        "neomacs",
+        "neomacs-display-runtime",
+        "neomacs-renderer-wgpu",
+        "neovm-display",
+    ] {
         let src = workspace_crates.join(crate_dir).join("src");
         if src.is_dir() {
             collect_rs_files_in_dir(&src, &src, crate_dir, &mut files);
@@ -2071,21 +2318,40 @@ fn scan_frontend_display_host_blocking_methods() -> Vec<(String, usize, String)>
     let mut sites = Vec::new();
     let mut edges = Vec::new();
     let mut defs = Vec::new();
+    let mut field_type_candidates: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut struct_vis_map: BTreeMap<(String, String), VisibilityScope> = BTreeMap::new();
+    let mut trait_vis_map: BTreeMap<(String, String), VisibilityScope> = BTreeMap::new();
     for (crate_dir, rel, path) in files {
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
         let ast = syn::parse_file(&text)
             .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
         let mut scan = BlockingWaitScan {
-            crate_dir,
+            crate_dir: crate_dir.clone(),
             rel_path: rel,
             ..Default::default()
         };
         scan.visit_file(&ast);
+        merge_scan_type_maps(
+            &crate_dir,
+            scan.struct_field_types,
+            scan.struct_vis,
+            scan.trait_vis,
+            &mut field_type_candidates,
+            &mut struct_vis_map,
+            &mut trait_vis_map,
+        );
         sites.extend(scan.sites);
         edges.extend(scan.edges);
         defs.extend(scan.fn_defs);
     }
+
+    refine_def_visibilities(&mut defs, &struct_vis_map, &trait_vis_map);
+    let workspace_crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates/neovm-core has parent crates/");
+    let crate_deps = load_workspace_crate_transitive_deps(workspace_crates);
+    let trait_impl_types = collect_trait_impl_types(&defs);
 
     let mut def_by_id: BTreeMap<FnId, Vec<&FnDefMeta>> = BTreeMap::new();
     for def in &defs {
@@ -2138,12 +2404,15 @@ fn scan_frontend_display_host_blocking_methods() -> Vec<(String, usize, String)>
                 if edge.inside_spawned_thread || edge.non_blocking_proven {
                     continue;
                 }
-                let matches_arity = def_by_id.get(&callee_id).is_none_or(|meta_list| {
-                    meta_list
-                        .iter()
-                        .any(|d| d.is_method == edge.is_method && d.param_count == edge.arg_count)
-                });
-                if !matches_arity {
+                if !call_edge_matches_def(
+                    edge,
+                    &callee_id,
+                    &def_by_id,
+                    &field_type_candidates,
+                    &trait_vis_map,
+                    &trait_impl_types,
+                    &crate_deps,
+                ) {
                     continue;
                 }
                 let caller_id = FnId {
@@ -2153,7 +2422,10 @@ fn scan_frontend_display_host_blocking_methods() -> Vec<(String, usize, String)>
                     fn_name: edge.caller_fn.clone(),
                 };
                 if visited.insert(caller_id.clone()) {
-                    queue.push_back((caller_id, cause.clone()));
+                    queue.push_back((
+                        caller_id,
+                        format!("{cause} <- {}::{}", edge.caller_rel_path, edge.caller_fn),
+                    ));
                 }
             }
         }
