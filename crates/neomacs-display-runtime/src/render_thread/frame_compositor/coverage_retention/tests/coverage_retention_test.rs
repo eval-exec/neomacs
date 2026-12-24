@@ -436,6 +436,7 @@ fn auxiliary_accepts_self_closed_additive_resources_without_modifying_base() {
         space_advance_px: 10.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
     let enriched = surface_with_coverage_edit(7, 3, 1, |cov| {
         let mut face = Face::new(additive_face);
@@ -567,6 +568,7 @@ fn auxiliary_rejects_mismatched_face_or_font_key_id_and_revokes_previous() {
         space_advance_px: 10.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
 
     let base_font_id = ResolvedFontId(1);
@@ -669,6 +671,7 @@ fn auxiliary_realized_gui_frame_refuses_unresolved_additive_face_and_accepts_res
         space_advance_px: 10.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
 
     let base_face_id = FaceId::new(0);
@@ -900,6 +903,7 @@ fn auxiliary_asymmetric_realized_fonts_rejects_unresolved_additive_face_and_revo
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
 
     let resolved_face_id = FaceId::new(77);
@@ -953,6 +957,7 @@ fn primary_refresh_rejects_incompatible_or_unresolved_surfaces_and_revokes_previ
         space_advance_px: 10.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
 
     let base_face_id = FaceId::new(0);

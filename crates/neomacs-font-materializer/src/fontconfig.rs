@@ -811,6 +811,74 @@ unsafe fn catalog_file_face(pattern: *mut fc::FcPattern) -> Option<(PathBuf, u32
     }
 }
 
+/// The display protocol carries one face's pattern policy from layout to the
+/// renderer ([`neomacs_display_protocol::FaceRasterPolicy`]); these convert it
+/// to and from the policy [`FontconfigContext`] prepares.
+impl FontRenderOptions {
+    /// This face's pattern policy in the display protocol's terms. Only a
+    /// prepared pattern policy has one: a PGTK-merged policy already carries
+    /// a surface and must not reach a renderer that merges its own.
+    pub fn pattern_policy(self) -> Option<neomacs_display_protocol::FontconfigPatternPolicy> {
+        use neomacs_display_protocol::{PatternHintStyle, PatternLcdFilter, PatternLcdLayout};
+        let MetricPolicy::Pattern(mode) = self.metrics_mode else {
+            return None;
+        };
+        // `prepare_options` derives both from one `rgba` value.
+        let lcd_layout = match (mode, self.horizontal_lcd) {
+            (FontMetricMode::Alpha, true) => PatternLcdLayout::Unknown,
+            (FontMetricMode::Alpha, false) => PatternLcdLayout::None,
+            (FontMetricMode::HorizontalSubpixel, _) => PatternLcdLayout::Horizontal,
+            (FontMetricMode::VerticalSubpixel, _) => PatternLcdLayout::Vertical,
+        };
+        Some(neomacs_display_protocol::FontconfigPatternPolicy {
+            hint_style: match self.hinting {
+                Hinting::None => PatternHintStyle::None,
+                Hinting::Slight => PatternHintStyle::Slight,
+                Hinting::Medium => PatternHintStyle::Medium,
+                Hinting::Full => PatternHintStyle::Full,
+            },
+            antialias: self.antialias,
+            autohint: self.autohint,
+            lcd_layout,
+            lcd_filter: match self.lcd_filter {
+                Filter::None => PatternLcdFilter::None,
+                Filter::Default => PatternLcdFilter::Default,
+                Filter::Light => PatternLcdFilter::Light,
+                Filter::Legacy => PatternLcdFilter::Legacy,
+            },
+        })
+    }
+
+    /// The prepared policy POLICY describes.
+    pub fn from_pattern_policy(policy: neomacs_display_protocol::FontconfigPatternPolicy) -> Self {
+        use neomacs_display_protocol::{PatternHintStyle, PatternLcdFilter, PatternLcdLayout};
+        let (horizontal_lcd, mode) = match policy.lcd_layout {
+            PatternLcdLayout::Unknown => (true, FontMetricMode::Alpha),
+            PatternLcdLayout::None => (false, FontMetricMode::Alpha),
+            PatternLcdLayout::Horizontal => (true, FontMetricMode::HorizontalSubpixel),
+            PatternLcdLayout::Vertical => (false, FontMetricMode::VerticalSubpixel),
+        };
+        Self {
+            hinting: match policy.hint_style {
+                PatternHintStyle::None => Hinting::None,
+                PatternHintStyle::Slight => Hinting::Slight,
+                PatternHintStyle::Medium => Hinting::Medium,
+                PatternHintStyle::Full => Hinting::Full,
+            },
+            antialias: policy.antialias,
+            autohint: policy.autohint,
+            horizontal_lcd,
+            metrics_mode: MetricPolicy::Pattern(mode),
+            lcd_filter: match policy.lcd_filter {
+                PatternLcdFilter::None => Filter::None,
+                PatternLcdFilter::Default => Filter::Default,
+                PatternLcdFilter::Light => Filter::Light,
+                PatternLcdFilter::Legacy => Filter::Legacy,
+            },
+        }
+    }
+}
+
 impl FontRenderOptions {
     /// Cairo's FT merge gives explicit surface settings precedence, except
     /// that the font pattern's NONE values disable hinting, AA or filtering.

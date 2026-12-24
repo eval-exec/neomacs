@@ -26,6 +26,7 @@ pub(super) struct FontInstanceProperties {
     pub space_advance_px: f32,
     pub glyph_advance: ResolvedFontAdvance,
     pub spacing: Option<i32>,
+    pub raster_policy: neomacs_display_protocol::FaceRasterPolicy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -91,6 +92,7 @@ impl FontInstanceInterner {
                     space_advance_px: properties.space_advance_px,
                     glyph_advance: properties.glyph_advance,
                     spacing: properties.spacing,
+                    raster_policy: properties.raster_policy,
                 }
             })
             .clone()

@@ -346,3 +346,112 @@ fn exact_policy_lookup_retains_unsupported_rendering_refusals() {
         assert!(config.context().options_for_file(path, 0, 16.0).is_none());
     }
 }
+
+/// Every pattern policy the protocol can carry survives the trip through the
+/// prepared policy the renderer merges, and back.
+#[test]
+fn pattern_policies_round_trip_through_prepared_options() {
+    use neomacs_display_protocol::{
+        FontconfigPatternPolicy, PatternHintStyle, PatternLcdFilter, PatternLcdLayout,
+    };
+    let mut seen = 0;
+    for hint_style in [
+        PatternHintStyle::None,
+        PatternHintStyle::Slight,
+        PatternHintStyle::Medium,
+        PatternHintStyle::Full,
+    ] {
+        for lcd_layout in [
+            PatternLcdLayout::Unknown,
+            PatternLcdLayout::Horizontal,
+            PatternLcdLayout::Vertical,
+            PatternLcdLayout::None,
+        ] {
+            for lcd_filter in [
+                PatternLcdFilter::None,
+                PatternLcdFilter::Default,
+                PatternLcdFilter::Light,
+                PatternLcdFilter::Legacy,
+            ] {
+                for antialias in [false, true] {
+                    for autohint in [false, true] {
+                        let policy = FontconfigPatternPolicy {
+                            hint_style,
+                            antialias,
+                            autohint,
+                            lcd_layout,
+                            lcd_filter,
+                        };
+                        assert_eq!(
+                            FontRenderOptions::from_pattern_policy(policy).pattern_policy(),
+                            Some(policy)
+                        );
+                        seen += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(seen, 256);
+}
+
+/// A PGTK-merged policy already carries its surface: it has no pattern
+/// policy to hand a renderer that merges its own.
+#[test]
+fn a_pgtk_merged_policy_has_no_pattern_policy() {
+    let prepared =
+        FontRenderOptions::from_pattern_policy(neomacs_display_protocol::FontconfigPatternPolicy {
+            hint_style: neomacs_display_protocol::PatternHintStyle::Slight,
+            antialias: true,
+            autohint: false,
+            lcd_layout: neomacs_display_protocol::PatternLcdLayout::Horizontal,
+            lcd_filter: neomacs_display_protocol::PatternLcdFilter::Default,
+        });
+    assert!(prepared.pattern_policy().is_some());
+    assert_eq!(
+        prepared
+            .for_pgtk(SurfaceFontOptions::from_desktop_options(
+                neomacs_display_protocol::DesktopFontRenderOptions::default()
+            ))
+            .pattern_policy(),
+        None
+    );
+}
+
+/// Why a layout-resolved face must carry its own policy to the renderer:
+/// the renderer knows a pinned face only by its synthetic `neomacs-pin-N`
+/// family, so a `target="pattern"` rule that tests the face's real family
+/// (as GNU's `ftfont_entity_pattern` supplies it) never fires for a query
+/// built from the pinned face, while the exact file's query sees it.
+#[test]
+fn a_pinned_face_query_misses_rules_on_the_real_family() {
+    let path = neomacs_test_fonts::dejavu_2_37().mono_regular();
+    let config = Config::new(
+        path,
+        "<match target=\"pattern\"><test name=\"family\"><string>DejaVu Sans Mono</string></test>\
+         <edit name=\"antialias\" mode=\"assign\"><bool>false</bool></edit></match>",
+    );
+    let context = config.context();
+    let file_policy = context
+        .policy_for_file_with_weight(path, 0, 24.0, None)
+        .into_options()
+        .and_then(FontRenderOptions::pattern_policy)
+        .expect("the exact file has a pattern policy");
+    assert!(!file_policy.antialias, "the real family's rule applies");
+
+    let mut database = fontdb::Database::new();
+    database.load_font_file(path).expect("fixture font loads");
+    let mut pinned = database.faces().next().expect("fixture face").clone();
+    pinned.families = vec![(
+        "neomacs-pin-0".into(),
+        fontdb::Language::English_UnitedStates,
+    )];
+    let pinned_policy = context
+        .options_for_face(&pinned, 24.0)
+        .and_then(FontRenderOptions::pattern_policy)
+        .expect("the pinned face has a pattern policy");
+    assert!(
+        pinned_policy.antialias,
+        "the pinned handle hides the family the rule tests"
+    );
+}

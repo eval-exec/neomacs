@@ -3112,6 +3112,7 @@ fn resolved_fonts_survive_materialize_and_round_trip() {
             space_advance_px: 8.0,
             glyph_advance: Default::default(),
             spacing: None,
+            raster_policy: crate::FaceRasterPolicy::Unmatched,
         },
     );
 

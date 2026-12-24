@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use super::OutlinePolicy;
 use super::{
     AnyAtlasEntry, ComposedGlyphKey, FontconfigSubpixelOrder, GlyphAtlasError, GlyphCoverageBlend,
     GlyphKey, GlyphPixelKind, RasterizeResult, SampledSubGlyph, SingleCharGlyph, SubGlyph,
@@ -333,6 +335,7 @@ fn renderer_reopens_the_exact_physical_bitmap_strike_without_rescaling() {
         space_advance_px: metrics.space_advance_px,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
 
     let mut cache = BitmapFontReplayCache::new().expect("renderer bitmap replay cache");
@@ -481,6 +484,7 @@ fn cached_face_font_identity_matches_direct_lookup_across_ascii_fallback_and_col
                 space_advance_px: 8.0,
                 glyph_advance: Default::default(),
                 spacing: None,
+                raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
             },
         );
     }
@@ -658,7 +662,14 @@ fn macos_atlas_uses_native_monaco_masks() {
             .rasterize(&font, &name, key, &[], FontSynthesis::None)
             .unwrap();
         let actual = atlas
-            .render_cache_key_image(key, false, &[], FontSynthesis::None)
+            .render_cache_key_image(
+                key,
+                false,
+                &[],
+                FontSynthesis::None,
+                #[cfg(target_os = "linux")]
+                OutlinePolicy::Unresolved,
+            )
             .unwrap();
         assert_eq!(actual.content, super::RasterContent::Mask);
         assert!(
@@ -677,7 +688,14 @@ fn macos_atlas_uses_native_monaco_masks() {
         let mut synthetic = key;
         synthetic.flags = cosmic_text::CacheKeyFlags::FAKE_ITALIC;
         let slanted = atlas
-            .render_cache_key_image(synthetic, false, &[], FontSynthesis::None)
+            .render_cache_key_image(
+                synthetic,
+                false,
+                &[],
+                FontSynthesis::None,
+                #[cfg(target_os = "linux")]
+                OutlinePolicy::Unresolved,
+            )
             .expect("fake italic renders natively through CoreText/CoreGraphics");
         assert!(slanted.data.iter().any(|&p| p > 0));
         assert_ne!(
@@ -734,6 +752,7 @@ fn macos_resolved_cluster_applies_backing_scale() {
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
     atlas.install_frame_fonts(
         &Default::default(),
@@ -985,6 +1004,7 @@ fn renderer_keeps_missing_ascii_on_primary_font() {
         space_advance_px: 5.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
     atlas.install_frame_fonts(
         &Default::default(),
@@ -1097,6 +1117,7 @@ fn renderer_replays_named_instance_weight_on_the_exact_raw_face() {
         space_advance_px: 0.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
 
     let attrs = atlas
@@ -1122,7 +1143,14 @@ fn renderer_replays_named_instance_weight_on_the_exact_raw_face() {
     assert_eq!(cache_key.font_weight.0, 700);
     assert!(
         atlas
-            .render_cache_key_image(cache_key, false, &[], FontSynthesis::None)
+            .render_cache_key_image(
+                cache_key,
+                false,
+                &[],
+                FontSynthesis::None,
+                #[cfg(target_os = "linux")]
+                OutlinePolicy::Unresolved
+            )
             .is_some()
     );
 }
@@ -1153,6 +1181,7 @@ fn renderer_exact_attrs_reject_an_unopenable_identity() {
         space_advance_px: 0.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
 
     assert!(atlas.exact_attrs_for_resolved_font(&font).is_none());
@@ -1186,6 +1215,7 @@ fn renderer_replays_the_same_decoded_woff_face_as_layout() {
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
     atlas.install_frame_fonts(
         &Default::default(),
@@ -1263,6 +1293,7 @@ fn renderer_replays_a_native_memory_asset_in_its_own_font_system() {
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
     atlas.install_frame_fonts(
         &Default::default(),
@@ -1299,7 +1330,14 @@ fn renderer_replays_a_native_memory_asset_in_its_own_font_system() {
     ));
     assert!(
         atlas
-            .render_cache_key_image(cache_key, false, &[], FontSynthesis::None)
+            .render_cache_key_image(
+                cache_key,
+                false,
+                &[],
+                FontSynthesis::None,
+                #[cfg(target_os = "linux")]
+                OutlinePolicy::Unresolved
+            )
             .is_some()
     );
 }
@@ -1332,6 +1370,7 @@ fn reused_resolved_font_id_invalidates_renderer_identity_caches() {
             space_advance_px: 0.0,
             glyph_advance: Default::default(),
             spacing: None,
+            raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
         }
     };
     let mut first = ResolvedFontTable::default();
@@ -1396,6 +1435,7 @@ fn install_colrv1_memory_face(atlas: &mut WgpuGlyphAtlas) -> (ResolvedFontId, Re
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
     let mut fonts = ResolvedFontTable::default();
     fonts.insert(id, font.clone());
@@ -1488,6 +1528,7 @@ fn install_nabla_memory_face(
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
     let mut fonts = ResolvedFontTable::default();
     fonts.insert(resolved_id, font.clone());
@@ -1567,7 +1608,14 @@ fn colrv1_memory_asset_paints_through_the_color_stage() {
     );
 
     // The bug: Swash cannot paint this face's emoji glyphs at all.
-    let swash_only = atlas.render_cache_key_image(cache_key, false, &[], FontSynthesis::None);
+    let swash_only = atlas.render_cache_key_image(
+        cache_key,
+        false,
+        &[],
+        FontSynthesis::None,
+        #[cfg(target_os = "linux")]
+        OutlinePolicy::Unresolved,
+    );
     assert!(
         swash_only
             .as_ref()
@@ -1762,6 +1810,7 @@ fn mask_glyph_identities_ignore_the_foreground() {
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
     let mut fonts = ResolvedFontTable::default();
     fonts.insert(color_id, atlas.frame_fonts.get(&color_id).unwrap().clone());
@@ -1874,6 +1923,7 @@ fn outline_variation_coords_route_pinned_primary_and_isolate_shaped_fallback() {
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     };
 
     atlas.frame_fonts.insert(
@@ -1973,13 +2023,34 @@ fn macos_synthetic_styles_render_through_core_graphics() {
     let ink =
         |image: &super::RasterGlyphImage| image.data.iter().map(|&p| u64::from(p)).sum::<u64>();
     let upright = atlas
-        .render_cache_key_image(key, false, &[], FontSynthesis::None)
+        .render_cache_key_image(
+            key,
+            false,
+            &[],
+            FontSynthesis::None,
+            #[cfg(target_os = "linux")]
+            OutlinePolicy::Unresolved,
+        )
         .expect("upright glyph");
     let bold = atlas
-        .render_cache_key_image(key, false, &[], FontSynthesis::Bold)
+        .render_cache_key_image(
+            key,
+            false,
+            &[],
+            FontSynthesis::Bold,
+            #[cfg(target_os = "linux")]
+            OutlinePolicy::Unresolved,
+        )
         .expect("synthetic bold glyph");
     let italic = atlas
-        .render_cache_key_image(key, false, &[], FontSynthesis::Italic)
+        .render_cache_key_image(
+            key,
+            false,
+            &[],
+            FontSynthesis::Italic,
+            #[cfg(target_os = "linux")]
+            OutlinePolicy::Unresolved,
+        )
         .expect("synthetic italic glyph");
     let mut reference = super::macos::NativeRasterizer::default();
     assert_eq!(

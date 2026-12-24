@@ -133,6 +133,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::None,
+            OutlinePolicy::Unresolved,
         )
         .expect("variable font regular must rasterize natively via FreeType");
     let bold = rasterizer
@@ -143,6 +144,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::None,
+            OutlinePolicy::Unresolved,
         )
         .expect("variable font bold must rasterize natively via FreeType");
     let explicit_bold = rasterizer
@@ -153,6 +155,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[FontVariationCoord::try_new(u32::from_be_bytes(*b"wght"), 700.0).unwrap()],
             FontSynthesis::None,
+            OutlinePolicy::Unresolved,
         )
         .expect("explicit wght=700 must rasterize natively via FreeType");
     let oblique = rasterizer
@@ -163,6 +166,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::None,
+            OutlinePolicy::Unresolved,
         )
         .expect("variable font FAKE_ITALIC must rasterize natively via FreeType");
 
@@ -202,6 +206,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::Bold,
+            OutlinePolicy::Unresolved,
         )
         .expect("synthetic bold at normal weight");
     let synth_bold_heavy = rasterizer
@@ -212,6 +217,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::Bold,
+            OutlinePolicy::Unresolved,
         )
         .expect("synthetic bold at bold weight");
     assert_eq!(
@@ -256,6 +262,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::None,
+            OutlinePolicy::Unresolved,
         )
         .expect("static upright must rasterize natively");
     let static_fake_italic = rasterizer
@@ -266,6 +273,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::None,
+            OutlinePolicy::Unresolved,
         )
         .expect("static FAKE_ITALIC must rasterize natively");
     let static_synth_italic = rasterizer
@@ -276,6 +284,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::Italic,
+            OutlinePolicy::Unresolved,
         )
         .expect("static FontSynthesis::Italic must rasterize natively");
     let static_synth_bold = rasterizer
@@ -286,6 +295,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::Bold,
+            OutlinePolicy::Unresolved,
         )
         .expect("static FontSynthesis::Bold must rasterize natively");
     let static_synth_bold_italic = rasterizer
@@ -296,6 +306,7 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
             GlyphRenderMode::Alpha,
             &[],
             FontSynthesis::BoldItalic,
+            OutlinePolicy::Unresolved,
         )
         .expect("static FontSynthesis::BoldItalic must rasterize natively");
 
@@ -322,4 +333,75 @@ fn linux_native_rasterizes_variable_font_weights_and_synthetic_styles() {
         ink(&static_synth_italic)
     );
     assert_ne!(static_synth_bold_italic.data, static_synth_bold.data);
+}
+
+/// A layout-resolved face draws with the policy its record carries, never a
+/// match the renderer runs itself: a record whose pattern disables
+/// antialiasing yields a monochrome mask though the system match for this
+/// face would not, and a record with no pattern policy leaves the outline to
+/// Swash, which drew the tables layout measured.
+#[test]
+fn resolved_faces_rasterize_with_their_record_policy() {
+    use cosmic_text::{FontSystem, SubpixelBin};
+    use neomacs_display_protocol::{
+        FaceRasterPolicy, FontconfigPatternPolicy, PatternHintStyle, PatternLcdFilter,
+        PatternLcdLayout,
+    };
+
+    let mut db = fontdb::Database::new();
+    db.load_font_file(neomacs_test_fonts::dejavu_2_37().mono_regular())
+        .expect("fixture font loads");
+    let mut system = FontSystem::new_with_locale_and_db("en-US".into(), db);
+    let id = system.db().faces().next().expect("fixture face").id;
+    let info = system.db().face(id).unwrap().clone();
+    let font = system.get_font(id, fontdb::Weight::NORMAL).unwrap();
+    let key = CacheKey {
+        font_id: id,
+        glyph_id: font.as_swash().charmap().map('a'),
+        font_size_bits: 24.0f32.to_bits(),
+        x_bin: SubpixelBin::Zero,
+        y_bin: SubpixelBin::Zero,
+        font_weight: fontdb::Weight::NORMAL,
+        flags: CacheKeyFlags::empty(),
+    };
+    let record = |antialias| {
+        OutlinePolicy::Resolved(FaceRasterPolicy::Fontconfig(FontconfigPatternPolicy {
+            hint_style: PatternHintStyle::Slight,
+            antialias,
+            autohint: false,
+            lcd_layout: PatternLcdLayout::None,
+            lcd_filter: PatternLcdFilter::Default,
+        }))
+    };
+    let mut rasterizer = NativeRasterizer::default();
+    let mut rasterize = |policy| {
+        rasterizer.rasterize(
+            &font,
+            &info,
+            key,
+            GlyphRenderMode::Alpha,
+            &[],
+            FontSynthesis::None,
+            policy,
+        )
+    };
+    let has_partial_coverage =
+        |image: &RasterGlyphImage| image.data.iter().any(|&b| b != 0 && b != 255);
+
+    let gray = rasterize(record(true)).expect("antialiased record rasterizes natively");
+    assert!(has_partial_coverage(&gray), "an antialiased mask has edges");
+    let mono = rasterize(record(false)).expect("monochrome record rasterizes natively");
+    assert!(mono.data.contains(&255), "the mask has ink");
+    assert!(
+        !has_partial_coverage(&mono),
+        "the record's antialias=false wins over the system match"
+    );
+    assert!(
+        rasterize(OutlinePolicy::Resolved(FaceRasterPolicy::Unmatched)).is_none(),
+        "a record without a pattern policy is Swash's to draw"
+    );
+    assert!(
+        rasterizer.options.is_empty(),
+        "resolved faces never run the renderer's own match"
+    );
 }

@@ -97,3 +97,12 @@ pub(in super::super) fn probe_opened_font_ascii_advances(
 ) -> Option<Arc<DeviceAsciiAdvances>> {
     None
 }
+
+/// No native rasterizer reads a pattern policy here.
+pub(in super::super) fn face_raster_policy(
+    _resolver: &FontResolver,
+    _identity: &ResolvedFontIdentity,
+    _size: crate::font_backend::FontSelectionSize,
+) -> neomacs_display_protocol::FaceRasterPolicy {
+    neomacs_display_protocol::FaceRasterPolicy::Unmatched
+}

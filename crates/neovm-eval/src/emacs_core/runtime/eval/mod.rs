@@ -3296,6 +3296,7 @@ pub(crate) fn test_resolved_opened_font(
             space_advance_px: metrics.space_width as f32,
             glyph_advance: Default::default(),
             spacing: None,
+            raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
         },
         foundry: foundry.map(neovm_value::heap_types::LispString::from_utf8),
         slant,

@@ -300,6 +300,19 @@ pub fn glyph_font_identity(face: Option<&Face>) -> u64 {
     hasher.finish()
 }
 
+/// Where one outline's rasterization policy comes from. Only the FreeType
+/// rasterizer reads one; CoreText and DirectWrite own their options.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutlinePolicy {
+    /// A layout-resolved face: the policy its record carries, which layout
+    /// measured the face with.
+    Resolved(neomacs_display_protocol::FaceRasterPolicy),
+    /// A glyph no layout record backs (UI overlays, shaped fallback runs):
+    /// the renderer chose this face and matches its policy itself.
+    Unresolved,
+}
+
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 enum GlyphRenderMode {
     Alpha,
@@ -1770,6 +1783,7 @@ impl WgpuGlyphAtlas {
         enable_subpixel: bool,
         explicit_variations: &[neomacs_display_protocol::font::FontVariationCoord],
         synthesis: FontSynthesis,
+        #[cfg(target_os = "linux")] policy: OutlinePolicy,
     ) -> Option<RasterGlyphImage> {
         let render_mode = self.render_mode(enable_subpixel);
         let font = self
@@ -1793,6 +1807,7 @@ impl WgpuGlyphAtlas {
                 render_mode,
                 explicit_variations,
                 synthesis,
+                policy,
             )
         {
             return Some(image);
@@ -1930,6 +1945,8 @@ impl WgpuGlyphAtlas {
         );
         let variation_coords = self.outline_variation_coords(resolved);
         let synthesis = self.outline_synthesis(resolved);
+        #[cfg(target_os = "linux")]
+        let policy = self.outline_policy(resolved);
         match color {
             Ok(Some(image)) => Ok(image),
             Ok(None) => self
@@ -1938,6 +1955,8 @@ impl WgpuGlyphAtlas {
                     enable_subpixel,
                     variation_coords.as_slice(),
                     synthesis,
+                    #[cfg(target_os = "linux")]
+                    policy,
                 )
                 .ok_or(GlyphAtlasError::RasterizeFailed),
             Err(error) => {
@@ -1946,6 +1965,8 @@ impl WgpuGlyphAtlas {
                     enable_subpixel,
                     variation_coords.as_slice(),
                     synthesis,
+                    #[cfg(target_os = "linux")]
+                    policy,
                 );
                 match fallback {
                     Some(image) if image.has_ink() == Ok(true) => Ok(image),
@@ -1953,6 +1974,17 @@ impl WgpuGlyphAtlas {
                 }
             }
         }
+    }
+
+    /// The rasterization policy of a layout-resolved face's outlines. Shaped
+    /// fallback runs (`resolved == None`) draw a face the renderer chose.
+    #[cfg(target_os = "linux")]
+    fn outline_policy(&self, resolved: Option<ResolvedFontId>) -> OutlinePolicy {
+        resolved
+            .and_then(|resolved_id| self.frame_fonts.get(&resolved_id))
+            .map_or(OutlinePolicy::Unresolved, |font| {
+                OutlinePolicy::Resolved(font.raster_policy)
+            })
     }
 
     /// Styles the driver synthesizes for a layout-resolved face. Shaped

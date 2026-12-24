@@ -2650,6 +2650,7 @@ fn opened_font_retains_exact_backend_identity_and_variations() {
                 space_advance_px: 9.0,
                 glyph_advance: Default::default(),
                 spacing: None,
+                raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
             },
             foundry: Some(LispString::from_utf8("TEST")),
             slant: FontSlant::Normal,

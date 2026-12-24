@@ -26,6 +26,7 @@ fn sample_font(id: u32) -> ResolvedFont {
         space_advance_px: 8.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: crate::FaceRasterPolicy::Unmatched,
     }
 }
 

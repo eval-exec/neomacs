@@ -567,6 +567,7 @@ fn setup_composition_query_fixture(
                         space_advance_px: 8.0,
                         glyph_advance: Default::default(),
                         spacing: None,
+                        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
                     },
                     foundry: None,
                     slant: neovm_core::face::FontSlant::Normal,

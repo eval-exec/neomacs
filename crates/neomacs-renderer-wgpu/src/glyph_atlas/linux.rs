@@ -8,9 +8,10 @@
 use super::variations::{
     ResolvedAxisCoord, WeightFallback, extract_swash_variation_axes, resolve_variation_coords,
 };
-use super::{GlyphRenderMode, RasterContent, RasterGlyphImage};
+use super::{GlyphRenderMode, OutlinePolicy, RasterContent, RasterGlyphImage};
 use cosmic_text::{CacheKey, CacheKeyFlags, Font};
 use freetype::{Face, Library, Matrix, RenderMode, Vector, bitmap::PixelMode, ffi};
+use neomacs_display_protocol::FaceRasterPolicy;
 use neomacs_display_protocol::font::{FontSynthesis, FontVariationCoord};
 use neomacs_font_materializer::fontconfig::{
     FontRenderMode, FontRenderOptions as RenderOptions, FontconfigContext, SurfaceFontOptions,
@@ -189,6 +190,8 @@ pub(super) struct NativeRasterizer {
     // Variable instances are cached per resolved axis coordinate set so
     // alternating weights (e.g. Regular/Bold) never re-run FT_Set_Var_Design_Coordinates.
     faces: FxHashMap<FreeTypeFaceKey, Option<OpenedFace>>,
+    /// Policies of faces the renderer chose itself ([`OutlinePolicy::Unresolved`]);
+    /// a layout-resolved face's record carries its own.
     options: FxHashMap<(fontdb::ID, u32), Option<RenderOptions>>,
     surface_options: SurfaceFontOptions,
 }
@@ -232,6 +235,7 @@ impl NativeRasterizer {
         mode: GlyphRenderMode,
         explicit_variations: &[FontVariationCoord],
         synthesis: FontSynthesis,
+        policy: OutlinePolicy,
     ) -> Option<RasterGlyphImage> {
         let swash_face = source.as_swash();
         // Pixel fonts and embedded bitmap/color artwork tables keep their
@@ -257,11 +261,22 @@ impl NativeRasterizer {
             explicit_variations,
             plan.weight_fallback(key.font_weight.0),
         );
-        let options = *self
-            .options
-            .entry((key.font_id, key.font_size_bits))
-            .or_insert_with(|| FontconfigContext::system()?.options_for_face(info, size))
-            .as_ref()?;
+        let options = match policy {
+            // The policy layout measured this face with. Its match saw the
+            // face's own family and file; a query built here would see only
+            // the pinned `neomacs-pin-N` handle.
+            OutlinePolicy::Resolved(FaceRasterPolicy::Fontconfig(pattern)) => {
+                RenderOptions::from_pattern_policy(pattern)
+            }
+            // Layout measured this face from its tables; Swash draws it the
+            // same way.
+            OutlinePolicy::Resolved(FaceRasterPolicy::Unmatched) => return None,
+            OutlinePolicy::Unresolved => *self
+                .options
+                .entry((key.font_id, key.font_size_bits))
+                .or_insert_with(|| FontconfigContext::system()?.options_for_face(info, size))
+                .as_ref()?,
+        };
         let options = options.for_surface(self.surface_options);
         let library = self.library.as_ref()?;
         let face_key = FreeTypeFaceKey {

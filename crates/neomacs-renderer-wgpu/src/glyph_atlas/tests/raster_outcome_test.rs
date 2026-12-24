@@ -21,6 +21,7 @@ fn fixture_font(file: &std::path::Path, family: &str) -> ResolvedFont {
         space_advance_px: 5.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     }
 }
 
@@ -318,4 +319,43 @@ fn empty_and_failed_outcomes_reset_with_scale_and_font_catalog() {
     );
     assert!(atlas.non_drawing_cache.is_empty());
     assert!(atlas.non_drawing_composed_cache.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn outline_policy_follows_the_installed_record() {
+    use neomacs_display_protocol::{
+        FaceRasterPolicy, FontconfigPatternPolicy, PatternHintStyle, PatternLcdFilter,
+        PatternLcdLayout,
+    };
+    let (_, _, mut atlas) = super::tests::try_test_device_and_atlas()
+        .expect("the renderer's raster policy seam requires a real GPU adapter");
+    let pattern = FontconfigPatternPolicy {
+        hint_style: PatternHintStyle::Full,
+        antialias: false,
+        autohint: true,
+        lcd_layout: PatternLcdLayout::None,
+        lcd_filter: PatternLcdFilter::Legacy,
+    };
+    let mut font = blank_font();
+    font.raster_policy = FaceRasterPolicy::Fontconfig(pattern);
+    atlas.install_resolved_fonts(std::iter::once(&font));
+    assert_eq!(
+        atlas.outline_policy(Some(font.id)),
+        super::OutlinePolicy::Resolved(FaceRasterPolicy::Fontconfig(pattern))
+    );
+    assert_eq!(atlas.outline_policy(None), super::OutlinePolicy::Unresolved);
+    assert_eq!(
+        atlas.outline_policy(Some(ResolvedFontId(font.id.0 + 1))),
+        super::OutlinePolicy::Unresolved,
+        "an id the frame never published is a face the renderer chooses"
+    );
+
+    // A republished record with another policy replaces the old one.
+    font.raster_policy = FaceRasterPolicy::Unmatched;
+    atlas.install_resolved_fonts(std::iter::once(&font));
+    assert_eq!(
+        atlas.outline_policy(Some(font.id)),
+        super::OutlinePolicy::Resolved(FaceRasterPolicy::Unmatched)
+    );
 }
