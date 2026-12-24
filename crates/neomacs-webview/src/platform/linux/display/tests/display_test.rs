@@ -44,12 +44,16 @@ fn linux_wpe_raw_pointer_boundaries_are_sound() {
         .and_then(|rest| rest.split('}').next())
         .expect("WpeViewCreation struct definition");
     assert!(
-        !creation_block.contains("NonNull<WebKitNetworkSession>"),
+        creation_block.contains("network_session: &'a super::NetworkSession"),
         "WpeViewCreation must borrow &NetworkSession rather than accepting a raw pointer (B5)"
     );
     assert!(
-        !creation_block.contains("NonNull<WebKitWebView>"),
+        creation_block.contains("related_view: Option<&'a WpeWebView>"),
         "WpeViewCreation must borrow Option<&WpeWebView> rather than accepting a raw pointer (B5)"
+    );
+    assert!(
+        !creation_block.contains("NonNull<"),
+        "WpeViewCreation must not accept raw NonNull pointers (including sys::WebKitNetworkSession / sys::WebKitWebView) (B5)"
     );
 
     let display_src = include_str!("../../display.rs");

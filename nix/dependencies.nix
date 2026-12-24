@@ -121,6 +121,7 @@ let
       wpeWebkit
       pkgs.libwpe
       pkgs.libwpe-fdo
+      pkgs.bubblewrap
       pkgs.xdg-dbus-proxy
     ]
   );

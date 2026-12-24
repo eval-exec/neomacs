@@ -96,16 +96,10 @@ let
           "--set-default"
           "GIO_MODULE_DIR"
           "${pkgs.glib-networking}/lib/gio/modules"
-          "--set-default"
-          "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"
-          "1"
-          "--set-default"
-          "WEBKIT_USE_SINGLE_WEB_PROCESS"
-          "1"
           "--prefix"
           "PATH"
           ":"
-          "${wpeWebkit}/libexec/wpe-webkit-2.0"
+          "${lib.makeBinPath [ pkgs.bubblewrap pkgs.xdg-dbus-proxy ]}:${wpeWebkit}/libexec/wpe-webkit-2.0"
         ];
   wrapArgs =
     lib.optionals pkgs.stdenv.hostPlatform.isDarwin [

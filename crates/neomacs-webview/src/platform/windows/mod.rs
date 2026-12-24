@@ -1833,7 +1833,23 @@ impl WindowsPlatform {
     }
 
     pub(crate) fn runtime_availability() -> crate::WebViewRuntimeAvailability {
-        crate::WebViewRuntimeAvailability::Available(Self::capabilities())
+        // SAFETY: `GetAvailableCoreWebView2BrowserVersionString` accepts a null
+        // folder pointer to probe the system-installed WebView2 runtime and
+        // allocates `*mut PWSTR` via `CoTaskMemAlloc`, which `webview2_string`
+        // frees through `CoTaskMemPWSTR`.
+        match webview2_string(|version| unsafe {
+            GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), version)
+        }) {
+            Ok(version) if !version.is_empty() => {
+                crate::WebViewRuntimeAvailability::Available(Self::capabilities())
+            }
+            Ok(_) => crate::WebViewRuntimeAvailability::Unavailable {
+                reason: "Microsoft Edge WebView2 runtime version string was empty".to_owned(),
+            },
+            Err(error) => crate::WebViewRuntimeAvailability::Unavailable {
+                reason: format!("Microsoft Edge WebView2 runtime unavailable: {error}"),
+            },
+        }
     }
 
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
