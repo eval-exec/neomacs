@@ -5676,6 +5676,121 @@ fn partial_dirty_text_extent_prefix_folds_gnu_beg_unchanged_before_property_star
 }
 
 #[test]
+fn backward_scroll_position_chains_multi_hop_pixels_geometry_prefixes() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let start1 = line_starts[798];
+    let start2 = line_starts[796];
+    let backtrack1 = line_starts[797];
+    let backtrack2 = line_starts[795];
+    let target = neovm_edit::buffer::LispCharPos1::new(line_starts[810] as i64);
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+    eval.eval_str(&format!(
+        "(progn
+           (setq truncate-lines t)
+           (setq auto-hscroll-mode nil)
+           (set-window-start (selected-window) {start0} t)
+           (goto-char {}))",
+        target.as_i64()
+    ))
+    .expect("setup");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Event #1: `backward_extent` queries `PixelsGeometry` covering `[797..800]`.
+    // Use a tight pixel budget (95px ≈ 4 rows of 23px) so Event #2's entry stops
+    // before `start0` (line 800), requiring a 2-hop chain `796 -> 798 -> 800`.
+    let px1 = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(backtrack1 as i64),
+        height: std::num::NonZeroUsize::new(95).unwrap(),
+    };
+    warm.query_window_layout_observed_with_policy(
+        &mut eval,
+        frame_id,
+        win_id,
+        px1,
+        &RowsQueryPolicy::disabled(),
+        None,
+    )
+    .expect("hop 1 PixelsGeometry");
+
+    // Event #2 (queued before redisplay): `backward_extent` queries `PixelsGeometry`
+    // covering `[795..798]` (stops before `start0 = line 800`).
+    let px2 = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(backtrack2 as i64),
+        height: std::num::NonZeroUsize::new(95).unwrap(),
+    };
+    let px2_res = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            px2,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("hop 2 PixelsGeometry");
+    assert!(
+        px2_res.end().as_i64() <= start0 as i64,
+        "hop 2 PixelsGeometry must stop before start0 to exercise multi-hop chaining"
+    );
+
+    // Move window-start to `start2` (2 hops above `start0`) with nonzero vscroll.
+    eval.eval_str(&format!("(set-window-start (selected-window) {start2} t)"))
+        .expect("set start2");
+    eval.frame_manager_mut()
+        .set_window_vscroll(win_id, 6.0, true, true)
+        .expect("set vscroll");
+
+    let pos_scope = neovm_core::window::WindowLayoutQueryScope::Position { target };
+    let warm_pos = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("warm multi-hop Position query");
+    assert_eq!(
+        warm.query_body_cache_state,
+        crate::engine::QueryBodyCacheState::Reused,
+        "2-hop backward scroll across PixelsGeometry entries must reuse shifted retained snapshot"
+    );
+
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let cold_pos = cold
+        .query_window_layout_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            pos_scope,
+            &RowsQueryPolicy::disabled(),
+        )
+        .expect("cold Position query");
+    assert_eq!(
+        warm_pos
+            .geometry()
+            .expect("warm geom")
+            .point_for_buffer_pos(target),
+        cold_pos
+            .geometry()
+            .expect("cold geom")
+            .point_for_buffer_pos(target),
+        "2-hop backward PixelsGeometry shifted point must match cold canonical"
+    );
+    let _ = start1;
+}
+
+#[test]
 fn shifted_position_reuses_truncated_lines_on_forward_and_backward_scroll() {
     // Build a buffer of long lines (~180 cols each) so every line is truncated
     // in an 800px window with `truncate-lines = t` (matching ghostel).
@@ -6127,4 +6242,98 @@ fn shifted_coordinate_y_reuses_retained_on_forward_and_backward_scroll_and_fails
             .point_at_coords(at_bwd_top),
         "backward top-prefix CoordinateY must match cold canonical"
     );
+}
+
+#[test]
+fn newer_partial_pixels_geometry_with_invalid_hop_boundary_falls_back_to_older_full_span_entry() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[800];
+    let start2 = line_starts[796];
+    let full_start = line_starts[795];
+    let partial_start = line_starts[794];
+    let target = neovm_edit::buffer::LispCharPos1::new(line_starts[810] as i64);
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+    eval.eval_str(&format!(
+        "(progn
+           (setq truncate-lines t)
+           (setq auto-hscroll-mode nil)
+           (set-window-display-table (selected-window) (make-char-table 'display-table))
+           (set-window-start (selected-window) {start0} t)
+           (goto-char {}))",
+        target.as_i64()
+    ))
+    .expect("setup");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Older entry covers `[full_start..start0]` completely (direct 1-hop match from `start2`).
+    let full_scope = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(full_start as i64),
+        height: std::num::NonZeroUsize::new(300).unwrap(),
+    };
+    let full_res = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            full_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("older full-span PixelsGeometry");
+    assert!(
+        full_res.end().as_i64() > start0 as i64,
+        "older PixelsGeometry must span past start0"
+    );
+
+    // Newer partial entry starts earlier (`partial_start < full_start`) with a tight
+    // pixel budget covering `start2` and at least one restart row past `start2`,
+    // while stopping before `start0`. With an active window-display-table,
+    // intermediate hop boundaries are invalid, so `cached_prefix_hop` must skip
+    // this newer partial entry and fall back to the older full-span entry.
+    let partial_scope = neovm_core::window::WindowLayoutQueryScope::PixelsGeometry {
+        start: neovm_edit::buffer::LispCharPos1::new(partial_start as i64),
+        height: std::num::NonZeroUsize::new(80).unwrap(),
+    };
+    let partial_res = warm
+        .query_window_layout_observed_with_policy(
+            &mut eval,
+            frame_id,
+            win_id,
+            partial_scope,
+            &RowsQueryPolicy::disabled(),
+            None,
+        )
+        .expect("newer partial PixelsGeometry");
+    assert!(
+        partial_res.end().as_i64() < start0 as i64,
+        "newer partial PixelsGeometry must stop before start0"
+    );
+
+    let metrics = warm
+        .query_cache
+        .cached_prefix_metrics_to(
+            &eval,
+            crate::engine::query_cache::CachedPrefixMetricsRequest {
+                frame: frame_id,
+                window: win_id,
+                start: neovm_edit::buffer::LispCharPos1::new(start2 as i64),
+                end: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+                point_move_affects_geometry: false,
+                text_body_width: 1200.0,
+                paragraph_direction: crate::bidi::ParagraphDirection::LeftToRight,
+            },
+        )
+        .expect(
+            "newer partial entry with invalid intermediate hop boundary must fall back to older full-span entry",
+        );
+    assert_eq!(metrics.rows, 4, "4 lines between line 796 and line 800");
+    assert!(metrics.height > 0);
 }
