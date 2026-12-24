@@ -142,3 +142,12 @@ pub(in super::super) fn probe_opened_font_ascii_advances(
 ) -> Option<Arc<DeviceAsciiAdvances>> {
     None
 }
+
+/// CoreText rasterizes with its own options; records carry no pattern policy.
+pub(in super::super) fn face_raster_policy(
+    _resolver: &FontResolver,
+    _identity: &ResolvedFontIdentity,
+    _size: crate::font_backend::FontSelectionSize,
+) -> neomacs_display_protocol::FaceRasterPolicy {
+    neomacs_display_protocol::FaceRasterPolicy::Unmatched
+}

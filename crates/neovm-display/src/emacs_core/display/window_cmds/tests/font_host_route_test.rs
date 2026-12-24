@@ -410,6 +410,7 @@ fn neo_mono_opened(pixels: u32) -> neovm_eval::emacs_core::eval::ResolvedOpenedF
             space_advance_px: 7.0,
             glyph_advance: Default::default(),
             spacing: Some(100),
+            raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
         },
         foundry: Some(LispString::new("neo".to_owned(), false)),
         slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(100).unwrap(),

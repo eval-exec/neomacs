@@ -210,6 +210,15 @@ mod tests {
             space_advance_px: 8.0,
             glyph_advance: Default::default(),
             spacing: Some(100),
+            raster_policy: neomacs_display_protocol::FaceRasterPolicy::Fontconfig(
+                neomacs_display_protocol::FontconfigPatternPolicy {
+                    hint_style: neomacs_display_protocol::PatternHintStyle::Medium,
+                    antialias: false,
+                    autohint: true,
+                    lcd_layout: neomacs_display_protocol::PatternLcdLayout::Vertical,
+                    lcd_filter: neomacs_display_protocol::PatternLcdFilter::Legacy,
+                },
+            ),
         }
     }
 

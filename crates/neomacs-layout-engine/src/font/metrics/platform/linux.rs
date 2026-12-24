@@ -2,9 +2,9 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use cosmic_text::FontSystem;
-use neomacs_display_protocol::DesktopFontRenderOptions;
 use neomacs_display_protocol::font::{ResolvedFontAdvance, ResolvedFontIdentity};
 use neomacs_display_protocol::geometry::DeviceScale;
+use neomacs_display_protocol::{DesktopFontRenderOptions, FaceRasterPolicy};
 use neomacs_font_materializer::fontconfig::{FontRenderOptions, PolicyLookup};
 use neomacs_font_materializer::{FontFileCache, GlyphTextMetrics};
 
@@ -224,9 +224,29 @@ fn native_render_policy(
     ))
 }
 
+/// The pattern policy one exact realization is measured with, before desktop
+/// overrides. Only unavailable policy permits a system retry; a native
+/// refusal remains final.
+fn exact_pattern_render_options(
+    resolver: &FontResolver,
+    identity: &ResolvedFontIdentity,
+    size: FontSelectionSize,
+    request: &ExactDeviceFontRequest<'_>,
+) -> Result<FontRenderOptions, DeviceFontProbeError> {
+    match native_render_policy(resolver, identity, size)? {
+        PolicyLookup::Provided(options) => Ok(options),
+        PolicyLookup::Unavailable => match request.system_render_policy() {
+            PolicyLookup::Provided(options) => Ok(options),
+            PolicyLookup::Unavailable | PolicyLookup::Refused(_) => {
+                Err(LinuxDeviceProbeError::RenderOptionsUnavailable.into())
+            }
+        },
+        PolicyLookup::Refused(_) => Err(LinuxDeviceProbeError::RenderOptionsUnavailable.into()),
+    }
+}
+
 /// The same exact realization and policy drive public glyph metrics and
-/// ordinary layout advances. Only unavailable policy permits a system
-/// retry; a native refusal remains final before desktop overrides.
+/// ordinary layout advances; desktop overrides apply on top.
 pub(in super::super) fn exact_metric_render_options(
     resolver: &FontResolver,
     desktop_render_options: Option<DesktopFontRenderOptions>,
@@ -234,20 +254,23 @@ pub(in super::super) fn exact_metric_render_options(
     size: FontSelectionSize,
     request: &ExactDeviceFontRequest<'_>,
 ) -> Result<FontRenderOptions, DeviceFontProbeError> {
-    let raw = match native_render_policy(resolver, identity, size)? {
-        PolicyLookup::Provided(options) => options,
-        PolicyLookup::Unavailable => match request.system_render_policy() {
-            PolicyLookup::Provided(options) => options,
-            PolicyLookup::Unavailable | PolicyLookup::Refused(_) => {
-                return Err(LinuxDeviceProbeError::RenderOptionsUnavailable.into());
-            }
-        },
-        PolicyLookup::Refused(_) => {
-            return Err(LinuxDeviceProbeError::RenderOptionsUnavailable.into());
-        }
-    };
     Ok(crate::font::resolver::apply_desktop_font_render_options(
-        raw,
+        exact_pattern_render_options(resolver, identity, size, request)?,
         desktop_render_options,
     ))
+}
+
+/// The policy an outline face's record carries to the renderer: the pattern
+/// policy its ASCII advances are measured with, before the surface merge the
+/// renderer applies itself.
+pub(in super::super) fn face_raster_policy(
+    resolver: &FontResolver,
+    identity: &ResolvedFontIdentity,
+    size: FontSelectionSize,
+) -> FaceRasterPolicy {
+    ExactDeviceFontRequest::for_ascii(identity, size)
+        .ok()
+        .and_then(|request| exact_pattern_render_options(resolver, identity, size, &request).ok())
+        .and_then(FontRenderOptions::pattern_policy)
+        .map_or(FaceRasterPolicy::Unmatched, FaceRasterPolicy::Fontconfig)
 }

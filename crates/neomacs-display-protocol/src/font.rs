@@ -1048,6 +1048,10 @@ pub struct ResolvedFont {
     /// the XLFD keeps `*` (oracle, pinned fonts).
     #[serde(default)]
     pub spacing: Option<i32>,
+    /// The rendering policy layout measured this face with; the renderer
+    /// draws its outlines with it.
+    #[serde(default)]
+    pub raster_policy: crate::FaceRasterPolicy,
 }
 
 /// Resolved font table carried by frame state, keyed by [`ResolvedFontId`].

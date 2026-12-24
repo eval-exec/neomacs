@@ -3333,6 +3333,20 @@ impl FontMetricsService {
         )
     }
 
+    /// The rendering policy an outline face's record carries: the one its
+    /// opened ASCII advances are measured with.
+    fn face_raster_policy(
+        &self,
+        identity: &ResolvedFontIdentity,
+        font_size: f32,
+    ) -> neomacs_display_protocol::FaceRasterPolicy {
+        platform::face_raster_policy(
+            &self.font_resolver,
+            identity,
+            Self::opened_font_metric_size(font_size),
+        )
+    }
+
     fn probe_opened_font_ascii_advances(
         &self,
         identity: &ResolvedFontIdentity,
@@ -4406,6 +4420,7 @@ impl FontMetricsService {
             })
             .or_else(|| self.font_metrics_from_selected_face(font_id, font_size));
         let opened_ascii_advances = self.probe_opened_font_ascii_advances(&identity, font_size);
+        let raster_policy = self.face_raster_policy(&identity, font_size);
         let replay = FontReplay::Swash { asset };
         let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
@@ -4426,6 +4441,7 @@ impl FontMetricsService {
                     .unwrap_or(0.0),
                 glyph_advance,
                 spacing: entity_spacing,
+                raster_policy,
             }
         });
         Some(LayoutFontHandle {
@@ -4494,6 +4510,9 @@ impl FontMetricsService {
                     space_advance_px: observed.space_advance_px,
                     glyph_advance,
                     spacing: matched.metadata.spacing,
+                    // The bitmap replay cache draws these, never an outline
+                    // rasterizer.
+                    raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
                 }
             });
         Some(LayoutFontHandle {
@@ -5141,6 +5160,7 @@ impl FontMetricsService {
                 line_height: metrics.height.max(1) as f32,
             })
             .or_else(|| self.font_metrics_from_selected_face(font_id, font_size));
+        let raster_policy = self.face_raster_policy(&identity, font_size);
         let replay = FontReplay::Swash { asset };
         let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
@@ -5163,6 +5183,7 @@ impl FontMetricsService {
                         .platform
                         .as_ref()
                         .and_then(|matched| matched.metadata.spacing),
+                    raster_policy,
                 });
         let handle = LayoutFontHandle {
             font,
@@ -5526,6 +5547,7 @@ impl FontMetricsService {
             .and_then(|matched| matched.weight())
             .unwrap_or(file_weight);
         let replay = swash_file_replay(&identity)?;
+        let raster_policy = self.face_raster_policy(&identity, font_size);
         let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
         Some(self.font_instances.intern(identity, replay, font_size, || {
@@ -5545,6 +5567,7 @@ impl FontMetricsService {
                 spacing: platform
                     .as_ref()
                     .and_then(|matched| matched.metadata.spacing),
+                raster_policy,
             }
         }))
     }

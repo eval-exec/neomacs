@@ -1712,6 +1712,7 @@ fn fixture_properties(pixel_size: f32, family: &str) -> FontInstanceProperties {
         descent_px: 0.0,
         space_advance_px: pixel_size * 0.6,
         glyph_advance: ResolvedFontAdvance::IntegerPerGlyph,
+        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
     }
 }
 
@@ -2026,6 +2027,7 @@ fn opening_an_entity_uses_native_metrics_even_when_an_interned_record_retains_ol
             space_advance_px: 8.0,
             glyph_advance: ResolvedFontAdvance::monospace_cells(8.0),
             spacing: Some(100),
+            raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
         },
     );
     let opened = svc

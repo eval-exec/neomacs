@@ -159,6 +159,7 @@ fn wayland_policy_edges_expire_canonical_records_but_preserve_their_ids() {
             space_advance_px: font.space_advance_px,
             glyph_advance: font.glyph_advance,
             spacing: font.spacing,
+            raster_policy: font.raster_policy,
         }
     };
     let first =
@@ -453,5 +454,42 @@ fn wayland_font_preferences_invalidate_open_entity_cache() {
             LoadFlag::NO_HINTING,
         ],
         "Slight -> None must pass NO_HINTING into FreeType on both open_font_entity and file-probe paths"
+    );
+}
+
+/// An outline face's record carries the pattern policy its advances are
+/// measured with, before desktop preferences: the renderer merges its own
+/// surface, so a record must not arrive with one already applied (a merged
+/// PGTK policy has no pattern policy at all).
+#[test]
+fn outline_records_carry_the_pattern_policy_before_desktop_preferences() {
+    let mut service = test_catalog::metrics_service();
+    let display = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::Wayland);
+    assert!(display.observe_font_render_options(preferences(DesktopFontHinting::Slight)));
+    service.set_display_identity(display);
+    let font = service
+        .resolved_font_for_face("monospace", 400, false, 14.0)
+        .unwrap();
+    let file = font.identity.file_path.as_deref().expect("an exact file");
+    let selector = font.identity.freetype_selector().expect("a FreeType face");
+    let pattern = service
+        .font_resolver
+        .render_policy(file, selector, 14.0, None)
+        .into_options()
+        .expect("the fixture configuration answers");
+    assert_eq!(
+        font.raster_policy,
+        neomacs_display_protocol::FaceRasterPolicy::Fontconfig(
+            pattern.pattern_policy().expect("a prepared pattern policy")
+        )
+    );
+    assert!(
+        crate::font::resolver::apply_desktop_font_render_options(
+            pattern,
+            Some(preferences(DesktopFontHinting::Slight))
+        )
+        .pattern_policy()
+        .is_none(),
+        "the desktop-merged policy is not what a record carries"
     );
 }

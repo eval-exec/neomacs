@@ -30,6 +30,7 @@ fn fixture_font(id: ResolvedFontId, family: &str) -> ResolvedFont {
         space_advance_px: 10.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: crate::FaceRasterPolicy::Unmatched,
     }
 }
 
@@ -632,6 +633,7 @@ fn scroll_surface_paint_preserves_sibling_char_fonts_shaped_clusters_and_base_bi
         space_advance_px: 10.0,
         glyph_advance: Default::default(),
         spacing: None,
+        raster_policy: crate::FaceRasterPolicy::Unmatched,
     };
 
     let sibling_glyph = ResolvedCharGlyph {
