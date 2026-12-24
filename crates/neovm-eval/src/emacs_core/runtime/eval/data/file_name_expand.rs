@@ -9,15 +9,9 @@
 
 use crate::emacs_core::eval::{Context, VariableView};
 use neovm_value::system_vocab::file_names::file_name_absolute_bytes_p;
-#[cfg(not(unix))]
-use neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string;
-#[cfg(windows)]
-use neovm_value::system_vocab::file_names::{dostounix_filename_bytes, dostounix_filename_str};
 use neovm_value::value::OrderedRuntimeBindingMap;
-#[cfg(unix)]
-use std::ffi::{CStr, CString};
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
+
+mod platform;
 
 /// Expand FILE relative to DEFAULT_DIR (or the current working directory).
 /// Handles `~` expansion and absolute path detection.
@@ -39,24 +33,12 @@ fn expand_file_name_with_home_inner(
     home_override: Option<&str>,
     expand_default_dir: bool,
 ) -> String {
-    #[cfg(windows)]
-    let had_backslash = name.contains('\\');
-    #[cfg(windows)]
-    let name_normalized = name.replace('\\', "/");
-    #[cfg(windows)]
-    let name = name_normalized.as_str();
-    #[cfg(windows)]
-    let default_dir_normalized = default_dir.map(|dir| dir.replace('\\', "/"));
-    #[cfg(windows)]
-    let default_dir = default_dir_normalized.as_deref();
-    #[cfg(windows)]
-    let home_override_normalized = home_override.map(|home| home.replace('\\', "/"));
-    #[cfg(windows)]
-    let home_override = home_override_normalized.as_deref();
+    let inputs = platform::NormalizedStrInputs::new(name, default_dir, home_override);
+    let name = inputs.name();
+    let default_dir = inputs.default_dir();
+    let home_override = inputs.home_override();
 
     // Handle ~ expansion
-    #[cfg(windows)]
-    let expanded_tilde = name == "~" || name.starts_with("~/");
     let expanded = if name.starts_with("~/") {
         if let Some(home) = home_override {
             format!("{}{}", home, &name[1..])
@@ -79,9 +61,7 @@ fn expand_file_name_with_home_inner(
         name.to_string()
     };
 
-    #[cfg(windows)]
-    let expanded = expanded.replace('\\', "/");
-
+    let expanded = inputs.normalize_expanded(expanded);
     let preserve_trailing_slash = expanded.ends_with('/');
 
     // If already absolute, just clean it up.
@@ -90,16 +70,7 @@ fn expand_file_name_with_home_inner(
         if preserve_trailing_slash && !cleaned.ends_with('/') {
             cleaned.push('/');
         }
-        // GNU Fexpand_file_name (src/fileio.c:1345-1361, 1727, 1738):
-        // clean forward-slash absolute names (e.g. "C:/foo") return via the
-        // fast path unchanged; any backslash normalization, tilde expansion,
-        // or dot/slash canonicalization lowercases the drive letter via
-        // DRIVE_LETTER(drive) + dostounix_filename.
-        #[cfg(windows)]
-        if had_backslash || expanded_tilde || cleaned != expanded {
-            cleaned = dostounix_filename_str(&cleaned);
-        }
-        return cleaned;
+        return inputs.finalize_absolute(&expanded, cleaned);
     }
 
     // Resolve relative to default_dir or cwd
@@ -110,28 +81,13 @@ fn expand_file_name_with_home_inner(
             dir.to_string()
         }
     } else {
-        std::env::current_dir()
-            .map(|dir| {
-                #[cfg(not(unix))]
-                {
-                    host_path_to_lisp_file_name_string(&dir)
-                }
-                #[cfg(unix)]
-                {
-                    dir.to_string_lossy().into_owned()
-                }
-            })
-            .unwrap_or_else(|_| "/".to_string())
+        platform::current_dir_string()
     };
 
     if expanded.is_empty() {
         let mut cleaned = clean_path(&base);
         trim_trailing_slashes_except_roots(&mut cleaned);
-        #[cfg(windows)]
-        {
-            cleaned = dostounix_filename_str(&cleaned);
-        }
-        return cleaned;
+        return inputs.finalize_joined(cleaned);
     }
 
     let joined = join_file_name(&base, &expanded);
@@ -139,11 +95,7 @@ fn expand_file_name_with_home_inner(
     if preserve_trailing_slash && !cleaned.ends_with('/') {
         cleaned.push('/');
     }
-    #[cfg(windows)]
-    {
-        cleaned = dostounix_filename_str(&cleaned);
-    }
-    cleaned
+    inputs.finalize_joined(cleaned)
 }
 
 /// Raw bytes of the home directory used for `~` expansion.
@@ -158,20 +110,7 @@ fn expand_file_name_with_home_inner(
 /// directory: a Windows session that sets APPDATA/USERPROFILE but not HOME would
 /// otherwise leave `~` literal and `directory-files "~"` would fail at startup.
 pub(crate) fn home_env_bytes() -> Option<Vec<u8>> {
-    #[cfg(unix)]
-    {
-        if let Some(home) = std::env::var_os("HOME") {
-            return Some(home.as_bytes().to_vec());
-        }
-        current_user_home_bytes()
-    }
-    #[cfg(not(unix))]
-    {
-        if let Some(home) = std::env::var_os("HOME") {
-            return Some(home.to_string_lossy().into_owned().into_bytes());
-        }
-        current_user_home_bytes()
-    }
+    platform::home_env_bytes()
 }
 
 /// Resolve `HOME` from Lisp's dynamic `process-environment` following GNU
@@ -204,12 +143,7 @@ pub fn home_directory_from_process_environment(
                 Some(eq) => (&bytes[..eq], Some(&bytes[eq + 1..])),
                 None => (bytes, None),
             };
-            let matched = if cfg!(windows) {
-                key.eq_ignore_ascii_case(b"HOME")
-            } else {
-                key == b"HOME"
-            };
-            if matched {
+            if platform::env_home_key_matches(key) {
                 return match val {
                     Some(home) => Some(home.to_vec()),
                     None => current_user_home_bytes(),
@@ -217,14 +151,7 @@ pub fn home_directory_from_process_environment(
             }
         }
     }
-    #[cfg(windows)]
-    {
-        home_env_bytes()
-    }
-    #[cfg(not(windows))]
-    {
-        current_user_home_bytes()
-    }
+    platform::default_home_when_unset_in_process_env()
 }
 
 /// String form of [`home_env_bytes`] for the string-native `~` expansion path,
@@ -241,35 +168,8 @@ pub(crate) fn expand_user_home_prefix_bytes(name: &[u8]) -> Option<(Vec<u8>, &[u
         return None;
     }
     let user = &rest[..sep];
-    let home = user_homedir_bytes(user)?;
+    let home = platform::user_homedir_bytes(user)?;
     Some((home, &rest[sep..]))
-}
-
-/// Byte-native twin of `user_homedir`, returning the raw passwd `pw_dir` bytes.
-fn user_homedir_bytes(user: &[u8]) -> Option<Vec<u8>> {
-    #[cfg(unix)]
-    {
-        let user = CString::new(user).ok()?;
-        let passwd = unsafe { libc::getpwnam(user.as_ptr()) };
-        if passwd.is_null() {
-            return None;
-        }
-        let pw_dir = unsafe { (*passwd).pw_dir };
-        if pw_dir.is_null() {
-            return None;
-        }
-        let dir = unsafe { CStr::from_ptr(pw_dir) }.to_bytes();
-        if !dir.starts_with(b"/") {
-            return None;
-        }
-        Some(dir.to_vec())
-    }
-
-    #[cfg(not(unix))]
-    {
-        let _ = user;
-        None
-    }
 }
 
 /// Home directory of the *current* user, mirroring GNU `get_homedir`'s fallback
@@ -278,38 +178,7 @@ fn user_homedir_bytes(user: &[u8]) -> Option<Vec<u8>> {
 /// `w32.c init_environment` puts HOME -- the roaming AppData folder
 /// (CSIDL_APPDATA == %APPDATA%), else %USERPROFILE%, else "C:/".
 pub fn current_user_home_bytes() -> Option<Vec<u8>> {
-    #[cfg(unix)]
-    {
-        for var in ["LOGNAME", "USER"] {
-            if let Some(user) = std::env::var_os(var)
-                && let Some(home) = user_homedir_bytes(user.as_bytes())
-            {
-                return Some(home);
-            }
-        }
-        let passwd = unsafe { libc::getpwuid(libc::getuid()) };
-        if passwd.is_null() {
-            return None;
-        }
-        let pw_dir = unsafe { (*passwd).pw_dir };
-        if pw_dir.is_null() {
-            return None;
-        }
-        let dir = unsafe { CStr::from_ptr(pw_dir) }.to_bytes();
-        if dir.is_empty() {
-            return None;
-        }
-        Some(dir.to_vec())
-    }
-
-    #[cfg(not(unix))]
-    {
-        let home = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "C:/".to_string());
-        Some(home.into_bytes())
-    }
+    platform::current_user_home_bytes()
 }
 
 fn expand_user_home_prefix(name: &str) -> Option<(String, &str)> {
@@ -319,34 +188,8 @@ fn expand_user_home_prefix(name: &str) -> Option<(String, &str)> {
         return None;
     }
     let user = &rest[..sep];
-    let home = user_homedir(user)?;
+    let home = platform::user_homedir(user)?;
     Some((home, &rest[sep..]))
-}
-
-fn user_homedir(user: &str) -> Option<String> {
-    #[cfg(unix)]
-    {
-        let user = CString::new(user).ok()?;
-        let passwd = unsafe { libc::getpwnam(user.as_ptr()) };
-        if passwd.is_null() {
-            return None;
-        }
-        let pw_dir = unsafe { (*passwd).pw_dir };
-        if pw_dir.is_null() {
-            return None;
-        }
-        let dir = unsafe { CStr::from_ptr(pw_dir) };
-        if !dir.to_bytes().starts_with(b"/") {
-            return None;
-        }
-        Some(dir.to_string_lossy().into_owned())
-    }
-
-    #[cfg(not(unix))]
-    {
-        let _ = user;
-        None
-    }
 }
 
 fn join_file_name(base: &str, name: &str) -> String {
@@ -443,35 +286,12 @@ pub fn expand_file_name_bytes_with_home(
     home_override: Option<&[u8]>,
     expand_default_dir: bool,
 ) -> Vec<u8> {
-    #[cfg(windows)]
-    let had_backslash = name.contains(&b'\\');
-    #[cfg(windows)]
-    let name_normalized: Vec<u8> = name
-        .iter()
-        .map(|&b| if b == b'\\' { b'/' } else { b })
-        .collect();
-    #[cfg(windows)]
-    let name: &[u8] = &name_normalized;
-    #[cfg(windows)]
-    let default_dir_normalized: Option<Vec<u8>> = default_dir.map(|dir| {
-        dir.iter()
-            .map(|&b| if b == b'\\' { b'/' } else { b })
-            .collect()
-    });
-    #[cfg(windows)]
-    let default_dir: Option<&[u8]> = default_dir_normalized.as_deref();
-    #[cfg(windows)]
-    let home_override_normalized: Option<Vec<u8>> = home_override.map(|home| {
-        home.iter()
-            .map(|&b| if b == b'\\' { b'/' } else { b })
-            .collect()
-    });
-    #[cfg(windows)]
-    let home_override: Option<&[u8]> = home_override_normalized.as_deref();
+    let inputs = platform::NormalizedByteInputs::new(name, default_dir, home_override);
+    let name = inputs.name();
+    let default_dir = inputs.default_dir();
+    let home_override = inputs.home_override();
 
     // Handle ~ expansion
-    #[cfg(windows)]
-    let expanded_tilde = name == b"~" || name.starts_with(b"~/");
     let expanded: Vec<u8> = if name.starts_with(b"~/") {
         let mut out = Vec::new();
         if let Some(home) = home_override {
@@ -499,17 +319,7 @@ pub fn expand_file_name_bytes_with_home(
         name.to_vec()
     };
 
-    #[cfg(windows)]
-    let expanded = {
-        let mut expanded = expanded;
-        for byte in &mut expanded {
-            if *byte == b'\\' {
-                *byte = b'/';
-            }
-        }
-        expanded
-    };
-
+    let expanded = inputs.normalize_expanded(expanded);
     let preserve_trailing_slash = expanded.last() == Some(&b'/');
 
     // If already absolute, just clean it up.
@@ -518,10 +328,7 @@ pub fn expand_file_name_bytes_with_home(
         if preserve_trailing_slash && cleaned.last() != Some(&b'/') {
             cleaned.push(b'/');
         }
-        #[cfg(windows)]
-        if had_backslash || expanded_tilde || cleaned != expanded {
-            dostounix_filename_bytes(&mut cleaned);
-        }
+        inputs.finalize_absolute(&expanded, &mut cleaned);
         return cleaned;
     }
 
@@ -533,14 +340,13 @@ pub fn expand_file_name_bytes_with_home(
             dir.to_vec()
         }
     } else {
-        current_dir_bytes()
+        platform::current_dir_bytes()
     };
 
     if expanded.is_empty() {
         let mut cleaned = clean_path_bytes(&base);
         trim_trailing_slashes_except_roots_bytes(&mut cleaned);
-        #[cfg(windows)]
-        dostounix_filename_bytes(&mut cleaned);
+        inputs.finalize_joined(&mut cleaned);
         return cleaned;
     }
 
@@ -549,26 +355,8 @@ pub fn expand_file_name_bytes_with_home(
     if preserve_trailing_slash && cleaned.last() != Some(&b'/') {
         cleaned.push(b'/');
     }
-    #[cfg(windows)]
-    dostounix_filename_bytes(&mut cleaned);
+    inputs.finalize_joined(&mut cleaned);
     cleaned
-}
-
-/// Raw bytes of the current working directory, byte-exact on Unix.
-fn current_dir_bytes() -> Vec<u8> {
-    match std::env::current_dir() {
-        Ok(dir) => {
-            #[cfg(unix)]
-            {
-                dir.as_os_str().as_bytes().to_vec()
-            }
-            #[cfg(not(unix))]
-            {
-                host_path_to_lisp_file_name_string(&dir).into_bytes()
-            }
-        }
-        Err(_) => b"/".to_vec(),
-    }
 }
 
 /// Byte-native twin of `join_file_name`.
@@ -721,23 +509,9 @@ pub fn expand_file_name_lisp_with_home(
     )
 }
 
-#[cfg(windows)]
 #[doc(hidden)]
 pub fn lisp_file_name_absolute_system_p(filename: &neovm_value::heap_types::LispString) -> bool {
-    let bytes = filename.as_bytes();
-    // A tilde-prefixed name is "absolute" per `file-name-absolute-p` but still
-    // needs ~-expansion (cf. GNU `file_name_absolute_no_tilde_p`). If we treat it
-    // as already-resolved, `resolve_filename_lisp_in_state` returns `~` verbatim,
-    // so e.g. `directory-files "~"` (startup.el's init-file probe) opens a literal
-    // "~" and fails with "Opening directory ~". Exclude tilde, matching the Unix
-    // branch (which only treats a leading `/` as system-absolute).
-    bytes.first() != Some(&b'~') && file_name_absolute_bytes_p(bytes)
-}
-
-#[cfg(not(windows))]
-#[doc(hidden)]
-pub fn lisp_file_name_absolute_system_p(filename: &neovm_value::heap_types::LispString) -> bool {
-    filename.as_bytes().first() == Some(&b'/')
+    platform::lisp_file_name_absolute_system_p(filename.as_bytes())
 }
 
 /// GNU's `BVAR (current_buffer, directory)` -- `default-directory` is

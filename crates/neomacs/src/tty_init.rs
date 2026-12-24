@@ -9,6 +9,7 @@
 
 #[cfg(test)]
 use super::terminal_capabilities::StringCapability;
+#[cfg(any(not(windows), test))]
 use super::terminal_capabilities::TerminalCapabilityDatabase;
 use super::{FrontendKind, StartupOptions};
 use std::fmt;
@@ -18,6 +19,15 @@ use neomacs_display_runtime::tty_input::{
     TerminalCellSize, TerminalColumns, TerminalRows, TerminalSizeQuery,
 };
 use neovm_core::emacs_core::terminal::pure::TerminalRuntimeConfig;
+
+mod platform;
+
+#[cfg(test)]
+use self::platform::SubshellSignalGuard;
+#[cfg(windows)]
+pub(crate) use self::platform::initialize_w32_console_state;
+#[cfg(all(test, unix))]
+use self::platform::winsize_from_fd;
 
 /// Return a TTY terminal runtime configuration for interactive sessions.
 ///
@@ -41,18 +51,7 @@ pub fn detect_tty_runtime(startup: &StartupOptions) -> TerminalRuntimeConfig {
 /// requires a readable terminal description. The pure resolver retains its
 /// fallback for callers that inspect capabilities before that check.
 pub fn detect_tty_attribute_capabilities() -> TtyAttributeCapabilities {
-    #[cfg(windows)]
-    {
-        super::tty_output::windows::attributes()
-    }
-    #[cfg(not(windows))]
-    {
-        tty_attribute_capabilities(
-            &std::env::var("COLORTERM").unwrap_or_default(),
-            &std::env::var("TERM").unwrap_or_default(),
-            super::terminal_capabilities::open_terminal_capability_database,
-        )
-    }
+    platform::detect_tty_attribute_capabilities()
 }
 
 /// The rule itself, over an injected terminal database, so it can be measured
@@ -65,6 +64,7 @@ pub fn detect_tty_attribute_capabilities() -> TtyAttributeCapabilities {
 /// 16777216 through four arms, and its `COLORTERM` test is an exact
 /// `strcasecmp (bg, "truecolor")` in the LAST of those arms
 /// (src/term.c:4602-4674).
+#[cfg(any(not(windows), test))]
 pub(crate) fn tty_attribute_capabilities(
     colorterm: &str,
     term: &str,
@@ -110,36 +110,13 @@ pub fn detect_tty_color_cells() -> i64 {
 /// `tty-run-terminal-initialization` loads `lisp/term/w32console.el`; on
 /// Unix, `terminal_type` comes from `TERM`.
 pub fn detect_tty_type() -> Option<String> {
-    #[cfg(windows)]
-    {
-        Some(windows_terminal_type().to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::var("TERM").ok().filter(|value| !value.is_empty())
-    }
+    platform::detect_tty_type()
 }
 
 /// GNU `dispnew.c:7323` terminal type string on `WINDOWSNT`.
 #[cfg(any(windows, test))]
 pub(crate) fn windows_terminal_type() -> &'static str {
     "w32console"
-}
-
-/// Initial Windows console VT/attribute snapshot read from the live console
-/// session before entering raw mode (`src/w32console.c:1034-1038`, `:1082-1084`).
-#[cfg(windows)]
-pub(crate) fn initialize_w32_console_state(evaluator: &mut neovm_core::emacs_core::eval::Context) {
-    if let Some(snapshot) = super::tty_output::windows::console_init_snapshot() {
-        neovm_core::emacs_core::terminal::w32console::configure_w32_console_state(
-            snapshot.vt_mode,
-            snapshot.initial_attributes,
-        );
-        evaluator.set_variable(
-            "w32--terminal-is-conhost",
-            neovm_core::emacs_core::value::Value::bool_val(snapshot.is_conhost),
-        );
-    }
 }
 
 /// Detect the update-planner capabilities for the connected terminal.
@@ -188,30 +165,8 @@ pub fn tty_erase_char_value(erase: Option<u8>) -> neovm_core::emacs_core::value:
 /// Must be called before raw mode is entered, so the answer describes the
 /// terminal the user configured with stty rather than the modes we impose.
 pub fn detect_tty_erase_char() -> Option<u8> {
-    #[cfg(unix)]
-    {
-        // SAFETY: tcgetattr only writes the termios out-parameter, and STDIN
-        // is a borrowed descriptor we do not close.
-        let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-        let ok = unsafe { libc::tcgetattr(libc::STDIN_FILENO, termios.as_mut_ptr()) } == 0;
-        if !ok {
-            // Not a terminal (redirected stdin, batch): GNU leaves nil.
-            return None;
-        }
-        let termios = unsafe { termios.assume_init() };
-        Some(termios.c_cc[libc::VERASE])
-    }
-    #[cfg(not(unix))]
-    {
-        None
-    }
+    platform::detect_tty_erase_char()
 }
-
-/// GNU's `baud_convert` table (`src/sysdep.c:146-150`): termios speed code to
-/// bits per second.
-const BAUD_CONVERT: [i64; 16] = [
-    0, 50, 75, 110, 135, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400,
-];
 
 /// GNU `init_baud_rate` (`src/sysdep.c:413-437`), for the interactive tty case.
 ///
@@ -227,31 +182,7 @@ const BAUD_CONVERT: [i64; 16] = [
 /// reached at all and `baud-rate` keeps the C global's 0.  Calling this only
 /// from the live-tty path is what reproduces that.
 pub fn detect_baud_rate() -> i64 {
-    #[cfg(unix)]
-    {
-        // SAFETY: tcgetattr only writes the termios out-parameter, and STDIN is
-        // a borrowed descriptor we do not close.
-        let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-        if unsafe { libc::tcgetattr(libc::STDIN_FILENO, termios.as_mut_ptr()) } != 0 {
-            // GNU would have `tcgetattr` fail into the `B9600` it pre-filled
-            // `sg.c_cflag` with (`src/sysdep.c:426-431`).
-            return 9600;
-        }
-        let termios = unsafe { termios.assume_init() };
-        let ospeed = unsafe { libc::cfgetospeed(&termios) };
-        let converted = BAUD_CONVERT.get(ospeed as usize).copied().unwrap_or(9600);
-        if converted == 0 { 1200 } else { converted }
-    }
-    #[cfg(windows)]
-    {
-        // GNU `init_tty` (`src/term.c:4741`) sets `baud_rate = 19200` on
-        // Windows consoles (`WINDOWSNT`).
-        19200
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        9600
-    }
+    platform::detect_baud_rate()
 }
 
 /// Detect the terminal's background brightness for GNU's `background-mode'
@@ -320,23 +251,9 @@ pub fn query_terminal_size_cells() -> Option<(u32, u32)> {
 /// on Unix (`keyboard.c:94`) and `"CONOUT$"` on Windows (`keyboard.c:92`).
 /// The initial terminal passes `must_succeed`, so `vfatal` prints `emacs: `
 /// and this string.
+#[cfg(test)]
 pub(crate) fn initial_tty_open_diagnostic(open_failed: bool) -> &'static str {
-    #[cfg(windows)]
-    {
-        if open_failed {
-            "Could not open file: CONOUT$"
-        } else {
-            "Not a tty device: CONOUT$"
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        if open_failed {
-            "Could not open file: /dev/tty"
-        } else {
-            "Not a tty device: /dev/tty"
-        }
-    }
+    platform::initial_tty_open_diagnostic(open_failed)
 }
 
 /// `None` when the controlling terminal opened and is a usable console/tty.
@@ -345,50 +262,7 @@ pub(crate) fn initial_tty_open_diagnostic(open_failed: bool) -> &'static str {
 /// `dev_tty` and fatals on failure (`term.c:4404-4470`, `w32console.c:1075-1081`).
 /// A later `make-terminal-frame` does not use this check.
 pub(crate) fn initial_tty_open_failure() -> Option<&'static str> {
-    #[cfg(unix)]
-    {
-        match open_dev_tty() {
-            Err(_) => Some(initial_tty_open_diagnostic(true)),
-            Ok(file) => {
-                let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
-                // SAFETY: `fd` is owned by `file` for this call. `isatty`
-                // does not retain it.
-                let is_tty = unsafe { libc::isatty(fd) } == 1;
-                if is_tty {
-                    None
-                } else {
-                    Some(initial_tty_open_diagnostic(false))
-                }
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        if super::tty_output::windows::console_window_size_cells().is_ok() {
-            None
-        } else {
-            Some(initial_tty_open_diagnostic(true))
-        }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        None
-    }
-}
-
-#[cfg(unix)]
-
-fn open_dev_tty() -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "Daemon/TTY lock, log, or device open; not published content."
-    )]
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NOCTTY)
-        .open("/dev/tty")
+    platform::initial_tty_open_failure()
 }
 
 /// Convert a Windows `CONSOLE_SCREEN_BUFFER_INFO.srWindow` rectangle
@@ -421,36 +295,7 @@ pub(crate) fn console_window_rect_cells(
 /// on Windows. Failure and a successful 0×0 are both `(0, 0)`. There is no
 /// `tput` fallback. The frame clamp turns that into a live frame.
 pub fn initial_tty_winsize_cells() -> (u32, u32) {
-    #[cfg(unix)]
-    {
-        let Ok(file) = std::fs::File::open("/dev/tty") else {
-            return (0, 0);
-        };
-        winsize_from_fd(std::os::fd::AsRawFd::as_raw_fd(&file))
-    }
-    #[cfg(windows)]
-    {
-        super::tty_output::windows::console_window_size_cells().unwrap_or((0, 0))
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        (0, 0)
-    }
-}
-
-/// One `TIOCGWINSZ` on `fd`. Same shape as the secondary terminal's raw read:
-/// a failed ioctl is `(0, 0)`, and a successful 0×0 stays `(0, 0)`.
-#[cfg(unix)]
-fn winsize_from_fd(fd: std::os::fd::RawFd) -> (u32, u32) {
-    let mut size = unsafe { std::mem::zeroed::<libc::winsize>() };
-    // SAFETY: `fd` is borrowed for this call. `TIOCGWINSZ` writes only the
-    // zeroed `winsize` and keeps no pointer. A failed call leaves `size` zero,
-    // and the branch below discards it.
-    if unsafe { libc::ioctl(fd, libc::TIOCGWINSZ as _, &mut size) } == 0 {
-        (u32::from(size.ws_col), u32::from(size.ws_row))
-    } else {
-        (0, 0)
-    }
+    platform::initial_tty_winsize_cells()
 }
 
 /// GNU `init_tty` refuses this screen (`term.c:4810-4814`, `vfatal` at 4936).
@@ -481,6 +326,7 @@ impl fmt::Display for InitialTtySizeError {
 /// `tgetnum("li")`. Either side below 3 is fatal. This is the initial frame
 /// only. `make-terminal-frame` keeps [`initial_tty_winsize_cells`], including
 /// a raw `(0, 0)`.
+#[cfg(any(not(windows), test))]
 pub(crate) fn initial_tty_cells_from_ioctl(
     ioctl_cols: i32,
     ioctl_rows: i32,
@@ -540,53 +386,11 @@ pub(crate) fn windows_initial_tty_cells(
 /// On Windows, GNU `init_tty` (`src/term.c:4710-4815`) skips termcap and reads
 /// the console `srWindow` viewport via `GetConsoleScreenBufferInfo`.
 pub(crate) fn initial_tty_startup_cells() -> Result<(u32, u32), InitialTtySizeError> {
-    #[cfg(windows)]
-    {
-        let (console_cols, console_rows) = initial_tty_winsize_cells();
-        windows_initial_tty_cells(
-            console_cols,
-            console_rows,
-            std::env::var("COLUMNS").ok(),
-            std::env::var("LINES").ok(),
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        let (ioctl_cols, ioctl_rows) = initial_tty_winsize_cells();
-        let ioctl_cols = reported_tty_dimension(ioctl_cols);
-        let ioctl_rows = reported_tty_dimension(ioctl_rows);
-        let (co, li) = if ioctl_cols <= 0 || ioctl_rows <= 0 {
-            termcap_co_li()
-        } else {
-            (0, 0)
-        };
-        initial_tty_cells_from_ioctl(ioctl_cols, ioctl_rows, co, li)
-    }
+    platform::initial_tty_startup_cells()
 }
 
 fn reported_tty_dimension(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
-}
-
-/// Termcap `co` and `li` for `TERM`, or -1 when the name or the number is absent.
-#[cfg(not(windows))]
-fn termcap_co_li() -> (i32, i32) {
-    let Some(term) = detect_tty_type() else {
-        return (-1, -1);
-    };
-    let Ok(database) = neomacs_terminfo::Database::load(
-        &term,
-        &[
-            neomacs_terminfo::Query::TermcapNumber("co"),
-            neomacs_terminfo::Query::TermcapNumber("li"),
-        ],
-    ) else {
-        return (-1, -1);
-    };
-    (
-        database.termcap_number("co").unwrap_or(-1),
-        database.termcap_number("li").unwrap_or(-1),
-    )
 }
 
 fn legacy_terminal_columns_rows(size: TerminalCellSize) -> (u32, u32) {
@@ -614,14 +418,7 @@ fn terminal_size_or_fallback(
 /// print (and exit with) when it cannot; checked here, while stdout is
 /// still cooked and no alternate-screen byte has been written.
 pub fn tty_check_terminal_powerful_enough() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        super::tty_output::windows::check()
-    }
-    #[cfg(not(windows))]
-    {
-        super::tty_output::primary().map(|_| ())
-    }
+    platform::tty_check_terminal_powerful_enough()
 }
 
 /// Bytes that enter the GNU-compatible interactive TTY state.
@@ -744,50 +541,12 @@ pub fn is_primary_tty_active() -> bool {
     PRIMARY_TTY_STATE.load(std::sync::atomic::Ordering::Acquire) == PrimaryTtyState::Active
 }
 
-#[cfg(unix)]
-fn drain_stdout_tty() {
-    // GNU `reset_sys_modes` (`src/sysdep.c:1536`) drains buffered output before
-    // restoring termios so escape sequences are not lost on mode change.
-    loop {
-        // SAFETY: `STDOUT_FILENO` is a valid process descriptor; `tcdrain`
-        // blocks until output is transmitted or fails with EINTR/ENOTTY.
-        let rc = unsafe { libc::tcdrain(libc::STDOUT_FILENO) };
-        if rc == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            break;
-        }
-    }
-}
-
 fn write_primary_enter(set_strings: &[u8]) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        super::tty_output::windows::enter_with(set_strings)
-    }
-    #[cfg(not(windows))]
-    {
-        super::tty_output::primary()
-            .map_err(std::io::Error::other)
-            .and_then(|caps| {
-                let mut stdout = std::io::stdout();
-                let (_, height) = query_terminal_size_cells().unwrap_or((80, 24));
-                caps.enter_with(height as usize, set_strings)
-                    .write_to(&mut stdout, caps)
-            })
-    }
+    platform::write_primary_enter(set_strings)
 }
 
 fn write_primary_leave(reset_strings: &[u8]) {
-    #[cfg(windows)]
-    if let Err(error) = super::tty_output::windows::leave_with(reset_strings) {
-        tracing::warn!(%error, "could not restore console output");
-    }
-    #[cfg(not(windows))]
-    if let Ok(caps) = super::tty_output::primary() {
-        let mut stdout = std::io::stdout();
-        let _ = caps.leave_with(reset_strings).write_to(&mut stdout, caps);
-        #[cfg(unix)]
-        drain_stdout_tty();
-    }
+    platform::write_primary_leave(reset_strings)
 }
 
 /// Set up the terminal for the TtyRif direct-rendering path:
@@ -868,73 +627,6 @@ pub fn tty_resume_terminal(set_strings: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn stuff_tty_input(stuff: &[u8]) {
-    // GNU `stuff_buffered_input` (`src/keyboard.c:12485-12512`): push each byte
-    // plus `\n` back into the terminal input queue via `TIOCSTI`, silently
-    // stopping if the kernel refuses (e.g. `dev.tty.legacy_tiocsti=0`).
-    // Limitation: unlike GNU, bytes already read ahead into Neomacs's internal
-    // keyboard queue are not re-stuffed into the TTY before suspending.
-    for &byte in stuff.iter().chain(std::iter::once(&b'\n')) {
-        let ch = byte as libc::c_char;
-        // SAFETY: `&ch` points to one initialized `libc::c_char` read by
-        // `TIOCSTI`; if `STDIN_FILENO` is closed or not a TTY, the kernel
-        // rejects the ioctl with `-1` (`EBADF`/`ENOTTY`).
-        if unsafe { libc::ioctl(libc::STDIN_FILENO, libc::TIOCSTI as _, &ch) } < 0 {
-            break;
-        }
-    }
-}
-
-/// RAII guard mirroring GNU `save_signal_handlers` / `restore_signal_handlers`
-/// around `sys_subshell`'s `wait_for_termination` (`src/sysdep.c:674-688,747-753`).
-///
-/// Installed in the parent AFTER spawning the subshell (so the child does not
-/// inherit `SIG_IGN` across `exec`), and restored on drop.
-#[cfg(unix)]
-struct SubshellSignalGuard {
-    saved: [(libc::c_int, libc::sigaction); 4],
-    count: usize,
-}
-
-#[cfg(unix)]
-impl SubshellSignalGuard {
-    fn ignore_subshell_signals() -> Self {
-        const SIGNALS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGIO];
-        // SAFETY: `sigaction` is a plain C struct; zero-initialization is valid
-        // storage before `sigaction(2)` populates each saved slot.
-        let mut saved: [(libc::c_int, libc::sigaction); 4] = unsafe { std::mem::zeroed() };
-        let mut count = 0;
-        for sig in SIGNALS {
-            // SAFETY: initialize `ignore` with `SIG_IGN` and an empty mask.
-            let mut ignore: libc::sigaction = unsafe { std::mem::zeroed() };
-            ignore.sa_sigaction = libc::SIG_IGN;
-            unsafe { libc::sigemptyset(&mut ignore.sa_mask) };
-            ignore.sa_flags = 0;
-            // SAFETY: `sig` is a valid POSIX signal, `ignore` is initialized,
-            // and `saved[count].1` is valid writable storage.
-            if unsafe { libc::sigaction(sig, &ignore, &mut saved[count].1) } == 0 {
-                saved[count].0 = sig;
-                count += 1;
-            }
-        }
-        Self { saved, count }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for SubshellSignalGuard {
-    fn drop(&mut self) {
-        for &(sig, ref prev) in &self.saved[..self.count] {
-            // SAFETY: each `(sig, prev)` was populated by a successful
-            // `sigaction(2)` call in `ignore_subshell_signals`.
-            unsafe {
-                libc::sigaction(sig, prev, std::ptr::null_mut());
-            }
-        }
-    }
-}
-
 /// Stop the process group with `SIGTSTP`, or spawn `$SHELL` when
 /// `cannot_suspend` is set, after the primary interactive TTY has been
 /// suspended (GNU `sys_suspend` / `sys_subshell`, `src/sysdep.c:629-754`).
@@ -946,12 +638,9 @@ pub fn tty_sys_suspend(
     if PRIMARY_TTY_STATE.load(std::sync::atomic::Ordering::Acquire) != PrimaryTtyState::Suspended {
         return Ok(());
     }
-    #[cfg(unix)]
     if let Some(stuff) = stuffstring {
-        stuff_tty_input(stuff);
+        platform::stuff_tty_input(stuff);
     }
-    #[cfg(not(unix))]
-    let _ = stuffstring;
 
     if cannot_suspend {
         let shell = std::env::var_os("SHELL")
@@ -964,19 +653,13 @@ pub fn tty_sys_suspend(
         let mut child = command
             .spawn()
             .map_err(|_| "Can't spawn subshell".to_owned())?;
-        #[cfg(unix)]
-        let _signal_guard = SubshellSignalGuard::ignore_subshell_signals();
+        let _signal_guard = platform::SubshellSignalGuard::ignore_subshell_signals();
         return child
             .wait()
             .map(|_| ())
             .map_err(|_| "Can't spawn subshell".to_owned());
     }
-    #[cfg(unix)]
-    // SAFETY: `kill(0, SIGTSTP)` sends SIGTSTP to the caller's process group,
-    // matching GNU `sys_suspend` (`src/sysdep.c:633`).
-    unsafe {
-        libc::kill(0, libc::SIGTSTP);
-    }
+    platform::send_suspend_signal();
     Ok(())
 }
 
