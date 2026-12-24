@@ -20,6 +20,11 @@
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::BinaryHeap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    test,
+    feature = "test-support"
+))]
 use std::time::Instant;
 
 mod admission;
