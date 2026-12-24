@@ -241,22 +241,15 @@ pub(super) fn prepare_frame_targets_for_scene(
         .layout
         .planned_sample(sample, grid)
         .map_or_else(Vec::new, |sample| sample.pane_blits());
-    let root_backdrop_blur_active = renderer
-        .effects
-        .backdrop_blur
-        .mode_line_material(&renderer.effects.frosted_glass)
-        .is_enabled()
-        || renderer
-            .effects
-            .backdrop_blur
-            .inactive_window_material()
-            .is_enabled();
-    if !super::retained_static::is_valid(render, size)
+    let blur_stamp =
+        crate::render_thread::frame_compositor::RetainedBlurStamp::from_effects(&renderer.effects);
+    if !super::retained_static::is_valid(render, size, blur_stamp)
         || !super::retained_static::is_eligible(
             compositor_only_hint,
             &panes,
             render,
-            root_backdrop_blur_active,
+            Some(size),
+            blur_stamp,
         )
     {
         render.compositor.retained_static = None;

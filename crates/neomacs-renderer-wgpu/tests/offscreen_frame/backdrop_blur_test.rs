@@ -2,7 +2,7 @@ use super::*;
 use neomacs_display_protocol::{
     BackdropMaterial, BlurNoiseOpacity, BlurSaturation, NonZeroBlurRadius,
 };
-use neomacs_renderer_wgpu::{BackdropBlurRegion, SnapshotSize};
+use neomacs_renderer_wgpu::{BackdropBlurRegion, BackdropSource, SnapshotSize};
 
 fn make_stripe_frame() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
@@ -104,8 +104,9 @@ fn dual_kawase_blur_smooths_sharp_step_and_clips_to_rounded_rect() {
         opacity: 1.0,
         glass_edge_opacity: 0.0,
     };
+    let backdrop = BackdropSource::new(source.view(), size);
     h.renderer
-        .render_backdrop_blur_regions(source.view(), &h.view, size, &[region]);
+        .render_backdrop_blur_regions(backdrop, &h.view, &[region]);
     let blurred = read_back(&h);
 
     // Pixels outside the blur rect must remain bit-identical to the sharp scene.
@@ -197,8 +198,9 @@ fn dual_kawase_blur_tint_shifts_backdrop_color() {
             BlurNoiseOpacity::NONE,
         ),
     );
+    let backdrop = BackdropSource::new(source.view(), size);
     h.renderer
-        .render_backdrop_blur_regions(source.view(), &h.view, size, &[region]);
+        .render_backdrop_blur_regions(backdrop, &h.view, &[region]);
     let tinted = read_back(&h);
     // `px()` returns RGBA bytes (swizzled from BGRA8UnormSrgb): linear 0.5 blue -> sRGB ~188.
     let center = px(&tinted, 48, 32);
@@ -253,8 +255,9 @@ fn larger_kawase_radius_spreads_energy_further_across_step_edge() {
                 NonZeroBlurRadius::try_new(radius_px).expect("positive radius"),
             ),
         );
+        let backdrop = BackdropSource::new(source.view(), size);
         h.renderer
-            .render_backdrop_blur_regions(source.view(), &h.view, size, &[region]);
+            .render_backdrop_blur_regions(backdrop, &h.view, &[region]);
         read_back(h)
     };
 
@@ -343,8 +346,9 @@ fn dual_kawase_impulse_response_peaks_at_center_without_hollow_rings() {
                 NonZeroBlurRadius::try_new(radius_px).expect("positive radius"),
             ),
         );
+        let backdrop = BackdropSource::new(source.view(), size);
         h.renderer
-            .render_backdrop_blur_regions(source.view(), &h.view, size, &[region]);
+            .render_backdrop_blur_regions(backdrop, &h.view, &[region]);
         let buf = read_back(&h);
         let center = px(&buf, 48, 32)[0];
         let near = px(&buf, 54, 32)[0];
@@ -405,8 +409,9 @@ fn dual_kawase_blur_preserves_translucent_background_alpha() {
         FrameRect::new(16.0, 16.0, 64.0, 32.0).expect("valid rect"),
         BackdropMaterial::soft_focus(NonZeroBlurRadius::try_new(8.0).expect("positive radius")),
     );
+    let backdrop = BackdropSource::new(source.view(), size);
     h.renderer
-        .render_backdrop_blur_regions(source.view(), &h.view, size, &[region]);
+        .render_backdrop_blur_regions(backdrop, &h.view, &[region]);
     let after = read_back(&h);
     let alpha_after = px(&after, 48, 32)[3];
     assert!(
@@ -474,8 +479,9 @@ fn dual_kawase_blur_respects_hidpi_scale_and_gpu_clip_scissor() {
         opacity: 1.0,
         glass_edge_opacity: 0.0,
     };
+    let backdrop = BackdropSource::new(source.view(), size);
     h.renderer
-        .render_backdrop_blur_regions(source.view(), &h.view, size, &[region]);
+        .render_backdrop_blur_regions(backdrop, &h.view, &[region]);
     let out = read_back(&h);
 
     // Inside physical clip (x=32, y=32): green tint present.
@@ -613,8 +619,9 @@ fn dual_kawase_pyramid_is_counted_and_retired_in_gpu_budget() {
         FrameRect::new(0.0, 0.0, W as f32, H as f32).expect("full-frame rect"),
         BackdropMaterial::soft_focus(NonZeroBlurRadius::try_new(16.0).expect("positive radius")),
     );
+    let backdrop = BackdropSource::new(source.view(), size);
     h.renderer
-        .render_backdrop_blur_regions(source.view(), &h.view, size, &[region]);
+        .render_backdrop_blur_regions(backdrop, &h.view, &[region]);
 
     let after_blur_unpooled = h.renderer.gpu_budget().unpooled_bytes();
     assert!(
@@ -701,5 +708,229 @@ fn deferred_mode_line_pass_omits_mode_line_from_backdrop_and_overlay_preserves_g
     assert!(
         cell_corner[2] > 220,
         "overlay glyph must blend transparently onto frosted glass without painting old black face background, got RGBA {cell_corner:?}"
+    );
+}
+
+#[test]
+fn shared_backdrop_source_reuses_kawase_pyramid_and_avoids_steady_state_uniform_allocs() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    let frame = make_stripe_frame();
+    let size = SnapshotSize::new(W, H).expect("non-zero test extent");
+    let source = h
+        .renderer
+        .acquire_snapshot(size)
+        .expect("acquire offscreen backdrop snapshot");
+    h.renderer.render_frame_glyphs(
+        source.view(),
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    h.renderer.render_frame_glyphs(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+
+    let material =
+        BackdropMaterial::soft_focus(NonZeroBlurRadius::try_new(12.0).expect("positive radius"));
+    let region_a = make_region(
+        FrameRect::new(8.0, 8.0, 32.0, 24.0).expect("rect A"),
+        material,
+    );
+    let region_b = make_region(
+        FrameRect::new(48.0, 24.0, 32.0, 24.0).expect("rect B"),
+        material,
+    );
+
+    // One frame-scoped `BackdropSource` shared across two separate calls
+    // (simulating mode-line blur followed by child-frame blur at the same radius).
+    let frame1 = BackdropSource::new(source.view(), size);
+    h.renderer
+        .render_backdrop_blur_regions(frame1, &h.view, &[region_a]);
+    let after_first = h.renderer.backdrop_blur_stats();
+    assert_eq!(after_first.pyramid_passes, 1);
+    assert_eq!(after_first.pyramid_cache_hits, 0);
+    assert_eq!(after_first.composite_draws, 1);
+
+    h.renderer
+        .render_backdrop_blur_regions(frame1, &h.view, &[region_b]);
+    let after_second = h.renderer.backdrop_blur_stats();
+    assert_eq!(
+        after_second.pyramid_passes, 1,
+        "second consumer sharing the same BackdropSource + radius must NOT re-run the Kawase pyramid"
+    );
+    assert_eq!(after_second.pyramid_cache_hits, 1);
+    assert_eq!(after_second.composite_draws, 2);
+
+    // Next frame mints a fresh `BackdropSource` epoch: pyramid runs once more,
+    // and persistent dynamic uniform rings allocate ZERO new GPU buffers.
+    let allocs_before_frame2 = after_second.uniform_buffer_allocations;
+    let frame2 = BackdropSource::new(source.view(), size);
+    h.renderer
+        .render_backdrop_blur_regions(frame2, &h.view, &[region_a, region_b]);
+    let after_frame2 = h.renderer.backdrop_blur_stats();
+    assert_eq!(after_frame2.pyramid_passes, 2);
+    assert_eq!(after_frame2.composite_draws, 4);
+    assert_eq!(
+        after_frame2.uniform_buffer_allocations, allocs_before_frame2,
+        "steady-state frames must allocate zero new uniform buffers"
+    );
+}
+
+#[test]
+fn dual_kawase_pyramid_degrades_gracefully_when_gpu_budget_refuses_admission() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    let frame = make_stripe_frame();
+    let size = SnapshotSize::new(W, H).expect("non-zero test extent");
+    let source = h
+        .renderer
+        .acquire_snapshot(size)
+        .expect("acquire offscreen backdrop snapshot");
+    h.renderer.render_frame_glyphs(
+        source.view(),
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    h.renderer.render_frame_glyphs(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let sharp = read_back(&h);
+
+    // Fill the GPU budget up to its ceiling using an unpooled glyph-atlas census
+    // entry so the Dual Kawase pyramid cannot fit.
+    let limit = h.renderer.gpu_budget().limit_bytes().get();
+    let remaining = limit.saturating_sub(h.renderer.gpu_budget().in_use_bytes());
+    h.renderer.record_glyph_atlas_bytes(
+        neomacs_renderer_wgpu::GpuBudgetOwner::FrameWindow(999),
+        remaining,
+    );
+
+    let region = make_region(
+        FrameRect::new(0.0, 0.0, W as f32, H as f32).expect("full-frame rect"),
+        BackdropMaterial::soft_focus(NonZeroBlurRadius::try_new(16.0).expect("positive radius")),
+    );
+    let backdrop = BackdropSource::new(source.view(), size);
+    h.renderer
+        .render_backdrop_blur_regions(backdrop, &h.view, &[region]);
+
+    // Degraded cleanly: zero pyramid passes executed, budget not exceeded,
+    // destination pixels untouched.
+    assert_eq!(h.renderer.backdrop_blur_stats().pyramid_passes, 0);
+    assert!(h.renderer.gpu_budget().in_use_bytes() <= limit);
+    assert_eq!(read_back(&h), sharp);
+    h.renderer.forget_gpu_budget_frame_window(999);
+}
+
+#[test]
+fn deeper_batch_rebuild_never_reads_blank_cached_pyramid_for_earlier_region() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    // Solid pure white backdrop: any uninitialized/blank pyramid texture would
+    // composite as black (0) instead of white (~255).
+    let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
+    frame.background = Color::WHITE;
+    frame.background_alpha = 1.0;
+
+    let size = SnapshotSize::new(W, H).expect("non-zero test extent");
+    let source = h
+        .renderer
+        .acquire_snapshot(size)
+        .expect("acquire offscreen backdrop snapshot");
+    h.renderer.render_frame_glyphs(
+        source.view(),
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    h.renderer.render_frame_glyphs(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+
+    let r_small = BackdropMaterial::soft_focus(
+        NonZeroBlurRadius::try_new(4.0).expect("positive small radius"),
+    );
+    let r_deep = BackdropMaterial::soft_focus(
+        NonZeroBlurRadius::try_new(24.0).expect("positive deep radius"),
+    );
+    let left = make_region(
+        FrameRect::new(4.0, 4.0, 36.0, 48.0).expect("left rect"),
+        r_small,
+    );
+    let right = make_region(
+        FrameRect::new(52.0, 4.0, 36.0, 48.0).expect("right rect"),
+        r_deep,
+    );
+
+    // 1. Seed a shallow 2-level pyramid cached at `r=4.0` for `backdrop`.
+    let backdrop = BackdropSource::new(source.view(), size);
+    h.renderer
+        .render_backdrop_blur_regions(backdrop, &h.view, &[left]);
+
+    // 2. Now submit `[left (r=4.0), right (r=24.0)]` on the SAME `backdrop`:
+    //    `r=24.0` requires rebuilding a deeper 4-level pyramid, which MUST
+    //    invalidate the cached `r=4.0` entry so `left` re-runs instead of
+    //    sampling blank reallocated textures.
+    h.renderer
+        .render_backdrop_blur_regions(backdrop, &h.view, &[left, right]);
+    let out = read_back(&h);
+    let left_px = px(&out, 22, 28);
+    let right_px = px(&out, 70, 28);
+    assert!(
+        left_px[0] > 240 && left_px[1] > 240 && left_px[2] > 240,
+        "earlier r=4.0 region must stay white after deeper pyramid rebuild, got RGBA {left_px:?}"
+    );
+    assert!(
+        right_px[0] > 240 && right_px[1] > 240 && right_px[2] > 240,
+        "later r=24.0 region must also stay white, got RGBA {right_px:?}"
     );
 }

@@ -65,11 +65,11 @@ pub use image_cache::{
 };
 pub use image_probe::{ImageProbeSource, admit, probe_image_layout};
 pub use renderer::{
-    BackdropBlurRegion, BudgetExceeded, CompileUrgency, CompositionRing, FrameRowDamage,
-    FullFrameTexture, GpuBudget, GpuBudgetOwner, ModeLineChromePass, PaneBlit, PaneSource,
-    RenderPipelineSet, RendererFrameEffects, RowDamageInfo, RowReuseStats, SnapshotId,
-    SnapshotLease, SnapshotPool, SnapshotResources, SnapshotSize, UnpooledTexture, WgpuRenderer,
-    WindowRowDamage, texture_bytes,
+    BackdropBlurRegion, BackdropBlurStats, BackdropEpoch, BackdropSource, BudgetExceeded,
+    CompileUrgency, CompositionRing, FrameRowDamage, FullFrameTexture, GpuBudget, GpuBudgetOwner,
+    ModeLineChromePass, PaneBlit, PaneSource, RenderPipelineSet, RendererFrameEffects,
+    RowDamageInfo, RowReuseStats, SnapshotId, SnapshotLease, SnapshotPool, SnapshotResources,
+    SnapshotSize, UnpooledTexture, WgpuRenderer, WindowRowDamage, texture_bytes,
 };
 pub use shader_surface::{
     SURFACE_USER_UNIFORM_SLOTS, ShaderValidationError, SurfaceContract, SurfaceUniformInit,

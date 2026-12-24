@@ -138,7 +138,7 @@ pub(super) fn render_frame_content_overlays_with_backdrop(
     animated_cursor: Option<crate::core::types::AnimatedCursor>,
     child_frame_style: &ChildFrameStyle,
     scroll_indicators_enabled: bool,
-    backdrop_source: Option<(&wgpu::TextureView, neomacs_renderer_wgpu::SnapshotSize)>,
+    backdrop_source: Option<neomacs_renderer_wgpu::BackdropSource<'_>>,
 ) -> Result<(), super::surface::FrameRenderFailure> {
     let pointer_appearance = render.pointer_appearance;
     // One sample drives every child-frame lifecycle animation on this
@@ -420,7 +420,7 @@ pub(super) fn render_frame_content_overlays_with_backdrop(
                 frame_stats::count(&frame_stats::CHILD_FRAME_CROSSFADE_QUADS);
             }
             if (child_frame.background_alpha < 1.0 || alpha < 1.0)
-                && let Some((backdrop_view, backdrop_size)) = backdrop_source
+                && let Some(backdrop_source) = backdrop_source
                 && let neomacs_display_protocol::SurfaceBackdropBlur::Enabled(material) =
                     renderer.effects.backdrop_blur.child_frame_material()
             {
@@ -445,9 +445,8 @@ pub(super) fn render_frame_content_overlays_with_backdrop(
                         glass_edge_opacity: 0.0,
                     };
                     renderer.render_backdrop_blur_regions(
-                        backdrop_view,
+                        backdrop_source,
                         surface_view,
-                        backdrop_size,
                         &[blur_region],
                     );
                 }
