@@ -3920,16 +3920,14 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     neovm_core::emacs_core::DisplayHost::realize_gui_frame(
@@ -4011,16 +4009,14 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     neovm_core::emacs_core::DisplayHost::realize_gui_frame(
@@ -4083,16 +4079,14 @@ fn primary_display_host_destroy_gui_frame_routes_primary_and_secondary_windows()
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     neovm_core::emacs_core::DisplayHost::destroy_gui_frame(&mut host, FrameId(0x100000002))
@@ -4141,16 +4135,14 @@ fn primary_display_host_popup_menu_routes_primary_and_secondary_frames() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     let entry = PopupMenuEntry {
@@ -4233,16 +4225,14 @@ fn primary_image_catalog_lookup_returns_pending_without_waiting_for_render_threa
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::clone(&image_metadata)),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let repo_root = neomacs_infra::workspace_root();
     let image_path = repo_root.join("test/data/image/blank-100x200.png");
@@ -4483,16 +4473,14 @@ fn primary_image_catalog_does_not_block_on_render_command_backpressure() {
                 &worker_cmd_tx,
                 Arc::new(ImageRenderState::default()),
             ),
-            #[cfg(feature = "video")]
-            resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+            video: Default::default(),
             resolved_webkits: Mutex::new(std::collections::HashMap::new()),
             resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
             render_capabilities: Arc::new(SharedRenderCapabilities::default()),
             requested_frame_shader: Mutex::new(None),
             #[cfg(feature = "neo-term")]
             terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-            #[cfg(target_os = "linux")]
-            x11_monitor_tracker: None,
+            platform: Default::default(),
         };
         let lookup = unbounded_lookup(&host.image_catalog, request.clone());
         let duplicate_lookup = unbounded_lookup(&host.image_catalog, request);
@@ -4550,16 +4538,14 @@ fn primary_image_catalog_does_not_wait_for_renderer_metadata_lock() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::clone(&image_metadata)),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let request = ImageResolveRequest {
         font: neomacs_display_protocol::ImageFontContext::Standalone,
@@ -4629,16 +4615,14 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let request = ImageResolveRequest {
         font: neomacs_display_protocol::ImageFontContext::Standalone,
@@ -4744,16 +4728,14 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::clone(&image_metadata)),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let request = ImageResolveRequest {
         font: neomacs_display_protocol::ImageFontContext::Standalone,
@@ -4872,16 +4854,14 @@ fn primary_display_host_request_video_reuses_supported_handle_or_reports_unavail
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let request = VideoResolveRequest {
         source: VideoResolveSource::File(LispString::from_utf8("/tmp/demo.mp4")),
@@ -4951,7 +4931,7 @@ fn resolved_video_registry_never_evicts_a_still_referenceable_identity() {
             Some(VideoId::new(index as u32 + 1))
         );
     }
-    assert_eq!(registry.entries.len(), 80);
+    assert_eq!(registry.len(), 80);
 }
 
 #[test]
@@ -4976,16 +4956,14 @@ fn primary_display_host_request_video_uri_preserves_supported_source_or_reports_
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let request = VideoResolveRequest {
         source: VideoResolveSource::Uri(LispString::from_utf8("https://example.com/video.mp4")),
@@ -5043,16 +5021,14 @@ fn primary_display_host_video_session_lifecycle_respects_compiled_capability() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let open = VideoOpenRequest {
         source: VideoSource::File("movie.mp4".into()),
@@ -5143,16 +5119,14 @@ fn primary_display_host_request_webkit_queues_create_and_load_once_with_stable_i
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let request = WebKitResolveRequest {
         source: WebKitResolveSource::Uri(LispString::from_utf8("https://example.com")),
@@ -5205,16 +5179,14 @@ fn primary_display_host_preserves_file_navigation_as_a_typed_path() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let path = std::path::PathBuf::from("/tmp/neomacs web#view.html");
     let request = WebKitResolveRequest {
@@ -5257,16 +5229,14 @@ fn primary_display_host_xwidget_lifecycle_uses_explicit_xwidget_id() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     let id = WebViewId::new(42);
@@ -5339,16 +5309,14 @@ fn bootstrap_gui_frame_adoption_routes_future_resizes_to_primary_window() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(843, 489),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     }));
 
     adopt_existing_primary_gui_frame(&mut eval).expect("bootstrap GUI frame should adopt");
@@ -5415,16 +5383,14 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
         font_metrics: None,
         primary_window_size: Arc::clone(&shared),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     let started = Instant::now();
@@ -5495,16 +5461,14 @@ fn primary_window_display_host_forwards_visual_config_to_renderer() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(843, 489),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     let mut config = neomacs_display_protocol::VisualConfig::default();
@@ -5545,16 +5509,14 @@ fn primary_window_display_host_forwards_chrome_controls_to_renderer() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(843, 489),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     neovm_core::emacs_core::DisplayHost::set_scroll_indicators(&mut host, true)
@@ -5646,16 +5608,14 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
         font_metrics: None,
         primary_window_size: shared_primary_window_size(843, 489),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     neovm_core::emacs_core::DisplayHost::set_clipboard_text(&mut host, Some("copied"))
@@ -5728,16 +5688,14 @@ fn redisplay_title_sync_formats_frame_title_format_for_primary_window() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(843, 489),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     }));
 
     adopt_existing_primary_gui_frame(&mut eval).expect("bootstrap GUI frame should adopt");
@@ -5785,16 +5743,14 @@ fn frame_host_title_formats_the_restored_runtime_system_name() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(843, 489),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     }));
     let expected_system_name: String = hostname::get()
         .expect("OS hostname")
@@ -7857,16 +7813,14 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let expected_req = NsFilePanelRequest {
         kind: NsFilePanelKind::Save,
@@ -7923,16 +7877,14 @@ fn primary_window_display_host_roundtrips_mouse_absolute_pixel_position_cross_pl
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     let responder = std::thread::spawn(move || {
@@ -11065,16 +11017,14 @@ fn gnu_startup_next_line_moves_point_on_live_gui_frame() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(960, 640),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     }));
 
     let result = eval
@@ -11701,8 +11651,7 @@ fn primary_display_host_reports_quality_policy_frame_shader_suppression() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 900),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::new(
@@ -11711,8 +11660,7 @@ fn primary_display_host_reports_quality_policy_frame_shader_suppression() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     let error = neovm_core::emacs_core::DisplayHost::set_frame_shader(
@@ -11790,15 +11738,13 @@ fn primary_display_host_routes_typed_terminal_requests_to_the_renderer() {
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 900),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         terminal_state: super::super::TerminalHostState::new(shared_terminals),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
 
     let id = neovm_core::emacs_core::DisplayHost::create_terminal(
@@ -12254,16 +12200,14 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
         font_metrics: None,
         primary_window_size: shared_primary_window_size(1600, 1800),
         image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        video: Default::default(),
         resolved_webkits: Mutex::new(std::collections::HashMap::new()),
         resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker: None,
+        platform: Default::default(),
     };
     let frame_id = FrameId(0x100000001);
     let hints_a = GuiFrameGeometryHints {

@@ -111,17 +111,37 @@ cfg_select! {
 
 mod args;
 mod build_info;
+mod chrome_sync;
 mod daemon;
 pub(crate) mod frame_layout;
 #[cfg(feature = "gc-memory-telemetry")]
 mod gc_memory_allocator;
 mod image_catalog;
 mod input_bridge;
+mod jit_hooks;
+mod platform_host;
+mod platform_startup;
+mod video_host;
 mod zygote;
+use chrome_sync::{
+    note_redisplayed_linux_scroll_bars, note_redisplayed_linux_tool_bar,
+    note_redisplayed_macos_tool_bar,
+};
 use input_bridge::publication::{InputPublisher, InputRoute, PrimaryInputPublisher};
+use jit_hooks::{
+    mark_jit_command_loop_entry, maybe_drain_aot_pgo, maybe_prepopulate_aot, maybe_report_jit_stats,
+};
 use neomacs_display_runtime::tty_input::Publication;
 use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;
+use platform_host::PlatformHostState;
+use platform_startup::{
+    exit_cancelled_gui_startup, increase_stack_limit, initialize_system_locale,
+    jemalloc_release_startup_slack,
+};
+#[cfg(all(test, feature = "video"))]
+use video_host::ResolvedVideoRegistry;
+use video_host::VideoHostState;
 mod secondary_tty;
 mod startup_font;
 mod startup_frame;
@@ -166,8 +186,6 @@ use neomacs_display_runtime::shader_surface::{
     SurfaceShaderLanguage as RendererShaderLanguage, SurfaceUniformInit, validate_surface_glsl,
     validate_surface_wgsl,
 };
-#[cfg(feature = "video")]
-use neomacs_display_runtime::thread_comm::VideoSessionCommand;
 use neomacs_display_runtime::thread_comm::{
     AssetCommand, ClipboardCommand, ConfigCommand, EmacsComms, FrameRef, FrameShaderAvailability,
     FrameShaderExecution, FrameShaderRequestId, InputEvent as DisplayInputEvent, LifecycleCommand,
@@ -182,8 +200,6 @@ use neomacs_layout_engine::font::sizing::{
 };
 use neomacs_layout_engine::font_backend::{DriverChosenOpen, QueryOpening};
 use neomacs_layout_engine::gui_chrome::compact_bar_mode_enabled;
-#[cfg(feature = "video")]
-use neomacs_video_model::{InitialPlayback, LoopMode, VideoSource};
 use neomacs_video_model::{PlaybackAction, VideoOpenRequest};
 use neomacs_webview::{
     BrowsingRelationship, NavigationTarget, ScriptRequest, ScriptRequestId, ScriptWorld,
@@ -203,8 +219,6 @@ use neovm_core::emacs_core::display_host::{
 use neovm_core::emacs_core::display_host::{
     TerminalCreateRequest, TerminalFloatPlacement, TerminalGridSize, TerminalId,
 };
-#[cfg(feature = "video")]
-use neovm_core::emacs_core::eval::VideoResolveSource;
 use neovm_core::emacs_core::eval::{
     FontEntityMetricsRequest, FontOtfCapability, FontSpecResolveRequest, FrameFontSelection,
     GuiFrameHostSize, ResolvedFontEntityMetrics, ResolvedFontMatch, ResolvedFontSpecMatch,
@@ -439,14 +453,7 @@ fn finish_gui_connection(
     let font_observer =
         neomacs_display_runtime::font_defaults::observe_font_defaults(identity.backend())
             .map_err(|error| format!("failed to observe desktop fonts: {error}"))?;
-    #[cfg(target_os = "linux")]
-    identity.observe_font_render_options(font_observer.initial_raster_options().desktop_options());
-    #[cfg(target_os = "macos")]
-    if let Some(width) =
-        neomacs_display_runtime::font_defaults::native_scroll_bar_default_width_px()
-    {
-        identity.observe_default_scroll_bar_width_px(width);
-    }
+    platform_startup::observe_gui_connection_platform_defaults(&identity, &font_observer);
     // Native Wayland consumes logical text DPI from the same settings owner
     // that discovered the desktop fonts. Backing scale remains frame-local.
     let observation = match (host.observation(), font_observer.initial_text_dpi()) {
@@ -1145,15 +1152,11 @@ fn startup_dimensions_for_gui(
     // assumption the side chrome makes for the scroll bar. The tool-bar height
     // mirrors GNU's image + margin + relief model
     // (`window::default_gui_tool_bar_line_height`).
-    let top_chrome = if cfg!(target_os = "macos") {
-        border
-    } else {
-        let menu_bar = frame_metrics.char_height;
-        let tool_bar =
-            neovm_core::window::default_gui_tool_bar_line_height(frame_metrics.font_pixel_size)
-                as f32;
-        menu_bar + tool_bar + border
-    };
+    let top_chrome = border
+        + platform_startup::extra_top_chrome_px(
+            frame_metrics.char_height,
+            frame_metrics.font_pixel_size,
+        );
     let width = (cols as f32 * frame_metrics.char_width + side_chrome).round() as u32;
     let height = (text_rows as f32 * frame_metrics.char_height + top_chrome).round() as u32;
     (width.max(200), height.max(100))
@@ -1251,37 +1254,11 @@ impl EvaluatorExit {
 
 const GUI_EVALUATOR_THREAD_STACK_SIZE: usize = 64 * 1024 * 1024;
 const CLIPBOARD_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
-#[cfg(feature = "video")]
-const VIDEO_DIAGNOSTICS_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// FIFO cap for the declarative-surface memo: each resolved entry keeps a
 /// live GPU texture on the render thread, so the memo must not grow without
 /// bound.
 const RESOLVED_SURFACE_MEMO_CAP: usize = 64;
-
-/// Stable identities for declarative video specs.
-///
-/// This deliberately is not an eviction cache. A visible frame may refer to
-/// any number of these ids, and the evaluator does not receive an accepted-
-/// presentation lifetime with which it could prove an id dead. Native surface
-/// pressure is bounded in `neomacs-video`; destroying a session requires an
-/// explicit owner/lifetime signal rather than guessing from insertion order.
-#[cfg(feature = "video")]
-#[derive(Default)]
-struct ResolvedVideoRegistry {
-    entries: HashMap<VideoResolveRequest, ResolvedVideo>,
-}
-
-#[cfg(feature = "video")]
-impl ResolvedVideoRegistry {
-    fn get(&self, request: &VideoResolveRequest) -> Option<ResolvedVideo> {
-        self.entries.get(request).cloned()
-    }
-
-    fn insert(&mut self, request: VideoResolveRequest, resolved: ResolvedVideo) {
-        self.entries.insert(request, resolved);
-    }
-}
 
 /// Memo for declarative `(surface :shader …)` display specs, FIFO-bounded at
 /// [`RESOLVED_SURFACE_MEMO_CAP`] entries.
@@ -1594,8 +1571,7 @@ struct PrimaryWindowDisplayHost {
     font_entities: FontEntityCatalog,
     primary_window_size: SharedPrimaryWindowSize,
     image_catalog: Rc<AsyncImageCatalog>,
-    #[cfg(feature = "video")]
-    resolved_videos: Mutex<ResolvedVideoRegistry>,
+    video: VideoHostState,
     resolved_webkits: Mutex<HashMap<WebKitResolveRequest, ResolvedWebKit>>,
     resolved_surfaces: Mutex<ResolvedSurfaceMemo>,
     /// Renderer-published effective availability. Requested shader state is
@@ -1609,8 +1585,7 @@ struct PrimaryWindowDisplayHost {
     requested_frame_shader: Mutex<Option<RequestedFrameShader>>,
     #[cfg(feature = "neo-term")]
     terminal_state: TerminalHostState,
-    #[cfg(target_os = "linux")]
-    x11_monitor_tracker: Option<neomacs_display_runtime::render_thread::X11MonitorTracker>,
+    platform: PlatformHostState,
 }
 
 /// The native primary can be assigned once, and a retired assignment cannot
@@ -1745,42 +1720,8 @@ struct PrimaryWindowSize {
 
 type SharedPrimaryWindowSize = Arc<Mutex<PrimaryWindowSize>>;
 
-#[cfg(feature = "video")]
-const HOST_VIDEO_ID_START: u32 = 0x5000_0000;
-#[cfg(feature = "video")]
-static HOST_VIDEO_ID_ALLOCATOR: AtomicU32 = AtomicU32::new(HOST_VIDEO_ID_START);
 const HOST_WEBKIT_ID_START: u32 = 0x6000_0000;
 static HOST_WEBKIT_ID_ALLOCATOR: AtomicU32 = AtomicU32::new(HOST_WEBKIT_ID_START);
-
-#[cfg(feature = "video")]
-fn next_host_video_id() -> VideoId {
-    VideoId::new(HOST_VIDEO_ID_ALLOCATOR.fetch_add(1, Ordering::Relaxed))
-}
-
-#[cfg(feature = "video")]
-fn video_open_request(request: &VideoResolveRequest) -> Result<VideoOpenRequest, String> {
-    let source = match &request.source {
-        VideoResolveSource::File(path) => VideoSource::File(
-            path.as_utf8_str()
-                .ok_or_else(|| "video file path must be UTF-8".to_owned())?
-                .into(),
-        ),
-        VideoResolveSource::Uri(uri) => VideoSource::Uri(
-            uri.as_utf8_str()
-                .ok_or_else(|| "video URI must be UTF-8".to_owned())?
-                .to_owned(),
-        ),
-    };
-    Ok(VideoOpenRequest {
-        source,
-        loop_mode: LoopMode::from_legacy(request.loop_count).map_err(|error| error.to_string())?,
-        initial_playback: if request.autoplay {
-            InitialPlayback::Playing
-        } else {
-            InitialPlayback::Paused
-        },
-    })
-}
 
 fn next_host_webkit_id() -> WebViewId {
     WebViewId::new(HOST_WEBKIT_ID_ALLOCATOR.fetch_add(1, Ordering::Relaxed))
@@ -1928,11 +1869,7 @@ impl PrimaryWindowDisplayHost {
             FamilyEnumeration, compose_frame_family_list,
         };
         use neovm_core::font_driver::{FontDriverKind, FontDriverRequest, FrameFontDrivers};
-        #[cfg(target_os = "linux")]
-        let x_display = self
-            .display_identity
-            .as_ref()
-            .and_then(|identity| identity.x_display().map(str::to_owned));
+        let display_identity = self.display_identity.clone();
         let default_order;
         let drivers = if drivers.is_empty() {
             let backend = self
@@ -1971,42 +1908,10 @@ impl PrimaryWindowDisplayHost {
             // Fontconfig and CoreText are this platform's native catalog.
             FamilyEnumeration::Fontconfig | FamilyEnumeration::CoreText => native_families(service),
             FamilyEnumeration::XCore => {
-                #[cfg(target_os = "linux")]
-                {
-                    x_display
-                        .as_deref()
-                        .map(neomacs_display_runtime::x11_core_fonts::x11_core_font_families)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter_map(|family| {
-                            AvailableFontFamilyName::new(LispString::from_auto_emacs_bytes(
-                                family.0,
-                            ))
-                        })
-                        .collect()
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    Vec::new()
-                }
+                PlatformHostState::x11_core_font_families(display_identity.as_ref())
             }
             FamilyEnumeration::GdiOpenTypeUnicode | FamilyEnumeration::GdiAllFaces => {
-                #[cfg(windows)]
-                {
-                    // The w32 GDI enumerations compose as one block per
-                    // driver; ask for this driver's block alone.
-                    let driver = match enumeration {
-                        FamilyEnumeration::GdiAllFaces => FontDriverKind::Gdi,
-                        _ => FontDriverKind::Harfbuzz,
-                    };
-                    listed(neomacs_layout_engine::font_backend::w32_frame_family_list(
-                        std::iter::once(driver),
-                    ))
-                }
-                #[cfg(not(windows))]
-                {
-                    Vec::new()
-                }
+                PlatformHostState::w32_gdi_font_families(enumeration)
             }
         })
     }
@@ -2255,9 +2160,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         monitors: &mut [neovm_core::emacs_core::builtins::NeomacsMonitorInfo],
     ) {
-        if let Some(tracker) = self.x11_monitor_tracker.as_mut() {
-            tracker.refresh_monitor_workareas(monitors);
-        }
+        self.platform.refresh_monitor_workareas(monitors);
     }
 
     fn fail_pending_gui_startup(&mut self, error: String) -> bool {
@@ -3329,34 +3232,18 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         frame_id: neovm_core::window::FrameId,
         icon: FrameIconRequest,
     ) -> Result<(), String> {
-        #[cfg(windows)]
-        if let FrameIconRequest::File(path) = &icon
-            && !neomacs_display_runtime::windows_icon_file_loads(path)
-        {
-            return Err("No icon window available".to_owned());
-        }
-        let command = match icon {
-            FrameIconRequest::Default => WindowIconCommand::Default,
-            FrameIconRequest::File(path) => {
-                #[cfg(windows)]
-                {
-                    // GNU w32 passes `SDATA(icon)` unresolved to LoadImageW.
-                    WindowIconCommand::File(path)
-                }
-                #[cfg(not(windows))]
-                {
-                    // GNU `x_bitmap_icon` -> `xg_set_icon` -> `image_find_image_file`
-                    // expands `~/` and searches `(data-directory/images . x-bitmap-file-path)`
-                    // (F2). If no file matches, keep the previous icon.
-                    let Some(resolved) = self.image_catalog.resolve_icon_file(&path) else {
-                        return Ok(());
-                    };
-                    WindowIconCommand::File(resolved)
-                }
+        let command = std::cfg_select! {
+            windows => {
+                PlatformHostState::resolve_windows_icon_command(icon)?
             }
-            FrameIconRequest::WindowsStandard(standard) => {
-                WindowIconCommand::WindowsStandard(standard)
+            _ => {
+                PlatformHostState::resolve_non_windows_icon_command(icon, |path| {
+                    self.image_catalog.resolve_icon_file(path)
+                })
             }
+        };
+        let Some(command) = command else {
+            return Ok(());
         };
         let queue_pending = self.gui_startup.as_ref().is_some_and(|startup| {
             self.primary_frame.id() == Some(frame_id) && startup.publisher.is_waiting()
@@ -3413,10 +3300,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn set_ns_confirm_quit(&mut self, enabled: bool) {
-        #[cfg(target_os = "macos")]
-        neomacs_display_runtime::render_thread::set_ns_confirm_quit(enabled);
-        #[cfg(not(target_os = "macos"))]
-        let _ = enabled;
+        self.platform.set_ns_confirm_quit(enabled);
     }
 
     fn set_modifier_policy(
@@ -3988,113 +3872,28 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn request_video(&self, request: VideoResolveRequest) -> Result<Option<ResolvedVideo>, String> {
-        cfg_select! {
-            feature = "video" => {
-                {
-                    let cache = match self.resolved_videos.lock() {
-                        Ok(cache) => cache,
-                        Err(poisoned) => poisoned.into_inner(),
-                    };
-                    if let Some(video) = cache.get(&request) {
-                        return Ok(Some(video));
-                    }
-                }
-
-                let video_id = next_host_video_id();
-                let open = video_open_request(&request)?;
-                self.send_render_command(
-                    RenderCommand::Asset(AssetCommand::Video(VideoSessionCommand::Open {
-                        id: video_id,
-                        request: open,
-                    })),
-                    "failed to queue video create",
-                )?;
-
-                let resolved = ResolvedVideo { video_id };
-                match self.resolved_videos.lock() {
-                    Ok(mut cache) => cache.insert(request, resolved.clone()),
-                    Err(poisoned) => poisoned.into_inner().insert(request, resolved.clone()),
-                }
-                Ok(Some(resolved))
-            }
-            _ => {
-                let _ = request;
-                Ok(None)
-            }
-        }
+        self.video
+            .request_video(request, |cmd, ctx| self.send_render_command(cmd, ctx))
     }
 
     fn create_video(&self, request: VideoOpenRequest) -> Result<VideoId, String> {
-        cfg_select! {
-            feature = "video" => {
-                let id = next_host_video_id();
-                self.send_render_command(
-                    RenderCommand::Asset(AssetCommand::Video(VideoSessionCommand::Open {
-                        id,
-                        request,
-                    })),
-                    "failed to queue video open",
-                )?;
-                Ok(id)
-            }
-            _ => {
-                let _ = request;
-                Err("native video support is not compiled into this Neomacs build".to_owned())
-            }
-        }
+        self.video
+            .create_video(request, |cmd, ctx| self.send_render_command(cmd, ctx))
     }
 
     fn control_video(&self, id: VideoId, action: PlaybackAction) -> Result<(), String> {
-        cfg_select! {
-            feature = "video" => {
-                self.send_render_command(
-                    RenderCommand::Asset(AssetCommand::Video(VideoSessionCommand::Control {
-                        id,
-                        action,
-                    })),
-                    "failed to queue video control",
-                )
-            }
-            _ => {
-                let _ = (id, action);
-                Err("native video support is not compiled into this Neomacs build".to_owned())
-            }
-        }
+        self.video
+            .control_video(id, action, |cmd, ctx| self.send_render_command(cmd, ctx))
     }
 
     fn destroy_video(&self, id: VideoId) -> Result<(), String> {
-        cfg_select! {
-            feature = "video" => {
-                self.send_render_command(
-                    RenderCommand::Asset(AssetCommand::Video(VideoSessionCommand::Close { id })),
-                    "failed to queue video close",
-                )
-            }
-            _ => {
-                let _ = id;
-                Ok(())
-            }
-        }
+        self.video
+            .destroy_video(id, |cmd, ctx| self.send_render_command(cmd, ctx))
     }
 
     fn video_diagnostics(&self) -> Result<neomacs_video_model::VideoDiagnostics, String> {
-        cfg_select! {
-            feature = "video" => {
-                let (reply, received) = crossbeam_channel::bounded(1);
-                self.send_render_command(
-                    RenderCommand::Asset(AssetCommand::Video(
-                        VideoSessionCommand::Diagnostics { reply },
-                    )),
-                    "failed to request video diagnostics",
-                )?;
-                received
-                    .recv_timeout(VIDEO_DIAGNOSTICS_REPLY_TIMEOUT)
-                    .map_err(|error| format!("video diagnostics reply failed: {error}"))?
-            }
-            _ => {
-                Err("native video support is not compiled into this Neomacs build".to_owned())
-            }
-        }
+        self.video
+            .video_diagnostics(|cmd, ctx| self.send_render_command(cmd, ctx))
     }
 
     fn capture_display_debug_state(&self) -> Result<String, String> {
@@ -4113,23 +3912,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     fn begin_video_measurement_epoch(
         &self,
     ) -> Result<neomacs_video_model::VideoDiagnostics, String> {
-        cfg_select! {
-            feature = "video" => {
-                let (reply, received) = crossbeam_channel::bounded(1);
-                self.send_render_command(
-                    RenderCommand::Asset(AssetCommand::Video(
-                        VideoSessionCommand::BeginMeasurementEpoch { reply },
-                    )),
-                    "failed to begin video measurement epoch",
-                )?;
-                received
-                    .recv_timeout(VIDEO_DIAGNOSTICS_REPLY_TIMEOUT)
-                    .map_err(|error| format!("video measurement epoch reply failed: {error}"))?
-            }
-            _ => {
-                Err("native video support is not compiled into this Neomacs build".to_owned())
-            }
-        }
+        self.video
+            .begin_video_measurement_epoch(|cmd, ctx| self.send_render_command(cmd, ctx))
     }
 
     fn request_webkit(
@@ -4929,19 +4713,7 @@ fn throw_on_input_active(eval: &Context) -> bool {
 }
 
 fn sync_selected_gui_chrome_state(eval: &mut Context) {
-    #[cfg(target_os = "macos")]
-    {
-        // This runs even when the visible-frame forest is empty. AppKit's
-        // key/main window may be nil after iconifying every frame, while
-        // Lisp still has a selected frame (possibly a presented child).
-        let frames = eval.frame_manager();
-        let selected_root = frames
-            .selected_frame()
-            .filter(|frame| frame.effective_window_system().is_some())
-            .and_then(|frame| frames.root_frame_id(frame.id))
-            .map(|frame| frame.0);
-        neomacs_display_runtime::render_thread::set_selected_gui_frame(selected_root);
-    }
+    chrome_sync::sync_selected_gui_frame(eval);
     // GUI chrome collection evaluates dynamic menu/tool-bar forms and this
     // host callback cannot propagate their non-local control flow. Preserve
     // the last snapshot until GNU's `while-no-input` scope has finished.
@@ -5060,244 +4832,12 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    if let Some(frame_id) = selected_gui_frame_id {
-        let uses_global = eval
-            .frame_manager()
-            .get(frame_id)
-            .is_some_and(|frame| frame.uses_global_macos_menu_bar());
-        if uses_global {
-            let enabled = menu_enabled && !compact_bar_enabled;
-            // GNU `update_menu_bar` (`src/xdisp.c:14398-14467`). A throw out of
-            // `activate-menubar-hook` or `menu-bar-update-hook` leaves the
-            // recompute boundary crossed and publishes nothing; it is handed
-            // to the deferred display-flow seam, which raises it once redisplay
-            // state is restored, like a mode-line throw.
-            match neovm_core::emacs_core::menu::native_menu_bar::update_shallow_snapshot_if_changed(
-                eval, frame_id, enabled,
-            ) {
-                Ok(Some(snapshot)) => {
-                    eval.with_local_display_host(|_ctx, host| {
-                        let _ = host.update_native_menu_bar(snapshot);
-                    });
-                }
-                Ok(None) => {}
-                Err(flow) => eval.defer_mode_line_display_flow(flow),
-            }
-        }
-    }
-}
-
-/// Allocate this frame's toolkit tool bar on the redisplay that has items.
-///
-/// GNU's `update_frame_tool_bar` runs per frame (`gtkutil.c:6149`), and
-/// `update_tool_bar` runs once (`xdisp.c`). Layout collects the items for
-/// drawing. This earlier pass exists only so a Linux frame whose bar is
-/// still unallocated, and whose pixel height is already non-zero, can see
-/// whether that redisplay has items. An allocated frame, a compact bar
-/// (`tool_bar_height` == 0), and every non-Linux frame return before the
-/// collector, so item Lisp is not run twice while the selected window is
-/// still chrome-dirty.
-fn note_redisplayed_linux_tool_bar(eval: &mut Context, frame_id: FrameId) {
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (eval, frame_id);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if throw_on_input_active(eval) {
-            return;
-        }
-        let collect = eval.frame_manager().get(frame_id).is_some_and(|frame| {
-            frame.effective_window_system().is_some()
-                && matches!(
-                    frame.toolkit_tool_bar,
-                    neovm_core::window::ToolkitToolBar::Unallocated { .. }
-                )
-                && frame.tool_bar_height > 0
-        });
-        if !collect {
-            return;
-        }
-        let items = frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
-            caches.gui_tool_bar_items_for_frame(eval, frame_id)
-        });
-        neovm_core::emacs_core::frame::note_linux_toolkit_tool_bar_allocation(
-            eval,
-            frame_id,
-            !items.is_empty(),
-        );
-    }
-}
-
-/// Synchronize one top-level macOS GUI frame's native AppKit `NSToolbar`.
-///
-/// Mirrors GNU Emacs 31.1 `update_frame_tool_bar` (`src/nsmenu.m:1119-1256`):
-/// - Runs per top-level frame during redisplay, using the World `BarItemCaches`
-///   so steady-state keystrokes avoid re-evaluating `tool-bar-map` Lisp forms.
-/// - Skips separators (`ToolBarItemType::Separator`) and `:wrap` items, matching
-///   `src/nsmenu.m:1160-1166` and `src/keyboard.c:9926-9930`.
-/// - Falls back to item caption for tooltip text when `:help` is empty
-///   (`src/nsmenu.m:1183-1185`).
-/// - Diffs against World `GlobalState::native_tool_bar_dispatch` so unchanged
-///   frames send zero AppKit traffic.
-fn note_redisplayed_macos_tool_bar(eval: &mut Context, frame_id: FrameId) {
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (eval, frame_id);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if throw_on_input_active(eval) {
-            return;
-        }
-        let Some((uses_native_window, visible)) = eval.frame_manager().get(frame_id).map(|frame| {
-            (
-                frame.uses_native_macos_tool_bar() && frame.parent_frame.is_nil(),
-                frame.has_external_macos_tool_bar(),
-            )
-        }) else {
-            return;
-        };
-        if !uses_native_window {
-            return;
-        }
-        let inhibit_implied_resize =
-            neovm_core::emacs_core::frame::tool_bar_lines_implied_resize_inhibited(eval, frame_id);
-        let signatures: Vec<neovm_core::keyboard::NativeToolBarItemSignature> = if visible {
-            let items = frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
-                caches.gui_tool_bar_items_for_frame(eval, frame_id)
-            });
-            items
-                .into_iter()
-                .filter(|item| {
-                    item.item_type != neomacs_display_protocol::ui_types::ToolBarItemType::Separator
-                        && !item.wrap
-                })
-                .map(|item| {
-                    // GNU `src/nsmenu.m:1183-1185`: fall back to caption ONLY
-                    // when `TOOL_BAR_ITEM_HELP` is `nil` (`!item.has_help`),
-                    // never when `:help ""` was supplied explicitly.
-                    let help = if !item.has_help {
-                        item.caption
-                    } else {
-                        item.help
-                    };
-                    let event_key = match item.key_kind {
-                        neomacs_display_protocol::ui_types::ToolBarKeyKind::Symbol => {
-                            neovm_core::keyboard::NativeMenuBarEventKey::Symbol(
-                                neovm_core::emacs_core::intern::intern(&item.key),
-                            )
-                        }
-                        neomacs_display_protocol::ui_types::ToolBarKeyKind::Fixnum(n) => {
-                            neovm_core::keyboard::NativeMenuBarEventKey::Fixnum(n)
-                        }
-                    };
-                    neovm_core::keyboard::NativeToolBarItemSignature {
-                        key: item.key,
-                        event_key,
-                        label: item.label,
-                        help,
-                        image: item.image,
-                        enabled: item.enabled,
-                        selected: item.selected,
-                        item_type: item.item_type,
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if let Some(snapshot) = eval.publish_native_tool_bar_if_changed(
-            frame_id.0,
-            visible,
-            inhibit_implied_resize,
-            &signatures,
-        ) {
-            eval.with_local_display_host(|_ctx, host| {
-                let _ = host.update_native_tool_bar(snapshot);
-            });
-        }
-    }
-}
-
-/// Mirror GNU's GTK3 scroll-bar widget realization/repositioning/removal
-/// (`src/xterm.c:17004-17050`, `src/gtkutil.c:4766, 4871`): when any live
-/// non-minibuffer window on a Linux GUI frame creates, moves, resizes, or
-/// removes a toolkit scroll bar during a redisplay pass, mark the frame
-/// garbaged (`SET_FRAME_GARBAGED`) so `redisplay_internal` (`xdisp.c:17971`)
-/// retries before presenting the frame.
-fn note_redisplayed_linux_scroll_bars(eval: &mut Context, frame_id: FrameId) {
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (eval, frame_id);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let next = eval.frame_manager().get(frame_id).and_then(|frame| {
-            if frame.effective_window_system().is_none() {
-                return None;
-            }
-            let frames = eval.frame_manager();
-            let buffers = eval.buffer_manager();
-            let mut rects = Vec::new();
-            for window_id in frame.window_list() {
-                if frame.minibuffer_window == Some(window_id) {
-                    continue;
-                }
-                let Some(window) = frame.find_window(window_id) else {
-                    continue;
-                };
-                let Some(display) = window.display() else {
-                    continue;
-                };
-                let bounds = window.bounds();
-                let w = bounds.width.round() as i32;
-                let h = bounds.height.round() as i32;
-                if w <= 0 || h <= 0 {
-                    continue;
-                }
-                let x = bounds.x.round() as i32;
-                let y = bounds.y.round() as i32;
-                let sb =
-                    neovm_core::window::resolve_window_scroll_bar_geometry(frame, display, false);
-                // GNU `XTset_vertical_scroll_bar` (`src/xterm.c:16998`) uses
-                // `window_box (w, ANY_AREA, ...)` (excluding tab-line,
-                // header-line, mode-line, and horizontal scroll bar) so
-                // toggling `header-line-format` or `tab-line-format` moves the
-                // vertical scroll bar and marks the frame garbaged.
-                let (box_y, box_h) =
-                    neovm_core::emacs_core::window_cmds::window_scroll_bar_box_y_and_height(
-                        frames, buffers, frame_id, window_id,
-                    )
-                    .unwrap_or((y, h));
-                let vrect = if sb.left_area_width > 0 {
-                    Some((x, box_y, sb.left_area_width as i32, box_h))
-                } else if sb.right_area_width > 0 {
-                    let sbw = sb.right_area_width as i32;
-                    Some((x + w - sbw, box_y, sbw, box_h))
-                } else {
-                    None
-                };
-                let hrect = if sb.horizontal_area_height > 0 {
-                    let sbh = sb.horizontal_area_height as i32;
-                    Some((x, y + h - sbh, w, sbh))
-                } else {
-                    None
-                };
-                if vrect.is_some() || hrect.is_some() {
-                    rects.push((window_id, vrect, hrect));
-                }
-            }
-            (rects != frame.toolkit_scroll_bars).then_some(rects)
-        });
-        if let Some(rects) = next {
-            if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
-                frame.toolkit_scroll_bars = rects;
-            }
-            eval.set_frame_garbaged(frame_id);
-        }
-    }
+    chrome_sync::sync_native_menu_bar_if_applicable(
+        eval,
+        selected_gui_frame_id,
+        menu_enabled,
+        compact_bar_enabled,
+    );
 }
 
 fn gui_frame_font_scale_from_observation(
@@ -5312,36 +4852,6 @@ fn gui_frame_font_scale_from_observation(
     );
     profile
 }
-
-/// One-shot release of the dirty pages startup churned through, now that the
-/// image is instantiated and the big free waves are over. With deferred decay
-/// (see `JEMALLOC_CONFIG`) jemalloc would only purge lazily on later
-/// allocation ticks — an idle session would sit on the slack indefinitely
-/// (the gc-cons-threshold batch timer taught us not to rely on "later").
-#[cfg(all(
-    target_os = "linux",
-    any(feature = "platform-allocator", feature = "jemalloc"),
-))]
-fn jemalloc_release_startup_slack() {
-    // MALLCTL_ARENAS_ALL is 4096 in jemalloc's public mallctl namespace.
-    let name = c"arena.4096.purge";
-    // SAFETY: a valid NUL-terminated mallctl command with no in/out params.
-    unsafe {
-        tikv_jemalloc_sys::mallctl(
-            name.as_ptr(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            0,
-        );
-    }
-}
-
-#[cfg(not(all(
-    target_os = "linux",
-    any(feature = "platform-allocator", feature = "jemalloc"),
-)))]
-fn jemalloc_release_startup_slack() {}
 
 fn create_startup_evaluator_for_mode(mode: RuntimeMode, startup: &StartupOptions) -> Context {
     let evaluator = match mode {
@@ -5544,11 +5054,9 @@ fn build_gui_runtime(
 
     let comms = ThreadComms::new().with_image_decoder(image_decoder);
     let (emacs_comms, render_comms) = comms.split();
-    #[cfg(not(target_os = "linux"))]
-    let _ = (bootstrap_display, font_observer);
-    #[cfg(target_os = "linux")]
-    if matches!(&bootstrap_display.kind, BootstrapDisplayKind::Gui { identity, .. }
-        if identity.backend() == neomacs_display_protocol::GraphicalBackend::Wayland)
+    if let BootstrapDisplayKind::Gui { identity, .. } = &bootstrap_display.kind
+        && let Some(options) =
+            platform_startup::initial_wayland_font_render_options(identity.backend(), font_observer)
     {
         // Queue the startup snapshot before the native loop can paint. Font
         // openings already see this same connection-owned preference value.
@@ -5556,7 +5064,7 @@ fn build_gui_runtime(
             emacs_comms
                 .cmd_tx
                 .send(RenderCommand::Config(ConfigCommand::SetFontRenderOptions(
-                    font_observer.initial_raster_options().desktop_options(),
+                    options,
                 )))
         {
             tracing::error!(%error, "failed to queue initial font rendering preferences");
@@ -5709,34 +5217,6 @@ fn run_gui_main_thread(
     }
 }
 
-fn exit_cancelled_gui_startup(status: i32) -> ! {
-    // Normal exit runs foreign-library finalizers. Vulkan's loader_release
-    // locks the same mutex as driver discovery, so a cancelled, blocked worker
-    // can deadlock exit itself. Native cleanup has already run on its owner
-    // thread. Do not acquire stdio locks here: a still-running preparation
-    // worker could hold one. Diagnostics already emitted remain available.
-    #[cfg(unix)]
-    // SAFETY: _exit terminates this process without calling library finalizers.
-    unsafe {
-        libc::_exit(status)
-    }
-    #[cfg(windows)]
-    {
-        // CRT _exit can still enter DLL detach callbacks through ExitProcess.
-        // TerminateProcess avoids a loader-lock deadlock in an abandoned driver.
-        // SAFETY: the handle names this process; termination closes its handles.
-        unsafe {
-            windows_sys::Win32::System::Threading::TerminateProcess(
-                windows_sys::Win32::System::Threading::GetCurrentProcess(),
-                status as u32,
-            );
-        }
-        std::process::abort();
-    }
-    #[cfg(not(any(unix, windows)))]
-    std::process::exit(status)
-}
-
 /// Give the evaluator its own stack while the OS main thread hosts Winit;
 /// publish startup failure to the native owner if evaluator preparation panics.
 fn spawn_gui_evaluator_worker(
@@ -5792,99 +5272,6 @@ fn spawn_gui_evaluator_worker(
         })
         .expect("Failed to spawn GUI evaluator worker")
 }
-
-/// R2-C3: prepopulate the AOT preload into the JIT cache so the loadup set serves
-/// NATIVE FROM CALL 1, before the first dispatch (recursive-edit). Runs ONLY for
-/// the production `neomacs` image (`RuntimeMode::FinalRun`) on the eval thread
-/// that owns the thread-local `COMPILED` cache. It self-gates internally on
-/// `NEOVM_AOT` (a no-op unless enabled) and on the preload being present + valid
-/// (a missing/stale preload is a clean skip→JIT), so this call is non-fatal and
-/// pays nothing in the default (AOT-off) configuration. Loud on `NEOVM_AOT=force`
-/// (so the bench/gate can confirm it ran), quiet otherwise.
-#[cfg(feature = "jit")]
-fn maybe_prepopulate_aot(mode: RuntimeMode, evaluator: &Context) {
-    if mode != RuntimeMode::FinalRun {
-        return;
-    }
-    // LAZY prewarm: mark preload members so dispatch serves them from call 1;
-    // each leaf is built by the cache-miss AOT consult on first use. The
-    // eager prepopulate (~16.5ms up front for ~1.2k leaves) remains available
-    // to tests/benchmarks via prepopulate_aot_from_preload.
-    let t0 = std::time::Instant::now();
-    let (candidates, marked) =
-        neovm_core::emacs_core::jit::aot::mark_preload_members_prewarmed(evaluator);
-    if std::env::var_os("NEOVM_AOT_TIMING").is_some() {
-        eprintln!(
-            "AOT_TIMING lazy-prewarm: {:?} (candidates={candidates} marked={marked})",
-            t0.elapsed(),
-        );
-    }
-    if marked > 0 {
-        let force = matches!(std::env::var("NEOVM_AOT").as_deref(), Ok("force"));
-        if force {
-            tracing::info!(
-                "AOT preload: marked {marked} / {candidates} loadup fns prewarmed —                  native from call 1, leaves load lazily"
-            );
-        } else {
-            tracing::debug!("AOT preload: marked {marked} / {candidates} loadup fns prewarmed");
-        }
-    }
-}
-
-/// No-op when the `jit` feature is off (no AOT producer/loader compiled in).
-#[cfg(not(feature = "jit"))]
-fn maybe_prepopulate_aot(_mode: RuntimeMode, _evaluator: &Context) {}
-
-/// R2 increment C — at shutdown (post-`recursive_edit`, the `Context` still alive on
-/// THIS eval thread), persist this session's proven-hot JIT leaves to
-/// `NEOVM_AOT_DIR` so the NEXT session serves them native + speculative from call 1.
-/// Self-gates internally on `NEOVM_AOT_PGO` + `NEOVM_AOT_DIR` (a no-op — and zero
-/// cost — in the default config, so this call is non-fatal and pays nothing off the
-/// PGO path) and on `RuntimeMode::FinalRun` (the production image). MUST run on the
-/// eval thread that owns the thread-local `COMPILED` cache — this is that thread.
-/// `kill-emacs` unwinds `recursive_edit` back to here, so no kill-emacs-hook wiring
-/// is needed. Emit-side only: it WRITES `.so`s; the load path is unchanged.
-#[cfg(feature = "jit")]
-fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &mut Context) {
-    if mode != RuntimeMode::FinalRun {
-        return;
-    }
-    let n = neovm_core::emacs_core::jit::aot::drain_aot_pgo(evaluator);
-    if n > 0 {
-        tracing::info!(
-            "AOT-PGO: persisted {n} hot JIT leaf .so(s) to NEOVM_AOT_DIR for the next session"
-        );
-    }
-}
-
-/// No-op when the `jit` feature is off (no AOT producer compiled in).
-#[cfg(not(feature = "jit"))]
-fn maybe_drain_aot_pgo(_mode: RuntimeMode, _evaluator: &mut Context) {}
-
-/// Snapshot the JIT counters right before the outer command loop, so the
-/// exit report can print what the session did apart from startup. No-op
-/// unless a JIT report knob (`NEOVM_JIT_COMPILE_STATS`,
-/// `NEOVM_JIT_STATS_FILE`, `NEOVM_JIT_PROFILE`) is set.
-#[cfg(feature = "jit")]
-fn mark_jit_command_loop_entry() {
-    neovm_core::emacs_core::jit::stats::mark_command_loop_entry();
-}
-
-#[cfg(not(feature = "jit"))]
-fn mark_jit_command_loop_entry() {}
-
-/// Print the JIT's final report once the command loop has returned. Like
-/// `maybe_drain_aot_pgo`, it runs on the eval thread that owns the JIT's
-/// thread-local caches and before the shutdown-request early return, so
-/// `kill-emacs` and the batch-error exit report too. No-op unless a JIT
-/// report knob is set; never writes stdout.
-#[cfg(feature = "jit")]
-fn maybe_report_jit_stats(evaluator: &Context) {
-    neovm_core::emacs_core::jit::stats::report_at_exit(evaluator);
-}
-
-#[cfg(not(feature = "jit"))]
-fn maybe_report_jit_stats(_evaluator: &Context) {}
 
 /// The half of a late GUI connection that stays on the thread owning the winit
 /// event loop. The loop is not `Send`, so that thread keeps it for the life of
@@ -6381,13 +5768,7 @@ fn prepare_gui_host(
     let BootstrapDisplayKind::Gui { identity, .. } = &bootstrap_display.kind else {
         unreachable!("GUI evaluator requires graphical bootstrap configuration");
     };
-    #[cfg(target_os = "linux")]
-    let x11_monitor_tracker =
-        if identity.backend() == neomacs_display_protocol::GraphicalBackend::X11 {
-            neomacs_display_runtime::render_thread::X11MonitorTracker::connect(identity.x_display())
-        } else {
-            None
-        };
+    let platform = PlatformHostState::connect(identity);
     if startup.daemon.is_none() {
         evaluator.initialize_graphical_terminal(identity.clone());
         // Seed after loading the image, on its Lisp owner thread. GNU's
@@ -6502,8 +5883,7 @@ fn prepare_gui_host(
             Some(image_redisplay_waker),
             image_decode_client,
         )),
-        #[cfg(feature = "video")]
-        resolved_videos: Mutex::new(ResolvedVideoRegistry::default()),
+        video: VideoHostState::default(),
         resolved_webkits: Mutex::new(HashMap::new()),
         resolved_surfaces: Mutex::new(ResolvedSurfaceMemo::default()),
         render_capabilities: Arc::clone(&emacs_comms.capabilities),
@@ -6511,8 +5891,7 @@ fn prepare_gui_host(
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state,
-        #[cfg(target_os = "linux")]
-        x11_monitor_tracker,
+        platform,
     });
     (host, input_publisher, input, font_display)
 }
@@ -6573,12 +5952,7 @@ fn spawn_gui_input_bridge(
     font_display: neomacs_display_protocol::GraphicalDisplayIdentity,
 ) -> Result<(), String> {
     let mut font_changes = font_observer.take_changes();
-    #[cfg(target_os = "linux")]
-    let mut font_render_changes = font_observer.take_raster_changes();
-    #[cfg(not(target_os = "linux"))]
-    let mut font_render_changes: crossbeam_channel::Receiver<
-        neomacs_display_protocol::DesktopFontRenderOptions,
-    > = crossbeam_channel::never();
+    let mut font_render_changes = platform_startup::take_font_render_changes(font_observer);
     let font_render_tx = cmd_tx;
     let font_render_waker = render_waker;
     std::thread::Builder::new()
@@ -6632,8 +6006,7 @@ fn spawn_gui_input_bridge(
                             font_render_changes = crossbeam_channel::never();
                             continue;
                         };
-                        #[cfg(target_os = "linux")]
-                        let options = options.desktop_options();
+                        let options = platform_startup::into_desktop_font_render_options(options);
                         if font_display.backend() != neomacs_display_protocol::GraphicalBackend::Wayland {
                             continue;
                         }
@@ -7311,25 +6684,13 @@ pub unsafe fn run(mode: RuntimeMode) {
     // threads spawn (`text_huge_pages`, tracing) so winit's `XOpenDisplay(NULL)`
     // / Wayland socket lookup and X11 DPI/geometry helpers see the requested
     // display.
-    #[cfg(target_os = "linux")]
-    let explicit_display_request =
-        if mode == RuntimeMode::FinalRun && startup.frontend == FrontendKind::Gui {
-            // SAFETY: `run`'s caller guarantees the process is single-threaded,
-            // and no threads or forks have occurred in `run` yet.
-            unsafe {
-                neomacs_display_runtime::display_identity::apply_explicit_display_before_threads(
-                    startup.explicit_display.as_deref(),
-                )
-            }
-        } else {
-            None
-        };
-    #[cfg(not(target_os = "linux"))]
-    let explicit_display_request: Option<
-        neomacs_display_runtime::display_identity::ExplicitDisplayRequest,
-    > = {
-        let _ = &startup.explicit_display;
-        None
+    // SAFETY: `run`'s caller guarantees the process is single-threaded,
+    // and no threads or forks have occurred in `run` yet.
+    let explicit_display_request = unsafe {
+        platform_startup::apply_explicit_display_before_threads(
+            mode == RuntimeMode::FinalRun && startup.frontend == FrontendKind::Gui,
+            startup.explicit_display.as_deref(),
+        )
     };
 
     // Fork before tracing, display, evaluator, or worker threads exist. The
@@ -7348,8 +6709,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // no subscriber-ordering constraint. The background thread keeps collapse
     // off the startup critical path (measured 1.4–3.1 ms warm, 43–105 ms cold
     // once per binary per boot; tmp/t12/DESIGN.md).
-    #[cfg(target_os = "linux")]
-    text_huge_pages::start_background_collapse();
+    platform_startup::start_text_huge_pages_collapse();
 
     // GNU parses `--no-site-lisp` (and `-Q` / `-x`) into a C global that
     // `init_lread` reads while it builds `load-path` (src/emacs.c:2126,
@@ -7557,8 +6917,7 @@ pub unsafe fn run(mode: RuntimeMode) {
         // this must NOT run there -- `baud-rate' stays at the 0 the bootstrap
         // seeded, which is what GNU reports.
         evaluator.set_variable("baud-rate", Value::fixnum(tty_init::detect_baud_rate()));
-        #[cfg(windows)]
-        tty_init::initialize_w32_console_state(&mut evaluator);
+        platform_startup::initialize_tty_platform_state(&mut evaluator);
     } else {
         reset_terminal_host();
         reset_terminal_runtime();
@@ -7664,42 +7023,42 @@ pub unsafe fn run(mode: RuntimeMode) {
                 eprintln!("{diagnostic}");
                 std::process::exit(1);
             }
-            #[cfg(unix)]
-            let reader_result = {
-                // No bridge owns this unused bounded receiver. RenderComms
-                // still owns the original command and native resource lives.
-                drop(emacs_comms.input_rx);
-                tty_frontend::TtyInputReader::spawn_primary_with_pause(
-                    render_comms,
-                    input_publisher,
-                    tty_input_pause,
-                )
-            };
-            #[cfg(not(unix))]
-            let reader_result = {
-                let reader = tty_frontend::TtyInputReader::spawn(render_comms);
-                if let Ok(reader) = &reader {
-                    let capacity = reader.capacity_notifier();
-                    let display_input_rx = emacs_comms.input_rx;
-                    let mut input_publisher = input_publisher.into_legacy();
-                    std::thread::Builder::new()
-                        .name("input-bridge".to_string())
-                        .spawn(move || {
-                            while let Ok(event) = display_input_rx.recv() {
-                                if let Some(notifier) = &capacity
-                                    && let Err(error) = notifier.notify_capacity()
-                                {
-                                    tracing::error!(%error, "TTY bridge failed to signal input capacity");
+            let reader_result = std::cfg_select! {
+                unix => {{
+                    // No bridge owns this unused bounded receiver. RenderComms
+                    // still owns the original command and native resource lives.
+                    drop(emacs_comms.input_rx);
+                    tty_frontend::TtyInputReader::spawn_primary_with_pause(
+                        render_comms,
+                        input_publisher,
+                        tty_input_pause,
+                    )
+                }}
+                _ => {{
+                    let reader = tty_frontend::TtyInputReader::spawn(render_comms);
+                    if let Ok(reader) = &reader {
+                        let capacity = reader.capacity_notifier();
+                        let display_input_rx = emacs_comms.input_rx;
+                        let mut input_publisher = input_publisher.into_legacy();
+                        std::thread::Builder::new()
+                            .name("input-bridge".to_string())
+                            .spawn(move || {
+                                while let Ok(event) = display_input_rx.recv() {
+                                    if let Some(notifier) = &capacity
+                                        && let Err(error) = notifier.notify_capacity()
+                                    {
+                                        tracing::error!(%error, "TTY bridge failed to signal input capacity");
+                                    }
+                                    match input_publisher.publish_display(&event) {
+                                        Publication::Delivered => {}
+                                        Publication::ReceiverClosed => break,
+                                    }
                                 }
-                                match input_publisher.publish_display(&event) {
-                                    Publication::Delivered => {}
-                                    Publication::ReceiverClosed => break,
-                                }
-                            }
-                        })
-                        .expect("Failed to spawn input bridge thread");
-                }
-                reader
+                            })
+                            .expect("Failed to spawn input bridge thread");
+                    }
+                    reader
+                }}
             };
             let input_reader = match reader_result {
                 Ok(reader) => reader,
@@ -8263,35 +7622,35 @@ fn run_temacs_dump_mode(dump_mode: LoadupDumpMode, startup: &StartupOptions) {
 #[allow(dead_code)]
 fn register_workspace_carrier_tls() {
     use neovm_core::emacs_core::eval::{CarrierTlsReset, register_carrier_tls_reset};
-    #[cfg(debug_assertions)]
-    {
-        register_carrier_tls_reset(CarrierTlsReset::with_fingerprint(
-            "neomacs-layout-engine",
-            neomacs_layout_engine::reset_carrier_tls,
-            neomacs_layout_engine::carrier_tls_fingerprint,
-        ));
-        register_carrier_tls_reset(CarrierTlsReset::with_fingerprint(
-            "neomacs-terminfo",
-            neomacs_terminfo::reset_carrier_tls,
-            neomacs_terminfo::carrier_tls_fingerprint,
-        ));
-        // The display authority is World state, not carrier TLS: it holds
-        // layout caches and the font metrics service, never a Lisp `Value`,
-        // and is installed once per World. That is why no reset entry is
-        // registered for it here.
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        register_carrier_tls_reset(CarrierTlsReset::new(
-            "neomacs-layout-engine",
-            neomacs_layout_engine::reset_carrier_tls,
-        ));
-        register_carrier_tls_reset(CarrierTlsReset::new(
-            "neomacs-terminfo",
-            neomacs_terminfo::reset_carrier_tls,
-        ));
-        // The display authority is World state (layout caches and font
-        // metrics, never a Lisp `Value`); see the debug block above.
+    std::cfg_select! {
+        debug_assertions => {
+            register_carrier_tls_reset(CarrierTlsReset::with_fingerprint(
+                "neomacs-layout-engine",
+                neomacs_layout_engine::reset_carrier_tls,
+                neomacs_layout_engine::carrier_tls_fingerprint,
+            ));
+            register_carrier_tls_reset(CarrierTlsReset::with_fingerprint(
+                "neomacs-terminfo",
+                neomacs_terminfo::reset_carrier_tls,
+                neomacs_terminfo::carrier_tls_fingerprint,
+            ));
+            // The display authority is World state, not carrier TLS: it holds
+            // layout caches and the font metrics service, never a Lisp `Value`,
+            // and is installed once per World. That is why no reset entry is
+            // registered for it here.
+        }
+        _ => {
+            register_carrier_tls_reset(CarrierTlsReset::new(
+                "neomacs-layout-engine",
+                neomacs_layout_engine::reset_carrier_tls,
+            ));
+            register_carrier_tls_reset(CarrierTlsReset::new(
+                "neomacs-terminfo",
+                neomacs_terminfo::reset_carrier_tls,
+            ));
+            // The display authority is World state (layout caches and font
+            // metrics, never a Lisp `Value`); see the debug block above.
+        }
     }
 }
 
@@ -8302,8 +7661,7 @@ pub fn main() {
         neomacs_display_runtime::macos_bundle_runtime::configure_before_threads();
     }
     register_workspace_carrier_tls();
-    #[cfg(feature = "gc-memory-telemetry")]
-    neovm_core::tagged::gc::memory_telemetry::set_allocator_sampler(gc_memory_allocator::sample);
+    platform_startup::install_gc_memory_allocator_sampler();
 
     // Before the evaluator can build an image, mark this as a shipped editor.
     // It must do what GNU does about bytecode older than its source -- name the
@@ -9475,180 +8833,6 @@ fn publish_gui_frame(
         waker.wake();
     }
 }
-
-/// Raise the process stack size limit, as GNU Emacs's `main` does at
-/// `src/emacs.c:1563-1623` -- but to a flat target rather than GNU's computed
-/// one, and the difference is measurable in `command-line-max-length`. See the
-/// call site for the derivation.
-///
-/// The target is capped by the room the kernel left below the main stack at
-/// exec, which without address-space randomization is 1 MiB short of it: a
-/// limit the stack cannot reach made glibc, and so stacker and the JIT's
-/// native-stack guard, place the stack's end in the kernel's guard gap, and a
-/// deep recursion in batch or `-nw` crashed instead of signalling
-/// (`neovm_core::emacs_core::eval::raise_main_stack_rlimit`).
-#[cfg(unix)]
-fn increase_stack_limit() {
-    const TARGET_STACK_MB: usize = 128;
-    neovm_core::emacs_core::eval::raise_main_stack_rlimit(TARGET_STACK_MB * 1024 * 1024);
-}
-
-#[cfg(not(unix))]
-fn increase_stack_limit() {}
-
-/// Initialize the C library locale from the environment, matching GNU Emacs's
-/// `emacs.c` main(): it calls `setlocale (LC_ALL, "")` (unless `LC_ALL` is the
-/// "C" locale) followed by `fixup_locale ()`, which forces `LC_NUMERIC` back to
-/// "C" so the Elisp reader/printer keep parsing numbers locale-independently.
-///
-/// Without this, the C library stays in its default "C" locale, so the
-/// `wcscoll`/`wcscoll_l` and `towlower`/`towlower_l` calls behind
-/// `string-collate-lessp`/`string-collate-equalp` collate by raw code point
-/// (e.g. "A" < "a", diacritics sorted after all ASCII) instead of honoring the
-/// user's collation locale (`en_US.UTF-8`, etc.), diverging from GNU.
-#[cfg(unix)]
-fn initialize_system_locale() {
-    // GNU skips the setlocale when LC_ALL=="C" (emacs.c:1646-1648); the C
-    // library is already in that locale, so the call is a no-op there.
-    let lc_all_is_c = std::env::var_os("LC_ALL")
-        .map(|v| v == *std::ffi::OsStr::new("C"))
-        .unwrap_or(false);
-    let empty = std::ffi::CString::new("").expect("empty CString");
-    let c_locale = std::ffi::CString::new("C").expect("\"C\" CString");
-    unsafe {
-        if !lc_all_is_c {
-            // Under NS, `ns_init_locale ()` runs first (emacs.c:1648-1651):
-            // it exports LANG from the system locale when none is inherited.
-            #[cfg(target_os = "macos")]
-            ns_init_locale();
-            // setlocale (LC_ALL, "") — pick up the environment's locale.
-            libc::setlocale(libc::LC_ALL, empty.as_ptr());
-        }
-        // fixup_locale (): the Emacs Lisp reader needs LC_NUMERIC == "C" so
-        // numbers are read and printed with '.' as the decimal separator
-        // regardless of the user's locale (emacs.c:3192-3199).
-        libc::setlocale(libc::LC_NUMERIC, c_locale.as_ptr());
-    }
-}
-
-/// The locale GNU falls back to when the C library cannot use LANG
-/// (`ns_init_locale`, `src/nsterm.m:590-596`).
-#[cfg(target_os = "macos")]
-const NS_DEFAULT_LANG: &str = "en_US.UTF-8";
-
-/// What `LANG` becomes under NS, GNU `ns_init_locale`
-/// (`src/nsterm.m:569-600`): an inherited LANG wins; otherwise LANG is the
-/// system locale's identifier with `.UTF-8`. Whichever was chosen is offered
-/// to the C library once, and one it cannot use yields the default.
-#[cfg(target_os = "macos")]
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum LocaleLang {
-    Usable(String),
-    Fallback { rejected: String },
-}
-
-#[cfg(target_os = "macos")]
-fn ns_locale_lang(
-    inherited_lang: Option<&str>,
-    system_locale: &str,
-    c_locale_usable: impl Fn(&str) -> bool,
-) -> LocaleLang {
-    let lang = match inherited_lang.filter(|lang| !lang.is_empty()) {
-        Some(inherited) => inherited.to_owned(),
-        None => format!("{system_locale}.UTF-8"),
-    };
-    if c_locale_usable(&lang) {
-        LocaleLang::Usable(lang)
-    } else {
-        LocaleLang::Fallback { rejected: lang }
-    }
-}
-
-/// GNU `ns_init_locale` (`src/nsterm.m:569-600`): macOS sets no locale
-/// environment variables for an app launched from the GUI, so LANG comes
-/// from `NSLocale`. `main` then initializes the C locale from the
-/// environment as on every platform, and Lisp derives `locale-coding-system`
-/// and the language environment from LANG (`set-locale-environment`), which
-/// subprocesses also inherit. Without it Neomacs reported `locale-coding-system`
-/// nil where GNU reports utf-8-unix.
-#[cfg(target_os = "macos")]
-fn ns_init_locale() {
-    use std::os::unix::ffi::OsStrExt as _;
-
-    use objc2::rc::autoreleasepool;
-    use objc2_foundation::NSLocale;
-
-    // GNU creates its outer autorelease pool before any Objective-C code
-    // (`ns_init_pool`, nsterm.m:560-565). This is the first Objective-C
-    // message Neomacs sends, so the read gets a pool of its own.
-    let system_locale =
-        autoreleasepool(|_| NSLocale::currentLocale().localeIdentifier().to_string());
-    // `getenv ("LANG")` yields bytes. Ones that are not UTF-8 cannot name a
-    // locale, so the C library rejects them below as it does in GNU.
-    let inherited_lang =
-        std::env::var_os("LANG").map(|lang| String::from_utf8_lossy(lang.as_bytes()).into_owned());
-    let lang = match ns_locale_lang(inherited_lang.as_deref(), &system_locale, |lang| {
-        // GNU offers LANG to `setlocale` once to learn whether the C
-        // library can use it; `main` initializes the locale again after.
-        std::ffi::CString::new(lang)
-            .is_ok_and(|lang| unsafe { !libc::setlocale(libc::LC_ALL, lang.as_ptr()).is_null() })
-    }) {
-        LocaleLang::Usable(lang) => lang,
-        LocaleLang::Fallback { rejected } => {
-            eprintln!("LANG={rejected} cannot be used, using {NS_DEFAULT_LANG} instead.");
-            NS_DEFAULT_LANG.to_owned()
-        }
-    };
-    // SAFETY: this runs where the process is still single-threaded (`run`
-    // and a zygote child) and before anything can be spawned.
-    unsafe { std::env::set_var("LANG", lang) };
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod ns_locale_tests {
-    use super::{LocaleLang, NS_DEFAULT_LANG, ns_locale_lang};
-
-    #[test]
-    fn an_inherited_lang_wins_and_an_empty_one_counts_as_absent() {
-        assert_eq!(
-            ns_locale_lang(Some("de_DE.UTF-8"), "en_US", |_| true),
-            LocaleLang::Usable("de_DE.UTF-8".to_owned())
-        );
-        assert_eq!(
-            ns_locale_lang(Some(""), "fr_FR", |_| true),
-            LocaleLang::Usable("fr_FR.UTF-8".to_owned())
-        );
-    }
-
-    #[test]
-    fn the_system_locale_identifier_becomes_lang_with_utf8() {
-        assert_eq!(
-            ns_locale_lang(None, "zh_Hans_CN", |_| true),
-            LocaleLang::Usable("zh_Hans_CN.UTF-8".to_owned())
-        );
-    }
-
-    #[test]
-    fn a_lang_the_c_library_cannot_use_falls_back_to_the_gnu_default() {
-        assert_eq!(
-            ns_locale_lang(None, "xx_YY", |_| false),
-            LocaleLang::Fallback {
-                rejected: "xx_YY.UTF-8".to_owned()
-            }
-        );
-        // The check applies to an inherited LANG too, as in GNU.
-        assert_eq!(
-            ns_locale_lang(Some("broken"), "en_US", |lang| lang != "broken"),
-            LocaleLang::Fallback {
-                rejected: "broken".to_owned()
-            }
-        );
-        assert_eq!(NS_DEFAULT_LANG, "en_US.UTF-8");
-    }
-}
-
-#[cfg(not(unix))]
-fn initialize_system_locale() {}
 
 #[cfg(test)]
 mod tests;
