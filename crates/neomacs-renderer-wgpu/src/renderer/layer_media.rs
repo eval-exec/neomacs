@@ -745,7 +745,7 @@ impl WgpuRenderer {
             &mut ctx.pass,
             &upload,
             &self.pipelines.image,
-            &self.pipelines.bi_planar_video,
+            &self.pipelines.video.bi_planar_video,
         );
         submitted
     }

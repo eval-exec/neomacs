@@ -1330,9 +1330,9 @@ impl WgpuRenderer {
         };
         #[cfg(feature = "video")]
         let bi_planar_video_pl = if use_stencil {
-            &self.pipelines.stencil_bi_planar_video
+            &self.pipelines.video.stencil_bi_planar_video
         } else {
-            &self.pipelines.bi_planar_video
+            &self.pipelines.video.bi_planar_video
         };
         let _opaque_image_pl = if use_stencil {
             &self.pipelines.stencil_opaque_image

@@ -1,6 +1,18 @@
+#[cfg(any(feature = "video", feature = "neo-term"))]
 use super::*;
+#[cfg(feature = "neo-term")]
 use neomacs_display_protocol::FrameFaceMap;
 
+#[cfg(feature = "neo-term")]
+use super::neo_term::TerminalPaintTarget;
+#[cfg(feature = "neo-term")]
+use crate::core::face::{Face, FaceAttributes};
+#[cfg(feature = "neo-term")]
+use crate::core::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
+#[cfg(feature = "neo-term")]
+use crate::core::types::{Color, FaceId};
+#[cfg(feature = "neo-term")]
+use crate::render_thread::terminal_expansion::TERMINAL_FACE_ID_BASE;
 #[cfg(feature = "neo-term")]
 use crate::terminal::content::{RenderCell, RenderCursor, TerminalContent};
 #[cfg(feature = "neo-term")]
@@ -10,6 +22,8 @@ use neomacs_display_protocol::font::{
 };
 #[cfg(feature = "neo-term")]
 use rio_vt::crosswords::style::StyleFlags as CellFlags;
+#[cfg(feature = "neo-term")]
+use std::collections::HashMap;
 
 #[cfg(feature = "video")]
 #[test]
