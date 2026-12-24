@@ -2487,6 +2487,7 @@ pub(crate) fn jit_compiled_ids() -> HashSet<u64> {
 /// BEFORE the drain writes its `.so`. Returns the leaf's `compiled_id`, or `None`
 /// if the body is not JIT-compilable. Non-`cfg(test)` (integration self-tests
 /// compile the lib with `cfg(test)` FALSE), mirroring [`cached_leaf_is_aot_for_func`].
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn compile_and_cache_jit_leaf(
     func: &ByteCodeFunction,
     obarray: Option<&Obarray>,

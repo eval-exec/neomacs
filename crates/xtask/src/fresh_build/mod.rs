@@ -10,7 +10,9 @@ pub(crate) mod plan;
 pub(crate) mod production_capabilities;
 pub(crate) mod rebuild_check;
 
-use std::ffi::{OsStr, OsString};
+#[cfg(target_os = "linux")]
+use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -1,17 +1,22 @@
 use std::fs;
+#[cfg(target_os = "linux")]
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(target_os = "linux")]
 use std::net::TcpStream;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::process::Command;
+#[cfg(target_os = "linux")]
 use std::thread;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use crate::ProfileGate;
 use crate::{
     CaptureRoute, Frontend, NativeProfiler, PerfCallGraph, PerfCapture, PerfCaptureConfiguration,
-    PerfHarness, PerfSamplingEvent, PerfSamplingRate, ProfileArtifact, ProfileGate,
-    ProfileRejection, ProfileReportStyle, ProfileRequest, ProfileScope, ProfileVerdict,
-    RunArtifact, RunReport, RunVerdict, ScenarioId, perf_data_sample_count, profile_verdict,
+    PerfHarness, PerfSamplingEvent, PerfSamplingRate, ProfileArtifact, ProfileRejection,
+    ProfileReportStyle, ProfileRequest, ProfileScope, ProfileVerdict, RunArtifact, RunReport,
+    RunVerdict, ScenarioId, perf_data_sample_count, profile_verdict,
 };
 
 #[test]

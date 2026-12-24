@@ -944,6 +944,7 @@ fn representative_char_for_registry(registry: Option<&str>) -> char {
         .unwrap_or('a')
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn query_charset_ranges(spec: &StoredFontSpec, ch: char) -> Vec<(u32, u32)> {
     query_charset_ranges_for_registry(spec.registry.map(native_font_name).as_deref(), ch)
 }

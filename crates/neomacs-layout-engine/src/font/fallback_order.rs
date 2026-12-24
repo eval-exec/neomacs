@@ -266,7 +266,7 @@ fn fallback_orders_matching(keep: impl Fn(&FaceFontsetId) -> bool) -> usize {
     orders.keys().filter(|key| keep(&key.fontset)).count()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn fallback_order_group_count() -> usize {
     fallback_orders_matching(|_| true)
 }

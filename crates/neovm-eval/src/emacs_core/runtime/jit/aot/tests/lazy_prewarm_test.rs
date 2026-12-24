@@ -5,21 +5,30 @@
 //! leaf from the preload unit. The eager `prepopulate_aot_from_preload`
 //! tests never exercise that consult.
 use super::*;
+#[cfg(target_os = "linux")]
 use crate::emacs_core::bytecode::ByteCodeFunction;
+#[cfg(target_os = "linux")]
 use crate::emacs_core::bytecode::ByteCodeFunctionExt;
+#[cfg(target_os = "linux")]
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
+#[cfg(target_os = "linux")]
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+#[cfg(target_os = "linux")]
 use crate::emacs_core::eval::Context;
+#[cfg(target_os = "linux")]
 use neovm_value::intern::{SymId, intern};
+#[cfg(target_os = "linux")]
 use neovm_value::value::LambdaParams;
 
 /// A required-only, AOT-runnable `(lambda (a) ...)` body.
+#[cfg(target_os = "linux")]
 struct Member {
     name: &'static str,
     ops: Vec<Op>,
     constants: Vec<Value>,
 }
 
+#[cfg(target_os = "linux")]
 impl Member {
     #[doc(hidden)]
     pub fn function(&self) -> ByteCodeFunction {
@@ -47,6 +56,7 @@ impl Member {
 /// dump-time producer's object), and inject it as THE preload together with
 /// the `m` pre-keys the producer's manifest would carry. Forces AOT on. The
 /// returned directory keeps the `.so` on disk.
+#[cfg(target_os = "linux")]
 fn install_lazy_preload(ev: &mut Context, members: &[Member]) -> tempfile::TempDir {
     let mut prekeys = PreKeyMap::new();
     let mut leaves = Vec::new();
@@ -91,6 +101,7 @@ fn install_lazy_preload(ev: &mut Context, members: &[Member]) -> tempfile::TempD
     dir
 }
 
+#[cfg(target_os = "linux")]
 fn function_of(ev: &Context, name: &str) -> Value {
     ev.obarray
         .symbol_function_id(intern(name))
@@ -337,6 +348,7 @@ fn lazy_prewarm_marks_pdump_stubs_without_materializing_them() {
 }
 
 /// The content hash of the live (materialized) function bound to `name`.
+#[cfg(target_os = "linux")]
 fn leaves_hash(ctx: &Context, name: &str) -> u128 {
     let bc = function_of(ctx, name)
         .get_bytecode_data()

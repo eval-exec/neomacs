@@ -22,11 +22,13 @@
 
 use crate::emacs_core::bytecode::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+#[cfg(target_os = "linux")]
 use crate::emacs_core::eval::hooks_proof::EvalHooksInstalled;
 use crate::emacs_core::jit::compile::param_shape::JitParamShape;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_module::{Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
+#[cfg(target_os = "linux")]
 use neovm_value::intern::intern;
 
 use super::backend::BackendError;
@@ -6027,7 +6029,7 @@ pub(crate) mod test_support {
     }
 
     /// Force the prewarm policy for the rest of this thread (test only).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn set_forced_prewarm_policy(policy: super::PrewarmPolicy) {
         FORCED_PREWARM_POLICY.with(|c| c.set(Some(policy)));
     }

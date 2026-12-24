@@ -9,7 +9,9 @@
 //! `neovm_eval::test_support::authority` re-exports these with the signed
 //! rows.
 
-use super::{DrainBatch, FILE_NOTIFY_STATE, FileNotifyEvent, WatchId, WatchRegistration};
+#[cfg(target_os = "linux")]
+use super::WatchRegistration;
+use super::{DrainBatch, FILE_NOTIFY_STATE, FileNotifyEvent, WatchId};
 use neovm_value::error::Flow;
 use neovm_value::value::Value;
 

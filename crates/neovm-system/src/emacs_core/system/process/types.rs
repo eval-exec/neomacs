@@ -540,12 +540,14 @@ static_assertions::assert_eq_size!(WaitNotifier, [usize; 2]);
 // dev-dependency features across targets, so keying on our own `cfg(test)` or
 // feature alone would pin the product size while a test-layout dependency is
 // linked.
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 const EXPECTED_PROCESS_WAIT_BACKEND_SIZE: usize =
     if neovm_eval::emacs_core::eval::data::process_state::TEST_SUPPORT_LAYOUT {
         88
     } else {
         24
     };
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 const EXPECTED_PROCESS_MANAGER_SIZE: usize =
     if neovm_eval::emacs_core::eval::data::process_state::TEST_SUPPORT_LAYOUT {
         264
@@ -3479,6 +3481,7 @@ pub(super) fn network_server_backlog(server_value: Value) -> Result<i32, Flow> {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn signal_bad_network_option_value(keyword: ProcessKeyword) -> Flow {
     signal(
         "error",
@@ -3504,6 +3507,7 @@ pub(super) fn signal_network_option_io_error(
     )
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn network_option_i32_value(keyword: ProcessKeyword, value: Value) -> Result<i32, Flow> {
     match value.as_fixnum().and_then(|n| i32::try_from(n).ok()) {
         Some(n) => Ok(n),

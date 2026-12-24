@@ -66,7 +66,7 @@ pub use profile::{
     ProfileArtifact, ProfileRejection, ProfileReport, ProfileReportStyle, ProfileRequest,
     ProfileScope, ProfileVerdict,
 };
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) use profile_gate::ProfileGate;
 pub use suite::{
     InstructionCalibration, NonConvertibleTimingReason, SuiteArtifact, SuiteDrift, SuiteDriftSkip,

@@ -116,6 +116,7 @@ mod unix_impl {
         stdout_path: PathBuf,
         stderr_path: PathBuf,
         umask: u32,
+        #[cfg(target_os = "linux")]
         rlimit_as: u64,
         ignored_signals_mask: u32,
     }
@@ -221,6 +222,8 @@ mod unix_impl {
         let stderr_path = PathBuf::from(cur.read_os_string()?);
         let umask = cur.read_u32()?;
         let rlimit_as = cur.read_u64()?;
+        #[cfg(not(target_os = "linux"))]
+        let _ = rlimit_as;
         let ignored_signals_mask = cur.read_u32()?;
 
         Ok(ZygoteRequest {
@@ -230,6 +233,7 @@ mod unix_impl {
             stdout_path,
             stderr_path,
             umask,
+            #[cfg(target_os = "linux")]
             rlimit_as,
             ignored_signals_mask,
         })

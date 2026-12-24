@@ -88,7 +88,7 @@ pub(super) fn parse_regalloc_small_max(value: Option<&str>) -> usize {
 /// Threading: immutable process configuration, read by each mutator; the
 /// test override contains only a scalar setting, never Lisp state.
 pub(crate) fn jit_aot_retier_on() -> bool {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     if let Some(on) = AOT_RETIER_TEST_OVERRIDE.with(std::cell::Cell::get) {
         return on;
     }
@@ -105,12 +105,12 @@ pub(crate) fn jit_aot_retier_on() -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 thread_local! {
     static AOT_RETIER_TEST_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn force_aot_retier_for_test(on: Option<bool>) {
     AOT_RETIER_TEST_OVERRIDE.with(|setting| setting.set(on));
 }
@@ -1492,7 +1492,10 @@ pub(crate) fn jit_tier_upgrade_enabled() -> bool {
     #[cfg(test)]
     {
         let t2 = TIER2_TEST_OVERRIDE.with(std::cell::Cell::get);
+        #[cfg(target_os = "linux")]
         let aot = AOT_RETIER_TEST_OVERRIDE.with(std::cell::Cell::get);
+        #[cfg(not(target_os = "linux"))]
+        let aot: Option<bool> = None;
         if t2.is_some() || aot.is_some() {
             return t2.map_or_else(|| jit_tier2().on, |knob| knob.on)
                 || aot.unwrap_or_else(jit_aot_retier_on);

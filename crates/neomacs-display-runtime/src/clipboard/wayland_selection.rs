@@ -22,7 +22,9 @@
 //!    protocol traffic) and arm one trailing-edge re-announcement once the
 //!    burst settles so clipboard managers and XWayland receive the final value.
 
-use neomacs_display_protocol::{SelectionError, SelectionGeneration, SelectionOfferData};
+#[cfg(target_os = "linux")]
+use neomacs_display_protocol::SelectionError;
+use neomacs_display_protocol::{SelectionGeneration, SelectionOfferData};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};

@@ -63,7 +63,6 @@ mod native {
     use super::*;
     use crate::emacs_core::eval::data::process_state::WaitNotifier;
     use neovm_value::error::Flow;
-    use neovm_value::system_vocab::errno::Errno;
     use neovm_value::value::Value;
     use rustix::event::kqueue::{Event, EventFilter, EventFlags, VnodeEvents, kevent, kqueue};
     use rustix::fd::{AsRawFd, OwnedFd, RawFd};
@@ -632,11 +631,7 @@ mod native {
     }
 
     impl KqueueBackend {
-        #[doc(hidden)]
-        pub fn ensure_worker(
-            &mut self,
-            notifier: Option<WaitNotifier>,
-        ) -> Result<&mut Worker, Flow> {
+        fn ensure_worker(&mut self, notifier: Option<WaitNotifier>) -> Result<&mut Worker, Flow> {
             if self.worker.is_none() {
                 self.worker = Some(Worker::start(notifier)?);
             }

@@ -33,6 +33,7 @@ use std::time::Duration;
 /// its artifacts; a typo cannot silently create a new run identity.
 #[derive(Clone, Copy)]
 enum BootVariant {
+    #[cfg(target_os = "linux")]
     Gnu,
     Neo,
 }
@@ -40,6 +41,7 @@ enum BootVariant {
 impl BootVariant {
     fn slug(self) -> &'static str {
         match self {
+            #[cfg(target_os = "linux")]
             Self::Gnu => "gnu",
             Self::Neo => "neo",
         }

@@ -12,6 +12,7 @@ use cranelift_frontend::FunctionBuilderContext;
 #[derive(Clone, Copy, Debug)]
 enum PublicationMode {
     Protected,
+    #[cfg(target_arch = "x86_64")]
     UnprotectedOrdinary,
     UnprotectedAtomic,
 }
@@ -103,6 +104,7 @@ fn compile_probe(case: &str, boolean: bool, mode: PublicationMode, purpose: Prob
                         policy.store_word(&mut fb, &permit, descriptor, offset, replacement);
                     }
                 }
+                #[cfg(target_arch = "x86_64")]
                 PublicationMode::UnprotectedOrdinary => {
                     // Exact x86 control: a repeated ordinary store is
                     // redundant to alias analysis without sequence points.

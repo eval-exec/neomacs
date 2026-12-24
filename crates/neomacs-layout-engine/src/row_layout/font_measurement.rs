@@ -473,7 +473,7 @@ pub(crate) struct WorkerFontMeasurements {
     cache_rebuilds: usize,
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 impl WorkerFontMeasurements {
     pub(crate) fn cache_rebuilds(&self) -> usize {
         self.cache_rebuilds

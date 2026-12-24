@@ -12,7 +12,6 @@
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::Flow;
 
-mod fd;
 #[doc(hidden)]
 pub mod subrs;
 
@@ -20,6 +19,7 @@ std::cfg_select! {
     neomacs_have_dbus => {
         mod connection;
         mod event;
+        mod fd;
         mod message;
         pub mod types;
         mod watch;
@@ -72,7 +72,7 @@ pub fn world_state_placeholder() -> Box<dyn std::any::Any> {
             Box::new((connection::world_state_placeholder(), fd::world_state_placeholder()))
         }
         _ => {
-            Box::new(((), fd::world_state_placeholder()))
+            Box::new(())
         }
     }
 }
@@ -89,10 +89,7 @@ pub fn swap_world_state(slot: &mut dyn std::any::Any) {
             fd::swap_world_state(&mut **fds);
         }
         _ => {
-            let ((), fds) = slot
-                .downcast_mut::<((), Box<dyn std::any::Any>)>()
-                .expect("D-Bus's carried state");
-            fd::swap_world_state(&mut **fds);
+            let _ = slot.downcast_mut::<()>().expect("D-Bus's carried state");
         }
     }
 }
@@ -136,10 +133,12 @@ pub fn has_active_watches() -> bool {
 #[doc(hidden)]
 pub fn reset_thread_locals() {
     std::cfg_select! {
-        neomacs_have_dbus => connection::reset(),
+        neomacs_have_dbus => {
+            connection::reset();
+            fd::reset();
+        }
         _ => {}
     }
-    fd::reset();
 }
 
 #[cfg(test)]

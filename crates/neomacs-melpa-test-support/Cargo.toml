@@ -16,9 +16,11 @@ neomacs-infra.workspace = true
 neomacs-parity-reference.workspace = true
 neomacs-test-oracle.workspace = true
 neomacs-test-env.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 wait-timeout.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

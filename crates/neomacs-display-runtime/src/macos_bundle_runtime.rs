@@ -4,10 +4,10 @@
 //! small interface here so GStreamer never falls back to the build machine's
 //! paths when Neomacs is launched from a relocatable `.app`.
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(all(target_os = "macos", feature = "video"), test))]
 use std::path::{Path, PathBuf};
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(all(target_os = "macos", feature = "video"), test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MacOsBundleRuntime {
     plugin_system_path: PathBuf,
@@ -15,7 +15,7 @@ struct MacOsBundleRuntime {
     gio_modules: PathBuf,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(all(target_os = "macos", feature = "video"), test))]
 impl MacOsBundleRuntime {
     fn from_executable(executable: &Path) -> Option<Self> {
         let macos = executable.parent()?;
@@ -58,6 +58,7 @@ impl MacOsBundleRuntime {
 /// The caller must invoke this before any other thread exists in the process.
 #[cfg(target_os = "macos")]
 pub unsafe fn configure_before_threads() {
+    #[cfg(feature = "video")]
     let Some(runtime) = std::env::current_exe()
         .ok()
         .and_then(|path| MacOsBundleRuntime::from_executable(&path))

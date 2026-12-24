@@ -307,6 +307,7 @@ mod darwin_tests;
 /// Parsed fields of `/proc/<pid>/stat` (plus the derived tty name), in the raw
 /// units the kernel reports. The parent converts ticks/pages to the Lisp
 /// `process-attributes` representation.
+#[cfg(not(target_os = "macos"))]
 #[derive(Clone, Debug)]
 pub(crate) struct ProcStatSnapshot {
     pub comm: String,
@@ -332,6 +333,7 @@ pub(crate) struct ProcStatSnapshot {
     pub(crate) ttname: String,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl ProcStatSnapshot {
     /// The all-zero snapshot used when native data is unavailable but the
     /// process still exists. Unsupported fields retain these fallback values.
@@ -431,7 +433,7 @@ fn page_size_kb() -> i64 {
     4
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn clock_ticks_per_second() -> i64 {
     // SAFETY: `sysconf(_SC_CLK_TCK)` has no additional preconditions.
     let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
@@ -443,16 +445,19 @@ pub(crate) fn clock_ticks_per_second() -> i64 {
     100
 }
 
+#[cfg(not(target_os = "macos"))]
 fn procfs_dev_major(rdev: i64) -> u64 {
     let dev = rdev as u64;
     (dev >> 8) & 0xfff
 }
 
+#[cfg(not(target_os = "macos"))]
 fn procfs_dev_minor(rdev: i64) -> u64 {
     let dev = rdev as u64;
     (dev & 0xff) | ((dev & 0xfff00000) >> 12)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn parse_proc_minor_range(value: &str) -> Option<(u64, u64)> {
     if let Some((start, end)) = value.split_once('-') {
         Some((start.parse().ok()?, end.parse().ok()?))
@@ -462,6 +467,7 @@ fn parse_proc_minor_range(value: &str) -> Option<(u64, u64)> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn procfs_ttyname(rdev: i64) -> String {
     if rdev <= 0 {
         return String::new();
@@ -496,6 +502,7 @@ fn procfs_ttyname(rdev: i64) -> String {
 /// The process's command line from `/proc/<pid>/cmdline`, NUL-separated
 /// arguments rendered with whitespace/backslash escaped and joined by spaces.
 /// Falls back to `[comm]` when the command line is empty (kernel threads).
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn process_cmdline(pid: i64, comm: &str) -> String {
     let bytes = match std::fs::read(format!("/proc/{pid}/cmdline")) {
         Ok(bytes) => bytes,
@@ -525,6 +532,7 @@ pub(crate) fn process_cmdline(pid: i64, comm: &str) -> String {
 }
 
 /// The host boot time in epoch seconds, from `/proc/stat`'s `btime` line.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn boot_time_secs() -> Option<i64> {
     let stat = std::fs::read_to_string("/proc/stat").ok()?;
     for line in stat.lines() {
@@ -536,6 +544,7 @@ pub(crate) fn boot_time_secs() -> Option<i64> {
 }
 
 /// Total physical memory in kilobytes, from `/proc/meminfo`'s `MemTotal` line.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn total_memory_kb() -> Option<i64> {
     let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
     for line in meminfo.lines() {
@@ -614,19 +623,9 @@ pub(crate) fn process_stat(pid: i64) -> Option<ProcStatSnapshot> {
     })
 }
 
-/// GNU Darwin's state letters (`sysdep.c:4337-4363`). libproc supplies the same
-/// kernel `p_stat` without duplicating the SDK's `kinfo_proc` layout in Rust.
-#[cfg(target_os = "macos")]
-pub(crate) fn process_stat(pid: i64) -> Option<ProcStatSnapshot> {
-    let pid = libc::pid_t::try_from(pid).ok()?;
-    let info = darwin_bsd_info(pid)?;
-    let mut snapshot = ProcStatSnapshot::fallback(i64::from(pid));
-    snapshot.state = darwin_state(info.pbi_status).to_owned();
-    Some(snapshot)
-}
-
 /// The process's effective `(uid, gid)` from `/proc/<pid>/status`' `Uid:` /
 /// `Gid:` lines (field index 1 is the effective id).
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn process_effective_ids(pid: i64) -> Option<(u32, u32)> {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     let mut euid = None;

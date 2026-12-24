@@ -280,7 +280,9 @@ fn shared_journal_worker_declares_owned_payload_imports_under_off_policy() {
     {
         let mut backend = WorkerBackend::new();
         let payload = journal_payload(array_profile, observation_gate);
-        backend.define_with_groups(payload).unwrap();
+        let code = backend.define_with_groups(payload).unwrap();
+        assert_ne!(code.entry, 0);
+        assert!(code.code_bytes > 0);
         let shared = backend.0.modules[RegallocChoice::Full.index()]
             .as_ref()
             .unwrap();

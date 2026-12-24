@@ -14,7 +14,7 @@ use crate::emacs_core::jit::feedback::RuntimeFeedbackExt;
 
 /// The old heat crossing, also available when T2 owns JIT-leaf requests.
 pub(crate) fn heat() -> Option<u32> {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     if let Some(at) = HEAT_TEST_OVERRIDE.with(std::cell::Cell::get) {
         return (at != 0).then_some(at);
     }
@@ -106,13 +106,13 @@ pub(crate) fn legacy_request(leaf: &CompiledLeaf, source: &RuntimeState) -> Opti
     Some(T2Upgrade::Retier)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 thread_local! {
     // Scalar configuration only; no mutator Lisp state.
     static HEAT_TEST_OVERRIDE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn force_heat_for_test(at: Option<u32>) {
     HEAT_TEST_OVERRIDE.with(|setting| setting.set(at));
 }

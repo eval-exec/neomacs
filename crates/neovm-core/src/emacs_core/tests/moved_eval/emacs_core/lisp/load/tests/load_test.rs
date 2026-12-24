@@ -17359,7 +17359,9 @@ fn dump_emacs_portable_drops_setuid_like_gnu() {
 const DUMP_WRITE_FAILURE_PATH_ENV: &str = "NEOVM_DUMP_WRITE_FAILURE_PATH";
 // Spawned through libtest's substring filter, so the moved module path does
 // not have to be repeated here.
+#[cfg(target_os = "linux")]
 const DUMP_WRITE_FAILURE_WORKER_TEST: &str = "dump_emacs_portable_write_failure_worker";
+#[cfg(target_os = "linux")]
 const DUMP_WRITE_FAILURE_WORKER_OK: &str = "DUMP_WRITE_FAILURE_WORKER_OK";
 
 /// Child half of the write-failure test: the parent starts this test binary
@@ -17468,11 +17470,15 @@ fn dump_emacs_portable_maps_efbig_write_failures_to_gnus_write_action() {
     );
 }
 
+#[cfg(target_os = "linux")]
 const DUMP_ENOSPC_MOUNT_ENV: &str = "NEOVM_DUMP_ENOSPC_MOUNT_DIR";
 // Spawned through libtest's substring filter, so the moved module path does
 // not have to be repeated here.
+#[cfg(target_os = "linux")]
 const DUMP_ENOSPC_WORKER_TEST: &str = "dump_emacs_portable_enospc_worker";
+#[cfg(target_os = "linux")]
 const DUMP_ENOSPC_WORKER_OK: &str = "DUMP_ENOSPC_WORKER_OK";
+#[cfg(target_os = "linux")]
 const DUMP_ENOSPC_SETUP_FAILED: &str = "DUMP_ENOSPC_SETUP_FAILED";
 
 /// Write `bytes` to the NUL-terminated `path` with raw syscalls.  Only called

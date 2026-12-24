@@ -758,11 +758,13 @@ fn jit_pipeline_optional_shim_groups_follow_the_leaf_not_the_module() {
 }
 
 /// [`compile_corpus`] for the persistent-module tests.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(super) fn compile_corpus_for_test() -> Vec<String> {
     compile_corpus()
 }
 
 /// The corpus size.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(super) fn corpus_len_for_test() -> usize {
     corpus().len()
 }

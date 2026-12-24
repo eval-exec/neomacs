@@ -6,6 +6,8 @@
 //! fields are explicitly included below; test instrumentation is accounted
 //! for separately from the production layout.
 
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
 use super::Context;
 use crate::emacs_core::eval::data::minibuffer::MinibufferManager;
 use crate::emacs_core::eval::data::process_state::{
@@ -23,7 +25,6 @@ fn edit_field(offset_in_edit: usize) -> usize {
 }
 
 #[test]
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn every_context_offset_is_mains() {
     // The release layout is the measured, shipped one. MatchData carries the
     // only debug/release difference: `read_mask` (`#[cfg(debug_assertions)]

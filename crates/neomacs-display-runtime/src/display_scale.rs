@@ -1,8 +1,8 @@
 //! Native display observation adapter for frame-scale policy.
 
-use neomacs_display_protocol::{
-    DisplayHeightGeometry, DisplayObservation, Dpi, X11DisplayObservation, XServerKind,
-};
+use neomacs_display_protocol::DisplayObservation;
+#[cfg(target_os = "linux")]
+use neomacs_display_protocol::{DisplayHeightGeometry, Dpi, X11DisplayObservation, XServerKind};
 use std::sync::OnceLock;
 use winit::event_loop::EventLoop;
 
@@ -54,6 +54,7 @@ fn coordinate_system_for_observation(observation: DisplayObservation) -> WindowC
     }
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn active_window_coordinate_system() -> Option<WindowCoordinateSystem> {
     ACTIVE_WINDOW_COORDINATE_SYSTEM.get().copied()
 }

@@ -1300,7 +1300,7 @@ pub struct PreparedVideoDraw<'a> {
 }
 
 impl<'a> PreparedVideoDraw<'a> {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) const fn new_for_test(
         frame: &'a GpuVideoFrame,
         registry: &'a Arc<ActiveTokenRegistry>,

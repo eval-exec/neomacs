@@ -2,6 +2,7 @@
 //! a large job's wait bounded by its own size of later work.
 
 use std::num::{NonZeroU64, NonZeroUsize};
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::time::Instant;
 
 use super::admission::QueueLimits;
@@ -46,6 +47,7 @@ fn job(class: JobClass, seq: u64, insts: u64) -> BackendJob {
         class,
         seq,
         insts,
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         enqueued_at: Instant::now(),
         cell: JobCell::new(),
     }

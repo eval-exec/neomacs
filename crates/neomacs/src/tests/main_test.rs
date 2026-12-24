@@ -87,6 +87,7 @@ use neovm_core::window::{
     FrameFullscreen, FrameId, FrameParam, FrameVisibility, GuiFrameGeometryHints, WindowId,
     default_gui_tool_bar_line_height,
 };
+#[cfg(target_os = "linux")]
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;

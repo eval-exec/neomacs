@@ -129,7 +129,7 @@ impl ProductionCapabilities {
             .map(CargoCapability::feature_name)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) const fn video_backend(&self) -> ProductionVideoBackend {
         self.0.video_backend
     }

@@ -200,7 +200,7 @@ impl AotUnitIndex {
         Self { rows, len }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn len(&self) -> usize {
         self.len
     }

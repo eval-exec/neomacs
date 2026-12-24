@@ -87,14 +87,17 @@ impl DeviceFontPixelSize {
             .ok_or(DeviceFontProbeError::InvalidSize)
     }
 
+    #[cfg(any(target_os = "linux", test))]
     const fn get(self) -> u32 {
         self.0.get()
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FreeTypeFaceSelector(u32);
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum DeviceFontWeight {
     Default,
@@ -106,21 +109,29 @@ enum DeviceFontWeight {
 /// Construction refuses native backends and coordinates this probe cannot replay.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ExactDeviceFontRequest<'a> {
+    #[cfg(target_os = "linux")]
     file: &'a str,
+    #[cfg(any(target_os = "linux", test))]
     selector: FreeTypeFaceSelector,
+    #[cfg(any(target_os = "linux", test))]
     size: DeviceFontPixelSize,
+    #[cfg(any(target_os = "linux", test))]
     weight: DeviceFontWeight,
     #[cfg(target_os = "linux")]
     options: Option<neomacs_font_materializer::fontconfig::FontRenderOptions>,
+    #[cfg(not(target_os = "linux"))]
+    _lifetime: std::marker::PhantomData<&'a str>,
 }
 
 #[derive(Clone, Copy)]
 enum DeviceVariationPolicy {
+    #[cfg(any(target_os = "linux", test))]
     ExactGlyph,
     ExistingAsciiBestEffort,
 }
 
 impl<'a> ExactDeviceFontRequest<'a> {
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn new(
         identity: &'a ResolvedFontIdentity,
         size: crate::font_backend::FontSelectionSize,
@@ -184,30 +195,50 @@ impl<'a> ExactDeviceFontRequest<'a> {
             .file_path
             .as_deref()
             .ok_or(DeviceFontProbeError::MissingFile)?;
+        #[cfg(not(target_os = "linux"))]
+        let _ = file;
+        #[cfg(not(any(target_os = "linux", test)))]
+        let _ = selector;
+        #[cfg(any(target_os = "linux", test))]
         let mut weight = DeviceFontWeight::Default;
         for coordinate in identity.variation_coords.iter().copied() {
             if coordinate.tag() != u32::from_be_bytes(*b"wght") {
                 match policy {
+                    #[cfg(any(target_os = "linux", test))]
                     DeviceVariationPolicy::ExactGlyph => {
                         return Err(DeviceFontProbeError::UnsupportedVariation(coordinate));
                     }
                     DeviceVariationPolicy::ExistingAsciiBestEffort => continue,
                 }
             }
-            weight = match policy {
-                DeviceVariationPolicy::ExactGlyph => DeviceFontWeight::Explicit(coordinate.value()),
-                DeviceVariationPolicy::ExistingAsciiBestEffort => {
-                    DeviceFontWeight::LegacyBestEffort(coordinate.value())
-                }
-            };
+            #[cfg(any(target_os = "linux", test))]
+            {
+                weight = match policy {
+                    DeviceVariationPolicy::ExactGlyph => {
+                        DeviceFontWeight::Explicit(coordinate.value())
+                    }
+                    DeviceVariationPolicy::ExistingAsciiBestEffort => {
+                        DeviceFontWeight::LegacyBestEffort(coordinate.value())
+                    }
+                };
+            }
         }
+        let size = DeviceFontPixelSize::new(size.rounded_device_px())?;
+        #[cfg(not(any(target_os = "linux", test)))]
+        let _ = size;
         Ok(Self {
+            #[cfg(target_os = "linux")]
             file,
+            #[cfg(any(target_os = "linux", test))]
             selector: FreeTypeFaceSelector(selector),
-            size: DeviceFontPixelSize::new(size.rounded_device_px())?,
+            #[cfg(any(target_os = "linux", test))]
+            size,
+            #[cfg(any(target_os = "linux", test))]
             weight,
             #[cfg(target_os = "linux")]
             options: None,
+            #[cfg(not(target_os = "linux"))]
+            _lifetime: std::marker::PhantomData,
         })
     }
 }
@@ -216,16 +247,20 @@ impl<'a> ExactDeviceFontRequest<'a> {
 pub(crate) enum DeviceFontProbeError {
     #[error("device glyph probe does not support backend {0:?}")]
     UnsupportedBackend(FontBackendKind),
+    #[cfg(any(target_os = "linux", test))]
     #[error("device glyph probe cannot replay coordinate {0:?}")]
     UnsupportedVariation(FontVariationCoord),
     #[error("selected font has no local file")]
     MissingFile,
+    #[cfg(target_os = "linux")]
     #[error("native glyph advance is outside the supported nonnegative pixel range")]
     InvalidAdvance,
     #[error("device font pixel size must be positive")]
     InvalidSize,
+    #[cfg(target_os = "linux")]
     #[error("selected FreeType face selector cannot be represented on this target")]
     InvalidSelector,
+    #[cfg(target_os = "linux")]
     #[error("selected font has no usable weight variation axis")]
     UnavailableWeightAxis,
     #[cfg(not(target_os = "linux"))]
@@ -240,12 +275,15 @@ pub(crate) enum DeviceFontProbeError {
 }
 
 /// One selected glyph's native advance, in the physical domain of its opened font.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DeviceGlyphAdvance {
+    #[cfg(target_os = "linux")]
     device_pixel_size: DeviceFontPixelSize,
     advance_px: i32,
 }
 
+#[cfg(any(target_os = "linux", test))]
 impl DeviceGlyphAdvance {
     /// Zero is meaningful for combining marks and must not become a missing glyph.
     pub(crate) fn logical_advance(
@@ -256,6 +294,7 @@ impl DeviceGlyphAdvance {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeviceGlyphProbe {
     Present(DeviceGlyphAdvance),
@@ -993,13 +1032,6 @@ std::cfg_select! {
         pub(crate) fn probe_device_ascii_advances_for_request(
             _request: &ExactDeviceFontRequest<'_>,
         ) -> Result<DeviceAsciiAdvances, DeviceFontProbeError> {
-            Err(DeviceFontProbeError::UnsupportedPlatform)
-        }
-
-        pub(crate) fn probe_device_glyph_advance(
-            _request: &ExactDeviceFontRequest<'_>,
-            _ch: char,
-        ) -> Result<DeviceGlyphProbe, DeviceFontProbeError> {
             Err(DeviceFontProbeError::UnsupportedPlatform)
         }
 

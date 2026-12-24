@@ -265,6 +265,8 @@ impl NativeResizeTracker {
 ///   so programmatic moves/maximizes/resizes never fire `move-frame-functions`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NativeMovePolicy {
+    /// Constructed on non-macOS (`host_default`) and in cross-platform unit tests.
+    #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
     AlwaysDispatch,
     /// Constructed on macOS (`host_default`) and in cross-platform unit tests.
     #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]

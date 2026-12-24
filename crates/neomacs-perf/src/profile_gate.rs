@@ -206,11 +206,13 @@ impl Drop for ProfileGate {
     }
 }
 
+#[cfg(target_os = "linux")]
 struct ControlFileCleanup {
     control: PerfControlPaths,
     armed: bool,
 }
 
+#[cfg(target_os = "linux")]
 impl ControlFileCleanup {
     const fn new(control: PerfControlPaths) -> Self {
         Self {
@@ -224,6 +226,7 @@ impl ControlFileCleanup {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for ControlFileCleanup {
     fn drop(&mut self) {
         if self.armed {

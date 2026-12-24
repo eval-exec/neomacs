@@ -284,17 +284,24 @@ impl RenderApp {
             monitors.insert(0, primary);
         }
 
-        let mut monitors: Vec<crate::thread_comm::MonitorInfo> =
+        let monitors: Vec<crate::thread_comm::MonitorInfo> =
             monitors.into_iter().map(|(_, info)| info).collect();
 
         #[cfg(target_os = "linux")]
-        if let Some(ref workareas) = physical.x11_workareas {
-            for (idx, monitor) in monitors.iter_mut().enumerate() {
-                let geom = [monitor.x, monitor.y, monitor.width, monitor.height];
-                monitor.workarea =
-                    super::x11_monitors::resolve_x11_monitor_workarea(geom, idx == 0, workareas);
+        let monitors = {
+            let mut monitors = monitors;
+            if let Some(ref workareas) = physical.x11_workareas {
+                for (idx, monitor) in monitors.iter_mut().enumerate() {
+                    let geom = [monitor.x, monitor.y, monitor.width, monitor.height];
+                    monitor.workarea = super::x11_monitors::resolve_x11_monitor_workarea(
+                        geom,
+                        idx == 0,
+                        workareas,
+                    );
+                }
             }
-        }
+            monitors
+        };
 
         monitors
     }

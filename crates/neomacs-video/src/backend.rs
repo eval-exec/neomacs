@@ -94,6 +94,7 @@ pub(crate) enum BackendEvent<F> {
     /// Codec implementation selected by a backend that can expose it without
     /// leaking a native handle. Backends that cannot prove this leave the
     /// session identity absent rather than guessing from output residency.
+    #[cfg(target_os = "linux")]
     DecoderSelected {
         id: VideoId,
         decoder: crate::VideoDecoderIdentity,
@@ -105,7 +106,7 @@ pub(crate) enum BackendEvent<F> {
     /// Frames coalesced from the native bounded presentation queue before the compositor
     /// serviced it. This aggregates instead of turning diagnostic accounting
     /// into an unbounded per-frame control queue.
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(target_os = "linux")]
     FramesReplaced {
         id: VideoId,
         count: u64,
@@ -159,14 +160,15 @@ impl<F> BackendEvent<F> {
     pub(crate) const fn id(&self) -> VideoId {
         match self {
             Self::Opened { id, .. }
-            | Self::DecoderSelected { id, .. }
             | Self::Frame { id, .. }
             | Self::StateChanged { id, .. }
             | Self::Looped { id, .. }
             | Self::Ended { id }
             | Self::Failed { id, .. } => *id,
+            #[cfg(target_os = "linux")]
+            Self::DecoderSelected { id, .. } | Self::FramesReplaced { id, .. } => *id,
             #[cfg(any(target_os = "linux", test))]
-            Self::FramesReplaced { id, .. } | Self::OutputReconfigured { id, .. } => *id,
+            Self::OutputReconfigured { id, .. } => *id,
         }
     }
 
@@ -174,10 +176,11 @@ impl<F> BackendEvent<F> {
     pub(crate) const fn measurement_epoch_disposition(&self) -> MeasurementEpochDisposition {
         match self {
             Self::Frame { .. } => MeasurementEpochDisposition::Discard,
-            #[cfg(any(target_os = "linux", test))]
+            #[cfg(target_os = "linux")]
             Self::FramesReplaced { .. } => MeasurementEpochDisposition::Discard,
+            #[cfg(target_os = "linux")]
+            Self::DecoderSelected { .. } => MeasurementEpochDisposition::Retain,
             Self::Opened { .. }
-            | Self::DecoderSelected { .. }
             | Self::StateChanged { .. }
             | Self::Looped { .. }
             | Self::Ended { .. }

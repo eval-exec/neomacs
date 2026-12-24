@@ -9,6 +9,7 @@ use crate::emacs_core::process::derive_network_interface_info_broadcast;
 use crate::emacs_core::process::derive_network_interface_list_broadcast;
 use crate::emacs_core::process::int_vector;
 use crate::emacs_core::process::process_status_exit_value;
+#[cfg(target_os = "linux")]
 use crate::emacs_core::process::sys;
 use crate::emacs_core::wait::{CommandInputWaitOutcome, ProcessOutputWaitOutcome};
 use crate::test_utils::{runtime_startup_eval_all, runtime_startup_eval_one};
@@ -27,6 +28,7 @@ use neovm_value::error::{FlowKind, FlowRef, FlowResultExt};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
+#[cfg(target_os = "linux")]
 use reap::ChildStatusChange;
 use std::cell::RefCell;
 use std::net::TcpListener;

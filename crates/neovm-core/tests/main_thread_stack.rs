@@ -34,11 +34,13 @@ const TEST_TIERS: &str = "bytecode_stack_overflow_depth_is_tier_independent";
 const TEST_INTERPRETED: &str = "interpreted_recursion_ends_in_a_depth_error_on_the_main_thread";
 
 /// `neomacs`'s `RLIMIT_STACK` target (`increase_stack_limit`).
+#[cfg(target_os = "linux")]
 const TARGET_STACK: usize = 128 * 1024 * 1024;
 
 /// The exec-time `RLIMIT_STACK` the child inherits (8 MiB): the kernel
 /// reserves only this much below the stack, so the loader can sit just
 /// below it and the editor's raise clamps there (the cramped layout).
+#[cfg(target_os = "linux")]
 const CRAMPED_RESERVE: usize = 8 * 1024 * 1024;
 
 fn main() {
@@ -78,9 +80,9 @@ fn main() {
                     }
                 }))
     };
-    let mut ran = false;
     #[cfg(target_os = "linux")]
-    {
+    let ran = {
+        let mut ran = false;
         if selected(TEST) {
             linux::parent();
             ran = true;
@@ -93,9 +95,13 @@ fn main() {
             linux::parent_interpreted();
             ran = true;
         }
-    }
+        ran
+    };
     #[cfg(not(target_os = "linux"))]
-    let _ = &selected;
+    let ran = {
+        let _ = &selected;
+        false
+    };
     if !ran {
         println!("running 0 tests");
         return;

@@ -10,7 +10,7 @@ autotests = false
 
 [features]
 default = []
-webview = ["dep:bindgen", "dep:glib", "dep:pkg-config", "dep:udev", "dep:url"]
+webview = ["dep:bindgen", "dep:glib", "dep:objc2-web-kit", "dep:pkg-config", "dep:udev", "dep:url"]
 
 [dependencies]
 bitflags.workspace = true
@@ -31,7 +31,7 @@ objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-core-foundation.workspace = true
 objc2-foundation.workspace = true
-objc2-web-kit.workspace = true
+objc2-web-kit = { workspace = true, optional = true }
 raw-window-handle.workspace = true
 sha2.workspace = true
 

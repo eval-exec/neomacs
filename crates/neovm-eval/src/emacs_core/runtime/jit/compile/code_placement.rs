@@ -11,9 +11,12 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use cranelift_module::{FuncId, Module, ModuleReloc};
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use super::CompileError;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use crate::emacs_core::jit::backend::BackendError;
 
 pub(crate) mod anchors;
@@ -25,6 +28,7 @@ mod replay;
 pub(crate) struct PlacementOffset(u8);
 
 impl PlacementOffset {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub const ZERO: Self = Self(0);
 
@@ -37,11 +41,13 @@ impl PlacementOffset {
         }
     }
 
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
     #[doc(hidden)]
     pub fn bytes(self) -> usize {
         usize::from(self.0)
     }
 
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
     #[doc(hidden)]
     pub fn validate_alignment(self, alignment: u64) -> Result<Self, PlacementError> {
         if !alignment.is_power_of_two() {
@@ -86,10 +92,13 @@ pub(crate) enum PlacementError {
     OffsetOutOfRange(String),
     #[error("NEOVM_JIT_CODE_OFFSET requires NEOVM_JIT_CODE_PLACEMENT=off")]
     ConflictingConfiguration,
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
     #[error("invalid code alignment: {0}")]
     InvalidAlignment(u64),
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
     #[error("code offset {offset} is incompatible with required alignment {alignment}")]
     IncompatibleAlignment { offset: u8, alignment: u64 },
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[error("code placement requires the JIT arena memory provider")]
     UnsupportedProvider,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -143,12 +152,14 @@ pub(crate) fn config() -> Result<PlacementConfig, PlacementError> {
 /// Diagnostics can select one Lisp name from the existing perf-label format.
 /// The immutable selector uses the same sanitized, length-limited name as the
 /// assembly dump; normal placement policies always apply to all JIT leaves.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn diagnostic_function_matches(label: Option<&str>) -> bool {
     static FUNCTION: OnceLock<Option<String>> = OnceLock::new();
     let selector = FUNCTION.get_or_init(|| std::env::var("NEOVM_JIT_CODE_FUNCTION").ok());
     selector_matches(selector.as_deref(), label)
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 pub(crate) fn selector_matches(selector: Option<&str>, label: Option<&str>) -> bool {
     match selector {
         None => true,
@@ -197,6 +208,7 @@ pub(crate) fn needs_machine_cfg() -> bool {
 /// of an innermost loop header. Ties use the earlier header deterministically.
 /// The policy rounds down to a legal entry offset; diagnostics require exact
 /// compatibility, so an unsupported offset cannot silently become another one.
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 pub(crate) fn placement_for(
     config: PlacementConfig,
     alignment: u64,
@@ -242,6 +254,7 @@ pub(crate) struct PlacementScope {
 static_assertions::assert_not_impl_any!(PlacementScope: Send, Sync);
 
 impl PlacementScope {
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
     #[doc(hidden)]
     pub fn stage(offset: PlacementOffset) -> Self {
         Self {
@@ -250,6 +263,7 @@ impl PlacementScope {
         }
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn consumed(&self) -> bool {
         ALLOCATION_HINT.with(|hint| hint.get().is_none())
@@ -257,6 +271,7 @@ impl PlacementScope {
 
     /// A successful definition either consumed this request or used another
     /// provider. Dropping this scope restores any enclosing compiler's hint.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn finish(self, configuration: PlacementConfig) -> Result<(), PlacementError> {
         if !self.consumed() {
@@ -283,6 +298,7 @@ impl Drop for PlacementScope {
     }
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 pub(crate) fn take_allocation_hint() -> Option<PlacementOffset> {
     ALLOCATION_HINT.with(|hint| hint.take())
 }

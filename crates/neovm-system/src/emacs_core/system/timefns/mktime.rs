@@ -111,10 +111,7 @@ struct LocalTm {
     tm_mday: i32,
     tm_mon: i32,
     tm_year: i32,
-    #[cfg_attr(
-        not(any(test, feature = "test-support", target_vendor = "apple", windows)),
-        allow(dead_code)
-    )]
+    #[cfg(all(unix, any(test, feature = "test-support")))]
     tm_wday: i32,
     tm_yday: i32,
     tm_isdst: i32,
@@ -130,6 +127,7 @@ impl From<libc::tm> for LocalTm {
             tm_mday: tm.tm_mday,
             tm_mon: tm.tm_mon,
             tm_year: tm.tm_year,
+            #[cfg(all(unix, any(test, feature = "test-support")))]
             tm_wday: tm.tm_wday,
             tm_yday: tm.tm_yday,
             tm_isdst: tm.tm_isdst,
@@ -183,6 +181,7 @@ pub(super) fn mktime_calendar(
         tm_mday,
         tm_mon,
         tm_year,
+        #[cfg(all(unix, any(test, feature = "test-support")))]
         tm_wday: -1,
         tm_yday: 0,
         tm_isdst: isdst,
@@ -506,7 +505,6 @@ fn localtime_r_windows(t: i64) -> Result<LocalTm, MktimeError> {
         tm_mday: instant.time.day as i32,
         tm_mon: (instant.time.month - 1) as i32,
         tm_year,
-        tm_wday: instant.time.dow as i32,
         tm_yday: instant.yday,
         tm_isdst: instant.isdst,
     })

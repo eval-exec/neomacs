@@ -468,6 +468,7 @@ pub(super) fn signal_hup_number() -> i32 {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn ticks_to_secs_usecs(ticks: i64, hz: i64) -> (i64, i64) {
     if hz <= 0 {
         return (0, 0);
@@ -489,6 +490,7 @@ pub(super) fn time_list_from_secs_usecs(secs: i64, usecs: i64) -> Value {
     ])
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn time_list_from_ticks(ticks: i64, hz: i64) -> Value {
     let (secs, usecs) = ticks_to_secs_usecs(ticks, hz);
     time_list_from_secs_usecs(secs, usecs)
@@ -501,6 +503,7 @@ pub(super) fn now_epoch_secs_usecs() -> Option<(i64, i64)> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn nonnegative_time_diff(now: (i64, i64), then: (i64, i64)) -> (i64, i64) {
     let (now_secs, now_usecs) = now;
     let (then_secs, then_usecs) = then;

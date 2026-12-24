@@ -30,7 +30,9 @@ pub(crate) use signals::{
     errno_description, send_signal_to_group, signal_description, signal_name_number, signal_names,
 };
 
+#[cfg(any(not(target_os = "macos"), feature = "test-support"))]
 mod process_status;
+#[cfg(any(not(target_os = "macos"), feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use process_status::process_is_alive;
 
@@ -39,10 +41,12 @@ pub(crate) use child_exit_event::{ChildExitEvent, ChildExitNotification};
 
 mod process_attributes;
 pub use process_attributes::group_name;
+#[cfg(not(target_os = "macos"))]
 pub(crate) use process_attributes::{
-    ProcStatSnapshot, boot_time_secs, clock_ticks_per_second, list_process_ids, process_cmdline,
-    process_effective_ids, process_stat, total_memory_kb, user_name,
+    ProcStatSnapshot, boot_time_secs, clock_ticks_per_second, process_cmdline,
+    process_effective_ids, process_stat, total_memory_kb,
 };
+pub(crate) use process_attributes::{list_process_ids, user_name};
 
 #[cfg(unix)]
 mod tty;
