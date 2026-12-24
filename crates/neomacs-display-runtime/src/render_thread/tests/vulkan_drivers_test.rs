@@ -468,3 +468,24 @@ fn display_gpu_stage_precedes_the_every_driver_vulkan_stage() {
     )];
     assert_eq!(with_display_gpu_stage(gl_only.clone(), drivers), gl_only);
 }
+
+#[test]
+fn display_gpu_stage_that_cannot_open_its_drivers_is_an_empty_stage() {
+    let missing = tempfile::tempdir()
+        .unwrap()
+        .path()
+        .join("libvulkan_intel.so");
+    let drivers = AttemptDrivers::DisplayGpus(DisplayGpuDrivers {
+        families: vec![DriverFamily::Intel],
+        libraries: vec![DriverLibrary {
+            family: DriverFamily::Intel,
+            library: missing,
+        }],
+    });
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::VULKAN;
+    // No driver opens, so the stage enumerates nothing and the plan moves on
+    // to the instance with every driver.
+    let (_instance, adapters) = open_stage_instance(&drivers, descriptor);
+    assert!(adapters.is_empty());
+}
