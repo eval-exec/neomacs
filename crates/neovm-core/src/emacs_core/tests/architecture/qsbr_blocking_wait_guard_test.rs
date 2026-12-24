@@ -342,6 +342,14 @@ fn impl_self_type_name(ty: &syn::Type) -> Option<String> {
                 .map(|seg| format!("impl:{}", seg.ident)),
             _ => None,
         }),
+        syn::Type::TraitObject(to) => to.bounds.iter().find_map(|bound| match bound {
+            syn::TypeParamBound::Trait(tb) => tb
+                .path
+                .segments
+                .last()
+                .map(|seg| format!("dyn:{}", seg.ident)),
+            _ => None,
+        }),
         _ => None,
     }
 }
@@ -996,9 +1004,12 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
         ));
         if let syn::Fields::Named(named) = &item.fields {
             for field in &named.named {
-                if let Some(ident) = &field.ident
-                    && let Some(ty_name) = impl_self_type_name(&field.ty)
-                {
+                if let Some(ident) = &field.ident {
+                    // Record an explicit wildcard sentinel when a field's type
+                    // is unmodeled (tuples, arrays, fn pointers, etc.) so
+                    // another struct's concrete field of the same name can
+                    // never mask dynamic or opaque dispatch on this field.
+                    let ty_name = impl_self_type_name(&field.ty).unwrap_or_else(|| "*".to_owned());
                     self.struct_field_types.push((ident.to_string(), ty_name));
                 }
             }
@@ -1633,27 +1644,15 @@ fn f6_blocking_wait_reclaim_guard() {
                 ));
             }
         }
-        for (field, ty) in scan.struct_field_types {
-            field_type_candidates
-                .entry((crate_dir.clone(), field))
-                .or_default()
-                .insert(ty);
-        }
-        for (struct_name, vis) in scan.struct_vis {
-            struct_vis_map
-                .entry((crate_dir.clone(), struct_name))
-                .and_modify(|existing| {
-                    // If two structs share a name in one crate, keep the wider
-                    // visibility so we never over-restrict callers.
-                    if visibility_more_restrictive(existing, &vis) == *existing {
-                        *existing = vis.clone();
-                    }
-                })
-                .or_insert(vis);
-        }
-        for (trait_name, vis) in scan.trait_vis {
-            trait_vis_map.insert((crate_dir.clone(), trait_name), vis);
-        }
+        merge_scan_type_maps(
+            &crate_dir,
+            scan.struct_field_types,
+            scan.struct_vis,
+            scan.trait_vis,
+            &mut field_type_candidates,
+            &mut struct_vis_map,
+            &mut trait_vis_map,
+        );
         observed.extend(scan.sites);
         all_edges.extend(scan.edges);
         all_defs.extend(scan.fn_defs);
@@ -2163,6 +2162,46 @@ fn collect_trait_impl_types(defs: &[FnDefMeta]) -> BTreeMap<String, BTreeSet<Str
     map
 }
 
+/// Merge one scanned file's field-type candidates and struct/trait visibilities
+/// into the crate-wide maps, always widening visibility on same-crate name
+/// collisions so callers are never over-restricted.
+fn merge_scan_type_maps(
+    crate_dir: &str,
+    struct_field_types: Vec<(String, String)>,
+    struct_vis: Vec<(String, VisibilityScope)>,
+    trait_vis: Vec<(String, VisibilityScope)>,
+    field_type_candidates: &mut BTreeMap<(String, String), BTreeSet<String>>,
+    struct_vis_map: &mut BTreeMap<(String, String), VisibilityScope>,
+    trait_vis_map: &mut BTreeMap<(String, String), VisibilityScope>,
+) {
+    for (field, ty) in struct_field_types {
+        field_type_candidates
+            .entry((crate_dir.to_owned(), field))
+            .or_default()
+            .insert(ty);
+    }
+    for (struct_name, vis) in struct_vis {
+        struct_vis_map
+            .entry((crate_dir.to_owned(), struct_name))
+            .and_modify(|existing| {
+                if visibility_more_restrictive(existing, &vis) == *existing {
+                    *existing = vis.clone();
+                }
+            })
+            .or_insert(vis);
+    }
+    for (trait_name, vis) in trait_vis {
+        trait_vis_map
+            .entry((crate_dir.to_owned(), trait_name))
+            .and_modify(|existing| {
+                if visibility_more_restrictive(existing, &vis) == *existing {
+                    *existing = vis.clone();
+                }
+            })
+            .or_insert(vis);
+    }
+}
+
 /// Disambiguate a call edge against a candidate definition using Rust's own
 /// `syn::Visibility` privacy rules, Cargo crate reachability, `(is_method,
 /// arg_count)`, and AST receiver types.
@@ -2182,7 +2221,10 @@ fn call_edge_matches_def(
         if d.is_method != edge.is_method || d.param_count != edge.arg_count {
             return false;
         }
-        if edge.receiver_is_self && edge.caller_impl_self_ty != d.impl_self_ty {
+        if edge.receiver_is_self
+            && edge.caller_impl_self_ty.is_some()
+            && edge.caller_impl_self_ty != d.impl_self_ty
+        {
             return false;
         }
         if d.impl_trait_name.is_none()
@@ -2195,6 +2237,7 @@ fn call_edge_matches_def(
             && let (Some(field), Some(def_ty)) = (&edge.receiver_field, &d.impl_self_ty)
             && let Some(cands) =
                 field_type_candidates.get(&(edge.caller_crate.clone(), field.clone()))
+            && !cands.contains("*")
             && !cands.iter().any(|c| c.len() == 1)
             && !cands.contains(def_ty)
         {
@@ -2205,8 +2248,12 @@ fn call_edge_matches_def(
             && let Some(field) = &edge.receiver_field
             && let Some(cands) =
                 field_type_candidates.get(&(edge.caller_crate.clone(), field.clone()))
+            && !cands.contains("*")
             && !cands.iter().any(|c| c.len() == 1)
+            && !cands.contains(&format!("dyn:{trait_name}"))
+            && !cands.contains(&format!("impl:{trait_name}"))
             && let Some(impls) = trait_impl_types.get(trait_name)
+            && !impls.iter().any(|i| i.len() == 1)
             && !cands.iter().any(|c| impls.contains(c))
         {
             return false;
@@ -2228,7 +2275,16 @@ fn call_edge_matches_def(
             }
             VisibilityScope::SameCrate => edge.caller_crate == d.id.crate_dir,
             VisibilityScope::AnyCrate => {
-                edge.caller_crate == d.id.crate_dir
+                // Only require `caller_crate` to depend on `d.id.crate_dir` for
+                // free functions, inherent methods, and traits defined inside
+                // `d.id.crate_dir`. Cross-crate trait impls under dependency
+                // inversion (e.g. `neovm-eval` calling `&dyn ImageCatalog`
+                // implemented in `neomacs`) flow in the opposite Cargo direction.
+                let trait_defined_externally = d.impl_trait_name.as_ref().is_some_and(|t| {
+                    !trait_vis_map.contains_key(&(d.id.crate_dir.clone(), t.clone()))
+                });
+                trait_defined_externally
+                    || edge.caller_crate == d.id.crate_dir
                     || crate_deps
                         .get(&edge.caller_crate)
                         .is_none_or(|deps| deps.contains(&d.id.crate_dir))
@@ -2276,25 +2332,15 @@ fn scan_frontend_display_host_blocking_methods() -> Vec<(String, usize, String)>
             ..Default::default()
         };
         scan.visit_file(&ast);
-        for (field, ty) in scan.struct_field_types {
-            field_type_candidates
-                .entry((crate_dir.clone(), field))
-                .or_default()
-                .insert(ty);
-        }
-        for (struct_name, vis) in scan.struct_vis {
-            struct_vis_map
-                .entry((crate_dir.clone(), struct_name))
-                .and_modify(|existing| {
-                    if visibility_more_restrictive(existing, &vis) == *existing {
-                        *existing = vis.clone();
-                    }
-                })
-                .or_insert(vis);
-        }
-        for (trait_name, vis) in scan.trait_vis {
-            trait_vis_map.insert((crate_dir.clone(), trait_name), vis);
-        }
+        merge_scan_type_maps(
+            &crate_dir,
+            scan.struct_field_types,
+            scan.struct_vis,
+            scan.trait_vis,
+            &mut field_type_candidates,
+            &mut struct_vis_map,
+            &mut trait_vis_map,
+        );
         sites.extend(scan.sites);
         edges.extend(scan.edges);
         defs.extend(scan.fn_defs);
