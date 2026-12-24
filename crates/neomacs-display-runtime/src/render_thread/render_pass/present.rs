@@ -245,6 +245,8 @@ impl RenderApp {
         neomacs_display_protocol::startup_timeline::record(
             neomacs_display_protocol::startup_timeline::StartupMilestone::FirstFramePresented,
         );
+        // Startup is over: the system classifies the process by its window.
+        self.startup_execution_speed = None;
         // This projection describes the frame just handed to the compositor.
         // Keep input publication at submission; native confirmation is separate.
         if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
