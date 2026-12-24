@@ -86,6 +86,10 @@ pub(crate) const BACKEND_SUBRS: Option<[&'static str; 3]> = std::cfg_select! {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) enum RemoveWatchSemantics {
     /// inotify: rm-watch returns t for any well-shaped descriptor.
+    #[cfg_attr(
+        not(any(test, feature = "test-support", target_os = "linux")),
+        allow(dead_code)
+    )]
     Inotify,
     /// kqueue: a removed descriptor makes the next rm-watch signal.
     #[cfg_attr(

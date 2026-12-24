@@ -29,8 +29,10 @@ cfg_select! {
 }
 
 use platform::SecondaryTtySession;
+#[cfg(all(test, target_os = "linux"))]
+use platform::TtyDevice;
 #[cfg(all(test, unix))]
-use platform::{MAX_SECONDARY_TTY_CELLS, TtyDevice, bounded_tty_size};
+use platform::{MAX_SECONDARY_TTY_CELLS, bounded_tty_size};
 
 #[derive(Clone, Default)]
 pub struct SecondaryTtyRegistry {
