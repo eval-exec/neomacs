@@ -34,7 +34,6 @@ errno.workspace = true
 libc.workspace = true
 libloading.workspace = true
 malachite.workspace = true
-network-interface.workspace = true
 num_enum.workspace = true
 os_pipe.workspace = true
 polling.workspace = true
@@ -53,8 +52,13 @@ thiserror.workspace = true
 tracing.workspace = true
 tree-sitter.workspace = true
 webpki-roots.workspace = true
-windows-sys.workspace = true
 x509-parser.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+network-interface.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 # GNU's configure probes `dbus-1 >= 1.0` (`configure.ac:3919-3944`) and simply
 # sets `HAVE_DBUS=no` when it is missing, so dbusbind is absent rather than

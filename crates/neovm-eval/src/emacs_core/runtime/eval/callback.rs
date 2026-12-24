@@ -46,7 +46,7 @@ pub(crate) fn native_registration_clock() -> HofRegistrationClock {
 
 pub(super) fn publish_native_registration() {
     NATIVE_REGISTRATION_GENERATION
-        .fetch_update(Ordering::Release, Ordering::Relaxed, |generation| {
+        .try_update(Ordering::Release, Ordering::Relaxed, |generation| {
             generation.checked_add(1)
         })
         .expect("native registration generation exhausted");

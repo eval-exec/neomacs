@@ -200,7 +200,7 @@ impl GraphicalDisplayIdentity {
         let height = (i64::from(ascent) + i64::from(descent)).clamp(1, i64::from(i32::MAX)) as u32;
         self.connection
             .smallest_opened_font_height
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
                 if previous == 0 || height < previous {
                     Some(height)
                 } else {

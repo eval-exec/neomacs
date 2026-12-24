@@ -2859,28 +2859,9 @@ pub fn builtin_map_charset_chars(eval: &mut super::eval::Context, args: &[Value]
     Ok(Value::NIL)
 }
 
-// map-keymap and map-keymap-internal are now eval-backed in keymaps.rs
+// map-keymap and map-keymap-internal are now eval-backed in keymaps.rs;
+// mapbacktrace is implemented in `crates/neovm-eval/src/emacs_core/lisp/native/misc/mod.rs`.
 
-pub(crate) fn builtin_mapbacktrace(args: &[Value]) -> EvalResult {
-    expect_args_range("mapbacktrace", &args, 1, 2)?;
-    match args[0].kind() {
-        ValueKind::Nil | ValueKind::T => {
-            return Err(signal(LispCondition::VoidFunction, vec![args[0]]));
-        }
-        ValueKind::Symbol(_)
-        | ValueKind::Subr(_)
-        | ValueKind::Veclike(VecLikeType::Subr)
-        | ValueKind::Veclike(VecLikeType::Lambda)
-        | ValueKind::Veclike(VecLikeType::Macro)
-        | ValueKind::Veclike(VecLikeType::ByteCode) => {}
-        _ => {
-            return Err(signal(LispCondition::InvalidFunction, vec![args[0]]));
-        }
-    }
-    Ok(Value::NIL)
-}
-
-#[doc(hidden)]
 #[doc(hidden)]
 pub fn builtin_make_record_3(type_arg: Value, length_arg: Value, init: Value) -> EvalResult {
     use neovm_value::alloc::{AllocLen, RecordLen, reserved_values};
@@ -3880,10 +3861,8 @@ pub fn builtin_tty_suppress_bold_inverse_default_colors(args: &[Value]) -> EvalR
     Ok(Value::NIL)
 }
 
-pub(crate) fn builtin_unicode_property_table_internal(args: &[Value]) -> EvalResult {
-    expect_args("unicode-property-table-internal", &args, 1)?;
-    Ok(Value::NIL)
-}
+// `unicode-property-table-internal` is implemented in
+// `crates/neovm-core/src/emacs_core/commands/chartable_entries/mod.rs`.
 
 #[doc(hidden)]
 pub fn builtin_unix_sync(args: &[Value]) -> EvalResult {

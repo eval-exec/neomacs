@@ -309,7 +309,7 @@ impl KeyDescription {
                 left.extend_from_slice(&right);
                 Self::Unibyte(left)
             }
-            (Self::Unibyte(left), Self::Multibyte(mut right)) => {
+            (Self::Unibyte(left), Self::Multibyte(right)) => {
                 let mut bytes = crate::emacs_char::str_to_multibyte(&left);
                 bytes.extend_from_slice(&right);
                 Self::Multibyte(bytes)

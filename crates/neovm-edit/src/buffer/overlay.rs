@@ -2769,7 +2769,7 @@ impl OverlayList {
         loop {
             let next_ov = endpoints.peek().map(|ep| ep.position);
             let tp_comes_first = match (next_tp, next_ov) {
-                (Some(tp), None) => true,
+                (Some(_), None) => true,
                 (Some(tp), Some(ov)) => match direction {
                     OverlaySweepDirection::Forward => tp < ov,
                     OverlaySweepDirection::Reverse => tp > ov,
@@ -3304,6 +3304,7 @@ impl OverlayList {
     /// in `properties`, publishing the lazy endpoint index on first hit so
     /// repeated single-property scans skip unrelated overlay subtrees in
     /// O(log N).
+    #[cfg(test)]
     pub(crate) fn next_property_boundary_after_until_emacs_byte_pos_indexed(
         &self,
         pos: EmacsBytePos,
@@ -3329,6 +3330,7 @@ impl OverlayList {
     /// key in `properties`, publishing the lazy endpoint index on first hit so
     /// repeated single-property scans skip unrelated overlay subtrees in
     /// O(log N).
+    #[cfg(test)]
     pub(crate) fn previous_property_boundary_before_since_emacs_byte_pos_indexed(
         &self,
         pos: EmacsBytePos,

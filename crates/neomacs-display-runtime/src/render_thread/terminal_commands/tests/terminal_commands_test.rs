@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use super::*;
 use crate::core::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole};
 use crate::core::types::{Color, DisplayWindowId};
@@ -23,7 +25,6 @@ fn make_test_app() -> RenderApp {
     )
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn terminal_scene_commands_schedule_repositioning_and_final_removal() {
     let mut app = make_test_app();

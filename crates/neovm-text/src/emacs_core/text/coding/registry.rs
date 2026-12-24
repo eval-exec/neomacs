@@ -118,7 +118,7 @@ impl<A> Default for CodingRegistry<A> {
 impl<A> CodingRegistry<A> {
     pub fn new() -> Self {
         let tag = NEXT_REGISTRY_TAG
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
             .unwrap_or_else(|_| panic!("coding registry identity space exhausted"));

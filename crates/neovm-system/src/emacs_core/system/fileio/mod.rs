@@ -337,13 +337,6 @@ pub fn file_readable_p(filename: &str) -> bool {
     file_readable_path(Path::new(filename))
 }
 
-/// Return true if FILENAME is currently locked by Emacs lockfiles.
-///
-/// NeoVM currently does not implement lockfile probing, so this returns nil.
-pub(crate) fn file_locked_p(_filename: &neovm_value::heap_types::LispString) -> bool {
-    false
-}
-
 /// Return filesystem capacity information for PATH.
 ///
 /// The tuple layout matches Emacs `file-system-info`:
@@ -3022,9 +3015,15 @@ fn set_file_times_path(
         if let Some(timestamp) = timestamp {
             let secs = timestamp.seconds();
             let nanos = timestamp.nanoseconds();
-            ts[0].tv_sec = libc::time_t::try_from(secs)
-                .map_err(|error| std::io::Error::new(ErrorKind::InvalidInput, error))?;
-            ts[1].tv_sec = ts[0].tv_sec;
+            let tv_sec = secs as libc::time_t;
+            if i64::from(tv_sec) != secs {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "timestamp out of range for time_t",
+                ));
+            }
+            ts[0].tv_sec = tv_sec;
+            ts[1].tv_sec = tv_sec;
             ts[0].tv_nsec = nanos as libc::c_long;
             ts[1].tv_nsec = nanos as libc::c_long;
         } else {
@@ -3413,18 +3412,6 @@ mod apple_acl {
         pub(super) fn acl_set_file(path: *const c_char, acl_type: c_int, acl: Acl) -> c_int;
         pub(super) fn acl_free(obj: *mut c_void) -> c_int;
     }
-}
-
-/// `(file-locked-p FILENAME)`
-#[doc(hidden)]
-pub(crate) fn builtin_file_locked_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    if let Some(result) = dispatch_file_handler(eval, "file-locked-p", &args)? {
-        return Ok(result);
-    }
-    expect_args("file-locked-p", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let filename = resolve_filename_lisp_for_eval(eval, &filename);
-    Ok(Value::bool_val(file_locked_p(&filename)))
 }
 
 /// `(file-selinux-context FILENAME)` — stub returning a four-element
@@ -6744,7 +6731,7 @@ fn delete_staged_bytes_for_auto_coding_probe_unwind(
         let _ = eval
             .edit
             .buffers
-            .with_preserved_modification_state(buffer_id, |mut buffers| {
+            .with_preserved_modification_state(buffer_id, |buffers| {
                 buffers.delete_auto_coding_probe(buffer_id, delete_range)
             });
     }

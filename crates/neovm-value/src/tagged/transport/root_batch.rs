@@ -817,7 +817,7 @@ impl<'r> RootBatchReader<'r> {
         ownership
             .control
             .readers
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |readers| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |readers| {
                 readers.checked_add(1)
             })
             .map_err(|_| RootBatchError::ReaderCountExhausted)?;
@@ -851,7 +851,7 @@ impl<'r> RootBatchReader<'r> {
         }
         control
             .readers
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |readers| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |readers| {
                 readers.checked_add(1)
             })
             .map_err(|_| RootBatchError::ReaderCountExhausted)?;
@@ -876,7 +876,7 @@ impl<'r> RootBatchReader<'r> {
     pub fn finish(mut self) -> Result<(), RootBatchError> {
         self.control
             .readers
-            .fetch_update(Ordering::Release, Ordering::Relaxed, |readers| {
+            .try_update(Ordering::Release, Ordering::Relaxed, |readers| {
                 readers.checked_sub(1)
             })
             .map_err(|_| RootBatchError::ReaderCompletion)?;
@@ -893,16 +893,17 @@ impl Drop for RootBatchReader<'_> {
             // attempt observes with Acquire; no lock, callback or panic.
             // Exhaustion stays nonzero instead of wrapping into a false
             // "all readers finished" result. An exhausted slot is retained.
-            let _ = self.control.abandoned.fetch_update(
+            let _ = self.control.abandoned.try_update(
                 Ordering::Release,
                 Ordering::Relaxed,
                 |abandoned| abandoned.checked_add(1),
             );
-            let _ = self.control.readers.fetch_update(
-                Ordering::Release,
-                Ordering::Relaxed,
-                |readers| readers.checked_sub(1),
-            );
+            let _ =
+                self.control
+                    .readers
+                    .try_update(Ordering::Release, Ordering::Relaxed, |readers| {
+                        readers.checked_sub(1)
+                    });
         }
     }
 }
@@ -934,7 +935,7 @@ impl HeldRootBatchReaderForTest {
     pub fn finish(mut self) -> Result<(), RootBatchError> {
         self.control
             .readers
-            .fetch_update(Ordering::Release, Ordering::Relaxed, |readers| {
+            .try_update(Ordering::Release, Ordering::Relaxed, |readers| {
                 readers.checked_sub(1)
             })
             .map_err(|_| RootBatchError::ReaderCompletion)?;
@@ -947,16 +948,17 @@ impl HeldRootBatchReaderForTest {
 impl Drop for HeldRootBatchReaderForTest {
     fn drop(&mut self) {
         if !self.finished {
-            let _ = self.control.abandoned.fetch_update(
+            let _ = self.control.abandoned.try_update(
                 Ordering::Release,
                 Ordering::Relaxed,
                 |abandoned| abandoned.checked_add(1),
             );
-            let _ = self.control.readers.fetch_update(
-                Ordering::Release,
-                Ordering::Relaxed,
-                |readers| readers.checked_sub(1),
-            );
+            let _ =
+                self.control
+                    .readers
+                    .try_update(Ordering::Release, Ordering::Relaxed, |readers| {
+                        readers.checked_sub(1)
+                    });
         }
     }
 }

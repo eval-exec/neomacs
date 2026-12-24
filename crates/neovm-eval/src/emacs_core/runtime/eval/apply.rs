@@ -3740,7 +3740,7 @@ impl Context {
             }
             #[cfg(test)]
             if TEST_NMJIT_FORCE_GC_BEFORE_CALL
-                .fetch_update(
+                .try_update(
                     std::sync::atomic::Ordering::AcqRel,
                     std::sync::atomic::Ordering::Acquire,
                     |n| n.checked_sub(1),

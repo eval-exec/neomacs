@@ -296,6 +296,7 @@ impl LayoutMotionSpec {
         self.0
     }
 
+    #[cfg(test)]
     pub(super) const fn is_instant(self) -> bool {
         self.0.is_instant()
     }

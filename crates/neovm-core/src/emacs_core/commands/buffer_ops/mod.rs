@@ -242,7 +242,7 @@ pub(crate) fn builtin_replace_region_contents(
     // Apply the change runs back-to-front so that earlier positions stay
     // valid as we edit (mirrors GNU walking the change lists backwards).
     for run in runs.iter().rev() {
-        let Some((target, del_range)) = eval.edit.buffers.current_buffer().map(|buf| {
+        let Some(del_range) = eval.edit.buffers.current_buffer().map(|buf| {
             let begv = buf.point_min_char_pos();
             let zv = buf.point_max_char_pos();
             let total = buf.total_char_end_pos();
@@ -254,10 +254,7 @@ pub(crate) fn builtin_replace_region_contents(
                 .add_len(CharLen::new(run.a_end()))
                 .min(zv)
                 .clamp(from, total.max(from));
-            (
-                buf.id(),
-                buf.edit_range_for_char_range(CharRange::new(from, to)),
-            )
+            buf.edit_range_for_char_range(CharRange::new(from, to))
         }) else {
             break;
         };

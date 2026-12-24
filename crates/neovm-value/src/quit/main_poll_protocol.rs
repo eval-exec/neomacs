@@ -31,6 +31,10 @@
 //! profiler tick, handled OS signal, `SIGTERM`, and open-era `RingWaiter`) with
 //! ONE 64-bit load (`poll_word_ptr`).
 
+// Compiled against both `std::sync::atomic` and `loom::sync::atomic` (which
+// does not yet provide `try_update`, so `fetch_update` remains required here).
+#![allow(deprecated)]
+
 #[cfg(test)]
 use super::sync::{AtomicBool, AtomicU32};
 use super::sync::{AtomicU64, Ordering};

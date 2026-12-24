@@ -155,6 +155,7 @@ impl WpeBackingScale {
         self.0 as f64
     }
 
+    #[cfg(test)]
     #[must_use]
     pub(super) const fn as_f32(self) -> f32 {
         self.0

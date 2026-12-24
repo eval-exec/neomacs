@@ -1217,9 +1217,7 @@ mod unit_runtime {
     /// the same entry shape production registers in `subrs.rs`.
     fn propertize_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::builtin_propertize;
-        use crate::emacs_core::subr::{
-            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
-        };
+        use crate::emacs_core::subr::SubrSpec;
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
@@ -1237,9 +1235,7 @@ mod unit_runtime {
     /// binds the same entry shape production registers in `subrs.rs`.
     fn editfns_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec;
-        use crate::emacs_core::subr::{
-            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
-        };
+        use crate::emacs_core::subr::{FixedMin2, SubrSpec};
         use neovm_edit::emacs_core::editfns::{
             builtin_delete_region_2, builtin_erase_buffer, builtin_following_char_0,
         };
@@ -1404,9 +1400,7 @@ mod unit_runtime {
         };
         use crate::emacs_core::misc::{builtin_make_list, builtin_string_to_unibyte};
         use crate::emacs_core::print::builtin_print_preprocess;
-        use crate::emacs_core::subr::{
-            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
-        };
+        use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin4, SubrSpec};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
@@ -2949,9 +2943,7 @@ mod unit_runtime {
     /// the same entry shape production registers in `subrs.rs`.
     fn strings_family_subr(name: &str) -> Option<crate::emacs_core::subr::SubrSpec> {
         use crate::emacs_core::builtins::{builtin_concat, builtin_unibyte_string};
-        use crate::emacs_core::subr::{
-            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
-        };
+        use crate::emacs_core::subr::SubrSpec;
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
@@ -3336,9 +3328,7 @@ mod unit_runtime {
         use crate::emacs_core::builtins::{
             builtin_make_byte_code, builtin_make_closure, builtin_obarray_make, builtin_record,
         };
-        use crate::emacs_core::subr::{
-            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
-        };
+        use crate::emacs_core::subr::{FixedMin1, SubrSpec};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
@@ -3375,9 +3365,7 @@ mod unit_runtime {
             builtin_ash_slice, builtin_div, builtin_expt, builtin_float, builtin_logand_slice,
             builtin_mul,
         };
-        use crate::emacs_core::subr::{
-            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
-        };
+        use crate::emacs_core::subr::{FixedMin1, FixedMin2, SubrSpec};
         use neovm_value::error::EvalResult;
         use neovm_value::value::Value;
 
@@ -3492,9 +3480,7 @@ mod unit_runtime {
         use crate::emacs_core::eval::interactive_registry::{
             BuiltinInteractiveSpec, FORWARD_CHAR_INTERACTIVE_SPEC, WIDEN_INTERACTIVE_SPEC,
         };
-        use crate::emacs_core::subr::{
-            FixedMin1, FixedMin2, FixedMin3, FixedMin4, SubrArity, SubrSpec,
-        };
+        use crate::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, SubrSpec};
         use neovm_edit::emacs_core::buffer::{
             builtin_char_after_1, builtin_current_buffer_0, builtin_get_buffer,
             builtin_get_buffer_create, builtin_get_file_buffer, builtin_goto_char_1,

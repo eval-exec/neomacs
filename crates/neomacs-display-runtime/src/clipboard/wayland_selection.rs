@@ -39,6 +39,7 @@ pub(crate) enum WaylandSlot {
 }
 
 impl WaylandSlot {
+    #[cfg(target_os = "linux")]
     pub(crate) fn from_selection(
         selection: &neomacs_display_protocol::SelectionName,
     ) -> Result<Self, SelectionError> {
@@ -889,6 +890,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn settle_unfocused_flush(&mut self, now: Instant) {
         let SourceState::Dirty {
             token,
@@ -1184,6 +1186,7 @@ impl<T: Copy + Eq> WaylandSelectionState<T> {
         self.slot_mut(selection).prepare_flush(ownership, now)
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn settle_unfocused_flush(&mut self, selection: WaylandSlot, now: Instant) {
         self.slot_mut(selection).settle_unfocused_flush(now);
     }

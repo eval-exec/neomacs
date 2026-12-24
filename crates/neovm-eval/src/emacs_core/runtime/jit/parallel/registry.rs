@@ -189,7 +189,7 @@ static NEXT_NMJIT_DISPATCH_EPOCH: AtomicU32 = AtomicU32::new(1);
 #[inline]
 fn alloc_nmjit_dispatch_epoch() -> u32 {
     NEXT_NMJIT_DISPATCH_EPOCH
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
             cur.checked_add(1)
         })
         .unwrap_or(0)

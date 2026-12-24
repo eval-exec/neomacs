@@ -2427,7 +2427,7 @@ impl NamedCallCache {
         self.slots.fill(NamedCallSlot::EMPTY);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     #[inline]
     pub(crate) fn contains_key(&self, sym_id: SymId) -> bool {
         let slot = &self.slots[Self::index(sym_id)];
@@ -3757,20 +3757,10 @@ impl LoadReadStreamToken {
 
 /// How a [`LoadReadCursor`] obtains `read-symbol-shorthands` for
 /// `(read STREAM=standard-input)`.
-///
-/// GNU's reader consults the variable at every symbol lookup
-/// (`src/lread.c:4956-5010`), so the binding visible at the `(read)` call is
-/// authoritative.  `load` derives a file's value from its Local Variables
-/// section without binding the variable, so it captures that value when the
-/// stream starts.  `eval-buffer` and `eval-region` read a buffer whose binding
-/// evaluated forms can change, so they resolve it at each `(read)`.
-#[derive(Clone, Debug)]
-pub(crate) enum LoadReadShorthands {
-    /// The value captured when a `load` stream started.
-    Snapshot(Option<super::value_reader::ReadSymbolShorthands>),
-    /// The current buffer-local or dynamic binding.
-    CurrentBinding,
-}
+/// File-level `read-symbol-shorthands` snapshot captured when a `load` stream
+/// starts (`load` derives a file's value from its Local Variables section
+/// without dynamically binding the variable, matching GNU `src/lread.c:4956-5010`).
+pub(crate) type LoadReadShorthands = Option<super::value_reader::ReadSymbolShorthands>;
 
 /// Backing stream source for an active [`LoadReadCursor`].
 pub(crate) enum LoadReadCursorSource {
@@ -7586,7 +7576,7 @@ impl Context {
     /// the polls. The span is pure, so batching those polls after the
     /// lookup preserves GNU's order.
     #[doc(hidden)]
-    pub fn eval_symbol_with_quit(&mut self, sym_id: SymId) -> AfterPureLookup<EvalResult> {
+    pub(crate) fn eval_symbol_with_quit(&mut self, sym_id: SymId) -> AfterPureLookup<EvalResult> {
         let (binding, polls) = if self.lexical_binding() {
             self.lexenv_lookup_cached_with_polls(self.lexenv, sym_id)
         } else {

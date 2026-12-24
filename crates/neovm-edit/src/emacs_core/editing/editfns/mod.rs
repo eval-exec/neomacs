@@ -46,7 +46,8 @@ pub(crate) fn lisp_pos_to_byte(
 /// by NAME on every insert/change signal was a measured cost (~140M Ir on the
 /// buffer benchmark). OnceLock is the established cached-SymId pattern.
 macro_rules! editfns_cached_symbol {
-    ($vis:vis $fn_name:ident, $name:literal) => {
+    ($(#[$meta:meta])* $vis:vis $fn_name:ident, $name:literal) => {
+        $(#[$meta])*
         $vis fn $fn_name() -> neovm_value::intern::SymId {
             static S: std::sync::OnceLock<neovm_value::intern::SymId> =
                 std::sync::OnceLock::new();
@@ -55,8 +56,8 @@ macro_rules! editfns_cached_symbol {
     };
 }
 editfns_cached_symbol!(inhibit_read_only_symbol, "inhibit-read-only");
-#[doc(hidden)]
 editfns_cached_symbol!(
+    #[doc(hidden)]
     pub
     inhibit_modification_hooks_symbol,
     "inhibit-modification-hooks"
@@ -823,7 +824,6 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
     current_id: crate::buffer::BufferId,
     range: TextEditRange,
 ) -> Result<(), Flow> {
-    let byte_range = range.byte_range();
     let lisp_beg = range.char_start().to_lisp().as_i64();
     let lisp_end = range.char_end().to_lisp().as_i64();
 

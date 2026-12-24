@@ -125,7 +125,7 @@ fn void_default_signals_after_callback_and_records_on_unwind() {
 /// and retires `specpdl` storage-only.
 #[test]
 fn change_pass_panic_does_not_run_watcher_in_drop() {
-    use crate::emacs_core::subr::{FixedMin1, FixedMin4, SubrSpec};
+    use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 
     fn panic_hook(_eval: &mut crate::emacs_core::eval::Context, _args: &[Value]) -> EvalResult {
         panic!("simulated window-change hook panic");
@@ -183,7 +183,7 @@ fn change_pass_panic_does_not_run_watcher_in_drop() {
 /// once even if an `'unlet` watcher panics during `finish`.
 #[test]
 fn change_pass_runs_unwind_protect_and_watcher_on_throw_signal_and_cleanup_precedence() {
-    use crate::emacs_core::subr::{FixedMin1, FixedMin4, SubrSpec};
+    use crate::emacs_core::subr::{FixedMin4, SubrSpec};
 
     let mut eval = crate::test_utils::new_context();
     eval.setup_thread_locals();

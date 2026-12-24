@@ -2180,7 +2180,7 @@ fn streaming_readevalloop(
         },
         eof_source,
         pos: 0,
-        shorthands: super::eval::LoadReadShorthands::Snapshot(shorthands.cloned()),
+        shorthands: shorthands.cloned(),
     });
 
     let load_specpdl_base = eval.specpdl.len();
@@ -2365,7 +2365,7 @@ fn streaming_readevalloop_lisp_source(
         source: super::eval::LoadReadCursorSource::LispString(shared_content),
         eof_source,
         pos: 0,
-        shorthands: super::eval::LoadReadShorthands::Snapshot(shorthands.cloned()),
+        shorthands: shorthands.cloned(),
     });
 
     let load_specpdl_base = eval.specpdl.len();

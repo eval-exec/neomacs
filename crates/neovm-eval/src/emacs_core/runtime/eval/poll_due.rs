@@ -164,19 +164,17 @@ impl AfterPureLookup<EvalResult> {
     }
 }
 
-/// `(crate, path under src, function)` allowed to mint a [`PollDue`].
-/// `each_point` has no producer until the tail walk lands on this branch.
-const POLL_DUE_PRODUCERS: &[(&str, &str, &str)] = &[(
-    "neovm-eval",
-    "emacs_core/runtime/eval/poll_due.rs",
-    "from_atom_lookup",
-)];
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     use syn::visit::{self, Visit};
+
+    /// `(crate, path under src, function)` allowed to mint a [`PollDue`].
+    /// `each_point` has no producer until the tail walk lands on this branch.
+    const POLL_DUE_PRODUCERS: &[(&str, &str, &str)] = &[(
+        "neovm-eval",
+        "emacs_core/runtime/eval/poll_due.rs",
+        "from_atom_lookup",
+    )];
 
     fn constructor_name(name: &str) -> bool {
         matches!(name, "pure_span" | "after_pure_span" | "each_point")

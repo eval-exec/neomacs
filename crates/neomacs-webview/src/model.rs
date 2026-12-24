@@ -914,6 +914,7 @@ fn current_user_profile_slot_policy() -> ProfileSlotPolicy {
 
 /// The platform's default persistent webview profile root, independent of an
 /// explicit `NEOMACS_WEBVIEW_PROFILE_ROOT`.
+#[cfg(target_os = "windows")]
 pub(crate) fn default_profile_root() -> Option<PathBuf> {
     current_user_profile_root()
 }

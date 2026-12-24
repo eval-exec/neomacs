@@ -1176,7 +1176,7 @@ fn point_absence_proof_requires_current_family_revisions() {
     let third = Value::symbol("revision-third-key");
     let range = CharRange::from_usize(0, 2);
     let mut table = make_table(&[(0, 2, Value::list(vec![first, Value::T]))]);
-    let mut sibling = table.clone();
+    let sibling = table.clone();
 
     assert!(sibling.can_prove_name_absent_without_plist_read(third));
 

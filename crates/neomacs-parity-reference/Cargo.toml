@@ -16,3 +16,6 @@ sha2.workspace = true
 [dev-dependencies]
 neomacs-test-env.workspace = true
 tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -98,6 +98,7 @@ pub(crate) enum FrameIconUpdate {
 enum IconOverride {
     Custom(RasterizedWindowIcon),
     WindowsStandard(WindowsStandardIcon),
+    #[cfg(windows)]
     WindowsFile(String),
 }
 
@@ -303,8 +304,9 @@ impl WindowIconService {
             Some(IconOverride::WindowsStandard(standard)) => {
                 self.install_standard(frame_id, window, display, standard);
             }
+            #[cfg(windows)]
             Some(IconOverride::WindowsFile(path)) => {
-                self.install_file(frame_id, window, display, &path);
+                self.install_file(frame_id, window, &path);
             }
         }
     }
@@ -379,34 +381,17 @@ impl WindowIconService {
         }
     }
 
-    fn install_file(
-        &mut self,
-        frame_id: u64,
-        window: &dyn Window,
-        #[cfg_attr(windows, allow(unused_variables))] display: Option<
-            winit::event_loop::OwnedDisplayHandle,
-        >,
-        path: &str,
-    ) {
-        #[cfg(windows)]
-        {
-            let Some(hwnd) = win32::hwnd(window) else {
-                return;
-            };
-            let Some(handle) = win32::load_file(path) else {
-                return;
-            };
-            win32::post_both(hwnd, handle);
-            self.destroy_owned(frame_id);
-            self.owned_icons.insert(frame_id, handle);
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = path;
-            if let Some(icon) = self.default_icon.clone() {
-                self.install_pixels(frame_id, window, display, &icon, true);
-            }
-        }
+    #[cfg(windows)]
+    fn install_file(&mut self, frame_id: u64, window: &dyn Window, path: &str) {
+        let Some(hwnd) = win32::hwnd(window) else {
+            return;
+        };
+        let Some(handle) = win32::load_file(path) else {
+            return;
+        };
+        win32::post_both(hwnd, handle);
+        self.destroy_owned(frame_id);
+        self.owned_icons.insert(frame_id, handle);
     }
 
     fn destroy_owned(&mut self, frame_id: u64) {

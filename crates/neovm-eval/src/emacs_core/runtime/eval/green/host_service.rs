@@ -582,7 +582,7 @@ impl SessionSequence {
     pub fn issue(&self) -> Result<HostSessionId, HostRootError> {
         let value = self
             .0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| HostRootError::IdentityExhausted)?;
         NonZeroU64::new(value)
             .map(HostSessionId::from_owner_id)

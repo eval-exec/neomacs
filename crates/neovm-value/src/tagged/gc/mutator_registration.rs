@@ -260,7 +260,7 @@ static_assertions::assert_not_impl_any!(OwnerReservesDrained: Copy, Clone, Send,
 
 fn issue_generation(counter: &AtomicU64) -> Result<NonZeroU64, RegistrationError> {
     let issued = counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
             next.checked_add(1)
         })
         .map_err(|_| RegistrationError::Exhausted)?;

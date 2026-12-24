@@ -41,7 +41,6 @@ use crate::emacs_core::terminal::pure::{
 use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity, SelectionOwner};
 use neovm_eval::emacs_core::eval::{
     DisplayHost, GraphicalConnectionEstablisher, GuiFrameHostRequest, OpenedGraphicalConnection,
-    PopupMenuRequest,
 };
 use neovm_value::error::EvalError;
 use neovm_value::intern::resolve_sym;

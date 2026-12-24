@@ -172,7 +172,7 @@ pub(crate) unsafe fn record(header: *const GcHeader, addr_set_len: usize) {
     PEAK_ADDR_SET.fetch_max(addr_set_len, Ordering::Relaxed);
     if k == BYTECODE_KIND
         && BC_TRACE_REMAINING
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
             .is_ok()
     {
         BC_TRACES

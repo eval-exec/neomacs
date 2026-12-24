@@ -117,7 +117,7 @@ const _: () = {
 impl FacadeRetentionCount {
     fn retain(&self) -> Result<(), FacadeMarkExclusionError> {
         self.0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 count.checked_add(1)
             })
             .map(|_| ())

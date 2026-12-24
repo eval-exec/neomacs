@@ -527,7 +527,7 @@ impl WorldItuWriteState {
         // AM2 r6 N6: saturating CAS loop at `u64::MAX` (never wrapping `fetch_add`).
         let _ = self
             .overflow_gen
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
                 Some(cur.saturating_add(1))
             });
         self.active_overflow_writers.fetch_add(1, Ordering::AcqRel);

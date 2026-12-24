@@ -158,7 +158,6 @@ always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::leave_callee	ru
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterCallerStack::suspended_len	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::osr_tried	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::pc	run_loop,inline
-always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::save_execution_state	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::set_osr_tried	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrame::set_pc	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	InterpreterResumePoint::new	run_loop,inline

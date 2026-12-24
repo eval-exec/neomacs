@@ -48,3 +48,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 static_assertions.workspace = true
 tracing.workspace = true
+
+[lints]
+workspace = true

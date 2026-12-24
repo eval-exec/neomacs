@@ -187,7 +187,7 @@ fn test_ob() -> neovm_value::symbol::Obarray {
 use crate::emacs_core::eval::{ConditionFrame, ResumeTarget, SpecBinding};
 use crate::emacs_core::format_eval_result;
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{FixedMin1, FixedMin4, SubrSpec};
+pub use crate::emacs_core::subr::{FixedMin1, SubrSpec};
 use crate::test_utils::{
     eval_with_ldefs_boot_autoloads, load_minimal_gnu_backquote_runtime, runtime_startup_context,
     runtime_startup_eval_all,
@@ -14388,10 +14388,14 @@ fn overlay_modification_hooks_are_collected_after_before_change_functions() {
     assert_eq!(result, "OK ((new nil 2 3 nil) (new t 2 2 1))");
 }
 
-include!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../neovm-oracle-tests/tests/change_hook_contract.rs"
-));
+#[allow(dead_code)] // Shared oracle fixture catalog; this suite exercises a subset.
+mod change_hook_contract {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../neovm-oracle-tests/tests/change_hook_contract.rs"
+    ));
+}
+use change_hook_contract::*;
 
 #[test]
 fn overlay_modification_hooks_see_fetched_positions_after_an_insert() {

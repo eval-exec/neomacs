@@ -55,6 +55,7 @@ impl ResolvedAxisCoord {
         self.tag
     }
 
+    #[cfg(any(target_os = "windows", test))]
     #[inline]
     pub(super) const fn value_bits(self) -> u32 {
         self.value_bits

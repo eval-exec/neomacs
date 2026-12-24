@@ -498,10 +498,14 @@ fn decode_coding_string_buffer_destination_inserts_without_moving_point() {
     assert_eq!(buf.point_emacs_byte_pos().get(), 0);
 }
 
-include!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../neovm-oracle-tests/tests/change_hook_contract.rs"
-));
+#[allow(dead_code)] // Shared oracle fixture catalog; this suite exercises a subset.
+mod change_hook_contract {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../neovm-oracle-tests/tests/change_hook_contract.rs"
+    ));
+}
+use change_hook_contract::*;
 
 #[test]
 fn coding_string_buffer_destination_runs_change_hooks() {

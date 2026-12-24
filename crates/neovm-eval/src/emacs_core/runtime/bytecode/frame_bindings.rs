@@ -10,10 +10,10 @@ use smallvec::SmallVec;
 /// never a caller's prefix or a prologue entry outside this mirror.
 #[repr(transparent)]
 #[derive(Default, Debug)]
-pub(super) struct BindStack(SmallVec<[usize; 8]>);
+pub(in crate::emacs_core::bytecode) struct BindStack(SmallVec<[usize; 8]>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub(super) enum FrameUnbindError {
+pub(in crate::emacs_core::bytecode) enum FrameUnbindError {
     #[error("cannot unbind {requested} entries from a frame with {available} outstanding bindings")]
     TooMany { requested: usize, available: usize },
     #[error("frame binding mark {depth} is not below specpdl depth {specpdl_len}")]
@@ -22,7 +22,7 @@ pub(super) enum FrameUnbindError {
 
 /// A saved mark checked while consuming this frame's outstanding bindings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct FrameUnbindTarget(usize);
+pub(in crate::emacs_core::bytecode) struct FrameUnbindTarget(usize);
 
 impl FrameUnbindTarget {
     #[doc(hidden)]

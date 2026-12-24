@@ -146,7 +146,7 @@ pub enum TerminalShutdownError {
 }
 
 impl PtySession {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     fn process_id(&self) -> Option<u32> {
         self.child.as_ref().and_then(|child| child.process_id())
     }
@@ -405,7 +405,7 @@ impl TerminalView {
         self.pty_session.shutdown()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     fn child_process_id(&self) -> Option<u32> {
         self.pty_session.process_id()
     }
