@@ -2327,6 +2327,7 @@ impl CachedFunctionEpoch {
         self.0 == epoch
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline(always)]
     pub(crate) const fn is_occupied(self) -> bool {
         self.0 != Self::EMPTY.0
