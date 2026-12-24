@@ -23,6 +23,7 @@ use std::sync::{OnceLock, RwLock};
 
 mod native_policy;
 mod rescale;
+mod script_ranges;
 pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
     AsciiFontProbe, CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision,
@@ -2367,17 +2368,13 @@ fn expand_script_symbol(
     char_script_table: Option<&Value>,
 ) -> Option<Vec<FontsetTarget>> {
     let table = char_script_table?;
-    let target = Value::from_sym_id(intern(name));
-    let mut ranges = Vec::new();
-    for_each_non_nil_char_table_run(table, |key, value| {
-        if value != target {
-            return;
-        }
-        if let Some((from, to)) = value_to_range(&key) {
-            ranges.push(FontsetTarget::Range(from, to));
-        }
-    });
-    (!ranges.is_empty()).then_some(ranges)
+    let ranges = script_ranges::script_ranges(table, Value::from_sym_id(intern(name)));
+    (!ranges.is_empty()).then(|| {
+        ranges
+            .iter()
+            .map(|&(from, to)| FontsetTarget::Range(from, to))
+            .collect()
+    })
 }
 
 fn lookup_charset_script(alist: &Value, charset_name: &str) -> Option<String> {
