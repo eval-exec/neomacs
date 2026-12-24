@@ -99,7 +99,7 @@ fn a_missing_terminal_is_fatal_only_for_a_tty_request() {
         &tty_request,
         &attempt,
         None,
-        Err(TtyIdentityError::Message("no terminal".to_string())),
+        Err(ClientError::Message("no terminal".to_string())),
     )
     .expect_err("a tty request without a terminal must fail");
     assert!(
@@ -113,7 +113,7 @@ fn a_missing_terminal_is_fatal_only_for_a_tty_request() {
         &file_request,
         &attempt,
         Some(":0"),
-        Err(TtyIdentityError::Message("no terminal".to_string())),
+        Err(ClientError::Message("no terminal".to_string())),
     )
     .expect("a file request goes without a tty identity");
     assert!(plan.tty.is_none());
