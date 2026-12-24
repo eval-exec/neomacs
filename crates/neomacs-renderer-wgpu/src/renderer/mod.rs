@@ -15,7 +15,7 @@ use super::video_cache::VideoCache;
 use super::webview_cache::WgpuWebViewCache;
 
 mod backdrop_blur;
-pub use backdrop_blur::BackdropBlurRegion;
+pub use backdrop_blur::{BackdropBlurRegion, BackdropBlurStats, BackdropEpoch, BackdropSource};
 mod box_tessellation;
 mod child_frames;
 pub use child_frames::{ChildPreparationError, ChildResizePicture, PreparedChildFrame};
@@ -275,29 +275,35 @@ impl WgpuRenderer {
         self.styled_borders.wait();
     }
 
-    /// Run the GPU Dual Kawase blur pyramid over `source_view` and composite
-    /// every [`BackdropBlurRegion`] onto `destination_view`.
+    /// Run the GPU Dual Kawase blur pyramid over `source` (reusing the cached
+    /// pyramid whenever `(source.epoch(), source.size(), radius)` matches) and
+    /// composite every [`BackdropBlurRegion`] onto `destination_view`.
     ///
-    /// Zero-cost when `regions` is empty. Pipelines and mip-pyramid textures
-    /// are allocated lazily on first active blur.
+    /// Zero-cost when `regions` is empty. Pipelines, dynamic uniform rings,
+    /// and mip-pyramid textures are allocated lazily on first active blur.
     pub fn render_backdrop_blur_regions(
         &mut self,
-        source_view: &wgpu::TextureView,
+        source: BackdropSource<'_>,
         destination_view: &wgpu::TextureView,
-        surface_size: SnapshotSize,
         regions: &[BackdropBlurRegion],
     ) {
         if let Some(cmd) = self.backdrop_blur.render_regions(
             &self.device,
+            &self.queue,
             self.snapshots.budget_mut(),
-            source_view,
+            source,
             destination_view,
-            surface_size,
             self.scale_factor,
             regions,
         ) {
             self.submit_command_buffers([cmd]);
         }
+    }
+
+    /// Diagnostic counters for the Dual Kawase backdrop blur pass.
+    #[must_use]
+    pub fn backdrop_blur_stats(&self) -> BackdropBlurStats {
+        self.backdrop_blur.stats()
     }
 
     /// Free mip-pyramid GPU textures when no blurred surfaces are active and

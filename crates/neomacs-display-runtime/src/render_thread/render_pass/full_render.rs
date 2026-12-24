@@ -49,17 +49,14 @@ pub(super) fn through_composition_ring(
         frame,
         accept_derived_effects,
     );
-    let mode_line_blur_active = renderer
-        .effects
-        .backdrop_blur
-        .mode_line_material(&renderer.effects.frosted_glass)
-        .is_enabled()
+    let blur_stamp =
+        crate::render_thread::frame_compositor::RetainedBlurStamp::from_effects(&renderer.effects);
+    let mode_line_blur_active = blur_stamp.mode_line.is_enabled()
         && frame
             .window_infos
             .iter()
             .any(|info| info.mode_line_height > 0.0 && !info.is_minibuffer);
     let mode_line_chrome = if mode_line_blur_active
-        && !seed_retained
         && pane_blits.is_empty()
         && !render.compositor.transitions.has_active()
     {
@@ -78,6 +75,11 @@ pub(super) fn through_composition_ring(
         false,
         mode_line_chrome,
     )?;
+    // Mint one frame-scoped `BackdropSource` epoch for `composition.view()` so
+    // root blur (mode-line / inactive windows) and all child-frame blur regions
+    // share the same cached Dual Kawase pyramid when their radii match.
+    let backdrop_source =
+        neomacs_renderer_wgpu::BackdropSource::new(composition.view(), composition.size());
 
     detect_transitions(acquired, renderer, render, frame, accept_derived_effects);
     if render.compositor.renderer_effects.needs_redraw() {
@@ -91,6 +93,78 @@ pub(super) fn through_composition_ring(
             &render.pointer_appearance,
         );
         let hovered_scroll_bar = render.hovered_scroll_bar(frame);
+        if blur_stamp.is_active() {
+            // Bake the cursorless root picture + GPU Dual Kawase root blur +
+            // crisp mode-line text + static chrome ONCE into `RetainedStatic`,
+            // so all subsequent `CompositeOnly` cursor blink / smooth-cursor
+            // ticks reuse the pre-blurred scene at zero blur cost.
+            super::retained_static::ensure_retained_static_texture(
+                renderer,
+                render,
+                composition.size(),
+            );
+            if let Some(retained_view) = render
+                .compositor
+                .retained_static
+                .as_ref()
+                .map(|rs| rs.view().clone())
+            {
+                if let Ok(mut draw) =
+                    renderer.begin_draw(neomacs_renderer_wgpu::renderer::RenderTarget::new(
+                        &retained_view,
+                        inputs.present_mapping.surface(),
+                    ))
+                {
+                    draw.blit_retained(composition.bind_group());
+                }
+                apply_root_backdrop_blur(
+                    renderer,
+                    render,
+                    backdrop_source,
+                    &retained_view,
+                    frame,
+                    inputs.present_mapping,
+                );
+                super::chrome::render_frame_window_overlays_with_toolbar_resources(
+                    renderer,
+                    native,
+                    render,
+                    &retained_view,
+                    frame,
+                    false,
+                    inputs.animated_cursor,
+                    inputs.child_frame_style,
+                    inputs.scroll_indicators_enabled,
+                    inputs.toolbar,
+                )?;
+                let retain_valid = !render.compositor.renderer_effects.needs_redraw()
+                    && !render.compositor.transitions.has_active();
+                if let Some(rs) = render.compositor.retained_static.as_ref() {
+                    super::retained_static::composite_cursor_over_retained(
+                        renderer,
+                        rs.bind_group(),
+                        &cursor_cells,
+                        composition_view,
+                        frame,
+                        inputs.present_mapping,
+                        cursor_visible,
+                        inputs.root_animated_cursor,
+                        hovered_scroll_bar,
+                        render.compositor.glyph_atlas.as_mut(),
+                    );
+                }
+                if let Some(rs) = render.compositor.retained_static.as_mut() {
+                    if retain_valid {
+                        rs.generation = render.compositor.current_scene_generation;
+                        rs.blur_stamp = blur_stamp;
+                        rs.cursor_cells = cursor_cells;
+                    } else {
+                        rs.generation = u64::MAX;
+                    }
+                }
+                return Ok(());
+            }
+        }
         super::retained_static::composite_cursor_over_retained(
             renderer,
             composition.bind_group(),
@@ -219,7 +293,7 @@ pub(super) fn through_composition_ring(
         apply_root_backdrop_blur(
             renderer,
             render,
-            composition,
+            backdrop_source,
             composition_view,
             frame,
             inputs.present_mapping,
@@ -273,7 +347,7 @@ pub(super) fn through_composition_ring(
         inputs.child_frame_style,
         inputs.scroll_indicators_enabled,
         inputs.toolbar,
-        Some((composition.view(), composition.size())),
+        Some(backdrop_source),
     )?;
     Ok(())
 }
@@ -284,7 +358,7 @@ pub(super) fn through_composition_ring(
 fn apply_root_backdrop_blur(
     renderer: &mut WgpuRenderer,
     render: &mut GuiFrameRenderState,
-    composition: &SnapshotLease,
+    backdrop_source: neomacs_renderer_wgpu::BackdropSource<'_>,
     composition_view: &wgpu::TextureView,
     frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
     present_mapping: neomacs_display_protocol::PresentMapping,
@@ -320,25 +394,17 @@ fn apply_root_backdrop_blur(
             .collect();
         if !inactive_regions.is_empty() {
             renderer.render_backdrop_blur_regions(
-                composition.view(),
+                backdrop_source,
                 composition_view,
-                composition.size(),
                 &inactive_regions,
             );
         }
     }
 
-    if let SurfaceBackdropBlur::Enabled(material) = renderer
-        .effects
-        .backdrop_blur
-        .mode_line_material(&renderer.effects.frosted_glass)
-    {
-        let glass_edge_opacity =
-            if renderer.effects.backdrop_blur.enabled && renderer.effects.backdrop_blur.mode_line {
-                renderer.effects.backdrop_blur.tint_opacity.clamp(0.05, 1.0)
-            } else {
-                renderer.effects.frosted_glass.opacity.clamp(0.0, 1.0)
-            };
+    let blur_stamp =
+        crate::render_thread::frame_compositor::RetainedBlurStamp::from_effects(&renderer.effects);
+    if let SurfaceBackdropBlur::Enabled(material) = blur_stamp.mode_line {
+        let glass_edge_opacity = blur_stamp.glass_edge_opacity();
         let mut mode_line_rects: Vec<FrameRect> = Vec::new();
         let mode_line_regions: Vec<BackdropBlurRegion> = frame
             .window_infos
@@ -367,9 +433,8 @@ fn apply_root_backdrop_blur(
             .collect();
         if !mode_line_regions.is_empty() {
             renderer.render_backdrop_blur_regions(
-                composition.view(),
+                backdrop_source,
                 composition_view,
-                composition.size(),
                 &mode_line_regions,
             );
             // Re-draw crisp mode-line text and decorations strictly inside
@@ -468,20 +533,24 @@ pub(super) fn onto_target(
     accept_derived_effects: bool,
     frame_post_active: bool,
 ) -> Result<(), super::surface::FrameRenderFailure> {
-    if onto_target_expects_composite_followup(
-        renderer,
-        render,
-        frame,
-        accept_derived_effects,
-        frame_post_active,
-    ) && super::retained_static::can_seed_on_commit(
-        renderer,
-        &[],
-        render,
-        frame,
-        accept_derived_effects,
-    ) && let Some(native_size) =
-        neomacs_renderer_wgpu::SnapshotSize::new(native.content_size.0, native.content_size.1)
+    if !crate::render_thread::frame_compositor::RetainedBlurStamp::from_effects(&renderer.effects)
+        .is_active()
+        && onto_target_expects_composite_followup(
+            renderer,
+            render,
+            frame,
+            accept_derived_effects,
+            frame_post_active,
+        )
+        && super::retained_static::can_seed_on_commit(
+            renderer,
+            &[],
+            render,
+            frame,
+            accept_derived_effects,
+        )
+        && let Some(native_size) =
+            neomacs_renderer_wgpu::SnapshotSize::new(native.content_size.0, native.content_size.1)
     {
         // When offscreen composition is disabled (e.g., transitions and window
         // animations off) but a follow-up `CompositeOnly` tick will arrive for

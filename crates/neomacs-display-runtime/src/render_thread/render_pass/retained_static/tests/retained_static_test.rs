@@ -124,10 +124,40 @@ fn settled_child_frames_keep_root_cursor_below_their_scene() {
     );
     render.set_current_frame(Some(root), None, Default::default(), Default::default());
     render.begin_presentable_render(RenderWork::RebuildScene);
-    assert!(super::is_eligible(true, &[], &render, false));
+    let no_blur = crate::render_thread::frame_compositor::RetainedBlurStamp::default();
+    let mode_line_blur = crate::render_thread::frame_compositor::RetainedBlurStamp {
+        mode_line: neomacs_display_protocol::SurfaceBackdropBlur::Enabled(
+            neomacs_display_protocol::BackdropMaterial::soft_focus(
+                neomacs_display_protocol::NonZeroBlurRadius::DEFAULT_FROSTED,
+            ),
+        ),
+        inactive_windows: neomacs_display_protocol::SurfaceBackdropBlur::Disabled,
+        glass_edge_opacity_bits: 0.1_f32.to_bits(),
+    };
+    assert!(super::is_eligible(true, &[], &render, None, no_blur));
     assert!(
-        !super::is_eligible(true, &[], &render, true),
-        "active root backdrop blur (mode-line / inactive window) must bypass retained-static shortcut"
+        !super::is_eligible(
+            true,
+            &[],
+            &render,
+            neomacs_renderer_wgpu::SnapshotSize::new(64, 64),
+            mode_line_blur,
+        ),
+        "active root backdrop blur must fall through to commit bake before RetainedStatic is ready"
+    );
+    // Changing any blur parameter changes `RetainedBlurStamp`, invalidating cached scenes.
+    let mut effects = neomacs_display_protocol::EffectsConfig::default();
+    effects.backdrop_blur.enabled = true;
+    effects.backdrop_blur.mode_line = true;
+    effects.backdrop_blur.radius = neomacs_display_protocol::BlurRadius::try_new(12.0).unwrap();
+    let stamp_a = crate::render_thread::frame_compositor::RetainedBlurStamp::from_effects(&effects);
+    assert!(stamp_a.is_active());
+    assert!(!effects.has_enabled_effects_other_than_static_retained());
+    effects.backdrop_blur.radius = neomacs_display_protocol::BlurRadius::try_new(24.0).unwrap();
+    let stamp_b = crate::render_thread::frame_compositor::RetainedBlurStamp::from_effects(&effects);
+    assert_ne!(
+        stamp_a, stamp_b,
+        "changing blur radius must invalidate RetainedBlurStamp"
     );
     let mut child = FrameGlyphBuffer::with_size(10.0, 10.0);
     child.set_frame_identity(
@@ -160,12 +190,12 @@ fn settled_child_frames_keep_root_cursor_below_their_scene() {
         .set_target(CursorTarget { y: 5.0, ..target }, now);
     assert!(render.tick_cursor_animation(now.plus(std::time::Duration::from_millis(16))));
     assert!(
-        !super::is_eligible(true, &[], &render, false),
+        !super::is_eligible(true, &[], &render, None, no_blur),
         "root cursor composition must not paint above a settled child frame"
     );
     assert!(render.compositor.child_frames.remove_frame(43));
     assert!(
-        super::is_eligible(true, &[], &render, false),
+        super::is_eligible(true, &[], &render, None, no_blur),
         "closing the popup restores cursor composition"
     );
 }
@@ -1362,4 +1392,140 @@ fn all_four_cursor_shapes_and_decorative_cursors_clip_to_text_body_on_gpu() {
             );
         }
     }
+}
+
+/// End-to-end GPU proof: committing a frame with mode-line backdrop blur bakes
+/// the Dual Kawase blur + crisp mode-line text ONCE into `RetainedStatic`, and
+/// subsequent `CompositeOnly` cursor-blink ticks run 0 extra root glyph passes
+/// and 0 extra Dual Kawase pyramid passes while preserving identical pixels.
+#[test]
+fn blurred_retained_static_reuses_baked_mode_line_blur_across_cursor_ticks() {
+    use super::super::{FrameDrawInputs, NativeDrawContext, full_render, surface::SurfaceAcquired};
+    use crate::render_thread::frame_compositor::RetainedBlurStamp;
+    use crate::render_thread::frame_sched::RenderWork;
+    use crate::render_thread::frame_stats;
+    use crate::render_thread::frame_windows::GuiFrameRenderState;
+    use crate::render_thread::state::{ChildFrameStyle, ToolbarResources, WindowChrome};
+    use neomacs_display_protocol::BlurRadius;
+    use neomacs_renderer_wgpu::{SnapshotSize, WgpuRenderer};
+
+    const W: u32 = 160;
+    const H: u32 = 120;
+    let mut renderer = WgpuRenderer::new(None, W, H).expect("real GPU required");
+    renderer.effects.backdrop_blur.enabled = true;
+    renderer.effects.backdrop_blur.mode_line = true;
+    renderer.effects.backdrop_blur.radius = BlurRadius::try_new(10.0).unwrap();
+    let blur_stamp = RetainedBlurStamp::from_effects(&renderer.effects);
+    assert!(blur_stamp.is_active());
+
+    let now = neomacs_display_protocol::frame_time::observe_platform_now();
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false, now);
+    let mut frame = filled_box_scene_frame(W as f32, H as f32, 11);
+    let mut win_info = tall_cursor_window_info(DisplayWindowId::new(1), W as f32, 0.0, H as f32);
+    win_info.mode_line_height = 20.0;
+    frame.window_infos.push(win_info);
+    render.set_current_frame(
+        Some(frame.clone()),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    render.begin_presentable_render(RenderWork::RebuildScene);
+
+    let chrome = WindowChrome::default();
+    let native = NativeDrawContext {
+        content_size: (W, H),
+        scale_factor: 1.0,
+        chrome: &chrome,
+    };
+    let child_style = ChildFrameStyle::default();
+    let toolbar = ToolbarResources::default();
+    let mapping = gpu_mapping(&frame, W, H);
+    let size = SnapshotSize::new(W, H).unwrap();
+    let target = gpu_test_target(&renderer, W, H);
+    let target_view = target.create_view(&Default::default());
+    let composition = render
+        .compositor
+        .transitions
+        .advance_compositions(&mut renderer, size)
+        .expect("composition ring slot");
+
+    let inputs = FrameDrawInputs {
+        present_mapping: mapping,
+        root_animated_cursor: None,
+        animated_cursor: None,
+        bg_gradient: None,
+        child_frame_style: &child_style,
+        scroll_indicators_enabled: false,
+        retain_scroll_body: true,
+        toolbar: &toolbar,
+    };
+
+    let stats_before = frame_stats::snapshot();
+    full_render::through_composition_ring(
+        &SurfaceAcquired::for_test(),
+        &mut renderer,
+        native,
+        &mut render,
+        &composition,
+        &target_view,
+        &mut frame,
+        &inputs,
+        true,
+        true,
+        &[],
+    )
+    .expect("blurred commit bake");
+    let commit_pixels = gpu_read_pixels(&renderer, &target, W, H);
+
+    assert_eq!(
+        renderer.backdrop_blur_stats().pyramid_passes,
+        1,
+        "commit frame must execute Dual Kawase pyramid once"
+    );
+    assert!(
+        super::is_eligible(true, &[], &render, Some(size), blur_stamp),
+        "baked blurred RetainedStatic must be eligible for CompositeOnly cursor ticks"
+    );
+
+    // Run 3 cursor-blink CompositeOnly ticks (off, on, on).
+    for visible in [false, true, true] {
+        super::draw(
+            &mut renderer,
+            native,
+            &mut render,
+            &target_view,
+            &frame,
+            &inputs,
+            visible,
+            None,
+        )
+        .expect("blurred composite-only tick");
+    }
+    let final_pixels = gpu_read_pixels(&renderer, &target, W, H);
+
+    let stats_after = frame_stats::snapshot();
+    assert_eq!(
+        stats_after.root_glyph_passes - stats_before.root_glyph_passes,
+        1,
+        "3 CompositeOnly cursor ticks over blurred RetainedStatic must run 0 extra root glyph passes"
+    );
+    assert_eq!(
+        renderer.backdrop_blur_stats().pyramid_passes,
+        1,
+        "3 CompositeOnly cursor ticks over blurred RetainedStatic must run 0 extra Kawase pyramid passes"
+    );
+    assert_eq!(
+        max_channel_diff(&commit_pixels, &final_pixels),
+        0,
+        "reused blurred RetainedStatic tick with cursor visible must be bit-identical to commit frame"
+    );
+
+    // Changing blur radius must invalidate eligibility immediately.
+    renderer.effects.backdrop_blur.radius = BlurRadius::try_new(24.0).unwrap();
+    let changed_stamp = RetainedBlurStamp::from_effects(&renderer.effects);
+    assert!(
+        !super::is_eligible(true, &[], &render, Some(size), changed_stamp),
+        "changing blur radius must invalidate blurred RetainedStatic"
+    );
 }

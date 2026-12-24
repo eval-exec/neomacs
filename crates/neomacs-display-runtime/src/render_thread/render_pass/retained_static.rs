@@ -66,9 +66,32 @@ pub(super) fn is_eligible(
     compositor_only_hint: bool,
     pane_placements: &[neomacs_renderer_wgpu::PaneBlit],
     render: &GuiFrameRenderState,
-    root_backdrop_blur_active: bool,
+    size: Option<SnapshotSize>,
+    blur_stamp: crate::render_thread::frame_compositor::RetainedBlurStamp,
 ) -> bool {
-    compositor_only_hint && !root_backdrop_blur_active && is_scene_eligible(pane_placements, render)
+    if !compositor_only_hint || !is_scene_eligible(pane_placements, render) {
+        return false;
+    }
+    if blur_stamp.is_active() {
+        // Root backdrop blur requires a pre-baked cursorless `RetainedStatic`
+        // texture from the commit pass; if not yet baked (e.g. after resize or
+        // blur config change), fall through to `through_composition_ring` to
+        // bake it once.
+        return size.is_some_and(|size| {
+            render
+                .compositor
+                .retained_static
+                .as_ref()
+                .is_some_and(|rs| {
+                    rs.is_ready_for_composite(
+                        render.compositor.current_scene_generation,
+                        size,
+                        blur_stamp,
+                    )
+                })
+        });
+    }
+    true
 }
 
 /// Whether a commit (`full_render`) frame can render its root scene cursorless
@@ -85,11 +108,11 @@ pub(super) fn can_seed_on_commit(
     is_scene_eligible(pane_placements, render)
         && !renderer
             .effects
-            .has_enabled_effects_other_than_cursor_color_cycle()
+            .has_enabled_effects_other_than_static_retained()
         && !frame.window_cursors.iter().any(|cursor| {
             frame
                 .effective_window_cursor_effects(cursor.window_id, &renderer.effects)
-                .has_enabled_effects_other_than_cursor_color_cycle()
+                .has_enabled_effects_other_than_static_retained()
         })
         && !render.compositor.transitions.needs_native_conversion(
             frame,
@@ -128,9 +151,15 @@ pub(super) fn frame_has_static_chrome(
         || renderer.effects.typing_speed.enabled
 }
 
-pub(super) fn is_valid(render: &GuiFrameRenderState, size: SnapshotSize) -> bool {
+pub(super) fn is_valid(
+    render: &GuiFrameRenderState,
+    size: SnapshotSize,
+    blur_stamp: crate::render_thread::frame_compositor::RetainedBlurStamp,
+) -> bool {
     matches!(&render.compositor.retained_static,
-        Some(rs) if rs.generation == render.compositor.current_scene_generation && rs.size() == size)
+        Some(rs) if rs.generation == render.compositor.current_scene_generation
+            && rs.size() == size
+            && rs.blur_stamp == blur_stamp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -201,11 +230,13 @@ pub(super) fn draw(
         return Ok(());
     };
     let generation = render.compositor.current_scene_generation;
+    let blur_stamp =
+        crate::render_thread::frame_compositor::RetainedBlurStamp::from_effects(&renderer.effects);
     let ready = render
         .compositor
         .retained_static
         .as_ref()
-        .is_some_and(|rs| rs.is_ready_for_composite(generation, native_size));
+        .is_some_and(|rs| rs.is_ready_for_composite(generation, native_size, blur_stamp));
     if !ready {
         let existing = render.compositor.retained_static.take();
         match existing {
@@ -216,8 +247,12 @@ pub(super) fn draw(
                         includes_chrome: false,
                     },
                 generation: cached_gen,
+                blur_stamp: cached_blur_stamp,
                 cursor_cells,
-            }) if cached_gen == generation && lease.size() == native_size => {
+            }) if cached_gen == generation
+                && lease.size() == native_size
+                && cached_blur_stamp == blur_stamp =>
+            {
                 // Upgrade the commit frame's cursorless root-glyph snapshot by
                 // blitting it and layering static chrome on top — ZERO second
                 // root glyph pass (#607 Stage 2B).
@@ -288,6 +323,7 @@ pub(super) fn draw(
                 );
                 if let Some(rs) = render.compositor.retained_static.as_mut() {
                     rs.generation = generation;
+                    rs.blur_stamp = blur_stamp;
                     rs.cursor_cells = cells;
                 }
                 frame_stats::count(&frame_stats::RETAINED_STATIC_BUILDS);

@@ -2250,6 +2250,17 @@ macro_rules! effect_schema_table {
                     && self.$field.enabled_flag()))*
             }
 
+            /// Like [`Self::has_enabled_effects_other_than_cursor_color_cycle`],
+            /// but also permits static per-scene backdrop blur (`backdrop_blur`
+            /// and `frosted_glass`), which `RetainedStatic` bakes once per scene
+            /// generation so cursor blinks cost zero blur passes.
+            pub fn has_enabled_effects_other_than_static_retained(&self) -> bool {
+                false $(|| (stringify!($field) != "cursor_color_cycle"
+                    && stringify!($field) != "backdrop_blur"
+                    && stringify!($field) != "frosted_glass"
+                    && self.$field.enabled_flag()))*
+            }
+
             pub(crate) fn registered_effect_names() -> Vec<String> {
                 vec![$($crate::effect_command::lisp_name(stringify!($field))),*]
             }

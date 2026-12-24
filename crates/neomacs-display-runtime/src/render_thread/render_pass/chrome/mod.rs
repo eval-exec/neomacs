@@ -81,7 +81,7 @@ pub(super) fn render_frame_window_overlays_with_backdrop(
     child_frame_style: &ChildFrameStyle,
     scroll_indicators_enabled: bool,
     toolbar: &ToolbarResources,
-    backdrop_source: Option<(&wgpu::TextureView, neomacs_renderer_wgpu::SnapshotSize)>,
+    backdrop_source: Option<neomacs_renderer_wgpu::BackdropSource<'_>>,
 ) -> Result<(), super::surface::FrameRenderFailure> {
     // Content overlays are the *editor's* picture — child frames, breadcrumbs,
     // scroll indicators, watermarks — and belong to `scene`, which is where

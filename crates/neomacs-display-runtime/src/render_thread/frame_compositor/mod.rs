@@ -281,14 +281,61 @@ pub(super) enum RetainedSceneSource {
     },
 }
 
+/// Snapshot of static root backdrop-blur materials baked into a
+/// [`RetainedStatic`] texture. Comparing this stamp guarantees that any
+/// change to mode-line or inactive-window blur parameters invalidates the
+/// retained texture immediately, even when `scene_generation` is unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in crate::render_thread) struct RetainedBlurStamp {
+    pub(in crate::render_thread) mode_line: neomacs_display_protocol::SurfaceBackdropBlur,
+    pub(in crate::render_thread) inactive_windows: neomacs_display_protocol::SurfaceBackdropBlur,
+    pub(in crate::render_thread) glass_edge_opacity_bits: u32,
+}
+
+impl RetainedBlurStamp {
+    pub(in crate::render_thread) fn from_effects(
+        effects: &neomacs_display_protocol::EffectsConfig,
+    ) -> Self {
+        let mode_line = effects
+            .backdrop_blur
+            .mode_line_material(&effects.frosted_glass);
+        let inactive_windows = effects.backdrop_blur.inactive_window_material();
+        let glass_edge_opacity = if mode_line.is_enabled() {
+            if effects.backdrop_blur.enabled && effects.backdrop_blur.mode_line {
+                effects.backdrop_blur.tint_opacity.clamp(0.05, 1.0)
+            } else {
+                effects.frosted_glass.opacity.clamp(0.0, 1.0)
+            }
+        } else {
+            0.0
+        };
+        Self {
+            mode_line,
+            inactive_windows,
+            glass_edge_opacity_bits: glass_edge_opacity.to_bits(),
+        }
+    }
+
+    pub(in crate::render_thread) const fn is_active(self) -> bool {
+        self.mode_line.is_enabled() || self.inactive_windows.is_enabled()
+    }
+
+    pub(in crate::render_thread) const fn glass_edge_opacity(self) -> f32 {
+        f32::from_bits(self.glass_edge_opacity_bits)
+    }
+}
+
 /// A cursorless render of the current scene, retained across cursor-only
 /// frames so an ambient cursor effect composites over it instead of
-/// re-running the glyph pipeline. Validity is generation- and size-keyed.
+/// re-running the glyph pipeline. Validity is generation-, size-, and
+/// blur-stamp-keyed.
 pub(crate) struct RetainedStatic {
     pub(super) source: RetainedSceneSource,
     /// `current_scene_generation` this was built from; a new scene commit
     /// bumps that stamp and invalidates this.
     pub(super) generation: u64,
+    /// Root backdrop-blur materials baked into `source` (`Default` when none).
+    pub(super) blur_stamp: RetainedBlurStamp,
     /// Per-filled-box-cursor single-glyph mini-frames, built once per
     /// generation so the composite path re-renders each cursor cell (box plus
     /// inverse-video character) without cloning the frame's font tables every
@@ -314,6 +361,7 @@ impl RetainedStatic {
             // Sentinel: no valid scene captured yet, forcing a build on the
             // first fast-path frame.
             generation: u64::MAX,
+            blur_stamp: RetainedBlurStamp::default(),
             cursor_cells: Vec::new(),
         }
     }
@@ -330,6 +378,7 @@ impl RetainedStatic {
                 includes_chrome,
             },
             generation,
+            blur_stamp: RetainedBlurStamp::default(),
             cursor_cells,
         }
     }
@@ -373,9 +422,11 @@ impl RetainedStatic {
         &self,
         generation: u64,
         size: neomacs_renderer_wgpu::SnapshotSize,
+        blur_stamp: RetainedBlurStamp,
     ) -> bool {
         self.generation == generation
             && self.size() == size
+            && self.blur_stamp == blur_stamp
             && match &self.source {
                 RetainedSceneSource::Owned { .. } => true,
                 RetainedSceneSource::SharedRoot {

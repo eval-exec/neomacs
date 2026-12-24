@@ -103,10 +103,6 @@ impl FrameBackdropBlurDemand {
         }
     }
 
-    const fn any_root_blur(self) -> bool {
-        self.mode_line || self.inactive_windows
-    }
-
     const fn any(self) -> bool {
         self.child_frames || self.mode_line || self.inactive_windows
     }
@@ -555,11 +551,14 @@ fn render_frame_window_contents_reserved(
         .root_frame_point_from_surface(render.mouse_pos.0, render.mouse_pos.1)
         .unwrap_or((-1.0, -1.0));
     let native_draw = NativeDrawContext::from_native(native);
+    let retained_blur_stamp =
+        crate::render_thread::frame_compositor::RetainedBlurStamp::from_effects(&renderer.effects);
     if retained_static::is_eligible(
         compositor_only_hint,
         &pane_blits,
         render,
-        backdrop_blur_demand.any_root_blur(),
+        surface_size,
+        retained_blur_stamp,
     ) {
         render.begin_presentable_render(RenderWork::CompositeOnly {
             layers: LayerMask::CURSOR_EFFECTS,

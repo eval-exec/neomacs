@@ -253,6 +253,24 @@ impl GpuBudget {
         self.record_unpooled(owner, UnpooledTexture::GlyphAtlas, bytes);
     }
 
+    /// Whether `requested_bytes` for [`UnpooledTexture::BackdropBlurPyramid`]
+    /// fits within `limit_bytes` after replacing any existing pyramid entry.
+    pub(crate) fn can_admit_backdrop_blur_pyramid(&self, requested_bytes: u64) -> bool {
+        let existing = self
+            .unpooled
+            .get(&(
+                GpuBudgetOwner::Renderer,
+                UnpooledTexture::BackdropBlurPyramid,
+            ))
+            .copied()
+            .unwrap_or(0);
+        let projected = self
+            .in_use_bytes()
+            .saturating_sub(existing)
+            .saturating_add(requested_bytes);
+        projected <= self.limit_bytes.get()
+    }
+
     /// Report the combined byte cost of the renderer's active Dual Kawase
     /// backdrop-blur mip pyramid directly from its [`FullFrameTexture`] levels.
     pub(crate) fn record_backdrop_blur_pyramid<'a>(
