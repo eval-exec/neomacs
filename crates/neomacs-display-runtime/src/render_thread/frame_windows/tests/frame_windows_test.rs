@@ -37,8 +37,7 @@ fn pending_raster_window(frame_id: u64) -> GuiFrameWindowState {
             height: 600,
             scale_factor: 1.0,
             mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
+            ime: ImeSessionState::Disabled,
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
@@ -593,8 +592,7 @@ fn zero_size_observation_stays_suspended_after_scale_refresh() {
             height: 600,
             scale_factor: 1.0,
             mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
+            ime: ImeSessionState::Disabled,
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
@@ -2011,8 +2009,7 @@ fn focus_of_the_pending_primary_window_is_retained_until_realization() {
             height: 600,
             scale_factor: 1.0,
             mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
+            ime: ImeSessionState::Disabled,
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
@@ -2071,8 +2068,7 @@ fn primary_visibility_survives_pending_identity_adoption_and_detachment() {
             height: 600,
             scale_factor: 1.0,
             mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
+            ime: ImeSessionState::Disabled,
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
@@ -2389,8 +2385,7 @@ fn a_position_for_a_pending_primary_window_is_kept_until_it_goes_active() {
             height: 600,
             scale_factor: 1.0,
             mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
+            ime: ImeSessionState::Disabled,
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
@@ -3276,8 +3271,7 @@ fn apply_geometry_hints_deduplicates_unchanged_hints_on_window_state() {
             height: 600,
             scale_factor: 1.0,
             mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
+            ime: ImeSessionState::Disabled,
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
@@ -3599,8 +3593,7 @@ fn test_window_state_with_focus(frame_id: u64, os_focused: bool) -> GuiFrameWind
             height: 600,
             scale_factor: 1.0,
             mouse_hidden_for_typing: false,
-            ime_enabled: false,
-            last_ime_cursor_area: None,
+            ime: ImeSessionState::Disabled,
             chrome: Default::default(),
             geometry_hints: None,
             pending_position: None,
@@ -3806,4 +3799,127 @@ fn pointer_press_respects_no_accept_focus_for_child_frames() {
         })
     );
     assert_eq!(window.input_focus, WindowInputFocus::RootFrame);
+}
+
+#[test]
+fn ime_session_state_deduplicates_updates_and_resets() {
+    let mut ime = ImeSessionState::Disabled;
+    let area_a = ImeCursorArea {
+        x: 100,
+        y: 200,
+        width: 12,
+        height: 24,
+    };
+    let area_b = ImeCursorArea {
+        x: 120,
+        y: 200,
+        width: 12,
+        height: 24,
+    };
+
+    // Disabled session must never emit platform IPC on reset, disable, or idle updates.
+    assert!(!ime.is_enabled());
+    assert_eq!(ime.reset_cursor_area(), ImeCursorAreaAction::NoOp);
+    assert_eq!(ime.disable(), ImeCursorAreaAction::NoOp);
+    assert_eq!(
+        ime.update_cursor_area(area_a, false),
+        ImeCursorAreaAction::NoOp
+    );
+    assert!(!ime.is_enabled());
+
+    // Enabling does not emit a premature reset before the caller supplies the cursor area.
+    ime.enable();
+    assert!(ime.is_enabled());
+    assert_eq!(ime.reset_cursor_area(), ImeCursorAreaAction::NoOp);
+
+    // Updating emits once per distinct rectangle and deduplicates identical updates.
+    assert_eq!(
+        ime.update_cursor_area(area_a, false),
+        ImeCursorAreaAction::Update(area_a)
+    );
+    assert_eq!(
+        ime.update_cursor_area(area_a, false),
+        ImeCursorAreaAction::NoOp
+    );
+    assert_eq!(
+        ime.update_cursor_area(area_b, false),
+        ImeCursorAreaAction::Update(area_b)
+    );
+
+    // Reset emits ResetToOrigin once and then becomes a no-op across repeated polls.
+    assert_eq!(ime.reset_cursor_area(), ImeCursorAreaAction::ResetToOrigin);
+    assert_eq!(ime.reset_cursor_area(), ImeCursorAreaAction::NoOp);
+    assert!(ime.is_enabled());
+
+    // Re-enabling clears cached area without emitting a redundant reset.
+    assert_eq!(
+        ime.update_cursor_area(area_a, false),
+        ImeCursorAreaAction::Update(area_a)
+    );
+    ime.enable();
+    assert_eq!(
+        ime.update_cursor_area(area_a, false),
+        ImeCursorAreaAction::Update(area_a)
+    );
+
+    // Disabling emits ResetToOrigin only when an area was published.
+    assert_eq!(ime.disable(), ImeCursorAreaAction::ResetToOrigin);
+    assert!(!ime.is_enabled());
+    assert_eq!(ime.disable(), ImeCursorAreaAction::NoOp);
+
+    // Active preedit arriving while Disabled promotes the session so candidate boxes follow point.
+    assert_eq!(
+        ime.update_cursor_area(area_b, true),
+        ImeCursorAreaAction::Update(area_b)
+    );
+    assert!(ime.is_enabled());
+
+    // Activating a fresh native window preserves Enabled but clears the cached area.
+    assert_eq!(
+        ime.on_window_activated(),
+        ImeSessionState::Enabled {
+            last_cursor_area: None
+        }
+    );
+    assert_eq!(
+        ImeSessionState::Disabled.on_window_activated(),
+        ImeSessionState::Disabled
+    );
+    assert_eq!(ime.disable(), ImeCursorAreaAction::ResetToOrigin);
+}
+
+#[test]
+fn render_ime_preedit_mutations_only_dirty_on_actual_change() {
+    let mut window = test_window_state_with_focus(42, true);
+    window.render.compositor.dirty = false;
+
+    // Empty preedit when inactive is a no-op (winit sends Preedit("", None) before Commit).
+    assert!(!window.render.set_ime_preedit(String::new(), None));
+    assert!(!window.render.compositor.dirty);
+    assert!(!window.render.clear_ime_preedit());
+    assert!(!window.render.compositor.dirty);
+
+    // Non-empty preedit dirties once; identical updates are no-ops.
+    assert!(
+        window
+            .render
+            .set_ime_preedit("ni".to_string(), Some((2, 2)))
+    );
+    assert!(window.render.has_ime_preedit());
+    assert!(window.render.compositor.dirty);
+    window.render.compositor.dirty = false;
+    assert!(
+        !window
+            .render
+            .set_ime_preedit("ni".to_string(), Some((2, 2)))
+    );
+    assert!(!window.render.compositor.dirty);
+
+    // Clearing active preedit marks dirty once and becomes a no-op thereafter.
+    assert!(window.render.clear_ime_preedit());
+    assert!(!window.render.has_ime_preedit());
+    assert!(window.render.compositor.dirty);
+    window.render.compositor.dirty = false;
+    assert!(!window.render.clear_ime_preedit());
+    assert!(!window.render.compositor.dirty);
 }

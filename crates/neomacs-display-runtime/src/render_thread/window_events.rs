@@ -399,6 +399,16 @@ impl RenderApp {
                                 // the heading used for hover/click switching.
                                 window.render.chrome.interaction.menu_bar_active = active;
                                 window.render.chrome.interaction.compact_bar_menu_active = compact;
+                            } else {
+                                // Focus left the window for another surface or
+                                // app; clear any active IME preedit so stale
+                                // composition state cannot suppress keyboard
+                                // input or disable RetainedStatic on return.
+                                // Keep the cached IME cursor area intact so we
+                                // do not emit IMK Mach IPC during focus-loss
+                                // teardown or strand candidate boxes at (0, 0)
+                                // on focus return.
+                                let _ = window.render.clear_ime_preedit();
                             }
                             retirements
                         })
@@ -780,58 +790,27 @@ impl RenderApp {
                 winit::event::Ime::DeleteSurrounding { .. } => {}
                 winit::event::Ime::Enabled => {
                     if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
-                        window_state.set_ime_enabled(true);
-                        window_state.reset_ime_cursor_area();
+                        window_state.enable_ime();
                         if let Some(target) = window_state.render.cursor.target_cloned() {
                             Self::update_frame_window_ime_cursor_area_if_needed(
                                 window_state,
                                 &target,
                             );
                         }
-                    } else if self.frame_windows.is_primary_winit(window_id) {
-                        if let Some(window_state) = self.frame_windows.primary_window_mut() {
-                            window_state.set_ime_enabled(true)
-                        };
-                        if let Some(window_state) = self.frame_windows.primary_window_mut() {
-                            window_state.reset_ime_cursor_area()
-                        };
-                        if let Some(target) = self
-                            .frame_windows
-                            .primary_window()
-                            .map_or(&self.cursor_defaults, |ws| &ws.render.cursor)
-                            .target_cloned()
-                        {
-                            self.update_ime_cursor_area_if_needed(&target);
-                        }
                     }
                     tracing::info!("IME enabled");
                 }
                 winit::event::Ime::Disabled => {
                     if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
-                        window_state.set_ime_enabled(false);
-                        window_state.clear_ime_preedit();
-                    } else if self.frame_windows.is_primary_winit(window_id) {
-                        if let Some(window_state) = self.frame_windows.primary_window_mut() {
-                            window_state.set_ime_enabled(false)
-                        };
-                        if let Some(ws) = self.frame_windows.primary_window_mut() {
-                            ws.render.clear_ime_preedit()
-                        };
-                        if let Some(window_state) = self.frame_windows.primary_window_mut() {
-                            window_state.reset_ime_cursor_area()
-                        };
+                        window_state.disable_ime();
                     }
                     tracing::info!("IME disabled");
                 }
                 winit::event::Ime::Commit(text) => {
                     tracing::debug!("IME Commit: '{}'", text);
                     if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
-                        window_state.render.clear_ime_preedit();
-                    } else if self.frame_windows.is_primary_winit(window_id)
-                        && let Some(ws) = self.frame_windows.primary_window_mut()
-                    {
-                        ws.render.clear_ime_preedit()
-                    };
+                        let _ = window_state.render.clear_ime_preedit();
+                    }
                     for ch in text.chars() {
                         if ch != '\0' {
                             self.comms.send_input(InputEvent::Key {
@@ -848,26 +827,12 @@ impl RenderApp {
                 winit::event::Ime::Preedit(text, cursor_range) => {
                     tracing::debug!("IME Preedit: '{}' cursor: {:?}", text, cursor_range);
                     if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
-                        window_state
-                            .render
-                            .set_ime_preedit(text.clone(), cursor_range);
+                        let _ = window_state.render.set_ime_preedit(text, cursor_range);
                         if let Some(target) = window_state.render.cursor.target_cloned() {
                             Self::update_frame_window_ime_cursor_area_if_needed(
                                 window_state,
                                 &target,
                             );
-                        }
-                    } else if self.frame_windows.is_primary_winit(window_id) {
-                        if let Some(ws) = self.frame_windows.primary_window_mut() {
-                            ws.render.set_ime_preedit(text.clone(), cursor_range)
-                        };
-                        if let Some(target) = self
-                            .frame_windows
-                            .primary_window()
-                            .map_or(&self.cursor_defaults, |ws| &ws.render.cursor)
-                            .target_cloned()
-                        {
-                            self.update_ime_cursor_area_if_needed(&target);
                         }
                     }
                 }

@@ -242,19 +242,37 @@ impl CursorState {
         at: neomacs_display_protocol::frame_time::EventTime,
     ) -> (bool, bool) {
         let had_target = self.target.is_some();
+        let frame_changed = self
+            .target
+            .as_ref()
+            .is_some_and(|old| old.frame_id != new_target.frame_id);
+        let style_changed = self
+            .target
+            .as_ref()
+            .is_some_and(|old| old.style != new_target.style);
         let target_moved = self.target.as_ref().is_none_or(|old| {
-            (old.x - new_target.x).abs() > 0.5
+            old.window_id != new_target.window_id
+                || old.frame_id != new_target.frame_id
+                || (old.x - new_target.x).abs() > 0.5
                 || (old.y - new_target.y).abs() > 0.5
                 || (old.width - new_target.width).abs() > 0.5
                 || (old.height - new_target.height).abs() > 0.5
         });
 
-        if !had_target || !self.anim_enabled {
+        let hard_reset = !had_target || frame_changed;
+        if hard_reset || !self.anim_enabled {
             self.current_x = new_target.x;
             self.current_y = new_target.y;
-            self.current_w = new_target.width;
-            self.current_h = new_target.height;
+            if hard_reset || !self.size_transition_enabled {
+                self.current_w = new_target.width;
+                self.current_h = new_target.height;
+            }
             self.animating = false;
+            if hard_reset {
+                self.size_animating = false;
+                self.size_target_w = new_target.width;
+                self.size_target_h = new_target.height;
+            }
             self.last_target_move_time = None;
             self.retarget_duration_cap = None;
             let corners = Self::target_corners(&new_target);
@@ -268,6 +286,21 @@ impl CursorState {
             }
             self.prev_target_cx = new_target.x + new_target.width / 2.0;
             self.prev_target_cy = new_target.y + new_target.height / 2.0;
+        } else if style_changed && !target_moved {
+            // In-place cursor style changes (e.g., evil-mode switching between
+            // Bar and FilledBox at the same cell) must refresh corner targets
+            // immediately without triggering a phantom cross-screen slide.
+            let corners = Self::target_corners(&new_target);
+            for (spring, (x, y)) in self.corner_springs.iter_mut().zip(corners) {
+                spring.target_x = x;
+                spring.target_y = y;
+                if !self.animating {
+                    spring.x = x;
+                    spring.y = y;
+                    spring.vx = 0.0;
+                    spring.vy = 0.0;
+                }
+            }
         } else if target_moved {
             // Advance any in-progress motion up to `at` before capturing the new
             // start position so elapsed time between the previous render frame
@@ -369,7 +402,7 @@ impl CursorState {
             }
         }
 
-        if self.size_transition_enabled {
+        if !hard_reset && self.size_transition_enabled {
             let dw = (new_target.width - self.size_target_w).abs();
             let dh = (new_target.height - self.size_target_h).abs();
             if dw > 2.0 || dh > 2.0 {
@@ -377,6 +410,9 @@ impl CursorState {
                 self.size_start_w = self.current_w;
                 self.size_start_h = self.current_h;
                 self.size_anim_start = at;
+            } else if !self.anim_enabled && !self.size_animating {
+                self.current_w = new_target.width;
+                self.current_h = new_target.height;
             }
             self.size_target_w = new_target.width;
             self.size_target_h = new_target.height;
