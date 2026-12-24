@@ -6,7 +6,9 @@
 //! into the CoreText and DirectWrite catalogs.
 
 use neomacs_display_protocol::{DisplayObservation, Dpi, XServerKind};
-use neovm_core::emacs_core::display_host::{FontOpeningSize, FrameFontSize, NonPositivePixelSize};
+use neovm_core::emacs_core::display_host::{
+    FontOpeningSize, FrameFontSize, NonPositivePixelSize, PositiveFontScalar,
+};
 use neovm_core::face::{Face, FaceHeight};
 
 pub use super::frame_metrics::GraphicFontSizePx;
@@ -39,6 +41,20 @@ impl OpeningPx {
             None => Self::DriverChosen(NonPositivePixelSize::ZERO),
         }
     }
+}
+
+/// Typed opening-size decision for a frame font specification.
+///
+/// Separates concrete positive logical pixel sizes (which undergo
+/// `face-font-rescale-alist` scaling) from GNU's non-positive driver-chosen
+/// opening (where scaling zero still yields zero and CoreText chooses its
+/// default size).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FrameFontOpening {
+    /// Open at a concrete logical pixel size (subject to `face-font-rescale-alist`).
+    Sized(GraphicFontSizePx),
+    /// Let the matched native font driver choose the size without rescaling.
+    DriverChosen(NonPositivePixelSize),
 }
 
 /// The logical-coordinate rule selected by the active display frontend.
@@ -276,13 +292,48 @@ impl FontSizing {
             FrameFontSize::Default => self.face_height_to_layout_pixels(100),
             FrameFontSize::Pixels(pixels) => pixels.get() as f32,
             FrameFontSize::Points(points) => {
-                points_to_layout_pixels(points.get() as f32, self.layout_dpi())
+                points_to_layout_pixels_f64(points.get(), self.scale.layout_dpi_f64())
             }
             FrameFontSize::Relative(scale) => {
                 self.face_height_to_layout_pixels(100) * scale.get() as f32
             }
         };
         GraphicFontSizePx::new(pixels)
+    }
+
+    /// Resolve the opening decision for a frame font specification
+    /// (`FrameFontSelection::FontSpecification`).
+    ///
+    /// GNU NS opens an unsized font specification at height 0, falls back to
+    /// the frame's positive `fontsize` parameter (still 0 when absent or when
+    /// it rounds to 0), and hands 0 directly to CoreText so the driver chooses
+    /// its default size without rescaling (`font_open_by_spec`,
+    /// `font_open_for_lface`, `macfont_open`). Rounding runs in `f64` against
+    /// `layout_dpi_f64()` so `0.5` rounds to `1` on 72.27 DPI Cocoa just as in
+    /// GNU's `POINT_TO_PIXEL`. Other frontends keep the default 10 pt height.
+    pub fn font_specification_opening(
+        self,
+        size: FrameFontSize,
+        frame_fontsize: Option<PositiveFontScalar>,
+    ) -> Option<FrameFontOpening> {
+        if size == FrameFontSize::Default && self.scale == LogicalFontScale::GnuCocoaPoint {
+            return match frame_fontsize {
+                Some(points) => {
+                    let pixels =
+                        points_to_layout_pixels_f64(points.get(), self.scale.layout_dpi_f64());
+                    if !pixels.is_finite() {
+                        return None;
+                    }
+                    match GraphicFontSizePx::new(pixels) {
+                        Some(px) => Some(FrameFontOpening::Sized(px)),
+                        None => Some(FrameFontOpening::DriverChosen(NonPositivePixelSize::ZERO)),
+                    }
+                }
+                None => Some(FrameFontOpening::DriverChosen(NonPositivePixelSize::ZERO)),
+            };
+        }
+        self.font_size_px_for_request(size)
+            .map(FrameFontOpening::Sized)
     }
 
     /// Resolve a query's opening size without consulting the frame font or
@@ -298,7 +349,7 @@ impl FontSizing {
                     // (`font_open_by_spec`, `font_open_for_lface`,
                     // `src/nsfns.m:1326-1328`): the driver then chooses.
                     LogicalFontScale::GnuCocoaPoint => match frame_fontsize {
-                        Some(size) => size.get() as f32,
+                        Some(size) => size.get(),
                         None => return OpeningPx::DriverChosen(NonPositivePixelSize::ZERO),
                     },
                     LogicalFontScale::WindowsDip
@@ -307,14 +358,17 @@ impl FontSizing {
                     | LogicalFontScale::ExplicitDpi(_) => 12.0,
                 };
                 // font_open_for_lface keeps the frame's fractional DPI.
-                OpeningPx::from_layout_pixels(points_to_layout_pixels(points, self.layout_dpi()))
+                OpeningPx::from_layout_pixels(points_to_layout_pixels_f64(
+                    points,
+                    self.scale.layout_dpi_f64(),
+                ))
             }
             FontOpeningSize::Points { size, dpi } => {
-                OpeningPx::from_layout_pixels(points_to_layout_pixels(
-                    size.get() as f32,
+                OpeningPx::from_layout_pixels(points_to_layout_pixels_f64(
+                    size.get(),
                     // font_pixel_size stores FRAME_RES in an integer first.
-                    dpi.map(|dpi| dpi.get() as f32)
-                        .unwrap_or_else(|| self.layout_dpi().trunc()),
+                    dpi.map(|dpi| f64::from(dpi.get()))
+                        .unwrap_or_else(|| self.scale.layout_dpi_f64().trunc()),
                 ))
             }
         }
@@ -346,8 +400,12 @@ impl FontSizing {
     }
 }
 
+fn points_to_layout_pixels_f64(points: f64, dpi: f64) -> f32 {
+    (points * dpi / GNU_POINTS_PER_INCH).round() as f32
+}
+
 pub fn points_to_layout_pixels(points: f32, dpi: f32) -> f32 {
-    (f64::from(points) * f64::from(dpi) / GNU_POINTS_PER_INCH).round() as f32
+    points_to_layout_pixels_f64(f64::from(points), f64::from(dpi))
 }
 
 /// GNU `font_pixel_size` for a float `:size` (`src/font.c`, `src/font.h`).

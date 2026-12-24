@@ -9042,6 +9042,7 @@ pub fn builtin_x_create_frame(
     for name in [
         "alpha",
         "alpha-background",
+        "fontsize",
         "minibuffer",
         "ns-appearance",
         "ns-transparent-titlebar",
@@ -9151,15 +9152,15 @@ pub fn builtin_x_create_frame(
         } => (None, defaults, primary_size),
     };
     if needs_ns_font && let Some(defaults) = &initial_defaults {
-        let family = Value::string(&defaults.font.font.resolved.family);
-        parsed.all.insert(font_key, family);
+        let family_spec = super::font::font_spec_for_family(&defaults.font.font.resolved.family);
+        parsed.all.insert(font_key, family_spec);
         // Keep the synthetic selector rooted alongside the caller's parameters.
-        parameters = Value::cons(Value::cons(Value::symbol("font"), family), parameters);
+        parameters = Value::cons(Value::cons(Value::symbol("font"), family_spec), parameters);
     }
     // Only an opening or daemon frame adopts the host's window geometry.
     let needs_graphical_face_defaults = opening_claim.is_some() || need_defaults_if_not_claimed;
     let initial_defaults = initial_defaults.filter(|_| needs_graphical_face_defaults);
-    let primary_size = primary_size.filter(|_| parent_id.is_none());
+    let primary_size = primary_size.filter(|_| needs_graphical_face_defaults);
     // GNU registers the port's font drivers and applies `font-backend` while
     // it builds the frame, and unwinds the frame when that signals
     // (`src/xfns.c:5070`, `:5130-5150`).  Resolve it before anything is

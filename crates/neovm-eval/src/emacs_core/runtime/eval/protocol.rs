@@ -460,6 +460,9 @@ pub struct FrameFontQuery {
     pub slant: Option<neovm_value::display_vocab::FontSlant>,
     pub width: Option<neovm_value::display_vocab::FontWidth>,
     pub size: FrameFontSize,
+    /// Positive `fontsize` frame parameter, consulted by frontends (GNU
+    /// Cocoa/NS) when a font specification leaves the size open.
+    pub frame_fontsize: Option<PositiveFontScalar>,
     pub selection: FrameFontSelection,
 }
 
@@ -483,6 +486,7 @@ impl FrameFontQuery {
             slant: face.slant,
             width: face.width,
             size: request.size(),
+            frame_fontsize: request.frame_fontsize(),
             selection: request.selection(),
         }
     }
@@ -1501,6 +1505,7 @@ pub trait DisplayHost {
 pub struct FrameFontRequest {
     face: Face,
     size: FrameFontSize,
+    frame_fontsize: Option<PositiveFontScalar>,
     selection: FrameFontSelection,
     /// The `face-font-rescale-alist` binding at this open.
     rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
@@ -1539,6 +1544,7 @@ impl FrameFontRequest {
         Self {
             face,
             size,
+            frame_fontsize: None,
             selection: FrameFontSelection::FacePreferences,
             rescale_rules: std::sync::Arc::new(Default::default()),
         }
@@ -1549,9 +1555,17 @@ impl FrameFontRequest {
         Self {
             face,
             size,
+            frame_fontsize: None,
             selection: FrameFontSelection::FacePreferences,
             rescale_rules: std::sync::Arc::new(Default::default()),
         }
+    }
+
+    /// Attach the frame's positive `fontsize` parameter for frontends (GNU
+    /// Cocoa/NS) whose unsized font specifications fall back to it.
+    pub fn with_frame_fontsize(mut self, frame_fontsize: Option<PositiveFontScalar>) -> Self {
+        self.frame_fontsize = frame_fontsize;
+        self
     }
 
     /// GNU `font_load_for_lface (f, LFACE, spec)` (`src/font.c:3384-3427`):
@@ -1602,5 +1616,9 @@ impl FrameFontRequest {
 
     pub const fn size(&self) -> FrameFontSize {
         self.size
+    }
+
+    pub const fn frame_fontsize(&self) -> Option<PositiveFontScalar> {
+        self.frame_fontsize
     }
 }

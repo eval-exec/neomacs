@@ -559,26 +559,29 @@ pub(crate) fn try_resolve_live_frame_font_request_with_lface(
     let facts = LiveFrameFontFacts::read(&eval.frame_manager(), frame_id, requested);
     resolve_live_frame_font_with(facts, requested, lface, |request, roots| {
         eval.routed_host_hop(roots, |eval| {
-            // The worker releases the World while Main opens the font. Only
-            // an unsized spec depends on the live NS fontsize parameter.
-            if !cfg!(target_os = "macos") || request.size() != FrameFontSize::Default {
+            // The worker releases the World while Main opens the font. Only an
+            // unsized spec depends on the live `fontsize` parameter. Bound the
+            // recheck retries so continuous concurrent mutations cannot livelock.
+            if request.size() != FrameFontSize::Default {
                 return Ok(frame_font_for_request(eval, frame_id, request)?
                     .ok()
                     .flatten());
             }
+            const MAX_FONTSIZE_RETRIES: usize = 8;
             let current_size = |eval: &neovm_eval::emacs_core::eval::Context| {
                 eval.frame_manager().get(frame_id).and_then(frame_fontsize)
             };
             let mut size = current_size(eval);
-            loop {
-                let open = with_frame_fontsize(request.clone(), size);
+            for attempt in 0..=MAX_FONTSIZE_RETRIES {
+                let open = request.clone().with_frame_fontsize(size);
                 let resolved = frame_font_for_request(eval, frame_id, open)?;
                 let latest = current_size(eval);
-                if latest == size {
+                if latest == size || attempt == MAX_FONTSIZE_RETRIES {
                     return Ok(resolved.ok().flatten());
                 }
                 size = latest;
             }
+            unreachable!("loop always returns on or before MAX_FONTSIZE_RETRIES")
         })
     })
 }
@@ -639,7 +642,7 @@ fn try_resolve_live_frame_font_request_in_state(
     };
     let device_scale = frame_device_scale(frames, frame_id);
     match resolve_live_frame_font_with(facts, requested, lface, |request, _| {
-        let request = with_frame_fontsize(request, frames.get(frame_id).and_then(frame_fontsize));
+        let request = request.with_frame_fontsize(frames.get(frame_id).and_then(frame_fontsize));
         Ok(host
             .resolve_frame_font(
                 frame_id,
@@ -1339,7 +1342,7 @@ pub(crate) fn resolve_new_frame_font_where_hosted(
     retry_pixels: f32,
     fontsize: Option<Value>,
 ) -> Result<LiveFrameFontResolution, Flow> {
-    let size = fontsize.and_then(ns_fontsize);
+    let size = fontsize.and_then(frame_fontsize_from_value);
     let facts = LiveFrameFontFacts {
         retained: is_font_object(requested),
         current: None,
@@ -1348,7 +1351,7 @@ pub(crate) fn resolve_new_frame_font_where_hosted(
     Ok(
         resolve_live_frame_font_with(facts, requested, None, |request, roots| {
             eval.routed_host_hop(roots, |eval| {
-                let request = with_frame_fontsize(request, size);
+                let request = request.with_frame_fontsize(size);
                 Ok(frame_font_for_request(eval, query_frame, request)?
                     .ok()
                     .flatten())
@@ -2999,6 +3002,15 @@ fn latin1_bytes(text: &str) -> Vec<u8> {
     text.chars()
         .map(|character| character as u32 as u8)
         .collect()
+}
+
+/// Build a literal font-spec constraining only `:family`, never parsed as a
+/// font-name selector (so families containing digits like `"Mono 12"` keep
+/// their full name and leave `:size` unspecified).
+pub(crate) fn font_spec_for_family(family: &str) -> Value {
+    let mut elems = vec![Value::keyword(FONT_SPEC_TAG)];
+    font_parse_set(&mut elems, "family", Value::from_sym_id(intern(family)));
+    Value::vector(elems)
 }
 
 /// Build a font-spec from a font NAME string (GNU `font_spec_from_name`):
@@ -6307,16 +6319,13 @@ impl<'a> FontInfoTarget<'a> {
     }
 }
 
-/// GNU NS uses 72.27 dpi, so POINT_TO_PIXEL rounds the parameter to
-/// whole Cocoa points. Round before narrowing to f32 so 0.5 becomes 1;
-/// a rounded zero must still reach the driver as an unsized request.
-fn ns_fontsize(value: Value) -> Option<PositiveFontScalar> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
+/// Extract a positive numeric `fontsize` parameter value without assuming a
+/// platform DPI. Platform-specific rounding and Cocoa/NS fallback rules belong
+/// to `FontSizing`.
+fn frame_fontsize_from_value(value: Value) -> Option<PositiveFontScalar> {
     PositiveFontScalar::new(match value.kind() {
         ValueKind::Fixnum(points) => points as f64,
-        ValueKind::Float => value.xfloat().round(),
+        ValueKind::Float => value.xfloat(),
         _ => return None,
     })
 }
@@ -6324,20 +6333,7 @@ fn ns_fontsize(value: Value) -> Option<PositiveFontScalar> {
 fn frame_fontsize(frame: &crate::window::Frame) -> Option<PositiveFontScalar> {
     frame
         .fixed_parameter(crate::window::FrameQueryParam::Fontsize)
-        .and_then(ns_fontsize)
-}
-
-fn with_frame_fontsize(
-    request: FrameFontRequest,
-    size: Option<PositiveFontScalar>,
-) -> FrameFontRequest {
-    match (request.size(), size) {
-        (FrameFontSize::Default, Some(points)) => {
-            FrameFontRequest::with_size(request.face().clone(), FrameFontSize::Points(points))
-                .for_font_specification()
-        }
-        _ => request,
-    }
+        .and_then(frame_fontsize_from_value)
 }
 
 fn named_font_opening_size(spec: Value, frame: &crate::window::Frame) -> FontOpeningSize {

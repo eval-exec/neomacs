@@ -1,6 +1,7 @@
 use super::{
-    FontSizing, FrameFontScalePolicy, FrameFontScaleSource, LogicalFontScale, OpeningPx,
-    font_pixel_size_from_points, points_to_layout_pixels, resolve_frame_font_scale,
+    FontSizing, FrameFontOpening, FrameFontScalePolicy, FrameFontScaleSource, GraphicFontSizePx,
+    LogicalFontScale, OpeningPx, font_pixel_size_from_points, points_to_layout_pixels,
+    resolve_frame_font_scale,
 };
 use neomacs_display_protocol::{
     DisplayHeightGeometry, DisplayObservation, Dpi, X11DisplayObservation, XServerKind,
@@ -455,4 +456,93 @@ fn explicit_font_dpi_policy_overrides_wayland_desktop_settings() {
         profile.font_sizing().face_height_to_layout_pixels(120),
         20.0
     );
+}
+
+#[test]
+fn cocoa_font_specification_opening_distinguishes_driver_chosen_and_fontsize() {
+    let cocoa = FontSizing::gnu_cocoa();
+
+    // Unsized spec with no `fontsize`: CoreText chooses the default size (0).
+    assert_eq!(
+        cocoa.font_specification_opening(FrameFontSize::Default, None),
+        Some(FrameFontOpening::DriverChosen(NonPositivePixelSize::ZERO))
+    );
+
+    // Unsized spec with positive `fontsize`: opens at that logical point size.
+    assert_eq!(
+        cocoa.font_specification_opening(FrameFontSize::Default, PositiveFontScalar::new(17.0)),
+        Some(FrameFontOpening::Sized(
+            GraphicFontSizePx::new(17.0).unwrap()
+        ))
+    );
+
+    // Fractional `fontsize` values below 0.5 round to 0 and preserve driver-chosen
+    // opening; 0.5 rounds to 1 pt (matching GNU `POINT_TO_PIXEL` on 72.27 DPI).
+    assert_eq!(
+        cocoa.font_specification_opening(FrameFontSize::Default, PositiveFontScalar::new(0.1)),
+        Some(FrameFontOpening::DriverChosen(NonPositivePixelSize::ZERO))
+    );
+    assert_eq!(
+        cocoa.font_specification_opening(FrameFontSize::Default, PositiveFontScalar::new(0.49)),
+        Some(FrameFontOpening::DriverChosen(NonPositivePixelSize::ZERO))
+    );
+    assert_eq!(
+        cocoa.font_specification_opening(FrameFontSize::Default, PositiveFontScalar::new(0.5)),
+        Some(FrameFontOpening::Sized(
+            GraphicFontSizePx::new(1.0).unwrap()
+        ))
+    );
+    assert_eq!(
+        cocoa.font_opening_size(FontOpeningSize::NamedDefault {
+            frame_fontsize: PositiveFontScalar::new(0.49),
+        }),
+        OpeningPx::DriverChosen(NonPositivePixelSize::ZERO)
+    );
+    assert_eq!(
+        cocoa
+            .font_opening_size(FontOpeningSize::NamedDefault {
+                frame_fontsize: PositiveFontScalar::new(0.5),
+            })
+            .get(),
+        1
+    );
+
+    // Overflowing `fontsize` is rejected cleanly rather than saturating.
+    assert_eq!(
+        cocoa.font_specification_opening(FrameFontSize::Default, PositiveFontScalar::new(1.0e300)),
+        None
+    );
+
+    // Explicit sizes override `fontsize`.
+    assert_eq!(
+        cocoa.font_specification_opening(
+            FrameFontSize::points(14.0).unwrap(),
+            PositiveFontScalar::new(17.0),
+        ),
+        Some(FrameFontOpening::Sized(
+            GraphicFontSizePx::new(14.0).unwrap()
+        ))
+    );
+}
+
+#[test]
+fn non_cocoa_font_specification_opening_ignores_frame_fontsize() {
+    let fontsize = PositiveFontScalar::new(17.0);
+    for (sizing, expected_px) in [
+        (FontSizing::windows_dip(), 13.0),
+        (FontSizing::wayland(), 13.0),
+        (
+            FontSizing::new(LogicalFontScale::X11 {
+                effective_dpi: 100.0,
+            }),
+            14.0,
+        ),
+    ] {
+        assert_eq!(
+            sizing.font_specification_opening(FrameFontSize::Default, fontsize),
+            Some(FrameFontOpening::Sized(
+                GraphicFontSizePx::new(expected_px).unwrap()
+            ))
+        );
+    }
 }
