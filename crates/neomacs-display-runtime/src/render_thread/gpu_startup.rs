@@ -2,7 +2,7 @@
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use neomacs_display_protocol::frame_time::EventTime;
-use neomacs_renderer_wgpu::{CompileUrgency, RenderPipelineSet};
+use neomacs_renderer_wgpu::{CompileUrgency, GpuRequest, RenderPipelineSet};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use winit::{
@@ -12,6 +12,8 @@ use winit::{
 };
 
 type Reply<T, E> = Receiver<Result<T, E>>;
+
+use super::vulkan_drivers::AttemptDrivers;
 
 use super::gpu_prelude::{
     DetachableReply, DeviceAdoption, DeviceGrant, FormatBuild, GpuPrelude, PipelineBuild,
@@ -1231,9 +1233,10 @@ pub(super) struct StartupSelectionPolicy {
 
 impl StartupSelectionPolicy {
     fn current(os: StartupOs, backends: StartupBackendPolicy) -> Self {
+        let request = GpuRequest::from_env();
         Self {
-            preference: crate::gpu_power_preference(),
-            scope: startup_gpu_scope(),
+            preference: request.power_preference(),
+            scope: StartupGpuScope::for_request(request),
             os,
             backends,
         }
@@ -1604,11 +1607,12 @@ fn host_startup_os() -> StartupOs {
 }
 
 /// One `Instance` to open, in order. A fallback runs only after the previous
-/// instance enumerated no hardware adapter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// instance enumerated no hardware adapter, or none the window could use.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct InstanceBackendAttempt {
     pub backends: wgpu::Backends,
     pub fallback: bool,
+    pub drivers: AttemptDrivers,
 }
 
 /// GLES present needs the display handle. DX12 and Vulkan ignore it, so the
@@ -1648,41 +1652,49 @@ pub(super) fn instance_backend_plan(
             InstanceBackendAttempt {
                 backends: wgpu::Backends::DX12,
                 fallback: false,
+                drivers: AttemptDrivers::Installed,
             },
             InstanceBackendAttempt {
                 backends: wgpu::Backends::GL,
                 fallback: true,
+                drivers: AttemptDrivers::Installed,
             },
             InstanceBackendAttempt {
                 backends: wgpu::Backends::VULKAN,
                 fallback: true,
+                drivers: AttemptDrivers::Installed,
             },
         ],
         (StartupOs::Other, StartupBackendPolicy::Default) => vec![
             InstanceBackendAttempt {
                 backends: wgpu::Backends::VULKAN,
                 fallback: false,
+                drivers: AttemptDrivers::Installed,
             },
             InstanceBackendAttempt {
                 backends: wgpu::Backends::GL,
                 fallback: true,
+                drivers: AttemptDrivers::Installed,
             },
         ],
         (StartupOs::Windows | StartupOs::Other, StartupBackendPolicy::Explicit(backend)) => {
             vec![InstanceBackendAttempt {
                 backends: wgpu::Backends::from(backend),
                 fallback: false,
+                drivers: AttemptDrivers::Installed,
             }]
         }
         (StartupOs::Windows | StartupOs::Other, StartupBackendPolicy::Limited(backends)) => {
             vec![InstanceBackendAttempt {
                 backends,
                 fallback: false,
+                drivers: AttemptDrivers::Installed,
             }]
         }
         (StartupOs::MacOs, _) => vec![InstanceBackendAttempt {
             backends: descriptor_backends,
             fallback: false,
+            drivers: AttemptDrivers::Installed,
         }],
     }
 }
@@ -2449,7 +2461,7 @@ pub(super) fn run_startup_backend_plan<I, A, D, Probe, Classify>(
     mut classify: Classify,
 ) -> Result<OpenedStartupInstance<I, A, D>, GpuStartupKind>
 where
-    Probe: FnMut(wgpu::Backends, Option<D>) -> (I, Vec<A>),
+    Probe: FnMut(&InstanceBackendAttempt, Option<D>) -> (I, Vec<A>),
     Classify: FnMut(&[A]) -> StartupAttemptTier,
 {
     let plan_len = plan.len();
@@ -2476,7 +2488,7 @@ where
         let attempt_probed = loaders_for_backends(os, attempt.backends);
         record_probed(&mut probed_all, &attempt_probed);
         let probed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            probe(attempt.backends, attempt_display)
+            probe(&attempt, attempt_display)
         }));
         match probed {
             Ok((instance, adapters)) => {
@@ -2609,13 +2621,19 @@ pub(super) type OpenedStartupStage = OpenedStageData<WgpuStageOps>;
 
 impl PendingBackendStages {
     pub(super) fn from_descriptor(descriptor: wgpu::InstanceDescriptor) -> Self {
-        let attempts = instance_backend_plan(
-            host_startup_os(),
-            startup_backend_policy(),
-            descriptor.backends,
+        let attempts = super::vulkan_drivers::scope_startup_plan(
+            instance_backend_plan(
+                host_startup_os(),
+                startup_backend_policy(),
+                descriptor.backends,
+            ),
+            descriptor.flags,
         );
         tracing::info!(
-            attempts = ?attempts.iter().map(|attempt| attempt.backends).collect::<Vec<_>>(),
+            attempts = ?attempts
+                .iter()
+                .map(|attempt| (attempt.backends, &attempt.drivers))
+                .collect::<Vec<_>>(),
             "startup instance backend plan"
         );
         let display_is_x11 = descriptor.display.as_ref().is_some_and(|handle| {
@@ -2669,16 +2687,15 @@ impl PendingBackendStages {
             host_startup_os(),
             attempts,
             descriptor.display,
-            move |backends, attempt_display| {
-                let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-                    backends,
+            move |attempt, attempt_display| {
+                let descriptor = wgpu::InstanceDescriptor {
+                    backends: attempt.backends,
                     flags,
                     memory_budget_thresholds,
                     backend_options: probe_options.clone(),
                     display: attempt_display,
-                });
-                let adapters = pollster::block_on(instance.enumerate_adapters(backends));
-                (instance, adapters)
+                };
+                super::vulkan_drivers::open_stage_instance(&attempt.drivers, descriptor)
             },
             move |adapters| classify_startup_attempt(adapters, display_is_x11, choice),
         )?;
@@ -2821,11 +2838,13 @@ pub(super) struct IntegratedScopeDecision {
     pub restored_discrete: bool,
 }
 
-/// `NEOMACS_GPU=integrated` or `low`. Other values keep every adapter.
-pub(super) fn startup_gpu_scope() -> StartupGpuScope {
-    match std::env::var("NEOMACS_GPU").as_deref() {
-        Ok("low") | Ok("integrated") => StartupGpuScope::Integrated,
-        _ => StartupGpuScope::Any,
+impl StartupGpuScope {
+    /// `NEOMACS_GPU=integrated` or `low`. Other requests keep every adapter.
+    pub(super) fn for_request(request: GpuRequest) -> Self {
+        match request {
+            GpuRequest::Integrated => Self::Integrated,
+            GpuRequest::Default | GpuRequest::Discrete => Self::Any,
+        }
     }
 }
 

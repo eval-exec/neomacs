@@ -593,8 +593,11 @@ sctk-adwaita = { git = "https://github.com/neomacs-deps/sctk-adwaita", rev = "2c
 # and the renderer builds pipelines that share shaders on several threads.
 # And `dx12::Device::set_shader_blob_store`: the embedder keeps compiled
 # shader bytecode across processes (neomacs-renderer-wgpu's
-# `shader_blob_cache`).
-wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "2bee14621e8ed55eb96bd44ffbe1bbe8ba1ea0c4" }
+# `shader_blob_cache`). And `vulkan::Instance::init_with_direct_drivers`: a
+# Vulkan instance that loads only the drivers the embedder opened
+# (`VK_LUNARG_direct_driver_loading`), so a sleeping discrete GPU's driver is
+# never loaded (neomacs-display-runtime's `vulkan_drivers`).
+wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "c77c2cc6480cb8f2b7f83174ad7404a3e5ba6073" }
 # `neomacs` branch (based on neomacs-variable-weight-match).
 # Scoped font-cache insertion is maintained in the cosmic-text fork.
 # `WeightAxis` and `FontSystem::set_weight_axis_lookup` let the native

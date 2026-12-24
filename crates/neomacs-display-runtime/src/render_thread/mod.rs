@@ -72,6 +72,7 @@ mod time_discipline_test;
 mod toolbar;
 mod transitions;
 mod ui_commands;
+mod vulkan_drivers;
 #[cfg(any(target_os = "linux", test))]
 mod wayland_monitors;
 mod window_commands;
