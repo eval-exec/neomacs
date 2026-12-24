@@ -2533,6 +2533,7 @@ fn pending_window_stores_all_fields() {
         input_focus: WindowInputFocus::RootFrame,
         appearance: neomacs_display_protocol::NativeWindowAppearance::System,
         transparent_titlebar: None,
+        background: None,
     };
 
     assert_eq!(pw.emacs_frame_id, 123);
@@ -2556,6 +2557,7 @@ fn pending_window_unicode_title() {
         input_focus: WindowInputFocus::RootFrame,
         appearance: neomacs_display_protocol::NativeWindowAppearance::System,
         transparent_titlebar: None,
+        background: None,
     };
 
     assert!(pw.title.contains('\u{2014}')); // em dash
@@ -3939,4 +3941,127 @@ fn render_ime_preedit_mutations_only_dirty_on_actual_change() {
     window.render.compositor.dirty = false;
     assert!(!window.render.clear_ime_preedit());
     assert!(!window.render.compositor.dirty);
+}
+
+#[test]
+fn initial_window_presentation_policy_decisions_cover_all_visibilities() {
+    // MapAtCreate (Linux/Windows): passes requested visibility at create time,
+    // and only miniaturizes post-create when iconified.
+    let map = InitialWindowPresentationPolicy::MapAtCreate;
+    assert!(map.create_visible(WindowVisibility::Visible));
+    assert!(map.create_visible(WindowVisibility::Iconified));
+    assert!(!map.create_visible(WindowVisibility::Invisible));
+    assert_eq!(
+        map.post_configure_reveal(WindowVisibility::Visible),
+        InitialRevealAction::AlreadyMapped { iconify: false }
+    );
+    assert_eq!(
+        map.post_configure_reveal(WindowVisibility::Iconified),
+        InitialRevealAction::AlreadyMapped { iconify: true }
+    );
+    assert_eq!(
+        map.post_configure_reveal(WindowVisibility::Invisible),
+        InitialRevealAction::AlreadyMapped { iconify: false }
+    );
+
+    // ConfigureHiddenThenReveal (macOS): always creates hidden, then reveals
+    // only after initial size, chrome, appearance, and background are applied.
+    let deferred = InitialWindowPresentationPolicy::ConfigureHiddenThenReveal;
+    assert!(!deferred.create_visible(WindowVisibility::Visible));
+    assert!(!deferred.create_visible(WindowVisibility::Iconified));
+    assert!(!deferred.create_visible(WindowVisibility::Invisible));
+    assert_eq!(
+        deferred.post_configure_reveal(WindowVisibility::Visible),
+        InitialRevealAction::ShowVisible
+    );
+    assert_eq!(
+        deferred.post_configure_reveal(WindowVisibility::Iconified),
+        InitialRevealAction::ShowIconified
+    );
+    assert_eq!(
+        deferred.post_configure_reveal(WindowVisibility::Invisible),
+        InitialRevealAction::KeepHidden
+    );
+}
+
+#[test]
+fn apply_initial_preparation_seeds_pending_chrome_hints_position_and_background() {
+    let mut window = test_window_state_with_focus(0, false);
+    let hints = GuiFrameGeometryHints {
+        base_width: 16,
+        base_height: 12,
+        min_width: 160,
+        min_height: 120,
+        width_inc: 8,
+        height_inc: 16,
+    };
+    let bg = Color::new(0.1, 0.2, 0.3, 1.0);
+    let prep = crate::render_thread::startup::InitialWindowPreparation {
+        size: crate::render_thread::startup::InitialWindowSize {
+            width: 800,
+            height: 600,
+        },
+        visibility: WindowVisibility::Iconified,
+        decorated: false,
+        override_redirect: false,
+        window_identity: crate::window_identity::WindowIdentity::default(),
+        title: Some("Startup Title".to_string()),
+        position: Some((120, 80)),
+        geometry_hints: Some(hints),
+        appearance: neomacs_display_protocol::NativeWindowAppearance::Dark,
+        transparent_titlebar: Some(false),
+        background: Some(bg),
+    };
+
+    window.apply_initial_preparation(&prep);
+
+    assert_eq!(window.visibility, WindowVisibility::Iconified);
+    assert!(!window.chrome().decorations_enabled);
+    assert_eq!(window.chrome().title, "Startup Title");
+    assert_eq!(
+        window.chrome().appearance,
+        neomacs_display_protocol::NativeWindowAppearance::Dark
+    );
+    assert_eq!(window.chrome().transparent_titlebar, Some(false));
+    assert_eq!(window.chrome().initial_background, Some(bg));
+    assert_eq!(window.lifecycle.geometry_hints(), Some(hints));
+    assert_eq!(window.pending_position(), Some((120, 80)));
+    assert_eq!(window.take_pending_position(), Some((120, 80)));
+    assert_eq!(window.take_pending_position(), None);
+}
+
+#[test]
+fn effective_chrome_background_folds_whole_frame_alpha_for_macos_translucency() {
+    let opaque = Color::new(0.2, 0.3, 0.4, 1.0);
+    let initial = Color::new(0.1, 0.1, 0.1, 1.0);
+
+    // Opaque frame with default frame alpha remains fully opaque.
+    assert_eq!(
+        GuiFrameWindowState::effective_chrome_background(Some(opaque), Some(initial), 1.0),
+        Some(opaque)
+    );
+
+    // Whole-frame `alpha < 1.0` scales the background alpha below 1.0 even when
+    // `alpha-background == 100` so macOS marks the NSWindow non-opaque.
+    let scaled = GuiFrameWindowState::effective_chrome_background(Some(opaque), None, 0.8).unwrap();
+    assert!((scaled.a - 0.8).abs() < 1e-6);
+
+    // Before a frame arrives, `initial_background` is used and scaled by frame alpha.
+    let initial_scaled =
+        GuiFrameWindowState::effective_chrome_background(None, Some(initial), 0.75).unwrap();
+    assert_eq!(
+        (initial_scaled.r, initial_scaled.g, initial_scaled.b),
+        (0.1, 0.1, 0.1)
+    );
+    assert!((initial_scaled.a - 0.75).abs() < 1e-6);
+
+    // Whole-frame translucency with no background color still reports alpha < 1.0.
+    let fallback = GuiFrameWindowState::effective_chrome_background(None, None, 0.5).unwrap();
+    assert!((fallback.a - 0.5).abs() < 1e-6);
+
+    // No background color and opaque frame alpha stays None (unchanged).
+    assert_eq!(
+        GuiFrameWindowState::effective_chrome_background(None, None, 1.0),
+        None
+    );
 }

@@ -384,3 +384,69 @@ fn retryable_backdrop_blur_failure_retries_until_applied() {
         ]
     );
 }
+
+#[test]
+fn macos_window_background_fills_opaque_color_for_every_chrome_policy() {
+    use super::controller::{MacosWindowBackground, resolve_macos_window_background};
+
+    let opaque = Color::new(0.15, 0.2, 0.25, 1.0);
+    let translucent = Color::new(0.15, 0.2, 0.25, 0.8);
+    let blur_off = BackdropBlurSync::Unchanged(OsBackdropBlur::Disabled);
+    let blur_turning_off = BackdropBlurSync::Apply(OsBackdropBlur::Disabled);
+    let blur_on = BackdropBlurSync::Apply(OsBackdropBlur::Auto);
+
+    for policy in [
+        WindowChromePolicy::Native(NativeTitlebarStyle::System),
+        WindowChromePolicy::Native(NativeTitlebarStyle::FrameBackground),
+        WindowChromePolicy::Native(NativeTitlebarStyle::Overlay),
+        WindowChromePolicy::ClientDecorated,
+    ] {
+        // Opaque frames must always get an opaque sRGB background fill (never
+        // clearColor + setOpaque(true), which flashes black before first present).
+        assert_eq!(
+            resolve_macos_window_background(policy, Some(opaque), blur_off),
+            MacosWindowBackground::OpaqueColor(opaque),
+            "opaque frame under {policy:?}"
+        );
+        // Active behind-window blur always requires a clear non-opaque window.
+        assert_eq!(
+            resolve_macos_window_background(policy, Some(opaque), blur_on),
+            MacosWindowBackground::TransparentClear,
+            "blurred frame under {policy:?}"
+        );
+        assert_eq!(
+            resolve_macos_window_background(policy, None, blur_off),
+            MacosWindowBackground::Unchanged {
+                restore_opaque: false
+            }
+        );
+        assert_eq!(
+            resolve_macos_window_background(policy, None, blur_turning_off),
+            MacosWindowBackground::Unchanged {
+                restore_opaque: true
+            }
+        );
+    }
+
+    // Translucent frames avoid double-compositing under Overlay/System/Borderless,
+    // while FrameBackground tints the titlebar with the translucent color.
+    assert_eq!(
+        resolve_macos_window_background(
+            WindowChromePolicy::Native(NativeTitlebarStyle::FrameBackground),
+            Some(translucent),
+            blur_off,
+        ),
+        MacosWindowBackground::TranslucentColor(translucent)
+    );
+    for policy in [
+        WindowChromePolicy::Native(NativeTitlebarStyle::System),
+        WindowChromePolicy::Native(NativeTitlebarStyle::Overlay),
+        WindowChromePolicy::ClientDecorated,
+    ] {
+        assert_eq!(
+            resolve_macos_window_background(policy, Some(translucent), blur_off),
+            MacosWindowBackground::TransparentClear,
+            "translucent frame under {policy:?}"
+        );
+    }
+}

@@ -530,6 +530,9 @@ fn gui_frame_resize_with_claim(
         decorated: request.decorated,
         override_redirect: request.override_redirect,
         fullscreen: request.fullscreen.map(fullscreen_mode),
+        background: request
+            .background
+            .map(super::InitialFrameBackground::to_rgba_bytes),
         opening_claim: opening_claim.map(OpeningGuiFrameToken::raw),
     }
 }
@@ -567,6 +570,9 @@ fn gui_frame_request(resize: GuiFrameResize) -> super::GuiFrameHostRequest {
         decorated: resize.decorated,
         override_redirect: resize.override_redirect,
         fullscreen: resize.fullscreen.map(fullscreen_from_mode),
+        background: resize
+            .background
+            .map(super::InitialFrameBackground::from_rgba_bytes),
     }
 }
 
@@ -1228,6 +1234,12 @@ mod tests {
             decorated: true,
             fullscreen: None,
             override_redirect: true,
+            background: Some(super::super::InitialFrameBackground {
+                r: 0x28,
+                g: 0x2c,
+                b: 0x34,
+                alpha: 255,
+            }),
         };
         let encoded = realize_request(request.clone(), None);
         match encoded {
@@ -1239,5 +1251,33 @@ mod tests {
             }
             other => panic!("expected Realize, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn initial_frame_background_matches_from_pixel_lut_and_preserves_alpha() {
+        let bg = super::super::InitialFrameBackground {
+            r: 0x28,
+            g: 0x2c,
+            b: 0x34,
+            alpha: 255,
+        };
+        assert_eq!(
+            bg.to_linear_color(),
+            neomacs_display_protocol::Color::from_pixel(0x0028_2c34)
+        );
+        let transparent = super::super::InitialFrameBackground {
+            r: 0x28,
+            g: 0x2c,
+            b: 0x34,
+            alpha: 0,
+        };
+        assert_eq!(transparent.to_linear_color().a, 0.0);
+        let translucent = super::super::InitialFrameBackground {
+            r: 0x28,
+            g: 0x2c,
+            b: 0x34,
+            alpha: 204,
+        };
+        assert!((translucent.to_linear_color().a - (204.0 / 255.0)).abs() < 1e-6);
     }
 }

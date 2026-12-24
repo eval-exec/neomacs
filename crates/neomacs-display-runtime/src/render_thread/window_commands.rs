@@ -440,6 +440,7 @@ impl RenderApp {
                 geometry_hints,
                 override_redirect,
                 visibility,
+                background,
             } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!(
@@ -450,7 +451,7 @@ impl RenderApp {
                     title,
                     override_redirect
                 );
-                self.frame_windows.request_create(
+                self.frame_windows.request_create_with_background(
                     emacs_frame_id,
                     width,
                     height,
@@ -458,6 +459,7 @@ impl RenderApp {
                     geometry_hints,
                     override_redirect,
                     visibility,
+                    background,
                 );
             }
             WindowCommand::DestroyWindow { frame } => {

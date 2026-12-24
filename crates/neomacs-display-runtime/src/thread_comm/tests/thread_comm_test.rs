@@ -1440,6 +1440,7 @@ fn render_command_create_window() {
         width_inc: 26,
         height_inc: 58,
     };
+    let bg = neomacs_display_protocol::Color::rgb(0.2, 0.3, 0.4);
     let cmd = RenderCommand::Window(WindowCommand::CreateWindow {
         frame: FrameRef::Frame(99),
         width: 1024,
@@ -1448,6 +1449,7 @@ fn render_command_create_window() {
         geometry_hints,
         override_redirect: false,
         visibility: WindowVisibility::Invisible,
+        background: Some(bg),
     });
     match cmd {
         RenderCommand::Window(WindowCommand::CreateWindow {
@@ -1458,6 +1460,7 @@ fn render_command_create_window() {
             geometry_hints: actual_hints,
             override_redirect,
             visibility,
+            background,
         }) => {
             assert_eq!(frame.raw_id(), 99);
             assert_eq!(width, 1024);
@@ -1466,6 +1469,7 @@ fn render_command_create_window() {
             assert_eq!(actual_hints, geometry_hints);
             assert!(!override_redirect);
             assert_eq!(visibility, WindowVisibility::Invisible);
+            assert_eq!(background, Some(bg));
         }
         other => panic!("Expected CreateWindow, got {:?}", other),
     }

@@ -2,7 +2,8 @@ use super::RenderApp;
 use super::frame_windows::{FrameLifecycle, NativeTextInputPolicy, apply_option_key_policy};
 use super::geometry_hints::apply_window_geometry_hints;
 use super::state::{
-    RenderGpuContext, effective_window_scale_factor, window_size_from_emacs_pixels,
+    RenderGpuContext, effective_window_scale_factor, window_position_from_emacs_pixels,
+    window_size_from_emacs_pixels,
 };
 use crate::thread_comm::InputEvent;
 use neomacs_display_protocol::frame_time::EventTime;
@@ -413,25 +414,56 @@ impl RenderApp {
             .primary_window()
             .is_some_and(|ws| !ws.lifecycle.is_active());
         if needs_native && self.gpu_startup.is_none() {
-            let (width, height, title, decorations_enabled, transparent_titlebar, visibility) = {
+            let (
+                width,
+                height,
+                title,
+                decorations_enabled,
+                transparent_titlebar,
+                appearance,
+                initial_background,
+                effective_backdrop_blur,
+                pending_position,
+                visibility,
+            ) = {
                 let primary = self.frame_windows.primary_window().unwrap();
                 let (w, h) = primary.lifecycle.native_size();
-                let chrome = primary.lifecycle.chrome();
+                let chrome = primary.lifecycle.chrome().clone();
+                let effective_backdrop_blur = chrome.effective_backdrop_blur(
+                    neomacs_display_protocol::FrameBackdropBlurOverride::Inherit,
+                );
+                let pending_position = primary.pending_position();
+                let initial_background =
+                    super::frame_windows::GuiFrameWindowState::effective_chrome_background(
+                        None,
+                        chrome.initial_background,
+                        primary.render.applied_frame_alpha,
+                    );
                 (
                     w,
                     h,
-                    chrome.title.clone(),
+                    chrome.title,
                     chrome.decorations_enabled,
                     chrome.transparent_titlebar,
+                    chrome.appearance,
+                    initial_background,
+                    effective_backdrop_blur,
+                    pending_position,
                     primary.visibility,
                 )
             };
+            let presentation_policy =
+                super::frame_windows::InitialWindowPresentationPolicy::for_host();
             let attrs = winit::window::WindowAttributes::default()
                 .with_title(&title)
-                .with_visible(visibility.is_visible_or_iconified())
+                .with_visible(presentation_policy.create_visible(visibility))
                 .with_surface_size(window_size_from_emacs_pixels(width, height))
                 .with_decorations(decorations_enabled)
                 .with_transparent(true);
+            let attrs = match pending_position {
+                Some((x, y)) => attrs.with_position(window_position_from_emacs_pixels(x, y)),
+                None => attrs,
+            };
             let attrs = crate::window_chrome::WindowChromeController::prepare(
                 attrs,
                 decorations_enabled,
@@ -458,13 +490,17 @@ impl RenderApp {
                 .get_or_insert(super::startup::RequestedContentSize::new(width, height));
             match event_loop.create_window(attrs) {
                 Ok(window) => {
+                    // Consume the staged outer position only after `create_window`
+                    // succeeds so a failed creation/retry preserves it.
+                    let _ = self
+                        .frame_windows
+                        .primary_window_mut()
+                        .unwrap()
+                        .take_pending_position();
                     // The compositor has configured the window, so a wait for
                     // the GPU now ends without Lisp having to act first.
                     self.image_metadata.mark_primary_window_mapped();
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);
-                    if matches!(visibility, crate::thread_comm::WindowVisibility::Iconified) {
-                        window.set_minimized(true);
-                    }
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
                     apply_option_key_policy(window.as_ref(), self.frame_windows.option_as_alt);
                     // Publish the X11 window ids under the pending primary id
@@ -529,6 +565,42 @@ impl RenderApp {
                             *ph = phys.height;
                         }
                     }
+
+                    // Configure native chrome (titlebar style, appearance, and
+                    // opaque frame background) and hints/icon BEFORE revealing
+                    // on macOS so the first visible frame has no transparent or
+                    // black flash and no post-map resize animation.
+                    let mut window_chrome = crate::window_chrome::WindowChromeController::default();
+                    window_chrome.synchronize(
+                        window.as_ref(),
+                        decorations_enabled,
+                        transparent_titlebar,
+                        appearance,
+                        initial_background,
+                        effective_backdrop_blur,
+                    );
+                    self.pending_primary_window_chrome = Some(window_chrome);
+
+                    if let Some(geometry_hints) = self
+                        .frame_windows
+                        .primary_window()
+                        .unwrap()
+                        .lifecycle
+                        .geometry_hints()
+                    {
+                        apply_window_geometry_hints(window.as_ref(), geometry_hints);
+                    }
+
+                    self.window_icon.apply(
+                        0,
+                        window.as_ref(),
+                        Some(event_loop.owned_display_handle()),
+                    );
+
+                    super::frame_windows::apply_initial_reveal(
+                        window.as_ref(),
+                        presentation_policy.post_configure_reveal(visibility),
+                    );
                     neomacs_display_protocol::startup_timeline::record(
                         neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
                     );
@@ -562,21 +634,6 @@ impl RenderApp {
                         }
                     }
 
-                    if let Some(geometry_hints) = self
-                        .frame_windows
-                        .primary_window()
-                        .unwrap()
-                        .lifecycle
-                        .geometry_hints()
-                    {
-                        apply_window_geometry_hints(window.as_ref(), geometry_hints);
-                    }
-
-                    self.window_icon.apply(
-                        0,
-                        window.as_ref(),
-                        Some(event_loop.owned_display_handle()),
-                    );
                     tracing::info!(
                         "Render thread: window created (physical {}x{})",
                         phys.width,

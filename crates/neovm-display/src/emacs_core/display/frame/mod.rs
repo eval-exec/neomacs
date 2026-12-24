@@ -4427,6 +4427,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             fullscreen: None,
             // A resize never recreates the native window.
             override_redirect: false,
+            background: None,
         },
         Some(previous_pending),
     ) {

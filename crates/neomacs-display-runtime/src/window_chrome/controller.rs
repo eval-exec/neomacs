@@ -82,11 +82,60 @@ pub(super) enum BackdropBlurSync {
 }
 
 impl BackdropBlurSync {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) const fn active_blur(self) -> OsBackdropBlur {
         match self {
             Self::Unchanged(blur) | Self::Apply(blur) => blur,
         }
+    }
+}
+
+/// Desired AppKit `NSWindow` opacity and background fill for a given chrome
+/// policy, optional frame background color (linear RGB + alpha), and OS
+/// behind-window blur state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) enum MacosWindowBackground {
+    /// Non-opaque clear window (required for behind-window blur or translucent
+    /// full-size GPU surfaces so WindowServer does not double-composite).
+    TransparentClear,
+    /// Opaque window filled with the frame's linear RGB background color (converted
+    /// to sRGB when applied to `NSWindow`) so macOS never flashes black or
+    /// transparent before the first Metal present, across all chrome policies.
+    OpaqueColor(Color),
+    /// Non-opaque window tinted with the frame's background color (needed for
+    /// translucent `FrameBackground` where AppKit paints the titlebar outside
+    /// the GPU content view).
+    TranslucentColor(Color),
+    /// Preserve the existing native background color, optionally restoring
+    /// opacity when behind-window blur is explicitly disabled without a color
+    /// override.
+    Unchanged { restore_opaque: bool },
+}
+
+/// Pure macOS `NSWindow` background policy resolver, unit-tested on all hosts.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn resolve_macos_window_background(
+    policy: WindowChromePolicy,
+    color: Option<Color>,
+    backdrop_blur: BackdropBlurSync,
+) -> MacosWindowBackground {
+    if backdrop_blur.active_blur().is_enabled() {
+        return MacosWindowBackground::TransparentClear;
+    }
+    match color {
+        Some(color) if color.a >= 1.0 => MacosWindowBackground::OpaqueColor(color),
+        Some(color)
+            if matches!(
+                policy,
+                WindowChromePolicy::Native(NativeTitlebarStyle::FrameBackground)
+            ) =>
+        {
+            MacosWindowBackground::TranslucentColor(color)
+        }
+        Some(_) => MacosWindowBackground::TransparentClear,
+        None => MacosWindowBackground::Unchanged {
+            restore_opaque: matches!(backdrop_blur, BackdropBlurSync::Apply(_)),
+        },
     }
 }
 

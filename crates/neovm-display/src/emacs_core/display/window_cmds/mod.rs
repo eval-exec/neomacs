@@ -6862,6 +6862,7 @@ pub(crate) fn resize_live_gui_frame(
                 fullscreen: None,
                 // A resize never recreates the native window.
                 override_redirect: false,
+                background: None,
             },
             None,
         )
@@ -6965,6 +6966,7 @@ pub(crate) fn request_live_gui_frame_resize(
                 fullscreen: None,
                 // A resize never recreates the native window.
                 override_redirect: false,
+                background: None,
             },
             None,
         )
@@ -10119,7 +10121,7 @@ fn x_create_frame_impl_prepared(
     adjust_frame_glyph_matrices_in_state(frames, buffers, fid);
     super::frame::position::apply_frame_position(frames, fid, parsed.left, parsed.top);
     if !is_child_frame && host.is_present() {
-        let (width, height, geometry_hints, visibility, decorated) = frames
+        let (width, height, geometry_hints, visibility, decorated, background) = frames
             .get(fid)
             .map(|frame| {
                 (
@@ -10130,6 +10132,7 @@ fn x_create_frame_impl_prepared(
                     frame
                         .known_parameter(FrameParam::Undecorated)
                         .is_none_or(|value| value.is_nil()),
+                    neovm_eval::emacs_core::eval::InitialFrameBackground::from_frame(frame),
                 )
             })
             .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
@@ -10144,6 +10147,7 @@ fn x_create_frame_impl_prepared(
             decorated,
             fullscreen: parsed.fullscreen,
             override_redirect,
+            background,
         })?;
     }
     if is_child_frame {

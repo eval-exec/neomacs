@@ -656,6 +656,8 @@ pub struct GuiFrameResize {
     /// Only meaningful for creation (`Realize`/`FinishGuiFrameCreation`).
     pub override_redirect: bool,
     pub fullscreen: Option<FrameFullscreenMode>,
+    /// Optional initial sRGB RGBA background carried on realization requests.
+    pub background: Option<[u8; 4]>,
     /// Opening-frame claim token proving this creator won the host's single
     /// opening-frame slot (S3b.3 class 3b). `None` for ordinary new frames
     /// and resizes.

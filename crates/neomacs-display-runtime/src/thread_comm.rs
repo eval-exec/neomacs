@@ -601,6 +601,9 @@ pub enum WindowCommand {
         /// window manager never adopts Emacs's own frames as clients.
         override_redirect: bool,
         visibility: WindowVisibility,
+        /// Optional initial linear frame background + alpha for pre-reveal native
+        /// window styling before the first GPU frame arrives.
+        background: Option<neomacs_display_protocol::Color>,
     },
     /// Associate the already-created primary OS window with its real Emacs frame ID.
     AdoptPrimaryFrame { frame: FrameRef },
