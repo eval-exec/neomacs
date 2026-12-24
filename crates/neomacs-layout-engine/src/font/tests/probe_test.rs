@@ -164,13 +164,13 @@ fn full_and_slight_noto_ascii_probes_keep_selected_policy() {
             let options = config.render_options(file, 0, size as f32, None).unwrap();
             assert_eq!(options.metrics_load_flags().bits(), target.bits());
             let (reference, widths) = native_ascii_reference(file, size, target);
-            let request = ExactDeviceFontRequest {
+            let request = ExactDeviceFontRequest::from_raw(
                 file,
-                selector: FreeTypeFaceSelector(0),
-                size: DeviceFontPixelSize::new(size).unwrap(),
-                weight: DeviceFontWeight::Default,
-                options: Some(options),
-            };
+                FreeTypeFaceSelector(0),
+                DeviceFontPixelSize::new(size).unwrap(),
+                DeviceFontWeight::Default,
+            )
+            .with_render_options(options);
             let advances = probe_device_ascii_advances_for_request(&request).unwrap();
             assert_eq!(advances.device_pixel_size(), size);
             assert_eq!(advances.widths, widths, "{policy}/{size} ASCII");
@@ -211,13 +211,13 @@ fn fixture_default_and_explicit_hinting_policies_stay_independent() {
         let options = config.render_options(file, 0, 14.0, None).unwrap();
         assert_eq!(options.metrics_load_flags().bits(), target.bits());
         let (_, expected) = native_ascii_reference(file, 14, target);
-        let request = ExactDeviceFontRequest {
+        let request = ExactDeviceFontRequest::from_raw(
             file,
-            selector: FreeTypeFaceSelector(0),
-            size: DeviceFontPixelSize::new(14).unwrap(),
-            weight: DeviceFontWeight::Default,
-            options: Some(options),
-        };
+            FreeTypeFaceSelector(0),
+            DeviceFontPixelSize::new(14).unwrap(),
+            DeviceFontWeight::Default,
+        )
+        .with_render_options(options);
         let advances = probe_device_ascii_advances_for_request(&request).unwrap();
         assert_eq!(advances.widths, expected);
         observations.push(advances.widths);

@@ -1,5 +1,6 @@
 use super::*;
 use crate::font_backend::FontSelectionSize;
+use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use neomacs_display_protocol::geometry::DeviceScale;
 
 fn size(logical_px: f32, scale: f32) -> FontSelectionSize {
@@ -10,8 +11,12 @@ fn size(logical_px: f32, scale: f32) -> FontSelectionSize {
 fn exact_device_request_uses_realized_size_and_preserves_selector() {
     let identity = ResolvedFontIdentity::from_file("/fixture/font.ttf", 0x0002_0003, None);
     let request = ExactDeviceFontRequest::new(&identity, size(10.5, 1.0)).unwrap();
+    assert_eq!(request.file, "/fixture/font.ttf");
     assert_eq!(request.selector.0, 0x0002_0003);
     assert_eq!(request.size, DeviceFontPixelSize::new(11).unwrap());
+    assert_eq!(request.size.get(), 11);
+    assert_eq!(request.weight, DeviceFontWeight::Default);
+    assert!(!request.has_render_options());
     let scaled = ExactDeviceFontRequest::new(&identity, size(10.5, 1.75)).unwrap();
     assert_eq!(scaled.size, DeviceFontPixelSize::new(18).unwrap());
 }
@@ -47,16 +52,16 @@ fn exact_device_request_refuses_foreign_backend_and_unreplayed_axis() {
 #[test]
 fn device_glyph_zero_advance_is_present_and_device_conversion_occurs_once() {
     let zero = DeviceGlyphAdvance {
-        #[cfg(target_os = "linux")]
         device_pixel_size: DeviceFontPixelSize::new(18).unwrap(),
         advance_px: 0,
     };
+    assert_eq!(zero.device_pixel_size.get(), 18);
     assert_eq!(zero.logical_advance(DeviceScale::new(1.75).unwrap()), 0.0);
     let measured = DeviceGlyphAdvance {
-        #[cfg(target_os = "linux")]
         device_pixel_size: DeviceFontPixelSize::new(18).unwrap(),
         advance_px: 11,
     };
+    assert_eq!(measured.device_pixel_size.get(), 18);
     assert_eq!(
         measured.logical_advance(DeviceScale::new(1.75).unwrap()),
         11.0 / 1.75
@@ -182,7 +187,7 @@ fn sized_device_face_reuse_preserves_hinted_advances() {
             }
         }
     }
-    assert_eq!(cache.faces.len(), 2);
+    assert_eq!(cache.len(), 2);
     assert_eq!(cache.total_cached_sizes(), 6);
     assert_eq!(cache.size_creates, 6);
 }
@@ -297,7 +302,7 @@ fn sized_device_face_reuse_across_load_flags_matches_fresh_probes() {
         total_cache_face_opens, 1,
         "all 13 pixel sizes of the same unscaled face must share one FT_Face open"
     );
-    assert_eq!(cache.faces.len(), 1);
+    assert_eq!(cache.len(), 1);
     assert_eq!(cache.total_cached_sizes(), 13);
     assert_eq!(cache.size_creates, 13);
     assert!(
@@ -333,7 +338,7 @@ fn sized_device_face_cache_evicts_the_least_recently_used_size() {
     let evicted = request(9.0);
     let reopened_advance = cache.glyph_advance(&evicted, 'α').unwrap();
     assert_eq!(exact_face_opens() - start, 1);
-    assert_eq!(cache.faces.len(), 1);
+    assert_eq!(cache.len(), 1);
     assert_eq!(cache.total_cached_sizes(), DEVICE_SIZE_CACHE_CAP);
     assert_eq!(cache.size_creates, DEVICE_SIZE_CACHE_CAP + 2);
     assert_eq!(
@@ -383,7 +388,7 @@ fn sized_device_face_cache_evicts_the_least_recently_used_face() {
     let evicted = ExactDeviceFontRequest::new(&evicted_identity, size(14.0, 1.0)).unwrap();
     let reopened_advance = cache.glyph_advance(&evicted, 'α').unwrap();
     assert_eq!(exact_face_opens() - start, DEVICE_FACE_CACHE_CAP + 2);
-    assert_eq!(cache.faces.len(), DEVICE_FACE_CACHE_CAP);
+    assert_eq!(cache.len(), DEVICE_FACE_CACHE_CAP);
     assert_eq!(
         kept_advance,
         probe_device_glyph_advance(&old, 'γ').unwrap(),
@@ -423,7 +428,7 @@ fn thirty_two_sizes_of_one_face_hold_at_most_one_font_file_descriptor() {
 
     let after_fds = count_font_fds();
     assert_eq!(exact_face_opens() - start_opens, 1);
-    assert_eq!(cache.faces.len(), 1);
+    assert_eq!(cache.len(), 1);
     assert_eq!(cache.total_cached_sizes(), DEVICE_SIZE_CACHE_CAP);
     // System POSIX FreeType unmaps/closes the fd immediately (0 fds); bundled
     // stdio FreeType holds 1 FILE* per open FT_Face (1 fd, never 32).
