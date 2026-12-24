@@ -815,11 +815,14 @@ fn builtin_append_slice_impl(args: &[Value]) -> EvalResult {
         let node = Value::cons(element, Value::NIL);
         if result.is_nil() {
             *result = node;
+            // The head alone roots the whole copy. Each later node is linked
+            // onto it before anything else can allocate, and the copy stays
+            // private to this call: no Lisp runs that could cut its tail.
+            crate::emacs_core::eval::push_scratch_gc_root(node);
         } else {
             last.set_cdr(node);
         }
         *last = node;
-        crate::emacs_core::eval::push_scratch_gc_root(node);
     }
 
     fn append_proper_list(result: &mut Value, last: &mut Value, list: Value) -> Result<(), Flow> {
