@@ -10,6 +10,24 @@
 (defun neomacs-font-listing-oracle--vector (list)
   (if list (vconcat list) []))
 
+(defun neomacs-font-listing-oracle--frame-sizes (family)
+  "Measure the installed child frame font separately from `font-info' (#1356)."
+  (let ((child (make-frame `((parent-frame . ,(selected-frame))
+                             (minibuffer . ,(minibuffer-window))
+                             (visibility . nil) (no-accept-focus . t)
+                             (width . 20) (height . 3)))))
+    (unwind-protect
+        (let ((measure (lambda (name)
+                         (set-frame-parameter child 'font name)
+                         (face-attribute 'default :height child))))
+          (vector (funcall measure (concat family "-16"))
+                  (funcall measure family)
+                  (progn
+                    (set-frame-parameter child 'fontsize 17)
+                    (funcall measure (concat family "-14")))
+                  (funcall measure family)))
+      (delete-frame child))))
+
 (defun neomacs-font-listing-oracle--family (family)
   (let* ((spec (font-spec :family family))
          (entity (find-font spec))
@@ -20,6 +38,7 @@
     `((find-font . ,(if entity (font-get entity :family) :json-null))
       (font-info-name . ,(or name :json-null))
       (font-info-pixel-size . ,(if info (aref info 2) :json-null))
+      (frame-sizes . ,(neomacs-font-listing-oracle--frame-sizes family))
       (x-list-fonts-family
        . ,(neomacs-font-listing-oracle--vector (x-list-fonts family)))
       (x-list-fonts-xlfd

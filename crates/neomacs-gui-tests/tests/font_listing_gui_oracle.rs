@@ -53,6 +53,7 @@ fn native_font_listing_matches_gnu_on_macos() {
             "find-font",
             "font-info-name",
             "font-info-pixel-size",
+            "frame-sizes",
             "x-list-fonts-maximum",
             "resolve-font-info-name",
             "resolve-sized-name",
