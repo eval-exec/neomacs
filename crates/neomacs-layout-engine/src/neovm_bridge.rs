@@ -1027,7 +1027,7 @@ pub(crate) fn visible_value(
 /// `it->paragraph_embedding = L2R` unconditionally, and `reseat_to_string`
 /// gates string reordering on the DEFAULT `bidi-display-reordering`
 /// (`buffer_defaults`), not the buffer's.
-fn layout_paragraph_directions(
+pub(crate) fn layout_paragraph_directions(
     buffer: &Buffer,
     vars: VariableView<'_>,
 ) -> crate::bidi::ParagraphDirections {
@@ -2126,7 +2126,7 @@ pub(crate) fn buffer_display_table_glyphs<B: LayoutBufferView + ?Sized>(
     })
 }
 
-pub(crate) fn buffer_selective_display<B: LayoutBufferView>(buffer: &B) -> i32 {
+pub(crate) fn buffer_selective_display<B: LayoutBufferView + ?Sized>(buffer: &B) -> i32 {
     match buffer_local_value(buffer, LayoutVar::SelectiveDisplay) {
         Some(v) if v.is_fixnum() => v.as_fixnum().unwrap() as i32,
         Some(v) if v.bits() == Value::T.bits() => i32::MAX,
@@ -5075,7 +5075,7 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
     /// value disabled by `buffer-invisibility-spec` cannot make source-line
     /// counting over-estimate display rows and therefore must not force
     /// screen-at-a-time visibility retries.
-    fn has_display_row_collapse_between(&self, char_from: i64, char_to: i64) -> bool {
+    pub(crate) fn has_display_row_collapse_between(&self, char_from: i64, char_to: i64) -> bool {
         // Bound candidate-boundary probes using GNU's SCROLL_LIMIT-side budget
         // (`try_scrolling`, src/xdisp.c:19393, 19408-19466). Non-carrier
         // overlays are skipped in O(1)/O(log N) via `may_contain_property` and

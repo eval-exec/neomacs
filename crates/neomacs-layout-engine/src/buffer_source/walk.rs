@@ -232,6 +232,10 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
         self.producer.can_restart_after_buffer_newline(charpos)
     }
 
+    pub(crate) fn can_restart_after_truncation_newline(&self, charpos: i64) -> bool {
+        self.producer.can_restart_after_truncation_newline(charpos)
+    }
+
     /// Advance the producer's underlying buffer cursor past a plain trailing
     /// `'\n'` consumed directly by the plain-row router.
     pub(crate) fn advance_past_direct_newline(&mut self, newline_char_pos: CharPos0) {

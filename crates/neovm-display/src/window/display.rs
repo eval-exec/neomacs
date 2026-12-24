@@ -786,6 +786,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         let saved_restrictions = matches!(
             scope,
             crate::window::WindowLayoutQueryScope::Viewport
+                | crate::window::WindowLayoutQueryScope::CoordinateY { .. }
                 | crate::window::WindowLayoutQueryScope::Position { .. }
         )
         .then(|| self.edit.buffers.reset_outermost_restrictions());

@@ -420,14 +420,37 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
     /// This is used only after an ordinary consumed newline; source anchors
     /// alone cannot certify a restart in pushed replacement text.
     pub(crate) fn can_restart_after_buffer_newline(&self, char_pos: CharPos0) -> bool {
-        if self.char_pos != char_pos
-            // At real EOB (`ZV`) no next source item refreshes the active face.
-            // The tail can retain the preceding newline's metrics, while a fresh
-            // EOB walk starts with default metrics, so it is not a restart seam.
-            // Checking `layout_point_max_char_pos()` rather than `self.end` lets
-            // subrange measurements (`TextExtentGeometry`) certify a clean seam
-            // at `measurement_end < ZV` under the exact same producer contract.
-            || char_pos >= self.buffer.layout_point_max_char_pos()
+        if self.char_pos != char_pos {
+            return false;
+        }
+        self.can_restart_at_post_newline_anchor(char_pos)
+    }
+
+    /// Certify a clean source-line restart after right-truncation skipped past
+    /// the rest of a line and its terminating buffer `'\n'` (`progress` has
+    /// advanced ahead of `self.char_pos` to `char_pos`).
+    pub(crate) fn can_restart_after_truncation_newline(&self, char_pos: CharPos0) -> bool {
+        if char_pos <= self.char_pos {
+            return false;
+        }
+        let newline_pos = char_pos.get() - 1;
+        let newline_byte = self
+            .buffer
+            .layout_char_pos_to_emacs_byte_pos(CharPos0::new(newline_pos));
+        if self.buffer.layout_emacs_byte_at_pos(newline_byte) != Some(b'\n') {
+            return false;
+        }
+        if RustTextPropAccess::new(self.buffer)
+            .has_display_row_collapse_between(newline_pos as i64, char_pos.get() as i64)
+        {
+            return false;
+        }
+        self.can_restart_at_post_newline_anchor(char_pos)
+    }
+
+    fn can_restart_at_post_newline_anchor(&self, char_pos: CharPos0) -> bool {
+        if char_pos >= self.buffer.layout_point_max_char_pos()
+            || crate::neovm_bridge::buffer_selective_display(self.buffer) != 0
             || !self.replacement_strings.is_empty()
             || self.overlay_strings_produced_at == Some(char_pos)
             || self.produces_single_chars_at(char_pos)

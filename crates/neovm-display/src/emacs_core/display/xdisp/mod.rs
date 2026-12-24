@@ -13284,8 +13284,15 @@ pub fn builtin_posn_at_x_y(
     // `posn-at-x-y` takes a FRAME-OR-WINDOW, so it resolves the target through
     // its own designator rule rather than the window-only one.
     let (computed, source) = match resolve_posn_at_xy_window(&eval.frame_manager(), args.get(2))? {
-        Some((fid, wid, _)) => {
-            let computed = compute_live_window_geometry(eval, fid, wid)?;
+        Some((fid, wid, window_relative_input)) => {
+            let scope = match (
+                window_relative_input,
+                args.get(1).and_then(|value| value.as_fixnum()),
+            ) {
+                (true, Some(y)) => crate::window::WindowLayoutQueryScope::CoordinateY { y },
+                _ => crate::window::WindowLayoutQueryScope::Viewport,
+            };
+            let computed = compute_live_window_geometry_scope(eval, fid, wid, scope)?;
             let fresh = retained_rows_answer_for_live_window(
                 eval,
                 Some(&Value::make_window(wid.0)),
@@ -13307,19 +13314,6 @@ pub fn builtin_posn_at_x_y(
 /// This does not publish or activate a presentation. `None` means a fresh
 /// redisplay snapshot can answer, the frame is not interactive, or no frontend
 /// adapter is installed.
-fn compute_live_window_geometry(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    fid: FrameId,
-    wid: WindowId,
-) -> Result<Option<WindowDisplaySnapshot>, Flow> {
-    compute_live_window_geometry_scope(
-        eval,
-        fid,
-        wid,
-        crate::window::WindowLayoutQueryScope::Viewport,
-    )
-}
-
 fn compute_live_window_geometry_scope(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,

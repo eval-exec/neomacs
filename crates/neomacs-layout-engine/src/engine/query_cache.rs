@@ -287,7 +287,9 @@ fn text_extent_prefix_span_is_bidi_and_width_invariant(
 
 fn query_source_start(scope: WindowLayoutQueryScope, window_start: LispCharPos1) -> LispCharPos1 {
     match scope {
-        WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::Position { .. } => window_start,
+        WindowLayoutQueryScope::Viewport
+        | WindowLayoutQueryScope::CoordinateY { .. }
+        | WindowLayoutQueryScope::Position { .. } => window_start,
         WindowLayoutQueryScope::TextExtent { start, .. }
         | WindowLayoutQueryScope::TextExtentGeometry { start, .. }
         | WindowLayoutQueryScope::Rows { start, .. }
@@ -674,13 +676,13 @@ impl QueryCache {
                     || row.y != expected_y
                     || !row.end_source.is_buffer()
                     || (is_text_extent
-                        && row.end_source != neovm_core::window::DisplayRowEndSource::BufferNewline)
-                    || row.truncated_end_buffer_pos.is_some()
-                    // `row.end_x` is rounded to `i64`; require strict `<` so
-                    // fractional pen positions like `text_body_width + 0.25`
-                    // (which round down to `text_body_width` and wrap in
-                    // canonical `f32` layout) fail closed.
-                    || (is_text_extent && row.end_x >= max_unwrapped_end_x)
+                        && (row.end_source != neovm_core::window::DisplayRowEndSource::BufferNewline
+                            || row.truncated_end_buffer_pos.is_some()
+                            // `row.end_x` is rounded to `i64`; require strict `<` so
+                            // fractional pen positions like `text_body_width + 0.25`
+                            // (which round down to `text_body_width` and wrap in
+                            // canonical `f32` layout) fail closed.
+                            || row.end_x >= max_unwrapped_end_x))
                 {
                     return None;
                 }
@@ -789,7 +791,11 @@ impl QueryCache {
             // canonical earlier stop might not yet have emitted that neighbor.
             let covers_scope = entry.scope == scope || matches!(
                 (entry.scope, scope),
-                (WindowLayoutQueryScope::Viewport, WindowLayoutQueryScope::Position { .. })
+                (
+                    WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::CoordinateY { .. },
+                    WindowLayoutQueryScope::Position { .. }
+                        | WindowLayoutQueryScope::CoordinateY { .. }
+                )
             ) || matches!(
                 (entry.scope, scope),
                 (WindowLayoutQueryScope::Position { target: cached_target },
@@ -886,6 +892,7 @@ impl QueryCache {
                     FontificationSpan::PrefixThrough(target)
                 }
                 WindowLayoutQueryScope::Viewport
+                | WindowLayoutQueryScope::CoordinateY { .. }
                 | WindowLayoutQueryScope::TextExtent { .. }
                 | WindowLayoutQueryScope::TextExtentGeometry { .. }
                 | WindowLayoutQueryScope::Rows { .. }
@@ -973,7 +980,10 @@ impl QueryCache {
                 // A full observation keeps the existing viewport-edge proof.
                 // A target prefix needs its complete final row, rather than
                 // coverage of unrelated rows below the target.
-                return if matches!(entry.scope, WindowLayoutQueryScope::Viewport) {
+                return if matches!(
+                    entry.scope,
+                    WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::CoordinateY { .. }
+                ) {
                     placement::reposition_for_position(
                         query,
                         &current,
