@@ -450,6 +450,93 @@ pub(super) struct BoxSpanSet {
     pub(super) spans: Vec<BoxSpan>,
 }
 
+/// Axis-aligned regions where pre-text cursor geometry (an in-flight animated
+/// filled-box cursor quad/rect, or a wake-scaled cursor extending beyond its
+/// settled cell) paints a color different from `face.bg` behind text.
+///
+/// Glyphs overlapping these regions cannot use opaque baked-background
+/// coverage patches (`fs_grayscale` / `fs_subpixel`), because anti-aliased
+/// edge pixels with `0 < coverage < 1` would mix against stale `face.bg` and
+/// stamp a halo over the underlying cursor shape. Routing those glyphs through
+/// grayscale source-over alpha blending (`fs_transparent`) eliminates the halo
+/// while keeping static non-overlapping text on full LCD subpixel / gamma
+/// coverage.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct BehindTextBackdrop {
+    rects: Vec<Rect>,
+}
+
+impl BehindTextBackdrop {
+    /// Generous overhang margin (logical px) so italic / wide-bearing glyphs
+    /// whose rasterized pixels spill outside their nominal cell box still
+    /// switch to alpha-blended coverage when adjacent to an in-flight cursor.
+    const OVERHANG_MARGIN_PX: f32 = 4.0;
+
+    pub(super) fn extend_from_rect_vertices(&mut self, vertices: &[RectVertex]) {
+        for quad in vertices.chunks_exact(6) {
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for v in quad {
+                min_x = min_x.min(v.position[0]);
+                min_y = min_y.min(v.position[1]);
+                max_x = max_x.max(v.position[0]);
+                max_y = max_y.max(v.position[1]);
+            }
+            if max_x > min_x && max_y > min_y {
+                self.rects
+                    .push(Rect::new(min_x, min_y, max_x - min_x, max_y - min_y));
+            }
+        }
+    }
+
+    pub(super) fn push_rect(&mut self, rect: Rect) {
+        if rect.width > 0.0 && rect.height > 0.0 {
+            self.rects.push(rect);
+        }
+    }
+
+    pub(super) fn push_quad(&mut self, corners: &[(f32, f32); 4]) {
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for &(x, y) in corners {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        if max_x > min_x && max_y > min_y {
+            self.rects
+                .push(Rect::new(min_x, min_y, max_x - min_x, max_y - min_y));
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.rects.is_empty()
+    }
+
+    pub(super) fn intersects_glyph_cell(&self, cell: Rect) -> bool {
+        let m = Self::OVERHANG_MARGIN_PX;
+        let x0 = cell.x - m;
+        let y0 = cell.y - m;
+        let x1 = cell.x + cell.width + m;
+        let y1 = cell.y + cell.height + m;
+        self.rects
+            .iter()
+            .any(|b| x0 < b.x + b.width && x1 > b.x && y0 < b.y + b.height && y1 > b.y)
+    }
+
+    pub(super) fn intersects_vertical_band(&self, y_min: f32, y_max: f32) -> bool {
+        let m = Self::OVERHANG_MARGIN_PX;
+        self.rects
+            .iter()
+            .any(|b| y_min - m < b.y + b.height && y_max + m > b.y)
+    }
+}
+
 /// Cursor and window-border vertex sets collected before the render pass.
 /// `cursor_bg` and `behind_text_cursor` draw before text (inverse-video filled
 /// box cursor); `cursors` draws after text and also carries the scroll bar
@@ -458,4 +545,5 @@ pub(super) struct ChromeLayerVertices {
     pub(super) cursor_bg: Vec<RectVertex>,
     pub(super) behind_text_cursor: Vec<RectVertex>,
     pub(super) cursors: Vec<RectVertex>,
+    pub(super) behind_text_backdrop: BehindTextBackdrop,
 }

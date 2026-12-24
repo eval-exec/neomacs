@@ -18,7 +18,7 @@ use super::super::glyph_atlas::{
     SubpixelRequest, WgpuGlyphAtlas,
 };
 use super::super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
-use super::frame_pass::{BoxSpanSet, FrameParams, FramePassCtx};
+use super::frame_pass::{BehindTextBackdrop, BoxSpanSet, FrameParams, FramePassCtx};
 use super::glyphs::{
     CHAR_OVERLAP_MIN_AXIS, RenderedCharBounds, RenderedGlyphGeometry, build_coverage_vertices,
     color_is_grayscale, coverage_background_color, coverage_foreground_color,
@@ -78,6 +78,7 @@ pub(super) enum TextBlendMode {
 /// painting.
 pub(super) struct TextGlyphBatches {
     mask_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])>,
+    transparent_mask_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])>,
     subpixel_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])>,
     color_data: Vec<(AnyAtlasEntry, [GlyphVertex; 6])>,
     segments: Vec<row_reuse::RowOrderDrawSegment>,
@@ -100,6 +101,7 @@ impl WgpuRenderer {
         ctx: &mut FramePassCtx<'_, '_>,
         spans: &BoxSpanSet,
         overlay_rect_vertices: &[RectVertex],
+        behind_text_backdrop: &BehindTextBackdrop,
         glyph_atlas: &mut WgpuGlyphAtlas,
         stats: &mut GlyphRenderStats,
         seen_single_keys: &mut HashSet<GlyphKey>,
@@ -122,6 +124,7 @@ impl WgpuRenderer {
                 want_overlay,
                 collect_debug_bounds,
                 TextBlendMode::FromFrame,
+                behind_text_backdrop,
                 glyph_atlas,
                 seen_single_keys,
                 seen_composed_keys,
@@ -176,11 +179,13 @@ impl WgpuRenderer {
         let mut stats = GlyphRenderStats::new();
         let mut seen_single_keys: HashSet<GlyphKey> = HashSet::new();
         let mut seen_composed_keys: HashSet<ComposedGlyphKey> = HashSet::new();
+        let empty_backdrop = BehindTextBackdrop::default();
         let batches = self.build_text_glyph_batches(
             ctx.params,
             true,
             false,
             TextBlendMode::TransparentOverlay,
+            &empty_backdrop,
             glyph_atlas,
             &mut seen_single_keys,
             &mut seen_composed_keys,
@@ -218,6 +223,7 @@ impl WgpuRenderer {
         want_overlay: bool,
         collect_debug_bounds: bool,
         blend_mode: TextBlendMode,
+        behind_text_backdrop: &BehindTextBackdrop,
         glyph_atlas: &mut WgpuGlyphAtlas,
         seen_single_keys: &mut HashSet<GlyphKey>,
         seen_composed_keys: &mut HashSet<ComposedGlyphKey>,
@@ -245,7 +251,7 @@ impl WgpuRenderer {
             || params.has_line_anims
             || !self.fx.text_fade.active.is_empty()
             || !self.fx.mode_line_fade.active.is_empty();
-        let pointer_invalidated_rows = plan
+        let mut invalidated_rows = plan
             .chunks
             .iter()
             .filter(|chunk| {
@@ -255,6 +261,23 @@ impl WgpuRenderer {
             })
             .map(|chunk| chunk.key)
             .collect::<HashSet<_>>();
+        if !want_overlay && !behind_text_backdrop.is_empty() {
+            for chunk in &plan.chunks {
+                let mut row_y_min = f32::INFINITY;
+                let mut row_y_max = f32::NEG_INFINITY;
+                for glyph in &frame_glyphs.glyphs[chunk.glyphs.clone()] {
+                    if let FrameGlyph::Char { y, height, .. } = glyph {
+                        row_y_min = row_y_min.min(*y);
+                        row_y_max = row_y_max.max(*y + *height);
+                    }
+                }
+                if row_y_min <= row_y_max
+                    && behind_text_backdrop.intersects_vertical_band(row_y_min, row_y_max)
+                {
+                    invalidated_rows.insert(chunk.key);
+                }
+            }
+        }
         let enable_subpixel = matches!(blend_mode, TextBlendMode::FromFrame)
             && glyph_atlas.subpixel_enabled()
             && frame_glyphs.background_alpha == 1.0;
@@ -267,7 +290,7 @@ impl WgpuRenderer {
             font_bindings_identity: glyph_atlas.frame_font_bindings_identity(),
             cursor_row,
             global_effects_active,
-            invalidated_rows: Some(&pointer_invalidated_rows),
+            invalidated_rows: Some(&invalidated_rows),
             window_origins: &window_origins,
             allow_store: !want_overlay && params.row_damage.is_some(),
             collect_debug_bounds,
@@ -281,6 +304,7 @@ impl WgpuRenderer {
                 renderer,
                 atlas: glyph_atlas,
                 params,
+                behind_text_backdrop,
                 want_overlay,
                 enable_subpixel,
                 collect_debug_bounds,
@@ -301,6 +325,7 @@ impl WgpuRenderer {
 
         TextGlyphBatches {
             mask_data: out.mask,
+            transparent_mask_data: out.transparent_mask,
             subpixel_data: out.subpixel,
             color_data: out.color,
             segments,
@@ -315,6 +340,7 @@ struct LiveRowTessellator<'r, 'p> {
     renderer: &'r WgpuRenderer,
     atlas: &'r mut WgpuGlyphAtlas,
     params: &'r FrameParams<'p>,
+    behind_text_backdrop: &'r BehindTextBackdrop,
     want_overlay: bool,
     enable_subpixel: bool,
     collect_debug_bounds: bool,
@@ -435,7 +461,20 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                         *char,
                     );
 
-                    let subpixel_request = if enable_subpixel {
+                    let is_cursor_inverse_video = cursor_visible
+                        && self.params.cursor_inverse_video.is_some_and(|inverse| {
+                            glyph.slot_id().is_some_and(|slot| slot == inverse.slot_id)
+                        });
+                    let over_behind_text_backdrop = !want_overlay
+                        && !is_cursor_inverse_video
+                        && self.behind_text_backdrop.intersects_glyph_cell(Rect::new(
+                            *x,
+                            *y + y_offset,
+                            *width,
+                            *height,
+                        ));
+
+                    let subpixel_request = if enable_subpixel && !over_behind_text_backdrop {
                         SubpixelRequest::Enabled
                     } else {
                         SubpixelRequest::Disabled
@@ -820,6 +859,13 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                             if let Some(ov) = overstrike_vertices {
                                 out.color.push((entry, ov));
                             }
+                        } else if over_behind_text_backdrop {
+                            if let Some(vertices) = subpixel_vertices {
+                                out.transparent_mask.push((entry, vertices));
+                            }
+                            if let Some(ov) = overstrike_subpixel_vertices {
+                                out.transparent_mask.push((entry, ov));
+                            }
                         } else if matches!(entry, AnyAtlasEntry::Subpixel(_)) {
                             if let Some(vertices) = subpixel_vertices {
                                 out.subpixel.push((entry, vertices));
@@ -863,6 +909,7 @@ impl WgpuRenderer {
         let background_alpha = ctx.params.frame_glyphs.background_alpha;
         let TextGlyphBatches {
             mask_data,
+            transparent_mask_data,
             subpixel_data,
             color_data,
             segments,
@@ -876,10 +923,11 @@ impl WgpuRenderer {
         );
         if trace_face_debug_enabled() {
             tracing::info!(
-                "face-debug call={} milestone=after_glyph_loop overlay={} mask={} subpixel={} color={}",
+                "face-debug call={} milestone=after_glyph_loop overlay={} mask={} transparent_mask={} subpixel={} color={}",
                 face_debug_call_id,
                 want_overlay,
                 mask_data.len(),
+                transparent_mask_data.len(),
                 subpixel_data.len(),
                 color_data.len()
             );
@@ -968,6 +1016,21 @@ impl WgpuRenderer {
             None
         };
 
+        let transparent_mask_upload = if !transparent_mask_data.is_empty() {
+            let all_vertices: Vec<CoverageGlyphVertex> = transparent_mask_data
+                .iter()
+                .flat_map(|(_, verts)| verts.iter().copied())
+                .collect();
+            let upload = self
+                .arenas
+                .coverage
+                .upload(&self.device, &self.queue, &all_vertices);
+            stats.glyph_vertex_buffer_creations += 1;
+            upload
+        } else {
+            None
+        };
+
         let subpixel_upload = if !subpixel_data.is_empty() {
             let all_vertices: Vec<CoverageGlyphVertex> = subpixel_data
                 .iter()
@@ -1002,6 +1065,7 @@ impl WgpuRenderer {
             match segment {
                 row_reuse::RowOrderDrawSegment::Text {
                     mask_range,
+                    transparent_mask_range,
                     subpixel_range,
                     color_range,
                 } => {
@@ -1013,6 +1077,9 @@ impl WgpuRenderer {
                         mask_data,
                         mask_upload.as_ref(),
                         mask_range.clone(),
+                        transparent_mask_data,
+                        transparent_mask_upload.as_ref(),
+                        transparent_mask_range.clone(),
                         subpixel_data,
                         subpixel_upload.as_ref(),
                         subpixel_range.clone(),
@@ -1046,6 +1113,9 @@ impl WgpuRenderer {
         mask_data: &[(AnyAtlasEntry, [CoverageGlyphVertex; 6])],
         mask_upload: Option<&super::dynamic_buffer::VertexUpload>,
         mask_range: Range<usize>,
+        transparent_mask_data: &[(AnyAtlasEntry, [CoverageGlyphVertex; 6])],
+        transparent_mask_upload: Option<&super::dynamic_buffer::VertexUpload>,
+        transparent_mask_range: Range<usize>,
         subpixel_data: &[(AnyAtlasEntry, [CoverageGlyphVertex; 6])],
         subpixel_upload: Option<&super::dynamic_buffer::VertexUpload>,
         subpixel_range: Range<usize>,
@@ -1113,6 +1183,41 @@ impl WgpuRenderer {
                     Ok(bg) => bg,
                     Err(err) => {
                         tracing::warn!(?err, "skipping stale subpixel glyph batch");
+                        continue;
+                    }
+                };
+                let vert_start = (batch_start * 6) as u32;
+                let vert_end = (i * 6) as u32;
+                render_pass.set_bind_group(1, bg, &[]);
+                stats.glyph_bind_group_changes += 1;
+                render_pass.draw(vert_start..vert_end, 0..1);
+                stats.glyph_draw_calls += 1;
+            }
+        }
+
+        // Draw alpha-blended mask glyphs (e.g. overlapping in-flight cursors)
+        // after opaque coverage passes so adjacent opaque patches never stamp
+        // over alpha-blended overhang pixels.
+        if !transparent_mask_range.is_empty() {
+            render_pass.set_pipeline(&self.pipelines.transparent_glyph);
+            if let Some(upload) = transparent_mask_upload {
+                render_pass.set_vertex_buffer(0, self.arenas.coverage.slice(upload));
+            }
+            let mut i = transparent_mask_range.start;
+            while i < transparent_mask_range.end {
+                let (entry, _) = &transparent_mask_data[i];
+                let page_id = entry.binding_id_value();
+                let batch_start = i;
+                i += 1;
+                while i < transparent_mask_range.end
+                    && transparent_mask_data[i].0.binding_id_value() == page_id
+                {
+                    i += 1;
+                }
+                let bg = match glyph_atlas.atlas_bind_group(*entry) {
+                    Ok(bg) => bg,
+                    Err(err) => {
+                        tracing::warn!(?err, "skipping stale transparent mask glyph batch");
                         continue;
                     }
                 };

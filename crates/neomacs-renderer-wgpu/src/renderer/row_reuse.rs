@@ -194,6 +194,7 @@ pub(super) struct RowOrderPlan {
 pub(super) enum RowOrderDrawSegment {
     Text {
         mask_range: Range<usize>,
+        transparent_mask_range: Range<usize>,
         subpixel_range: Range<usize>,
         color_range: Range<usize>,
     },
@@ -325,19 +326,21 @@ pub(super) fn chunk_text_rows(
 // Streams, cache, stats
 // ---------------------------------------------------------------------------
 
-/// The three text tessellation output streams plus the diagnostic bounds.
+/// The four text tessellation output streams plus the diagnostic bounds.
 #[derive(Default)]
 pub(super) struct RowStreams {
     pub(super) mask: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])>,
+    pub(super) transparent_mask: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])>,
     pub(super) subpixel: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])>,
     pub(super) color: Vec<(AnyAtlasEntry, [GlyphVertex; 6])>,
     pub(super) bounds: Vec<RenderedCharBounds>,
 }
 
 impl RowStreams {
-    fn lens(&self) -> (usize, usize, usize, usize) {
+    fn lens(&self) -> (usize, usize, usize, usize, usize) {
         (
             self.mask.len(),
+            self.transparent_mask.len(),
             self.subpixel.len(),
             self.color.len(),
             self.bounds.len(),
@@ -345,12 +348,13 @@ impl RowStreams {
     }
 
     /// Clone the segment appended after `marks` into a standalone RowStreams.
-    fn segment_since(&self, marks: (usize, usize, usize, usize)) -> RowStreams {
+    fn segment_since(&self, marks: (usize, usize, usize, usize, usize)) -> RowStreams {
         RowStreams {
             mask: self.mask[marks.0..].to_vec(),
-            subpixel: self.subpixel[marks.1..].to_vec(),
-            color: self.color[marks.2..].to_vec(),
-            bounds: self.bounds[marks.3..].to_vec(),
+            transparent_mask: self.transparent_mask[marks.1..].to_vec(),
+            subpixel: self.subpixel[marks.2..].to_vec(),
+            color: self.color[marks.3..].to_vec(),
+            bounds: self.bounds[marks.4..].to_vec(),
         }
     }
 
@@ -359,6 +363,8 @@ impl RowStreams {
     fn append_shifted(&mut self, row: &RowStreams, dy: f32, include_bounds: bool) {
         if dy == 0.0 {
             self.mask.extend_from_slice(&row.mask);
+            self.transparent_mask
+                .extend_from_slice(&row.transparent_mask);
             self.subpixel.extend_from_slice(&row.subpixel);
             self.color.extend_from_slice(&row.color);
             if include_bounds {
@@ -368,6 +374,10 @@ impl RowStreams {
         }
         for &(entry, verts) in &row.mask {
             self.mask.push((entry, shift_subpixel_quad(verts, dy)));
+        }
+        for &(entry, verts) in &row.transparent_mask {
+            self.transparent_mask
+                .push((entry, shift_subpixel_quad(verts, dy)));
         }
         for &(entry, verts) in &row.subpixel {
             self.subpixel.push((entry, shift_subpixel_quad(verts, dy)));
@@ -388,6 +398,7 @@ impl RowStreams {
         self.mask
             .iter()
             .map(|&(e, _)| e)
+            .chain(self.transparent_mask.iter().map(|&(e, _)| e))
             .chain(self.subpixel.iter().map(|&(e, _)| e))
             .chain(self.color.iter().map(|&(e, _)| e))
     }
@@ -656,6 +667,7 @@ pub(super) fn assemble_row_order_with_reuse(
         match segment {
             RowOrderPlanSegment::Text { chunk_range } => {
                 let mask_start = out.mask.len();
+                let transparent_mask_start = out.transparent_mask.len();
                 let subpixel_start = out.subpixel.len();
                 let color_start = out.color.len();
                 assemble_chunk_slice(
@@ -668,11 +680,17 @@ pub(super) fn assemble_row_order_with_reuse(
                     &mut stats,
                 );
                 let mask_range = mask_start..out.mask.len();
+                let transparent_mask_range = transparent_mask_start..out.transparent_mask.len();
                 let subpixel_range = subpixel_start..out.subpixel.len();
                 let color_range = color_start..out.color.len();
-                if !mask_range.is_empty() || !subpixel_range.is_empty() || !color_range.is_empty() {
+                if !mask_range.is_empty()
+                    || !transparent_mask_range.is_empty()
+                    || !subpixel_range.is_empty()
+                    || !color_range.is_empty()
+                {
                     draw_segments.push(RowOrderDrawSegment::Text {
                         mask_range,
+                        transparent_mask_range,
                         subpixel_range,
                         color_range,
                     });
@@ -770,7 +788,7 @@ fn capture_after_tessellation(
     ctx: &ReusePassCtx<'_>,
     tessellation: RowTessellation,
     out: &RowStreams,
-    marks: (usize, usize, usize, usize),
+    marks: (usize, usize, usize, usize, usize),
 ) -> Option<(RowKey, CachedRow)> {
     if !ctx.allow_store
         || ctx.global_effects_active
