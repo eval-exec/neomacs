@@ -442,6 +442,7 @@ impl RenderApp {
                 event_loop,
                 self.frame_windows.window_identity(),
                 self.frame_windows.primary_override_redirect(),
+                NativeTextInputPolicy::for_gui_frame().enable_request(),
             );
 
             tracing::info!(

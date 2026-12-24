@@ -104,12 +104,18 @@ impl Default for WindowIdentity {
     }
 }
 
+/// Add the platform's window attributes.
+///
+/// `ime_on_create` is the IME state the frame starts with. Windows creates the
+/// window with it; elsewhere the request is sent after creation
+/// (`NativeTextInputPolicy::apply_to_window`).
 #[cfg(target_os = "linux")]
 pub(crate) fn apply_platform_window_identity(
     attrs: WindowAttributes,
     event_loop: &dyn winit::event_loop::ActiveEventLoop,
     identity: &WindowIdentity,
     override_redirect: bool,
+    _ime_on_create: winit::window::ImeEnableRequest,
 ) -> WindowAttributes {
     use winit::platform::wayland::ActiveEventLoopExtWayland;
     linux_window_identity(attrs, event_loop.is_wayland(), identity, override_redirect)
@@ -144,13 +150,17 @@ pub(crate) fn apply_platform_window_identity(
     _event_loop: &dyn winit::event_loop::ActiveEventLoop,
     _identity: &WindowIdentity,
     _override_redirect: bool,
+    ime_on_create: winit::window::ImeEnableRequest,
 ) -> WindowAttributes {
     // Lisp's mouse-wheel-scroll-amount owns lines per detent. Request wheel
     // units so a system multiplier is not applied a second time by mwheel.el.
     attrs.with_platform_attributes(Box::new(
         winit::platform::windows::WindowAttributesWindows::default()
             .with_use_system_scroll_speed(false)
-            .with_precision_touchpad(true),
+            .with_precision_touchpad(true)
+            // Created with the IME enabled, the window keeps its default
+            // input context instead of attaching it again after creation.
+            .with_ime(ime_on_create),
     ))
 }
 
@@ -160,6 +170,7 @@ pub(crate) fn apply_platform_window_identity(
     _event_loop: &dyn winit::event_loop::ActiveEventLoop,
     _identity: &WindowIdentity,
     _override_redirect: bool,
+    _ime_on_create: winit::window::ImeEnableRequest,
 ) -> WindowAttributes {
     attrs
 }
