@@ -1568,12 +1568,13 @@ const ACCEPTED_TEST_ONLY_GATES: &[&str] = &[
 ];
 
 /// A source-root-to-TLS module route. Every module load is pinned, including
-/// inline modules (which repeat their declaring file). `file:line` names the
-/// actual gated declaration along this route, not an inferred surrounding cfg.
+/// inline modules (which repeat their declaring file). `file` names the
+/// declaring file of the gated module along this route (anchored to the AST
+/// `mod` item rather than a raw line number so unrelated edits above the
+/// declaration do not cause false failures).
 struct EnclosingTestGate {
     root_file: &'static str,
     file: &'static str,
-    line: usize,
     cfg: &'static str,
     module: &'static str,
     resolved_files: &'static [&'static str],
@@ -1585,7 +1586,6 @@ const ENCLOSING_TEST_GATES: &[EnclosingTestGate] = &[
     EnclosingTestGate {
         root_file: "neovm-eval/src/lib.rs",
         file: "neovm-eval/src/emacs_core/runtime/jit/aot.rs",
-        line: 5987,
         cfg: "#[cfg(any(test, feature = \"test-support\"))]",
         module: "emacs_core::jit::aot::test_support",
         resolved_files: &[
@@ -1610,7 +1610,6 @@ const ENCLOSING_TEST_GATES: &[EnclosingTestGate] = &[
     EnclosingTestGate {
         root_file: "neovm-value/src/lib.rs",
         file: "neovm-value/src/tls_scope.rs",
-        line: 163,
         cfg: "#[cfg(test)]",
         module: "tls_scope::tests",
         resolved_files: &[
@@ -2337,10 +2336,9 @@ fn resolve_enclosing_test_gate(
         let module = (**module).clone();
         if scope.file == normalized_path(&root.join(gate.file))? {
             for attr in &module.attrs {
-                if attr.path().is_ident("cfg") && attr.span().start().line == gate.line {
-                    if gate_attribute_text(&scope.source, attr).as_deref() != Some(gate.cfg) {
-                        return Err("cited gate text changed".into());
-                    }
+                if attr.path().is_ident("cfg")
+                    && gate_attribute_text(&scope.source, attr).as_deref() == Some(gate.cfg)
+                {
                     if !ACCEPTED_TEST_ONLY_GATES.contains(&gate.cfg) {
                         return Err("cited cfg is not an accepted test-only spelling".into());
                     }
@@ -2432,8 +2430,8 @@ fn source_only_fixture_gates_still_enclose_their_tls() {
         let evidence =
             resolve_enclosing_test_gate(&workspace_crates_dir(), gate).unwrap_or_else(|error| {
                 panic!(
-                    "SourceOnly gate {}:{} {} ({}): {error}",
-                    gate.file, gate.line, gate.cfg, gate.reason
+                    "SourceOnly gate {} {} {} ({}): {error}",
+                    gate.file, gate.module, gate.cfg, gate.reason
                 )
             });
         eprintln!("verified {}: {}", gate.module, evidence.join("; "));
@@ -2472,7 +2470,6 @@ fn fixture_gate(
     EnclosingTestGate {
         root_file: "lib.rs",
         file: "lib.rs",
-        line: 1,
         cfg: "#[cfg(test)]",
         module,
         resolved_files,
@@ -2491,8 +2488,16 @@ fn planted_removed_fixture_gate_turns_the_surface_red() {
         "#[cfg(test)]\nmod tests { std::thread_local! { static SCALAR: u32 = 0; } }\n",
     )]);
     assert!(resolve_enclosing_test_gate(fixture.path(), &gate).is_ok());
+    // Leading edits above the gated module declaration keep the AST proof green.
+    std::fs::write(
+        fixture.path().join("lib.rs"),
+        "const UNRELATED_LINE_SHIFT: usize = 1;\n\n#[cfg(test)]\nmod tests { std::thread_local! { static SCALAR: u32 = 0; } }\n",
+    )
+    .expect("shifted fixture");
+    assert!(resolve_enclosing_test_gate(fixture.path(), &gate).is_ok());
     for source in [
         "// gate removed\nmod tests { std::thread_local! { static SCALAR: u32 = 0; } }\n",
+        "#[cfg(feature = \"other\")]\nmod tests { std::thread_local! { static SCALAR: u32 = 0; } }\n",
         "#[cfg(test)]\nmod tests {}\nstd::thread_local! { static SCALAR: u32 = 0; }\n",
         "#[cfg(test)]\nmod tests { const TEXT: &str = \"static SCALAR: u32 = 0;\"; }\n",
     ] {
