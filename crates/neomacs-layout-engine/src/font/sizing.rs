@@ -389,7 +389,7 @@ pub const fn gnu_x11_fallback_dpi() -> f32 {
     GNU_X11_FALLBACK_DPI
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn fallback_frame_res_y(display_height_px: i32, display_height_mm: i32) -> f32 {
     if display_height_mm < 1 {
         GNU_X11_FALLBACK_DPI

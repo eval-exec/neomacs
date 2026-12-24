@@ -23,9 +23,9 @@ pub(crate) use fresh_build::generators::unidata::*;
 #[cfg(test)]
 pub(crate) use fresh_build::generators::*;
 #[cfg(test)]
-pub(crate) use fresh_build::production_capabilities::{
-    ProductionCapabilities, ProductionVideoBackend,
-};
+pub(crate) use fresh_build::production_capabilities::ProductionCapabilities;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use fresh_build::production_capabilities::ProductionVideoBackend;
 #[cfg(test)]
 pub(crate) use fresh_build::{
     bootstrap_inputs, fingerprint::*, options::*, pdump_plan::*, plan::*, rebuild_check, *,

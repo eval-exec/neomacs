@@ -7,9 +7,11 @@
 //! against the Main evaluator thread (bounded timeout, zero Lisp off Main), and
 //! routes `[NSMenuItem]` actions back through `InputEvent::NativeMenuBarSelection`.
 
+#[cfg(feature = "gui-test-control")]
+use super::macos_menu_bar_slots::MenuSlotFill;
 use super::macos_menu_bar_slots::{
-    DeepReply, MenuBarSlotState, MenuBarSyncPlan, MenuIdentity, MenuSlotFill, MenuTrackingSession,
-    TrackingClose, wait_for_deep_fill,
+    DeepReply, MenuBarSlotState, MenuBarSyncPlan, MenuIdentity, MenuTrackingSession, TrackingClose,
+    wait_for_deep_fill,
 };
 use crate::clipboard::ClipboardSender;
 use crate::thread_comm::{ClipboardCommand, InputEvent, RenderCommand};
@@ -23,14 +25,18 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
-    NSEventType, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuDelegate,
+    NSMenuItem,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSString, NSTimer, ns_string};
+#[cfg(feature = "gui-test-control")]
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSString, ns_string};
+#[cfg(feature = "gui-test-control")]
+use objc2_foundation::{NSRunLoop, NSTimer};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use winit::event_loop::EventLoopProxy;
 
 #[cfg(feature = "gui-test-control")]

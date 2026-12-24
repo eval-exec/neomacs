@@ -35,6 +35,7 @@ pub(crate) struct BackendJob {
     pub(crate) payload: JobPayload,
     pub(crate) class: JobClass,
     pub(crate) seq: u64,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub(crate) enqueued_at: Instant,
     pub(crate) cell: Arc<JobCell>,
     /// The payload's CLIF instruction count (the queue's size unit).
@@ -111,6 +112,7 @@ struct PoolState {
     held: bool,
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 impl PoolState {
     /// Take the next job in service order if it has at most `insts` CLIF
     /// instructions, leasing it to the calling worker.
@@ -215,6 +217,7 @@ impl Pool {
     }
 
     /// The next job for a worker: blocks until there is one.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn pop(&self) -> BackendJob {
         let mut state = self.lock();
@@ -231,7 +234,7 @@ impl Pool {
     }
 
     /// Take an immediately ready job of any size without waiting (tests).
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn try_pop(&self) -> Option<BackendJob> {
         self.try_pop_within(u64::MAX)
@@ -242,6 +245,7 @@ impl Pool {
     /// must flush instead of blocking for more work, and grows a batch only
     /// while its first members' results are not held back long by the
     /// later ones'.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn try_pop_within(&self, insts: u64) -> Option<BackendJob> {
         let mut state = self.lock();
@@ -254,7 +258,7 @@ impl Pool {
 
     /// A private preloaded queue for worker protocol tests; no process
     /// pool, knobs, thread startup or queue push path is involved.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn from_jobs_for_worker_test(jobs: Vec<BackendJob>) -> Pool {
         let insts = jobs.iter().map(|job| job.insts).sum();
@@ -273,21 +277,21 @@ impl Pool {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn running_for_worker_test(&self) -> usize {
         self.lock().running
     }
 
     /// Identity only: local protocol tests never consume global fault/log hooks.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn is_global_for_worker_test(&self) -> bool {
         POOL.get().is_some_and(|pool| std::ptr::eq(self, pool))
     }
 
     /// Add ready work to an independent local pool without touching admission knobs.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn push_ready_for_worker_test(&self, job: BackendJob) {
         assert!(
@@ -301,6 +305,7 @@ impl Pool {
     }
 
     /// A worker finished (or skipped) the job it popped.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[doc(hidden)]
     pub fn finish(&self) {
         let mut state = self.lock();

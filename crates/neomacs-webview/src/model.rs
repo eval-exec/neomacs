@@ -576,7 +576,7 @@ pub struct DmaBufPlane {
 }
 
 impl DmaBufPlane {
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     pub(crate) const fn new(file: File, stride: u32, offset: u32) -> Self {
         Self {
             file,
@@ -745,7 +745,7 @@ pub struct PixelFrame {
 }
 
 impl PixelFrame {
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     pub(crate) fn new(pixels: Vec<u8>, width: u32, height: u32) -> Self {
         Self {
             pixels: pixels.into(),

@@ -26,7 +26,7 @@ use super::native_asset_cache::NativeFontAssetCache;
 use super::{
     CoreTextCoverageBitmap, FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope,
     FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
-    PlatformFontMatch, PlatformFontMetadata, RequiredFontCoverage,
+    PlatformFontMatch, PlatformFontMetadata,
 };
 use neomacs_display_protocol::font::{
     FontBackendKind, FontFilePath, FontSynthesis, ResolvedFontIdentity,

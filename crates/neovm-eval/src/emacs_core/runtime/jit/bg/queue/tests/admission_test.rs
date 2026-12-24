@@ -1,6 +1,7 @@
 //! Resource-policy regressions using opaque payloads: no codegen or workers.
 
 use std::sync::Arc;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::time::Instant;
 
 use super::*;
@@ -44,6 +45,7 @@ fn job(class: JobClass, seq: u64, insts: u64) -> BackendJob {
         class,
         seq,
         insts,
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         enqueued_at: Instant::now(),
         cell: JobCell::new(),
     }

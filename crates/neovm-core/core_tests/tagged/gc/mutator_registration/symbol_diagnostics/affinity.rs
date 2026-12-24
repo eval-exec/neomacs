@@ -29,7 +29,7 @@ fn install(set: &libc::cpu_set_t) -> Result<(), Error> {
 #[derive(Clone, Copy)]
 enum Cpu {
     Controller,
-    Worker(Ordinal),
+    Worker(#[cfg(all(target_os = "linux", not(miri)))] Ordinal),
 }
 fn pin(mode: DiagnosticMode, cpu: Cpu) -> Result<Affinity, Error> {
     match mode {
@@ -76,7 +76,15 @@ pub(super) fn controller(mode: DiagnosticMode) -> Result<Affinity, Error> {
     pin(mode, Cpu::Controller)
 }
 pub(super) fn worker(mode: DiagnosticMode, ordinal: Ordinal) -> Result<Affinity, Error> {
-    pin(mode, Cpu::Worker(ordinal))
+    #[cfg(not(all(target_os = "linux", not(miri))))]
+    let _ = ordinal;
+    pin(
+        mode,
+        Cpu::Worker(
+            #[cfg(all(target_os = "linux", not(miri)))]
+            ordinal,
+        ),
+    )
 }
 impl Drop for Affinity {
     fn drop(&mut self) {

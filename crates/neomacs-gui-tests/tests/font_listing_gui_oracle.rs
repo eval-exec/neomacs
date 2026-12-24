@@ -40,12 +40,8 @@ fn native_font_listing_matches_gnu_on_macos() {
         "x-list-fonts/list-fonts rules diverged from GNU"
     );
 
-    // Every key matches GNU for both families, except the full listings of a
-    // family without real italic or bold faces (see `SyntheticStyles`).
-    for (family, styles) in [
-        ("Menlo", SyntheticStyles::NotNeeded),
-        ("Monaco", SyntheticStyles::NotNeeded),
-    ] {
+    // Every key matches GNU for both families.
+    for family in ["Menlo", "Monaco"] {
         let listed = gnu[family]["x-list-fonts-family"]
             .as_array()
             .expect("GNU listing is an array");
@@ -76,50 +72,12 @@ fn native_font_listing_matches_gnu_on_macos() {
             "x-list-fonts-xlfd",
             "list-fonts-families",
         ] {
-            match styles {
-                SyntheticStyles::NotNeeded => assert_eq!(
-                    native[family][key], gnu[family][key],
-                    "{family} {key} diverged from GNU: native={:#} gnu={:#}",
-                    native[family], gnu[family]
-                ),
-                SyntheticStyles::NotYetListed => assert_real_faces_listed_in_gnu_order(
-                    family,
-                    key,
-                    &native[family][key],
-                    &gnu[family][key],
-                ),
-            }
+            assert_eq!(
+                native[family][key], gnu[family][key],
+                "{family} {key} diverged from GNU: native={:#} gnu={:#}",
+                native[family], gnu[family]
+            );
         }
-    }
-}
-
-/// GNU `macfont_list` also lists synthesized italic, bold, and bold-italic
-/// entities for a family that lacks those faces (`src/macfont.m:2510-2568`,
-/// `macfont_descriptor_entity` at :974-982). Neomacs does not synthesize
-/// styles yet, so for such a family it lists only the real faces.
-#[derive(Clone, Copy)]
-enum SyntheticStyles {
-    /// The family ships every style GNU would list.
-    NotNeeded,
-    /// Known divergence: Neomacs lists the real faces, without the
-    /// synthesized entities GNU adds.
-    NotYetListed,
-}
-
-/// The native listing is non-empty and a subsequence of GNU's, in GNU order.
-fn assert_real_faces_listed_in_gnu_order(family: &str, key: &str, native: &Value, gnu: &Value) {
-    let native = native.as_array().expect("native listing is an array");
-    let gnu = gnu.as_array().expect("GNU listing is an array");
-    assert!(
-        !native.is_empty(),
-        "{family} {key}: Neomacs must list the real face GNU lists: gnu={gnu:?}"
-    );
-    let mut remaining = gnu.iter();
-    for entry in native {
-        assert!(
-            remaining.any(|candidate| candidate == entry),
-            "{family} {key}: {entry} is not in GNU's listing in GNU order: native={native:?} gnu={gnu:?}"
-        );
     }
 }
 

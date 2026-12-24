@@ -5544,6 +5544,8 @@ fn build_gui_runtime(
 
     let comms = ThreadComms::new().with_image_decoder(image_decoder);
     let (emacs_comms, render_comms) = comms.split();
+    #[cfg(not(target_os = "linux"))]
+    let _ = (bootstrap_display, font_observer);
     #[cfg(target_os = "linux")]
     if matches!(&bootstrap_display.kind, BootstrapDisplayKind::Gui { identity, .. }
         if identity.backend() == neomacs_display_protocol::GraphicalBackend::Wayland)

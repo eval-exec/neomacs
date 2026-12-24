@@ -39,6 +39,7 @@ pub(super) enum ErrorDetail {
     Message(&'static str),
     /// An authored message about a failed system call, rendered
     /// `"<message>: <strerror>"`.
+    #[cfg(target_os = "linux")]
     Context {
         /// The authored half.
         message: &'static str,
@@ -88,6 +89,7 @@ impl std::fmt::Display for ErrorDetail {
             Self::Message(message) => formatter.write_str(message),
             #[cfg(windows)]
             Self::Windows(message) => formatter.write_str(message),
+            #[cfg(target_os = "linux")]
             Self::Context { message, errno } => write!(formatter, "{message}: {errno}"),
             Self::Lines(details) => {
                 for (index, detail) in details.iter().enumerate() {
@@ -223,6 +225,7 @@ impl WatchActivity {
         self.0.load(Ordering::Acquire)
     }
 
+    #[cfg(target_os = "linux")]
     #[doc(hidden)]
     pub fn same_registration(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

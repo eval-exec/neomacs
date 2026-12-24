@@ -3,10 +3,13 @@
 //! invocation marks individual instructions without changing its builder's
 //! current source location; multiple mutators compile independently.
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use cranelift_codegen::CompiledCode;
 use cranelift_codegen::ir::{Function, Inst, SourceLoc};
 
-use super::{PlacementConfig, PlacementError, PlacementOffset, PlacementPolicy};
+use super::{PlacementConfig, PlacementPolicy};
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
+use super::{PlacementError, PlacementOffset};
 
 /// Compiler-owned source-location identities. This reserved namespace is used
 /// only for placement metadata, never for Lisp source or JIT-visible layouts.
@@ -36,6 +39,7 @@ pub(crate) fn mark_instruction(func: &mut Function, inst: Inst, anchor: Placemen
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn first_anchor_offset(code: &CompiledCode, anchor: PlacementAnchor) -> Option<u32> {
     code.buffer
         .get_srclocs_sorted()
@@ -50,6 +54,7 @@ pub(crate) fn first_anchor_offset(code: &CompiledCode, anchor: PlacementAnchor) 
 /// placing its start just before the boundary leaves the jump near the start
 /// of the following line. Unmarked functions retain offset zero. The rule is
 /// independent of the Lisp name and preceding arena allocations.
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 pub(crate) fn placement_for_anchor(
     alignment: u64,
     anchor_offset: Option<u32>,

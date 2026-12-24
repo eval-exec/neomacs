@@ -6,9 +6,11 @@
 
 use crate::thread_comm::{ClipboardCommand, HeldCommandClass, RenderCommand};
 use crossbeam_channel::{Receiver, TryRecvError};
+#[cfg(test)]
+use neomacs_display_protocol::menu::NativeMenuBarPane;
 use neomacs_display_protocol::menu::{
-    MenuBarGeneration, NativeMenuBarHeading, NativeMenuBarItem, NativeMenuBarPane,
-    NativeMenuBarSnapshot, NativeMenuBarUpdate,
+    MenuBarGeneration, NativeMenuBarHeading, NativeMenuBarItem, NativeMenuBarSnapshot,
+    NativeMenuBarUpdate,
 };
 use neovm_display_identity::FrameId;
 use std::collections::{HashMap, VecDeque};

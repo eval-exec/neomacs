@@ -47,11 +47,13 @@ fn exact_device_request_refuses_foreign_backend_and_unreplayed_axis() {
 #[test]
 fn device_glyph_zero_advance_is_present_and_device_conversion_occurs_once() {
     let zero = DeviceGlyphAdvance {
+        #[cfg(target_os = "linux")]
         device_pixel_size: DeviceFontPixelSize::new(18).unwrap(),
         advance_px: 0,
     };
     assert_eq!(zero.logical_advance(DeviceScale::new(1.75).unwrap()), 0.0);
     let measured = DeviceGlyphAdvance {
+        #[cfg(target_os = "linux")]
         device_pixel_size: DeviceFontPixelSize::new(18).unwrap(),
         advance_px: 11,
     };

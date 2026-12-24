@@ -1,6 +1,8 @@
 //! Glyph coverage uses one exact file, memory face, or bitmap font.
+#[cfg(target_os = "linux")]
+use neomacs_display_protocol::font::FontFileAsset;
 use neomacs_display_protocol::font::{
-    FontBackendKind, FontFileAsset, FontMemoryAsset, FontOutlineAsset, ResolvedFontIdentity,
+    FontBackendKind, FontMemoryAsset, FontOutlineAsset, ResolvedFontIdentity,
 };
 use neomacs_layout_engine::{
     font::metrics::FontMetricsService,

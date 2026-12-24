@@ -33,6 +33,7 @@ use neomacs_display_protocol::SelectionValue;
 ///
 /// Classifiers answer `Some` for these and `None` for a real error, so the
 /// name matches the side of the `Option` it appears on.
+#[cfg(any(not(target_os = "macos"), test))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TextAbsence {
     /// The backend cannot tell "no owner" from "unreadable contents": it
@@ -42,6 +43,7 @@ pub(super) enum TextAbsence {
     Indeterminate,
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 impl From<TextAbsence> for TextRead {
     fn from(absence: TextAbsence) -> Self {
         match absence {
@@ -161,6 +163,7 @@ impl TextMime {
 /// never name a specific absence and maps to `Indeterminate`.  Every other
 /// variant is a real failure.  (`Error` is `#[non_exhaustive]`, so the
 /// catch-all is required.)
+#[cfg(any(not(target_os = "macos"), test))]
 pub(super) fn classify_arboard(err: &arboard::Error) -> Option<TextAbsence> {
     match err {
         arboard::Error::ContentNotAvailable => Some(TextAbsence::Indeterminate),

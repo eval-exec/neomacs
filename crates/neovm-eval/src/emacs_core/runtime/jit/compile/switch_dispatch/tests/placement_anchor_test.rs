@@ -1,3 +1,5 @@
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+
 //! The real cons-trie emitter adds only per-instruction source metadata.
 
 use super::*;
@@ -66,7 +68,6 @@ fn cons_trie(policy: PlacementPolicy) -> Function {
 }
 
 #[test]
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn switch64_marks_only_the_actual_cons_guard_and_preserves_native_bytes() {
     let marked = cons_trie(PlacementPolicy::Switch64);
     let unmarked = cons_trie(PlacementPolicy::Off);

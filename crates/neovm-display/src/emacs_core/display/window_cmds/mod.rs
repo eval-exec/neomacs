@@ -6494,6 +6494,7 @@ pub(crate) fn frame_text_height_pixels(frame: &crate::window::Frame) -> u32 {
 /// Neomacs sends that request without waiting and keeps the old pixels until
 /// the host reports, so the request's own target is the size GNU would read.
 /// INCLUDE_TOOL_BAR is the tool-bar inclusion the request was sized with.
+#[cfg(target_os = "linux")]
 pub(crate) fn frame_text_pixels_after_sent_resize(
     frame: &crate::window::Frame,
     include_tool_bar: bool,

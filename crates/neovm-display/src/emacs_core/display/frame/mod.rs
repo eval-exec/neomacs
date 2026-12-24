@@ -21,14 +21,16 @@ use position::{
 #[doc(hidden)]
 pub use selection::{builtin_handle_switch_frame, builtin_select_frame};
 
+#[cfg(target_os = "linux")]
+use super::window_cmds::frame_text_pixels_after_sent_resize;
 use super::window_cmds::{
     DeleteFrameMode, FRAME_TEXT_LINES_PARAM, FRAME_TOTAL_COLS_PARAM, FRAME_TOTAL_LINES_PARAM,
     FrameResizeRequest, FrameSizeParam, MIN_FRAME_TEXT_LINES, OtherFramePurpose, ResolvedFrame,
     adjust_frame_glyph_matrices, delete_frame_owned, ensure_selected_frame_id_in_state, expect_int,
     frame_is_top_level_non_window, frame_name_parameter_value, frame_non_text_total_height_pixels,
     frame_non_text_total_width_pixels_in_state, frame_realized_lines, frame_size_param_to_cells,
-    frame_size_param_to_pixels, frame_text_height_pixels, frame_text_pixels_after_sent_resize,
-    frame_text_width_pixels, frame_text_width_pixels_in_state, frame_total_cols, frame_total_lines,
+    frame_size_param_to_pixels, frame_text_height_pixels, frame_text_width_pixels,
+    frame_text_width_pixels_in_state, frame_total_cols, frame_total_lines,
     host_outer_non_text_height_pixels, make_frame_plain_on_terminal,
     note_explicit_tool_bar_omission, other_frames_in_state, parse_frame_size_param,
     remember_selected_window_point_in_state, request_live_gui_frame_resize, resize_live_gui_frame,

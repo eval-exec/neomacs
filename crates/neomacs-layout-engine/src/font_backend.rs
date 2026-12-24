@@ -1423,6 +1423,7 @@ pub(crate) struct FontCoveragePages {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 impl FontCoveragePages {
+    #[cfg(target_os = "linux")]
     pub(crate) fn merge_page(&mut self, base: u32, map: [u32; 8]) {
         let entry = self.pages.entry(base).or_insert([0; 8]);
         for (dst, src) in entry.iter_mut().zip(map) {

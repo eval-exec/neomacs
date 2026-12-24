@@ -32,23 +32,33 @@ fn the_features_the_table_is_conditioned_on_match_the_linked_adapters() {
     // xwidget rows below stop being policy exceptions on that platform and
     // become GNU-consistent -- the variables are bound because the feature is
     // present, which is exactly what GNU does.
-    let mut expected = ["nil"; 14];
-    std::cfg_select! {
-        neomacs_have_wkwebview => expected[10] = "t",
-        _ => {}
-    }
-    std::cfg_select! {
-        neomacs_have_dbus => expected[11] = "t",
-        _ => {}
-    }
-    // Linux's owned GSettings adapter supplies dynamic-setting even though
-    // this build does not link GNU's GTK/X window-system implementation.
-    std::cfg_select! {
-        all(target_os = "linux", feature = "desktop-font-settings") => {
-            expected[13] = "t";
-        }
-        _ => {}
-    }
+    let expected = [
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        "nil",
+        std::cfg_select! {
+            neomacs_have_wkwebview => "t",
+            _ => "nil",
+        },
+        std::cfg_select! {
+            neomacs_have_dbus => "t",
+            _ => "nil",
+        },
+        "nil",
+        // Linux's owned GSettings adapter supplies dynamic-setting even though
+        // this build does not link GNU's GTK/X window-system implementation.
+        std::cfg_select! {
+            all(target_os = "linux", feature = "desktop-font-settings") => "t",
+            _ => "nil",
+        },
+    ];
     let expected = format!("OK ({})", expected.join(" "));
     assert_eq!(result, expected);
 }

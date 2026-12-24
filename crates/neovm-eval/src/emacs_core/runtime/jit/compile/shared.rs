@@ -50,6 +50,7 @@ use crate::emacs_core::jit::stats::{self, CompilePhase, enter_phase};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use super::code_arena::CodeArena;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(crate) mod batch;
 pub(crate) mod source_detachment;
 pub(crate) mod split;
@@ -169,20 +170,26 @@ fn bump_stats(f: impl FnOnce(&mut CodeMemoryStats)) {
 
 /// This thread's backend counters, the arena's included.
 pub(crate) fn code_memory_stats() -> CodeMemoryStats {
-    let mut stats = STATS.with(Cell::get);
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    SHARED_JIT.with(|cell| {
-        if let Ok(guard) = cell.try_borrow()
-            && let Some(jit) = guard.as_ref()
-        {
-            let arena = jit.arena.stats();
-            stats.arena_regions = arena.regions;
-            stats.arena_page_bytes = arena.page_bytes;
-            stats.arena_code_bytes = arena.code_bytes;
-            stats.arena_seals = arena.seals;
-        }
-    });
-    stats
+    {
+        let mut stats = STATS.with(Cell::get);
+        SHARED_JIT.with(|cell| {
+            if let Ok(guard) = cell.try_borrow()
+                && let Some(jit) = guard.as_ref()
+            {
+                let arena = jit.arena.stats();
+                stats.arena_regions = arena.regions;
+                stats.arena_page_bytes = arena.page_bytes;
+                stats.arena_code_bytes = arena.code_bytes;
+                stats.arena_seals = arena.seals;
+            }
+        });
+        stats
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        STATS.with(Cell::get)
+    }
 }
 
 /// `NEOVM_JIT_PERSISTENT_MODULE=off`: a module per leaf, as before.
@@ -198,7 +205,7 @@ pub(crate) fn persistent_module_enabled() -> bool {
 
 /// Leaves per persistent module before it is replaced.
 pub(crate) fn module_leaf_limit() -> u32 {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
     if let Some(limit) = LEAF_LIMIT_TEST_OVERRIDE.with(Cell::get) {
         return limit;
     }
@@ -208,17 +215,21 @@ pub(crate) fn module_leaf_limit() -> u32 {
 #[cfg(test)]
 thread_local! {
     static PERSISTENT_TEST_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+thread_local! {
     static LEAF_LIMIT_TEST_OVERRIDE: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 /// Force the persistent module on or off for this thread (tests only).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn force_persistent_module_for_test(on: bool) {
     PERSISTENT_TEST_OVERRIDE.with(|c| c.set(Some(on)));
 }
 
 /// Replace a persistent module after `limit` leaves (tests only).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn force_module_leaf_limit_for_test(limit: u32) {
     LEAF_LIMIT_TEST_OVERRIDE.with(|c| c.set(Some(limit)));
 }
@@ -226,25 +237,22 @@ pub(crate) fn force_module_leaf_limit_for_test(limit: u32) {
 /// Drop this thread's backend and start the next compile on a fresh one
 /// whose arena reserves `region_bytes` per region (tests only: exercises
 /// region rollover). Code already handed out stays mapped.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn reset_backend_for_test(region_bytes: Option<usize>) {
     SHARED_JIT.with(|cell| {
         let mut guard = cell.borrow_mut();
         *guard = None;
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         if let Some(bytes) = region_bytes {
             *guard = Some(Box::new(SharedJit::new(CodeArena::with_region_bytes(
                 bytes,
             ))));
         }
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-        let _ = region_bytes;
     });
 }
 
 /// The live persistent module count and the leaves defined into them
 /// (tests only).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn live_modules_for_test() -> Vec<u32> {
     SHARED_JIT.with(|cell| {
         cell.borrow()
@@ -497,14 +505,17 @@ fn define_shared(
 /// The backend of a background compile worker (`jit::bg::worker`): a
 /// persistent backend of its own -- modules, Cranelift context and code
 /// arena -- that no eval thread shares. Built on the worker's thread.
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 pub(crate) struct WorkerBackend(SharedJit);
 
 /// A payload a worker compiled: its entry's address and code size.
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 pub(crate) struct WorkerCode {
     pub(crate) entry: usize,
     pub(crate) code_bytes: usize,
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 impl WorkerBackend {
     #[doc(hidden)]
     pub fn new() -> WorkerBackend {
@@ -804,6 +815,7 @@ fn define_shared_selected(
     })
 }
 
+#[cfg(test)]
 impl WorkerBackend {
     /// The worker derives requirements only from owned imports, never knobs.
     /// An ordinary payload reaches the original worker/body unchanged.

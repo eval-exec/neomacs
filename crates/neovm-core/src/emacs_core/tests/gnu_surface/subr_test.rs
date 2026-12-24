@@ -811,16 +811,19 @@ fn rows_that_claim_a_gnu_defun_have_one() {
             WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
                 gnu_defun,
                 gnu_defsubr,
-                ..
+                gnu_build_guard,
             } => {
                 // GNU's DOC includes NS_OBJC_OBJ (src/Makefile.in:470,663-667),
                 // but this table is generated from a src/*.c scan verified
                 // against a GNU/Linux make-docfile, so the row cannot appear
                 // here.  The citations must at least be Objective-C DEFUNs.
                 assert!(
-                    gnu_defun.contains(".m:") && gnu_defsubr.contains(".m:"),
+                    gnu_defun.contains(".m:")
+                        && gnu_defsubr.contains(".m:")
+                        && !gnu_build_guard.is_empty(),
                     "{:?} is filed as an Objective-C branch declaration without an \
-                     .m DEFUN/defsubr citation: {gnu_defun:?} {gnu_defsubr:?}",
+                     .m DEFUN/defsubr citation and build guard: {gnu_defun:?} {gnu_defsubr:?} \
+                     ({gnu_build_guard:?})",
                     row.name
                 );
             }

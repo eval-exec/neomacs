@@ -154,6 +154,7 @@ impl FilesystemTrust {
 /// process exits.
 #[derive(Debug)]
 pub(crate) struct ProfileSlot {
+    #[cfg(any(not(target_os = "macos"), test))]
     directory: PathBuf,
     #[cfg(target_os = "macos")]
     index: u32,
@@ -436,6 +437,7 @@ impl ProfileSlot {
 
     /// The leased directory. This is the webview backend's user-data
     /// directory (WebView2 appends its own `EBWebView` below it).
+    #[cfg(any(not(target_os = "macos"), test))]
     pub(crate) fn directory(&self) -> &Path {
         &self.directory
     }
@@ -524,6 +526,7 @@ impl ProfileSlot {
                 #[cfg(not(target_os = "macos"))]
                 let _ = index;
                 Ok(SlotAttempt::Acquired(Self {
+                    #[cfg(any(not(target_os = "macos"), test))]
                     directory: directory.to_path_buf(),
                     #[cfg(target_os = "macos")]
                     index,

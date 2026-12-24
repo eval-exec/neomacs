@@ -8,7 +8,9 @@
 //! pins the case that exposed the divergence; the second compares the port
 //! against the C library over representable dates, gaps and folds.
 
-use neovm_system::emacs_core::timefns::mktime::{MktimeError, mktime_local};
+#[cfg(target_os = "linux")]
+use neovm_system::emacs_core::timefns::mktime::MktimeError;
+use neovm_system::emacs_core::timefns::mktime::mktime_local;
 use neovm_system::emacs_core::timefns::with_tz_env;
 
 fn broken_down(

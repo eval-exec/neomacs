@@ -1815,12 +1815,12 @@ impl FontResolver {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn realized_fontset_cache_len(&self) -> usize {
         self.char_cache.lock().map(|cache| cache.len()).unwrap_or(0)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn entries_at_face_epoch(&self, epoch: u64) -> usize {
         let at = |fontset: &crate::font::fallback_order::FaceFontsetId| {
             fontset.frame != 0 && fontset.face_epoch == epoch

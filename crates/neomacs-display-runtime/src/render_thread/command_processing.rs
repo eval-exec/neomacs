@@ -115,6 +115,8 @@ impl RenderApp {
         command: ClipboardCommand,
         event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
     ) {
+        #[cfg(not(target_os = "linux"))]
+        let _ = event_loop_now;
         #[cfg(target_os = "linux")]
         if let Some(reader) = self
             .clipboard

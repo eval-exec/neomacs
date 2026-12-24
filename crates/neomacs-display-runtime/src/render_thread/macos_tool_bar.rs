@@ -36,7 +36,7 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSBitmapFormat, NSBitmapImageRep, NSCalibratedRGBColorSpace,
     NSEventModifierFlags, NSImage, NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode,
-    NSToolbarItem, NSToolbarSizeMode, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSToolbarItem, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString};
@@ -631,7 +631,7 @@ impl MacosToolBarHost {
             let delegate = NeomacsToolBarDelegate::new(mtm, frame_id, input_tx, modifier_policy);
             toolbar.setDisplayMode(NSToolbarDisplayMode::IconOnly);
             #[allow(deprecated)]
-            toolbar.setSizeMode(NSToolbarSizeMode::Small);
+            toolbar.setSizeMode(objc2_app_kit::NSToolbarSizeMode::Small);
             toolbar.setAllowsUserCustomization(false);
             toolbar.setAutosavesConfiguration(false);
             toolbar.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -773,11 +773,6 @@ impl MacosToolBarHost {
         }
         entry.toolbar.setVisible(true);
         entry.last_snapshot = snapshot;
-    }
-
-    #[cfg(not(feature = "gui-test-control"))]
-    pub(super) fn drain_test_commands(&mut self) -> Vec<()> {
-        Vec::new()
     }
 
     #[cfg(feature = "gui-test-control")]

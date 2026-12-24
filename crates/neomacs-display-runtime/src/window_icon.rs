@@ -20,10 +20,12 @@ pub(crate) struct RasterizedWindowIcon {
 }
 
 impl RasterizedWindowIcon {
+    #[cfg(target_os = "linux")]
     pub(crate) const fn width(&self) -> u32 {
         self.width
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) const fn height(&self) -> u32 {
         self.height
     }

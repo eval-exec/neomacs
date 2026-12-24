@@ -2,7 +2,9 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{fs, path::PathBuf, time::Duration};
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+use std::{fs, time::Duration};
 
 #[cfg(target_os = "linux")]
 fn apply_gpu_driver_environment(

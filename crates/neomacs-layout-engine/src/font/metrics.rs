@@ -2214,7 +2214,7 @@ impl FontMetricsService {
         self.realized_cache_epoch = self.realized_cache_epoch.wrapping_add(1);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn entries_at_face_epoch(&self, epoch: u64) -> usize {
         let at = |fontset: &crate::font::fallback_order::FaceFontsetId| {
             fontset.frame != 0 && fontset.face_epoch == epoch
@@ -2247,7 +2247,7 @@ impl FontMetricsService {
         chars + resolved + extents + clusters + self.font_resolver.entries_at_face_epoch(epoch)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn realized_fontset_cache_len(&self) -> usize {
         self.char_cache.len()
             + self.resolved_char_font_cache.len()
@@ -5142,7 +5142,7 @@ impl FontMetricsService {
     /// rule runs, and `compose-gstring-for-graphic` derives a lone mark's
     /// spacing advance from the ink box.  The values therefore must come
     /// from the glyph outline's bearing/advance, not from a shaped run.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn glyph_text_extents_for_realized_face_char(
         &mut self,
         ch: char,

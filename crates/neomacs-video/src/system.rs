@@ -445,12 +445,12 @@ impl VideoSystem {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn test_gpu(&self) -> &GpuVideoContext {
         &self.gpu
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn test_make_prepared_draw<'a>(
         &'a self,
         frame: &'a GpuVideoFrame,
@@ -458,7 +458,7 @@ impl VideoSystem {
         crate::PreparedVideoDraw::new_for_test(frame, self.retirement_gate.registry())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn test_stage_retired_frame(&mut self, frame: GpuVideoFrame) {
         let retired = self.retirement_gate.stage_or_retire(vec![frame]);
         if !retired.is_empty() {
@@ -466,7 +466,7 @@ impl VideoSystem {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn test_pending_retirements(&self) -> usize {
         self.retirement_gate.pending_len()
     }
@@ -1135,6 +1135,7 @@ impl<P: Platform> VideoSystemImpl<P> {
                 session.clock = Some(PlaybackClock::new(now, clock_state));
                 Some(VideoEvent::Ready { id, width, height })
             }
+            #[cfg(target_os = "linux")]
             BackendEvent::DecoderSelected { id, decoder } => {
                 self.sessions.get_mut(&id)?.diagnostics.decoder = Some(decoder);
                 None
@@ -1196,7 +1197,7 @@ impl<P: Platform> VideoSystemImpl<P> {
                 }
                 None
             }
-            #[cfg(any(target_os = "linux", test))]
+            #[cfg(target_os = "linux")]
             BackendEvent::FramesReplaced { id, count } => {
                 let session = self.sessions.get_mut(&id)?;
                 session.diagnostics.decoded_frames =

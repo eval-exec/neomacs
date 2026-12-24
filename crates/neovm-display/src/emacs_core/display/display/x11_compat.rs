@@ -20,6 +20,7 @@ pub(crate) enum X11Error {
     /// The display could not be opened.
     Connect(String),
     /// A request/reply failed after the connection was established.
+    #[cfg(target_os = "linux")]
     Protocol(String),
 }
 
@@ -28,6 +29,7 @@ impl X11Error {
     pub(crate) fn message(&self) -> String {
         match self {
             Self::Connect(detail) => format!("X connection to {detail} broken"),
+            #[cfg(target_os = "linux")]
             Self::Protocol(detail) => format!("X protocol error: {detail}"),
         }
     }

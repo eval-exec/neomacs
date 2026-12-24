@@ -18,6 +18,7 @@ pub(crate) enum WorkerCpuError {
 }
 
 impl WorkerCpu {
+    #[cfg(target_os = "linux")]
     #[doc(hidden)]
     pub const fn index(self) -> usize {
         self.0

@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::support::*;
+#[cfg(target_os = "linux")]
 use crate::fresh_build::production_capabilities::CargoCapability;
 use crate::*;
 

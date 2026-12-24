@@ -1,12 +1,19 @@
 use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
-#[cfg(not(target_os = "windows"))]
+#[cfg(any(
+    all(not(target_os = "windows"), not(target_os = "macos")),
+    all(target_os = "macos", test)
+))]
 use arboard::Clipboard;
 use crossbeam_channel::{Receiver, Sender};
+#[cfg(any(not(target_os = "macos"), test))]
 use neomacs_display_protocol::{
-    KnownTarget, SelectionAbsence, SelectionData, SelectionError, SelectionExistence,
-    SelectionOfferData, SelectionOperation, SelectionOwner, SelectionReply, SelectionRequest,
-    SelectionTarget, SelectionValue, TargetList,
+    KnownTarget, SelectionAbsence, SelectionData, SelectionTarget, SelectionValue, TargetList,
 };
+use neomacs_display_protocol::{
+    SelectionError, SelectionExistence, SelectionOfferData, SelectionOperation, SelectionOwner,
+    SelectionReply, SelectionRequest,
+};
+#[cfg(any(not(target_os = "macos"), test))]
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -36,6 +43,7 @@ const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_QUEUE_CAPACITY: usize = 32;
 /// How long an external selection request waits for the Lisp owner to
 /// reconvert a dynamic marker/overlay value.
+#[cfg(target_os = "linux")]
 const SELECTION_REFRESH_TIMEOUT: Duration = Duration::from_millis(750);
 
 /// Request the evaluator-side Lisp owner to reconvert a dynamic selection
@@ -50,6 +58,7 @@ impl SelectionRefreshClient {
         Self { input: Some(input) }
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn refresh(
         &self,
         selection: &ClipboardSelection,
@@ -120,7 +129,10 @@ trait ClipboardBackend: Send {
     fn poll(&mut self) {}
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(
+    all(not(target_os = "linux"), not(target_os = "macos")),
+    all(target_os = "macos", test)
+))]
 fn text_offer(text: Option<&str>) -> Result<Option<Arc<SelectionOfferData>>, SelectionError> {
     text.map(SelectionOfferData::text)
         .transpose()
@@ -137,10 +149,12 @@ fn transport_error(
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn selection_unsupported() -> SelectionError {
     SelectionError::Unsupported(neomacs_display_protocol::SelectionCapability::NamedSelections)
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn is_text_target(target: &SelectionTarget) -> bool {
     matches!(
         target.known(),
@@ -156,6 +170,7 @@ fn is_text_target(target: &SelectionTarget) -> bool {
     )
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn text_read_reply(read: text_policy::TextRead) -> SelectionReply {
     match read {
         text_policy::TextRead::Text(value) => SelectionReply::Data(value),
@@ -174,6 +189,7 @@ fn text_read_reply(read: text_policy::TextRead) -> SelectionReply {
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn text_read_existence(read: &text_policy::TextRead) -> SelectionExistence {
     match read {
         text_policy::TextRead::Text(_) => SelectionExistence::Present,
@@ -186,6 +202,7 @@ fn text_read_existence(read: &text_policy::TextRead) -> SelectionExistence {
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 pub(crate) fn local_value_from_entry(
     entry: &neomacs_display_protocol::SelectionOfferEntry,
     decoded_text: Option<&str>,
@@ -326,6 +343,7 @@ impl Drop for BackendWorker {
 /// The display's clipboard service.
 pub(crate) struct ClipboardService {
     route: ClipboardRoute,
+    #[cfg(target_os = "linux")]
     refresh: SelectionRefreshClient,
 }
 
@@ -340,9 +358,8 @@ impl ClipboardService {
             tracing::info!("Clipboard service using the native NSPasteboard backend");
             return Ok(Self {
                 route: ClipboardRoute::Backend(BackendWorker::start(
-                    macos_pasteboard::MacosPasteboardClipboard::new(refresh.clone())?,
+                    macos_pasteboard::MacosPasteboardClipboard::new(refresh)?,
                 )?),
-                refresh,
             });
         }
         #[cfg(not(target_os = "macos"))]
@@ -382,13 +399,17 @@ impl ClipboardService {
             }
 
             tracing::info!("Clipboard service using the arboard platform backend");
+            #[cfg(not(target_os = "linux"))]
+            let _ = refresh;
             Ok(Self {
                 route: ClipboardRoute::Backend(BackendWorker::start(ArboardClipboard::new()?)?),
+                #[cfg(target_os = "linux")]
                 refresh,
             })
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn selection_refresh(&self) -> SelectionRefreshClient {
         self.refresh.clone()
     }
@@ -440,6 +461,7 @@ impl ClipboardService {
             route: ClipboardRoute::Backend(
                 BackendWorker::start(backend).expect("clipboard worker should start"),
             ),
+            #[cfg(target_os = "linux")]
             refresh: SelectionRefreshClient::default(),
         }
     }
@@ -578,6 +600,7 @@ pub(crate) fn reject_command(command: ClipboardCommand, error: &SelectionError) 
 
 /// Process-local stand-in for a selection the platform clipboard does not
 /// expose. Keeps the full offered target set, not just text.
+#[cfg(any(not(target_os = "macos"), test))]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) enum PrivateSelection {
     /// Nobody owns the selection.
@@ -587,6 +610,7 @@ pub(crate) enum PrivateSelection {
     Owned(Arc<SelectionOfferData>),
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 impl PrivateSelection {
     pub(crate) fn store(&mut self, offer: Option<Arc<SelectionOfferData>>) {
         *self = match offer {
@@ -639,13 +663,13 @@ impl PrivateSelection {
 /// A repeat write is skipped only when the live OS sequence number still
 /// matches our last write (proving no external process modified the clipboard)
 /// AND the text is identical.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 #[derive(Debug, Default)]
 struct SequenceWriteCache<Seq, Val> {
     last: Option<(Seq, Val)>,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 impl<Seq: Copy + Eq, Val: Eq> SequenceWriteCache<Seq, Val> {
     fn is_unchanged<Q: ?Sized>(&self, current_seq: Option<Seq>, value: &Q) -> bool
     where
@@ -667,11 +691,12 @@ impl<Seq: Copy + Eq, Val: Eq> SequenceWriteCache<Seq, Val> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", test))]
 fn macos_pasteboard_change_count() -> Option<isize> {
     crate::render_thread::macos_pasteboard::pasteboard_change_count()
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 struct ArboardClipboard {
     /// Absent on Windows: the desktop clipboard has one owner, `w32select`.
     #[cfg(not(target_os = "windows"))]
@@ -680,7 +705,7 @@ struct ArboardClipboard {
     #[cfg(not(target_os = "linux"))]
     primary: PrivateSelection,
     /// Lossless `changeCount`-keyed dedup cache for macOS `NSPasteboard`.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", test))]
     macos_write_cache: SequenceWriteCache<isize, String>,
 }
 
@@ -689,6 +714,7 @@ fn windows_clipboard_owned_by_w32select(operation: SelectionOperation) -> Select
     transport_error(operation, "Windows clipboard is owned by w32select")
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 impl ArboardClipboard {
     fn new() -> Result<Self, String> {
         #[cfg(target_os = "windows")]
@@ -871,13 +897,18 @@ impl ArboardClipboard {
 }
 
 // Helper to convert a local reply into the word `text`'s return vocabulary.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(
+    all(not(target_os = "linux"), not(target_os = "macos")),
+    all(target_os = "macos", test)
+))]
 trait ReplyIntoTextRead {
-    #[cfg(not(target_os = "linux"))]
     fn into_text_read(self, selection: ClipboardSelection) -> text_policy::TextRead;
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(
+    all(not(target_os = "linux"), not(target_os = "macos")),
+    all(target_os = "macos", test)
+))]
 impl ReplyIntoTextRead for SelectionReply {
     fn into_text_read(self, _selection: ClipboardSelection) -> text_policy::TextRead {
         match self {
@@ -903,6 +934,7 @@ impl ReplyIntoTextRead for SelectionReply {
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 impl ClipboardBackend for ArboardClipboard {
     fn set(
         &mut self,

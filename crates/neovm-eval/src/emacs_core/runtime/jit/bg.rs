@@ -76,6 +76,7 @@ use crate::emacs_core::jit::RuntimeStateTieringExt;
 use crate::emacs_core::jit::feedback::RuntimeFeedbackExt;
 use neovm_value::intern::SymId;
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 mod affinity;
 mod queue;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -203,6 +204,7 @@ pub(crate) fn queue_insts_cap() -> u64 {
 pub(crate) const PENDING_CAP: usize = 512;
 
 /// `NEOVM_JIT_BG_NICE`: the workers' nice value (unset: the process's).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn worker_nice() -> Option<i32> {
     std::env::var("NEOVM_JIT_BG_NICE")
         .ok()
@@ -211,6 +213,7 @@ pub(crate) fn worker_nice() -> Option<i32> {
 
 /// `NEOVM_JIT_BG_AFFINITY=<cpu>[,<cpu>...]`: pin the workers (measurement).
 /// Returned CPU indices are validated for the platform's mask storage.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn worker_affinity() -> Option<Vec<affinity::WorkerCpu>> {
     let value = std::env::var("NEOVM_JIT_BG_AFFINITY").ok()?;
     match affinity::parse(&value) {
@@ -428,6 +431,7 @@ impl JobCell {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
     #[doc(hidden)]
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
@@ -1266,6 +1270,7 @@ pub(crate) fn enqueue(class: JobClass, payload: JobPayload) -> Result<(), JobPay
         payload,
         class,
         seq,
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         enqueued_at,
         cell: Arc::clone(&cell),
         insts,
@@ -1327,16 +1332,18 @@ pub(crate) static WORKER_STATS: WorkerStats = WorkerStats {
 };
 
 /// A test asked the next worker job to panic.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 static FORCED_PANIC: AtomicBool = AtomicBool::new(false);
 
 /// Whether the backend job starting now must panic (consumes the request;
 /// only a test makes one).
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn take_forced_panic() -> bool {
     FORCED_PANIC.swap(false, Ordering::Relaxed)
 }
 
 /// Make the next job a worker starts panic inside its backend (tests).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn force_backend_panic_for_test() {
     FORCED_PANIC.store(true, Ordering::Relaxed);
 }
@@ -1550,10 +1557,10 @@ thread_local! {
 }
 
 /// Jobs the workers took, in order: `(class, seq, cancelled)` (tests).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 static SERVED_TEST: Mutex<Vec<(JobClass, u64, bool)>> = Mutex::new(Vec::new());
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn note_served_for_test(class: JobClass, seq: u64, cancelled: bool) {
     SERVED_TEST
         .lock()
@@ -1562,7 +1569,7 @@ pub(crate) fn note_served_for_test(class: JobClass, seq: u64, cancelled: bool) {
 }
 
 /// Take the order the workers took jobs in (tests).
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn take_served_for_test() -> Vec<(JobClass, u64, bool)> {
     std::mem::take(&mut *SERVED_TEST.lock().unwrap_or_else(|p| p.into_inner()))
 }
@@ -1589,7 +1596,7 @@ pub(crate) fn in_line_insts_for_test() -> u64 {
 
 /// Cap the queue at `cap` jobs for pushes and admissions from this thread
 /// (tests only); `None` returns to the knob.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn force_queue_cap_for_test(cap: Option<usize>) {
     QUEUE_CAP_TEST.with(|c| c.set(cap));
 }

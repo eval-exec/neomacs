@@ -359,6 +359,7 @@ impl std::fmt::Debug for FontMaterializer {
 /// `hori_bearing_y`/`height` point down in FreeType's coordinate system;
 /// cairo's `y_bearing` is the negated top, which is what the ascent and
 /// descent formulas use.
+#[cfg(any(windows, target_os = "linux"))]
 fn text_extents_from_metrics(
     hori_bearing_x: i64,
     hori_bearing_y: i64,
