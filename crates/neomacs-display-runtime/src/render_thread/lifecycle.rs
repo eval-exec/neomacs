@@ -429,13 +429,15 @@ impl RenderApp {
                 let primary = self.frame_windows.primary_window().unwrap();
                 let (w, h) = primary.lifecycle.native_size();
                 let chrome = primary.lifecycle.chrome().clone();
-                let effective_backdrop_blur = chrome.effective_backdrop_blur(
+                let frame_blur_override = primary.render.compositor.current_frame.as_ref().map_or(
                     neomacs_display_protocol::FrameBackdropBlurOverride::Inherit,
+                    |frame| frame.backdrop_blur,
                 );
+                let effective_backdrop_blur = chrome.effective_backdrop_blur(frame_blur_override);
                 let pending_position = primary.pending_position();
                 let initial_background =
                     super::frame_windows::GuiFrameWindowState::effective_chrome_background(
-                        None,
+                        primary.render.compositor.current_frame.as_ref(),
                         chrome.initial_background,
                         primary.render.applied_frame_alpha,
                     );
