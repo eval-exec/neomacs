@@ -6337,3 +6337,274 @@ fn newer_partial_pixels_geometry_with_invalid_hop_boundary_falls_back_to_older_f
     assert_eq!(metrics.rows, 4, "4 lines between line 796 and line 800");
     assert!(metrics.height > 0);
 }
+
+#[test]
+fn incremental_replay_reuses_right_truncated_rows_on_scroll_and_bottom_edit() {
+    let mut text = String::new();
+    let mut line_starts = Vec::with_capacity(200);
+    for i in 0..200usize {
+        line_starts.push(text.chars().count() + 1);
+        text.push_str(&format!(
+            "line-{i:03} | {} END-{i:03}\n",
+            "abcdefghij0123456789".repeat(8)
+        ));
+    }
+    let start0 = line_starts[160];
+    let start1 = line_starts[162];
+    let pt0 = line_starts[175];
+
+    let (mut eval, frame_id, _buf_id, win_id) = incr_editing_frame(&text, 800, 500);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.eval_str(&format!(
+        "(progn
+           (setq truncate-lines t)
+           (setq auto-hscroll-mode nil)
+           (set-window-start (selected-window) {start0} t)
+           (goto-char {pt0}))"
+    ))
+    .expect("setup truncated buffer");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // 1. Pure scroll_replay across right-truncated rows (with right-arrow fringe bitmap).
+    eval.eval_str(&format!("(set-window-start (selected-window) {start1} t)"))
+        .expect("scroll forward");
+    warm.layout_frame_rust(&mut eval, frame_id);
+    let scroll_stats = warm.last_layout_stats();
+    assert_eq!(
+        scroll_stats.full_windows, 0,
+        "scroll_replay must reuse right-truncated rows instead of full rebuild"
+    );
+    assert!(
+        scroll_stats.reused_shifted_rows > 0,
+        "scroll_replay must shift and reuse unchanged truncated rows"
+    );
+
+    // 2. edit_scroll_replay: append a new line at EOB + shift window-start forward
+    // while keeping point visible in the viewport.
+    let start2 = line_starts[163];
+    eval.eval_str(&format!(
+        "(progn
+           (save-excursion
+             (goto-char (point-max))
+             (insert \"appended-live-output-line\\n\"))
+           (set-window-start (selected-window) {start2} t))"
+    ))
+    .expect("append and scroll");
+    warm.layout_frame_rust(&mut eval, frame_id);
+    let edit_scroll_stats = warm.last_layout_stats();
+    assert_eq!(
+        edit_scroll_stats.full_windows, 0,
+        "edit_scroll_replay must reuse unchanged right-truncated rows, got {edit_scroll_stats:?}"
+    );
+    let warm_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("warm snapshot")
+        .clone();
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    cold.layout_frame_rust(&mut eval, frame_id);
+    let cold_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("cold snapshot")
+        .clone();
+    assert_eq!(
+        warm_snap.rows, cold_snap.rows,
+        "edit_scroll_replay with truncated rows must match cold full layout"
+    );
+
+    // 3. edit_replay: edit inside the right-truncated tail of a visible row
+    // must still mark that row dirty (via `truncated_end_buffer_pos`) while
+    // reusing clean truncated rows above it, and match cold full layout.
+    let tail_edit_pos = line_starts[170] + 120;
+    eval.eval_str(&format!(
+        "(save-excursion
+           (goto-char {tail_edit_pos})
+           (insert \"\\nsplit-from-truncated-tail\"))"
+    ))
+    .expect("edit inside truncated tail");
+    warm.layout_frame_rust(&mut eval, frame_id);
+    let tail_edit_stats = warm.last_layout_stats();
+    assert_eq!(
+        tail_edit_stats.full_windows, 0,
+        "edit_replay must reuse clean right-truncated rows above the dirty truncated tail, got {tail_edit_stats:?}"
+    );
+    let warm_tail_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("warm tail snapshot")
+        .clone();
+    let mut cold_tail = crate::font::metrics::test_catalog::layout_engine();
+    cold_tail.layout_frame_rust(&mut eval, frame_id);
+    let cold_tail_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("cold tail snapshot")
+        .clone();
+    assert_eq!(
+        warm_tail_snap.rows, cold_tail_snap.rows,
+        "edit inside a right-truncated tail must match cold full layout"
+    );
+
+    // 4. edit_replay below-reuse: inserting text on a short line above reused
+    // right-truncated rows must shift `truncated_end_buffer_pos` on the reused
+    // suffix rows so the published snapshot matches cold full layout.
+    let short_line_pos = eval
+        .eval_str("(save-excursion (goto-char (window-start)) (forward-line 8) (point))")
+        .expect("short line pos")
+        .as_fixnum()
+        .expect("fixnum");
+    eval.eval_str(&format!(
+        "(save-excursion
+           (goto-char {short_line_pos})
+           (insert \"short-prefix-\"))"
+    ))
+    .expect("edit above truncated rows");
+    warm.layout_frame_rust(&mut eval, frame_id);
+    let warm_below_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("warm below snapshot")
+        .clone();
+    let mut cold_below = crate::font::metrics::test_catalog::layout_engine();
+    cold_below.layout_frame_rust(&mut eval, frame_id);
+    let cold_below_snap = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.redisplay_snapshot(win_id))
+        .expect("cold below snapshot")
+        .clone();
+    assert_eq!(
+        warm_below_snap.rows, cold_below_snap.rows,
+        "reused right-truncated rows below an edit must shift truncated_end_buffer_pos identically to cold full layout"
+    );
+}
+
+#[test]
+fn partial_dirty_text_extent_reuses_prefix_with_divergent_point_and_disjoint_eob_overlay_edit() {
+    let (text, line_starts) = build_ghostel_1500_lines();
+    let start0 = line_starts[1450];
+    let pt_old = line_starts[1460];
+
+    let (mut eval, frame_id, buf_id, win_id) = incr_editing_frame(&text, 1200, 823);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    apply_ghostel_props(&mut eval);
+    eval.eval_str(&format!(
+        "(progn
+           (setq truncate-lines t)
+           (setq auto-hscroll-mode nil)
+           (set-window-start (selected-window) {start0} t)
+           (goto-char {pt_old}))"
+    ))
+    .expect("setup");
+
+    let mut warm = crate::font::metrics::test_catalog::layout_engine();
+    warm.layout_frame_rust(&mut eval, frame_id);
+
+    // Simulate `ghostel--redraw-now`: append at EOB, move buffer point to EOB
+    // (while window-point has not yet been updated), and create/move an overlay
+    // strictly at EOB (disjoint from the clean prefix).
+    eval.eval_str(
+        "(progn
+           (goto-char (point-max))
+           (insert \"live-spinner-tick\\n\")
+           (let ((ov (make-overlay (point-max) (point-max))))
+             (overlay-put ov 'after-string \" \")))",
+    )
+    .expect("simulate ghostel redraw");
+
+    let body_width = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .shared_redisplay_snapshot(win_id)
+        .expect("published")
+        .regions
+        .text_body
+        .width as usize;
+    let req_end = eval
+        .buffer_manager()
+        .get(buf_id)
+        .expect("buf")
+        .point_max_lisp_char_pos();
+    let prefix = warm.query_partial_dirty_gui_text_extent_prefix(
+        &eval,
+        frame_id,
+        win_id,
+        buf_id,
+        neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+        req_end,
+        Some(body_width),
+        None,
+    );
+    assert!(
+        matches!(
+            prefix,
+            Some(crate::engine::retained_rows_query::PartialDirtyTextExtentPrefix::NeedsTail(_))
+        ),
+        "partial-dirty TextExtentGeometry must reuse clean prefix even when buffer point diverges from window point and a disjoint EOB overlay changed"
+    );
+
+    // End-to-end splice_if_still_valid check: full query_window_layout must
+    // succeed via spliced prefix+tail and match cold full layout.
+    let scope = neovm_core::window::WindowLayoutQueryScope::TextExtentGeometry {
+        buffer: buf_id,
+        start: neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+        end: req_end,
+        width: Some(body_width),
+        height: None,
+    };
+    let spliced = warm
+        .query_window_layout(&mut eval, frame_id, win_id, scope)
+        .expect("spliced TextExtentGeometry");
+    assert_eq!(
+        warm.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "end-to-end TextExtentGeometry query must reuse the spliced prefix rather than falling back"
+    );
+    let mut cold = crate::font::metrics::test_catalog::layout_engine();
+    let canonical = cold
+        .query_window_layout(&mut eval, frame_id, win_id, scope)
+        .expect("cold TextExtentGeometry");
+    assert_eq!(
+        spliced.geometry().expect("spliced geom").rows,
+        canonical.geometry().expect("cold geom").rows,
+        "spliced partial-dirty TextExtentGeometry with divergent point and EOB overlay must match cold"
+    );
+
+    // Fail-closed: adding a face-only overlay inside the prefix must decline reuse.
+    let prefix_ov_pos = line_starts[1452];
+    eval.eval_str(&format!(
+        "(let ((ov (make-overlay {prefix_ov_pos} {})))
+           (overlay-put ov 'face 'bold))",
+        prefix_ov_pos + 4
+    ))
+    .expect("add prefix face overlay");
+    let declined = warm.query_partial_dirty_gui_text_extent_prefix(
+        &eval,
+        frame_id,
+        win_id,
+        buf_id,
+        neovm_edit::buffer::LispCharPos1::new(start0 as i64),
+        req_end,
+        Some(body_width),
+        None,
+    );
+    assert!(
+        declined.is_none(),
+        "face overlay added inside prefix must fail closed when overlay_modified_tick changed"
+    );
+}

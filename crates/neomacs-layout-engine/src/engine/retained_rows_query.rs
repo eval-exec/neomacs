@@ -220,6 +220,7 @@ impl PendingTextExtentPrefixSplice {
         let post_current =
             evaluator.window_display_snapshot_freshness(self.frame, self.window, self.buffer_id)?;
         let post_face_remap = evaluator.buffer_face_remapping_alist_fingerprint(self.buffer_id);
+        let post_buffer_point = buffer.point_lisp_char_pos();
         if post_current.buffer.chars_modified_tick != self.pre_tail_chars_tick
             || post_current.buffer.overlay_modified_tick != self.pre_tail_overlay_tick
             || post_current.buffer.accessible_chars != self.pre_tail_accessible_chars
@@ -230,12 +231,17 @@ impl PendingTextExtentPrefixSplice {
             || post_current.display_vars != self.pre_tail_display_vars
             || post_face_remap != self.pre_tail_face_remapping_alist
             || post_current.window.hscroll != 0
-            || buffer.point_lisp_char_pos() != post_current.window.point
             || point_breaks_static_composition(
                 buffer,
                 recorded.window.point.to_char_pos(),
                 post_current.window.point.to_char_pos(),
             )
+            || (post_buffer_point != post_current.window.point
+                && point_breaks_static_composition(
+                    buffer,
+                    recorded.window.point.to_char_pos(),
+                    post_buffer_point.to_char_pos(),
+                ))
             || !recorded.matches_for_partial_dirty_prefix(&post_current)
             || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(self.buffer_id))
             || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
@@ -246,7 +252,18 @@ impl PendingTextExtentPrefixSplice {
         {
             return None;
         }
-        if !post_current.overlays_face_only {
+        let overlay_tick_changed =
+            recorded.buffer.overlay_modified_tick != post_current.buffer.overlay_modified_tick;
+        if overlay_tick_changed
+            && !base
+                .retained
+                .recorded_overlay_start_bound
+                .proves_no_overlay_before(self.tail_start)
+        {
+            return None;
+        }
+        if overlay_tick_changed || !post_current.overlays_face_only || !recorded.overlays_face_only
+        {
             let prefix_last = neovm_core::buffer::LispCharPos1::from_one_based_usize(
                 self.tail_start.to_char_pos().get(),
             );
@@ -842,8 +859,15 @@ impl LayoutEngine {
         let mut stopped_by_y_limit = false;
 
         for row in available {
-            let glyphs = retained.matrix.rows.get(usize::try_from(row.row).ok()?)?;
-            let row_start = row.start_buffer_pos?;
+            let Some(glyphs) = usize::try_from(row.row)
+                .ok()
+                .and_then(|idx| retained.matrix.rows.get(idx))
+            else {
+                break;
+            };
+            let Some(row_start) = row.start_buffer_pos else {
+                break;
+            };
             let _row_end = row.end_buffer_pos?;
             if row_start > end {
                 return None;
@@ -1146,13 +1170,19 @@ impl LayoutEngine {
         // `begv` and the `zv` narrowing tail invariant.
         let recorded = accepted.layout_freshness.as_ref()?;
         let current = evaluator.window_display_snapshot_freshness(frame, window, buffer_id)?;
+        let buffer_point = buffer.point_lisp_char_pos();
         if current.window.hscroll != 0
-            || buffer.point_lisp_char_pos() != current.window.point
             || point_breaks_static_composition(
                 buffer,
                 recorded.window.point.to_char_pos(),
                 current.window.point.to_char_pos(),
             )
+            || (buffer_point != current.window.point
+                && point_breaks_static_composition(
+                    buffer,
+                    recorded.window.point.to_char_pos(),
+                    buffer_point.to_char_pos(),
+                ))
             || !recorded.matches_for_partial_dirty_prefix(&current)
         {
             return None;
@@ -1196,12 +1226,20 @@ impl LayoutEngine {
                 .matrix
                 .rows
                 .get(usize::try_from(previous.row).ok()?)?;
+            let prev_next_start = if let Some(trunc_end) = previous.truncated_end_buffer_pos {
+                if previous_glyphs.continued {
+                    None
+                } else {
+                    trunc_end.to_char_pos().get().checked_add(1)
+                }
+            } else {
+                previous_glyphs.next_buffer_row_start()
+            };
             if previous_glyphs.continued
                 || previous_glyphs.ends_in_ellipsis
                 || previous_glyphs.ends_in_newline_from_string
-                || previous.truncated_end_buffer_pos.is_some()
-                || previous.end_source != neovm_core::window::DisplayRowEndSource::BufferNewline
-                || previous_glyphs.next_buffer_row_start() != Some(start.to_char_pos().get())
+                || !previous.end_source.is_buffer()
+                || prev_next_start != Some(start.to_char_pos().get())
             {
                 return None;
             }
@@ -1220,8 +1258,15 @@ impl LayoutEngine {
         let mut last_row_boxed = false;
 
         for row in available {
-            let glyphs = retained.matrix.rows.get(usize::try_from(row.row).ok()?)?;
-            let row_start = row.start_buffer_pos?;
+            let Some(glyphs) = usize::try_from(row.row)
+                .ok()
+                .and_then(|idx| retained.matrix.rows.get(idx))
+            else {
+                break;
+            };
+            let Some(row_start) = row.start_buffer_pos else {
+                break;
+            };
             if row_start >= end || row_start >= dirty_start_lisp {
                 break;
             }
@@ -1288,8 +1333,21 @@ impl LayoutEngine {
         {
             return None;
         }
-        // Prove no non-face overlay overlaps the reused prefix `[start, reached_end)`.
-        if !current.overlays_face_only {
+        // Prove no overlay overlaps the reused prefix `[start, reached_end)`.
+        // When `overlay_modified_tick` changed since `accepted` was recorded,
+        // we must prove BOTH that no overlay overlapped `[start, reached_end)`
+        // at commit time (catching deleted/moved prefix overlays) AND that no
+        // overlay overlaps it now (catching newly added/moved prefix overlays).
+        let overlay_tick_changed =
+            recorded.buffer.overlay_modified_tick != current.buffer.overlay_modified_tick;
+        if overlay_tick_changed
+            && !retained
+                .recorded_overlay_start_bound
+                .proves_no_overlay_before(reached_end)
+        {
+            return None;
+        }
+        if overlay_tick_changed || !current.overlays_face_only || !recorded.overlays_face_only {
             let prefix_last = neovm_core::buffer::LispCharPos1::from_one_based_usize(
                 reached_end.to_char_pos().get(),
             );

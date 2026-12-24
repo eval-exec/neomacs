@@ -932,6 +932,69 @@ impl RetainedWindowKey {
     }
 }
 
+/// Recorded overlay-start bound when a [`RetainedWindowMatrix`] was committed.
+///
+/// Used by partial-dirty prefix queries to prove that no overlay overlapped a
+/// reused leading prefix `[start, reached_end)` at commit time even when
+/// overlays later changed (e.g., an EOB cursor overlay moved or was deleted).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecordedOverlayStartBound {
+    /// Overlay state was not captured (e.g. synthetic or prepared matrix);
+    /// fail closed whenever `overlay_modified_tick` changed.
+    Unknown,
+    /// Buffer had zero overlays when this matrix was committed.
+    NoOverlays,
+    /// Every overlay in the buffer when this matrix was committed started at
+    /// or after this 1-based Lisp char position.
+    AllAtOrAfter(neovm_core::buffer::LispCharPos1),
+}
+
+impl RecordedOverlayStartBound {
+    pub(crate) fn capture(buffer: &neovm_core::buffer::Buffer) -> Self {
+        let overlays = buffer.overlays();
+        if overlays.is_empty() {
+            return Self::NoOverlays;
+        }
+        let mut min_start: Option<neovm_core::buffer::LispCharPos1> = None;
+        for overlay in overlays.overlays_in_gnu_lists_order() {
+            let Some(start_byte) = overlays.overlay_start_emacs_byte_pos(overlay) else {
+                return Self::Unknown;
+            };
+            let start_lisp = buffer
+                .emacs_byte_pos_to_char_pos_clamped(start_byte)
+                .to_lisp();
+            min_start = Some(match min_start {
+                Some(prev) => prev.min(start_lisp),
+                None => start_lisp,
+            });
+        }
+        match min_start {
+            Some(pos) => Self::AllAtOrAfter(pos),
+            None => Self::NoOverlays,
+        }
+    }
+
+    pub(crate) fn proves_no_overlay_before(self, limit: neovm_core::buffer::LispCharPos1) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::NoOverlays => true,
+            Self::AllAtOrAfter(min_start) => min_start >= limit,
+        }
+    }
+
+    /// Conservatively combine two overlay-start bounds (for example when a
+    /// scroll replay carries retained rows from an earlier generation while
+    /// remeasuring rows affected by changed face overlays).
+    pub(crate) fn combine_conservative(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            (Self::NoOverlays, rhs) => rhs,
+            (lhs, Self::NoOverlays) => lhs,
+            (Self::AllAtOrAfter(a), Self::AllAtOrAfter(b)) => Self::AllAtOrAfter(a.min(b)),
+        }
+    }
+}
+
 /// One window's retained layout, owned across cycles by `LayoutEngine`.
 ///
 /// Committed at the accepted `break` only — never on a retry-loop `continue`
@@ -971,6 +1034,10 @@ pub struct RetainedWindowMatrix {
     /// renders the same buffer and resets the accumulator in between, this tick
     /// advances and damage-based replays decline safely.
     pub(crate) unchanged_modified_tick: Option<i64>,
+    /// Earliest overlay start position when this matrix was committed, so
+    /// partial-dirty prefix queries can soundly prove overlay disjointness
+    /// across overlay edits (including overlay deletions/moves).
+    pub(crate) recorded_overlay_start_bound: RecordedOverlayStartBound,
     /// Whether the chrome this matrix carries displayed `%c` / `%C`. GNU's
     /// `w->column_number_displayed`; a column is the one point-dependent
     /// construct the same-row precondition does not pin, so chrome that shows
@@ -2580,6 +2647,7 @@ impl RetainedWindowMatrix {
             if (row.left_fringe_bitmap.is_some() || row.right_fringe_bitmap.is_some())
                 && row.displays_text
                 && !same_origin_projection
+                && !self.row_has_only_invariant_right_truncation_fringe(idx, row)
             {
                 return None;
             }
@@ -2737,12 +2805,14 @@ impl RetainedWindowMatrix {
                         return None;
                     }
                     if let Some(buffer) = live_buffer
-                        && !Self::row_ends_at_live_buffer_newline(last_row, buffer)
+                        && !self.row_ends_at_live_buffer_newline_for_matrix_row(
+                            last_idx, last_row, buffer,
+                        )
                     {
                         return None;
                     }
                 }
-                last_row.end_charpos as i64 + 1
+                self.next_buffer_row_start_for_matrix_row(last_idx, last_row)? as i64
             }
         };
         if vscroll_shift.is_some() && projected_y.is_none() {
@@ -2922,10 +2992,71 @@ impl RetainedWindowMatrix {
         buffer.char_at_emacs_byte_pos(byte) == Some('\n')
     }
 
+    fn truncated_end_for_row(
+        &self,
+        matrix_row_idx: usize,
+    ) -> Option<neovm_core::buffer::LispCharPos1> {
+        self.display_snapshot
+            .rows
+            .iter()
+            .find(|snap| snap.row == matrix_row_idx as i64)
+            .and_then(|snap| snap.truncated_end_buffer_pos)
+    }
+
+    /// True when `row` carries only a right-truncation fringe arrow on a
+    /// non-continued, non-left-truncated, LTR text row (`truncate-lines = t`).
+    /// That bitmap depends solely on the row's own text and window width, so
+    /// vertical scroll shifts and edits strictly below the row leave it
+    /// invariant (GNU `draw_window_fringes`, `src/fringe.c:1220-1308`).
+    fn row_has_only_invariant_right_truncation_fringe(
+        &self,
+        matrix_row_idx: usize,
+        row: &GlyphRow,
+    ) -> bool {
+        row.left_fringe_bitmap.is_none()
+            && !row.continued
+            && !row.truncated_left
+            && !row.reversed_p
+            && self.truncated_end_for_row(matrix_row_idx).is_some()
+    }
+
+    fn next_buffer_row_start_for_matrix_row(
+        &self,
+        matrix_row_idx: usize,
+        row: &GlyphRow,
+    ) -> Option<usize> {
+        if let Some(trunc_end) = self.truncated_end_for_row(matrix_row_idx) {
+            if row.continued {
+                return None;
+            }
+            trunc_end.to_char_pos().get().checked_add(1)
+        } else {
+            row.next_buffer_row_start()
+        }
+    }
+
+    fn row_ends_at_live_buffer_newline_for_matrix_row(
+        &self,
+        matrix_row_idx: usize,
+        row: &GlyphRow,
+        buffer: &neovm_core::buffer::Buffer,
+    ) -> bool {
+        if let Some(trunc_end) = self.truncated_end_for_row(matrix_row_idx) {
+            if row.continued {
+                return false;
+            }
+            let byte = buffer.char_pos_to_emacs_byte_pos_clamped(trunc_end.to_char_pos());
+            buffer.char_at_emacs_byte_pos(byte) == Some('\n')
+        } else {
+            Self::row_ends_at_live_buffer_newline(row, buffer)
+        }
+    }
+
     /// True when retained row `matrix_row_idx` ends cleanly on a literal
-    /// buffer newline (no continuation, no right truncation, no ellipsis, no
-    /// string-supplied newline), so `next_buffer_row_start()` is the exact
-    /// source boundary of the following display line.
+    /// buffer newline (no continuation, no ellipsis, no string-supplied
+    /// newline; including right-truncated rows whose terminator is recorded in
+    /// `truncated_end_buffer_pos`), so `next_buffer_row_start_for_matrix_row`
+    /// is the exact source boundary of the following display line.
     fn row_has_clean_buffer_newline_boundary(&self, matrix_row_idx: usize, row: &GlyphRow) -> bool {
         if row.continued || row.ends_in_ellipsis || row.ends_in_newline_from_string {
             return false;
@@ -2935,8 +3066,11 @@ impl RetainedWindowMatrix {
             .iter()
             .find(|snap| snap.row == matrix_row_idx as i64)
             .is_some_and(|snap| {
-                snap.end_source == neovm_core::window::DisplayRowEndSource::BufferNewline
-                    && snap.truncated_end_buffer_pos.is_none()
+                if snap.truncated_end_buffer_pos.is_some() {
+                    snap.end_source.is_buffer()
+                } else {
+                    snap.end_source == neovm_core::window::DisplayRowEndSource::BufferNewline
+                }
             })
     }
 
@@ -3056,6 +3190,7 @@ impl RetainedWindowMatrix {
             }
             if (row.left_fringe_bitmap.is_some() || row.right_fringe_bitmap.is_some())
                 && row.displays_text
+                && !self.row_has_only_invariant_right_truncation_fringe(idx, row)
             {
                 return None;
             }
@@ -3074,14 +3209,18 @@ impl RetainedWindowMatrix {
         if s > 0 {
             let (prev_idx, prev_row) = body[s - 1];
             if !self.row_has_clean_buffer_newline_boundary(prev_idx, prev_row)
-                || prev_row.next_buffer_row_start() != Some(curr.window_start as usize)
+                || self.next_buffer_row_start_for_matrix_row(prev_idx, prev_row)
+                    != Some(curr.window_start as usize)
             {
                 return None;
             }
         }
         let row_extent_end = |index: usize| -> i64 {
-            let row = body[index].1;
-            let end = row.end_charpos as i64;
+            let (matrix_idx, row) = body[index];
+            let mut end = row.end_charpos as i64;
+            if let Some(trunc_end) = self.truncated_end_for_row(matrix_idx) {
+                end = end.max(trunc_end.to_char_pos().get() as i64);
+            }
             if row.ends_at_zv && row.displays_text {
                 return end.max(self.key.buffer_size);
             }
@@ -3165,7 +3304,7 @@ impl RetainedWindowMatrix {
         if last_row.ends_at_zv || !self.row_has_clean_buffer_newline_boundary(last_idx, last_row) {
             return None;
         }
-        let expected_next_start = last_row.next_buffer_row_start()?;
+        let expected_next_start = self.next_buffer_row_start_for_matrix_row(last_idx, last_row)?;
         let walk_start_pos = match body.get(reuse_end) {
             Some((_, next_row)) => {
                 if next_row.start_charpos != expected_next_start {
@@ -3174,11 +3313,12 @@ impl RetainedWindowMatrix {
                 next_row.start_charpos as i64
             }
             None => {
-                // Verify `last_row.end_charpos` is a real newline in the live
-                // buffer so neither a right-truncated tail nor an invisible /
-                // replaced suffix past `end_charpos` can be skipped or double-walked.
-                let ends_at_real_newline = live_buffer
-                    .is_some_and(|buffer| Self::row_ends_at_live_buffer_newline(last_row, buffer));
+                // Verify `last_row` ends at a real newline in the live buffer
+                // so neither an invisible / replaced suffix past its end nor a
+                // partial truncation can be skipped or double-walked.
+                let ends_at_real_newline = live_buffer.is_some_and(|buffer| {
+                    self.row_ends_at_live_buffer_newline_for_matrix_row(last_idx, last_row, buffer)
+                });
                 if !ends_at_real_newline {
                     return None;
                 }
@@ -3297,6 +3437,7 @@ impl RetainedWindowMatrix {
             // and carry real ZV bounds, so they reuse like the placeholder.
             if (row.left_fringe_bitmap.is_some() || row.right_fringe_bitmap.is_some())
                 && row.displays_text
+                && !self.row_has_only_invariant_right_truncation_fringe(idx, row)
             {
                 return None;
             }
@@ -3321,8 +3462,11 @@ impl RetainedWindowMatrix {
         // string otherwise left the string's row "clean", reused it verbatim
         // and walked the next row from the wrong matrix index.
         let row_extent_end = |index: usize| -> i64 {
-            let row = body[index].1;
-            let end = row.end_charpos as i64;
+            let (matrix_idx, row) = body[index];
+            let mut end = row.end_charpos as i64;
+            if let Some(trunc_end) = self.truncated_end_for_row(matrix_idx) {
+                end = end.max(trunc_end.to_char_pos().get() as i64);
+            }
             if row.ends_at_zv && row.displays_text {
                 return end.max(self.key.buffer_size);
             }
@@ -3668,6 +3812,7 @@ impl RetainedWindowMatrix {
                     let mut snap = snap.clone();
                     snap.start_buffer_pos = snap.start_buffer_pos.map(shift);
                     snap.end_buffer_pos = snap.end_buffer_pos.map(shift);
+                    snap.truncated_end_buffer_pos = snap.truncated_end_buffer_pos.map(shift);
                     reused_row_snapshots.push(snap);
                 }
                 for point in self
