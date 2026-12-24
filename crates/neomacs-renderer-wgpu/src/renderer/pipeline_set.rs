@@ -14,6 +14,8 @@ use std::num::NonZeroUsize;
 use strum::{EnumCount, IntoEnumIterator};
 
 use super::super::image_cache::ImageCache;
+#[cfg(feature = "video")]
+use super::resources::VideoPipelines;
 use super::{GlyphCoverageMask, Pipelines, background_blend};
 use crate::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
 
@@ -112,11 +114,12 @@ impl RenderPipelineSet {
             crossfade_add: take(PipelineSlot::CrossfadeAdd),
             picture_interpolate: take(PipelineSlot::PictureInterpolate),
             #[cfg(feature = "video")]
-            bi_planar_video: take(PipelineSlot::BiPlanarVideo),
-            #[cfg(feature = "video")]
-            packed_video_copy: take(PipelineSlot::PackedVideoCopy),
-            #[cfg(feature = "video")]
-            bi_planar_video_copy: take(PipelineSlot::BiPlanarVideoCopy),
+            video: VideoPipelines {
+                bi_planar_video: take(PipelineSlot::BiPlanarVideo),
+                packed_video_copy: take(PipelineSlot::PackedVideoCopy),
+                bi_planar_video_copy: take(PipelineSlot::BiPlanarVideoCopy),
+                stencil_bi_planar_video: take(PipelineSlot::StencilBiPlanarVideo),
+            },
             opaque_image: take(PipelineSlot::OpaqueImage),
             stencil_background_rect: take(PipelineSlot::StencilBackgroundRect),
             stencil_background_rounded_rect: take(PipelineSlot::StencilBackgroundRoundedRect),
@@ -126,8 +129,6 @@ impl RenderPipelineSet {
             stencil_grayscale_glyph: take(PipelineSlot::StencilGrayscaleGlyph),
             stencil_subpixel_glyph: take(PipelineSlot::StencilSubpixelGlyph),
             stencil_image: take(PipelineSlot::StencilImage),
-            #[cfg(feature = "video")]
-            stencil_bi_planar_video: take(PipelineSlot::StencilBiPlanarVideo),
             stencil_opaque_image: take(PipelineSlot::StencilOpaqueImage),
             stencil_write: take(PipelineSlot::StencilWrite),
         };
@@ -137,7 +138,7 @@ impl RenderPipelineSet {
             glyph_bind_group_layout: inputs.glyph_bind_group_layout,
             image_bind_group_layout: inputs.image_bind_group_layout,
             #[cfg(feature = "video")]
-            bi_planar_bind_group_layout: inputs.bi_planar_bind_group_layout,
+            bi_planar_bind_group_layout: inputs.video.bi_planar_bind_group_layout,
             pipelines,
             styled_borders,
         }
@@ -817,6 +818,36 @@ impl Drop for Claim<'_, '_> {
     }
 }
 
+#[cfg(feature = "video")]
+struct VideoPipelineInputs {
+    bi_planar_bind_group_layout: wgpu::BindGroupLayout,
+    bi_planar_video_shader: wgpu::ShaderModule,
+    bi_planar_video_pipeline_layout: wgpu::PipelineLayout,
+}
+
+#[cfg(feature = "video")]
+impl VideoPipelineInputs {
+    fn new(device: &wgpu::Device, uniform_layout: &wgpu::BindGroupLayout) -> Self {
+        let bi_planar_bind_group_layout =
+            neomacs_video::VideoSamplingResources::create_bi_planar_bind_group_layout(device);
+        let bi_planar_video_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Bi-planar Video Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/video_biplanar.wgsl").into()),
+        });
+        let bi_planar_video_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Bi-planar Video Pipeline Layout"),
+                bind_group_layouts: &[Some(uniform_layout), Some(&bi_planar_bind_group_layout)],
+                immediate_size: 0,
+            });
+        Self {
+            bi_planar_bind_group_layout,
+            bi_planar_video_shader,
+            bi_planar_video_pipeline_layout,
+        }
+    }
+}
+
 /// The shaders, layouts and fixed states the pipelines share.
 struct PipelineInputs<'device> {
     device: &'device wgpu::Device,
@@ -824,20 +855,16 @@ struct PipelineInputs<'device> {
     uniform_layout: wgpu::BindGroupLayout,
     glyph_bind_group_layout: wgpu::BindGroupLayout,
     image_bind_group_layout: wgpu::BindGroupLayout,
-    #[cfg(feature = "video")]
-    bi_planar_bind_group_layout: wgpu::BindGroupLayout,
     rect_shader: wgpu::ShaderModule,
     rounded_rect_shader: wgpu::ShaderModule,
     glyph_shader: wgpu::ShaderModule,
     coverage_glyph_shader: wgpu::ShaderModule,
     image_shader: wgpu::ShaderModule,
-    #[cfg(feature = "video")]
-    bi_planar_video_shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
     glyph_pipeline_layout: wgpu::PipelineLayout,
     image_pipeline_layout: wgpu::PipelineLayout,
     #[cfg(feature = "video")]
-    bi_planar_video_pipeline_layout: wgpu::PipelineLayout,
+    video: VideoPipelineInputs,
     /// Content pipelines pass only where stencil == reference.
     stencil_read_state: wgpu::DepthStencilState,
 }
@@ -922,20 +949,7 @@ impl<'device> PipelineInputs<'device> {
                 immediate_size: 0,
             });
         #[cfg(feature = "video")]
-        let bi_planar_bind_group_layout =
-            neomacs_video::VideoSamplingResources::create_bi_planar_bind_group_layout(device);
-        #[cfg(feature = "video")]
-        let bi_planar_video_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Bi-planar Video Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/video_biplanar.wgsl").into()),
-        });
-        #[cfg(feature = "video")]
-        let bi_planar_video_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Bi-planar Video Pipeline Layout"),
-                bind_group_layouts: &[Some(&uniform_layout), Some(&bi_planar_bind_group_layout)],
-                immediate_size: 0,
-            });
+        let video = VideoPipelineInputs::new(device, &uniform_layout);
         let stencil_read_state = wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Stencil8,
             depth_write_enabled: Some(false),
@@ -964,20 +978,16 @@ impl<'device> PipelineInputs<'device> {
             uniform_layout,
             glyph_bind_group_layout,
             image_bind_group_layout,
-            #[cfg(feature = "video")]
-            bi_planar_bind_group_layout,
             rect_shader,
             rounded_rect_shader,
             glyph_shader,
             coverage_glyph_shader,
             image_shader,
-            #[cfg(feature = "video")]
-            bi_planar_video_shader,
             pipeline_layout,
             glyph_pipeline_layout,
             image_pipeline_layout,
             #[cfg(feature = "video")]
-            bi_planar_video_pipeline_layout,
+            video,
             stencil_read_state,
         }
     }
@@ -1078,8 +1088,8 @@ impl<'device> PipelineInputs<'device> {
             #[cfg(feature = "video")]
             PipelineKind::BiPlanarVideo { stencil } => super::create_bi_planar_video_pipeline(
                 self.device,
-                &self.bi_planar_video_shader,
-                &self.bi_planar_video_pipeline_layout,
+                &self.video.bi_planar_video_shader,
+                &self.video.bi_planar_video_pipeline_layout,
                 self.target_format,
                 self.stencil_read_state_for(stencil),
                 recipe.label,
@@ -1095,8 +1105,8 @@ impl<'device> PipelineInputs<'device> {
             #[cfg(feature = "video")]
             PipelineKind::BiPlanarVideoCopy => super::create_video_copy_pipeline(
                 self.device,
-                &self.bi_planar_video_shader,
-                &self.bi_planar_video_pipeline_layout,
+                &self.video.bi_planar_video_shader,
+                &self.video.bi_planar_video_pipeline_layout,
                 crate::video_cache::VIDEO_CHANNEL_FORMAT,
                 recipe.label,
             ),

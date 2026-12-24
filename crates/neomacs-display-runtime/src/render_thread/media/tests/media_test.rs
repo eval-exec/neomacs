@@ -1,8 +1,9 @@
 use super::*;
-use crate::core::frame_glyphs::FrameGlyphBuffer;
-use crate::core::types::Color;
+use crate::core::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
+use crate::core::types::{Color, DisplayWindowId, Rect};
 use crate::terminal::content::{RenderCell, RenderCursor, TerminalContent};
 use rio_vt::crosswords::style::StyleFlags as CellFlags;
+use std::collections::HashMap;
 
 #[test]
 fn terminal_glyph_expansion_uses_frame_metrics() {

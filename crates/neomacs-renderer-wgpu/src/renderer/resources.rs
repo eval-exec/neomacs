@@ -13,6 +13,14 @@ use super::gpu_budget::UnpooledTexture;
 use super::snapshot_pool::SnapshotSize;
 use crate::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
 
+#[cfg(feature = "video")]
+pub(crate) struct VideoPipelines {
+    pub(crate) bi_planar_video: wgpu::RenderPipeline,
+    pub(crate) packed_video_copy: wgpu::RenderPipeline,
+    pub(crate) bi_planar_video_copy: wgpu::RenderPipeline,
+    pub(crate) stencil_bi_planar_video: wgpu::RenderPipeline,
+}
+
 /// All render pipelines. The `stencil_*` variants are identical to their base
 /// counterparts except for stencil state; they draw only where the stencil
 /// buffer was written (child frame rounded-corner clipping).
@@ -37,11 +45,7 @@ pub(crate) struct Pipelines {
     pub(crate) crossfade_add: wgpu::RenderPipeline,
     pub(super) picture_interpolate: wgpu::RenderPipeline,
     #[cfg(feature = "video")]
-    pub(crate) bi_planar_video: wgpu::RenderPipeline,
-    #[cfg(feature = "video")]
-    pub(crate) packed_video_copy: wgpu::RenderPipeline,
-    #[cfg(feature = "video")]
-    pub(crate) bi_planar_video_copy: wgpu::RenderPipeline,
+    pub(crate) video: VideoPipelines,
     pub(crate) opaque_image: wgpu::RenderPipeline,
     pub(crate) stencil_background_rect: wgpu::RenderPipeline,
     pub(crate) stencil_background_rounded_rect: wgpu::RenderPipeline,
@@ -51,8 +55,6 @@ pub(crate) struct Pipelines {
     pub(crate) stencil_grayscale_glyph: wgpu::RenderPipeline,
     pub(crate) stencil_subpixel_glyph: wgpu::RenderPipeline,
     pub(crate) stencil_image: wgpu::RenderPipeline,
-    #[cfg(feature = "video")]
-    pub(crate) stencil_bi_planar_video: wgpu::RenderPipeline,
     pub(crate) stencil_opaque_image: wgpu::RenderPipeline,
     pub(crate) stencil_write: wgpu::RenderPipeline,
 }
