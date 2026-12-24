@@ -62,6 +62,17 @@ impl GlyphHandles {
     }
 }
 
+/// How text glyph coverage masks blend onto the render target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextBlendMode {
+    /// Follow `frame_glyphs.background_alpha` (opaque `grayscale_glyph` / LCD
+    /// `subpixel_glyph` when `background_alpha == 1.0`, `transparent_glyph` otherwise).
+    FromFrame,
+    /// Force grayscale alpha-blended coverage (`transparent_glyph`) with zero
+    /// baked face background so labels composite cleanly over frosted glass.
+    TransparentOverlay,
+}
+
 /// Per-pass glyph vertex batches keyed by atlas entry, split by pipeline,
 /// together with the ordered text/media draw segments for left-to-right row
 /// painting.
@@ -110,6 +121,7 @@ impl WgpuRenderer {
                 ctx.params,
                 want_overlay,
                 collect_debug_bounds,
+                TextBlendMode::FromFrame,
                 glyph_atlas,
                 seen_single_keys,
                 seen_composed_keys,
@@ -134,6 +146,7 @@ impl WgpuRenderer {
             self.draw_text_and_media_segments(
                 ctx,
                 want_overlay,
+                TextBlendMode::FromFrame,
                 glyph_atlas,
                 &batches,
                 stats,
@@ -167,6 +180,7 @@ impl WgpuRenderer {
             ctx.params,
             true,
             false,
+            TextBlendMode::TransparentOverlay,
             glyph_atlas,
             &mut seen_single_keys,
             &mut seen_composed_keys,
@@ -178,6 +192,7 @@ impl WgpuRenderer {
             self.draw_text_and_media_segments(
                 ctx,
                 true,
+                TextBlendMode::TransparentOverlay,
                 glyph_atlas,
                 &batches,
                 &mut stats,
@@ -196,11 +211,13 @@ impl WgpuRenderer {
     /// everything else tessellates through the atlas as before. Assembly is
     /// per-row in glyph order, so the output is byte-identical to a full
     /// tessellation of the same frame.
+    #[allow(clippy::too_many_arguments)]
     fn build_text_glyph_batches(
         &mut self,
         params: &FrameParams<'_>,
         want_overlay: bool,
         collect_debug_bounds: bool,
+        blend_mode: TextBlendMode,
         glyph_atlas: &mut WgpuGlyphAtlas,
         seen_single_keys: &mut HashSet<GlyphKey>,
         seen_composed_keys: &mut HashSet<ComposedGlyphKey>,
@@ -238,8 +255,9 @@ impl WgpuRenderer {
             })
             .map(|chunk| chunk.key)
             .collect::<HashSet<_>>();
-        let enable_subpixel =
-            glyph_atlas.subpixel_enabled() && frame_glyphs.background_alpha == 1.0;
+        let enable_subpixel = matches!(blend_mode, TextBlendMode::FromFrame)
+            && glyph_atlas.subpixel_enabled()
+            && frame_glyphs.background_alpha == 1.0;
         let ctx = row_reuse::ReusePassCtx {
             damage: params.row_damage,
             scale_bits: self.scale_factor.to_bits(),
@@ -349,7 +367,11 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                 ..
             } = glyph
             {
-                if row_role.is_chrome() != want_overlay {
+                if !self
+                    .params
+                    .mode_line_chrome
+                    .matches_role(*row_role, want_overlay)
+                {
                     continue;
                 }
 
@@ -829,6 +851,7 @@ impl WgpuRenderer {
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
         want_overlay: bool,
+        blend_mode: TextBlendMode,
         glyph_atlas: &mut WgpuGlyphAtlas,
         batches: &TextGlyphBatches,
         stats: &mut GlyphRenderStats,
@@ -985,6 +1008,7 @@ impl WgpuRenderer {
                     self.draw_text_segment(
                         ctx,
                         background_alpha,
+                        blend_mode,
                         glyph_atlas,
                         mask_data,
                         mask_upload.as_ref(),
@@ -1017,6 +1041,7 @@ impl WgpuRenderer {
         &self,
         ctx: &mut FramePassCtx<'_, '_>,
         background_alpha: f32,
+        blend_mode: TextBlendMode,
         glyph_atlas: &WgpuGlyphAtlas,
         mask_data: &[(AnyAtlasEntry, [CoverageGlyphVertex; 6])],
         mask_upload: Option<&super::dynamic_buffer::VertexUpload>,
@@ -1031,13 +1056,16 @@ impl WgpuRenderer {
     ) {
         let render_pass = &mut ctx.pass;
 
-        // Draw grayscale coverage with the same foreground/background contract as LCD masks.
-        // Batch consecutive glyphs sharing the same atlas page.
+        // Draw grayscale coverage with the same foreground/background contract as LCD masks,
+        // except `TransparentOverlay` which alpha-blends directly onto frosted glass without
+        // painting the glyph's old opaque face background.
         if !mask_range.is_empty() {
-            render_pass.set_pipeline(if background_alpha == 1.0 {
-                &self.pipelines.grayscale_glyph
-            } else {
+            let use_transparent_pipeline =
+                matches!(blend_mode, TextBlendMode::TransparentOverlay) || background_alpha != 1.0;
+            render_pass.set_pipeline(if use_transparent_pipeline {
                 &self.pipelines.transparent_glyph
+            } else {
+                &self.pipelines.grayscale_glyph
             });
             if let Some(upload) = mask_upload {
                 render_pass.set_vertex_buffer(0, self.arenas.coverage.slice(upload));
@@ -1155,7 +1183,11 @@ impl WgpuRenderer {
                     ..
                 } = glyph
                 {
-                    if row_role.is_chrome() != want_overlay {
+                    if !ctx
+                        .params
+                        .mode_line_chrome
+                        .matches_role(*row_role, want_overlay)
+                    {
                         continue;
                     }
 
@@ -1358,7 +1390,11 @@ impl WgpuRenderer {
                     ..
                 } = glyph
                 {
-                    if row_role.is_chrome() != want_overlay {
+                    if !ctx
+                        .params
+                        .mode_line_chrome
+                        .matches_role(*row_role, want_overlay)
+                    {
                         continue;
                     }
                     for paint in ctx.params.pointer_override.face_paints(
@@ -1557,7 +1593,11 @@ impl WgpuRenderer {
             let pass_spans: Vec<usize> = box_spans
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.row_role.is_chrome() == want_overlay)
+                .filter(|(_, s)| {
+                    ctx.params
+                        .mode_line_chrome
+                        .matches_role(s.row_role, want_overlay)
+                })
                 .map(|(i, _)| i)
                 .collect();
 

@@ -588,14 +588,6 @@ impl KawaseBlurPlan {
         //   level 5 covers ~64px+
         let log2_span = (r / 2.0).max(1.0).log2();
         let desired_levels = (log2_span.floor() as usize + 1).clamp(1, MAX_KAWASE_LEVELS);
-        let frac = (log2_span - log2_span.floor()).clamp(0.0, 1.0);
-        // Smooth fractional spread keeps effective PSF continuous across level
-        // transitions (Marius Bjørge / Hyprland continuous Kawase tuning).
-        let base_offset = if r < 2.0 {
-            (r * 0.5).clamp(0.25, 1.0)
-        } else {
-            0.5 + frac * 1.0
-        };
 
         let mut levels = Vec::with_capacity(desired_levels);
         let mut w = source_width.get();
@@ -613,6 +605,24 @@ impl KawaseBlurPlan {
                 break;
             }
         }
+
+        // Smooth fractional spread keeps effective PSF continuous across every
+        // level boundary (r = 2, 4, 8, 16, 32) and strictly increasing after
+        // reaching the 5-level pyramid cap (or a 1x1 tiny-surface clamp):
+        //   r = 1.99 -> 1 level,  offset ~0.498
+        //   r = 2.00 -> 1 level,  offset  0.500
+        //   r = 3.99 -> 1 level,  offset ~1.496
+        //   r = 4.00 -> 2 levels, offset  0.500
+        //   r = 32.0 -> 5 levels, offset  0.500
+        //   r = 63.9 -> 5 levels, offset ~1.498
+        //   r = 64.0 -> 5 levels, offset  1.500
+        //   r = 128  -> 5 levels, offset  2.500
+        let actual_level_idx = levels.len().saturating_sub(1) as f32;
+        let base_offset = if r < 2.0 {
+            (r * 0.25).clamp(0.125, 0.5)
+        } else {
+            0.5 + (log2_span - actual_level_idx).max(0.0)
+        };
 
         Self {
             levels,

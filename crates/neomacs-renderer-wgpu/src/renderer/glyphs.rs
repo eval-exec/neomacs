@@ -1623,6 +1623,40 @@ impl WgpuRenderer {
         pointer_selection: Option<PointerAppearanceSelection>,
         row_damage: Option<&super::row_reuse::FrameRowDamage>,
     ) {
+        self.render_frame_glyphs_with_mode_line_pass(
+            view,
+            frame_glyphs,
+            glyph_atlas,
+            mapping,
+            cursor_visible,
+            animated_cursor,
+            hovered_scroll_bar,
+            background_gradient,
+            pointer_selection,
+            row_damage,
+            super::frame_pass::ModeLineChromePass::Inline,
+        );
+    }
+
+    /// Render frame glyphs while explicitly controlling whether `ModeLine`
+    /// overlay chrome is painted inline or deferred until after the GPU Dual
+    /// Kawase backdrop blur pass.
+    #[allow(clippy::type_complexity)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame_glyphs_with_mode_line_pass(
+        &mut self,
+        view: &wgpu::TextureView,
+        frame_glyphs: &FrameGlyphBuffer,
+        glyph_atlas: &mut WgpuGlyphAtlas,
+        mapping: neomacs_display_protocol::PresentMapping,
+        cursor_visible: bool,
+        animated_cursor: Option<AnimatedCursor>,
+        hovered_scroll_bar: Option<ScrollBarIdentity>,
+        background_gradient: Option<((f32, f32, f32), (f32, f32, f32))>,
+        pointer_selection: Option<PointerAppearanceSelection>,
+        row_damage: Option<&super::row_reuse::FrameRowDamage>,
+        mode_line_chrome: super::frame_pass::ModeLineChromePass,
+    ) {
         self.render_frame_glyphs_impl(
             view,
             frame_glyphs,
@@ -1636,6 +1670,7 @@ impl WgpuRenderer {
             row_damage,
             false,
             None,
+            mode_line_chrome,
         );
     }
 
@@ -1670,6 +1705,7 @@ impl WgpuRenderer {
             None,
             true,
             Some(scissor),
+            super::frame_pass::ModeLineChromePass::Inline,
         );
     }
 
@@ -1691,6 +1727,7 @@ impl WgpuRenderer {
         row_damage: Option<&super::row_reuse::FrameRowDamage>,
         load_existing: bool,
         scissor: Option<(u32, u32, u32, u32)>,
+        mode_line_chrome: super::frame_pass::ModeLineChromePass,
     ) {
         debug_assert_eq!(mapping.presentation(), frame_glyphs.presentation_id);
         debug_assert_eq!(mapping.content_logical_size().width(), frame_glyphs.width);
@@ -1807,6 +1844,7 @@ impl WgpuRenderer {
             has_line_anims: !self.fx.line_anim.active.is_empty()
                 || !self.fx.scroll_spacing.active.is_empty(),
             row_damage,
+            mode_line_chrome,
         };
 
         let box_spans = self.collect_box_spans(&params);
@@ -2036,6 +2074,7 @@ impl WgpuRenderer {
             face_debug_call_id: 0,
             has_line_anims: false,
             row_damage: None,
+            mode_line_chrome: super::frame_pass::ModeLineChromePass::Inline,
         };
         let box_spans = self.collect_box_spans(&params);
 
@@ -2113,6 +2152,7 @@ impl WgpuRenderer {
             face_debug_call_id: 0,
             has_line_anims: false,
             row_damage: None,
+            mode_line_chrome: super::frame_pass::ModeLineChromePass::Inline,
         };
         let chrome = self.collect_chrome_layers(&params);
         let mut encoder = self
@@ -2263,6 +2303,7 @@ impl WgpuRenderer {
             face_debug_call_id: 0,
             has_line_anims: false,
             row_damage: None,
+            mode_line_chrome: super::frame_pass::ModeLineChromePass::Inline,
         };
         let chrome = self.collect_chrome_layers(&cursor_params);
 
@@ -2305,6 +2346,7 @@ impl WgpuRenderer {
                     has_line_anims: !self.fx.line_anim.active.is_empty()
                         || !self.fx.scroll_spacing.active.is_empty(),
                     row_damage: None,
+                    mode_line_chrome: super::frame_pass::ModeLineChromePass::Inline,
                 };
                 let box_spans = self.collect_box_spans(&cell_params);
                 let (non_overlay_rect_vertices, foreground_rect_vertices) =

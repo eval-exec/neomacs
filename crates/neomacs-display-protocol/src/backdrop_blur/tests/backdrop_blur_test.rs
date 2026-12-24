@@ -199,3 +199,42 @@ fn serde_deserialization_enforces_blur_newtype_invariants() {
         20
     );
 }
+
+#[test]
+fn kawase_plan_spread_remains_monotonic_across_level_boundaries_and_beyond_level_cap() {
+    let w = NonZeroU32::new(1920).unwrap();
+    let h = NonZeroU32::new(1080).unwrap();
+
+    // Continuous across r = 2.0 (level 1 low-radius branch -> log2 branch).
+    let r19 = KawaseBlurPlan::plan(w, h, 1.9);
+    let r20 = KawaseBlurPlan::plan(w, h, 2.0);
+    assert_eq!(r19.levels().len(), 1);
+    assert_eq!(r20.levels().len(), 1);
+    assert!(
+        r20.downsample_offset() > r19.downsample_offset(),
+        "r=2.0 offset ({}) must exceed r=1.9 offset ({})",
+        r20.downsample_offset(),
+        r19.downsample_offset()
+    );
+
+    // Strictly monotonic past MAX_KAWASE_LEVELS = 5 (r = 32 -> 63.9 -> 64 -> 64.1 -> 128 -> 256).
+    let capped_radii = [32.0_f32, 48.0, 63.9, 64.0, 64.1, 96.0, 128.0, 256.0];
+    let mut prev_offset = 0.0_f32;
+    for r in capped_radii {
+        let plan = KawaseBlurPlan::plan(w, h, r);
+        assert_eq!(plan.levels().len(), MAX_KAWASE_LEVELS);
+        assert!(
+            plan.downsample_offset() > prev_offset,
+            "at r={r}, offset {} must strictly exceed previous {prev_offset}",
+            plan.downsample_offset()
+        );
+        assert_eq!(plan.downsample_offset(), plan.upsample_offset());
+        prev_offset = plan.downsample_offset();
+    }
+
+    // Tiny surface that clamps before MAX_KAWASE_LEVELS still increases offset monotonically.
+    let tiny = NonZeroU32::new(8).unwrap();
+    let t16 = KawaseBlurPlan::plan(tiny, tiny, 16.0);
+    let t64 = KawaseBlurPlan::plan(tiny, tiny, 64.0);
+    assert!(t64.downsample_offset() > t16.downsample_offset());
+}

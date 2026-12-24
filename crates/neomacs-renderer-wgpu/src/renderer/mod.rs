@@ -42,6 +42,7 @@ mod full_frame_texture;
 pub use full_frame_texture::FullFrameTexture;
 mod fx_state;
 mod glyphs;
+pub use frame_pass::ModeLineChromePass;
 pub use glyphs::RetainedCursorCellDraw;
 mod gpu_budget;
 pub use gpu_budget::{BudgetExceeded, GpuBudget, GpuBudgetOwner, UnpooledTexture};
@@ -288,6 +289,7 @@ impl WgpuRenderer {
     ) {
         if let Some(cmd) = self.backdrop_blur.render_regions(
             &self.device,
+            self.snapshots.budget_mut(),
             source_view,
             destination_view,
             surface_size,
@@ -298,9 +300,11 @@ impl WgpuRenderer {
         }
     }
 
-    /// Free mip-pyramid GPU textures when no blurred surfaces are active.
+    /// Free mip-pyramid GPU textures when no blurred surfaces are active and
+    /// retire their `GpuBudget` census entry.
     pub fn release_backdrop_blur_targets(&mut self) {
-        self.backdrop_blur.release_targets();
+        self.backdrop_blur
+            .release_targets(self.snapshots.budget_mut());
     }
 
     /// Prepare a box-border batch's draw, and decide whether it asks for

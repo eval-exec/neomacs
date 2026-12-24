@@ -333,6 +333,7 @@ fn retained_scroll_pixels_match_full_render_and_reuse_coverage_during_reversal()
                 None,
                 None,
                 true,
+                neomacs_renderer_wgpu::ModeLineChromePass::Inline,
             );
             let cache = render
                 .compositor
@@ -835,6 +836,7 @@ fn scrolling_hover_resolves_projected_slots_and_draws_live_pixels() {
         None,
         None,
         true,
+        neomacs_renderer_wgpu::ModeLineChromePass::Inline,
     );
     let data = pixels(&renderer, texture.view().texture());
     let pixel = &data[(12 * 80 + 12) * 4..(12 * 80 + 12) * 4 + 4];

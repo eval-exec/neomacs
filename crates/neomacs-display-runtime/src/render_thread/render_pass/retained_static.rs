@@ -279,6 +279,7 @@ pub(super) fn draw(
                     inputs,
                     false,
                     true,
+                    neomacs_renderer_wgpu::ModeLineChromePass::Inline,
                 )?;
                 let cells = build_filled_box_cursor_cells(
                     frame,

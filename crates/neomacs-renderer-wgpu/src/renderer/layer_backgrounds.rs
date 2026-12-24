@@ -599,7 +599,7 @@ impl WgpuRenderer {
                 clip_rect,
                 ..
             } = glyph
-                && row_role.is_chrome()
+                && params.mode_line_chrome.includes_overlay_role(*row_role)
             {
                 for paint in params.pointer_override.face_paints(
                     glyph_index,
@@ -652,7 +652,7 @@ impl WgpuRenderer {
                 clip_rect,
                 ..
             } = glyph
-                && row_role.is_chrome()
+                && params.mode_line_chrome.includes_overlay_role(*row_role)
             {
                 for paint in params.pointer_override.face_paints(
                     glyph_index,
@@ -803,7 +803,11 @@ impl WgpuRenderer {
         // Image textures leave their GNU margin/row-sized box slot uncovered.
         let mut required_box_fill: Vec<RectVertex> = Vec::new();
         for span in box_spans {
-            if span.row_role.is_chrome() {
+            if ctx
+                .params
+                .mode_line_chrome
+                .includes_overlay_role(span.row_role)
+            {
                 self.append_required_box_background_fill_geometry(
                     &mut required_box_fill,
                     span,
@@ -818,7 +822,11 @@ impl WgpuRenderer {
         {
             let mut overlay_box_fill: Vec<RoundedRectVertex> = Vec::new();
             for span in box_spans {
-                if !span.row_role.is_chrome() {
+                if !ctx
+                    .params
+                    .mode_line_chrome
+                    .includes_overlay_role(span.row_role)
+                {
                     continue;
                 }
                 if let Some(face) = faces.get(&span.face_id) {

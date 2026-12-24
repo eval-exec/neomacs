@@ -7,6 +7,7 @@
 //!   integrating natively with compositor-side blur rules (Hyprland, Wayfire,
 //!   SwayFX).
 
+use super::super::controller::BackdropBlurOutcome;
 use neomacs_display_protocol::OsBackdropBlur;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -31,18 +32,20 @@ impl X11BlurAction {
     }
 }
 
-pub(super) fn apply_backdrop_blur(window: &dyn Window, blur: OsBackdropBlur) {
+pub(super) fn apply_backdrop_blur(
+    window: &dyn Window,
+    blur: OsBackdropBlur,
+) -> BackdropBlurOutcome {
     let Ok(handle) = window.window_handle() else {
-        return;
+        return BackdropBlurOutcome::Retryable;
     };
     match handle.as_raw() {
-        RawWindowHandle::Xlib(handle) => {
-            if let Ok(win_id) = u32::try_from(handle.window) {
-                apply_x11_blur_property(win_id, X11BlurAction::from_blur(blur));
-            }
-        }
+        RawWindowHandle::Xlib(handle) => match u32::try_from(handle.window) {
+            Ok(win_id) => apply_x11_blur_property(win_id, X11BlurAction::from_blur(blur)),
+            Err(_) => BackdropBlurOutcome::Retryable,
+        },
         RawWindowHandle::Xcb(handle) => {
-            apply_x11_blur_property(handle.window.get(), X11BlurAction::from_blur(blur));
+            apply_x11_blur_property(handle.window.get(), X11BlurAction::from_blur(blur))
         }
         RawWindowHandle::Wayland(_) => {
             if blur.is_enabled() {
@@ -51,44 +54,48 @@ pub(super) fn apply_backdrop_blur(window: &dyn Window, blur: OsBackdropBlur) {
                     "Wayland transparent surface active; compositor blur rules apply when alpha-background < 100"
                 );
             }
+            BackdropBlurOutcome::Applied
         }
-        _ => {}
+        _ => BackdropBlurOutcome::Applied,
     }
 }
 
-fn apply_x11_blur_property(window_id: u32, action: X11BlurAction) {
+fn apply_x11_blur_property(window_id: u32, action: X11BlurAction) -> BackdropBlurOutcome {
     let Ok((conn, _screen)) = x11rb::connect(None) else {
         tracing::debug!("X11 display unavailable while updating _KDE_NET_WM_BLUR_BEHIND_REGION");
-        return;
+        return BackdropBlurOutcome::Retryable;
     };
     let only_if_exists = matches!(action, X11BlurAction::DeleteProperty);
     let Ok(cookie) = conn.intern_atom(only_if_exists, b"_KDE_NET_WM_BLUR_BEHIND_REGION") else {
-        return;
+        return BackdropBlurOutcome::Retryable;
     };
     let Ok(reply) = cookie.reply() else {
-        return;
+        return BackdropBlurOutcome::Retryable;
     };
     let atom = reply.atom;
     if atom == 0 {
-        return;
+        return if only_if_exists {
+            BackdropBlurOutcome::Applied
+        } else {
+            BackdropBlurOutcome::Retryable
+        };
     }
-    match action {
-        X11BlurAction::SetFullWindowBlur => {
-            let _ = conn.change_property(
-                PropMode::REPLACE,
-                window_id,
-                atom,
-                AtomEnum::CARDINAL,
-                32,
-                0,
-                &[],
-            );
-        }
-        X11BlurAction::DeleteProperty => {
-            let _ = conn.delete_property(window_id, atom);
-        }
+    let update = match action {
+        X11BlurAction::SetFullWindowBlur => conn.change_property(
+            PropMode::REPLACE,
+            window_id,
+            atom,
+            AtomEnum::CARDINAL,
+            32,
+            0,
+            &[],
+        ),
+        X11BlurAction::DeleteProperty => conn.delete_property(window_id, atom),
+    };
+    if update.is_err() || conn.flush().is_err() {
+        return BackdropBlurOutcome::Retryable;
     }
-    let _ = conn.flush();
+    BackdropBlurOutcome::Applied
 }
 
 #[cfg(test)]

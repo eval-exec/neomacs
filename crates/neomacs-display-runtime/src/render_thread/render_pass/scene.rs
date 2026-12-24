@@ -44,6 +44,7 @@ pub(super) fn render_frame_root_glyphs(
     root_animated_cursor: Option<crate::core::types::AnimatedCursor>,
     bg_gradient: Option<((f32, f32, f32), (f32, f32, f32))>,
     retain_scroll_body: bool,
+    mode_line_chrome: neomacs_renderer_wgpu::ModeLineChromePass,
 ) {
     frame_stats::count(&frame_stats::ROOT_GLYPH_PASSES);
     let raster = super::retained_scroll::prepare(
@@ -61,7 +62,7 @@ pub(super) fn render_frame_root_glyphs(
     }
     renderer.with_frame_effects(&mut render.compositor.renderer_effects, |renderer| {
         renderer.set_idle_dim_alpha(render.overlays.idle_dim.current_alpha);
-        renderer.render_frame_glyphs(
+        renderer.render_frame_glyphs_with_mode_line_pass(
             surface_view,
             frame,
             render.compositor.glyph_atlas.as_mut().unwrap(),
@@ -76,6 +77,7 @@ pub(super) fn render_frame_root_glyphs(
             } else {
                 render.compositor.current_row_damage.as_ref()
             },
+            mode_line_chrome,
         );
     });
     if let Some(raster) = raster {

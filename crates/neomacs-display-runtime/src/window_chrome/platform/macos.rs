@@ -7,7 +7,7 @@
 //! becomes shared renderer state.
 use std::sync::OnceLock;
 
-use super::super::controller::BackdropBlurSync;
+use super::super::controller::{BackdropBlurOutcome, BackdropBlurSync};
 use super::ChromeError;
 use neomacs_display_protocol::{
     Color, NativeTitlebarStyle, NativeWindowAppearance, OsBackdropBlur, OsBackdropMaterial,
@@ -112,12 +112,12 @@ pub(super) const fn resolve_macos_blur_radius(blur: OsBackdropBlur) -> i32 {
     }
 }
 
-fn apply_macos_backdrop_blur(window_number: isize, blur: OsBackdropBlur) {
+fn apply_macos_backdrop_blur(window_number: isize, blur: OsBackdropBlur) -> BackdropBlurOutcome {
     if window_number <= 0 {
-        return;
+        return BackdropBlurOutcome::Retryable;
     }
     let Some(symbols) = cgs_blur_symbols() else {
-        return;
+        return BackdropBlurOutcome::Applied;
     };
     let radius = resolve_macos_blur_radius(blur);
     // SAFETY: `window_number > 0` identifies a live ordered NSWindow and the
@@ -131,8 +131,10 @@ fn apply_macos_backdrop_blur(window_number: isize, blur: OsBackdropBlur) {
                 radius,
                 "CGSSetWindowBackgroundBlurRadius returned non-zero status"
             );
+            return BackdropBlurOutcome::Retryable;
         }
     }
+    BackdropBlurOutcome::Applied
 }
 
 pub(super) fn apply(
@@ -141,7 +143,7 @@ pub(super) fn apply(
     appearance: NativeWindowAppearance,
     color: Option<Color>,
     backdrop_blur: BackdropBlurSync,
-) -> Result<(), ChromeError> {
+) -> Result<BackdropBlurOutcome, ChromeError> {
     let _main_thread = MainThreadMarker::new().ok_or(ChromeError::Unavailable)?;
     let handle = window
         .window_handle()
@@ -204,10 +206,11 @@ pub(super) fn apply(
         // Restore opacity when blur is explicitly turned off without a color override.
         native.setOpaque(true);
     }
-    if let BackdropBlurSync::Apply(blur) = backdrop_blur {
-        apply_macos_backdrop_blur(native.windowNumber(), blur);
-    }
-    Ok(())
+    let outcome = match backdrop_blur {
+        BackdropBlurSync::Apply(blur) => apply_macos_backdrop_blur(native.windowNumber(), blur),
+        BackdropBlurSync::Unchanged(_) => BackdropBlurOutcome::Applied,
+    };
+    Ok(outcome)
 }
 
 #[cfg(test)]

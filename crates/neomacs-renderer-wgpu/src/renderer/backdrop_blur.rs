@@ -12,6 +12,8 @@ use neomacs_display_protocol::{BackdropMaterial, FrameRect, KawaseBlurPlan};
 use wgpu::util::DeviceExt;
 
 use super::SnapshotSize;
+use super::full_frame_texture::FullFrameTexture;
+use super::gpu_budget::{GpuBudget, GpuBudgetOwner, UnpooledTexture};
 use super::scissor::SurfaceScissor;
 
 /// One frosted-glass / Gaussian-blurred UI surface to composite from the live
@@ -333,11 +335,8 @@ impl BlurPipelines {
 }
 
 struct PyramidTexture {
-    _texture: wgpu::Texture,
-    view: wgpu::TextureView,
+    texture: FullFrameTexture,
     bind_group: wgpu::BindGroup,
-    width: u32,
-    height: u32,
 }
 
 impl PyramidTexture {
@@ -347,31 +346,33 @@ impl PyramidTexture {
         format: wgpu::TextureFormat,
         width: NonZeroU32,
         height: NonZeroU32,
-        level_index: usize,
-    ) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(&format!("Dual Kawase Pyramid Level {level_index}")),
-            size: wgpu::Extent3d {
-                width: width.get(),
-                height: height.get(),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
+    ) -> Option<Self> {
+        let size = SnapshotSize::new(width.get(), height.get())?;
+        let texture = FullFrameTexture::allocate(
+            device,
+            UnpooledTexture::BackdropBlurPyramid,
+            "Dual Kawase Pyramid Level",
+            size,
             format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = pipelines.bind_kawase_source(device, &view);
-        Self {
-            _texture: texture,
-            view,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let bind_group = pipelines.bind_kawase_source(device, texture.view());
+        Some(Self {
+            texture,
             bind_group,
-            width: width.get(),
-            height: height.get(),
-        }
+        })
+    }
+
+    fn view(&self) -> &wgpu::TextureView {
+        self.texture.view()
+    }
+
+    fn width(&self) -> u32 {
+        self.texture.size().width()
+    }
+
+    fn height(&self) -> u32 {
+        self.texture.size().height()
     }
 }
 
@@ -398,15 +399,22 @@ impl BackdropBlurPass {
         }
     }
 
-    /// Release all mip-pyramid GPU textures immediately when no blur is active.
-    pub(crate) fn release_targets(&mut self) {
-        self.pyramid = None;
+    /// Release all mip-pyramid GPU textures immediately when no blur is active
+    /// and retire their GPU budget census entry.
+    pub(crate) fn release_targets(&mut self, budget: &mut GpuBudget) {
+        if self.pyramid.take().is_some() {
+            budget.retire_full_frame_texture(
+                GpuBudgetOwner::Renderer,
+                UnpooledTexture::BackdropBlurPyramid,
+            );
+        }
     }
 
     fn ensure_pyramid<'a>(
         pyramid: &'a mut Option<BlurPyramid>,
         device: &wgpu::Device,
         pipelines: &BlurPipelines,
+        budget: &mut GpuBudget,
         format: wgpu::TextureFormat,
         source_size: SnapshotSize,
         plan: &KawaseBlurPlan,
@@ -418,14 +426,14 @@ impl BackdropBlurPass {
             None => true,
         };
         if needs_rebuild {
-            let levels = plan
+            let levels: Vec<PyramidTexture> = plan
                 .levels()
                 .iter()
-                .enumerate()
-                .map(|(i, level)| {
-                    PyramidTexture::new(device, pipelines, format, level.width, level.height, i)
+                .filter_map(|level| {
+                    PyramidTexture::new(device, pipelines, format, level.width, level.height)
                 })
                 .collect();
+            budget.record_backdrop_blur_pyramid(levels.iter().map(|level| &level.texture));
             let inserted = pyramid.insert(BlurPyramid {
                 source_size,
                 levels,
@@ -444,6 +452,7 @@ impl BackdropBlurPass {
     pub(crate) fn render_regions(
         &mut self,
         device: &wgpu::Device,
+        budget: &mut GpuBudget,
         source_view: &wgpu::TextureView,
         destination_view: &wgpu::TextureView,
         surface_size: SnapshotSize,
@@ -564,6 +573,7 @@ impl BackdropBlurPass {
                 &mut self.pyramid,
                 device,
                 pipelines,
+                budget,
                 self.target_format,
                 surface_size,
                 &plan,
@@ -588,9 +598,9 @@ impl BackdropBlurPass {
                     pipelines,
                     &pipelines.downsample,
                     src_bg,
-                    &dst.view,
+                    dst.view(),
                     KawasePassUniforms {
-                        halfpixel: [0.5 / dst.width as f32, 0.5 / dst.height as f32],
+                        halfpixel: [0.5 / dst.width() as f32, 0.5 / dst.height() as f32],
                         offset: plan.downsample_offset(),
                         _pad: 0.0,
                     },
@@ -608,9 +618,9 @@ impl BackdropBlurPass {
                     pipelines,
                     &pipelines.upsample,
                     &src.bind_group,
-                    &dst.view,
+                    dst.view(),
                     KawasePassUniforms {
-                        halfpixel: [0.5 / dst.width as f32, 0.5 / dst.height as f32],
+                        halfpixel: [0.5 / dst.width() as f32, 0.5 / dst.height() as f32],
                         offset: plan.upsample_offset(),
                         _pad: 0.0,
                     },
@@ -620,7 +630,7 @@ impl BackdropBlurPass {
 
             // 3. Composite every visible region in this radius batch in one render pass.
             let composite_tex_bg =
-                pipelines.bind_composite_textures(device, &levels[0].view, source_view);
+                pipelines.bind_composite_textures(device, levels[0].view(), source_view);
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Backdrop Blur Composite Pass"),
