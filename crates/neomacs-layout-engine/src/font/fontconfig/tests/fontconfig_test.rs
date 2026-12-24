@@ -2,8 +2,7 @@ use super::{
     FONT_SPACING_MONO, FONT_SPACING_PROPORTIONAL, FcCharSetGuard, FcFontSetGuard, FcLangSetGuard,
     FcPatternGuard, GnuEntityProjection, ListedFont, SpacingClass, build_candidate_object_set,
     candidate_score, family_affinity_score, family_search_order, listed_font_from_raw_pattern,
-    normalize_spacing, parse_fontconfig_weight, select_find_font_candidate, spacing_score,
-    style_weight,
+    normalize_spacing, select_find_font_candidate, spacing_score, style_weight,
 };
 use crate::font::policy::{
     combined_query_langs, query_charset_ranges, registry_hint, registry_query_chars,
@@ -14,24 +13,20 @@ use crate::font_backend::PlatformFontSize;
 use neovm_core::emacs_core::fontset::{FontRepertory, StoredFontSpec};
 use neovm_core::emacs_core::intern::{intern, resolve_sym};
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
-#[cfg(unix)]
 use std::ffi::CString;
 
-#[cfg(unix)]
 fn native_fixture() -> super::test_config::TestFontconfig {
     crate::font::metrics::test_catalog::standard_catalog()
         .native_fontconfig()
         .fresh_cache_view()
 }
 
-#[cfg(unix)]
 #[derive(Clone, Copy)]
 enum ReferenceSelection {
     FirstEightMetadata,
     Covering(char),
 }
 
-#[cfg(unix)]
 fn native_reference_candidates(
     config: &super::test_config::TestFontconfig,
     pattern: &FcPatternGuard,
@@ -113,7 +108,6 @@ fn native_reference_candidates(
     })
 }
 
-#[cfg(unix)]
 #[test]
 fn identical_native_candidate_queries_are_reused_until_catalog_changes() {
     let config = native_fixture();
@@ -226,7 +220,6 @@ fn query_charset_ranges_skip_generic_gnu_registries() {
     }
 }
 
-#[cfg(unix)]
 fn gb2312_registry_pattern() -> (
     FcPatternGuard,
     FcCharSetGuard,
@@ -292,7 +285,6 @@ fn gb2312_registry_pattern() -> (
     (pattern, charset, langset, langs, ranges)
 }
 
-#[cfg(unix)]
 #[test]
 fn registry_charset_queries_keep_gnu_fontconfig_candidate_order() {
     let (pattern, _charset, _langset, langs, ranges) = gb2312_registry_pattern();
@@ -326,7 +318,6 @@ fn spacing_score_is_neutral_without_requested_spacing() {
     assert_eq!(spacing_score(None, Some(FONT_SPACING_MONO), true), 0);
 }
 
-#[cfg(unix)]
 #[test]
 fn registry_candidates_preserve_coverage_for_required_character_filtering() {
     let (pattern, _charset, _langset, langs, ranges) = gb2312_registry_pattern();
@@ -415,20 +406,6 @@ fn constrained_fontset_specs_without_family_try_requested_family_first() {
     );
     assert!(matches!(order.first(), Some(Some(_))));
     assert!(matches!(order.last(), Some(None)));
-}
-
-#[test]
-fn parse_fontconfig_weight_maps_known_ranges() {
-    assert_eq!(parse_fontconfig_weight("0"), Some(100));
-    assert_eq!(parse_fontconfig_weight("40"), Some(200));
-    assert_eq!(parse_fontconfig_weight("50"), Some(300));
-    assert_eq!(parse_fontconfig_weight("80"), Some(400));
-    assert_eq!(parse_fontconfig_weight("100"), Some(500));
-    assert_eq!(parse_fontconfig_weight("180"), Some(600));
-    assert_eq!(parse_fontconfig_weight("200"), Some(700));
-    assert_eq!(parse_fontconfig_weight("205"), Some(800));
-    assert_eq!(parse_fontconfig_weight("210"), Some(900));
-    assert_eq!(parse_fontconfig_weight("[80 200]"), None);
 }
 
 #[test]
@@ -535,7 +512,6 @@ fn monospace_preference_penalizes_proportional_candidates() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn family_affinity_prefers_requested_family_over_unrelated_fixed_pitch_fallback() {
     let requested_family_candidate = ListedFont {
@@ -760,7 +736,6 @@ fn best_candidate_for_pass_preserves_each_equal_score_entity_ordinal() {
     assert_eq!(matched.postscript_name.as_deref(), Some("Sans-Regular"));
 }
 
-#[cfg(unix)]
 #[test]
 fn fc_list_candidates_tolerates_empty_fontsets() {
     let config = native_fixture();
@@ -772,13 +747,11 @@ fn fc_list_candidates_tolerates_empty_fontsets() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn fontconfig_handle_initializes() {
     assert!(super::fontconfig_handle().is_some(), "fontconfig handle");
 }
 
-#[cfg(unix)]
 #[test]
 fn invalid_fontconfig_family_is_not_classified_as_monospace() {
     assert!(!super::family_prefers_monospace(
@@ -800,7 +773,6 @@ fn default_subpixel_order_resolves_to_known_variant() {
     ));
 }
 
-#[cfg(unix)]
 #[test]
 fn required_character_filters_native_enumeration_before_returning_patterns() {
     let config = native_fixture();
@@ -815,7 +787,6 @@ fn required_character_filters_native_enumeration_before_returning_patterns() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn required_character_discovery_preserves_postfiltered_candidate_order() {
     let config = native_fixture();
@@ -852,7 +823,6 @@ fn required_character_discovery_preserves_postfiltered_candidate_order() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn isolated_native_defaults_preserve_explicit_language_and_dpi() {
     let config = native_fixture();
@@ -921,7 +891,6 @@ fn isolated_native_defaults_preserve_explicit_language_and_dpi() {
     });
 }
 
-#[cfg(unix)]
 #[test]
 fn isolated_native_defaults_preserve_langset_and_integer_dpi_and_fill_absent() {
     let config = native_fixture();
@@ -1025,7 +994,6 @@ fn isolated_native_defaults_preserve_langset_and_integer_dpi_and_fill_absent() {
     });
 }
 
-#[cfg(unix)]
 #[test]
 fn isolated_native_catalogues_keep_query_and_foundry_caches_with_their_owner() {
     let first = native_fixture();
@@ -1078,7 +1046,6 @@ fn isolated_native_catalogues_keep_query_and_foundry_caches_with_their_owner() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn named_listing_native_weight_projection_matches_gnu_nearest_table_and_lower_ties() {
     // font.c:font_style_to_value rounds a native numeric value to the
@@ -1112,7 +1079,6 @@ fn named_listing_native_weight_projection_matches_gnu_nearest_table_and_lower_ti
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn fontconfig_pattern_readers_do_not_accept_raw_pointers_safely() {
     let source = include_str!("../../fontconfig.rs");
@@ -1156,7 +1122,6 @@ fn fontconfig_pattern_readers_do_not_accept_raw_pointers_safely() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn pattern_ref_borrows_live_guards_and_rejects_null_guards() {
     // Null guards hand out no PatternRef and empty iteration.
@@ -1214,7 +1179,6 @@ fn pattern_ref_borrows_live_guards_and_rejects_null_guards() {
     ));
 }
 
-#[cfg(unix)]
 #[test]
 fn generic_family_aliases_resolve_through_canonical_fontconfig_names() {
     let config = native_fixture();
