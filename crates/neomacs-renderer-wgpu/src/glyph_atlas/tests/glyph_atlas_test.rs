@@ -636,17 +636,11 @@ fn macos_atlas_uses_native_monaco_masks() {
             ..Default::default()
         })
         .expect("macOS supplies Monaco");
-    let name = atlas
-        .font_system
-        .db()
-        .face(id)
-        .unwrap()
-        .post_script_name
-        .clone();
     let font = atlas
         .font_system
         .get_font(id, fontdb::Weight::NORMAL)
         .unwrap();
+    let info = atlas.font_system.db().face(id).unwrap().clone();
     let mut reference = super::macos::NativeRasterizer::default();
     for size in [16.0f32, 32.0] {
         let key = cosmic_text::CacheKey {
@@ -659,7 +653,7 @@ fn macos_atlas_uses_native_monaco_masks() {
             flags: cosmic_text::CacheKeyFlags::empty(),
         };
         let expected = reference
-            .rasterize(&font, &name, key, &[], FontSynthesis::None)
+            .rasterize(&font, &info, key, &[], FontSynthesis::None)
             .unwrap();
         let actual = atlas
             .render_cache_key_image(
@@ -1999,17 +1993,11 @@ fn macos_synthetic_styles_render_through_core_graphics() {
             ..Default::default()
         })
         .expect("macOS supplies Monaco");
-    let name = atlas
-        .font_system
-        .db()
-        .face(id)
-        .unwrap()
-        .post_script_name
-        .clone();
     let font = atlas
         .font_system
         .get_font(id, fontdb::Weight::NORMAL)
         .unwrap();
+    let info = atlas.font_system.db().face(id).unwrap().clone();
     let glyph_id = font.as_swash().charmap().map('l');
     let key = cosmic_text::CacheKey {
         font_id: id,
@@ -2056,7 +2044,7 @@ fn macos_synthetic_styles_render_through_core_graphics() {
     assert_eq!(
         bold.data,
         reference
-            .rasterize(&font, &name, key, &[], FontSynthesis::Bold)
+            .rasterize(&font, &info, key, &[], FontSynthesis::Bold)
             .unwrap()
             .data,
         "synthetic bold must route through native CoreGraphics"
@@ -2064,7 +2052,7 @@ fn macos_synthetic_styles_render_through_core_graphics() {
     assert_eq!(
         italic.data,
         reference
-            .rasterize(&font, &name, key, &[], FontSynthesis::Italic)
+            .rasterize(&font, &info, key, &[], FontSynthesis::Italic)
             .unwrap()
             .data,
         "synthetic italic must route through native CoreGraphics"
