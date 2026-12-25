@@ -62,8 +62,7 @@ struct FontconfigCaches {
     spacing: HashMap<String, Option<i32>>,
     subpixel_order: Option<FontconfigSubpixelOrder>,
     /// Rendering policy of one exact face at one physical size: the
-    /// `FcFreeTypeQuery` + `FcFontMatch` answer every service would otherwise
-    /// repeat. It depends on the configuration and the file, which are this
+    /// policy match every service would otherwise repeat. It depends on the configuration and the file, which are this
     /// publication's.
     render_policies: HashMap<RenderPolicyKey, neomacs_font_materializer::fontconfig::PolicyLookup>,
 }

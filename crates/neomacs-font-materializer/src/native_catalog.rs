@@ -37,6 +37,8 @@ mod tracker;
 #[cfg(target_os = "linux")]
 #[path = "native_catalog/fontconfig_monitor.rs"]
 mod platform;
+#[cfg(target_os = "linux")]
+pub(crate) use platform::ReferencedConfig;
 
 #[cfg(windows)]
 #[path = "native_catalog/directwrite_monitor.rs"]
