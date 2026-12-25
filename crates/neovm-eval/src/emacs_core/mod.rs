@@ -26,6 +26,8 @@ pub mod defvar_bool;
 pub mod defvar_object;
 #[path = "lisp/doc/mod.rs"]
 pub mod doc;
+#[path = "lisp/docs/doc_file/mod.rs"]
+pub mod doc_file;
 #[path = "runtime/eval/mod.rs"]
 pub mod eval;
 #[path = "lisp/native/floatfns/mod.rs"]

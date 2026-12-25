@@ -51,6 +51,10 @@ impl DisplayHost for VmRecordingDisplayHost {
     fn current_primary_window_size(&self) -> Option<GuiFrameHostSize> {
         self.primary_size
     }
+
+    fn opening_gui_frame_pending(&self) -> bool {
+        self.realized.borrow().is_empty()
+    }
 }
 
 #[test]

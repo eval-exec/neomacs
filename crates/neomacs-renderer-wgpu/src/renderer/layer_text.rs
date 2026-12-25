@@ -426,7 +426,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                         }
                     };
                     let fg = &rf.fg;
-                    let bg: Option<Color> = Some(rf.bg);
+                    let bg: Option<Color> = (rf.bg.a > 0.0).then_some(rf.bg);
                     let font_size = rf.font_size;
                     let overstrike = rf.overstrike;
 
@@ -658,7 +658,8 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                         let mut effective_fg = *fg;
                         let mut effective_bg =
                             WgpuRenderer::sample_face_paint_background(face, bg, paint)
-                                .unwrap_or(Color::rgb(1.0, 1.0, 1.0));
+                                .filter(|color| color.a > 0.0)
+                                .unwrap_or(frame_glyphs.background);
                         if cursor_visible
                             && let Some(inverse) = self.params.cursor_inverse_video
                             && glyph.slot_id().is_some_and(|slot| slot == inverse.slot_id)

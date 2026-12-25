@@ -735,10 +735,13 @@ fn issue_1312_forward_scroll_after_right_truncated_bottom_row_fails_closed_and_m
     ))
     .expect("forward scroll truncated");
     warm.layout_frame_rust(&mut eval, frame_id);
+    // PR #1382 taught incremental scroll replay to reuse right-truncated rows
+    // with invariant right-truncation fringes using `truncated_end_buffer_pos`;
+    // verify the replay executes and still matches cold layout row-for-row.
     assert_eq!(
         warm.last_layout_stats().scroll_windows,
-        0,
-        "forward scroll exposing tail after a right-truncated bottom row must fail closed"
+        1,
+        "forward scroll after a right-truncated bottom row must reuse retained rows"
     );
     let warm_trunc = eval
         .frame_manager()

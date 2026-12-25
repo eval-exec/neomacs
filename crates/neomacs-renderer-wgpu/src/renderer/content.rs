@@ -727,7 +727,7 @@ impl WgpuRenderer {
                         }
                     };
                     let fg = &rf.fg;
-                    let bg: Option<Color> = Some(rf.bg);
+                    let bg: Option<Color> = (rf.bg.a > 0.0).then_some(rf.bg);
                     let font_size = rf.font_size;
                     let overstrike = rf.overstrike;
 
@@ -850,7 +850,8 @@ impl WgpuRenderer {
                         let mut effective_fg = *fg;
                         let mut effective_bg =
                             WgpuRenderer::sample_face_paint_background(face, bg, paint)
-                                .unwrap_or(Color::rgb(1.0, 1.0, 1.0));
+                                .filter(|color| color.a > 0.0)
+                                .unwrap_or(frame.background);
                         if cursor_visible
                             && let Some(inverse) = cursor_inverse_video
                             && glyph.slot_id().is_some_and(|slot| slot == inverse.slot_id)

@@ -162,6 +162,7 @@ pub(crate) use neovm_eval::emacs_core::subr;
 pub use neovm_eval::emacs_core::subr_info;
 
 // Generated Lisp-facing documentation tables.
+pub use neovm_eval::emacs_core::doc_file;
 pub use neovm_eval::emacs_core::subr_docs;
 pub use neovm_eval::emacs_core::var_docs;
 

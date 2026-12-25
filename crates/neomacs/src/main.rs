@@ -6677,6 +6677,24 @@ pub unsafe fn run(mode: RuntimeMode) {
         return;
     }
 
+    // Internal build-tool mode: materialize `etc/DOC` from the compiled-in
+    // GNU 31.1 section index and docstring tables without booting Lisp.
+    match parse_write_doc_file_args(std::env::args()) {
+        Ok(Some(doc_path)) => {
+            if let Err(err) = neovm_core::emacs_core::doc_file::write_etc_doc_if_changed(&doc_path)
+            {
+                eprintln!("neomacs: failed to write {}: {err}", doc_path.display());
+                std::process::exit(1);
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+    }
+
     // Internal test-harness mode: pre-boot pdump once and serve isolated batch
     // evaluations via single-threaded `fork()` before spawning any background
     // threads (text_huge_pages, logging file workers, diagnostics).
@@ -7279,6 +7297,30 @@ pub unsafe fn run(mode: RuntimeMode) {
     leak_evaluator_for_process_exit(evaluator);
     if exit_code != 0 {
         std::process::exit(exit_code);
+    }
+}
+
+fn parse_write_doc_file_args(
+    args: impl IntoIterator<Item = String>,
+) -> Result<Option<PathBuf>, String> {
+    let argv: Vec<String> = args.into_iter().collect();
+    // Exact build-tool invocation only: `neomacs --write-doc-file <PATH>` or
+    // `neomacs --write-doc-file=<PATH>` so ordinary Emacs CLI flags (`--eval`,
+    // `--`, etc.) can never accidentally trigger it.
+    match argv.as_slice() {
+        [_, flag, path] if flag == "--write-doc-file" => Ok(Some(PathBuf::from(path))),
+        [_, flag] if flag == "--write-doc-file" => {
+            Err("neomacs: option `--write-doc-file' requires an argument".to_string())
+        }
+        [_, arg] if arg.starts_with("--write-doc-file=") => {
+            let val = &arg["--write-doc-file=".len()..];
+            if val.is_empty() {
+                Err("neomacs: option `--write-doc-file' requires an argument".to_string())
+            } else {
+                Ok(Some(PathBuf::from(val)))
+            }
+        }
+        _ => Ok(None),
     }
 }
 

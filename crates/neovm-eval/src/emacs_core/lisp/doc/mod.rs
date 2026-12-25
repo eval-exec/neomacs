@@ -1100,75 +1100,24 @@ fn snarf_doc_path_invalid(filename: &str) -> bool {
     segments.all(|segment| segment == "." || segment == "..")
 }
 
-/// Scan `^_S<filename>\n` source-object markers from an `etc/DOC` file,
-/// preserving first-seen order so `help-C-file-name` can match `(member file build-files)`
-/// (`lisp/help-fns.el:382`, mirroring GNU `src/doc.c:543-552`).
-fn scan_doc_build_files(doc_bytes: &[u8]) -> Vec<Value> {
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut files = Vec::new();
-    let mut i = 0;
-    while i + 2 < doc_bytes.len() {
-        if doc_bytes[i] == 0x1f && doc_bytes[i + 1] == b'S' {
-            let start = i + 2;
-            let mut end = start;
-            while end < doc_bytes.len() && doc_bytes[end] != b'\n' && doc_bytes[end] != b'\r' {
-                end += 1;
-            }
-            if end > start {
-                let entry = &doc_bytes[start..end];
-                if seen.insert(entry) {
-                    files.push(Value::string(String::from_utf8_lossy(entry).as_ref()));
-                }
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    files
-}
-
-fn doc_dir_value_to_path_buf(val: Value) -> Option<std::path::PathBuf> {
-    let lisp_str = val.as_lisp_string()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
-            lisp_str.as_bytes(),
-        )))
-    }
-    #[cfg(not(unix))]
-    {
-        lisp_str.as_utf8_str().map(std::path::PathBuf::from)
-    }
-}
-
 fn populate_doc_metadata_after_snarf(
     eval: &mut super::eval::Context,
     filename_value: Value,
-    filename: &str,
 ) -> Result<(), neovm_value::error::Flow> {
     let build_files_empty = match eval.find_symbol_value_by_id(intern("build-files"))? {
         super::eval::SymbolValueLookup::Bound(val) => val.is_nil(),
         super::eval::SymbolValueLookup::Unbound => true,
     };
-    let build_files_value = if build_files_empty {
-        let doc_dir = match eval.find_symbol_value_by_id(intern("doc-directory"))? {
-            super::eval::SymbolValueLookup::Bound(val) => doc_dir_value_to_path_buf(val),
-            super::eval::SymbolValueLookup::Unbound => None,
-        };
-        doc_dir
-            .map(|dir| dir.join(filename))
-            .and_then(|path| std::fs::read(path).ok())
-            .map(|bytes| scan_doc_build_files(&bytes))
-            .filter(|entries| !entries.is_empty())
-            .map(Value::list)
-    } else {
-        None
-    };
-
-    if let Some(files) = build_files_value {
-        eval.set_variable("build-files", files);
+    if build_files_empty {
+        // Mirror GNU `src/doc.c:543-552` (`if (NILP (Vbuild_files))` populated
+        // from host `buildobj.h`, not by scanning every cross-platform `^_S`
+        // section in `etc/DOC`).
+        let entries: Vec<Value> = crate::emacs_core::doc_file::build_files()
+            .map(Value::string)
+            .collect();
+        if !entries.is_empty() {
+            eval.set_variable("build-files", Value::list(entries));
+        }
     }
     eval.set_variable("internal-doc-file-name", filename_value);
     Ok(())
@@ -1195,7 +1144,7 @@ pub fn builtin_snarf_documentation(eval: &mut super::eval::Context, args: &[Valu
                 snarf_variable_documentation(obarray);
             });
         }
-        populate_doc_metadata_after_snarf(eval, args[0], &filename)?;
+        populate_doc_metadata_after_snarf(eval, args[0])?;
         return Ok(Value::NIL);
     }
 

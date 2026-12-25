@@ -327,6 +327,7 @@ jobs:
           test -f lisp/international/charscript.el
           test -f lisp/international/charprop.el
           test -d etc/charsets
+          test -f etc/DOC
           # The fresh-build stamp attests the binary to the Lisp tree; the
           # oracle harnesses refuse a runtime without it.  Package it with the
           # pair it belongs to.
@@ -1068,6 +1069,7 @@ jobs:
           test -f lisp/international/charscript.el
           test -f lisp/international/charprop.el
           test -d etc/charsets
+          test -f etc/DOC
           # The fresh-build stamp attests the binary to the Lisp tree; the
           # oracle harnesses refuse a runtime without it.  Package it with the
           # pair it belongs to.
