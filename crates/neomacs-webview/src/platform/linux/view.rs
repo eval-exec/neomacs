@@ -866,6 +866,7 @@ impl WpeWebView {
             if toplevel.is_null() {
                 tracing::warn!("WpeWebView::new: custom view has no toplevel");
             } else {
+                native::set_formats(toplevel, &callbacks.as_ref().frame_transport);
                 let initial_scale = WpeBackingScale::resolve(
                     width,
                     height,
@@ -1148,6 +1149,10 @@ impl WpeWebView {
         // stays live until its owner disconnects the callbacks in Drop.
         unsafe {
             self.callbacks.as_mut().frame_transport = transport;
+            let top = (sys::loaded_api().wpe_view_get_toplevel)(self.wpe_view);
+            if !top.is_null() {
+                native::set_formats(top, &self.callbacks.as_ref().frame_transport);
+            }
         }
     }
 

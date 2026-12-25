@@ -216,6 +216,111 @@ unsafe extern "C" fn toplevel_class_init(class: gpointer, _class_data: gpointer)
     let class = &mut *(class.cast::<WPEToplevelClass>());
     class.resize = Some(resize_toplevel);
     class.set_fullscreen = Some(set_toplevel_fullscreen);
+    class.get_preferred_formats = Some(preferred_formats);
+}
+
+fn formats_quark() -> GQuark {
+    static QUARK: OnceLock<GQuark> = OnceLock::new();
+    *QUARK.get_or_init(|| unsafe {
+        (sys::loaded_api().g_quark_from_static_string)(c"neomacs-wpe-preferred-formats".as_ptr())
+    })
+}
+
+unsafe extern "C" fn preferred_formats(top: *mut WPEToplevel) -> gpointer {
+    guard_native_vfunc("preferred-formats", std::ptr::null_mut(), || unsafe {
+        // Transfer none. A null result delegates to the display's preferences.
+        (sys::loaded_api().g_object_get_qdata)(top.cast(), formats_quark())
+    })
+}
+
+/// One toplevel per view: update its preferences before mapping and whenever
+/// the renderer changes, including a switch back to pixel capture.
+pub(super) unsafe fn set_formats(
+    top: *mut WPEToplevel,
+    transport: &super::view::WpeFrameTransport,
+) {
+    let api = sys::loaded_api();
+    let Some(ops) = &api.format_ops else {
+        return;
+    };
+    let formats = match transport {
+        super::view::WpeFrameTransport::DmaBuf(import) => {
+            let display = (api.wpe_toplevel_get_display)(top);
+            let src = match api.buffer_formats {
+                WpeBufferFormatsApi::V2_50 {
+                    display_get_preferred_dma_buf_formats,
+                    ..
+                } => display_get_preferred_dma_buf_formats(display).cast(),
+                WpeBufferFormatsApi::V2_52 {
+                    display_get_preferred_buffer_formats,
+                    ..
+                } => display_get_preferred_buffer_formats(display).cast(),
+            };
+            filter_formats(src, import)
+        }
+        super::view::WpeFrameTransport::SoftwarePixels => std::ptr::null_mut(),
+    };
+    if formats.is_null() && preferred_formats(top).is_null() {
+        return;
+    }
+    // builder_end transfers one reference. Replacing qdata releases the old
+    // formats, and finalizing the toplevel releases the last set.
+    (api.g_object_set_qdata_full)(
+        top.cast(),
+        formats_quark(),
+        formats,
+        Some(api.g_object_unref),
+    );
+    (ops.changed)(top);
+}
+
+unsafe fn filter_formats(
+    src: gpointer,
+    import: &neomacs_display_protocol::DmaBufImportFormats,
+) -> gpointer {
+    use neomacs_display_protocol::DmaBufFormat;
+    if src.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Some(ops) = &sys::loaded_api().format_ops else {
+        return std::ptr::null_mut();
+    };
+    let builder = (ops.builder_new)((ops.get_device)(src));
+    let mut any = false;
+    for group in 0..(ops.get_n_groups)(src) {
+        let mut started = false;
+        for index in 0..(ops.get_group_n_formats)(src, group) {
+            let fourcc = (ops.get_format_fourcc)(src, group, index);
+            let Some(mods) = (ops.get_format_modifiers)(src, group, index).as_ref() else {
+                continue;
+            };
+            if mods.len == 0 {
+                continue;
+            }
+            // WPE owns this GArray of guint64 until the source formats change.
+            for &modifier in std::slice::from_raw_parts(mods.data.cast::<u64>(), mods.len as usize)
+            {
+                if !import.contains(DmaBufFormat { fourcc, modifier }) {
+                    continue;
+                }
+                if !started {
+                    (ops.builder_append_group)(
+                        builder,
+                        (ops.get_group_device)(src, group),
+                        (ops.get_group_usage)(src, group),
+                    );
+                    started = true;
+                    any = true;
+                }
+                (ops.builder_append_format)(builder, fourcc, modifier);
+            }
+        }
+    }
+    if !any {
+        (ops.builder_unref)(builder);
+        return std::ptr::null_mut();
+    }
+    (ops.builder_end)(builder)
 }
 
 fn neomacs_wpe_toplevel_type() -> GType {
