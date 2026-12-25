@@ -4637,6 +4637,7 @@ dependencies = [
  "encoding_rs",
  "enumflags2",
  "flate2",
+ "hashbrown 0.17.0",
  "htmlize",
  "itoa",
  "libc",

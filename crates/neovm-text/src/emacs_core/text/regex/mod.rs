@@ -70,9 +70,9 @@ pub const GNU_SEARCH_REGS_BASE_CAPACITY: usize = 7;
 // searches with *every* regexp in `font-lock-keywords` per fontified region — a
 // typical major mode has well over 20 — so a 20-entry cache thrashes and rebuilds
 // prefilters on every redisplay. Size these to comfortably hold a few modes'
-// worth of keyword patterns; the lookup is a short linear scan of small byte
-// slices, negligible next to a single prefilter rebuild. Each cache has its own
-// constant so they can be tuned independently.
+// worth of keyword patterns; a lookup is a hash probe (`pattern_cache`), so
+// the size does not lengthen it. Each cache has its own constant so they can
+// be tuned independently.
 const SEARCH_PATTERN_CACHE_SIZE: usize = 128;
 const LISP_REGEX_PATTERN_CACHE_SIZE: usize = 128;
 // GNU's `\=` assertion compares against the current buffer's PT_BYTE even
@@ -916,20 +916,43 @@ impl<'a> BufferRegexpMatchContext<'a> {
     }
 }
 
+/// Identity of a [`SEARCH_PATTERN_CACHE`] request apart from the syntax table.
+/// `B` holds the pattern bytes: owned in an entry, borrowed in a lookup.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-/// Entry of [`SEARCH_PATTERN_CACHE`]:
-/// `(posix, case_fold, pattern_multibyte, pattern_bytes, syntax_key, compiled)`.
-type SearchPatternCacheEntry = (
-    bool,
-    bool,
-    bool,
-    Vec<u8>,
-    Option<SyntaxCacheKey>,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SearchPatternIdentity<B> {
+    posix: bool,
+    case_fold: bool,
+    pattern_multibyte: bool,
+    pattern: B,
+}
+
+impl pattern_cache::PatternKey for SearchPatternIdentity<Box<[u8]>> {
+    type Probe<'a> = SearchPatternIdentity<&'a [u8]>;
+
+    fn probe(&self) -> Self::Probe<'_> {
+        SearchPatternIdentity {
+            posix: self.posix,
+            case_fold: self.case_fold,
+            pattern_multibyte: self.pattern_multibyte,
+            pattern: &self.pattern,
+        }
+    }
+
+    fn matches(&self, probe: &Self::Probe<'_>) -> bool {
+        self.probe() == *probe
+    }
+}
+
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+type SearchPatternCache = pattern_cache::PatternCache<
+    SearchPatternIdentity<Box<[u8]>>,
     CompiledSearchPattern,
-);
+    SEARCH_PATTERN_CACHE_SIZE,
+>;
 
 /// Packed request identity keeps symbol policy in the existing target byte.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
 struct RegexTargetKey(u8);
 
@@ -941,55 +964,47 @@ impl RegexTargetKey {
 
 const _: () = assert!(std::mem::size_of::<RegexTargetKey>() == std::mem::size_of::<bool>());
 
-#[cfg(not(any(test, feature = "test-support")))]
+/// Identity of a [`LISP_REGEX_PATTERN_CACHE`] request apart from the syntax
+/// table; `target_key` includes symbol policy. `B` holds the pattern and
+/// whitespace bytes: owned in an entry, borrowed in a lookup.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-/// Entry of [`LISP_REGEX_PATTERN_CACHE`]; target_key includes symbol policy.
-struct LispRegexPatternCacheEntry {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct LispRegexIdentity<B> {
     posix: bool,
     case_fold: bool,
     translation_key: Option<usize>,
     pattern_multibyte: bool,
     target_key: RegexTargetKey,
-    pattern: Vec<u8>,
-    whitespace_regexp: Option<Box<[u8]>>,
-    syntax_key: Option<SyntaxCacheKey>,
-    compiled: Rc<CompiledPattern>,
-}
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-/// Entry of [`LISP_REGEX_PATTERN_CACHE`]; target_key includes symbol policy.
-pub struct LispRegexPatternCacheEntry {
-    posix: bool,
-    case_fold: bool,
-    translation_key: Option<usize>,
-    pattern_multibyte: bool,
-    target_key: RegexTargetKey,
-    pattern: Vec<u8>,
-    whitespace_regexp: Option<Box<[u8]>>,
-    syntax_key: Option<SyntaxCacheKey>,
-    pub(crate) compiled: Rc<CompiledPattern>,
+    pattern: B,
+    whitespace_regexp: Option<B>,
 }
 
-// Gate the exact entry footprint against its prior shape in the core build.
-#[cfg(test)]
-const _: () = {
-    #[allow(dead_code)]
-    struct BeforeTypedTargetKey {
-        posix: bool,
-        case_fold: bool,
-        translation_key: Option<usize>,
-        pattern_multibyte: bool,
-        target_multibyte: bool,
-        pattern: Vec<u8>,
-        whitespace_regexp: Option<Box<[u8]>>,
-        syntax_key: Option<SyntaxCacheKey>,
-        compiled: Rc<CompiledPattern>,
+impl pattern_cache::PatternKey for LispRegexIdentity<Box<[u8]>> {
+    type Probe<'a> = LispRegexIdentity<&'a [u8]>;
+
+    fn probe(&self) -> Self::Probe<'_> {
+        LispRegexIdentity {
+            posix: self.posix,
+            case_fold: self.case_fold,
+            translation_key: self.translation_key,
+            pattern_multibyte: self.pattern_multibyte,
+            target_key: self.target_key,
+            pattern: &self.pattern,
+            whitespace_regexp: self.whitespace_regexp.as_deref(),
+        }
     }
-    assert!(
-        std::mem::size_of::<LispRegexPatternCacheEntry>()
-            == std::mem::size_of::<BeforeTypedTargetKey>()
-    );
-};
+
+    fn matches(&self, probe: &Self::Probe<'_>) -> bool {
+        self.probe() == *probe
+    }
+}
+
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+type LispRegexPatternCache = pattern_cache::PatternCache<
+    LispRegexIdentity<Box<[u8]>>,
+    Rc<CompiledPattern>,
+    LISP_REGEX_PATTERN_CACHE_SIZE,
+>;
 
 /// Does a cached entry compiled under `stored` serve a request running
 /// under `current`?
@@ -1027,16 +1042,14 @@ thread_local! {
     //   - We don't expose `whitespace-regexp`.
     //   - `charset_unibyte` has no neomacs analog (UTF-8 internal).
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    static SEARCH_PATTERN_CACHE: RefCell<Vec<SearchPatternCacheEntry>> =
-        const { RefCell::new(Vec::new()) };
+    static SEARCH_PATTERN_CACHE: RefCell<SearchPatternCache> =
+        const { RefCell::new(SearchPatternCache::new()) };
 
-    // Boxed so the move-to-front on a hit (GNU `compile_pattern` relinks a
-    // list pointer) rotates 8-byte pointers, not ~80-byte entries; the hot
-    // ~20 font-lock patterns then stay in the first slots and a scan is short.
+    // Found by hash; see `pattern_cache` for why the list GNU walks is not
+    // enough at this capacity.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    #[allow(clippy::vec_box)] // boxed for the cheap MRU rotation above, not for heap placement
-    static LISP_REGEX_PATTERN_CACHE: RefCell<Vec<Box<LispRegexPatternCacheEntry>>> =
-        const { RefCell::new(Vec::new()) };
+    static LISP_REGEX_PATTERN_CACHE: RefCell<LispRegexPatternCache> =
+        const { RefCell::new(LispRegexPatternCache::new()) };
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     static LITERAL_TRT_CACHE: RefCell<Option<(usize, Rc<CaseTranslation>)>> =
         const { RefCell::new(None) };
@@ -1049,6 +1062,7 @@ thread_local! {
     static REGEX_CACHE_COLLECTION_EPOCH: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
+mod pattern_cache;
 #[doc(hidden)]
 pub mod retirement;
 
@@ -1129,8 +1143,8 @@ pub fn collect_regex_gc_roots(
     }
     SEARCH_PATTERN_CACHE.with(|cache| {
         for entry in cache.borrow().iter() {
-            syntax_root(roots, entry.4);
-            if let CompiledSearchPattern::Emacs(pattern) = &entry.5 {
+            syntax_root(roots, entry.syntax_key());
+            if let CompiledSearchPattern::Emacs(pattern) = entry.value() {
                 roots.extend(
                     pattern
                         .translate
@@ -1142,10 +1156,10 @@ pub fn collect_regex_gc_roots(
     });
     LISP_REGEX_PATTERN_CACHE.with(|cache| {
         for entry in cache.borrow().iter() {
-            syntax_root(roots, entry.syntax_key);
+            syntax_root(roots, entry.syntax_key());
             roots.extend(
                 entry
-                    .compiled
+                    .value()
                     .translate
                     .as_ref()
                     .and_then(CaseTranslation::gc_root),
@@ -3215,26 +3229,18 @@ fn compile_search_pattern_with_posix(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexCompileHit,
         || {
             SEARCH_PATTERN_CACHE.with(|cache| {
-                let mut cache = cache.borrow_mut();
-                let index = cache.iter().position(
-                    |(
-                        cached_posix,
-                        cached_case_fold,
-                        cached_multibyte,
-                        cached_pattern,
-                        cached_syntax_key,
-                        _,
-                    )| {
-                        *cached_posix == posix
-                            && *cached_case_fold == case_fold
-                            && *cached_multibyte == pattern.is_multibyte()
-                            && cached_pattern.as_slice() == pattern.as_bytes()
-                            && syntax_key_matches(*cached_syntax_key, syntax_key)
-                    },
-                )?;
-                // Same MRU relink as the Lisp-pattern cache above.
-                cache[..=index].rotate_right(1);
-                Some(cache[0].5.clone())
+                cache
+                    .borrow_mut()
+                    .get(
+                        &SearchPatternIdentity {
+                            posix,
+                            case_fold,
+                            pattern_multibyte: pattern.is_multibyte(),
+                            pattern: pattern.as_bytes(),
+                        },
+                        syntax_key,
+                    )
+                    .cloned()
             })
         },
     ) {
@@ -3282,21 +3288,16 @@ fn compile_search_pattern_with_posix(
     };
 
     SEARCH_PATTERN_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        cache.insert(
-            0,
-            (
+        cache.borrow_mut().insert(
+            SearchPatternIdentity {
                 posix,
                 case_fold,
-                pattern.is_multibyte(),
-                pattern.as_bytes().to_vec(),
-                entry_syntax_key,
-                compiled.clone(),
-            ),
+                pattern_multibyte: pattern.is_multibyte(),
+                pattern: pattern.as_bytes().into(),
+            },
+            entry_syntax_key,
+            compiled.clone(),
         );
-        if cache.len() > SEARCH_PATTERN_CACHE_SIZE {
-            cache.truncate(SEARCH_PATTERN_CACHE_SIZE);
-        }
     });
 
     Ok(compiled)
@@ -3372,25 +3373,21 @@ fn compile_lisp_pattern_with_posix_translation_and_whitespace(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexCompileHit,
         || {
             LISP_REGEX_PATTERN_CACHE.with(|cache| {
-                let mut cache = cache.borrow_mut();
-                let bytes = pattern.as_bytes();
-                // Length first rejects most candidates before flags or bytes.
-                let matches = |entry: &LispRegexPatternCacheEntry| {
-                    entry.pattern.len() == bytes.len()
-                        && entry.posix == posix
-                        && entry.case_fold == case_fold
-                        && entry.translation_key == translation_key
-                        && entry.pattern_multibyte == pattern.is_multibyte()
-                        && entry.target_key == target_key
-                        && entry.whitespace_regexp.as_deref() == whitespace_regexp
-                        && syntax_key_matches(entry.syntax_key, syntax_key)
-                        && entry.pattern.as_slice() == bytes
-                };
-                let index = cache.iter().position(|entry| matches(entry))?;
-                if index != 0 {
-                    cache[..=index].rotate_right(1);
-                }
-                Some(cache[0].compiled.clone())
+                cache
+                    .borrow_mut()
+                    .get(
+                        &LispRegexIdentity {
+                            posix,
+                            case_fold,
+                            translation_key,
+                            pattern_multibyte: pattern.is_multibyte(),
+                            target_key,
+                            pattern: pattern.as_bytes(),
+                            whitespace_regexp,
+                        },
+                        syntax_key,
+                    )
+                    .cloned()
             })
         },
     ) {
@@ -3426,22 +3423,19 @@ fn compile_lisp_pattern_with_posix_translation_and_whitespace(
     let compiled = Rc::new(compiled);
 
     LISP_REGEX_PATTERN_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        cache.insert(
-            0,
-            Box::new(LispRegexPatternCacheEntry {
+        cache.borrow_mut().insert(
+            LispRegexIdentity {
                 posix,
                 case_fold,
                 translation_key,
                 pattern_multibyte: pattern.is_multibyte(),
                 target_key,
-                pattern: pattern.as_bytes().to_vec(),
+                pattern: pattern.as_bytes().into(),
                 whitespace_regexp: whitespace_regexp.map(Box::<[u8]>::from),
-                syntax_key: entry_syntax_key,
-                compiled: compiled.clone(),
-            }),
+            },
+            entry_syntax_key,
+            compiled.clone(),
         );
-        cache.truncate(LISP_REGEX_PATTERN_CACHE_SIZE);
     });
     Ok(compiled)
 }
@@ -6949,12 +6943,3 @@ impl<'a> PropertizeFrontier<'a> {
 #[cfg(test)]
 #[path = "tests/regex_test.rs"]
 mod tests;
-
-/// VIS read row (lead #1052): reference getter for the compiled pattern.
-#[cfg(any(test, feature = "test-support"))]
-impl LispRegexPatternCacheEntry {
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn compiled(&self) -> &Rc<CompiledPattern> {
-        &self.compiled
-    }
-}
