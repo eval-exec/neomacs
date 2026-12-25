@@ -135,43 +135,23 @@ pub fn gnu_c_features() -> [GnuCFeature; 30] {
             name: "xwidget-internal",
             gnu_site: "src/xwidget.c:4003",
             gnu_guard: BuildOption("HAVE_XWIDGETS"),
-            // macOS has a native inline web view: `crates/neomacs-webview/
-            // src/platform/macos' places a real WKWebView over the GPU
-            // surface, using GNU's own placement algorithm from
-            // `src/xwidget.c'.  What `xwidget-internal' advertises to
-            // `lisp/xwidget.el' is that the xwidget layer is there to be used,
-            // and on macOS it is: `xwidget-webkit-browse-url' works in every
-            // top-level frame; `xwidget-webkit-estimated-load-progress' is
-            // measured (KVO on `estimatedProgress'); the WKNavigationDelegate's
-            // phases reach Lisp as GNU's `(xwidget-event load-changed ...)';
-            // `xwidget-webkit-execute-script' delivers its FUN the result;
-            // and keyboard focus follows `src/nsxwidget.m'.  Issue 300 keeps
-            // the remaining divergences (docs/building.md lists them).
-            //
-            // The row is `DetectedAtBuildTime' because the backend is behind
-            // the `webview' Cargo feature: a macOS build without it must not
-            // advertise a layer that fails at `make-xwidget'.  The flag is
-            // advisory in any case -- `xwidget.el' does not `require' this
-            // feature, its `(require 'xwidget-internal)' being commented out
-            // at line 32 -- so what it decides is whether a configuration
-            // reaches for the layer at all.
-            //
-            // Linux keeps the old answer: its WPE path renders through
-            // dma-buf and ledger 190's 13 missing subrs are still open there.
-            // The predicate is the `xwidgets` cargo feature -- the port's
-            // key for GNU's `HAVE_XWIDGETS` -- and nothing else. The macOS
-            // `webview` feature implies it, so the shipped macOS build
-            // advertises the layer only together with the catalog and the
-            // variables it needs; a build without `xwidgets` advertises
-            // neither. `xwidget.el' does not `require' this feature (its
-            // `(require 'xwidget-internal)' is commented out at line 32), so
-            // what it decides is whether a configuration reaches for the
-            // layer at all.
-            here: DetectedAtBuildTime {
-                cfg: "feature = \"xwidgets\" -- the single key shared with the xwidget subr \
-                      catalog and boot variables (GNU HAVE_XWIDGETS, configure.ac:4455-4507); \
-                      the macOS `webview` feature implies it",
-                present: cfg!(feature = "xwidgets"),
+            // The single predicate is the `xwidgets` Cargo feature -- this
+            // port's key for GNU's `HAVE_XWIDGETS` (`configure.ac:4455-4507`).
+            // The `webview` feature implies `xwidgets` on Linux (runtime-loaded
+            // WPEWebKit), macOS (native WKWebView), and Windows (WebView2), so
+            // `xwidget-internal`, the xwidget subr catalog, and `xwidget-list`
+            // are enabled and disabled together.
+            here: if cfg!(feature = "xwidgets") {
+                Implemented {
+                    by: "crates/neovm-display/src/emacs_core/display/xwidget/mod.rs + \
+                         crates/neomacs-webview/src/lib.rs -- GNU xwidget-internal subrs, \
+                         xwidget-list, and inline webview backend (WPEWebKit/WKWebView/WebView2)",
+                }
+            } else {
+                NotBuilt {
+                    because: "this build disabled the `xwidgets` Cargo feature (GNU \
+                              HAVE_XWIDGETS); xwidget subrs and xwidget-list are omitted",
+                }
             },
         },
         GnuCFeature {

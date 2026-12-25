@@ -552,6 +552,9 @@ fn hosted_parallel_suite() -> (Context, Rc<SuiteState>, FrameId) {
         .get_mut(root)
         .unwrap()
         .set_window_system(Some(Value::symbol("neo")));
+    #[cfg(feature = "xwidgets")]
+    ev.provide_value(Value::symbol("xwidget"), None)
+        .expect("provide xwidget");
     neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
         .expect("green runtime starts");
     let state = Rc::new(SuiteState::new());
