@@ -18,12 +18,13 @@ std::cfg_select! {
         mod windows;
         #[cfg(test)]
         pub(super) use self::windows::initial_tty_open_diagnostic;
+        pub(crate) use self::windows::initialize_w32_console_state;
         pub(super) use self::windows::{
             SubshellSignalGuard, detect_baud_rate, detect_tty_attribute_capabilities,
             detect_tty_erase_char, detect_tty_type, initial_tty_open_failure,
-            initial_tty_startup_cells, initial_tty_winsize_cells, initialize_w32_console_state,
-            send_suspend_signal, stuff_tty_input, tty_check_terminal_powerful_enough,
-            write_primary_enter, write_primary_leave,
+            initial_tty_startup_cells, initial_tty_winsize_cells, send_suspend_signal,
+            stuff_tty_input, tty_check_terminal_powerful_enough, write_primary_enter,
+            write_primary_leave,
         };
     }
     _ => {

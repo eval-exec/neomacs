@@ -153,6 +153,7 @@ winreg.workspace = true
 arboard.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libloading.workspace = true
 objc2.workspace = true
 objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
 objc2-foundation = { workspace = true, features = [

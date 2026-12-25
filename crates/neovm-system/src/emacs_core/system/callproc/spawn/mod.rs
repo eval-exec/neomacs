@@ -488,15 +488,10 @@ pub(crate) trait SpawnedChildIo {
     fn wait_with_output(self) -> io::Result<Output>;
 }
 
-#[cfg(test)]
-std::cfg_select! {
-    unix => {
-        #[path = "../tests/spawn_test.rs"]
-        mod tests;
-    }
-    windows => {
-        #[path = "../tests/windows_spawn_test.rs"]
-        mod windows_tests;
-    }
-    _ => {}
-}
+#[cfg(all(test, unix))]
+#[path = "../tests/spawn_test.rs"]
+mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "../tests/windows_spawn_test.rs"]
+mod windows_tests;
