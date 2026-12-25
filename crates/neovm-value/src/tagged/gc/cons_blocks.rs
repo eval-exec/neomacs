@@ -236,6 +236,7 @@ impl ConsBlock {
     /// above `next_index` are never set, so popcounting the used words is exact.
     /// Cheap O(cells/64); used to recompute the live count after an incremental
     /// sweep without a second cell walk.
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn count_marked(&self) -> usize {
         self.trailer().count_marked(self.next_index as usize)
     }

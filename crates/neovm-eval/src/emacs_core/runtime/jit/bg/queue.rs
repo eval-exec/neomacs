@@ -107,6 +107,11 @@ struct PoolState {
     /// that tags pushes (see the module docs).
     taken: u64,
     /// Jobs a worker has taken and not yet finished.
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        test,
+        feature = "test-support"
+    ))]
     running: usize,
     /// Worker threads started.
     workers: usize,
@@ -139,6 +144,11 @@ impl PoolState {
 pub(crate) struct Pool {
     state: Mutex<PoolState>,
     work: Condvar,
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        test,
+        feature = "test-support"
+    ))]
     idle: Condvar,
 }
 
@@ -150,6 +160,11 @@ pub(crate) fn pool() -> &'static Pool {
             jobs: BinaryHeap::new(),
             insts: 0,
             taken: 0,
+            #[cfg(any(
+                all(target_os = "linux", target_arch = "x86_64"),
+                test,
+                feature = "test-support"
+            ))]
             running: 0,
             workers: 0,
             spawn_failed: false,
@@ -157,6 +172,11 @@ pub(crate) fn pool() -> &'static Pool {
             held: false,
         }),
         work: Condvar::new(),
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            test,
+            feature = "test-support"
+        ))]
         idle: Condvar::new(),
     })
 }

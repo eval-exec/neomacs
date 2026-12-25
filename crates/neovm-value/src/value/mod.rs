@@ -5267,17 +5267,6 @@ impl TaggedValue {
         mutate::replace_vector_data(self, values)
     }
 
-    /// Mutate packed bool-vector bits under exclusive [`HeapMut`] capability.
-    #[inline]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn with_bool_vector_mut_in<R>(
-        self,
-        _heap: &mut HeapMut<'_>,
-        f: impl FnOnce(&mut crate::tagged::header::BoolVectorMut<'_>) -> R,
-    ) -> Option<R> {
-        mutate::with_bool_vector_mut(self, f)
-    }
-
     /// Mutate char-table slots under exclusive [`HeapMut`] capability.
     #[inline]
     pub fn with_char_table_mut_in<R>(
@@ -7360,6 +7349,7 @@ fn lexenv_binding_symbol_matches(value: Value, sym_id: SymId) -> bool {
     bits != Value::UNBOUND.bits() && bits == (sym_id.0 as usize) << TAG_BITS
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn lexenv_binding_symbol_value(sym_id: SymId) -> Value {
     TaggedValue::from_sym_id(sym_id)

@@ -740,6 +740,7 @@ pub(crate) fn set_record_slot_in_store(
 }
 
 #[inline]
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn with_closure_slots_mut<R>(
     value: TaggedValue,
