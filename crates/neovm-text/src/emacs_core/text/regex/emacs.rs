@@ -11375,6 +11375,30 @@ pub(crate) fn re_search(
     re_search_with_quit(pattern, text, start, range, syntax, point, &mut quit_ctrl)
 }
 
+/// Whether a search enters the matcher at the end of the text.  GNU
+/// `re_search_2` (regex-emacs.c:3574-3577: "If can't match the null string,
+/// and that's all we have left, fail") fails a forward search there, before
+/// `re_match_2_internal`, when it has a fastmap and the pattern cannot match
+/// the empty string: every match there would be empty.  A backward search
+/// still tries it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndAttempt {
+    Enter,
+    Fail,
+}
+
+impl EndAttempt {
+    /// `use_fastmap` is GNU's `fastmap && !bufp->can_be_null` (the fastmap
+    /// is always accurate by the time a search runs).
+    fn of(range: isize, use_fastmap: bool) -> Self {
+        if range >= 0 && use_fastmap {
+            Self::Fail
+        } else {
+            Self::Enter
+        }
+    }
+}
+
 pub(crate) fn re_search_with_quit(
     pattern: &CompiledPattern,
     text: &[u8],
@@ -11403,6 +11427,7 @@ pub(crate) fn re_search_with_quit(
     // `[[:space:]]` bake the active table into the fastmap with the
     // compile cache keyed by that table (`used_syntax`).
     let use_fastmap = pattern.fastmap_accurate && !pattern.can_be_null && !fastmap_force_disabled();
+    let end_attempt = EndAttempt::of(range, use_fastmap);
     let translate = pattern.translate.as_ref();
 
     // `^`-anchored pattern: a forward candidate can only match at position 0
@@ -11505,87 +11530,91 @@ pub(crate) fn re_search_with_quit(
     let mut candidate_polls: u32 = 0;
     macro_rules! try_candidate {
         ($pos:expr, $stop:expr) => {{
-            let found = match dfa_lease.as_mut() {
-                None => {
-                    #[cfg(any(test, feature = "test-support"))]
-                    MATCHER_ENTRY_COUNT.with(|c| c.set(c.get() + 1));
-                    re_match_candidate_in(
-                        scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
-                    )
-                }
-                Some(lease) => {
-                    if dfa_first_step {
-                        if lease.try_inline_first_step_skip_contiguous(
-                            pattern, text, $pos, $stop, point,
-                        ) {
-                            None
-                        } else {
-                            // The inline check already tried the cached
-                            // rejection: do not repeat it inside candidate.
-                            lease.candidate::<false>(
-                                scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
-                            )
-                        }
-                    } else {
-                        lease.candidate::<true>(
+            if end_attempt == EndAttempt::Fail && $pos == text_len {
+                None
+            } else {
+                let found = match dfa_lease.as_mut() {
+                    None => {
+                        #[cfg(any(test, feature = "test-support"))]
+                        MATCHER_ENTRY_COUNT.with(|c| c.set(c.get() + 1));
+                        re_match_candidate_in(
                             scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
                         )
                     }
-                }
-            };
-            match found {
-                Some(end) => Some((end, std::mem::take(&mut regs))),
-                None => {
-                    if scratch.quit_ctrl.aborted() {
-                        *quit_ctrl = scratch.quit_ctrl;
-                        return None;
-                    }
-                    candidate_polls = candidate_polls.wrapping_add(1);
-                    if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort_cold() {
-                        *quit_ctrl = scratch.quit_ctrl;
-                        return None;
-                    }
-                    if matcher_overflow_pending() {
-                        return None;
-                    }
-                    // A budgeted differential backtracker that gave up must
-                    // not continue as a no-match: a later candidate would be
-                    // a partial oracle. Production builds omit this branch.
-                    #[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
-                    if force_budgeted_backtrack() && PIKE_FALLBACK.with(|flag| flag.get()) {
-                        return None;
-                    }
-                    // A classic zero-span attempt still decides assertions
-                    // and overflow, but cannot seed useful DFA scan work.
-                    // In particular, the sparse scan's EOF failure should
-                    // not heat a pattern whose real candidates all match.
-                    if dfa_cold_pending && $pos < $stop && $pos < text_len {
-                        // One isolated miss cannot justify filtering all the
-                        // true candidates of a mostly successful pattern.
-                        // Keep it local until a second failure in this scan;
-                        // successful candidates add no slot bookkeeping.
-                        let credit = dfa_cold_heat.failure_credit();
-                        if credit != 0 {
-                            dfa_lease = dfa::DfaLease::after_cold_failure(
-                                pattern,
-                                syntax.lookup,
-                                dfa_max_stop,
-                                credit,
-                            );
-                            // Read on subsequent loop iterations; only unread on
-                            // single-shot `break 'scan try_candidate!(...)` sites.
-                            #[allow(unused_assignments)]
-                            {
-                                dfa_first_step = dfa_lease
-                                    .as_ref()
-                                    .is_some_and(|lease| lease.inline_first_step_enabled());
-                                // Ineligible/disabled slots stop counting too. A
-                                // classless lookup stays cold and retries later.
-                                dfa_cold_pending = !pattern.dfa.initialized();
+                    Some(lease) => {
+                        if dfa_first_step {
+                            if lease.try_inline_first_step_skip_contiguous(
+                                pattern, text, $pos, $stop, point,
+                            ) {
+                                None
+                            } else {
+                                // The inline check already tried the cached
+                                // rejection: do not repeat it inside candidate.
+                                lease.candidate::<false>(
+                                    scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
+                                )
                             }
+                        } else {
+                            lease.candidate::<true>(
+                                scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
+                            )
                         }
                     }
-                    None
+                };
+                match found {
+                    Some(end) => Some((end, std::mem::take(&mut regs))),
+                    None => {
+                        if scratch.quit_ctrl.aborted() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
+                        candidate_polls = candidate_polls.wrapping_add(1);
+                        if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort_cold() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
+                        if matcher_overflow_pending() {
+                            return None;
+                        }
+                        // A budgeted differential backtracker that gave up must
+                        // not continue as a no-match: a later candidate would be
+                        // a partial oracle. Production builds omit this branch.
+                        #[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+                        if force_budgeted_backtrack() && PIKE_FALLBACK.with(|flag| flag.get()) {
+                            return None;
+                        }
+                        // A classic zero-span attempt still decides assertions
+                        // and overflow, but cannot seed useful DFA scan work.
+                        // In particular, the sparse scan's EOF failure should
+                        // not heat a pattern whose real candidates all match.
+                        if dfa_cold_pending && $pos < $stop && $pos < text_len {
+                            // One isolated miss cannot justify filtering all the
+                            // true candidates of a mostly successful pattern.
+                            // Keep it local until a second failure in this scan;
+                            // successful candidates add no slot bookkeeping.
+                            let credit = dfa_cold_heat.failure_credit();
+                            if credit != 0 {
+                                dfa_lease = dfa::DfaLease::after_cold_failure(
+                                    pattern,
+                                    syntax.lookup,
+                                    dfa_max_stop,
+                                    credit,
+                                );
+                                // Read on subsequent loop iterations; only unread on
+                                // single-shot `break 'scan try_candidate!(...)` sites.
+                                #[allow(unused_assignments)]
+                                {
+                                    dfa_first_step = dfa_lease
+                                        .as_ref()
+                                        .is_some_and(|lease| lease.inline_first_step_enabled());
+                                    // Ineligible/disabled slots stop counting too. A
+                                    // classless lookup stays cold and retries later.
+                                    dfa_cold_pending = !pattern.dfa.initialized();
+                                }
+                            }
+                        }
+                        None
+                    }
                 }
             }
         }};
@@ -12204,6 +12233,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
     // `[[:space:]]` bake the active table into the fastmap with the
     // compile cache keyed by that table (`used_syntax`).
     let use_fastmap = pattern.fastmap_accurate && !pattern.can_be_null && !fastmap_force_disabled();
+    let end_attempt = EndAttempt::of(range, use_fastmap);
     let translate = pattern.translate.as_ref();
 
     // `^`-anchored pattern: a forward candidate can only match at position 0
@@ -12323,86 +12353,90 @@ fn re_search_haystack<H: Haystack + ?Sized>(
             ))
         };
         ($pos:expr, $stop:expr, $lease:ident => $skip:expr) => {{
-            let found = match dfa_lease.as_mut() {
-                None => {
-                    #[cfg(any(test, feature = "test-support"))]
-                    MATCHER_ENTRY_COUNT.with(|c| c.set(c.get() + 1));
-                    re_match_candidate_in(
-                        scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
-                    )
-                }
-                Some($lease) => {
-                    if dfa_first_step {
-                        let skipped = $skip;
-                        if skipped {
-                            None
-                        } else {
-                            // The inline check already tried the cached
-                            // rejection: do not repeat it inside candidate.
-                            $lease.candidate::<false>(
-                                scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
-                            )
-                        }
-                    } else {
-                        $lease.candidate::<true>(
+            if end_attempt == EndAttempt::Fail && $pos == text_len {
+                None
+            } else {
+                let found = match dfa_lease.as_mut() {
+                    None => {
+                        #[cfg(any(test, feature = "test-support"))]
+                        MATCHER_ENTRY_COUNT.with(|c| c.set(c.get() + 1));
+                        re_match_candidate_in(
                             scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
                         )
                     }
-                }
-            };
-            match found {
-                Some(end) => Some((end, std::mem::take(&mut regs))),
-                None => {
-                    if scratch.quit_ctrl.aborted() {
-                        *quit_ctrl = scratch.quit_ctrl;
-                        return None;
-                    }
-                    candidate_polls = candidate_polls.wrapping_add(1);
-                    if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort_cold() {
-                        *quit_ctrl = scratch.quit_ctrl;
-                        return None;
-                    }
-                    if matcher_overflow_pending() {
-                        return None;
-                    }
-                    // A budgeted differential backtracker that gave up must
-                    // not continue as a no-match: a later candidate would be
-                    // a partial oracle. Production builds omit this branch.
-                    #[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
-                    if force_budgeted_backtrack() && PIKE_FALLBACK.with(|flag| flag.get()) {
-                        return None;
-                    }
-                    // A classic zero-span attempt still decides assertions
-                    // and overflow, but cannot seed useful DFA scan work.
-                    // In particular, the sparse scan's EOF failure should
-                    // not heat a pattern whose real candidates all match.
-                    if dfa_cold_pending && $pos < $stop && $pos < text_len {
-                        // One isolated miss cannot justify filtering all the
-                        // true candidates of a mostly successful pattern.
-                        // Keep it local until a second failure in this scan;
-                        // successful candidates add no slot bookkeeping.
-                        let credit = dfa_cold_heat.failure_credit();
-                        if credit != 0 {
-                            dfa_lease = dfa::DfaLease::after_cold_failure(
-                                pattern,
-                                syntax.lookup,
-                                dfa_max_stop,
-                                credit,
-                            );
-                            // Read on subsequent loop iterations; only unread on
-                            // single-shot `break 'scan try_candidate!(...)` sites.
-                            #[allow(unused_assignments)]
-                            {
-                                dfa_first_step = dfa_lease
-                                    .as_ref()
-                                    .is_some_and(|lease| lease.inline_first_step_enabled());
-                                // Ineligible/disabled slots stop counting too. A
-                                // classless lookup stays cold and retries later.
-                                dfa_cold_pending = !pattern.dfa.initialized();
+                    Some($lease) => {
+                        if dfa_first_step {
+                            let skipped = $skip;
+                            if skipped {
+                                None
+                            } else {
+                                // The inline check already tried the cached
+                                // rejection: do not repeat it inside candidate.
+                                $lease.candidate::<false>(
+                                    scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
+                                )
                             }
+                        } else {
+                            $lease.candidate::<true>(
+                                scratch, pattern, text, $pos, $stop, syntax, point, &mut regs,
+                            )
                         }
                     }
-                    None
+                };
+                match found {
+                    Some(end) => Some((end, std::mem::take(&mut regs))),
+                    None => {
+                        if scratch.quit_ctrl.aborted() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
+                        candidate_polls = candidate_polls.wrapping_add(1);
+                        if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort_cold() {
+                            *quit_ctrl = scratch.quit_ctrl;
+                            return None;
+                        }
+                        if matcher_overflow_pending() {
+                            return None;
+                        }
+                        // A budgeted differential backtracker that gave up must
+                        // not continue as a no-match: a later candidate would be
+                        // a partial oracle. Production builds omit this branch.
+                        #[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+                        if force_budgeted_backtrack() && PIKE_FALLBACK.with(|flag| flag.get()) {
+                            return None;
+                        }
+                        // A classic zero-span attempt still decides assertions
+                        // and overflow, but cannot seed useful DFA scan work.
+                        // In particular, the sparse scan's EOF failure should
+                        // not heat a pattern whose real candidates all match.
+                        if dfa_cold_pending && $pos < $stop && $pos < text_len {
+                            // One isolated miss cannot justify filtering all the
+                            // true candidates of a mostly successful pattern.
+                            // Keep it local until a second failure in this scan;
+                            // successful candidates add no slot bookkeeping.
+                            let credit = dfa_cold_heat.failure_credit();
+                            if credit != 0 {
+                                dfa_lease = dfa::DfaLease::after_cold_failure(
+                                    pattern,
+                                    syntax.lookup,
+                                    dfa_max_stop,
+                                    credit,
+                                );
+                                // Read on subsequent loop iterations; only unread on
+                                // single-shot `break 'scan try_candidate!(...)` sites.
+                                #[allow(unused_assignments)]
+                                {
+                                    dfa_first_step = dfa_lease
+                                        .as_ref()
+                                        .is_some_and(|lease| lease.inline_first_step_enabled());
+                                    // Ineligible/disabled slots stop counting too. A
+                                    // classless lookup stays cold and retries later.
+                                    dfa_cold_pending = !pattern.dfa.initialized();
+                                }
+                            }
+                        }
+                        None
+                    }
                 }
             }
         }};

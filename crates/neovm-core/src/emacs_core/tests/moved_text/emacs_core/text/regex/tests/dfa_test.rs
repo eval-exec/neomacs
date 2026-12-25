@@ -1663,8 +1663,10 @@ fn lisp_searches_over_syntax_table_properties_with_the_filter_on() {
     );
 }
 
-/// The sparse scan still runs its classic EOF attempt, but repeated
-/// successful passes ending there cannot heat a never-useful cold DFA.
+/// A forward search for a pattern that cannot match the empty string fails
+/// at the end of the text without the matcher (GNU `re_search_2`,
+/// regex-emacs.c:3574-3577), so repeated successful passes ending there
+/// cannot heat a never-useful cold DFA.
 #[test]
 fn cold_successful_passes_with_eof_failures_never_build() {
     let syntax = DefaultSyntaxLookup;
@@ -1688,8 +1690,8 @@ fn cold_successful_passes_with_eof_failures_never_build() {
                 assert_eq!(pass(), expected);
                 assert_eq!(
                     matcher_entry_count() - before,
-                    3,
-                    "two matches and the unchanged classic EOF attempt"
+                    2,
+                    "two matches; the search at the end of the text enters nothing"
                 );
             }
         });

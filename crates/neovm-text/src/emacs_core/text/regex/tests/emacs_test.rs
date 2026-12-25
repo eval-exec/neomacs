@@ -603,3 +603,60 @@ fn compiled_pattern_distinguishes_word_boundary_from_other_syntax_ops() {
         );
     }
 }
+
+/// GNU `re_search_2` (regex-emacs.c:3574-3577): "If can't match the null
+/// string, and that's all we have left, fail."  A forward search whose
+/// pattern cannot match the empty string never enters the matcher at the end
+/// of the text, on any scan path: the sparse memchr scan (an alternation),
+/// the byte table (a class), the case-folded scan (a font registry, as
+/// `find_font_encoding` matches them), contiguous or split.
+#[test]
+fn a_forward_search_fails_at_the_end_without_entering_the_matcher() {
+    let syntax = DefaultSyntaxLookup;
+    for (source, case_fold, text) in [
+        ("x\\(?:y\\|z\\)", false, "abc"),
+        ("[a-m]\\(?:q\\|r\\)", false, "zzz"),
+        ("iso8859-1$", true, "dejavu sans"),
+    ] {
+        let pattern = regex_compile(source, false, case_fold).unwrap();
+        assert!(!pattern.can_be_null(), "{source:?}");
+        let bytes = text.as_bytes();
+        let len = bytes.len() as isize;
+        let before = matcher_entry_count();
+        assert!(re_search(&pattern, bytes, 0, len, &syntax, 0).is_none());
+        assert!(re_search(&pattern, bytes, bytes.len(), 0, &syntax, 0).is_none());
+        assert_eq!(matcher_entry_count() - before, 0, "contiguous {source:?}");
+        for split in 0..=bytes.len() {
+            let before = matcher_entry_count();
+            assert!(
+                re_search_segments(
+                    &pattern,
+                    &bytes[..split],
+                    &bytes[split..],
+                    0,
+                    len,
+                    &syntax,
+                    0
+                )
+                .is_none()
+            );
+            assert_eq!(
+                matcher_entry_count() - before,
+                0,
+                "split at {split}: {source:?}"
+            );
+        }
+    }
+    // A pattern that can match the empty string still matches there, and a
+    // backward search still tries the end.
+    let null = regex_compile("$", false, false).unwrap();
+    assert_eq!(
+        re_search(&null, b"abc", 0, 3, &syntax, 0).map(|m| m.0),
+        Some(3)
+    );
+    let alternation = regex_compile("x\\(?:y\\|z\\)", false, false).unwrap();
+    assert_eq!(
+        re_search(&alternation, b"abxz", 4, -4, &syntax, 0).map(|m| m.0),
+        Some(2)
+    );
+}
