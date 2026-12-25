@@ -11,12 +11,67 @@ use super::glib_error::GlibErrorSlot;
 use super::native;
 use super::sys::{self, WPEBuffer, WPEBufferDMABuf, WPEDisplay};
 
+/// Whether WPE's headless display succeeded in initializing EGL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DisplayEglStatus {
+    Available,
+    Unavailable { reason: String },
+}
+
+/// Whether `wpe_buffer_import_to_pixels()` may be called safely on a
+/// `WPEBufferDMABuf` belonging to this display.
+///
+/// WPE WebKit 2.50/2.52 (before upstream commit `09b2052e33` / WebKit bug
+/// 329711) writes `priv->device = std::optional<gbm_device*>(nullptr)` inside
+/// `wpeBufferDMABufTryEnsureGBMDevice()` before calling `open()` /
+/// `gbm_create_device()`. When no DRM device or GBM backend is available,
+/// `priv->device` remains engaged with `nullptr` and `wpeBufferDMABufDispose()`
+/// later calls `gbm_device_destroy(nullptr)` -> `SIGSEGV` (issue #1414).
+///
+/// Checking that the display has both a DRM device and a live GBM-backed EGL
+/// display before ever calling `wpe_buffer_import_to_pixels()` on a
+/// `WPEBufferDMABuf` leaves `priv->device` disengaged (`std::nullopt`) whenever
+/// GBM is unavailable. `WPEBufferSHM` does not use GBM and remains unaffected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DmaBufPixelImportCapability {
+    Available,
+    Unavailable { reason: String },
+}
+
+/// Coarse native buffer classification used to guard GBM-dependent pixel import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WpeBufferKind {
+    DmaBuf,
+    NonDmaBuf,
+}
+
+/// Classify a live `WPEBuffer` as DMA-BUF vs non-DMA-BUF (e.g. `WPEBufferSHM`).
+///
+/// # Safety
+/// If non-null, `buffer` must point to a live GObject (`GTypeInstance`) valid
+/// on the calling thread for the duration of this call.
+pub(crate) unsafe fn classify_buffer(buffer: *mut WPEBuffer) -> WpeBufferKind {
+    if buffer.is_null() {
+        return WpeBufferKind::NonDmaBuf;
+    }
+    let Ok(api) = sys::api() else {
+        return WpeBufferKind::NonDmaBuf;
+    };
+    let dmabuf_type = (api.wpe_buffer_dma_buf_get_type)();
+    if (api.g_type_check_instance_is_a)(buffer.cast(), dmabuf_type) != 0 {
+        WpeBufferKind::DmaBuf
+    } else {
+        WpeBufferKind::NonDmaBuf
+    }
+}
+
 /// WPE Platform Display wrapper
 ///
 /// Uses headless mode for embedding - doesn't require a Wayland compositor
 pub struct WpePlatformDisplay {
     display: *mut WPEDisplay,
-    egl_display: *mut libc::c_void,
+    egl_status: DisplayEglStatus,
+    dmabuf_pixel_import: DmaBufPixelImportCapability,
 }
 
 impl WpePlatformDisplay {
@@ -103,19 +158,43 @@ impl WpePlatformDisplay {
             // Get EGL display from WPE Platform
             let mut error = GlibErrorSlot::new();
             let egl_display = (api.wpe_display_get_egl_display)(display, error.out_ptr());
-            if egl_display.is_null() {
-                let error_msg = error.into_message("Unknown error");
-                warn!(
-                    "WpePlatformDisplay: Failed to get EGL display: {}",
-                    error_msg
+            let drm_device = (api.wpe_display_get_drm_device)(display);
+            let (egl_status, dmabuf_pixel_import) = if egl_display.is_null() {
+                let reason = error.into_message("Unknown error");
+                warn!("WpePlatformDisplay: Failed to get EGL display: {}", reason);
+                (
+                    DisplayEglStatus::Unavailable {
+                        reason: reason.clone(),
+                    },
+                    DmaBufPixelImportCapability::Unavailable { reason },
+                )
+            } else if drm_device.is_null() {
+                // Surfaceless EGL succeeded without a DRM render node; WPE's
+                // DMA-BUF pixel importer still needs a DRM device to create a
+                // GBM device, and attempting it on WPE 2.50/2.52 poisons
+                // `priv->device = std::optional(nullptr)`.
+                info!(
+                    "WpePlatformDisplay: EGL display {:?} is surfaceless (no DRM device); disabling DMA-BUF GBM pixel import",
+                    egl_display
                 );
-                // Continue without EGL - will use pixel import fallback
-            }
-            info!("WpePlatformDisplay: EGL display: {:?}", egl_display);
+                (
+                    DisplayEglStatus::Available,
+                    DmaBufPixelImportCapability::Unavailable {
+                        reason: "WPE display has no DRM device for GBM pixel import".to_owned(),
+                    },
+                )
+            } else {
+                info!("WpePlatformDisplay: EGL display: {:?}", egl_display);
+                (
+                    DisplayEglStatus::Available,
+                    DmaBufPixelImportCapability::Available,
+                )
+            };
 
             Ok(Self {
                 display,
-                egl_display,
+                egl_status,
+                dmabuf_pixel_import,
             })
         }
     }
@@ -127,7 +206,12 @@ impl WpePlatformDisplay {
 
     /// Check if EGL is available
     pub fn has_egl(&self) -> bool {
-        !self.egl_display.is_null()
+        matches!(self.egl_status, DisplayEglStatus::Available)
+    }
+
+    /// Whether `WPEBufferDMABuf` software pixel import via GBM is safe on this display.
+    pub(crate) fn dmabuf_pixel_import(&self) -> &DmaBufPixelImportCapability {
+        &self.dmabuf_pixel_import
     }
 }
 

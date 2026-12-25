@@ -973,6 +973,8 @@ impl WpeRuntime {
                 published = true;
             }
 
+            view.retire_dropped_frames();
+
             let frame = view.take_latest_frame();
 
             if let Some(frame) = frame {

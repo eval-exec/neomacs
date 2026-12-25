@@ -77,15 +77,13 @@ pub(super) enum WpeVfuncErrorCode {
     MissingViewState = 2,
     ReentrantViewStateBorrow = 3,
     DetachedRenderCallback = 4,
-    InvalidDimensions = 5,
     ReentrantFrameCapture = 6,
-    FrameCaptureFailed = 7,
     CallbackReturnedFailureWithoutError = 8,
     MissingDelegateDisplay = 9,
     VfuncPanicked = 10,
 }
 
-/// Typed rejection reported across a WPEPlatform `GError **` vfunc boundary.
+/// Typed structural rejection reported across a WPEPlatform `GError **` vfunc boundary.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum WpeVfuncError {
     #[error("WPE render_buffer received null view, buffer, or user_data")]
@@ -96,12 +94,8 @@ pub(super) enum WpeVfuncError {
     ReentrantViewStateBorrow,
     #[error("WPE view render_buffer callback is detached")]
     DetachedRenderCallback,
-    #[error("WPE buffer dimensions {width}x{height} outside 1..={max}")]
-    InvalidDimensions { width: u32, height: u32, max: u32 },
     #[error("WPE render_buffer frame capture is reentrant")]
     ReentrantFrameCapture,
-    #[error("WPE frame capture failed: {detail}")]
-    FrameCaptureFailed { detail: String },
     #[error("WPE vfunc {name} returned failure without setting GError")]
     CallbackReturnedFailureWithoutError { name: &'static str },
     #[error("WPE display adapter is missing its delegate WPEDisplay")]
@@ -117,9 +111,7 @@ impl WpeVfuncError {
             Self::MissingViewState => WpeVfuncErrorCode::MissingViewState,
             Self::ReentrantViewStateBorrow => WpeVfuncErrorCode::ReentrantViewStateBorrow,
             Self::DetachedRenderCallback => WpeVfuncErrorCode::DetachedRenderCallback,
-            Self::InvalidDimensions { .. } => WpeVfuncErrorCode::InvalidDimensions,
             Self::ReentrantFrameCapture => WpeVfuncErrorCode::ReentrantFrameCapture,
-            Self::FrameCaptureFailed { .. } => WpeVfuncErrorCode::FrameCaptureFailed,
             Self::CallbackReturnedFailureWithoutError { .. } => {
                 WpeVfuncErrorCode::CallbackReturnedFailureWithoutError
             }
