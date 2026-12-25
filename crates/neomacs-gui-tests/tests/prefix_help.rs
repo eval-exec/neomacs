@@ -2,7 +2,7 @@
 #![cfg(target_os = "linux")]
 
 use neomacs_gui_tests::{
-    DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
+    DisplayHarness, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::time::Duration;
 
@@ -11,10 +11,7 @@ fn check_prefix_help(shifted: bool) {
     let root = neomacs_infra::workspace_root();
     let artifacts =
         neomacs_test_env::TestScratchDir::new("gui-prefix-help").expect("create owned GUI scratch");
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

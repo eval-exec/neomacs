@@ -28,10 +28,7 @@ fn category_word_wrap_and_kinsoku_match_live_gnu() {
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-category-word-wrap")
         .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/category-word-wrap/init.el");
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
         .unwrap();

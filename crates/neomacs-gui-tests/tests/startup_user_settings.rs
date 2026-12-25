@@ -49,13 +49,7 @@ fn home_init_directory_takes_precedence_over_xdg_like_gnu() {
 
 fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
     let mut case_scratch = Vec::new();
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("x11") => GuiBackend::LinuxX11,
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("macos") => GuiBackend::Macos,
-        Ok("windows") => GuiBackend::Windows,
-        _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::workspace_root();
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/issue-600-startup");
     let name = match (init_directory, command_line) {

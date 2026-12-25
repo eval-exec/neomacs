@@ -135,10 +135,7 @@ fn failed_image_display_geometry_and_hollow_box_match_gnu() {
         .to_rgba8();
 
     // 2. Neomacs run: captures both Elisp state and surface readback PNG.
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();
@@ -298,10 +295,7 @@ fn inline_media_row_paint_order_matches_gnu() {
         .to_rgba8();
 
     // 2. Neomacs run: captures both Elisp state and surface readback PNG.
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();

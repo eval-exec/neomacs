@@ -146,13 +146,7 @@ struct FixtureRun {
 }
 
 fn backend_from_env() -> GuiBackend {
-    match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("x11") => GuiBackend::LinuxX11,
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("macos") => GuiBackend::Macos,
-        Ok("windows") => GuiBackend::Windows,
-        _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
-    }
+    neomacs_gui_tests::active_backend()
 }
 
 fn workspace_root() -> PathBuf {

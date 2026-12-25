@@ -16,17 +16,7 @@ fn motion_into_eob_overlay_from_source_line_preserves_gnu_distance() {
 }
 
 fn compare(origin: &str) {
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("x11") => GuiBackend::LinuxX11,
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("macos") => GuiBackend::Macos,
-        Ok("windows") => GuiBackend::Windows,
-        _ => cfg_select! {
-            target_os = "macos" => { GuiBackend::Macos }
-            windows => { GuiBackend::Windows }
-            _ => { GuiBackend::LinuxX11 }
-        },
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-eob-overlay-motion")
         .expect("create owned GUI scratch");

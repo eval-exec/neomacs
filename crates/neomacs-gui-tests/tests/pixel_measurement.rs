@@ -79,10 +79,7 @@ fn pixel_measurements_agree_with_real_glyph_placement_and_gnu() {
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-pixel-measurement")
         .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/pixel-measurement/init.el");
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
         .unwrap();

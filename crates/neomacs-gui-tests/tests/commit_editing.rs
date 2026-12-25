@@ -10,14 +10,7 @@ use std::{fs, io, time::Duration};
 
 /// Honor explicit compositor selection, defaulting to the host's native backend.
 fn commit_probe_backend(configured: Option<&str>) -> GuiBackend {
-    match configured {
-        Some("wayland" | "linux-wayland") => GuiBackend::LinuxWayland,
-        Some("x11" | "linux-x11") => GuiBackend::LinuxX11,
-        Some("macos") => GuiBackend::Macos,
-        None if cfg!(target_os = "macos") => GuiBackend::Macos,
-        None => GuiBackend::LinuxX11,
-        Some(other) => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
-    }
+    neomacs_gui_tests::resolve_gui_backend(configured).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// Run a native commit-editing fixture and require its explicit success marker.
@@ -28,8 +21,7 @@ fn run_commit_probe(probe: &str) {
 /// Run an isolated native fixture, retaining diagnostics and checking its marker.
 fn run_fixture_probe(probe: &str, fixture: &str) {
     let root = neomacs_infra::crate_root!().join("../..");
-    let configured = std::env::var("NEOMACS_GUI_TEST_BACKEND").ok();
-    let backend = commit_probe_backend(configured.as_deref());
+    let backend = neomacs_gui_tests::active_backend();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-commit-editing")
         .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)

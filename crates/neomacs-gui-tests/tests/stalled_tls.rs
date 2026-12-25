@@ -1,18 +1,13 @@
 //! Issue #471: a silent peer must not freeze the evaluator or GUI.
 #![cfg(target_os = "linux")]
 use neomacs_gui_tests::{
-    DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
-    ProcessGuiCommandRunner,
+    DisplayHarness, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::time::Duration;
 
 #[test]
 fn stalled_tls_keeps_timers_and_gui_redisplay_alive() {
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("x11") | Err(_) => GuiBackend::LinuxX11,
-        Ok(other) => panic!("unsupported backend {other}"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::crate_root!().join("../..");
     let artifacts =
         neomacs_test_env::TestScratchDir::new("gui-stalled-tls").expect("create owned GUI scratch");
