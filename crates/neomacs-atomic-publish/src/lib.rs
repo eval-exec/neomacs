@@ -261,8 +261,22 @@ fn clear_readonly_attribute(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, permissions)
 }
 
-/// Stage `bytes` in `dest`'s parent directory and atomically publish onto `dest`.
-pub fn write_atomically(dest: &Path, bytes: &[u8]) -> Result<(), PublishError> {
+/// Unix permission mode applied to a newly staged publication before rename.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StagedFileMode {
+    /// Keep `NamedTempFile`'s default private permissions (`0o600` on Unix).
+    Private,
+    /// Set world-readable data-file permissions (`0o644` on Unix) so installed
+    /// runtime artifacts (for example `etc/DOC`) remain readable after a root
+    /// install regardless of the build environment's umask.
+    PublicReadable,
+}
+
+fn write_atomically_with_mode(
+    dest: &Path,
+    bytes: &[u8],
+    mode: StagedFileMode,
+) -> Result<(), PublishError> {
     let parent = dest.parent().ok_or_else(|| PublishError::MissingParent {
         dest: dest.to_path_buf(),
     })?;
@@ -273,7 +287,18 @@ pub fn write_atomically(dest: &Path, bytes: &[u8]) -> Result<(), PublishError> {
     staged
         .write_all(bytes)
         .and_then(|()| staged.flush())
-        .and_then(|()| staged.as_file().sync_all())
+        .and_then(|()| {
+            #[cfg(unix)]
+            if matches!(mode, StagedFileMode::PublicReadable) {
+                use std::os::unix::fs::PermissionsExt;
+                staged
+                    .as_file()
+                    .set_permissions(std::fs::Permissions::from_mode(0o644))?;
+            }
+            #[cfg(not(unix))]
+            let _ = mode;
+            staged.as_file().sync_all()
+        })
         .map_err(|source| PublishError::Stage {
             dest: dest.to_path_buf(),
             source,
@@ -284,6 +309,21 @@ pub fn write_atomically(dest: &Path, bytes: &[u8]) -> Result<(), PublishError> {
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+/// Stage `bytes` in `dest`'s parent directory and atomically publish onto `dest`.
+pub fn write_atomically(dest: &Path, bytes: &[u8]) -> Result<(), PublishError> {
+    write_atomically_with_mode(dest, bytes, StagedFileMode::Private)
+}
+
+/// Stage `bytes` in `dest`'s parent directory with world-readable permissions
+/// (`0o644` on Unix) and atomically publish onto `dest`.
+///
+/// Use this for installed runtime data files (such as `etc/DOC`) that packaging
+/// scripts preserve via `cp -a` and ordinary users must be able to read after a
+/// root installation.
+pub fn write_public_atomically(dest: &Path, bytes: &[u8]) -> Result<(), PublishError> {
+    write_atomically_with_mode(dest, bytes, StagedFileMode::PublicReadable)
 }
 
 /// Stage `bytes` and atomically publish them onto an existing file while
@@ -398,5 +438,31 @@ mod tests {
 
         let new_bytes = std::fs::read(&dest).expect("read new destination");
         assert_eq!(new_bytes, b"second-generation-bytes");
+    }
+
+    #[test]
+    fn write_public_atomically_sets_readable_mode_and_preserves_open_readers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("DOC");
+        write_public_atomically(&dest, b"v1").expect("initial public publish");
+
+        let mut reader = File::open(&dest).expect("open v1");
+        write_public_atomically(&dest, b"v2").expect("replace public file");
+
+        let mut old_bytes = Vec::new();
+        reader.read_to_end(&mut old_bytes).expect("read v1 handle");
+        assert_eq!(old_bytes, b"v1");
+        assert_eq!(std::fs::read(&dest).expect("read v2"), b"v2");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dest)
+                .expect("stat DOC")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o644);
+        }
     }
 }

@@ -448,7 +448,7 @@ pub fn write_etc_doc_if_changed(path: &Path) -> io::Result<DocFileWriteOutcome> 
         Some(_) => Cow::Owned(Path::new(".").join(path)),
         None => Cow::Borrowed(path),
     };
-    neomacs_atomic_publish::write_atomically(&publish_path, &rendered)?;
+    neomacs_atomic_publish::write_public_atomically(&publish_path, &rendered)?;
     Ok(DocFileWriteOutcome::Written)
 }
 
@@ -599,6 +599,8 @@ mod tests {
 
     #[test]
     fn write_etc_doc_if_changed_publishes_atomically_and_is_idempotent() {
+        use std::io::Read;
+
         let dir = tempfile::tempdir().expect("create tempdir");
         let doc_path = dir.path().join("etc").join("DOC");
 
@@ -609,16 +611,49 @@ mod tests {
         let first_bytes = fs::read(&doc_path).expect("read written DOC");
         assert_eq!(first_bytes, render_etc_doc());
 
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&doc_path)
+                .expect("stat DOC")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o644, "installed etc/DOC must be world-readable");
+        }
+
         assert_eq!(
             write_etc_doc_if_changed(&doc_path).expect("idempotent rewrite"),
             DocFileWriteOutcome::Unchanged
         );
 
-        neomacs_atomic_publish::write_atomically(&doc_path, b"stale").expect("seed stale DOC");
+        neomacs_atomic_publish::write_public_atomically(&doc_path, b"stale")
+            .expect("seed stale DOC");
+        let mut open_stale = fs::File::open(&doc_path).expect("open stale DOC");
         assert_eq!(
             write_etc_doc_if_changed(&doc_path).expect("replace stale DOC"),
             DocFileWriteOutcome::Written
         );
+
+        let mut stale_bytes = Vec::new();
+        open_stale
+            .read_to_end(&mut stale_bytes)
+            .expect("read open stale handle");
+        assert_eq!(
+            stale_bytes, b"stale",
+            "atomic replacement must not truncate an open reader's inode"
+        );
         assert_eq!(fs::read(&doc_path).expect("read replaced DOC"), first_bytes);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&doc_path)
+                .expect("stat replaced DOC")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o644, "replaced etc/DOC must remain world-readable");
+        }
     }
 }
