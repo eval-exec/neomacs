@@ -70,7 +70,7 @@ impl TtyIdentity {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
     nowait: bool,
     quiet: bool,
@@ -87,6 +87,94 @@ struct Options {
     parent_id: Option<String>,
     frame_parameters: Option<String>,
     args: Vec<String>,
+}
+
+/// Top-level action produced by parsing `neomacsclient` CLI arguments.
+#[derive(Debug, PartialEq, Eq)]
+enum ClientAction {
+    Run(Options),
+    ShowVersion,
+    ShowHelp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FlagOption {
+    NoWait,
+    Quiet,
+    SuppressOutput,
+    Eval,
+    Version,
+    Help,
+    NewTty,
+    CreateFrame,
+    ReuseFrame,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ValueOption {
+    SocketName,
+    ServerFile,
+    AlternateEditor,
+    Timeout,
+    StartupTimeout,
+    Tramp,
+    Display,
+    ParentId,
+    FrameParameters,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParsedOption {
+    Flag(FlagOption),
+    Value(ValueOption),
+}
+
+impl ParsedOption {
+    fn from_long(name: &str) -> Option<Self> {
+        match name {
+            "no-wait" => Some(Self::Flag(FlagOption::NoWait)),
+            "quiet" => Some(Self::Flag(FlagOption::Quiet)),
+            "suppress-output" => Some(Self::Flag(FlagOption::SuppressOutput)),
+            "eval" => Some(Self::Flag(FlagOption::Eval)),
+            "version" => Some(Self::Flag(FlagOption::Version)),
+            "help" => Some(Self::Flag(FlagOption::Help)),
+            "tty" | "nw" | "no-window-system" => Some(Self::Flag(FlagOption::NewTty)),
+            "create-frame" => Some(Self::Flag(FlagOption::CreateFrame)),
+            "reuse-frame" => Some(Self::Flag(FlagOption::ReuseFrame)),
+            "socket-name" => Some(Self::Value(ValueOption::SocketName)),
+            "server-file" => Some(Self::Value(ValueOption::ServerFile)),
+            "alternate-editor" => Some(Self::Value(ValueOption::AlternateEditor)),
+            "timeout" => Some(Self::Value(ValueOption::Timeout)),
+            "startup-timeout" => Some(Self::Value(ValueOption::StartupTimeout)),
+            "tramp" => Some(Self::Value(ValueOption::Tramp)),
+            "display" => Some(Self::Value(ValueOption::Display)),
+            "parent-id" => Some(Self::Value(ValueOption::ParentId)),
+            "frame-parameters" => Some(Self::Value(ValueOption::FrameParameters)),
+            _ => None,
+        }
+    }
+
+    fn from_short(ch: char) -> Option<Self> {
+        match ch {
+            'n' => Some(Self::Flag(FlagOption::NoWait)),
+            'q' => Some(Self::Flag(FlagOption::Quiet)),
+            'u' => Some(Self::Flag(FlagOption::SuppressOutput)),
+            'e' => Some(Self::Flag(FlagOption::Eval)),
+            'V' => Some(Self::Flag(FlagOption::Version)),
+            'H' => Some(Self::Flag(FlagOption::Help)),
+            't' => Some(Self::Flag(FlagOption::NewTty)),
+            'c' => Some(Self::Flag(FlagOption::CreateFrame)),
+            'r' => Some(Self::Flag(FlagOption::ReuseFrame)),
+            's' => Some(Self::Value(ValueOption::SocketName)),
+            'f' => Some(Self::Value(ValueOption::ServerFile)),
+            'a' => Some(Self::Value(ValueOption::AlternateEditor)),
+            'w' => Some(Self::Value(ValueOption::Timeout)),
+            'T' => Some(Self::Value(ValueOption::Tramp)),
+            'd' => Some(Self::Value(ValueOption::Display)),
+            'F' => Some(Self::Value(ValueOption::FrameParameters)),
+            _ => None,
+        }
+    }
 }
 
 /// Which way the request will be shown, resolved once.
@@ -177,7 +265,17 @@ fn run(argv: Vec<OsString>) -> Result<(), ClientError> {
         .and_then(|arg| arg.to_str())
         .unwrap_or("neomacsclient")
         .to_string();
-    let options = parse_options(&prog, argv.into_iter().skip(1))?;
+    let options = match parse_cli(&prog, argv.into_iter().skip(1))? {
+        ClientAction::ShowVersion => {
+            println!("neomacsclient {GNU_EMACS_VERSION}");
+            return Ok(());
+        }
+        ClientAction::ShowHelp => {
+            print_help(&prog);
+            return Ok(());
+        }
+        ClientAction::Run(options) => options,
+    };
 
     if !(options.eval || options.frame.creates_frame() || !options.args.is_empty()) {
         return Err(ClientError::Message(format!(
@@ -188,7 +286,109 @@ fn run(argv: Vec<OsString>) -> Result<(), ClientError> {
     run_client(&prog, options)
 }
 
-fn parse_options(prog: &str, args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
+fn apply_flag(options: &mut Options, flag: FlagOption) -> Option<ClientAction> {
+    match flag {
+        FlagOption::NoWait => options.nowait = true,
+        FlagOption::Quiet => options.quiet = true,
+        FlagOption::SuppressOutput => options.suppress_output = true,
+        FlagOption::Eval => options.eval = true,
+        FlagOption::Version => return Some(ClientAction::ShowVersion),
+        FlagOption::Help => return Some(ClientAction::ShowHelp),
+        FlagOption::NewTty => options.frame = FrameRequest::NewTty,
+        FlagOption::CreateFrame => {
+            if options.frame == FrameRequest::Current {
+                options.frame = FrameRequest::NewGraphical;
+            }
+        }
+        FlagOption::ReuseFrame => {
+            if options.frame != FrameRequest::NewTty {
+                options.frame = FrameRequest::Reuse;
+            }
+        }
+    }
+    None
+}
+
+fn apply_value(options: &mut Options, opt: ValueOption, value: String) -> Result<(), String> {
+    match opt {
+        ValueOption::SocketName => options.socket_name = Some(value),
+        ValueOption::ServerFile => options.server_file = Some(value),
+        ValueOption::AlternateEditor => options.alternate_editor = Some(value),
+        ValueOption::Timeout => {
+            // GNU rejects a zero or unparsable timeout outright
+            // (lib-src/emacsclient.c:540-549).  `--startup-timeout` is a
+            // Neomacs extension and keeps reading zero as "unlimited".
+            let seconds = value
+                .parse::<u64>()
+                .ok()
+                .filter(|seconds| *seconds != 0)
+                .ok_or_else(|| format!("Invalid timeout: \"{value}\""))?;
+            options.timeout = Some(Duration::from_secs(seconds));
+        }
+        ValueOption::StartupTimeout => {
+            let seconds = value
+                .parse::<u64>()
+                .map_err(|_| format!("Invalid startup timeout: \"{value}\""))?;
+            options.startup_timeout = (seconds != 0).then(|| Duration::from_secs(seconds));
+        }
+        ValueOption::Tramp => options.tramp_prefix = Some(value),
+        ValueOption::Display => options.display = Some(value),
+        ValueOption::ParentId => {
+            options.parent_id = Some(value);
+            if options.frame == FrameRequest::Current {
+                options.frame = FrameRequest::NewGraphical;
+            }
+        }
+        ValueOption::FrameParameters => options.frame_parameters = Some(value),
+    }
+    Ok(())
+}
+
+fn apply_long_option(
+    prog: &str,
+    options: &mut Options,
+    prefix: &str,
+    name: &str,
+    attached: Option<&str>,
+    parsed: ParsedOption,
+    args: &[String],
+    index: &mut usize,
+) -> Result<Option<ClientAction>, String> {
+    match parsed {
+        ParsedOption::Flag(flag) => {
+            if attached.is_some() {
+                return Err(format!(
+                    "{prog}: option '{prefix}{name}' doesn't allow an argument\nTry '{prog} --help' for more information"
+                ));
+            }
+            Ok(apply_flag(options, flag))
+        }
+        ParsedOption::Value(opt) => {
+            let value = match attached {
+                Some(value) => value.to_string(),
+                None => {
+                    *index += 1;
+                    args.get(*index).cloned().ok_or_else(|| {
+                        format!(
+                            "{prog}: option '{prefix}{name}' requires an argument\nTry '{prog} --help' for more information"
+                        )
+                    })?
+                }
+            };
+            apply_value(options, opt, value)?;
+            Ok(None)
+        }
+    }
+}
+
+/// Parse `neomacsclient` CLI arguments following GNU Emacs `emacsclient`'s
+/// `getopt_long_only` rules:
+/// - `--` ends option scanning.
+/// - `--name[=value]` parses long options.
+/// - `-token` first checks exact long options (which handles `-nw`,
+///   `-create-frame`, `-socket-name=VALUE`, etc.), then falls back to POSIX
+///   short-option clustering (`-nc`, `-ncs/path`, `-ncs /path`, `-nw5`).
+fn parse_cli(prog: &str, args: impl IntoIterator<Item = OsString>) -> Result<ClientAction, String> {
     let mut options = Options::default();
     let args: Vec<String> = args
         .into_iter()
@@ -208,76 +408,76 @@ fn parse_options(prog: &str, args: impl IntoIterator<Item = OsString>) -> Result
             continue;
         }
 
-        match arg.as_str() {
-            "-n" | "--no-wait" => options.nowait = true,
-            "-q" | "--quiet" => options.quiet = true,
-            "-u" | "--suppress-output" => options.suppress_output = true,
-            "-e" | "--eval" => options.eval = true,
-            "-V" | "--version" => {
-                println!("neomacsclient {GNU_EMACS_VERSION}");
-                process::exit(0);
+        if let Some(long_body) = arg.strip_prefix("--") {
+            let (name, attached) = match long_body.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long_body, None),
+            };
+            let Some(parsed) = ParsedOption::from_long(name) else {
+                return Err(format!(
+                    "{prog}: unrecognized option '{arg}'\nTry '{prog} --help' for more information"
+                ));
+            };
+            if let Some(action) = apply_long_option(
+                prog,
+                &mut options,
+                "--",
+                name,
+                attached,
+                parsed,
+                &args,
+                &mut i,
+            )? {
+                return Ok(action);
             }
-            "-H" | "--help" => {
-                print_help(prog);
-                process::exit(0);
-            }
-            "-t" | "-nw" | "--tty" | "--nw" | "--no-window-system" => {
-                options.frame = FrameRequest::NewTty;
-            }
-            "-c" | "--create-frame" => {
-                if options.frame == FrameRequest::Current {
-                    options.frame = FrameRequest::NewGraphical;
+        } else {
+            let rest = &arg[1..];
+            let (long_name, attached) = match rest.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (rest, None),
+            };
+            if let Some(parsed) = ParsedOption::from_long(long_name) {
+                if let Some(action) = apply_long_option(
+                    prog,
+                    &mut options,
+                    "-",
+                    long_name,
+                    attached,
+                    parsed,
+                    &args,
+                    &mut i,
+                )? {
+                    return Ok(action);
                 }
-            }
-            "-r" | "--reuse-frame" => {
-                if options.frame != FrameRequest::NewTty {
-                    options.frame = FrameRequest::Reuse;
-                }
-            }
-            _ => {
-                if let Some(value) = option_value(arg, "--socket-name", "-s", &args, &mut i)? {
-                    options.socket_name = Some(value);
-                } else if let Some(value) = option_value(arg, "--server-file", "-f", &args, &mut i)?
-                {
-                    options.server_file = Some(value);
-                } else if let Some(value) =
-                    option_value(arg, "--alternate-editor", "-a", &args, &mut i)?
-                {
-                    options.alternate_editor = Some(value);
-                } else if let Some(value) = option_value(arg, "--timeout", "-w", &args, &mut i)? {
-                    // GNU rejects a zero or unparsable timeout outright
-                    // (lib-src/emacsclient.c:540-549).  `--startup-timeout` is a
-                    // Neomacs extension and keeps reading zero as "unlimited".
-                    let seconds = value
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|seconds| *seconds != 0)
-                        .ok_or_else(|| format!("Invalid timeout: \"{value}\""))?;
-                    options.timeout = Some(Duration::from_secs(seconds));
-                } else if let Some(value) =
-                    option_value(arg, "--startup-timeout", "", &args, &mut i)?
-                {
-                    let seconds = value
-                        .parse::<u64>()
-                        .map_err(|_| format!("Invalid startup timeout: \"{value}\""))?;
-                    options.startup_timeout = (seconds != 0).then(|| Duration::from_secs(seconds));
-                } else if let Some(value) = option_value(arg, "--tramp", "-T", &args, &mut i)? {
-                    options.tramp_prefix = Some(value);
-                } else if let Some(value) = option_value(arg, "--display", "-d", &args, &mut i)? {
-                    options.display = Some(value);
-                } else if let Some(value) = option_value(arg, "--parent-id", "", &args, &mut i)? {
-                    options.parent_id = Some(value);
-                    if options.frame == FrameRequest::Current {
-                        options.frame = FrameRequest::NewGraphical;
+            } else {
+                for (byte_idx, ch) in rest.char_indices() {
+                    match ParsedOption::from_short(ch) {
+                        Some(ParsedOption::Flag(flag)) => {
+                            if let Some(action) = apply_flag(&mut options, flag) {
+                                return Ok(action);
+                            }
+                        }
+                        Some(ParsedOption::Value(opt)) => {
+                            let tail = &rest[byte_idx + ch.len_utf8()..];
+                            let value = if !tail.is_empty() {
+                                tail.to_string()
+                            } else {
+                                i += 1;
+                                args.get(i).cloned().ok_or_else(|| {
+                                    format!(
+                                        "{prog}: option requires an argument -- '{ch}'\nTry '{prog} --help' for more information"
+                                    )
+                                })?
+                            };
+                            apply_value(&mut options, opt, value)?;
+                            break;
+                        }
+                        None => {
+                            return Err(format!(
+                                "{prog}: invalid option -- '{ch}'\nTry '{prog} --help' for more information"
+                            ));
+                        }
                     }
-                } else if let Some(value) =
-                    option_value(arg, "--frame-parameters", "-F", &args, &mut i)?
-                {
-                    options.frame_parameters = Some(value);
-                } else {
-                    return Err(format!(
-                        "{prog}: unrecognized option '{arg}'\nTry '{prog} --help' for more information"
-                    ));
                 }
             }
         }
@@ -287,40 +487,16 @@ fn parse_options(prog: &str, args: impl IntoIterator<Item = OsString>) -> Result
     if options.alternate_editor.is_none() {
         options.alternate_editor = env::var("ALTERNATE_EDITOR").ok();
     }
-    Ok(options)
+    Ok(ClientAction::Run(options))
 }
 
-fn option_value(
-    arg: &str,
-    long: &str,
-    short: &str,
-    args: &[String],
-    index: &mut usize,
-) -> Result<Option<String>, String> {
-    if !long.is_empty() {
-        if arg == long {
-            *index += 1;
-            return args
-                .get(*index)
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| format!("{long} requires an argument"));
-        }
-        if let Some(value) = arg.strip_prefix(&format!("{long}=")) {
-            return Ok(Some(value.to_string()));
-        }
+#[cfg(test)]
+fn parse_options(prog: &str, args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
+    match parse_cli(prog, args)? {
+        ClientAction::Run(options) => Ok(options),
+        ClientAction::ShowVersion => Err("unexpected --version in parse_options".to_string()),
+        ClientAction::ShowHelp => Err("unexpected --help in parse_options".to_string()),
     }
-
-    if !short.is_empty() && arg == short {
-        *index += 1;
-        return args
-            .get(*index)
-            .cloned()
-            .map(Some)
-            .ok_or_else(|| format!("{short} requires an argument"));
-    }
-
-    Ok(None)
 }
 
 fn print_help(prog: &str) {
@@ -328,20 +504,33 @@ fn print_help(prog: &str) {
         "\
 Usage: {prog} [OPTIONS] FILE...
 Tell a Neomacs server to visit files or evaluate forms.
+Every FILE can be either just a FILENAME or [+LINE[:COLUMN]] FILENAME.
 
 Options:
-  -V, --version              Print version info and return
-  -H, --help                 Print this help
-  -n, --no-wait              Do not wait for the server to return
-  -e, --eval                 Treat FILE arguments as Elisp expressions
-  -q, --quiet                Do not display success messages
-  -u, --suppress-output      Do not display return values
-  -s, --socket-name SOCKET   Use a local Unix server socket
--f, --server-file FILE     Use a TCP authentication file
-  -a, --alternate-editor CMD Run CMD if the server is not available
-  -w, --timeout SECONDS      Bound the wait for the server's first reply to SECONDS
-      --startup-timeout SEC  Bound automatic startup waiting only (0: unlimited)
-  -T, --tramp PREFIX         Prefix absolute file names for Tramp
+  -V, --version                  Print version info and return
+  -H, --help                     Print this help
+  -nw, -t, --tty, --no-window-system
+                                 Open a new frame on the current terminal
+  -c, --create-frame             Create a new frame instead of using the current frame
+  -r, --reuse-frame              Create a new frame if none exists, otherwise reuse it
+  -F ALIST, --frame-parameters=ALIST
+                                 Set the parameters of a new frame
+  -e, --eval                     Treat FILE arguments as Elisp expressions
+  -n, --no-wait                  Do not wait for the server to return
+  -w, --timeout=SECONDS          Bound the wait for the server's first reply to SECONDS
+      --startup-timeout=SECONDS  Bound automatic startup waiting only (0: unlimited)
+  -q, --quiet                    Do not display success messages
+  -u, --suppress-output          Do not display return values
+  -d DISPLAY, --display=DISPLAY  Visit the file in the given display
+      --parent-id=ID             Open in parent window ID, via XEmbed
+  -s SOCKET, --socket-name=SOCKET
+                                 Use a local Unix server socket
+  -f SERVER, --server-file=SERVER
+                                 Use a TCP authentication file
+  -a EDITOR, --alternate-editor=EDITOR
+                                 Run EDITOR if the server is not available
+                                 If EDITOR is empty, start a daemon and connect
+  -T PREFIX, --tramp=PREFIX      Prefix absolute file names for Tramp
 "
     );
 }
@@ -990,6 +1179,10 @@ mod transport_tests;
 #[cfg(test)]
 #[path = "neomacsclient/tests/alternate_editor_test.rs"]
 mod alternate_editor_tests;
+
+#[cfg(test)]
+#[path = "neomacsclient/tests/options_test.rs"]
+mod options_tests;
 
 fn fail_or_alternate(prog: &str, options: &Options, message: &str) -> Result<(), String> {
     let Some(alternate) = &options.alternate_editor else {
