@@ -43,9 +43,6 @@ use neovm_core::window::GuiFrameGeometryHints;
 
 use crate::thread_comm::{WindowFullscreenMode, WindowVisibility};
 
-/// How close together two titlebar clicks must be to count as a double click.
-const TITLEBAR_DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
-
 /// Unique across resize, device loss, destruction and recreation (no handle ABA).
 pub(super) fn next_surface_generation() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -3214,9 +3211,6 @@ impl GuiFrameWindowState {
             FrameLifecycle::Active { native, .. } => {
                 native.chrome.title = title.clone();
                 native.window.set_title(&title);
-                if !native.chrome.decorations_enabled {
-                    self.render.compositor.dirty = true;
-                }
             }
             FrameLifecycle::Pending { chrome, .. } => {
                 chrome.title = title;
@@ -3727,36 +3721,6 @@ impl GuiFrameWindowState {
         };
         let _ = native.window.drag_resize_window(dir);
         true
-    }
-
-    pub(super) fn handle_titlebar_action(&mut self, action: u32) -> bool {
-        let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
-            return false;
-        };
-        match action {
-            1 => {
-                let now = neomacs_display_protocol::frame_time::observe_platform_now();
-                let is_double_click = native.chrome.last_titlebar_click.is_some_and(|previous| {
-                    now.saturating_since(previous) < TITLEBAR_DOUBLE_CLICK_INTERVAL
-                });
-                if is_double_click {
-                    native.window.set_maximized(!native.window.is_maximized());
-                } else {
-                    let _ = native.window.drag_window();
-                }
-                native.chrome.last_titlebar_click = Some(now);
-                true
-            }
-            3 => {
-                native.window.set_maximized(!native.window.is_maximized());
-                true
-            }
-            4 => {
-                native.window.set_minimized(true);
-                true
-            }
-            _ => false,
-        }
     }
 
     pub(super) fn drag_window(&self) {
@@ -4635,9 +4599,7 @@ impl GuiFrameWindowManager {
                         title: req.title.clone(),
                         appearance: req.appearance,
                         transparent_titlebar: req.transparent_titlebar,
-                        titlebar_hover: 0,
                         resize_edge: None,
-                        last_titlebar_click: None,
                         initial_background: req.background,
                         ..self.chrome_defaults.clone()
                     };
@@ -5021,14 +4983,6 @@ impl GuiFrameWindowManager {
     pub(super) fn clear_top_level_idle_dim(&mut self) {
         self.for_each_top_level_window_mut(|window_state| {
             window_state.render.clear_idle_dim();
-        });
-    }
-
-    pub(super) fn set_top_level_titlebar_height(&mut self, height: f32) {
-        self.chrome_defaults.titlebar_height = height;
-        self.for_each_top_level_window_mut(|window_state| {
-            window_state.chrome_mut().titlebar_height = height;
-            window_state.render.compositor.dirty = true;
         });
     }
 

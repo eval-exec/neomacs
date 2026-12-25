@@ -994,8 +994,6 @@ pub enum ConfigCommand {
     SetModifierPolicy(neomacs_display_protocol::ModifierPolicy),
     /// Toggle scroll indicators and focus ring
     SetScrollIndicators { enabled: bool },
-    /// Set custom title bar height (0 = hidden, >0 = show with given height)
-    SetTitlebarHeight { height: f32 },
     /// Toggle FPS counter overlay
     SetShowFps { enabled: bool },
     /// Set window corner radius for borderless mode (0 = no rounding)

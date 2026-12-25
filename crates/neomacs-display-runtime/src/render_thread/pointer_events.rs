@@ -115,10 +115,6 @@ impl PointerOwner {
     pub(super) fn owns_root_hover(self) -> bool {
         matches!(self, Self::Root { .. })
     }
-
-    pub(super) fn permits_native_chrome(self) -> bool {
-        matches!(self, Self::Root { .. } | Self::Expose { .. })
-    }
 }
 
 #[cfg(feature = "webview")]
@@ -1010,22 +1006,6 @@ impl RenderApp {
                     }
 
                     if !handled_chrome
-                        && Self::frame_window_titlebar_hit_test(window_state, x, y) > 0
-                    {
-                        match Self::frame_window_titlebar_hit_test(window_state, x, y) {
-                            2 => {
-                                event = Some(InputEvent::WindowClose {
-                                    emacs_frame_id: window_state.render.emacs_frame_id,
-                                });
-                            }
-                            action => {
-                                window_state.handle_titlebar_action(action);
-                            }
-                        }
-                        handled_chrome = true;
-                    }
-
-                    if !handled_chrome
                         && !window_state.chrome().decorations_enabled
                         && (self.modifiers & NEOMACS_SUPER_MASK) != 0
                     {
@@ -1384,7 +1364,7 @@ impl RenderApp {
         if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
             let mut event = None;
             let scale = window_state.scale_factor();
-            let (native_w, native_h) = window_state.native_size();
+            let (_, native_h) = window_state.native_size();
             let lx = (position.x / scale) as f32;
             let ly = (position.y / scale) as f32;
             window_state.render.set_mouse_pos((lx, ly));
@@ -1396,25 +1376,11 @@ impl RenderApp {
 
             let edge = Self::detect_resize_edge_for_chrome(
                 window_state.chrome(),
-                native_w as f32 / scale as f32,
                 native_h as f32 / scale as f32,
-                lx,
                 ly,
             );
             if edge != window_state.chrome().resize_edge {
                 window_state.chrome_mut().resize_edge = edge;
-            }
-
-            if !window_state.chrome().decorations_enabled {
-                let new_hover = if pointer_owner.permits_native_chrome() {
-                    Self::frame_window_titlebar_hit_test(window_state, lx, ly)
-                } else {
-                    0
-                };
-                if new_hover != window_state.chrome().titlebar_hover {
-                    window_state.chrome_mut().titlebar_hover = new_hover;
-                    dirty = true;
-                }
             }
 
             let presented_resize = pointer_owner.target().and_then(|(x, y, frame_id)| {
@@ -1436,12 +1402,7 @@ impl RenderApp {
                     }
                 }
             });
-            let cursor_intent = PointerCursorIntent::resolve(
-                edge,
-                presented_resize,
-                !window_state.chrome().decorations_enabled
-                    && matches!(window_state.chrome().titlebar_hover, 2..=4),
-            );
+            let cursor_intent = PointerCursorIntent::resolve(edge, presented_resize);
             if cursor_intent != window_state.chrome().cursor_intent {
                 window_state.chrome_mut().cursor_intent = cursor_intent;
                 if let Some(window) = window_state.window() {

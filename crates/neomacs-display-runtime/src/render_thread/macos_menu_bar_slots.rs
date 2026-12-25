@@ -1134,12 +1134,12 @@ mod tests {
             HeldCommandClass::Deferred(RenderCommand::Lifecycle(LifecycleCommand::Shutdown))
         ));
         assert!(matches!(
-            RenderCommand::Config(crate::thread_comm::ConfigCommand::SetTitlebarHeight {
-                height: 28.0
+            RenderCommand::Config(crate::thread_comm::ConfigCommand::SetCornerRadius {
+                radius: 8.0
             })
             .classify_while_held(),
             HeldCommandClass::Deferred(RenderCommand::Config(
-                crate::thread_comm::ConfigCommand::SetTitlebarHeight { height: 28.0 }
+                crate::thread_comm::ConfigCommand::SetCornerRadius { radius: 8.0 }
             ))
         ));
     }

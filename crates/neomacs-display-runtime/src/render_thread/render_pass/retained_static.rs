@@ -126,11 +126,11 @@ pub(super) fn can_seed_on_commit(
 }
 
 /// Whether the frame has any static chrome/overlay work beyond root glyphs
-/// when `is_scene_eligible` holds (menu/tool/compact bar, custom titlebar,
-/// rounded corner mask, scroll indicators, breadcrumbs, watermarks, typing
-/// speed). Used to decide whether a shared `CompositionRing` root snapshot can
-/// composite directly or needs a one-time blit + chrome bake on the first
-/// `CompositeOnly` frame (still zero second root glyph pass).
+/// when `is_scene_eligible` holds (menu/tool/compact bar, rounded corner mask,
+/// scroll indicators, breadcrumbs, watermarks, typing speed). Used to decide
+/// whether a shared `CompositionRing` root snapshot can composite directly or
+/// needs a one-time blit + chrome bake on the first `CompositeOnly` frame
+/// (still zero second root glyph pass).
 pub(super) fn frame_has_static_chrome(
     renderer: &WgpuRenderer,
     native: NativeDrawContext<'_>,
@@ -138,12 +138,9 @@ pub(super) fn frame_has_static_chrome(
     scroll_indicators_enabled: bool,
 ) -> bool {
     let chrome = native.chrome;
-    let has_custom_titlebar =
-        !chrome.decorations_enabled && !chrome.is_fullscreen && chrome.titlebar_height > 0.0;
     let has_corner_mask =
         !chrome.decorations_enabled && !chrome.is_fullscreen && chrome.corner_radius > 0.0;
-    has_custom_titlebar
-        || has_corner_mask
+    has_corner_mask
         || !frame.frame_chrome.bands().is_empty()
         || scroll_indicators_enabled
         || renderer.effects.breadcrumb.enabled

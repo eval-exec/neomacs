@@ -900,7 +900,6 @@ impl Default for FpsCounter {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PointerCursorIntent {
     Default,
-    ChromeAction,
     PresentedWindowResize(PresentedResizeAxis),
     NativeFrameResize(winit::window::ResizeDirection),
 }
@@ -910,14 +909,11 @@ impl PointerCursorIntent {
     pub(super) const fn resolve(
         native_resize: Option<winit::window::ResizeDirection>,
         presented_resize: Option<PresentedResizeAxis>,
-        chrome_action: bool,
     ) -> Self {
         if let Some(direction) = native_resize {
             Self::NativeFrameResize(direction)
         } else if let Some(axis) = presented_resize {
             Self::PresentedWindowResize(axis)
-        } else if chrome_action {
-            Self::ChromeAction
         } else {
             Self::Default
         }
@@ -927,7 +923,6 @@ impl PointerCursorIntent {
     pub(super) fn icon(self) -> winit::cursor::CursorIcon {
         match self {
             Self::Default => winit::cursor::CursorIcon::Default,
-            Self::ChromeAction => winit::cursor::CursorIcon::Pointer,
             Self::PresentedWindowResize(axis) => match axis {
                 PresentedResizeAxis::Horizontal => winit::cursor::CursorIcon::EwResize,
                 PresentedResizeAxis::Vertical => winit::cursor::CursorIcon::NsResize,
@@ -937,7 +932,7 @@ impl PointerCursorIntent {
     }
 }
 
-/// Borderless native-window chrome state (title bar, resize edges, decorations).
+/// Native-window chrome state (decorations, appearance, resize edge, backdrop blur).
 #[derive(Clone)]
 pub(super) struct WindowChrome {
     pub(super) decorations_enabled: bool,
@@ -947,13 +942,6 @@ pub(super) struct WindowChrome {
     pub(super) resize_edge: Option<winit::window::ResizeDirection>,
     pub(super) cursor_intent: PointerCursorIntent,
     pub(super) title: String,
-    pub(super) titlebar_height: f32,
-    pub(super) titlebar_hover: u32,
-    /// When the titlebar was last clicked, for double-click detection.
-    /// `None` until the first click: a window has not been clicked at creation,
-    /// and pretending otherwise made the first click within the double-click
-    /// interval of opening a window maximize it instead of dragging it.
-    pub(super) last_titlebar_click: Option<EventTime>,
     pub(super) is_fullscreen: bool,
     pub(super) corner_radius: f32,
     /// Global OS behind-window blur configuration; combined with each frame's
@@ -988,11 +976,6 @@ impl Default for WindowChrome {
             resize_edge: None,
             cursor_intent: PointerCursorIntent::Default,
             title: String::from("neomacs"),
-            // `undecorated` removes titlebars; custom chrome needs an
-            // explicit positive height rather than covering buffer text.
-            titlebar_height: 0.0,
-            titlebar_hover: 0,
-            last_titlebar_click: None,
             is_fullscreen: false,
             corner_radius: 0.0,
             window_backdrop_blur: neomacs_display_protocol::WindowBackdropBlurConfig::default(),

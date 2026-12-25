@@ -242,9 +242,6 @@ impl RenderApp {
                 self.scroll_indicators_enabled = enabled;
                 self.frame_windows.mark_top_level_dirty();
             }
-            ConfigCommand::SetTitlebarHeight { height } => {
-                self.frame_windows.set_top_level_titlebar_height(height);
-            }
             ConfigCommand::SetShowFps { enabled } => {
                 self.frame_windows.set_top_level_fps_enabled(enabled);
             }
