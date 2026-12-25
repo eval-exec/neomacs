@@ -13,7 +13,7 @@ use std::rc::Rc;
 use super::error::{DisplayError, DisplayResult};
 
 use super::display::{WpePlatformDisplay, buffer_dmabuf_info};
-use super::glib_error::GlibErrorSlot;
+use super::glib_error::{GlibErrorSlot, WpeVfuncError, run_gerror_gboolean_vfunc};
 use super::native;
 use super::sys::{self, WpeBufferFormatsApi};
 use crate::{
@@ -1423,30 +1423,47 @@ fn guard_wpe_callback<T>(name: &str, neutral: T, body: impl FnOnce() -> T) -> T 
 /// Returning true transfers acknowledgement responsibility to Neomacs. Both
 /// transports carry a native lease out of this callback: pixels release it on
 /// the next reactor service pass, while DMA-BUF releases it after GPU
-/// retirement.
-unsafe extern "C" fn render_buffer_callback(
+/// retirement. Every false return populates `error` via
+/// [`run_gerror_gboolean_vfunc`] so WebKit never dereferences a null `GError`
+/// (issue #1408).
+unsafe fn render_buffer_callback(
     wpe_view: *mut sys::WPEView,
     buffer: *mut sys::WPEBuffer,
     _damage_rects: *const sys::WPERectangle,
     _damage_rect_count: sys::guint,
-    _error: *mut *mut sys::GError,
+    error: *mut *mut sys::GError,
     user_data: *mut libc::c_void,
 ) -> sys::gboolean {
-    guard_wpe_callback("render_buffer_callback", 0, || unsafe {
-        i32::from(capture_render_buffer(wpe_view, buffer, user_data))
+    run_gerror_gboolean_vfunc("render_buffer_callback", error, |_| unsafe {
+        capture_render_buffer(wpe_view, buffer, user_data)
     })
+}
+
+fn validate_render_buffer_dimensions(width: u32, height: u32) -> Result<(), WpeVfuncError> {
+    if width == 0
+        || height == 0
+        || width > MAX_WPE_BUFFER_DIMENSION
+        || height > MAX_WPE_BUFFER_DIMENSION
+    {
+        return Err(WpeVfuncError::InvalidDimensions {
+            width,
+            height,
+            max: MAX_WPE_BUFFER_DIMENSION,
+        });
+    }
+    Ok(())
 }
 
 unsafe fn capture_render_buffer(
     wpe_view: *mut sys::WPEView,
     buffer: *mut sys::WPEBuffer,
     user_data: *mut libc::c_void,
-) -> bool {
+) -> Result<(), WpeVfuncError> {
     tracing::trace!("render_buffer_callback called: buffer={:?}", buffer);
 
     if wpe_view.is_null() || user_data.is_null() || buffer.is_null() {
         tracing::warn!("render_buffer_callback: null view, user data, or buffer");
-        return false;
+        return Err(WpeVfuncError::NullArgument);
     }
 
     let api = sys::loaded_api();
@@ -1454,17 +1471,13 @@ unsafe fn capture_render_buffer(
     let width = (api.wpe_buffer_get_width)(buffer) as u32;
     let height = (api.wpe_buffer_get_height)(buffer) as u32;
 
-    if width == 0
-        || height == 0
-        || width > MAX_WPE_BUFFER_DIMENSION
-        || height > MAX_WPE_BUFFER_DIMENSION
-    {
+    if let Err(err) = validate_render_buffer_dimensions(width, height) {
         tracing::warn!(
             "render_buffer_callback: invalid dimensions {}x{}",
             width,
             height
         );
-        return false;
+        return Err(err);
     }
 
     // Acquire the reactor-local bounded slot before creating a native lease.
@@ -1472,30 +1485,39 @@ unsafe fn capture_render_buffer(
     // capture before the adapter accepts a buffer.
     let Ok(mut latest) = callback_data.latest_frame.try_borrow_mut() else {
         tracing::error!("render_buffer_callback: reentrant latest-frame capture");
-        return false;
+        return Err(WpeVfuncError::ReentrantFrameCapture);
     };
 
     let captured = match &callback_data.frame_transport {
-        WpeFrameTransport::SoftwarePixels => capture_pixels(wpe_view, buffer, width, height),
+        WpeFrameTransport::SoftwarePixels => capture_pixels(wpe_view, buffer, width, height)
+            .map_err(|err| WpeVfuncError::FrameCaptureFailed {
+                detail: err.to_string(),
+            })?,
         WpeFrameTransport::DmaBuf(formats) => {
-            capture_dmabuf(wpe_view, buffer, width, height, formats).or_else(|| {
-                // This remains one representation for this frame. The fallback is
-                // local to an unexportable native buffer, not a second parallel
-                // capture stream.
-                tracing::debug!(
-                    "render_buffer_callback: DMA-BUF unsupported by consumer or unavailable; using one software frame"
-                );
-                capture_pixels(wpe_view, buffer, width, height)
-            })
+            match capture_dmabuf(wpe_view, buffer, width, height, formats) {
+                Some(frame) => frame,
+                None => {
+                    // This remains one representation for this frame. The fallback is
+                    // local to an unexportable native buffer, not a second parallel
+                    // capture stream.
+                    tracing::debug!(
+                        "render_buffer_callback: DMA-BUF unsupported by consumer or unavailable; using one software frame"
+                    );
+                    capture_pixels(wpe_view, buffer, width, height).map_err(|err| {
+                        WpeVfuncError::FrameCaptureFailed {
+                            detail: format!(
+                                "DMA-BUF unavailable and software fallback failed: {err}"
+                            ),
+                        }
+                    })?
+                }
+            }
         }
-    };
-    let Some(captured) = captured else {
-        return false;
     };
 
     *latest = Some(captured);
     callback_data.wake.notify();
-    true
+    Ok(())
 }
 
 /// Capture a DMA-BUF frame from WPE's `render-buffer` callback.
@@ -1583,7 +1605,7 @@ unsafe fn capture_pixels(
     buffer: *mut sys::WPEBuffer,
     width: u32,
     height: u32,
-) -> Option<CapturedFrame> {
+) -> Result<CapturedFrame, SoftwarePixelImportError> {
     tracing::trace!("render_buffer_callback: capturing software pixels");
 
     let borrowed_buffer = BorrowedWpeBuffer::from_render_callback(buffer);
@@ -1591,7 +1613,7 @@ unsafe fn capture_pixels(
         Ok(imported) => imported,
         Err(error) => {
             tracing::warn!("render_buffer_callback: {error}");
-            return None;
+            return Err(error);
         }
     };
     tracing::debug!(
@@ -1607,7 +1629,7 @@ unsafe fn capture_pixels(
     // Target: BGRA for wgpu Bgra8UnormSrgb — same byte order, just force alpha=255.
     let pixels_with_alpha = imported.into_bgra_opaque();
 
-    Some(CapturedFrame::Pixels(RawFrameData {
+    Ok(CapturedFrame::Pixels(RawFrameData {
         pixels: pixels_with_alpha,
         width,
         height,
@@ -1728,3 +1750,7 @@ mod transport_tests;
 #[cfg(test)]
 #[path = "view/tests/drop_teardown_test.rs"]
 mod drop_teardown_tests;
+
+#[cfg(test)]
+#[path = "view/tests/render_buffer_gerror_test.rs"]
+mod render_buffer_gerror_tests;

@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 
+use super::glib_error::{WpeVfuncError, run_gerror_gboolean_vfunc, run_gerror_pointer_vfunc};
 use super::sys::{
     self, GError, GObject, GQuark, GType, GTypeInstance, GTypeQuery, WPEBuffer,
     WPEBufferDMABufFormats, WPEBufferFormats, WPEClipboard, WPEDRMDevice, WPEDisplay,
@@ -34,7 +35,7 @@ fn guard_native_vfunc<T>(name: &str, neutral: T, body: impl FnOnce() -> T) -> T 
     }
 }
 
-pub(super) type RenderBufferCallback = unsafe extern "C" fn(
+pub(super) type RenderBufferCallback = unsafe fn(
     *mut WPEView,
     *mut WPEBuffer,
     *const WPERectangle,
@@ -180,24 +181,34 @@ unsafe extern "C" fn render_buffer(
     damage_rect_count: guint,
     error: *mut *mut GError,
 ) -> gboolean {
-    guard_native_vfunc("render-buffer", 0, || unsafe {
+    run_gerror_gboolean_vfunc("render-buffer", error, |error_out| unsafe {
         let Some(state) = borrow_qdata::<ViewState>(view.cast(), view_state_quark()) else {
-            return 0;
+            return Err(WpeVfuncError::MissingViewState);
         };
         let Ok(sink) = state.try_borrow() else {
-            return 0;
+            return Err(WpeVfuncError::ReentrantViewStateBorrow);
         };
         let Some(sink) = sink.as_ref() else {
-            return 0;
+            return Err(WpeVfuncError::DetachedRenderCallback);
         };
-        (sink.callback)(
+        let ok = (sink.callback)(
             view,
             buffer,
             damage_rects,
             damage_rect_count,
-            error,
+            error_out.raw(),
             sink.user_data,
-        )
+        );
+        if ok != 0 {
+            Ok(())
+        } else {
+            // If `sink.callback` already populated `*error`, `set_if_unset`
+            // preserves it; otherwise it writes this fallback so WebKit never
+            // observes `FALSE` with a null `GError` (issue #1408).
+            Err(WpeVfuncError::CallbackReturnedFailureWithoutError {
+                name: "render-buffer",
+            })
+        }
     })
 }
 
@@ -334,8 +345,17 @@ unsafe extern "C" fn connect_display(
     display: *mut WPEDisplay,
     error: *mut *mut GError,
 ) -> gboolean {
-    guard_native_vfunc("connect-display", 0, || unsafe {
-        delegate(display).map_or(0, |d| (sys::loaded_api().wpe_display_connect)(d, error))
+    run_gerror_gboolean_vfunc("connect-display", error, |error_out| unsafe {
+        let Some(delegate) = delegate(display) else {
+            return Err(WpeVfuncError::MissingDelegateDisplay);
+        };
+        if (sys::loaded_api().wpe_display_connect)(delegate, error_out.raw()) != 0 {
+            Ok(())
+        } else {
+            Err(WpeVfuncError::CallbackReturnedFailureWithoutError {
+                name: "connect-display",
+            })
+        }
     })
 }
 
@@ -376,10 +396,18 @@ unsafe extern "C" fn create_view(display: *mut WPEDisplay) -> *mut WPEView {
 }
 
 unsafe extern "C" fn egl_display(display: *mut WPEDisplay, error: *mut *mut GError) -> gpointer {
-    guard_native_vfunc("get-egl-display", std::ptr::null_mut(), || unsafe {
-        delegate(display).map_or(std::ptr::null_mut(), |d| {
-            (sys::loaded_api().wpe_display_get_egl_display)(d, error)
-        })
+    run_gerror_pointer_vfunc("get-egl-display", error, |error_out| unsafe {
+        let Some(delegate) = delegate(display) else {
+            return Err(WpeVfuncError::MissingDelegateDisplay);
+        };
+        let egl = (sys::loaded_api().wpe_display_get_egl_display)(delegate, error_out.raw());
+        if !egl.is_null() {
+            Ok(egl)
+        } else {
+            Err(WpeVfuncError::CallbackReturnedFailureWithoutError {
+                name: "get-egl-display",
+            })
+        }
     })
 }
 
@@ -595,6 +623,33 @@ pub(super) unsafe fn has_render_buffer_callback(view: *mut WPEView) -> bool {
     borrow_qdata::<ViewState>(view.cast(), view_state_quark())
         .and_then(|state| state.try_borrow().ok())
         .is_some_and(|sink| sink.is_some())
+}
+
+#[cfg(test)]
+pub(super) unsafe fn invoke_render_buffer_for_test(
+    view: *mut WPEView,
+    buffer: *mut WPEBuffer,
+    damage_rects: *const WPERectangle,
+    damage_rect_count: guint,
+    error: *mut *mut GError,
+) -> gboolean {
+    render_buffer(view, buffer, damage_rects, damage_rect_count, error)
+}
+
+#[cfg(test)]
+pub(super) unsafe fn invoke_connect_display_for_test(
+    display: *mut WPEDisplay,
+    error: *mut *mut GError,
+) -> gboolean {
+    connect_display(display, error)
+}
+
+#[cfg(test)]
+pub(super) unsafe fn invoke_egl_display_for_test(
+    display: *mut WPEDisplay,
+    error: *mut *mut GError,
+) -> gpointer {
+    egl_display(display, error)
 }
 
 #[cfg(test)]
