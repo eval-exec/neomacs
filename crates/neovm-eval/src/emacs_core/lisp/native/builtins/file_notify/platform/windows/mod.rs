@@ -172,6 +172,7 @@ impl FileNotifyEvent for W32Event {
 mod native {
     use super::super::super::delivery::{
         self, DeliveryReceiver, DeliveryRecord, DeliverySender, EVENT_CAPACITY,
+        OVERFLOW_DATA_EVENT_CAP,
     };
     use super::*;
     use crate::emacs_core::eval::data::process_state::WaitNotifier;
@@ -293,9 +294,7 @@ mod native {
                         DeliveryRecord::Event(message) => match message {
                             WorkerMessage::Event(event) => {
                                 if delivery_overflow {
-                                    if overflow_data_events
-                                        >= super::super::delivery::OVERFLOW_DATA_EVENT_CAP
-                                    {
+                                    if overflow_data_events >= OVERFLOW_DATA_EVENT_CAP {
                                         continue;
                                     }
                                     overflow_data_events += 1;
