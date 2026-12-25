@@ -7481,7 +7481,7 @@ pub struct BufferStorage {
 /// World.
 #[deny(clippy::wildcard_enum_match_arm)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-enum BufferBacking {
+pub(crate) enum BufferBacking {
     Standalone(Box<UnsafeCell<BufferStorage>>),
     Leased {
         lease: ColdWorldLease,

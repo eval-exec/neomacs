@@ -6538,7 +6538,7 @@ enum CharsetContinuation {
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct CharsetDetectionPlan {
+pub(crate) struct CharsetDetectionPlan {
     code_spaces: Vec<super::charset::CharsetCodeSpace>,
     leads: [CharsetLead; 256],
     ascii_compatible: bool,

@@ -353,6 +353,7 @@ fn macos_native_backing_distinguishes_equal_length_decoded_shared_files() {
     // faces are stored via `Source::SharedFile(path, decoded_bytes)` with
     // equal decoded lengths and different contents.
     let archive_path = dir.path().join("collection.woff2");
+    #[expect(clippy::disallowed_methods, reason = "test fixture under tempdir")]
     std::fs::write(&archive_path, b"wOF2-compressed").expect("write woff2 placeholder");
     let face_a = std::sync::Arc::new(b"decoded-sfnt-face-A!".to_vec());
     let face_b = std::sync::Arc::new(b"decoded-sfnt-face-B!".to_vec());

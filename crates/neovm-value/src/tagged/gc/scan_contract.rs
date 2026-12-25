@@ -184,8 +184,8 @@ static_assertions::assert_not_impl_any!(StoppedMutatorsProof: Send, Sync, Copy, 
 /// pre-split call surface; no constructor, field or mint is exposed
 /// (`from_trace` stays `pub(in crate::tagged::gc)`).
 #[derive(Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(in crate::tagged::gc) struct ParallelStoppedMutatorsProof<'epoch> {
+#[doc(hidden)]
+pub struct ParallelStoppedMutatorsProof<'epoch> {
     heap_identity: super::HeapIdentity,
     /// Retains `!Send + !Sync` proof ownership alongside the epoch brand.
     _legacy: StoppedMutatorsProof,

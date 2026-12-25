@@ -135,6 +135,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("sample.ttf");
         let payload = b"OTTO\x00\x01\x00\x00test-font-bytes";
+        #[expect(clippy::disallowed_methods, reason = "test fixture under tempdir")]
         std::fs::write(&path, payload).expect("write fixture");
 
         // SAFETY: `path` is a private temporary fixture not mutated while mapped.
@@ -152,6 +153,7 @@ mod tests {
     fn map_file_handles_empty_and_missing_files() {
         let dir = tempfile::tempdir().expect("tempdir");
         let empty_path = dir.path().join("empty.ttf");
+        #[expect(clippy::disallowed_methods, reason = "test fixture under tempdir")]
         std::fs::write(&empty_path, b"").expect("write empty file");
 
         // SAFETY: `empty_path` is a private temporary fixture not mutated while open.

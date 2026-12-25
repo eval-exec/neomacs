@@ -18,10 +18,7 @@ mod admission;
     all(feature = "test-support", not(feature = "gc-memory-telemetry"))
 ))]
 mod admission_probe;
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
 pub(crate) use admission_probe::{
     AdmissionProbeCase, install_admission_probe_runner, run_admission_probe_control,
     run_admission_probe_test,
@@ -42,10 +39,10 @@ pub mod execution;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_fences;
 pub(crate) use execution::EraCoreExecutionExt;
+#[cfg(feature = "test-support")]
+pub use symbol_authority::RunAccessUnaryExt;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use symbol_authority::{
-    EraCoreHofExt, EraCoreUnaryExt, RunAccessHofExt, RunAccessUnaryExt,
-};
+pub(crate) use symbol_authority::{EraCoreHofExt, EraCoreUnaryExt, RunAccessHofExt};
 pub(super) mod facade;
 pub use execution::ParallelExecutionAdmission;
 #[doc(hidden)]
@@ -55,7 +52,7 @@ pub use execution::{
 };
 mod wrappers;
 pub use wrappers::ParallelHeapEra;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use wrappers::RetainedAuthority;
 #[cfg(any(test, feature = "test-support"))]
@@ -120,7 +117,7 @@ mod symbol_globals;
 pub mod symbol_globals;
 mod symbol_intern;
 pub use symbol_authority::FunctionCallCache;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub use symbol_authority::FunctionOpKind;
 pub use symbol_authority::SymbolMut;
 pub(crate) use symbol_authority::SymbolReadToken;
@@ -300,7 +297,7 @@ impl MutatorKey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(super) enum EntryPhase {
+pub(crate) enum EntryPhase {
     Frozen,
     Starting,
     Running,
@@ -563,8 +560,9 @@ impl MutatorEntry {
     /// Copied entry phase for the re-homed lifecycle tests (C4 VIS). Takes the
     /// entry mutex once; the state payload never leaves.
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     #[doc(hidden)]
-    pub fn phase_for_test(&self) -> EntryPhase {
+    pub(crate) fn phase_for_test(&self) -> EntryPhase {
         self.state.lock().unwrap().phase
     }
 
@@ -1996,10 +1994,7 @@ static_assertions::assert_impl_all!(MutatorKey: Send, Sync, Copy);
     not(feature = "gc-memory-telemetry")
 ))]
 mod collection_tests;
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
 pub(crate) use collection_tests::{CollectionCase, run_collection_test};
 #[cfg(test)]
 mod image_tests;
@@ -2020,38 +2015,26 @@ mod collection_scalar_tests;
     not(feature = "gc-memory-telemetry")
 ))]
 mod cons_allocation_tests;
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
 pub(crate) use cons_allocation_tests::{ConsAllocationCase, run_cons_allocation_test};
 
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
 pub use collection::{
     StoppedAdapterEphemeronFixture, StoppedAdapterResourceFixture,
     assert_stopped_adapter_ephemerons, assert_stopped_adapter_resources,
     prepare_stopped_adapter_ephemerons, prepare_stopped_adapter_resources,
 };
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
 pub(crate) use collection::{WeakPolicyCase, WeakPolicyHost, run_weak_policy_case};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) use rendezvous::fixture_helpers::RootedRendezvousCase;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) use rendezvous::rooted_tests::install_rooted_mapping_runner;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) use rendezvous::run_rooted_mutator_case;
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
 pub(crate) use symbol_authority::combined_inputs::{CombinedInputsCase, run_combined_inputs_case};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) use symbol_authority::{SymbolAuthorityCase, run_symbol_authority_case};
 
 #[cfg(all(test, not(feature = "test-support")))]

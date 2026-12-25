@@ -24,9 +24,8 @@ mod atomic_value;
 pub(crate) use atomic_value::AtomicTaggedValue;
 #[cfg(feature = "sqlite")]
 pub(crate) mod sqlite_finalizer;
-#[cfg(all(any(test, feature = "test-support"), feature = "sqlite"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use sqlite_finalizer::sqlite_obj_finalizer_installed;
+#[cfg(all(feature = "test-support", feature = "sqlite"))]
+pub use sqlite_finalizer::sqlite_obj_finalizer_installed;
 mod value_vec;
 pub(crate) use value_vec::OwnedValueVec;
 

@@ -166,10 +166,9 @@ mod subr_entry_sync;
 #[cfg(feature = "jit")]
 #[doc(hidden)]
 pub use subr_entry_sync::with_static_subr_entry_read;
-#[cfg(all(any(test, feature = "test-support"), feature = "jit"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg(all(feature = "test-support", feature = "jit"))]
 #[doc(hidden)]
-pub(crate) use subr_entry_sync::with_static_subr_entry_write;
+pub use subr_entry_sync::with_static_subr_entry_write;
 /// How a static subr entry registration writes its metadata.
 ///
 /// The upper registration owner decides from its immutable compiler policy

@@ -50,9 +50,8 @@ std::cfg_select! {
 /// src/kqueue.c:338,475,505 with :545, and src/w32notify.c:515,640,681 with
 /// :739.  A build therefore cannot answer another platform's watch
 /// primitive, and tests ask this table instead of naming one OS's set.
-#[cfg_attr(not(test), allow(dead_code))] // test-facing inventory today
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) const BACKEND_SUBRS: Option<[&'static str; 3]> = std::cfg_select! {
+#[cfg(feature = "test-support")]
+pub const BACKEND_SUBRS: Option<[&'static str; 3]> = std::cfg_select! {
     target_os = "linux" => Some([
         "inotify-add-watch",
         "inotify-rm-watch",
@@ -82,33 +81,20 @@ pub(crate) const BACKEND_SUBRS: Option<[&'static str; 3]> = std::cfg_select! {
 /// "Invalid watch descriptor" when the watch is absent
 /// (src/w32notify.c:640-668).  A test of the watch lifecycle must ask which
 /// backend it is running, not assume inotify's answer.
+#[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum RemoveWatchSemantics {
+pub enum RemoveWatchSemantics {
     /// inotify: rm-watch returns t for any well-shaped descriptor.
-    #[cfg_attr(
-        not(any(test, feature = "test-support", target_os = "linux")),
-        allow(dead_code)
-    )]
     Inotify,
     /// kqueue: a removed descriptor makes the next rm-watch signal.
-    #[cfg_attr(
-        not(any(test, feature = "test-support", target_os = "macos")),
-        allow(dead_code)
-    )]
     Kqueue,
     /// w32notify: success is nil; an absent watch signals.
-    #[cfg_attr(
-        not(any(test, feature = "test-support", target_os = "windows")),
-        allow(dead_code)
-    )]
     W32Notify,
 }
 
 /// The compiled backend's `rm-watch` semantics, or `None` with no backend.
-#[cfg_attr(not(test), allow(dead_code))] // test-facing inventory today
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) const REMOVE_WATCH_SEMANTICS: Option<RemoveWatchSemantics> = std::cfg_select! {
+#[cfg(feature = "test-support")]
+pub const REMOVE_WATCH_SEMANTICS: Option<RemoveWatchSemantics> = std::cfg_select! {
     target_os = "linux" => Some(RemoveWatchSemantics::Inotify),
     target_os = "macos" => Some(RemoveWatchSemantics::Kqueue),
     target_os = "windows" => Some(RemoveWatchSemantics::W32Notify),

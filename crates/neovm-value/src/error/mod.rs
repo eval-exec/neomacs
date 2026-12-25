@@ -811,7 +811,7 @@ pub fn install_in_flight_registry_handle(registry: &InFlightRegistryHandle) {
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct InFlightRootPin {
+pub(crate) struct InFlightRootPin {
     // A proc-macro attribute cannot decorate a field; the cfg split is the
     // field-level spelling of TEST-SUPPORT-VIS. Production keeps it private.
     registry: InFlightRegistryHandle,

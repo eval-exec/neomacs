@@ -23,16 +23,15 @@ enum CachedTexture {
     /// texture so the texture handle drops first, and both are released only
     /// after the retirement submission proves the GPU stopped sampling.
     Imported {
-        texture: wgpu::Texture,
+        _texture: wgpu::Texture,
         _lease: Box<dyn RetainedSubmission>,
     },
     /// Uploaded from pixels; the texture owns its memory.
-    Owned { texture: wgpu::Texture },
+    Owned { _texture: wgpu::Texture },
 }
 
 /// Cached WebView texture.
 pub struct CachedWebView {
-    texture: CachedTexture,
     pub view: wgpu::TextureView,
     pub bind_group: wgpu::BindGroup,
     pub width: u32,
@@ -44,6 +43,10 @@ pub struct CachedWebView {
     /// in a frame's visuals is dated to it, and the updates that stamp it
     /// arrive on the webview's own schedule, not on a frame boundary.
     pub last_updated: Instant,
+    /// Backing texture and (for DMA-BUF imports) foreign buffer lease.
+    /// Declared after `view` and `bind_group` so derived GPU views drop
+    /// before the texture handle and its native lease.
+    _backing: CachedTexture,
 }
 
 // The retirement queue moves entries across threads. Keep that requirement
@@ -210,16 +213,16 @@ impl WgpuWebViewCache {
         let replaced = self.views.insert(
             view_id,
             CachedWebView {
-                texture: CachedTexture::Imported {
-                    texture,
-                    _lease: Box::new((buffer, retained_frame)),
-                },
                 view,
                 bind_group,
                 width,
                 height,
                 // Wall clock on purpose: see the field's doc comment.
                 last_updated: Instant::now(),
+                _backing: CachedTexture::Imported {
+                    _texture: texture,
+                    _lease: Box::new((buffer, retained_frame)),
+                },
             },
         );
         if let Some(replaced) = replaced {
@@ -307,13 +310,13 @@ impl WgpuWebViewCache {
         let replaced = self.views.insert(
             view_id,
             CachedWebView {
-                texture: CachedTexture::Owned { texture },
                 view,
                 bind_group,
                 width,
                 height,
                 // Wall clock on purpose: see the field's doc comment.
                 last_updated: Instant::now(),
+                _backing: CachedTexture::Owned { _texture: texture },
             },
         );
         if let Some(replaced) = replaced {

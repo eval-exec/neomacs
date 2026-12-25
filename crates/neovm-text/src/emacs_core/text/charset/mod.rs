@@ -265,7 +265,7 @@ fn remember_charset_map(map_name: &str, info: &CharsetInfo, map: &Option<Arc<Cha
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// How a charset maps code points to characters.
 #[derive(Clone, Debug)]
-enum CharsetMethod {
+pub(crate) enum CharsetMethod {
     /// code → code + offset (most common, e.g. ASCII, latin-iso8859-1)
     Offset(i64),
     /// Explicit mapping table backed by an Emacs `.map` file.
@@ -401,7 +401,7 @@ pub struct CharsetRegistrySnapshot {
 /// authoritative instead of being mistaken for a build placeholder.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[derive(Clone, Debug)]
-enum CharsetPlist {
+pub(crate) enum CharsetPlist {
     Unmaterialized,
     Set(Vec<(SymId, Value)>),
 }

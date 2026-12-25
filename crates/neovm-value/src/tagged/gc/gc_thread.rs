@@ -3215,10 +3215,7 @@ mod concurrent_major_worker_tests;
 ))]
 #[path = "tests/chartable_concurrent_write_test.rs"]
 mod chartable_concurrent_write_tests;
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
 pub(crate) use chartable_concurrent_write_tests::{
     ChartableConcurrentWriteCase, run_chartable_concurrent_write_test,
 };
@@ -3229,10 +3226,7 @@ pub(crate) use chartable_concurrent_write_tests::{
 ))]
 #[path = "tests/concurrent_leaf_claim_tests.rs"]
 mod concurrent_leaf_claim_tests;
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
 pub(crate) use concurrent_leaf_claim_tests::{
     ConcurrentLeafClaimCase, run_concurrent_leaf_claim_test,
 };

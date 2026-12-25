@@ -17,10 +17,12 @@ pub mod unary;
 pub(super) use constant::{CallShape, ReturnSubset};
 #[cfg(any(test, feature = "test-support"))]
 pub(in crate::tagged::gc::mutator_registration) use name::PreparedNameFunction;
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) use unary::EraCoreUnaryExt;
 #[doc(hidden)]
 pub use unary::PreparedUnaryFunction;
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use unary::{EraCoreUnaryExt, RunAccessUnaryExt};
+#[cfg(feature = "test-support")]
+pub use unary::RunAccessUnaryExt;
 pub(super) mod write;
 use super::intern::OwnerRootIndex;
 use super::*;

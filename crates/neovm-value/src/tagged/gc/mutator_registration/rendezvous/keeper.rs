@@ -1099,8 +1099,9 @@ impl<'era> AllStopped<'era> {
     /// VIS row: shared-borrow stopped-owner image observation for the re-homed
     /// root-slot tests. The mutable image never leaves the crate.
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     #[doc(hidden)]
-    pub fn with_owner_image_for_test<R>(
+    pub(in crate::tagged::gc) fn with_owner_image_for_test<R>(
         &self,
         key: MutatorKey,
         body: impl FnOnce(&PublishedGcImage) -> R,

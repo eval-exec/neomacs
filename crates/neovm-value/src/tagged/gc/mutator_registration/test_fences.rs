@@ -137,16 +137,9 @@ pub fn take_restore_gate_hook_for_test() -> Option<Box<dyn FnOnce()>> {
 /// rows as `tagged::gc::cons_storage::{catalog_waits_for_test,
 /// CatalogWaitsSnapshot}` (VIS-VALUE rows); nothing is widened here.
 ///
-/// The re-export is cfg-split because the A' widening only exists in the
-/// test-support build: in value's own cfg(test) build both items are still
-/// `pub(crate)`, and a `pub use` of them would be E0365. Both arms name the
-/// same items, so there is exactly ONE definition of each (no second fn) —
-/// peer 23:01Z condition (a) on the catalog route.
+/// Cross-crate test-support re-export of the catalog wait counter snapshot.
 #[cfg(feature = "test-support")]
 pub use super::super::cons_storage::{CatalogWaitsSnapshot, catalog_waits_for_test};
-#[cfg(not(feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use super::super::cons_storage::{CatalogWaitsSnapshot, catalog_waits_for_test};
 
 /// Peer-signed 18:40Z shape (a): typed scoped seam over the owner-private
 /// admission word. Exactly the two states the probe stores.

@@ -37,13 +37,15 @@ mod functions;
 #[cfg(feature = "test-support")]
 pub mod functions;
 pub use functions::FunctionCallCache;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub use functions::FunctionOpKind;
 pub use functions::FunctionStep;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use functions::PreparedNameFunction;
+#[cfg(feature = "test-support")]
+pub use functions::RunAccessUnaryExt;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use functions::{EraCoreHofExt, EraCoreUnaryExt, RunAccessHofExt, RunAccessUnaryExt};
+pub(crate) use functions::{EraCoreHofExt, EraCoreUnaryExt, RunAccessHofExt};
 pub use functions::{FunctionActivation, FunctionError, FunctionSelection};
 #[doc(hidden)]
 pub use functions::{PreparedHofBuiltin, PreparedUnaryFunction};
@@ -430,5 +432,5 @@ static_assertions::assert_not_impl_any!(KeeperSymbols<'static>: Send, Sync, Clon
 
 #[cfg(any(test, feature = "test-support"))]
 mod tests;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) use tests::{SymbolAuthorityCase, run_symbol_authority_case};
