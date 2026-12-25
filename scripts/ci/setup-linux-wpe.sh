@@ -51,7 +51,6 @@ readonly -a packages=(
     gnutls-bin
     libgnutls28-dev
     zlib1g-dev
-    mold
     libgstreamer1.0-dev
     libgstreamer-plugins-base1.0-dev
     # Headless X11 + D-Bus + fonts for GUI xwidget regressions.
