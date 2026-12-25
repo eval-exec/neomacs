@@ -58,7 +58,7 @@ struct FontconfigCaches {
     /// Retiring replaces the whole cache, so the generation is the third part
     /// of the key.
     sorted_families: HashMap<(String, String), Vec<String>>,
-    aliases: Option<HashMap<String, String>>,
+    aliases: GenericAliases,
     spacing: HashMap<String, Option<i32>>,
     subpixel_order: Option<FontconfigSubpixelOrder>,
     /// Rendering policy of one exact face at one physical size: the
@@ -394,16 +394,89 @@ enum SpacingClass {
     Charcell,
 }
 
-/// Map generic family aliases to their canonical Fontconfig family name,
-/// matching GNU `ftfont_resolve_generic_family` (`src/ftfont.c:316-365`,
-/// `:3199-3222`), plus `"serif"` for Fontconfig alias rules.
-fn canonical_generic_family(family: &str) -> Option<&'static str> {
-    match family.trim().to_ascii_lowercase().as_str() {
-        "mono" | "monospace" => Some("monospace"),
-        "sans" | "sans serif" | "sans-serif" => Some("sans-serif"),
-        "serif" => Some("serif"),
-        _ => None,
+/// A generic family GNU resolves through Fontconfig before listing:
+/// `ftfont_generic_family_list` (`src/ftfont.c:3220-3222`) holds `monospace`
+/// and `sans-serif`, and `ftfont_resolve_generic_family` folds `mono`, `sans`
+/// and `sans serif` into them. `serif` is added here for Fontconfig alias
+/// rules.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GenericFamily {
+    Monospace,
+    SansSerif,
+    Serif,
+}
+
+impl GenericFamily {
+    fn parse(family: &str) -> Option<Self> {
+        match family.trim().to_ascii_lowercase().as_str() {
+            "mono" | "monospace" => Some(Self::Monospace),
+            "sans" | "sans serif" | "sans-serif" => Some(Self::SansSerif),
+            "serif" => Some(Self::Serif),
+            _ => None,
+        }
     }
+
+    const fn fontconfig_name(self) -> &'static str {
+        match self {
+            Self::Monospace => "monospace",
+            Self::SansSerif => "sans-serif",
+            Self::Serif => "serif",
+        }
+    }
+}
+
+/// One generic family's resolved slot. GNU stores the matched family, or nil
+/// when nothing matched, and never asks again (`XSETCDR (slot, family)`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum GenericAlias {
+    Family(String),
+    Unmatched,
+}
+
+impl GenericAlias {
+    fn resolve(&self, requested: &str) -> String {
+        match self {
+            Self::Family(family) => family.clone(),
+            Self::Unmatched => requested.to_owned(),
+        }
+    }
+}
+
+/// Per-generic slots, each resolved on its first query, as GNU resolves one
+/// `ftfont_generic_family_list` entry at a time.
+#[derive(Debug, Default)]
+struct GenericAliases {
+    monospace: Option<GenericAlias>,
+    sans_serif: Option<GenericAlias>,
+    serif: Option<GenericAlias>,
+}
+
+impl GenericAliases {
+    fn get(&self, generic: GenericFamily) -> Option<&GenericAlias> {
+        match generic {
+            GenericFamily::Monospace => self.monospace.as_ref(),
+            GenericFamily::SansSerif => self.sans_serif.as_ref(),
+            GenericFamily::Serif => self.serif.as_ref(),
+        }
+    }
+
+    fn slot(&mut self, generic: GenericFamily) -> &mut Option<GenericAlias> {
+        match generic {
+            GenericFamily::Monospace => &mut self.monospace,
+            GenericFamily::SansSerif => &mut self.sans_serif,
+            GenericFamily::Serif => &mut self.serif,
+        }
+    }
+}
+
+/// Native generic-family matches behind [`resolve_family`]. A cache hit must
+/// not increment this.
+#[cfg(test)]
+static GENERIC_FAMILY_QUERIES: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn generic_family_queries() -> usize {
+    GENERIC_FAMILY_QUERIES.load(Ordering::Relaxed)
 }
 
 /// Resolve a generic font family name through fontconfig.
@@ -411,14 +484,15 @@ fn canonical_generic_family(family: &str) -> Option<&'static str> {
 /// For generic names and their GNU Emacs aliases (`"Mono"`, `"Monospace"`,
 /// `"Serif"`, `"Sans"`, `"Sans Serif"`, `"Sans-Serif"`), queries fontconfig
 /// using the canonical Fontconfig family name (`"monospace"`, `"serif"`,
-/// `"sans-serif"`) and `FC_LANG = "en"` (`src/ftfont.c:323-357`). Returns the
-/// original name unchanged for non-generic families or if fontconfig is
-/// unavailable.
+/// `"sans-serif"`) and `FC_LANG = "en"` (`src/ftfont.c:323-357`). Only the
+/// requested generic is matched, once per catalog publication. Returns the
+/// original name unchanged for non-generic families or when Fontconfig
+/// matches nothing.
 pub fn resolve_family(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
     generic_name: &str,
 ) -> String {
-    let Some(canonical) = canonical_generic_family(generic_name) else {
+    let Some(generic) = GenericFamily::parse(generic_name) else {
         return generic_name.to_owned();
     };
     #[cfg(test)]
@@ -428,46 +502,39 @@ pub fn resolve_family(
             #[cfg(test)]
             owner,
         );
-        if let Some(aliases) = &caches.aliases {
-            return aliases
-                .get(canonical)
-                .cloned()
-                .unwrap_or_else(|| generic_name.to_owned());
+        if let Some(alias) = caches.aliases.get(generic) {
+            return alias.resolve(generic_name);
         }
         caches.generation()
     };
 
-    let aliases = {
-        let mut map = HashMap::new();
-        for generic in &["monospace", "serif", "sans-serif"] {
-            let matched = {
-                #[cfg(test)]
-                {
-                    access.borrow().match_family(generic)
-                }
-                #[cfg(not(test))]
-                {
-                    fc_match_family(generic)
-                }
-            };
-            if let Some(concrete) = matched {
-                // Resolver detail, not an event a user acts on (#883).
-                tracing::debug!("fontconfig: {} -> {}", generic, concrete);
-                map.insert((*generic).to_string(), concrete);
-            }
+    #[cfg(test)]
+    GENERIC_FAMILY_QUERIES.fetch_add(1, Ordering::Relaxed);
+    let matched = {
+        #[cfg(test)]
+        {
+            access.borrow().match_family(generic.fontconfig_name())
         }
-        map
+        #[cfg(not(test))]
+        {
+            fc_match_family(generic.fontconfig_name())
+        }
     };
-    let resolved = aliases
-        .get(canonical)
-        .cloned()
-        .unwrap_or_else(|| generic_name.to_owned());
+    let alias = match matched {
+        Some(concrete) => {
+            // Resolver detail, not an event a user acts on (#883).
+            tracing::debug!("fontconfig: {} -> {}", generic.fontconfig_name(), concrete);
+            GenericAlias::Family(concrete)
+        }
+        None => GenericAlias::Unmatched,
+    };
+    let resolved = alias.resolve(generic_name);
     current_answers(
         #[cfg(test)]
         owner,
     )
     .store_into(generation, |caches| {
-        caches.aliases.get_or_insert(aliases);
+        caches.aliases.slot(generic).get_or_insert(alias);
     });
     resolved
 }
