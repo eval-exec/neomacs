@@ -198,9 +198,8 @@ pub use parallel_entry::source_entry::{
 pub mod parallel_exec;
 mod subr_layout;
 mod subrs;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use subrs::SUBRS;
+#[cfg(feature = "test-support")]
+pub use subrs::SUBRS;
 use subrs::{CallableHandler, EvaluatorHandler, SpecialFormHandler, evaluator_handler};
 #[doc(hidden)]
 pub use subrs::{FBOUNDP_SUBR, evaluator_dispatch_kind, register_public_subrs, register_subrs};
@@ -9251,9 +9250,8 @@ mod hash_test_gc_inhibit;
 mod attention;
 mod minibuffer_window;
 pub(crate) mod profiler;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use attention::AttentionBit;
+#[cfg(feature = "test-support")]
+pub use attention::AttentionBit;
 pub(crate) use attention::AttentionMask;
 pub use neovm_value::display_vocab::DisplayTerminalId;
 pub use neovm_value::quit::QuitRequest;
@@ -9422,9 +9420,8 @@ mod quit_dispatch_arch_tests;
 
 #[doc(hidden)]
 pub mod redisplay_hooks;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use redisplay_hooks::RedisplayMiniGeometrySource;
+#[cfg(feature = "test-support")]
+pub use redisplay_hooks::RedisplayMiniGeometrySource;
 pub use redisplay_hooks::{
     AuxiliaryRedisplayRefusal, DisplayMaintenanceOutcome, DisplayMaintenancePublication,
     GuiBoundaryServiceActivity,

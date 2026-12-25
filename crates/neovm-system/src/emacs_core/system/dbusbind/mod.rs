@@ -28,9 +28,8 @@ std::cfg_select! {
 }
 
 std::cfg_select! {
-    all(any(test, feature = "test-support"), neomacs_have_dbus) => {
-        #[cfg_attr(feature = "test-support", visibility::make(pub))]
-        pub(crate) use subrs::SUBRS;
+    all(feature = "test-support", neomacs_have_dbus) => {
+        pub use subrs::SUBRS;
     }
     _ => {}
 }

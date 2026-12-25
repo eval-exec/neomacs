@@ -120,7 +120,7 @@ fn next_visible_line_start<H: EditHost>(
 ///   measurement above and is answered by `Edge` alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-enum ScreenLineEnd {
+pub(crate) enum ScreenLineEnd {
     /// A newline terminated the row.  The newline is itself a position on the
     /// row -- it draws nothing, so it sits one column past the last glyph.
     Newline,

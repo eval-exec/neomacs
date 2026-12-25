@@ -1048,8 +1048,9 @@ impl RunAccess<'_, '_> {
     /// Era follow-up row (peer 10:5xZ item 3): copied owner region-statistics
     /// snapshot. The owner state itself stays internal.
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     #[doc(hidden)]
-    pub fn region_stats_for_test(&mut self) -> super::super::alloc_region::RegionStats {
+    pub(crate) fn region_stats_for_test(&mut self) -> super::super::alloc_region::RegionStats {
         self.state().region_stats
     }
 

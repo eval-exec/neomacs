@@ -7497,7 +7497,7 @@ impl CommentMarkerCapabilities {
 /// been consumed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct CommentResumeSyntax {
+pub(crate) struct CommentResumeSyntax {
     class: Option<SyntaxClass>,
     flags: SyntaxFlags,
 }
@@ -7626,7 +7626,7 @@ fn parse_prev_syntax_int(class: SyntaxClass, flags: SyntaxFlags) -> i64 {
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct PartialParseState {
+pub(crate) struct PartialParseState {
     depth: i64,
     mindepth: i64,
     levels: Vec<PartialParseLevel>,

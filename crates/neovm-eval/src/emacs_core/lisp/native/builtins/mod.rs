@@ -472,8 +472,6 @@ mod stubs;
 pub use byte_code::builtin_byte_code;
 #[cfg(feature = "test-support")]
 pub use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
-#[cfg(all(test, not(feature = "test-support")))]
-pub(crate) use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
 pub(crate) use stubs::{
     selection_offer_from_lisp, swap_world_state as swap_selection_world_state,
     world_state_placeholder as selection_world_state_placeholder,

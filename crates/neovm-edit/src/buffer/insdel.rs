@@ -208,23 +208,6 @@ impl Buffer {
         byte_range: EmacsByteRange,
         text: &LispString,
     ) -> TextReplacement {
-        self.replace_emacs_byte_range_lisp_string_storage(byte_range, text)
-    }
-
-    #[cfg(not(any(test, feature = "test-support")))]
-    pub(in crate::buffer) fn replace_emacs_byte_range_lisp_string(
-        &mut self,
-        byte_range: EmacsByteRange,
-        text: &LispString,
-    ) -> TextReplacement {
-        self.replace_emacs_byte_range_lisp_string_storage(byte_range, text)
-    }
-
-    fn replace_emacs_byte_range_lisp_string_storage(
-        &mut self,
-        byte_range: EmacsByteRange,
-        text: &LispString,
-    ) -> TextReplacement {
         if byte_range.start() > byte_range.end() {
             return TextReplacement::default();
         }

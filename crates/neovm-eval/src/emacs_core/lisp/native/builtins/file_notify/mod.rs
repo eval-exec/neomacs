@@ -12,8 +12,6 @@ mod platform;
 // exactly one binding.
 #[cfg(feature = "test-support")]
 pub use platform::{BACKEND_SUBRS, REMOVE_WATCH_SEMANTICS, RemoveWatchSemantics};
-#[cfg(all(test, not(feature = "test-support")))]
-pub(crate) use platform::{BACKEND_SUBRS, REMOVE_WATCH_SEMANTICS, RemoveWatchSemantics};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod authority;
 mod registry;
@@ -60,9 +58,8 @@ std::cfg_select! {
     any(target_os = "linux", target_os = "macos", target_os = "windows") => {
         mod subrs;
 
-        #[cfg(any(test, feature = "test-support"))]
-        #[cfg_attr(feature = "test-support", visibility::make(pub))]
-        pub(crate) use self::subrs::SUBRS;
+        #[cfg(feature = "test-support")]
+        pub use self::subrs::SUBRS;
         #[doc(hidden)]
         pub use self::subrs::register_subrs;
     }

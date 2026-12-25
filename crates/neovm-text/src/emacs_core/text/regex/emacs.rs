@@ -585,7 +585,10 @@ pub struct CompiledPattern {
     /// ever match short strings, and building the scanner cost the byte
     /// compiler 6M instructions per file for 100 patterns that never
     /// searched a buffer.
+    #[cfg(feature = "test-support")]
     pub prefilter: TickedCache<Option<std::rc::Rc<LiteralPrefilter>>>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) prefilter: TickedCache<Option<std::rc::Rc<LiteralPrefilter>>>,
 
     /// Immutable whole-literal codes for bounded folded searches (CL2 knob).
     short_literal: Option<short_literal::Literal>,
@@ -597,7 +600,10 @@ pub struct CompiledPattern {
     /// consumes anything ([`start_anchor`]), when that is more than the first
     /// opcode shows (`\(?:^a\|^b\)`).  Computed only under
     /// `NEOVM_REGEX_ANCHOR_ALT` ([`anchor_alt_enabled`]); `None` otherwise.
+    #[cfg(feature = "test-support")]
     pub start_anchor: StartAnchor,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) start_anchor: StartAnchor,
 
     /// The existence DFA's slot (`NEOVM_REGEX_DFA`, [`dfa::DfaCell`]): built
     /// lazily by the searches that use it; a clone starts cold.

@@ -273,8 +273,9 @@ impl<'brand> RunSlice<'brand, '_> {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     #[doc(hidden)]
-    pub fn stats_for_test(&self) -> super::super::alloc_region::RegionStats {
+    pub(crate) fn stats_for_test(&self) -> super::super::alloc_region::RegionStats {
         self.allocation.stats.clone()
     }
 }

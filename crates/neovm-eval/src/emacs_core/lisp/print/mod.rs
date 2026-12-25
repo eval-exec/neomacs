@@ -5,17 +5,10 @@ mod preprocess_entry;
 pub use preprocess_entry::builtin_print_preprocess;
 
 mod float_output;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use float_output::FloatNotation;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use float_output::FloatOutputFormat;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use float_output::FloatPrecision;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use float_output::format_float_with_output_format;
+#[cfg(feature = "test-support")]
+pub use float_output::{FloatNotation, FloatOutputFormat, FloatPrecision};
 
 mod princ_text;
 pub(crate) use princ_text::PrincStringDestination;

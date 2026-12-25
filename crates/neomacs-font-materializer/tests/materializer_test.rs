@@ -1,4 +1,7 @@
-#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+#![cfg_attr(
+    any(windows, target_os = "linux"),
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
 #![cfg(any(windows, target_os = "linux"))]
 
 use neomacs_display_protocol::geometry::DeviceScale;

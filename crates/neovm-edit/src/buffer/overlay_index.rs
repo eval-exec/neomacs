@@ -1704,7 +1704,7 @@ fn snapshot_direct_property_key_cache(keys: &FxHashMap<usize, usize>) -> DirectP
 
 #[derive(Debug)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(super) struct OverlayIndex {
+pub(crate) struct OverlayIndex {
     intervals: Arc<RwLock<IntervalBPlusTree>>,
     /// Topology-only mirror for the one GNU red-black-tree detail observable
     /// during front-advancing insertion.  Positions remain authoritative in

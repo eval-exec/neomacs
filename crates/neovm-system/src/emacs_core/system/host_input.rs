@@ -81,13 +81,13 @@ impl WakeProbe {
 static_assertions::assert_impl_all!(WakeProbe: Send, Sync, Clone);
 
 /// Build the injected-observation wake arm for a test publisher.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub fn observed_wake_for_test(probe: WakeProbe) -> InputWake {
     InputWake::Observed(probe)
 }
 
 /// Build the channel-fallback wake arm for a test publisher.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub fn channel_fallback_wake_for_test() -> InputWake {
     InputWake::ChannelFallback
 }

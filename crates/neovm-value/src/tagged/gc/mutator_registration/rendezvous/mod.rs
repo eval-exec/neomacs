@@ -200,7 +200,7 @@ mod owner_test_hooks {
 #[cfg(not(any(test, feature = "test-support")))]
 mod owner_test_hooks {
     #[derive(Default)]
-    pub(super) struct Hooks;
+    pub(in crate::tagged::gc::mutator_registration) struct Hooks;
     impl Hooks {
         pub(super) fn take_publication(&mut self) -> Option<Box<dyn FnOnce()>> {
             None
@@ -853,5 +853,5 @@ static_assertions::assert_not_impl_any!(StoppedRootAdmission<'static>:Send,Sync,
 pub(crate) mod fixture_helpers;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod rooted_tests;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) use rooted_tests::run_rooted_mutator_case;

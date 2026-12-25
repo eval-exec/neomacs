@@ -1625,8 +1625,9 @@ impl TaggedHeap {
 
     /// Era follow-up row: copied snapshot of the heap's region statistics.
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     #[doc(hidden)]
-    pub fn region_stats_for_test(&self) -> RegionStats {
+    pub(crate) fn region_stats_for_test(&self) -> RegionStats {
         self.region_stats
     }
 
@@ -2657,7 +2658,7 @@ mod knobs;
 #[cfg_attr(not(feature = "jit"), allow(unused_imports))]
 #[doc(hidden)]
 pub use knobs::card_tag_filter_on;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) use knobs::with_card_tag_filter_for_test;
 
 mod chunk_map;
@@ -2694,12 +2695,9 @@ pub use mutator_registration::SymbolMut;
 pub use mutator_registration::SymbolRef;
 pub use mutator_registration::TableMut;
 pub use mutator_registration::TableRef;
-#[cfg(all(
-    any(test, feature = "test-support"),
-    not(feature = "gc-memory-telemetry")
-))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use mutator_registration::symbol_functions::boundary as function_boundary_testkit;
+use mutator_registration::TraceWitness;
+#[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
+pub use mutator_registration::symbol_functions::boundary as function_boundary_testkit;
 pub use mutator_registration::{
     AllStopped, CollectionError, CollectionReport, FunctionActivation, FunctionError,
     FunctionSelection, KeeperSymbols, MinorCollectionError, Mode, Mutator, NumericAllocError,
@@ -2721,16 +2719,6 @@ pub use mutator_registration::{
 pub use mutator_registration::{
     RetireOutcome, max_retained_root_batches_for_test, retire_outcomes_for_test,
 };
-// The extension-trait convenience re-export is `pub(crate)`: it can never name
-// anything for a dependency build, and no consumer in any configuration uses
-// this root path (the A' ledgered paths are the public test-support surface).
-// Exposing the name under the feature only changed the known eval lib-test
-// error identity (E0432 -> E0603) without making the path usable, so it is
-// scoped to this crate's own no-feature test build with the same guard-legal
-// spelling as collection_reads (condition (d)).
-use mutator_registration::TraceWitness;
-#[cfg(all(any(test, feature = "test-support"), not(feature = "test-support")))]
-pub(crate) use mutator_registration::{EraCoreHofExt, RunAccessHofExt, RunAccessUnaryExt};
 
 #[doc(hidden)]
 pub use mutator_registration::facade::*;

@@ -1450,9 +1450,8 @@ mod disabled_tests {
 
 #[doc(hidden)]
 pub mod subrs;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use subrs::SUBRS;
+#[cfg(feature = "test-support")]
+pub use subrs::SUBRS;
 pub use subrs::register_subrs;
 
 #[doc(hidden)]
