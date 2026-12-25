@@ -375,9 +375,11 @@ fn casefold_candidate_entries_drop_to_literal_hits() {
     build_search_optimizations(&memchr_only);
     assert_eq!(
         search(&memchr_only),
-        (None, 6),
-        "folded memchr: five `(` and the end of the text"
+        (None, 5),
+        "folded memchr: five `(`, and no attempt at the end of the text \
+         (GNU re_search_2, regex-emacs.c:3574-3577)"
     );
+    // Without a fastmap GNU tries every position, the end of the text too.
     let exhaustive = with_fastmap_disabled(|| search(&memchr_only));
     assert_eq!(exhaustive, (None, text.len() as u64 + 1));
 }
