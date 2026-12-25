@@ -116,11 +116,28 @@ fn nmjit_n1_sketch_compile_contracts() {
     // The sketches have no engine dependency. A trybuild driver in this crate
     // inherits all core dependencies and rebuilds them for its diagnostic flags,
     // so use an isolated specification workspace without changing any client.
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/nmjit-type-contracts/Cargo.toml");
+    //
+    // Keep its target directory outside `crates/neovm-core` so parallel
+    // `trybuild` tests fingerprinting `neovm-core/build.rs` cannot race with
+    // `rustc`'s transient `raw-dylibs` directories under
+    // `tests/nmjit-type-contracts/target` and fail with ENOENT.
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = manifest_dir.join("tests/nmjit-type-contracts/Cargo.toml");
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            manifest_dir
+                .parent()
+                .and_then(std::path::Path::parent)
+                .expect("workspace root above crates/neovm-core")
+                .join("target")
+        })
+        .join("nmjit-type-contracts");
     let status = std::process::Command::new(env!("CARGO"))
         .args(["nextest", "run", "--locked", "--manifest-path"])
         .arg(manifest)
+        .arg("--target-dir")
+        .arg(&target_dir)
         .args(["--test", "contracts", "--no-capture"])
         .status()
         .expect("launch isolated N1 sketch contracts");

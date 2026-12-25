@@ -1593,16 +1593,18 @@ jobs:
 
   # The default Linux build enables `webview` and loads `libWPEWebKit-2.0.so.1`
   # dynamically at runtime via `dlopen` (zero DT_NEEDED linkage). Standard
-  # Ubuntu 24.04 runners do not ship WPE WebKit 2.50+, so the GUI job above
-  # checks layout without `NEOMACS_GUI_TEST_WEBVIEW=1`. This job runs inside
-  # the pinned Nix dev shell (where `nix-wpe-webkit` supplies WPE 2.52.x) with
-  # `NEOMACS_GUI_TEST_WEBVIEW=1` and `NEOMACS_REQUIRE_WPE_TESTS=1` to verify
-  # live WPE page composition, magenta pixel proof, and the `neomacs-webview`
-  # Linux test suite under `G_DEBUG=fatal-criticals`.
+  # Ubuntu 24.04 runners do not package `libwpewebkit-2.0-1`, so this job runs
+  # inside a Debian testing container where `apt` installs `libwpewebkit-2.0-1`
+  # directly (no Nix required), verifying live WPE page composition, magenta
+  # pixel proof, and the `neomacs-webview` Linux test suite under
+  # `G_DEBUG=fatal-criticals`.
   neomacs-xwidget-webview-gui:
     name: xwidget webview page composition (linux x86_64, X11)
     if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all' || github.event.inputs.job == 'neomacs-xwidget-webview-gui') }}
     runs-on: ubuntu-24.04
+    container:
+      image: debian:testing
+      options: --shm-size=2g
     timeout-minutes: 90
     env:
       CARGO_TERM_COLOR: always
@@ -1611,49 +1613,40 @@ jobs:
       NEOMACS_GUI_TEST_BACKEND: x11
       NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_GUI_TEST_WEBVIEW: "1"
+      # Unprivileged Docker containers lack user-namespace support for bwrap.
+      WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
+      WEBKIT_USE_SINGLE_WEB_PROCESS: "1"
     steps:
+      - name: Install container bootstrap tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          mkdir -p "$TMPDIR"
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils
       - *checkout
       - *prepare_workspace_tmp
-      - name: Configure fast APT mirror
-        uses: ./.github/actions/configure-apt-mirror
-      - name: Install Linux ecosystem dependencies
-        run: scripts/ci/setup-linux.sh ecosystem
+      - name: Install Debian testing build, X11, and WPE WebKit dependencies
+        run: scripts/ci/setup-linux-wpe.sh
       - name: Set up Rust tooling
         uses: ./.github/actions/setup-rust
         with:
-          cache-key: ci-xwidget-webview-gui
-          # Nix WPE shell. A shared key with the host release jobs restored
-          # this PKG_CONFIG into their target and broke the packaged runtime.
-          cache-shared-key: linux-x86_64-release-fast-nix-wpe
+          cache-key: ci-xwidget-webview-gui-debian
+          # Separate from Ubuntu 24.04 host release caches because Debian
+          # testing ships different shared-library SONAMEs.
+          cache-shared-key: debian-testing-x86_64-release-fast-wpe
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           install-nextest: true
-      - name: Set up Nix for the pinned WPE WebKit toolchain
-        uses: ./.github/actions/setup-nix
       - name: Build the webview runtime
         id: build-webview
-        run: |
-          nix develop --accept-flake-config --command bash -c "
-            set -euo pipefail
-            cd \"${GITHUB_WORKSPACE:-$PWD}\"
-            CC=gcc CXX=g++ cargo xtask fresh-build --profile release-fast --features webview
-          "
+        run: cargo xtask fresh-build --profile release-fast
       - name: Run the xwidget page-composition regression
         run: |
-          nix develop --accept-flake-config --command bash -c "
-            set -euo pipefail
-            cd \"${GITHUB_WORKSPACE:-$PWD}\"
-            cargo nextest run -p neomacs-gui-tests \
-              -E 'test(~oversized_xwidget_) or test(~static_xwidget_)' \
-              --no-fail-fast
-          "
+          cargo nextest run -p neomacs-gui-tests \
+            -E 'test(~oversized_xwidget_) or test(~static_xwidget_)' \
+            --no-fail-fast
       - name: Run neomacs-webview lib tests with the webview feature
         if: ${{ !cancelled() && steps.build-webview.outcome == 'success' }}
-        run: |
-          nix develop --accept-flake-config --command bash -c "
-            set -euo pipefail
-            cd \"${GITHUB_WORKSPACE:-$PWD}\"
-            NEOMACS_REQUIRE_WPE_TESTS=1 CC=gcc CXX=g++ cargo nextest run -p neomacs-webview --features webview --lib
-          "
+        run: NEOMACS_REQUIRE_WPE_TESTS=1 cargo nextest run -p neomacs-webview --features webview --lib
 
       # Failure-only. A green run keeps no screenshots. The directory holds
       # the linux-x11 stderr, stdout, json, and png from the GUI harness.
