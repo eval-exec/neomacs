@@ -1821,7 +1821,7 @@ impl WgpuGlyphAtlas {
             && let Some(info) = self.font_system.db().face(cache_key.font_id)
             && let Some(image) = self.native_rasterizer.rasterize(
                 &font,
-                &info.post_script_name,
+                info,
                 cache_key,
                 explicit_variations,
                 synthesis,

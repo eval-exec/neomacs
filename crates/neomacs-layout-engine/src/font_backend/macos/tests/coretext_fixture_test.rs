@@ -653,3 +653,73 @@ fn a_complete_family_lists_only_its_real_faces() {
     assert_eq!(listed.len(), 4);
     assert!(listed.iter().all(|entry| !entry.contains('+')));
 }
+
+/// Regression test (#607): Apple system `.ttc` collections such as
+/// `Apple Color Emoji.ttc` (183 MiB) and `STHeiti Light.ttc` (53 MiB) store
+/// their PostScript names exclusively in Macintosh Roman (`platform_id == 1`,
+/// `encoding_id == 0`) name records. `file_face_index_for_postscript_name` must
+/// resolve those faces directly to on-disk `PlatformFontCandidateLocator::File`
+/// entries rather than falling back to `Locator::Native` and serializing
+/// hundreds of megabytes of SFNT tables into heap `FontMemoryAsset` buffers.
+#[test]
+fn macos_mac_roman_ttc_collections_resolve_as_file_locators() {
+    use crate::font_backend::{FontBackend, FontCandidateQuery, FontCandidateScope};
+    use crate::font_backend::{PlatformFontCandidateLocator, RequiredFontCoverage, TextDirection};
+
+    let backend = CoreTextBackend::default();
+    for (path, expected_faces) in [
+        (
+            "/System/Library/Fonts/Apple Color Emoji.ttc",
+            &[("AppleColorEmoji", 0u32), (".AppleColorEmojiUI", 1u32)][..],
+        ),
+        (
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            &[("STHeitiTC-Light", 0u32), ("STHeitiSC-Light", 1u32)][..],
+        ),
+    ] {
+        let path = Path::new(path);
+        if !path.exists() {
+            continue;
+        }
+        for &(ps_name, expected_index) in expected_faces {
+            assert_eq!(
+                backend.file_face_index_for_postscript_name(path, ps_name),
+                Some(expected_index),
+                "{path:?} must resolve MacRoman PostScript name {ps_name:?} to face {expected_index}"
+            );
+        }
+    }
+
+    // End-to-end check: resolving emoji (MacRoman TTC) and PingFang SC
+    // (variable TTC with `fvar` named-instance PostScript names) must select
+    // file-backed candidates rather than falling back to `Locator::Native`.
+    for (family_name, ch) in [("Apple Color Emoji", '⛔'), ("PingFang SC", '中')] {
+        let query = FontCandidateQuery {
+            scope: FontCandidateScope::Family(FontFamilyName::new(family_name).unwrap()),
+            required: RequiredFontCoverage::Character(ch),
+            charset_ranges: Vec::new(),
+            any_of_chars: None,
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: FontSlant::Normal,
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::LeftToRight,
+        };
+        let candidates = backend.list_candidates(&query);
+        assert!(
+            !candidates.is_empty(),
+            "macOS must list {family_name} for {ch:?}"
+        );
+        assert!(
+            candidates.iter().all(|candidate| matches!(
+                candidate.matched.locator,
+                PlatformFontCandidateLocator::File(_)
+            )),
+            "{family_name} candidates must stay file-backed, never Locator::Native: {:?}",
+            candidates
+                .iter()
+                .map(|c| (&c.matched.identity.postscript_name, &c.matched.locator))
+                .collect::<Vec<_>>()
+        );
+    }
+}

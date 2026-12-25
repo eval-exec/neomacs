@@ -17,10 +17,10 @@
 mod colr;
 mod svg;
 
+use crate::font_bytes::FontBytes;
 use crate::raster_sources::{ColorGlyphSource, SfntFaceRasterSources, classify_sfnt_face};
 use neomacs_display_protocol::font::FontOutlineAsset;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// A rasterized color glyph, positioned relative to the pen origin.
 ///
@@ -184,7 +184,7 @@ impl ColorFaceKey {
 /// Bytes plus the face index they must be parsed at.
 #[derive(Clone, Debug)]
 struct ColorFaceBytes {
-    bytes: Arc<Vec<u8>>,
+    bytes: FontBytes,
     face_index: u32,
     sources: SfntFaceRasterSources,
 }
@@ -319,15 +319,19 @@ impl ColorGlyphRasterizer {
                 {
                     return Ok(None);
                 }
-                let bytes = std::fs::read(&path).map_err(|error| ColorGlyphError::Read {
-                    path: path.clone(),
-                    reason: error.to_string(),
+                // SAFETY: Installed color font files are read-only assets,
+                // mirroring `fontdb::Database::make_shared_face_data`.
+                let bytes = unsafe { FontBytes::map_file(&path) }.map_err(|error| {
+                    ColorGlyphError::Read {
+                        path: path.clone(),
+                        reason: error.to_string(),
+                    }
                 })?;
-                (path, Arc::new(bytes), face_index)
+                (path, bytes, face_index)
             }
             FontOutlineAsset::Memory(asset) => (
                 asset.key().to_owned(),
-                asset.shared_bytes(),
+                FontBytes::from_arc(asset.shared_bytes()),
                 asset.face_index(),
             ),
         };

@@ -3958,6 +3958,7 @@ dependencies = [
  "flate2",
  "fontdb",
  "freetype-rs",
+ "memmap2",
  "neomacs-display-protocol",
  "neomacs-test-fonts",
  "objc2-core-foundation",

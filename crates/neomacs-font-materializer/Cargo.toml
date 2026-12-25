@@ -16,6 +16,7 @@ allsorts.workspace = true
 cosmic-text.workspace = true
 flate2.workspace = true
 fontdb.workspace = true
+memmap2.workspace = true
 neomacs-display-protocol.workspace = true
 resvg.workspace = true
 sys-locale.workspace = true
