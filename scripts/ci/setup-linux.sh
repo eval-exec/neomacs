@@ -285,12 +285,15 @@ if $install_nerd_fonts; then
             /usr/share/fontconfig/conf.avail/70-yes-bitmaps.conf \
             /etc/fonts/conf.d/70-yes-bitmaps.conf
     fi
-    sudo fc-cache -f
+    sudo fc-cache -r -f
+    rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/fontconfig"
     fixed_match=$(fc-match -f '%{file}\n' "Fixed")
     if [[ $fixed_match != *'/X11/misc/'* ]]; then
         echo "expected Fontconfig \"Fixed\" to resolve under /X11/misc/, got: $fixed_match" >&2
-        ls -la /etc/fonts/conf.d/ >&2 || true
-        fc-list :family=Fixed >&2 || true
+        fc-conflist >&2 || true
+        sudo fc-cache -fv /usr/share/fonts/X11/misc >&2 || true
+        ls -la /usr/share/fonts/X11/misc 2>&1 | head -n 10 >&2 || true
+        fc-list :scalable=false 2>&1 | head -n 20 >&2 || true
         exit 1
     fi
 fi
