@@ -3436,9 +3436,20 @@ struct MousePosnDescriptor {
     metrics: MousePosnMetrics,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QueuedEventPopPolicy {
+    /// Pop any queued event, including asynchronous background special events
+    /// (`file-notify`, `dbus-event`).
+    IncludeBackgroundSpecial,
+    /// Pop only foreground queues, deferring background special events so
+    /// pending user input (`C-g`, keyboard, mouse, resize) or a periodic
+    /// redisplay/process-service pass can run first (issue #1405).
+    ForegroundOnly,
+}
+
 enum QueuedReadCharEvent {
     None,
-    HandledInternally,
+    HandledInternally(crate::emacs_core::eval::data::command_loop::QueuedUnreadEventPriority),
     Event(ReadCharEvent),
 }
 
@@ -6759,7 +6770,10 @@ impl crate::emacs_core::eval::Context {
     fn pop_queued_read_char_event(
         &mut self,
         idle_policy: IdleTransitionPolicy,
+        policy: QueuedEventPopPolicy,
     ) -> Result<QueuedReadCharEvent, neovm_value::error::Flow> {
+        use crate::emacs_core::eval::data::command_loop::QueuedUnreadEventPriority;
+
         if let Some(event) = self.pop_unread_post_input_method_event_unrecorded() {
             return Ok(QueuedReadCharEvent::Event(
                 ReadCharEvent::post_input_method(event),
@@ -6781,16 +6795,24 @@ impl crate::emacs_core::eval::Context {
             ));
         }
 
-        if let Some(event) = self.command_loop.keyboard.pop_unread_event() {
-            if self.handle_help_echo_event(event, idle_policy)? {
-                return Ok(QueuedReadCharEvent::HandledInternally);
+        if let Some(next_event) = self.command_loop.keyboard.peek_next_unread_event() {
+            let priority = KeyboardRuntime::classify_unread_event(next_event, self.symbol_mode());
+            if policy == QueuedEventPopPolicy::ForegroundOnly
+                && priority == QueuedUnreadEventPriority::BackgroundSpecial
+            {
+                return Ok(QueuedReadCharEvent::None);
             }
-            if self.execute_special_event_if_bound(event)? {
-                return Ok(QueuedReadCharEvent::HandledInternally);
+            if let Some(event) = self.command_loop.keyboard.pop_unread_event() {
+                if self.handle_help_echo_event(event, idle_policy)? {
+                    return Ok(QueuedReadCharEvent::HandledInternally(priority));
+                }
+                if self.execute_special_event_if_bound(event)? {
+                    return Ok(QueuedReadCharEvent::HandledInternally(priority));
+                }
+                return Ok(QueuedReadCharEvent::Event(
+                    ReadCharEvent::fresh_input_method_candidate(event),
+                ));
             }
-            return Ok(QueuedReadCharEvent::Event(
-                ReadCharEvent::fresh_input_method_candidate(event),
-            ));
         }
 
         if let Some(event) = self.command_loop.keyboard.next_executing_kbd_macro_event() {
@@ -8230,11 +8252,15 @@ impl crate::emacs_core::eval::Context {
         self.redecorate_immediate_key_echo();
         let mut idle_auto_save_deadline = None;
         let mut key_echo_deadline = self.delayed_key_echo_deadline(timeout);
+        const MAX_CONSECUTIVE_BACKGROUND_SPECIAL_EVENTS: usize = 8;
         let mut redisplay_phase = ReadCharRedisplayPhase::Preliminary;
         let mut pass_cause = ReadCharPassCause::Other;
         let mut preliminary_redisplay_done = false;
+        let mut consecutive_background_specials = 0usize;
 
         loop {
+            use crate::emacs_core::eval::data::command_loop::QueuedUnreadEventPriority;
+
             let this_pass = std::mem::replace(&mut pass_cause, ReadCharPassCause::Other);
             self.sync_keyboard_terminal_owner();
             // Service cross-thread tasks (e.g. diagnostics profile capture) at
@@ -8246,9 +8272,44 @@ impl crate::emacs_core::eval::Context {
                 crate::emacs_core::eval::lifecycle::dbusbind_drain_events(ctx)?;
                 Ok(())
             })?;
-            match self.pop_queued_read_char_event(idle_policy)? {
+            let next_unread_is_background_special = self
+                .command_loop
+                .keyboard
+                .peek_next_unread_event()
+                .is_some_and(|event| {
+                    KeyboardRuntime::classify_unread_event(event, self.symbol_mode())
+                        == QueuedUnreadEventPriority::BackgroundSpecial
+                });
+            let pop_policy = if next_unread_is_background_special {
+                // Before dispatching an asynchronous background notification
+                // (`file-notify`, `dbus-event`), probe host input, `C-g`, and
+                // pending resize events so interactive user input and
+                // redisplay/process service are never starved by a
+                // notification burst (issue #1405).
+                if self.sync_pending_resize_events() {
+                    self.redisplay()?;
+                }
+                self.pull_ready_host_events_into_pending_queue()?;
+                if self.has_pending_read_char_host_input()
+                    || self.has_pending_quit_char_for_read_char()
+                    || consecutive_background_specials >= MAX_CONSECUTIVE_BACKGROUND_SPECIAL_EVENTS
+                {
+                    QueuedEventPopPolicy::ForegroundOnly
+                } else {
+                    QueuedEventPopPolicy::IncludeBackgroundSpecial
+                }
+            } else {
+                QueuedEventPopPolicy::IncludeBackgroundSpecial
+            };
+            match self.pop_queued_read_char_event(idle_policy, pop_policy)? {
                 QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
-                QueuedReadCharEvent::HandledInternally => {
+                QueuedReadCharEvent::HandledInternally(priority) => {
+                    if priority == QueuedUnreadEventPriority::BackgroundSpecial {
+                        consecutive_background_specials =
+                            consecutive_background_specials.saturating_add(1);
+                    } else {
+                        consecutive_background_specials = 0;
+                    }
                     redisplay_phase = ReadCharRedisplayPhase::Preliminary;
                     preliminary_redisplay_done = false;
                     continue;
@@ -8273,9 +8334,12 @@ impl crate::emacs_core::eval::Context {
                         // observes it, then perform one feedback redisplay.
                         self.set_input_was_pending(true);
                         self.run_main_lisp_in_read_char(|ctx| ctx.redisplay_for_input_wait())?;
-                        match self.pop_queued_read_char_event(idle_policy)? {
+                        match self.pop_queued_read_char_event(
+                            idle_policy,
+                            QueuedEventPopPolicy::ForegroundOnly,
+                        )? {
                             QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
-                            QueuedReadCharEvent::HandledInternally => {
+                            QueuedReadCharEvent::HandledInternally(_) => {
                                 redisplay_phase = ReadCharRedisplayPhase::Preliminary;
                                 preliminary_redisplay_done = false;
                                 continue;
@@ -8349,14 +8413,23 @@ impl crate::emacs_core::eval::Context {
             // maintenance timeout below opts into reusing this preparation.
             redisplay_phase = ReadCharRedisplayPhase::Preliminary;
             preliminary_redisplay_done = true;
+            consecutive_background_specials = 0;
 
             // GNU read_char re-checks Vunread_command_events after idle
             // timers/sit-for/read-event can requeue input, before consulting
             // the terminal queue.  Keep that priority so `M-x` replay from
             // sit-for cannot be overtaken by the next host byte.
-            match self.pop_queued_read_char_event(idle_policy)? {
+            match self.pop_queued_read_char_event(
+                idle_policy,
+                QueuedEventPopPolicy::IncludeBackgroundSpecial,
+            )? {
                 QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
-                QueuedReadCharEvent::HandledInternally => continue,
+                QueuedReadCharEvent::HandledInternally(priority) => {
+                    if priority == QueuedUnreadEventPriority::BackgroundSpecial {
+                        consecutive_background_specials = 1;
+                    }
+                    continue;
+                }
                 QueuedReadCharEvent::None => {}
             }
 

@@ -133,3 +133,22 @@ fn each_consistent_drain_has_a_fixed_data_work_budget() {
         "continuous producers cannot make one evaluator drain unbounded"
     );
 }
+
+#[test]
+fn repeated_overflows_latch_once_until_drained() {
+    let (sender, receiver) = channel_with_capacity::<_, ()>(2, None);
+    assert_eq!(sender.publish(1), PublishOutcome::Published);
+    assert_eq!(sender.publish(2), PublishOutcome::Published);
+    assert_eq!(sender.publish(3), PublishOutcome::Overflowed);
+    assert_eq!(sender.publish(4), PublishOutcome::Overflowed);
+    assert_eq!(sender.publish(5), PublishOutcome::Overflowed);
+    assert!(receiver.overflowed.load(Ordering::Acquire));
+
+    let batch = receiver.drain_consistent();
+    assert!(batch.overflowed);
+    assert_eq!(
+        batch.records,
+        [DeliveryRecord::Event(1), DeliveryRecord::Event(2)]
+    );
+    assert!(!receiver.overflowed.load(Ordering::Acquire));
+}

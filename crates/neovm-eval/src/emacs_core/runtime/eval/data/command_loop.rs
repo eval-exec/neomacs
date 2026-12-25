@@ -1163,6 +1163,20 @@ pub(crate) static UNREAD_POST_INPUT_METHOD_EVENTS: WellKnown =
     WellKnown::UnreadPostInputMethodEvents;
 pub(crate) static UNREAD_INPUT_METHOD_EVENTS: WellKnown = WellKnown::UnreadInputMethodEvents;
 
+/// Scheduling priority of a low-level event in `kboard.unread_events`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QueuedUnreadEventPriority {
+    /// Interactive / synchronous events (`unread_key`, `help-echo`,
+    /// `insert-special-event` for non-background events) that run before
+    /// polling new host input.
+    Foreground,
+    /// Asynchronous OS notification events (`file-notify`, `dbus-event`) that
+    /// yield to pending user input (`C-g`, keyboard, mouse, resize) and
+    /// periodically yield to redisplay / process service so a notification
+    /// storm cannot starve interactive responsiveness (issue #1405).
+    BackgroundSpecial,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputEventHistoryDisposition {
     Record,
@@ -1215,6 +1229,22 @@ impl KeyboardRuntime {
             event
         };
         head.as_symbol_name(mode)
+    }
+
+    pub(crate) fn classify_unread_event(
+        event: Value,
+        mode: SymbolMode,
+    ) -> QueuedUnreadEventPriority {
+        if event.is_cons()
+            && matches!(
+                Self::low_level_event_kind(event, mode),
+                Some("file-notify" | "dbus-event")
+            )
+        {
+            QueuedUnreadEventPriority::BackgroundSpecial
+        } else {
+            QueuedUnreadEventPriority::Foreground
+        }
     }
 
     #[doc(hidden)]
@@ -1450,6 +1480,33 @@ impl KeyboardRuntime {
     #[doc(hidden)]
     pub fn has_unread_selection_event(&self) -> bool {
         self.kboard.unread_selection_event.is_some()
+    }
+
+    pub(crate) fn unread_events_len(&self) -> usize {
+        self.readable_kboards()
+            .map(|kboard| kboard.unread_events.len())
+            .sum()
+    }
+
+    pub(crate) fn peek_next_unread_event(&self) -> Option<Value> {
+        self.kboard
+            .unread_events
+            .front()
+            .copied()
+            .or_else(|| match self.input_lock {
+                KboardInputLock::AnyKboard => {
+                    self.parked_terminal_ids()
+                        .into_iter()
+                        .find_map(|terminal_id| {
+                            self.parked_kboards
+                                .get(&terminal_id)?
+                                .unread_events
+                                .front()
+                                .copied()
+                        })
+                }
+                KboardInputLock::SingleKboard => None,
+            })
     }
 
     pub(crate) fn pop_unread_event(&mut self) -> Option<Value> {

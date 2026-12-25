@@ -777,9 +777,20 @@ mod native {
             if let Some(worker) = self.worker.as_ref() {
                 let delivery = worker.events.drain_consistent();
                 overflowed = delivery.overflowed;
+                let mut overflow_data_events = 0usize;
                 for record in delivery.records {
                     match record {
-                        DeliveryRecord::Event(event) => raw_events.push(event),
+                        DeliveryRecord::Event(event) => {
+                            if overflowed {
+                                if overflow_data_events
+                                    >= super::super::super::delivery::OVERFLOW_DATA_EVENT_CAP
+                                {
+                                    continue;
+                                }
+                                overflow_data_events += 1;
+                            }
+                            raw_events.push(event);
+                        }
                         DeliveryRecord::Control(control) => match control {
                             WorkerControl::Terminal(event) => {
                                 terminated.push(event.watch_id.clone());

@@ -32222,3 +32222,118 @@ fn window_moved_position_only_syncs_position_without_firing_move_frame_functions
         ])
     );
 }
+
+#[test]
+fn read_char_host_key_preempts_queued_file_notify_burst() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let scratch = ev.buffer_manager_mut().create_buffer("*scratch*");
+    ev.buffer_manager_mut().set_current(scratch);
+    let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, scratch);
+    install_minimal_special_event_command_runtime(&mut ev);
+    ev.eval_str(
+        r#"(progn
+             (setq neo-test-fn-count 0)
+             (fset 'neo-test-fn-handler
+                   (lambda (_ev)
+                     (interactive "e")
+                     (setq neo-test-fn-count (+ neo-test-fn-count 1))))
+             (define-key special-event-map [file-notify] 'neo-test-fn-handler))"#,
+    )
+    .expect("install file-notify handler");
+
+    for i in 0..50 {
+        ev.queue_special_event(Value::list(vec![
+            Value::symbol("file-notify"),
+            Value::list(vec![
+                Value::fixnum(i),
+                Value::list(vec![Value::symbol("modify")]),
+                Value::string("artifact.o"),
+                Value::fixnum(0),
+            ]),
+            Value::symbol("ignore"),
+        ]));
+    }
+
+    let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::KeyPress {
+        key: crate::emacs_core::eval::keyboard::KeyEvent::char('x'),
+        emacs_frame_id: frame.0,
+    })
+    .expect("send host keypress");
+
+    let event = ev
+        .read_char_with_timeout(Some(Duration::from_millis(50)))
+        .expect("read host key");
+    assert_eq!(
+        event,
+        Some(Value::fixnum('x' as i64)),
+        "host keyboard input must preempt queued file-notify burst (issue #1405)"
+    );
+    assert_eq!(
+        ev.eval_symbol("neo-test-fn-count").unwrap(),
+        Value::fixnum(0),
+        "no queued file-notify callbacks should starve a ready host keypress"
+    );
+
+    // Once host input is gone, a subsequent read drains the queued file-notify
+    // events cleanly without dropping them.
+    let idle = ev
+        .read_char_with_timeout(Some(Duration::from_millis(0)))
+        .expect("drain remaining file-notify events");
+    assert_eq!(idle, None);
+    assert_eq!(
+        ev.eval_symbol("neo-test-fn-count").unwrap(),
+        Value::fixnum(50),
+        "queued file-notify events must still be serviced once user input is idle"
+    );
+    drop(tx);
+}
+
+#[test]
+fn read_char_quit_preempts_queued_file_notify_burst() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let scratch = ev.buffer_manager_mut().create_buffer("*scratch*");
+    ev.buffer_manager_mut().set_current(scratch);
+    let _frame = ev.frame_manager_mut().create_frame("F1", 80, 24, scratch);
+    install_minimal_special_event_command_runtime(&mut ev);
+    ev.eval_str(
+        r#"(progn
+             (setq neo-test-fn-quit-count 0)
+             (fset 'neo-test-fn-quit-handler
+                   (lambda (_ev)
+                     (interactive "e")
+                     (setq neo-test-fn-quit-count (+ neo-test-fn-quit-count 1))))
+             (define-key special-event-map [file-notify] 'neo-test-fn-quit-handler))"#,
+    )
+    .expect("install file-notify handler");
+
+    for i in 0..50 {
+        ev.queue_special_event(Value::list(vec![
+            Value::symbol("file-notify"),
+            Value::list(vec![
+                Value::fixnum(i),
+                Value::list(vec![Value::symbol("modify")]),
+                Value::string("artifact.o"),
+                Value::fixnum(0),
+            ]),
+            Value::symbol("ignore"),
+        ]));
+    }
+
+    ev.assign("quit-flag", Value::T);
+    let event = ev
+        .read_char_with_timeout(Some(Duration::from_millis(50)))
+        .expect("read quit-char");
+    assert_eq!(
+        event,
+        Some(Value::fixnum(7)),
+        "pending quit-char (C-g) must preempt queued file-notify burst (issue #1405)"
+    );
+    assert_eq!(
+        ev.eval_symbol("neo-test-fn-quit-count").unwrap(),
+        Value::fixnum(0),
+        "queued file-notify callbacks must not run ahead of pending C-g"
+    );
+}

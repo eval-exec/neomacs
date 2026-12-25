@@ -15,6 +15,12 @@ use std::sync::{Mutex, MutexGuard};
 
 pub(super) const EVENT_CAPACITY: usize = 4096;
 
+/// Maximum pre-overflow data-plane events forwarded in one drain batch when
+/// the bounded channel has already overflowed and a conservative rescan event
+/// is being emitted. Terminal and failure control records are always
+/// delivered losslessly regardless of this cap (issue #1405).
+pub(super) const OVERFLOW_DATA_EVENT_CAP: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PublishOutcome {
     Published,
@@ -123,16 +129,18 @@ impl<T, Control> DeliverySender<T, Control> {
             sequence: order.issue(),
             value: item,
         };
-        let outcome = match self.sender.try_send(item) {
-            Ok(()) => PublishOutcome::Published,
+        let (outcome, should_notify) = match self.sender.try_send(item) {
+            Ok(()) => (PublishOutcome::Published, true),
             Err(TrySendError::Full(_)) => {
-                self.overflowed.store(true, Ordering::Release);
-                PublishOutcome::Overflowed
+                // Edge-trigger overflow wakeups so a filesystem storm does not
+                // hammer the evaluator's OS poller on every dropped event.
+                let first_overflow = !self.overflowed.swap(true, Ordering::AcqRel);
+                (PublishOutcome::Overflowed, first_overflow)
             }
-            Err(TrySendError::Disconnected(_)) => PublishOutcome::Closed,
+            Err(TrySendError::Disconnected(_)) => (PublishOutcome::Closed, false),
         };
         drop(order);
-        if outcome != PublishOutcome::Closed {
+        if should_notify {
             self.notify_evaluator();
         }
         outcome

@@ -408,9 +408,26 @@ impl FileNotifyBackend for InotifyBackend {
                     "inotify delivery queue overflowed; requesting conservative rescan"
                 );
             }
+            let mut overflow_data_events = 0usize;
             for record in delivery.records {
                 match record {
-                    DeliveryRecord::Event(event) => events.extend(self.translate_event(event)),
+                    DeliveryRecord::Event(event) => {
+                        if overflowed {
+                            if overflow_data_events
+                                >= super::super::delivery::OVERFLOW_DATA_EVENT_CAP
+                            {
+                                continue;
+                            }
+                            let translated = self.translate_event(event);
+                            let remaining = super::super::delivery::OVERFLOW_DATA_EVENT_CAP
+                                - overflow_data_events;
+                            let take = translated.len().min(remaining);
+                            overflow_data_events += take;
+                            events.extend(translated.into_iter().take(take));
+                        } else {
+                            events.extend(self.translate_event(event));
+                        }
+                    }
                     DeliveryRecord::Control(control) => match control {
                         WorkerControl::Terminal(event) => {
                             let translated = self.translate_event(event);
