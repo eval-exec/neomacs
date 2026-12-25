@@ -59,6 +59,49 @@ fn frame_mailbox_keeps_only_the_latest_negotiated_frame() {
 }
 
 #[test]
+fn superseding_mailbox_dmabuf_frame_immediately_queues_lease_release() {
+    use super::{RemoteWpeBufferLease, WpeCommand};
+    use crate::DmaBufFrame;
+    use crate::model::DmaBufFrameLease;
+
+    let (commands, receiver) = mpsc::channel();
+    let sender = ReactorSender {
+        commands,
+        signal: Arc::new(ReactorSignal::default()),
+    };
+    let make_dmabuf = |id| {
+        WebViewFrame::DmaBuf(DmaBufFrame::new(
+            Vec::new(),
+            None,
+            u32::from_le_bytes(*b"XR24"),
+            0,
+            1,
+            1,
+            DmaBufFrameLease::new(RemoteWpeBufferLease {
+                id: FrameLeaseId(id),
+                reactor: sender.clone(),
+            }),
+        ))
+    };
+
+    let mut frames = PendingFrames::default();
+    frames.publish(make_dmabuf(1));
+    assert!(receiver.try_recv().is_err());
+
+    frames.publish(make_dmabuf(2));
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(WpeCommand::ReleaseFrame(FrameLeaseId(1)))
+    ));
+
+    drop(frames);
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(WpeCommand::ReleaseFrame(FrameLeaseId(2)))
+    ));
+}
+
+#[test]
 fn idle_page_replays_after_each_device_replacement_without_new_damage() {
     let owner = (crate::WebViewId::new(1), crate::WebViewGeneration::new(1));
     let mailbox = ReactorMailbox::default();
