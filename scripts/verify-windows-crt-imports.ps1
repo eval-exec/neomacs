@@ -16,40 +16,39 @@ if ([string]::IsNullOrWhiteSpace($DistDirectory) -eq [string]::IsNullOrWhiteSpac
   throw "Pass exactly one of -DistDirectory or -FlatDirectory."
 }
 
+function Find-DumpbinUnderMsvcRoot {
+  param(
+    [string]$MsvcRoot,
+    [string[]]$HostRelPaths
+  )
+
+  if ([string]::IsNullOrWhiteSpace($MsvcRoot) -or -not (Test-Path -LiteralPath $MsvcRoot -PathType Container)) {
+    return $null
+  }
+
+  $versions = @(Get-ChildItem -LiteralPath $MsvcRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+  foreach ($ver in $versions) {
+    foreach ($rel in $HostRelPaths) {
+      $candidate = Join-Path $ver.FullName $rel
+      if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        return $candidate
+      }
+    }
+  }
+
+  return $null
+}
+
 function Resolve-DumpbinPath {
   $onPath = Get-Command dumpbin.exe -ErrorAction SilentlyContinue
   if ($null -ne $onPath) {
     return $onPath.Source
   }
 
-  $vswhereCandidates = @(
-    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe",
-    "$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe"
-  )
-  $vswhere = $null
-  foreach ($candidate in $vswhereCandidates) {
-    if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-      $vswhere = $candidate
-      break
-    }
-  }
-  if ($null -eq $vswhere) {
-    throw "dumpbin.exe is not on PATH and vswhere.exe was not found; cannot verify Windows CRT imports."
-  }
-
-  $vsInstall = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
-  if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($vsInstall)) {
-    throw "vswhere.exe failed to locate a Visual Studio installation."
-  }
-
-  $msvcRoot = Join-Path $vsInstall "VC\Tools\MSVC"
-  if (-not (Test-Path -LiteralPath $msvcRoot -PathType Container)) {
-    throw "MSVC toolset root not found under $msvcRoot."
-  }
-
   $hostRelPaths = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
     @(
       "bin\Hostarm64\arm64\dumpbin.exe",
+      "bin\Hostarm64\x64\dumpbin.exe",
       "bin\Hostx64\arm64\dumpbin.exe",
       "bin\Hostx64\x64\dumpbin.exe",
       "bin\Hostx86\x86\dumpbin.exe"
@@ -63,17 +62,73 @@ function Resolve-DumpbinPath {
     )
   }
 
-  $versions = @(Get-ChildItem -LiteralPath $msvcRoot -Directory | Sort-Object Name -Descending)
-  foreach ($ver in $versions) {
+  if (-not [string]::IsNullOrWhiteSpace($env:VCToolsInstallDir)) {
     foreach ($rel in $hostRelPaths) {
-      $candidate = Join-Path $ver.FullName $rel
+      $candidate = Join-Path $env:VCToolsInstallDir $rel
       if (Test-Path -LiteralPath $candidate -PathType Leaf) {
         return $candidate
       }
     }
   }
 
-  throw "dumpbin.exe was not found under $msvcRoot."
+  # Direct filesystem discovery first avoids slow or broken vswhere.exe COM
+  # lookups on Windows ARM64 runners while matching standard Visual Studio and
+  # Build Tools layouts (VS 2022 / VS 18 / BuildTools).
+  $directRoots = @(
+    "$env:ProgramFiles\Microsoft Visual Studio",
+    "${env:ProgramFiles(x86)}\Microsoft Visual Studio",
+    "C:\BuildTools"
+  )
+  foreach ($base in $directRoots) {
+    if ([string]::IsNullOrWhiteSpace($base) -or -not (Test-Path -LiteralPath $base -PathType Container)) {
+      continue
+    }
+    $found = Find-DumpbinUnderMsvcRoot -MsvcRoot (Join-Path $base "VC\Tools\MSVC") -HostRelPaths $hostRelPaths
+    if ($null -ne $found) {
+      return $found
+    }
+    $msvcRoots = @(
+      Get-Item -Path (Join-Path $base "*\*\VC\Tools\MSVC"), (Join-Path $base "*\VC\Tools\MSVC") -ErrorAction SilentlyContinue |
+        Where-Object { $_.PSIsContainer } |
+        Sort-Object FullName -Descending
+    )
+    foreach ($root in $msvcRoots) {
+      $found = Find-DumpbinUnderMsvcRoot -MsvcRoot $root.FullName -HostRelPaths $hostRelPaths
+      if ($null -ne $found) {
+        return $found
+      }
+    }
+  }
+
+  $vswhereCandidates = @(
+    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe",
+    "$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe"
+  )
+  foreach ($vswhere in $vswhereCandidates) {
+    if ([string]::IsNullOrWhiteSpace($vswhere) -or -not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+      continue
+    }
+    $vsInstalls = @(& $vswhere -all -prerelease -products * -sort -property installationPath)
+    if ($LASTEXITCODE -eq 0) {
+      foreach ($vsInstall in $vsInstalls) {
+        if ([string]::IsNullOrWhiteSpace($vsInstall)) { continue }
+        $found = Find-DumpbinUnderMsvcRoot -MsvcRoot (Join-Path $vsInstall "VC\Tools\MSVC") -HostRelPaths $hostRelPaths
+        if ($null -ne $found) {
+          return $found
+        }
+      }
+    }
+  }
+
+  $linkOnPath = Get-Command link.exe -ErrorAction SilentlyContinue
+  if ($null -ne $linkOnPath) {
+    $sibling = Join-Path (Split-Path -Parent $linkOnPath.Source) "dumpbin.exe"
+    if (Test-Path -LiteralPath $sibling -PathType Leaf) {
+      return $sibling
+    }
+  }
+
+  throw "dumpbin.exe was not found via PATH, VCToolsInstallDir, standard Visual Studio directories, or vswhere.exe."
 }
 
 function Resolve-RequiredBinaries {
