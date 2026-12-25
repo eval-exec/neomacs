@@ -244,7 +244,7 @@ pub(crate) struct WPEToplevelClass {
     pub set_fullscreen: Option<unsafe extern "C" fn(*mut WPEToplevel, gboolean) -> gboolean>,
     pub set_maximized: gpointer,
     pub set_minimized: gpointer,
-    pub get_preferred_formats: gpointer,
+    pub get_preferred_formats: Option<unsafe extern "C" fn(*mut WPEToplevel) -> gpointer>,
     pub padding: [gpointer; 32],
 }
 
@@ -282,3 +282,10 @@ pub(crate) type WebKitWebProcessTerminationReason = guint;
 pub(crate) const WEBKIT_WEB_PROCESS_CRASHED: WebKitWebProcessTerminationReason = 0;
 pub(crate) const WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT: WebKitWebProcessTerminationReason = 1;
 pub(crate) const WEBKIT_WEB_PROCESS_TERMINATED_BY_API: WebKitWebProcessTerminationReason = 2;
+
+/// Public GLib GArray layout; WPE owns the guint64 modifier array.
+#[repr(C)]
+pub(crate) struct GArray {
+    pub data: *mut c_char,
+    pub len: guint,
+}

@@ -14,8 +14,8 @@ use std::thread::JoinHandle;
 use super::engine::WpeBackend;
 use super::sys::{self, GMainContext};
 use super::view::{
-    CapturedFrame, DmaBufData, NativeWpeBufferLease, RenderedWpeBuffer, WpeFrameTransport,
-    WpeViewCreation, WpeViewState, WpeWebView,
+    CapturedFrame, DmaBufData, RenderedWpeBuffer, WpeFrameTransport, WpeViewCreation, WpeViewState,
+    WpeWebView,
 };
 use super::{LinuxProfileKey, NetworkSession, file_navigation_uri};
 use crate::backend::{PlatformCreateRequest, PlatformUpdate};
@@ -381,7 +381,7 @@ type ViewGeneration = (WebViewId, WebViewGeneration);
 
 struct LeasedFrame {
     owner: ViewGeneration,
-    buffer: NativeWpeBufferLease,
+    buffer: RenderedWpeBuffer,
 }
 
 enum RecoveryFrame {
@@ -871,7 +871,7 @@ impl WpeRuntime {
                     self.recovery_frames.remember(
                         frame.owner,
                         id,
-                        RecoveryFrame::Native(frame.buffer.into_rendered()),
+                        RecoveryFrame::Native(frame.buffer),
                     );
                 }
             }
@@ -881,7 +881,7 @@ impl WpeRuntime {
                     && view.generation() == frame.owner.1
                 {
                     view.set_frame_transport(WpeFrameTransport::SoftwarePixels);
-                    let buffer = frame.buffer.into_rendered();
+                    let buffer = frame.buffer;
                     let pixels = buffer.copy_pixels();
                     if self
                         .recovery_frames
@@ -1007,7 +1007,8 @@ impl WpeRuntime {
             lease,
             LeasedFrame {
                 owner,
-                buffer: frame.lease,
+                // Allow WebKit to submit another frame. Only release waits for GPU retirement.
+                buffer: frame.lease.into_rendered(),
             },
         );
         let planes = frame

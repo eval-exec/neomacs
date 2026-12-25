@@ -1,9 +1,10 @@
 use std::sync::{Arc, mpsc};
 
+use super::super::view::NativeWpeBufferLease;
 use super::{
-    FrameLeaseId, NativeWpeBufferLease, PendingFrames, ReactorMailbox, ReactorSender,
-    ReactorSignal, RecoveryFrame, RecoveryFrames, RenderedWpeBuffer, WpeRuntime,
-    configure_before_threads_with, pick_render_node, select_wpe_device_with,
+    FrameLeaseId, PendingFrames, ReactorMailbox, ReactorSender, ReactorSignal, RecoveryFrame,
+    RecoveryFrames, RenderedWpeBuffer, WpeRuntime, configure_before_threads_with, pick_render_node,
+    select_wpe_device_with,
 };
 use crate::{PixelFrame, WebViewFrame, WebViewFrameTransport, WebViewSystemConfig, WebViewWake};
 

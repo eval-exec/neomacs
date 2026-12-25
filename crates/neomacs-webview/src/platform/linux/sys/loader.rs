@@ -52,6 +52,61 @@ pub(crate) enum WpeBufferFormatsApi {
     },
 }
 
+/// WPE 2.52 renamed these symbols together. Format and builder handles
+/// remain opaque; the loaded ABI determines which family owns both.
+pub(crate) struct FormatOps {
+    pub get_device: unsafe extern "C" fn(gpointer) -> *mut WPEDRMDevice,
+    pub get_n_groups: unsafe extern "C" fn(gpointer) -> guint,
+    pub get_group_usage: unsafe extern "C" fn(gpointer, guint) -> guint,
+    pub get_group_device: unsafe extern "C" fn(gpointer, guint) -> *mut WPEDRMDevice,
+    pub get_group_n_formats: unsafe extern "C" fn(gpointer, guint) -> guint,
+    pub get_format_fourcc: unsafe extern "C" fn(gpointer, guint, guint) -> u32,
+    pub get_format_modifiers: unsafe extern "C" fn(gpointer, guint, guint) -> *mut GArray,
+    pub builder_new: unsafe extern "C" fn(*mut WPEDRMDevice) -> gpointer,
+    pub builder_append_group: unsafe extern "C" fn(gpointer, *mut WPEDRMDevice, guint),
+    pub builder_append_format: unsafe extern "C" fn(gpointer, u32, u64),
+    pub builder_end: unsafe extern "C" fn(gpointer) -> gpointer,
+    pub builder_unref: unsafe extern "C" fn(gpointer),
+    pub changed: unsafe extern "C" fn(*mut WPEToplevel),
+}
+
+impl FormatOps {
+    unsafe fn load(library: &Library, abi: WpePlatformAbi) -> Option<Self> {
+        macro_rules! op {
+            ($name:literal) => {
+                try_load_symbol(
+                    library,
+                    match abi {
+                        WpePlatformAbi::V2_50 => concat!("wpe_buffer_dma_buf_formats_", $name),
+                        WpePlatformAbi::V2_52 => concat!("wpe_buffer_formats_", $name),
+                    },
+                )?
+            };
+        }
+        Some(Self {
+            get_device: op!("get_device"),
+            get_n_groups: op!("get_n_groups"),
+            get_group_usage: op!("get_group_usage"),
+            get_group_device: op!("get_group_device"),
+            get_group_n_formats: op!("get_group_n_formats"),
+            get_format_fourcc: op!("get_format_fourcc"),
+            get_format_modifiers: op!("get_format_modifiers"),
+            builder_new: op!("builder_new"),
+            builder_append_group: op!("builder_append_group"),
+            builder_append_format: op!("builder_append_format"),
+            builder_end: op!("builder_end"),
+            builder_unref: op!("builder_unref"),
+            changed: try_load_symbol(
+                library,
+                match abi {
+                    WpePlatformAbi::V2_50 => "wpe_toplevel_preferred_dma_buf_formats_changed",
+                    WpePlatformAbi::V2_52 => "wpe_toplevel_preferred_buffer_formats_changed",
+                },
+            )?,
+        })
+    }
+}
+
 /// Typed failure when probing or loading WPE WebKit at runtime.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum WpeLoadError {
@@ -86,6 +141,7 @@ pub(crate) struct WpeApi {
     pub version: (u32, u32, u32),
     pub abi: WpePlatformAbi,
     pub buffer_formats: WpeBufferFormatsApi,
+    pub format_ops: Option<FormatOps>,
 
     // GLib / GObject core
     pub g_free: unsafe extern "C" fn(gpointer),
@@ -180,7 +236,6 @@ pub(crate) struct WpeApi {
 
     // WPEPlatform Toplevel
     pub wpe_toplevel_get_type: unsafe extern "C" fn() -> GType,
-    #[cfg(test)]
     pub wpe_toplevel_get_display: unsafe extern "C" fn(*mut WPEToplevel) -> *mut WPEDisplay,
     pub wpe_toplevel_get_state: unsafe extern "C" fn(*mut WPEToplevel) -> WPEToplevelState,
     pub wpe_toplevel_state_changed: unsafe extern "C" fn(*mut WPEToplevel, WPEToplevelState),
@@ -481,6 +536,7 @@ fn load_from_candidates(candidates: &[OsString]) -> Result<WpeApi, WpeLoadError>
             version,
             abi,
             buffer_formats,
+            format_ops: FormatOps::load(&library, abi),
             g_free: load_symbol(&library, "g_free")?,
             g_error_free: load_symbol(&library, "g_error_free")?,
             g_error_new_literal: load_symbol(&library, "g_error_new_literal")?,
@@ -552,7 +608,6 @@ fn load_from_candidates(candidates: &[OsString]) -> Result<WpeApi, WpeLoadError>
             wpe_view_buffer_rendered: load_symbol(&library, "wpe_view_buffer_rendered")?,
             wpe_view_buffer_released: load_symbol(&library, "wpe_view_buffer_released")?,
             wpe_toplevel_get_type: load_symbol(&library, "wpe_toplevel_get_type")?,
-            #[cfg(test)]
             wpe_toplevel_get_display: load_symbol(&library, "wpe_toplevel_get_display")?,
             wpe_toplevel_get_state: load_symbol(&library, "wpe_toplevel_get_state")?,
             wpe_toplevel_state_changed: load_symbol(&library, "wpe_toplevel_state_changed")?,
