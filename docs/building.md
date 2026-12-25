@@ -470,6 +470,19 @@ Both startup checks use a clean temporary home and deliberately do not pass
 
 ### Home Manager
 
+In a NixOS flake, follow your system's `nixpkgs` so the installed Neomacs
+binary uses the same `glibc` as the host's `/run/opengl-driver` GPU drivers
+(Vulkan, EGL, and GBM) without rebuilding `nix-wpe-webkit`:
+
+```nix
+{
+  inputs.neomacs = {
+    url = "github:eval-exec/neomacs";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+}
+```
+
 Select the package from the Neomacs flake explicitly instead of relying on an
 unrelated ambient `pkgs.neomacs` attribute:
 
