@@ -13,7 +13,7 @@ let
   versionedEmacsContract = import ./versioned-emacs-contract.nix;
   subprocessEnvironmentContract = import ./subprocess-environment-contract.nix;
   subprocessLibraryPriorityContract = import ./subprocess-library-priority-contract.nix;
-  vulkanDriverEnvContract = import ./vulkan-driver-env-contract.nix {
+  gpuDriverEnvContract = import ./gpu-driver-env-contract.nix {
     inherit
       lib
       pkgs
@@ -132,7 +132,7 @@ let
         })}
 
         ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux (
-          vulkanDriverEnvContract.installedPackageCheck {
+          gpuDriverEnvContract.installedPackageCheck {
             executable = "${checkedPackage}/bin/neomacs";
             env = "${pkgs.coreutils}/bin/env";
             timeout = "${pkgs.coreutils}/bin/timeout";
@@ -173,7 +173,7 @@ let
 in
 {
   flake-output-contract = outputContract;
-  vulkan-driver-env-contract = vulkanDriverEnvContract.check;
+  gpu-driver-env-contract = gpuDriverEnvContract.check;
 }
 // lib.optionalAttrs canRunPackage {
   installed-package-contract = packageContract { checkedPackage = package; };
