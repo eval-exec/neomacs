@@ -862,21 +862,23 @@ impl WpeWebView {
 
             // The custom display attaches a matching custom toplevel while it
             // creates the view, keeping WPE's same-display invariant intact.
-            let toplevel = (api.wpe_view_get_toplevel)(wpe_view);
-            if toplevel.is_null() {
-                tracing::warn!("WpeWebView::new: custom view has no toplevel");
-            } else {
-                native::set_formats(toplevel, &callbacks.as_ref().frame_transport);
-                let initial_scale = WpeBackingScale::resolve(
-                    width,
-                    height,
-                    neomacs_display_protocol::DeviceScale::ONE,
-                )
-                .get();
-                if (api.wpe_toplevel_get_scale)(toplevel) != initial_scale {
-                    (api.wpe_toplevel_scale_changed)(toplevel, initial_scale);
+            match NonNull::new((api.wpe_view_get_toplevel)(wpe_view)) {
+                None => {
+                    tracing::warn!("WpeWebView::new: custom view has no toplevel");
                 }
-                (api.wpe_toplevel_resize)(toplevel, width as i32, height as i32);
+                Some(toplevel) => {
+                    native::set_formats(toplevel, &callbacks.as_ref().frame_transport);
+                    let initial_scale = WpeBackingScale::resolve(
+                        width,
+                        height,
+                        neomacs_display_protocol::DeviceScale::ONE,
+                    )
+                    .get();
+                    if (api.wpe_toplevel_get_scale)(toplevel.as_ptr()) != initial_scale {
+                        (api.wpe_toplevel_scale_changed)(toplevel.as_ptr(), initial_scale);
+                    }
+                    (api.wpe_toplevel_resize)(toplevel.as_ptr(), width as i32, height as i32);
+                }
             }
 
             // Map and make the view visible so it starts rendering
@@ -1149,8 +1151,9 @@ impl WpeWebView {
         // stays live until its owner disconnects the callbacks in Drop.
         unsafe {
             self.callbacks.as_mut().frame_transport = transport;
-            let top = (sys::loaded_api().wpe_view_get_toplevel)(self.wpe_view);
-            if !top.is_null() {
+            if let Some(top) =
+                NonNull::new((sys::loaded_api().wpe_view_get_toplevel)(self.wpe_view))
+            {
                 native::set_formats(top, &self.callbacks.as_ref().frame_transport);
             }
         }

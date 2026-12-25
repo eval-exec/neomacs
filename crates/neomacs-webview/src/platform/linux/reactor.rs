@@ -1001,6 +1001,14 @@ impl WpeRuntime {
         }
     }
 
+    /// Exports a DMA-BUF frame to the renderer while acknowledging render
+    /// completion to WPE immediately.
+    ///
+    /// Outstanding `frame_leases` entries remain bounded per view:
+    /// `PendingFrames::publish` overwrites any unconsumed mailbox frame
+    /// (dropping its `RemoteWpeBufferLease` and queueing `ReleaseFrame`), and
+    /// GPU retirement drops the displayed lease so `ReleaseFrame` removes the
+    /// entry and retains at most one `RecoveryFrame` per active view.
     fn export_dmabuf(&mut self, owner: ViewGeneration, frame: DmaBufData) -> WebViewFrame {
         let lease = FrameLeaseId(self.next_frame_lease.fetch_add(1, Ordering::Relaxed));
         self.frame_leases.insert(

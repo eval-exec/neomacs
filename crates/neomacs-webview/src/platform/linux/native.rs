@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use super::glib_error::{WpeVfuncError, run_gerror_gboolean_vfunc, run_gerror_pointer_vfunc};
 use super::sys::{
-    self, GError, GObject, GQuark, GType, GTypeInstance, GTypeQuery, WPEBuffer,
+    self, FormatOps, GArray, GError, GObject, GQuark, GType, GTypeInstance, GTypeQuery, WPEBuffer,
     WPEBufferDMABufFormats, WPEBufferFormats, WPEClipboard, WPEDRMDevice, WPEDisplay,
     WPEDisplayClassV2_50, WPEDisplayClassV2_52, WPEGamepadManager, WPEKeymap, WPERectangle,
     WPEScreen, WPEToplevel, WPEToplevelClass, WPEView, WPEViewClassV2_50, WPEViewClassV2_52,
@@ -233,48 +233,166 @@ unsafe extern "C" fn preferred_formats(top: *mut WPEToplevel) -> gpointer {
     })
 }
 
+/// RAII owner for an in-progress `WPEBufferDMABufFormatsBuilder` /
+/// `WPEBufferFormatsBuilder`.
+///
+/// Dropping the guard without calling [`FormatBuilderGuard::finish`] releases
+/// the builder via `builder_unref` (preventing leaks on empty results, early
+/// returns, or panics). Calling [`FormatBuilderGuard::finish`] transfers
+/// ownership to `builder_end`, which WPEPlatform documents as unreffing the
+/// builder (`transfer full`).
+struct FormatBuilderGuard<'a> {
+    raw: NonNull<std::ffi::c_void>,
+    ops: &'a FormatOps,
+}
+
+impl<'a> FormatBuilderGuard<'a> {
+    /// # Safety
+    /// `device` must be either null or a valid `WPEDRMDevice` pointer for this
+    /// call, and `ops` must match the loaded WPE ABI.
+    unsafe fn new(ops: &'a FormatOps, device: *mut WPEDRMDevice) -> Option<Self> {
+        // SAFETY: caller upholds `device` and `ops` invariants.
+        let raw = unsafe { (ops.builder_new)(device) };
+        NonNull::new(raw).map(|raw| Self { raw, ops })
+    }
+
+    /// # Safety
+    /// `device` must be either null or a valid `WPEDRMDevice` pointer for this
+    /// call.
+    unsafe fn append_group(&mut self, device: *mut WPEDRMDevice, usage: guint) {
+        // SAFETY: `self.raw` is a live builder owned by this guard.
+        unsafe { (self.ops.builder_append_group)(self.raw.as_ptr(), device, usage) };
+    }
+
+    fn append_format(&mut self, fourcc: u32, modifier: u64) {
+        // SAFETY: `self.raw` is a live builder owned by this guard.
+        unsafe { (self.ops.builder_append_format)(self.raw.as_ptr(), fourcc, modifier) };
+    }
+
+    /// Finalizes the builder and transfers one reference of the constructed
+    /// `WPEBuffer[DMABuf]Formats` to the caller.
+    fn finish(self) -> gpointer {
+        let guard = std::mem::ManuallyDrop::new(self);
+        // SAFETY: `guard.raw` is a live builder whose reference transfers to
+        // `builder_end`; `ManuallyDrop` suppresses `Drop::drop` so
+        // `builder_unref` is not called a second time.
+        unsafe { (guard.ops.builder_end)(guard.raw.as_ptr()) }
+    }
+}
+
+impl Drop for FormatBuilderGuard<'_> {
+    fn drop(&mut self) {
+        // SAFETY: `self.raw` is a live builder not consumed by `finish`.
+        unsafe { (self.ops.builder_unref)(self.raw.as_ptr()) };
+    }
+}
+
+/// Borrows the elements of a GLib `GArray` of `guint64` modifiers, returning
+/// an empty slice if the array is null, empty, or carries a null or misaligned
+/// data pointer.
+///
+/// # Safety
+/// If `array` is non-null, it must point to a valid `GArray` whose `data`
+/// buffer (when non-null and aligned for `u64`) holds at least `len`
+/// initialized `u64` elements valid and immutable for `'a`.
+unsafe fn g_array_u64_slice<'a>(array: *const GArray) -> &'a [u64] {
+    // SAFETY: caller guarantees `array` is null or points to a valid `GArray`.
+    let Some(array) = (unsafe { array.as_ref() }) else {
+        return &[];
+    };
+    let len = array.len as usize;
+    if len == 0 || array.data.is_null() {
+        return &[];
+    }
+    let data = array.data.cast::<u64>();
+    if !data.is_aligned() {
+        tracing::warn!(
+            ptr = ?array.data,
+            len,
+            "ignoring unaligned WPE modifier GArray"
+        );
+        return &[];
+    }
+    // SAFETY: `data` is non-null, aligned for `u64`, and caller guarantees
+    // `len` initialized `u64` elements live and immutable for `'a`.
+    unsafe { std::slice::from_raw_parts(data, len) }
+}
+
 /// One toplevel per view: update its preferences before mapping and whenever
 /// the renderer changes, including a switch back to pixel capture.
+///
+/// # Safety
+/// `top` must point to a live `NeomacsWpeToplevel` owned by the WPE reactor
+/// thread.
 pub(super) unsafe fn set_formats(
-    top: *mut WPEToplevel,
+    top: NonNull<WPEToplevel>,
     transport: &super::view::WpeFrameTransport,
 ) {
     let api = sys::loaded_api();
     let Some(ops) = &api.format_ops else {
         return;
     };
+    let top_ptr = top.as_ptr();
     let formats = match transport {
         super::view::WpeFrameTransport::DmaBuf(import) => {
-            let display = (api.wpe_toplevel_get_display)(top);
-            let src = match api.buffer_formats {
-                WpeBufferFormatsApi::V2_50 {
-                    display_get_preferred_dma_buf_formats,
-                    ..
-                } => display_get_preferred_dma_buf_formats(display).cast(),
-                WpeBufferFormatsApi::V2_52 {
-                    display_get_preferred_buffer_formats,
-                    ..
-                } => display_get_preferred_buffer_formats(display).cast(),
-            };
-            filter_formats(src, import)
+            // SAFETY: `top_ptr` is a live `WPEToplevel` on the reactor thread;
+            // `wpe_toplevel_get_display` is nullable per WPEPlatform GIR.
+            let display = unsafe { (api.wpe_toplevel_get_display)(top_ptr) };
+            match NonNull::new(display) {
+                Some(display) => {
+                    // SAFETY: `display` is non-null and borrowed from `top_ptr`
+                    // for this reactor-thread call.
+                    let src = unsafe {
+                        match api.buffer_formats {
+                            WpeBufferFormatsApi::V2_50 {
+                                display_get_preferred_dma_buf_formats,
+                                ..
+                            } => display_get_preferred_dma_buf_formats(display.as_ptr()).cast(),
+                            WpeBufferFormatsApi::V2_52 {
+                                display_get_preferred_buffer_formats,
+                                ..
+                            } => display_get_preferred_buffer_formats(display.as_ptr()).cast(),
+                        }
+                    };
+                    // SAFETY: `src` is either null or a display-owned formats
+                    // object matching `ops`'s ABI, borrowed for this call.
+                    unsafe { filter_formats(ops, src, import) }
+                }
+                None => std::ptr::null_mut(),
+            }
         }
         super::view::WpeFrameTransport::SoftwarePixels => std::ptr::null_mut(),
     };
-    if formats.is_null() && preferred_formats(top).is_null() {
+    // SAFETY: `top_ptr` is a live `NeomacsWpeToplevel` on the reactor thread.
+    if formats.is_null() && unsafe { preferred_formats(top_ptr) }.is_null() {
         return;
     }
     // builder_end transfers one reference. Replacing qdata releases the old
     // formats, and finalizing the toplevel releases the last set.
-    (api.g_object_set_qdata_full)(
-        top.cast(),
-        formats_quark(),
-        formats,
-        Some(api.g_object_unref),
-    );
-    (ops.changed)(top);
+    // SAFETY: `top_ptr` is a live `GObject`; `formats` is either null or an
+    // owned `WPEBuffer[DMABuf]Formats` released via `g_object_unref`.
+    unsafe {
+        (api.g_object_set_qdata_full)(
+            top_ptr.cast(),
+            formats_quark(),
+            formats,
+            Some(api.g_object_unref),
+        );
+        (ops.changed)(top_ptr);
+    }
 }
 
+/// Filters a display's preferred DMA-BUF formats down to layouts the renderer
+/// can import, preserving exporter group and modifier order.
+///
+/// Returns an owned (`transfer full`) `WPEBuffer[DMABuf]Formats` pointer, or
+/// null when `src` is null, builder creation fails, or no layout matches.
+///
+/// # Safety
+/// `src` must be either null or a live `WPEBuffer[DMABuf]Formats` matching
+/// `ops`'s WPE ABI for the duration of this call.
 unsafe fn filter_formats(
+    ops: &FormatOps,
     src: gpointer,
     import: &neomacs_display_protocol::DmaBufImportFormats,
 ) -> gpointer {
@@ -282,45 +400,52 @@ unsafe fn filter_formats(
     if src.is_null() {
         return std::ptr::null_mut();
     }
-    let Some(ops) = &sys::loaded_api().format_ops else {
+    // SAFETY: `src` is non-null and valid for `ops`'s ABI.
+    let device = unsafe { (ops.get_device)(src) };
+    // SAFETY: `device` is either null or borrowed from `src` for this call.
+    let Some(mut builder) = (unsafe { FormatBuilderGuard::new(ops, device) }) else {
         return std::ptr::null_mut();
     };
-    let builder = (ops.builder_new)((ops.get_device)(src));
     let mut any = false;
-    for group in 0..(ops.get_n_groups)(src) {
+    // SAFETY: `src` is a live formats object for the entire loop.
+    let n_groups = unsafe { (ops.get_n_groups)(src) };
+    for group in 0..n_groups {
         let mut started = false;
-        for index in 0..(ops.get_group_n_formats)(src, group) {
-            let fourcc = (ops.get_format_fourcc)(src, group, index);
-            let Some(mods) = (ops.get_format_modifiers)(src, group, index).as_ref() else {
-                continue;
-            };
-            if mods.len == 0 {
-                continue;
-            }
-            // WPE owns this GArray of guint64 until the source formats change.
-            for &modifier in std::slice::from_raw_parts(mods.data.cast::<u64>(), mods.len as usize)
-            {
+        // SAFETY: `group < n_groups`.
+        let n_formats = unsafe { (ops.get_group_n_formats)(src, group) };
+        for index in 0..n_formats {
+            // SAFETY: `group < n_groups` and `index < n_formats`.
+            let fourcc = unsafe { (ops.get_format_fourcc)(src, group, index) };
+            // SAFETY: WPE owns the returned `GArray` of `guint64` until the
+            // source formats object changes; this call stays on the reactor
+            // thread.
+            let modifiers =
+                unsafe { g_array_u64_slice((ops.get_format_modifiers)(src, group, index)) };
+            for &modifier in modifiers {
                 if !import.contains(DmaBufFormat { fourcc, modifier }) {
                     continue;
                 }
                 if !started {
-                    (ops.builder_append_group)(
-                        builder,
-                        (ops.get_group_device)(src, group),
-                        (ops.get_group_usage)(src, group),
-                    );
+                    // SAFETY: `group < n_groups`; `get_group_device` returns a
+                    // nullable `WPEDRMDevice` borrowed from `src`.
+                    unsafe {
+                        builder.append_group(
+                            (ops.get_group_device)(src, group),
+                            (ops.get_group_usage)(src, group),
+                        );
+                    }
                     started = true;
                     any = true;
                 }
-                (ops.builder_append_format)(builder, fourcc, modifier);
+                builder.append_format(fourcc, modifier);
             }
         }
     }
     if !any {
-        (ops.builder_unref)(builder);
+        // Dropping `builder` calls `builder_unref` automatically.
         return std::ptr::null_mut();
     }
-    (ops.builder_end)(builder)
+    builder.finish()
 }
 
 fn neomacs_wpe_toplevel_type() -> GType {

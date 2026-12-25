@@ -54,6 +54,7 @@ pub(crate) enum WpeBufferFormatsApi {
 
 /// WPE 2.52 renamed these symbols together. Format and builder handles
 /// remain opaque; the loaded ABI determines which family owns both.
+#[derive(Clone, Copy)]
 pub(crate) struct FormatOps {
     pub get_device: unsafe extern "C" fn(gpointer) -> *mut WPEDRMDevice,
     pub get_n_groups: unsafe extern "C" fn(gpointer) -> guint,
@@ -71,16 +72,27 @@ pub(crate) struct FormatOps {
 }
 
 impl FormatOps {
+    /// Resolves the WPE 2.50 or 2.52 buffer-formats inspection and builder
+    /// symbols from `library`.
+    ///
+    /// # Safety
+    /// `library` must be a loaded `libWPEWebKit-2.0` handle whose exported
+    /// buffer-format symbols match the C ABI selected by `abi` and outlive any
+    /// returned function pointers.
     unsafe fn load(library: &Library, abi: WpePlatformAbi) -> Option<Self> {
         macro_rules! op {
             ($name:literal) => {
-                try_load_symbol(
-                    library,
-                    match abi {
-                        WpePlatformAbi::V2_50 => concat!("wpe_buffer_dma_buf_formats_", $name),
-                        WpePlatformAbi::V2_52 => concat!("wpe_buffer_formats_", $name),
-                    },
-                )?
+                // SAFETY: caller guarantees `library` matches `abi` and outlives
+                // the returned function pointers.
+                unsafe {
+                    try_load_symbol(
+                        library,
+                        match abi {
+                            WpePlatformAbi::V2_50 => concat!("wpe_buffer_dma_buf_formats_", $name),
+                            WpePlatformAbi::V2_52 => concat!("wpe_buffer_formats_", $name),
+                        },
+                    )?
+                }
             };
         }
         Some(Self {
@@ -96,13 +108,17 @@ impl FormatOps {
             builder_append_format: op!("builder_append_format"),
             builder_end: op!("builder_end"),
             builder_unref: op!("builder_unref"),
-            changed: try_load_symbol(
-                library,
-                match abi {
-                    WpePlatformAbi::V2_50 => "wpe_toplevel_preferred_dma_buf_formats_changed",
-                    WpePlatformAbi::V2_52 => "wpe_toplevel_preferred_buffer_formats_changed",
-                },
-            )?,
+            // SAFETY: caller guarantees `library` matches `abi` and outlives
+            // the returned function pointer.
+            changed: unsafe {
+                try_load_symbol(
+                    library,
+                    match abi {
+                        WpePlatformAbi::V2_50 => "wpe_toplevel_preferred_dma_buf_formats_changed",
+                        WpePlatformAbi::V2_52 => "wpe_toplevel_preferred_buffer_formats_changed",
+                    },
+                )?
+            },
         })
     }
 }

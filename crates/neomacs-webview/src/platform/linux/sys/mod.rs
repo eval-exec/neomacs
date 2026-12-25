@@ -4,7 +4,7 @@ pub(crate) mod abi;
 mod loader;
 
 pub(crate) use abi::*;
-pub(crate) use loader::{WpeApi, WpeBufferFormatsApi, WpePlatformAbi, api, loaded_api};
+pub(crate) use loader::{FormatOps, WpeApi, WpeBufferFormatsApi, WpePlatformAbi, api, loaded_api};
 
 #[cfg(test)]
 pub(crate) use loader::{DISABLE_WPE_ENV, WPE_LIB_DIR_ENV, WpeLoadError, load_from_dir};
