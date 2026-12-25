@@ -69,6 +69,9 @@ opaque_type!(
     JSCValue,
 );
 
+#[cfg(test)]
+opaque_type!(WPEBufferSHM);
+
 // Concrete GLib / GObject ABI structs (stable across GLib 2.x).
 #[repr(C)]
 pub(crate) struct GError {

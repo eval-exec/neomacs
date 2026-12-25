@@ -52,16 +52,12 @@ fn run_gerror_vfunc_preserves_existing_error_and_populates_on_err_or_panic() {
     let mut slot = GlibErrorSlot::new();
     let ok = unsafe {
         run_gerror_gboolean_vfunc("err-test", slot.out_ptr(), |_| {
-            Err(WpeVfuncError::InvalidDimensions {
-                width: 0,
-                height: 8193,
-                max: 8192,
-            })
+            Err(WpeVfuncError::DetachedRenderCallback)
         })
     };
     assert_eq!(ok, 0);
     assert!(slot.is_set());
-    assert!(slot.into_message("").contains("0x8193"));
+    assert!(slot.into_message("").contains("detached"));
 
     // Existing *error written by a callee is preserved (never overwritten/leaked).
     let mut slot = GlibErrorSlot::new();

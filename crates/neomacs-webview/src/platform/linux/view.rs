@@ -12,7 +12,10 @@ use std::rc::Rc;
 
 use super::error::{DisplayError, DisplayResult};
 
-use super::display::{WpePlatformDisplay, buffer_dmabuf_info};
+use super::display::{
+    DmaBufPixelImportCapability, WpeBufferKind, WpePlatformDisplay, buffer_dmabuf_info,
+    classify_buffer,
+};
 use super::glib_error::{GlibErrorSlot, WpeVfuncError, run_gerror_gboolean_vfunc};
 use super::native;
 use super::sys::{self, WpeBufferFormatsApi};
@@ -272,13 +275,32 @@ impl BorrowedWpeBuffer {
         &self,
         width: u32,
         height: u32,
+        dmabuf_pixel_import: &RefCell<DmaBufPixelImportCapability>,
     ) -> Result<BorrowedWpePixels<'_>, SoftwarePixelImportError> {
+        let buffer_kind = classify_buffer(self.0.as_ptr());
+        if buffer_kind == WpeBufferKind::DmaBuf
+            && let Ok(capability) = dmabuf_pixel_import.try_borrow()
+            && let DmaBufPixelImportCapability::Unavailable { reason } = &*capability
+        {
+            return Err(SoftwarePixelImportError::DmaBufPixelImportUnavailable(
+                reason.clone(),
+            ));
+        }
+
         let api = sys::loaded_api();
         let mut error = GlibErrorSlot::new();
         let bytes = (api.wpe_buffer_import_to_pixels)(self.0.as_ptr(), error.out_ptr());
 
         if bytes.is_null() {
             let message = error.into_message("pixel import failed without an error");
+            if buffer_kind == WpeBufferKind::DmaBuf
+                && message.contains("GBM device")
+                && let Ok(mut capability) = dmabuf_pixel_import.try_borrow_mut()
+            {
+                *capability = DmaBufPixelImportCapability::Unavailable {
+                    reason: message.clone(),
+                };
+            }
             return Err(SoftwarePixelImportError::Native(message));
         }
 
@@ -313,12 +335,55 @@ impl<'buffer> BorrowedWpePixels<'buffer> {
 
 #[derive(Debug, thiserror::Error)]
 enum SoftwarePixelImportError {
+    #[error("DMA-BUF software pixel import unavailable: {0}")]
+    DmaBufPixelImportUnavailable(String),
     #[error("{0}")]
     Native(String),
     #[error("software pixel import returned no data")]
     Empty,
     #[error(transparent)]
     Layout(#[from] SoftwarePixelLayoutError),
+}
+
+/// Reason a valid native `(WPEView, WPEBuffer)` frame could not be imported.
+///
+/// Distinct from [`WpeVfuncError`] (structural FFI contract failures): frames
+/// with a `FrameDropReason` are accepted and acknowledged via
+/// [`NativeWpeBufferLease`] so WebKit's `Failed to render frame` /
+/// `bufferDiscarded` path never runs, while the editor draws nothing for that
+/// frame and reports the failure once via [`FrameFailureNotice`] (issue #1414).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub(super) enum FrameDropReason {
+    #[error("WPE buffer dimensions {width}x{height} outside 1..={max}")]
+    InvalidDimensions { width: u32, height: u32, max: u32 },
+    #[error("WPE frame capture failed: {detail}")]
+    CaptureFailed { detail: String },
+}
+
+/// Deduplicates per-view frame import failure notices so persistent failures
+/// (e.g. missing GBM device) warn and emit `WebViewEvent::Failed` once until a
+/// subsequent frame succeeds or the failure reason changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum FrameFailureNotice {
+    #[default]
+    Healthy,
+    Reported(String),
+}
+
+impl FrameFailureNotice {
+    fn record_failure(&mut self, reason: String) -> Option<String> {
+        match self {
+            Self::Reported(previous) if *previous == reason => None,
+            _ => {
+                *self = Self::Reported(reason.clone());
+                Some(reason)
+            }
+        }
+    }
+
+    fn record_success(&mut self) {
+        *self = Self::Healthy;
+    }
 }
 
 /// Reactor-local acknowledgement for one buffer accepted by our custom
@@ -337,10 +402,15 @@ pub(super) struct NativeWpeBufferLease {
 pub(super) struct RenderedWpeBuffer {
     view: NonNull<sys::WPEView>,
     buffer: NonNull<sys::WPEBuffer>,
+    dmabuf_pixel_import: Rc<RefCell<DmaBufPixelImportCapability>>,
 }
 
 impl NativeWpeBufferLease {
-    unsafe fn retain(view: *mut sys::WPEView, buffer: *mut sys::WPEBuffer) -> Self {
+    unsafe fn retain(
+        view: *mut sys::WPEView,
+        buffer: *mut sys::WPEBuffer,
+        dmabuf_pixel_import: Rc<RefCell<DmaBufPixelImportCapability>>,
+    ) -> Self {
         let api = sys::loaded_api();
         (api.g_object_ref)(view.cast());
         (api.g_object_ref)(buffer.cast());
@@ -348,6 +418,7 @@ impl NativeWpeBufferLease {
             pending: Some(RenderedWpeBuffer {
                 view: NonNull::new_unchecked(view),
                 buffer: NonNull::new_unchecked(buffer),
+                dmabuf_pixel_import,
             }),
         }
     }
@@ -387,7 +458,7 @@ impl RenderedWpeBuffer {
             let width = (api.wpe_buffer_get_width)(self.buffer.as_ptr()) as u32;
             let height = (api.wpe_buffer_get_height)(self.buffer.as_ptr()) as u32;
             let borrowed = BorrowedWpeBuffer(self.buffer);
-            match borrowed.import_pixels(width, height) {
+            match borrowed.import_pixels(width, height, &self.dmabuf_pixel_import) {
                 Ok(pixels) => Some(crate::PixelFrame::new(
                     pixels.into_bgra_opaque(),
                     width,
@@ -420,6 +491,14 @@ struct BufferCallbackData {
     /// Bounded latest-frame slot. The resolved transport ensures one native
     /// buffer creates one representation, never parallel DMA-BUF and pixels.
     latest_frame: RefCell<Option<CapturedFrame>>,
+    /// Accepted-but-unimportable buffer leases queued for reactor retirement
+    /// after `render_buffer` returns (never acknowledged re-entrantly).
+    dropped_leases: RefCell<Vec<NativeWpeBufferLease>>,
+    /// Whether `WPEBufferDMABuf` software pixel import via GBM is safe on the
+    /// owning display (issue #1414).
+    dmabuf_pixel_import: Rc<RefCell<DmaBufPixelImportCapability>>,
+    /// Deduplicates `WebViewEvent::Failed` notifications for dropped frames.
+    failure_notice: RefCell<FrameFailureNotice>,
     frame_transport: WpeFrameTransport,
     generation: WebViewGeneration,
     events: Rc<RefCell<Vec<WebViewEvent>>>,
@@ -705,9 +784,15 @@ impl WpeWebView {
             // Allocate callback data
             // Store raw pixel data in callback, create textures on main thread
             let events = Rc::new(RefCell::new(Vec::new()));
+            let dmabuf_pixel_import = Rc::new(RefCell::new(
+                creation.platform_display.dmabuf_pixel_import().clone(),
+            ));
             let callback_data = NonNull::from(Box::leak(Box::new(BufferCallbackData {
                 view_id: view_id.get(),
                 latest_frame: RefCell::new(None),
+                dropped_leases: RefCell::new(Vec::new()),
+                dmabuf_pixel_import,
+                failure_notice: RefCell::new(FrameFailureNotice::Healthy),
                 frame_transport: creation.frame_transport,
                 generation: creation.generation,
                 events: events.clone(),
@@ -1066,6 +1151,22 @@ impl WpeWebView {
         }
     }
 
+    /// Acknowledge and release any unimportable frames that `render_buffer`
+    /// accepted for graceful drop (issue #1414).
+    pub(super) fn retire_dropped_frames(&self) {
+        let leases = unsafe {
+            let callback_data = self.callbacks.as_ref();
+            callback_data
+                .dropped_leases
+                .try_borrow_mut()
+                .map(|mut dropped| std::mem::take(&mut *dropped))
+                .unwrap_or_default()
+        };
+        // Dropping each `NativeWpeBufferLease` outside `render_buffer` emits
+        // `wpe_view_buffer_rendered` then `wpe_view_buffer_released`.
+        drop(leases);
+    }
+
     /// Take the one negotiated representation of the latest native frame.
     pub(super) fn take_latest_frame(&self) -> Option<CapturedFrame> {
         unsafe {
@@ -1307,6 +1408,7 @@ impl Drop for WpeWebView {
             // nor surviving external GObject refs can invoke callbacks on freed
             // userdata.
             self.callbacks.disconnect(self.web_view, self.wpe_view);
+            self.retire_dropped_frames();
             if !self.web_view.is_null() {
                 (api.g_object_unref)(self.web_view.cast());
             }
@@ -1439,19 +1541,66 @@ unsafe fn render_buffer_callback(
     })
 }
 
-fn validate_render_buffer_dimensions(width: u32, height: u32) -> Result<(), WpeVfuncError> {
+fn validate_render_buffer_dimensions(width: u32, height: u32) -> Result<(), FrameDropReason> {
     if width == 0
         || height == 0
         || width > MAX_WPE_BUFFER_DIMENSION
         || height > MAX_WPE_BUFFER_DIMENSION
     {
-        return Err(WpeVfuncError::InvalidDimensions {
+        return Err(FrameDropReason::InvalidDimensions {
             width,
             height,
             max: MAX_WPE_BUFFER_DIMENSION,
         });
     }
     Ok(())
+}
+
+unsafe fn accept_and_drop_unimportable_frame(
+    wpe_view: *mut sys::WPEView,
+    buffer: *mut sys::WPEBuffer,
+    callback_data: &BufferCallbackData,
+    reason: FrameDropReason,
+) {
+    let lease = NativeWpeBufferLease::retain(
+        wpe_view,
+        buffer,
+        Rc::clone(&callback_data.dmabuf_pixel_import),
+    );
+    if let Ok(mut dropped) = callback_data.dropped_leases.try_borrow_mut() {
+        dropped.push(lease);
+    } else {
+        // Fallback: dropping here still acknowledges and releases the buffer.
+        drop(lease);
+    }
+
+    let message = reason.to_string();
+    let first_report = callback_data
+        .failure_notice
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut notice| notice.record_failure(message.clone()));
+    if let Some(error) = first_report {
+        tracing::warn!(
+            view_id = callback_data.view_id,
+            %error,
+            "dropping unimportable WPE webview frame"
+        );
+        if let Ok(mut events) = callback_data.events.try_borrow_mut() {
+            events.push(WebViewEvent::Failed {
+                id: WebViewId::new(callback_data.view_id),
+                generation: callback_data.generation,
+                error,
+            });
+        }
+        callback_data.wake.notify();
+    } else {
+        tracing::debug!(
+            view_id = callback_data.view_id,
+            %message,
+            "dropping repeated unimportable WPE webview frame"
+        );
+    }
 }
 
 unsafe fn capture_render_buffer(
@@ -1471,13 +1620,9 @@ unsafe fn capture_render_buffer(
     let width = (api.wpe_buffer_get_width)(buffer) as u32;
     let height = (api.wpe_buffer_get_height)(buffer) as u32;
 
-    if let Err(err) = validate_render_buffer_dimensions(width, height) {
-        tracing::warn!(
-            "render_buffer_callback: invalid dimensions {}x{}",
-            width,
-            height
-        );
-        return Err(err);
+    if let Err(reason) = validate_render_buffer_dimensions(width, height) {
+        accept_and_drop_unimportable_frame(wpe_view, buffer, callback_data, reason);
+        return Ok(());
     }
 
     // Acquire the reactor-local bounded slot before creating a native lease.
@@ -1489,34 +1634,59 @@ unsafe fn capture_render_buffer(
     };
 
     let captured = match &callback_data.frame_transport {
-        WpeFrameTransport::SoftwarePixels => capture_pixels(wpe_view, buffer, width, height)
-            .map_err(|err| WpeVfuncError::FrameCaptureFailed {
-                detail: err.to_string(),
-            })?,
-        WpeFrameTransport::DmaBuf(formats) => {
-            match capture_dmabuf(wpe_view, buffer, width, height, formats) {
-                Some(frame) => frame,
-                None => {
-                    // This remains one representation for this frame. The fallback is
-                    // local to an unexportable native buffer, not a second parallel
-                    // capture stream.
-                    tracing::debug!(
-                        "render_buffer_callback: DMA-BUF unsupported by consumer or unavailable; using one software frame"
-                    );
-                    capture_pixels(wpe_view, buffer, width, height).map_err(|err| {
-                        WpeVfuncError::FrameCaptureFailed {
-                            detail: format!(
-                                "DMA-BUF unavailable and software fallback failed: {err}"
-                            ),
-                        }
-                    })?
-                }
+        WpeFrameTransport::SoftwarePixels => capture_pixels(
+            wpe_view,
+            buffer,
+            width,
+            height,
+            &callback_data.dmabuf_pixel_import,
+        )
+        .map_err(|err| FrameDropReason::CaptureFailed {
+            detail: err.to_string(),
+        }),
+        WpeFrameTransport::DmaBuf(formats) => match capture_dmabuf(
+            wpe_view,
+            buffer,
+            width,
+            height,
+            formats,
+            &callback_data.dmabuf_pixel_import,
+        ) {
+            Some(frame) => Ok(frame),
+            None => {
+                // This remains one representation for this frame. The fallback is
+                // local to an unexportable native buffer, not a second parallel
+                // capture stream.
+                tracing::debug!(
+                    "render_buffer_callback: DMA-BUF unsupported by consumer or unavailable; using one software frame"
+                );
+                capture_pixels(
+                    wpe_view,
+                    buffer,
+                    width,
+                    height,
+                    &callback_data.dmabuf_pixel_import,
+                )
+                .map_err(|err| FrameDropReason::CaptureFailed {
+                    detail: format!("DMA-BUF unavailable and software fallback failed: {err}"),
+                })
             }
-        }
+        },
     };
 
-    *latest = Some(captured);
-    callback_data.wake.notify();
+    match captured {
+        Ok(frame) => {
+            if let Ok(mut notice) = callback_data.failure_notice.try_borrow_mut() {
+                notice.record_success();
+            }
+            *latest = Some(frame);
+            callback_data.wake.notify();
+        }
+        Err(reason) => {
+            drop(latest);
+            accept_and_drop_unimportable_frame(wpe_view, buffer, callback_data, reason);
+        }
+    }
     Ok(())
 }
 
@@ -1531,6 +1701,7 @@ unsafe fn capture_dmabuf(
     width: u32,
     height: u32,
     formats: &neomacs_display_protocol::DmaBufImportFormats,
+    dmabuf_pixel_import: &Rc<RefCell<DmaBufPixelImportCapability>>,
 ) -> Option<CapturedFrame> {
     // SAFETY: `capture_dmabuf`'s caller passed the live `WPEBuffer` from WPE's
     // render-buffer callback on the reactor thread.
@@ -1596,7 +1767,7 @@ unsafe fn capture_dmabuf(
         height: dmabuf_info.height,
         // Retain only after every fallible operation. From this point the
         // custom view has accepted the buffer and must acknowledge it once.
-        lease: NativeWpeBufferLease::retain(wpe_view, buffer),
+        lease: NativeWpeBufferLease::retain(wpe_view, buffer, Rc::clone(dmabuf_pixel_import)),
     }))
 }
 
@@ -1605,14 +1776,15 @@ unsafe fn capture_pixels(
     buffer: *mut sys::WPEBuffer,
     width: u32,
     height: u32,
+    dmabuf_pixel_import: &Rc<RefCell<DmaBufPixelImportCapability>>,
 ) -> Result<CapturedFrame, SoftwarePixelImportError> {
     tracing::trace!("render_buffer_callback: capturing software pixels");
 
     let borrowed_buffer = BorrowedWpeBuffer::from_render_callback(buffer);
-    let imported = match borrowed_buffer.import_pixels(width, height) {
+    let imported = match borrowed_buffer.import_pixels(width, height, dmabuf_pixel_import) {
         Ok(imported) => imported,
         Err(error) => {
-            tracing::warn!("render_buffer_callback: {error}");
+            tracing::debug!("render_buffer_callback: pixel import failed: {error}");
             return Err(error);
         }
     };
@@ -1634,7 +1806,7 @@ unsafe fn capture_pixels(
         width,
         height,
         // Retain only after the owned copy and all validation are complete.
-        _lease: NativeWpeBufferLease::retain(wpe_view, buffer),
+        _lease: NativeWpeBufferLease::retain(wpe_view, buffer, Rc::clone(dmabuf_pixel_import)),
     }))
 }
 

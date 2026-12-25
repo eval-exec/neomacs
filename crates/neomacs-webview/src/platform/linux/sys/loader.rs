@@ -93,6 +93,10 @@ pub(crate) struct WpeApi {
     pub g_error_new_literal: unsafe extern "C" fn(GQuark, gint, *const gchar) -> *mut GError,
     pub g_quark_from_static_string: unsafe extern "C" fn(*const gchar) -> GQuark,
     pub g_bytes_get_data: unsafe extern "C" fn(*mut GBytes, *mut gsize) -> gconstpointer,
+    #[cfg(test)]
+    pub g_bytes_new: unsafe extern "C" fn(gconstpointer, gsize) -> *mut GBytes,
+    #[cfg(test)]
+    pub g_bytes_unref: unsafe extern "C" fn(*mut GBytes),
     pub g_main_context_new: unsafe extern "C" fn() -> *mut GMainContext,
     pub g_main_context_unref: unsafe extern "C" fn(*mut GMainContext),
     pub g_main_context_acquire: unsafe extern "C" fn(*mut GMainContext) -> gboolean,
@@ -193,6 +197,27 @@ pub(crate) struct WpeApi {
     pub wpe_buffer_import_to_pixels:
         unsafe extern "C" fn(*mut WPEBuffer, *mut *mut GError) -> *mut GBytes,
     pub wpe_buffer_dma_buf_get_type: unsafe extern "C" fn() -> GType,
+    #[cfg(test)]
+    pub wpe_buffer_dma_buf_new: unsafe extern "C" fn(
+        *mut WPEDisplay,
+        c_int,
+        c_int,
+        guint32,
+        guint32,
+        *mut c_int,
+        *mut guint32,
+        *mut guint32,
+        guint64,
+    ) -> *mut WPEBufferDMABuf,
+    #[cfg(test)]
+    pub wpe_buffer_shm_new: unsafe extern "C" fn(
+        *mut WPEDisplay,
+        c_int,
+        c_int,
+        guint32,
+        *mut GBytes,
+        guint,
+    ) -> *mut WPEBufferSHM,
     pub wpe_buffer_dma_buf_get_format: unsafe extern "C" fn(*mut WPEBufferDMABuf) -> guint32,
     pub wpe_buffer_dma_buf_get_n_planes: unsafe extern "C" fn(*mut WPEBufferDMABuf) -> guint32,
     pub wpe_buffer_dma_buf_get_fd: unsafe extern "C" fn(*mut WPEBufferDMABuf, guint32) -> c_int,
@@ -461,6 +486,10 @@ fn load_from_candidates(candidates: &[OsString]) -> Result<WpeApi, WpeLoadError>
             g_error_new_literal: load_symbol(&library, "g_error_new_literal")?,
             g_quark_from_static_string: load_symbol(&library, "g_quark_from_static_string")?,
             g_bytes_get_data: load_symbol(&library, "g_bytes_get_data")?,
+            #[cfg(test)]
+            g_bytes_new: load_symbol(&library, "g_bytes_new")?,
+            #[cfg(test)]
+            g_bytes_unref: load_symbol(&library, "g_bytes_unref")?,
             g_main_context_new: load_symbol(&library, "g_main_context_new")?,
             g_main_context_unref: load_symbol(&library, "g_main_context_unref")?,
             g_main_context_acquire: load_symbol(&library, "g_main_context_acquire")?,
@@ -536,6 +565,10 @@ fn load_from_candidates(candidates: &[OsString]) -> Result<WpeApi, WpeLoadError>
             wpe_buffer_get_height: load_symbol(&library, "wpe_buffer_get_height")?,
             wpe_buffer_import_to_pixels: load_symbol(&library, "wpe_buffer_import_to_pixels")?,
             wpe_buffer_dma_buf_get_type: load_symbol(&library, "wpe_buffer_dma_buf_get_type")?,
+            #[cfg(test)]
+            wpe_buffer_dma_buf_new: load_symbol(&library, "wpe_buffer_dma_buf_new")?,
+            #[cfg(test)]
+            wpe_buffer_shm_new: load_symbol(&library, "wpe_buffer_shm_new")?,
             wpe_buffer_dma_buf_get_format: load_symbol(&library, "wpe_buffer_dma_buf_get_format")?,
             wpe_buffer_dma_buf_get_n_planes: load_symbol(
                 &library,
