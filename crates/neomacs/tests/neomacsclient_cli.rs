@@ -65,6 +65,85 @@ fn neomacsclient_version_matches_emacs_version() {
         String::from_utf8_lossy(&output.stdout),
         "neomacsclient 31.1\n"
     );
+
+    let bundled = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+        .arg("-nV")
+        .output()
+        .expect("neomacsclient -nV should run");
+    assert!(bundled.status.success(), "{bundled:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&bundled.stdout),
+        "neomacsclient 31.1\n"
+    );
+}
+
+#[test]
+fn neomacsclient_help_lists_frame_creation_options() {
+    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+        .arg("--help")
+        .output()
+        .expect("neomacsclient --help should run");
+
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for needle in [
+        "-c, --create-frame",
+        "-nw, -t, --tty, --no-window-system",
+        "-r, --reuse-frame",
+        "-F",
+        "--frame-parameters",
+        "-d",
+        "--display",
+        "--parent-id",
+    ] {
+        assert!(
+            stdout.contains(needle),
+            "neomacsclient --help must document {needle:?}:\n{stdout}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn neomacsclient_bundled_nc_opens_graphical_frame_without_waiting() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+    use std::thread;
+
+    let (_dir, socket) = socket_tempdir("neomacsclient-nc-");
+    let listener = UnixListener::bind(&socket).expect("bind local socket");
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept client");
+        let mut request = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            stream.read_exact(&mut byte).expect("read request byte");
+            request.push(byte[0]);
+            if byte[0] == b'\n' {
+                break;
+            }
+        }
+        stream.write_all(b"-print NC_OK\n").expect("write response");
+        String::from_utf8(request).expect("utf8 request")
+    });
+
+    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+        .arg("-nc")
+        .arg("-s")
+        .arg(&socket)
+        .arg("one_file.txt")
+        .env("DISPLAY", ":0")
+        .output()
+        .expect("neomacsclient -nc should run");
+
+    assert!(output.status.success(), "{output:?}");
+    let request = server.join().expect("server thread should finish");
+    assert!(request.contains(" -nowait "), "{request}");
+    assert!(request.contains(" -window-system "), "{request}");
+    assert!(!request.contains(" -current-frame "), "{request}");
+    assert!(request.contains(" -file "), "{request}");
+    assert!(request.contains("one_file.txt"), "{request}");
 }
 
 #[cfg(unix)]
