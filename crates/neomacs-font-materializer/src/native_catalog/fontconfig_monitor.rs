@@ -59,12 +59,20 @@ impl ReferencedConfig {
     /// is its first use.
     pub(crate) fn current() -> Option<Self> {
         // SAFETY: a null argument means "reference the current configuration".
-        // The returned reference stays valid until the matching
-        // `FcConfigDestroy` in `Drop`.
-        NonNull::new(unsafe { fc::FcConfigReference(std::ptr::null_mut()) }).map(Self)
+        unsafe { Self::of(std::ptr::null_mut()) }
     }
 
-    fn as_ptr(&self) -> *mut fc::FcConfig {
+    /// Reference CONFIG, or the current configuration when it is null.
+    ///
+    /// # Safety
+    /// A non-null CONFIG must be a live configuration.
+    pub(crate) unsafe fn of(config: *mut fc::FcConfig) -> Option<Self> {
+        // SAFETY: CONFIG is null or live (caller). The returned reference
+        // stays valid until the matching `FcConfigDestroy` in `Drop`.
+        NonNull::new(unsafe { fc::FcConfigReference(config) }).map(Self)
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut fc::FcConfig {
         self.0.as_ptr()
     }
 

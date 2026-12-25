@@ -615,6 +615,11 @@ impl<'a> FontconfigContext<'a> {
 
     /// Resolve policy without erasing a deliberate refusal into absence.
     /// The matched pattern supplies rendering options, never a replacement file.
+    ///
+    /// A face the configuration lists is asked about as GNU's `ftcrfont_open`
+    /// asks about its entity (`src/ftcrfont.c:156-159`): the pattern
+    /// `ftfont_entity_pattern` builds, matched once. A file or selector the
+    /// configuration does not list is described by `FcFreeTypeQuery` instead.
     pub fn policy_for_file_with_weight(
         &self,
         file: &Path,
@@ -628,6 +633,35 @@ impl<'a> FontconfigContext<'a> {
         let Ok(selector) = i32::try_from(selector) else {
             return PolicyLookup::Refused(PolicyRefusal::InvalidSelector);
         };
+        if let Some(listed) = self.listed_file(&file)
+            && let Some(entity) = listed.entity(selector)
+        {
+            return match replayed_weight(weight) {
+                Ok(weight) => listed.policy(entity, size, weight, MatchScope::SameFile),
+                Err(refusal) => PolicyLookup::Refused(refusal),
+            };
+        }
+        self.policy_for_queried_file(&file, selector, size, weight)
+    }
+
+    /// The faces this configuration lists for FILE, or `None` when it lists
+    /// none under that exact spelling.
+    fn listed_file(&self, file: &CStr) -> Option<ListedFile> {
+        // SAFETY: `raw` is null (the current configuration) or the live
+        // configuration this context borrows (`from_raw`'s contract).
+        let config = unsafe { crate::native_catalog::ReferencedConfig::of(self.raw) }?;
+        ListedFile::of(config, file)
+    }
+
+    /// Policy for a face described by `FcFreeTypeQuery` rather than by the
+    /// configuration's listing.
+    fn policy_for_queried_file(
+        &self,
+        file: &CStr,
+        selector: i32,
+        size: f32,
+        weight: Option<f32>,
+    ) -> PolicyLookup {
         let mut count = 0;
         // SAFETY: terminated filename and writable count; a successful query
         // returns a new pattern uniquely owned by its RAII guard.
@@ -640,10 +674,11 @@ impl<'a> FontconfigContext<'a> {
         if pattern.double(c"pixelsize", size.into()).is_none() {
             return PolicyLookup::Unavailable;
         }
+        let weight = match replayed_weight(weight) {
+            Ok(weight) => weight,
+            Err(refusal) => return PolicyLookup::Refused(refusal),
+        };
         if let Some(weight) = weight {
-            if !weight.is_finite() || !(1.0..=1000.0).contains(&weight) {
-                return PolicyLookup::Refused(PolicyRefusal::InvalidWeight);
-            }
             // FcFreeTypeQuery describes the file's default/named instance,
             // while the caller replays this explicit weight. Keeping Regular's
             // names or namedinstance=false can force a Regular match and invent
@@ -662,14 +697,9 @@ impl<'a> FontconfigContext<'a> {
                 // terminated name. Rendering extras and file/index stay intact.
                 unsafe { fc::FcPatternDel(pattern.raw(), property.as_ptr()) };
             }
-            // SAFETY: the pattern is owned; weight conversion is pure.
+            // SAFETY: the pattern is owned and the property name terminated.
             unsafe { fc::FcPatternDel(pattern.raw(), c"weight".as_ptr()) };
-            if pattern
-                .integer(c"weight", unsafe {
-                    FcWeightFromOpenType(weight.round() as i32)
-                })
-                .is_none()
-            {
+            if pattern.integer(c"weight", weight).is_none() {
                 return PolicyLookup::Unavailable;
             }
         }
@@ -678,90 +708,362 @@ impl<'a> FontconfigContext<'a> {
     }
 
     fn prepare_options(&self, pattern: Pattern) -> PolicyLookup {
-        // SAFETY: pattern is live and owned; null config means Fontconfig's
-        // current configuration. Defaults/substitution do not open our font.
-        unsafe {
-            if fc::FcConfigSubstitute(self.raw, pattern.raw(), fc::FcMatchPattern) == 0 {
-                return PolicyLookup::Unavailable;
-            }
-            fc::FcDefaultSubstitute(pattern.raw());
+        if substitute(self.raw, &pattern).is_none() {
+            return PolicyLookup::Unavailable;
         }
+        #[cfg(test)]
+        WHOLE_CONFIG_MATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut result = fc::FcResultNoMatch;
         // SAFETY: a successful match returns a separately owned pattern. It
         // supplies rendering options only: font bytes/index above remain exact.
-        let Some(matched) =
-            NonNull::new(unsafe { fc::FcFontMatch(self.raw, pattern.raw(), &mut result) })
-        else {
-            return PolicyLookup::Unavailable;
-        };
-        let matched = Pattern(matched);
-        if result != fc::FcResultMatch {
-            return PolicyLookup::Unavailable;
+        let matched = unsafe { fc::FcFontMatch(self.raw, pattern.raw(), &mut result) };
+        policy_from_match(&pattern, matched, result)
+    }
+}
+
+/// GNU's `FcConfigSubstitute` + `FcDefaultSubstitute` step before a match
+/// (`src/ftcrfont.c:157-158`), in CONFIG (null: the current configuration).
+fn substitute(config: *mut fc::FcConfig, pattern: &Pattern) -> Option<()> {
+    // SAFETY: pattern is live and owned; config is null or live (callers).
+    // Defaults/substitution do not open our font.
+    unsafe {
+        if fc::FcConfigSubstitute(config, pattern.raw(), fc::FcMatchPattern) == 0 {
+            return None;
         }
-        // Reproduce ftfont_fix_match's rendering-only overrides. In particular,
-        // the query's false hinting/antialias and explicit hintstyle survive a
-        // matched font whose intrinsic properties have different defaults.
-        let flag = |name, default| {
-            if pattern.boolean(name) == Some(false) {
-                false
-            } else {
-                matched.boolean(name).unwrap_or(default)
+        fc::FcDefaultSubstitute(pattern.raw());
+    }
+    Some(())
+}
+
+/// The Fontconfig weight a replayed OpenType WEIGHT asks for.
+fn replayed_weight(weight: Option<f32>) -> Result<Option<i32>, PolicyRefusal> {
+    weight
+        .map(|weight| {
+            if !weight.is_finite() || !(1.0..=1000.0).contains(&weight) {
+                return Err(PolicyRefusal::InvalidWeight);
             }
-        };
-        let integer = |name| {
-            pattern
-                .get_integer(name)
-                .or_else(|| matched.get_integer(name))
-        };
-        // Matrix synthesis and emboldening require another replay contract.
-        if pattern.boolean(c"embolden") == Some(true) || matched.boolean(c"embolden") == Some(true)
-        {
-            return PolicyLookup::Refused(PolicyRefusal::SyntheticBold);
-        }
-        if pattern.has_transform() || matched.has_transform() {
-            return PolicyLookup::Refused(PolicyRefusal::Transform);
-        }
-        let hinting = if !flag(c"hinting", true) {
-            Hinting::None
-        } else {
-            match integer(c"hintstyle").unwrap_or(3) {
-                0 => Hinting::None,
-                1 => Hinting::Slight,
-                2 => Hinting::Medium,
-                3 => Hinting::Full,
-                value => {
-                    return PolicyLookup::Refused(PolicyRefusal::UnsupportedHintstyle(value));
+            // SAFETY: conversion is a pure Fontconfig numeric operation.
+            Ok(unsafe { FcWeightFromOpenType(weight.round() as i32) })
+        })
+        .transpose()
+}
+
+/// `FcFontMatch` calls that score the whole configuration. A face the
+/// configuration lists must not increment this.
+#[cfg(test)]
+static WHOLE_CONFIG_MATCHES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Which fonts a policy match scores.
+#[derive(Clone, Copy, Debug)]
+enum MatchScope {
+    /// The listed faces of the pattern's own file: `FcFontMatch`'s answer,
+    /// without scoring the rest of the configuration (see [`ListedFile`]).
+    SameFile,
+    /// Every font of the configuration, as `FcFontMatch` scores them. Tests
+    /// compare [`MatchScope::SameFile`] against it.
+    #[cfg(test)]
+    WholeConfig,
+}
+
+/// The faces a configuration lists for one exact file, in the order
+/// `FcFontMatch` scores them: the system set, then the application set.
+///
+/// Fontconfig scores `FC_FILE` first, above every other property, and an
+/// exact spelling scores 0 against at least 1 for any other file (fontconfig
+/// 2.18.3 `src/fcmatch.c:311-323`, `:360`). Fonts are compared one priority
+/// at a time, and a later font wins only with a strictly better score
+/// (`FcFontSetMatchInternal`, `:848-905`). So for a pattern that names a
+/// listed file, the best font of the whole configuration is one of these
+/// faces, and scoring only them, in their order, picks the same font,
+/// ties included. `FcFontSetMatch` then prepares it exactly as `FcFontMatch`
+/// does (`:995-1049`).
+struct ListedFile {
+    config: crate::native_catalog::ReferencedConfig,
+    /// Owns one reference to each face.
+    faces: CatalogFonts,
+}
+
+impl ListedFile {
+    fn of(config: crate::native_catalog::ReferencedConfig, file: &CStr) -> Option<Self> {
+        // SAFETY: the new, empty set is owned by its RAII guard.
+        let faces = CatalogFonts(NonNull::new(unsafe { fc::FcFontSetCreate() })?);
+        for set in [fc::FcSetSystem, fc::FcSetApplication] {
+            // SAFETY: `config` holds a reference, so the set it owns stays
+            // live, and built sets are not changed while it is in use.
+            let Some(fonts) = NonNull::new(unsafe { fc::FcConfigGetFonts(config.as_ptr(), set) })
+            else {
+                continue;
+            };
+            // SAFETY: as above, for the duration of this loop.
+            for &pattern in unsafe { font_set_patterns(fonts) } {
+                // SAFETY: a pattern of a live set; the string is borrowed only
+                // for this comparison.
+                if unsafe { pattern_string(pattern, c"file") } != Some(file) {
+                    continue;
+                }
+                // SAFETY: the set takes over the reference taken here, and
+                // releases it in `FcFontSetDestroy`.
+                unsafe { fc::FcPatternReference(pattern) };
+                if unsafe { fc::FcFontSetAdd(faces.0.as_ptr(), pattern) } == 0 {
+                    // SAFETY: the set refused the reference; release it.
+                    unsafe { fc::FcPatternDestroy(pattern) };
+                    return None;
                 }
             }
-        };
-        let rgba = integer(c"rgba").unwrap_or(0);
-        let horizontal_lcd = match rgba {
-            0..=2 => true,
-            3..=5 => false,
-            value => return PolicyLookup::Refused(PolicyRefusal::UnsupportedRgba(value)),
-        };
-        let lcd_filter = match integer(c"lcdfilter").unwrap_or(1) {
-            0 => Filter::None,
-            1 => Filter::Default,
-            2 => Filter::Light,
-            3 => Filter::Legacy,
-            value => return PolicyLookup::Refused(PolicyRefusal::UnsupportedLcdFilter(value)),
-        };
-        PolicyLookup::Provided(FontRenderOptions {
-            hinting,
-            antialias: flag(c"antialias", true),
-            // Unlike hinting/hintstyle, ftfont_fix_match does not override
-            // the prepared font's autohint value with the query's value.
-            autohint: matched.boolean(c"autohint").unwrap_or(false),
-            horizontal_lcd,
-            metrics_mode: MetricPolicy::Pattern(match rgba {
-                1 | 2 => FontMetricMode::HorizontalSubpixel,
-                3 | 4 => FontMetricMode::VerticalSubpixel,
-                _ => FontMetricMode::Alpha,
-            }),
-            lcd_filter,
-        })
+        }
+        // SAFETY: the set is owned and live.
+        (unsafe { faces.0.as_ref() }.nfont > 0).then_some(Self { config, faces })
     }
+
+    /// The listed face SELECTOR names, as a GNU entity, or `None` when the
+    /// file lists no such face. A variable font's meta pattern, which shares
+    /// index 0 with the default instance, is never an entity:
+    /// `ftfont_pattern_entity` skips it (`src/ftfont.c:204-221`).
+    fn entity(&self, selector: i32) -> Option<ListedFace<'_>> {
+        // SAFETY: `faces` is owned and holds a reference to each pattern.
+        unsafe { font_set_patterns(self.faces.0) }
+            .iter()
+            .map(|&pattern| ListedFace {
+                pattern,
+                owner: std::marker::PhantomData,
+            })
+            .filter(|face| !face.is_variable_meta())
+            .find(|face| face.integer(c"index") == Some(selector))
+    }
+
+    fn policy(
+        &self,
+        entity: ListedFace<'_>,
+        size: f32,
+        weight: Option<i32>,
+        scope: MatchScope,
+    ) -> PolicyLookup {
+        let Some(pattern) = entity.gnu_pattern(size, weight) else {
+            return PolicyLookup::Unavailable;
+        };
+        let config = self.config.as_ptr();
+        if substitute(config, &pattern).is_none() {
+            return PolicyLookup::Unavailable;
+        }
+        let mut result = fc::FcResultNoMatch;
+        let matched = match scope {
+            MatchScope::SameFile => {
+                let mut sets = [self.faces.0.as_ptr()];
+                // SAFETY: the referenced config, the owned set and the owned
+                // pattern are live; a match returns a separately owned pattern.
+                unsafe {
+                    fc::FcFontSetMatch(config, sets.as_mut_ptr(), 1, pattern.raw(), &mut result)
+                }
+            }
+            #[cfg(test)]
+            MatchScope::WholeConfig => {
+                // SAFETY: as above, over the configuration's own sets.
+                unsafe { fc::FcFontMatch(config, pattern.raw(), &mut result) }
+            }
+        };
+        policy_from_match(&pattern, matched, result)
+    }
+}
+
+/// One face of a [`ListedFile`], as `ftfont_pattern_entity` reads it.
+#[derive(Clone, Copy)]
+struct ListedFace<'a> {
+    pattern: *mut fc::FcPattern,
+    owner: std::marker::PhantomData<&'a ListedFile>,
+}
+
+impl ListedFace<'_> {
+    fn integer(self, name: &CStr) -> Option<i32> {
+        let mut value = 0;
+        // SAFETY: the owning ListedFile keeps the pattern live; output is
+        // writable. A range or other non-number answers a type mismatch.
+        (unsafe { fc::FcPatternGetInteger(self.pattern, name.as_ptr(), 0, &mut value) }
+            == fc::FcResultMatch)
+            .then_some(value)
+    }
+
+    fn double(self, name: &CStr) -> Option<f64> {
+        let mut value = 0.0;
+        // SAFETY: as in `integer`.
+        (unsafe { fc::FcPatternGetDouble(self.pattern, name.as_ptr(), 0, &mut value) }
+            == fc::FcResultMatch)
+            .then_some(value)
+    }
+
+    fn boolean(self, name: &CStr) -> Option<bool> {
+        let mut value = 0;
+        // SAFETY: as in `integer`.
+        (unsafe { fc::FcPatternGetBool(self.pattern, name.as_ptr(), 0, &mut value) }
+            == fc::FcResultMatch)
+            .then_some(value != 0)
+    }
+
+    /// GNU skips a variable font's meta pattern, whose weight is a range.
+    fn is_variable_meta(self) -> bool {
+        self.boolean(c"variable") == Some(true) && self.integer(c"weight").is_none()
+    }
+
+    /// GNU `ftfont_entity_pattern` (`src/ftfont.c:1306-1355`) for this entity
+    /// at SIZE pixels. The entity's fields are the ones
+    /// `ftfont_pattern_entity` keeps from this same listing
+    /// (`src/ftfont.c:246-284`), and its charset is the listing's
+    /// (`ftfont_lookup_cache`, `:432-449`). A replayed WEIGHT stands in for
+    /// the listed one.
+    fn gnu_pattern(self, size: f32, weight: Option<i32>) -> Option<Pattern> {
+        let pattern = Pattern::new()?;
+        if let Some(weight) = weight.or_else(|| self.integer(c"weight")) {
+            pattern.integer(c"weight", weight)?;
+        }
+        for name in [c"slant", c"width"] {
+            if let Some(value) = self.integer(name) {
+                pattern.integer(name, value)?;
+            }
+        }
+        pattern.double(c"pixelsize", size.into())?;
+        for name in [c"family", c"foundry"] {
+            // SAFETY: the owning ListedFile keeps the string live; the
+            // pattern copies it.
+            if let Some(value) = unsafe { pattern_string(self.pattern, name) } {
+                pattern.string(name, value)?;
+            }
+        }
+        if let Some(spacing) = self.integer(c"spacing") {
+            pattern.integer(c"spacing", spacing)?;
+        }
+        if let Some(dpi) = self.double(c"dpi") {
+            // The entity keeps the DPI as an integer.
+            pattern.double(c"dpi", dpi.trunc())?;
+        }
+        if self.boolean(c"scalable") == Some(true) {
+            // SAFETY: live, owned pattern and terminated name.
+            (unsafe { fc::FcPatternAddBool(pattern.raw(), c"scalable".as_ptr(), 1) } != 0)
+                .then_some(())?;
+        }
+        let mut charset = ptr::null_mut();
+        // SAFETY: the charset is borrowed from the live listed pattern, and
+        // `FcPatternAddCharSet` copies it into the new pattern.
+        unsafe {
+            if fc::FcPatternGetCharSet(self.pattern, c"charset".as_ptr(), 0, &mut charset)
+                == fc::FcResultMatch
+                && fc::FcPatternAddCharSet(pattern.raw(), c"charset".as_ptr(), charset) == 0
+            {
+                return None;
+            }
+        }
+        // SAFETY: as for family and foundry.
+        pattern.string(c"file", unsafe { pattern_string(self.pattern, c"file") }?)?;
+        pattern.integer(c"index", self.integer(c"index")?)?;
+        Some(pattern)
+    }
+}
+
+/// The patterns of SET.
+///
+/// # Safety
+/// SET must stay live and unchanged for `'a`.
+unsafe fn font_set_patterns<'a>(set: NonNull<fc::FcFontSet>) -> &'a [*mut fc::FcPattern] {
+    // SAFETY: SET is live (caller).
+    let set = unsafe { set.as_ref() };
+    match usize::try_from(set.nfont) {
+        Ok(count) if count > 0 && !set.fonts.is_null() => {
+            // SAFETY: a font set holds `nfont` live patterns at `fonts`.
+            unsafe { std::slice::from_raw_parts(set.fonts, count) }
+        }
+        _ => &[],
+    }
+}
+
+/// PATTERN's first string value of NAME.
+///
+/// # Safety
+/// PATTERN must be live, and stay live and unchanged for `'a`.
+unsafe fn pattern_string<'a>(pattern: *mut fc::FcPattern, name: &CStr) -> Option<&'a CStr> {
+    let mut value = ptr::null_mut();
+    // SAFETY: PATTERN is live (caller); the string is owned by it.
+    unsafe {
+        (fc::FcPatternGetString(pattern, name.as_ptr(), 0, &mut value) == fc::FcResultMatch
+            && !value.is_null())
+        .then(|| CStr::from_ptr(value.cast()))
+    }
+}
+
+/// The policy a prepared MATCHED pattern gives the query PATTERN: GNU
+/// `ftfont_fix_match` (`src/ftfont.c:1205-1256`).
+fn policy_from_match(
+    pattern: &Pattern,
+    matched: *mut fc::FcPattern,
+    result: fc::FcResult,
+) -> PolicyLookup {
+    let Some(matched) = NonNull::new(matched) else {
+        return PolicyLookup::Unavailable;
+    };
+    let matched = Pattern(matched);
+    if result != fc::FcResultMatch {
+        return PolicyLookup::Unavailable;
+    }
+    // Reproduce ftfont_fix_match's rendering-only overrides. In particular,
+    // the query's false hinting/antialias and explicit hintstyle survive a
+    // matched font whose intrinsic properties have different defaults.
+    let flag = |name, default| {
+        if pattern.boolean(name) == Some(false) {
+            false
+        } else {
+            matched.boolean(name).unwrap_or(default)
+        }
+    };
+    let integer = |name| {
+        pattern
+            .get_integer(name)
+            .or_else(|| matched.get_integer(name))
+    };
+    // Matrix synthesis and emboldening require another replay contract.
+    if pattern.boolean(c"embolden") == Some(true) || matched.boolean(c"embolden") == Some(true) {
+        return PolicyLookup::Refused(PolicyRefusal::SyntheticBold);
+    }
+    if pattern.has_transform() || matched.has_transform() {
+        return PolicyLookup::Refused(PolicyRefusal::Transform);
+    }
+    let hinting = if !flag(c"hinting", true) {
+        Hinting::None
+    } else {
+        match integer(c"hintstyle").unwrap_or(3) {
+            0 => Hinting::None,
+            1 => Hinting::Slight,
+            2 => Hinting::Medium,
+            3 => Hinting::Full,
+            value => {
+                return PolicyLookup::Refused(PolicyRefusal::UnsupportedHintstyle(value));
+            }
+        }
+    };
+    let rgba = integer(c"rgba").unwrap_or(0);
+    let horizontal_lcd = match rgba {
+        0..=2 => true,
+        3..=5 => false,
+        value => return PolicyLookup::Refused(PolicyRefusal::UnsupportedRgba(value)),
+    };
+    let lcd_filter = match integer(c"lcdfilter").unwrap_or(1) {
+        0 => Filter::None,
+        1 => Filter::Default,
+        2 => Filter::Light,
+        3 => Filter::Legacy,
+        value => return PolicyLookup::Refused(PolicyRefusal::UnsupportedLcdFilter(value)),
+    };
+    PolicyLookup::Provided(FontRenderOptions {
+        hinting,
+        antialias: flag(c"antialias", true),
+        // Unlike hinting/hintstyle, ftfont_fix_match does not override
+        // the prepared font's autohint value with the query's value.
+        autohint: matched.boolean(c"autohint").unwrap_or(false),
+        horizontal_lcd,
+        metrics_mode: MetricPolicy::Pattern(match rgba {
+            1 | 2 => FontMetricMode::HorizontalSubpixel,
+            3 | 4 => FontMetricMode::VerticalSubpixel,
+            _ => FontMetricMode::Alpha,
+        }),
+        lcd_filter,
+    })
 }
 
 struct CatalogObjects(NonNull<fc::FcObjectSet>);
@@ -772,10 +1074,11 @@ impl Drop for CatalogObjects {
     }
 }
 
+/// An owned font set, holding one reference to each of its patterns.
 struct CatalogFonts(NonNull<fc::FcFontSet>);
 impl Drop for CatalogFonts {
     fn drop(&mut self) {
-        // SAFETY: this wrapper uniquely owns the enumeration and its patterns.
+        // SAFETY: this wrapper uniquely owns the set and its pattern references.
         unsafe { fc::FcFontSetDestroy(self.0.as_ptr()) };
     }
 }

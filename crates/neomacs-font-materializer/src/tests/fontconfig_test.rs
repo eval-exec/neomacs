@@ -31,6 +31,34 @@ impl Config {
         config
     }
 
+    /// A configuration listing exactly the fonts of DIR, with RULES.
+    fn with_dir(dir: &Path, rules: &str) -> Self {
+        // SAFETY: allocate a new, independent configuration owned by Config.
+        let config = Self(NonNull::new(unsafe { fc::FcConfigCreate() }).unwrap());
+        let rules = CString::new(format!("<fontconfig>{rules}</fontconfig>")).unwrap();
+        unsafe extern "C" {
+            fn FcConfigParseAndLoadFromMemory(
+                config: *mut fc::FcConfig,
+                data: *const fc::FcChar8,
+                complain: fc::FcBool,
+            ) -> fc::FcBool;
+        }
+        let dir = CString::new(dir.as_os_str().as_bytes()).unwrap();
+        // SAFETY: as in `new`.
+        unsafe {
+            assert_ne!(
+                FcConfigParseAndLoadFromMemory(config.0.as_ptr(), rules.as_ptr().cast(), 1),
+                0
+            );
+            assert_ne!(
+                fc::FcConfigAppFontAddDir(config.0.as_ptr(), dir.as_ptr().cast()),
+                0
+            );
+            assert_ne!(fc::FcConfigBuildFonts(config.0.as_ptr()), 0);
+        }
+        config
+    }
+
     fn context(&self) -> FontconfigContext<'_> {
         // SAFETY: the borrow keeps this exclusively owned config live, and
         // the helper exposes no mutation while queries borrow the context.
@@ -453,5 +481,185 @@ fn a_pinned_face_query_misses_rules_on_the_real_family() {
     assert!(
         pinned_policy.antialias,
         "the pinned handle hides the family the rule tests"
+    );
+}
+
+/// FILE's property NAME as `FcFreeTypeQuery` describes it.
+fn queried_string(file: &Path, name: &CStr) -> String {
+    let file = CString::new(file.as_os_str().as_bytes()).unwrap();
+    let mut count = 0;
+    // SAFETY: terminated filename and writable count; the owned pattern is
+    // released by its guard after its string is copied.
+    let pattern = Pattern(
+        NonNull::new(unsafe {
+            fc::FcFreeTypeQuery(file.as_ptr().cast(), 0, ptr::null_mut(), &mut count)
+        })
+        .unwrap(),
+    );
+    // SAFETY: the pattern stays live while its string is copied.
+    unsafe { pattern_string(pattern.raw(), name) }
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// Rules under which faces and sizes get different policies, so agreeing
+/// answers cannot be a coincidence of one default policy.
+const FACE_DEPENDENT_RULES: &str = concat!(
+    "<match target=\"pattern\"><test name=\"family\"><string>DejaVu Sans Mono</string></test>",
+    "<edit name=\"hintstyle\" mode=\"assign\"><const>hintnone</const></edit></match>",
+    "<match target=\"font\"><test name=\"pixelsize\" compare=\"less\"><double>10</double></test>",
+    "<edit name=\"antialias\" mode=\"assign\"><bool>false</bool></edit></match>",
+    "<match target=\"font\"><test name=\"weight\" compare=\"more_eq\"><const>bold</const></test>",
+    "<edit name=\"rgba\" mode=\"assign\"><const>vrgb</const></edit></match>",
+);
+
+#[test]
+fn a_listed_face_is_matched_among_its_own_file_with_the_whole_configurations_answer() {
+    let config = Config::with_dir(
+        neomacs_test_fonts::desktop_fonts().directory(),
+        FACE_DEPENDENT_RULES,
+    );
+    let context = config.context();
+    let catalog = context.font_catalog().unwrap();
+    assert!(catalog.files.len() > 1, "the fixture lists several files");
+    let mut policies = BTreeSet::new();
+    for (file, selectors) in &catalog.files {
+        let spelling = CString::new(file.as_os_str().as_bytes()).unwrap();
+        let listed = context.listed_file(&spelling).expect("a listed file");
+        // SAFETY: the listed file owns its set and keeps each pattern live.
+        for &face in unsafe { font_set_patterns(listed.faces.0) } {
+            assert_eq!(
+                unsafe { pattern_string(face, c"file") },
+                Some(spelling.as_c_str()),
+                "only {file:?}'s own faces are scored"
+            );
+        }
+        for &selector in selectors {
+            let entity = listed
+                .entity(i32::try_from(selector).unwrap())
+                .expect("a static face is an entity");
+            for size in [7.0, 13.0, 24.0] {
+                let own_file = listed.policy(entity, size, None, MatchScope::SameFile);
+                let whole = listed.policy(entity, size, None, MatchScope::WholeConfig);
+                let own_file = format!("{own_file:?}");
+                assert_eq!(
+                    own_file,
+                    format!("{whole:?}"),
+                    "{file:?}#{selector} at {size}"
+                );
+                policies.insert(own_file);
+            }
+        }
+    }
+    assert!(policies.len() > 2, "the rules separate faces: {policies:?}");
+
+    let before = WHOLE_CONFIG_MATCHES.load(std::sync::atomic::Ordering::Relaxed);
+    for (file, selectors) in &catalog.files {
+        for &selector in selectors {
+            assert!(matches!(
+                context.policy_for_file_with_weight(file, selector, 13.0, None),
+                PolicyLookup::Provided(_)
+            ));
+        }
+    }
+    assert_eq!(
+        WHOLE_CONFIG_MATCHES.load(std::sync::atomic::Ordering::Relaxed),
+        before,
+        "a listed face never scores the whole configuration"
+    );
+}
+
+/// GNU's entity pattern (`ftfont_entity_pattern`) names the face by family,
+/// style numbers, charset, file and index. Pattern rules see that, not the
+/// file's full `FcFreeTypeQuery` description.
+#[test]
+fn pattern_rules_see_the_entity_pattern_gnu_builds() {
+    let config = Config::with_dir(neomacs_test_fonts::desktop_fonts().directory(), "");
+    let catalog = config.context().font_catalog().unwrap();
+    let file = catalog.files.keys().next().unwrap().clone();
+    let format = queried_string(&file, c"fontformat");
+    let family = queried_string(&file, c"family");
+    let rules = format!(
+        "<match target=\"pattern\"><test name=\"fontformat\"><string>{format}</string></test>\
+         <edit name=\"hintstyle\" mode=\"assign\"><const>hintnone</const></edit></match>\
+         <match target=\"pattern\"><test name=\"family\"><string>{family}</string></test>\
+         <edit name=\"rgba\" mode=\"assign\"><const>vrgb</const></edit></match>"
+    );
+    let config = Config::with_dir(neomacs_test_fonts::desktop_fonts().directory(), &rules);
+    let PolicyLookup::Provided(policy) = config
+        .context()
+        .policy_for_file_with_weight(&file, 0, 13.0, None)
+    else {
+        panic!("{file:?} is listed");
+    };
+    assert!(
+        !policy.horizontal_lcd,
+        "the entity's family reaches pattern rules"
+    );
+    assert_ne!(
+        policy.hinting,
+        Hinting::None,
+        "the entity pattern carries no {format:?} fontformat"
+    );
+}
+
+#[test]
+fn the_selector_names_the_listed_face_that_supplies_the_pattern() {
+    let path = neomacs_test_fonts::noto_sans_variable();
+    let config = Config::new(
+        path,
+        "<match target=\"pattern\"><test name=\"weight\" compare=\"more_eq\"><const>bold</const></test>\
+         <edit name=\"hintstyle\" mode=\"assign\"><const>hintnone</const></edit></match>",
+    );
+    let context = config.context();
+    let spelling = CString::new(path.as_os_str().as_bytes()).unwrap();
+    let listed = context.listed_file(&spelling).unwrap();
+    let mut weights = BTreeSet::new();
+    let mut meta_patterns = 0;
+    // SAFETY: the listed file owns its set.
+    for &pattern in unsafe { font_set_patterns(listed.faces.0) } {
+        let face = ListedFace {
+            pattern,
+            owner: std::marker::PhantomData,
+        };
+        let Some(weight) = face.integer(c"weight") else {
+            assert!(
+                face.is_variable_meta(),
+                "only the meta pattern has a weight range"
+            );
+            meta_patterns += 1;
+            continue;
+        };
+        assert!(!face.is_variable_meta(), "an instance is an entity");
+        let selector = face.integer(c"index").unwrap();
+        let PolicyLookup::Provided(policy) =
+            context.policy_for_file_with_weight(path, selector as u32, 13.0, None)
+        else {
+            panic!("named instance {selector:#x} is listed");
+        };
+        assert_eq!(
+            policy.hinting == Hinting::None,
+            weight >= 200,
+            "instance {selector:#x} at weight {weight}"
+        );
+        weights.insert(weight >= 200);
+    }
+    assert_eq!(weights.len(), 2, "both sides of the rule are exercised");
+    assert_eq!(meta_patterns, 1, "the fixture is a variable font");
+    let default_instance = listed
+        .entity(0)
+        .expect("index 0 is also the default instance");
+    assert!(!default_instance.is_variable_meta());
+    let PolicyLookup::Provided(replayed) =
+        context.policy_for_file_with_weight(path, 0, 13.0, Some(700.0))
+    else {
+        panic!("the default instance is listed");
+    };
+    assert_eq!(
+        replayed.hinting,
+        Hinting::None,
+        "a replayed weight stands in for the listed one"
     );
 }
