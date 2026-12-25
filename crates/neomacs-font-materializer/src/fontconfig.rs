@@ -503,14 +503,7 @@ impl<'a> FontconfigContext<'a> {
     fn generic_catalog_face(&self, family: &str) -> Option<(PathBuf, u32)> {
         let pattern = Pattern::new()?;
         pattern.string(c"family", &CString::new(family).ok()?)?;
-        // SAFETY: borrowed configuration and owned pattern are live. This
-        // queries aliases in the same authority that supplied the font list.
-        unsafe {
-            if fc::FcConfigSubstitute(self.raw, pattern.raw(), fc::FcMatchPattern) == 0 {
-                return None;
-            }
-            fc::FcDefaultSubstitute(pattern.raw());
-        }
+        self.substitute(&pattern)?;
         let mut result = fc::FcResultNoMatch;
         // SAFETY: live borrowed configuration and owned substituted pattern;
         // the returned match has its own owner, retained through projection.
@@ -536,6 +529,29 @@ impl<'a> FontconfigContext<'a> {
             raw: config.as_ptr(),
             owner: std::marker::PhantomData,
         }
+    }
+
+    /// Borrow a reference-counted configuration owned for at least `'a`.
+    fn from_referenced(config: &'a crate::native_catalog::ReferencedConfig) -> Self {
+        Self {
+            raw: config.as_ptr(),
+            owner: std::marker::PhantomData,
+        }
+    }
+
+    /// GNU's `FcConfigSubstitute` + `FcDefaultSubstitute` step before a match
+    /// (`src/ftcrfont.c:157-158`), in this configuration (null: current).
+    fn substitute(&self, pattern: &Pattern) -> Option<()> {
+        // SAFETY: pattern is live and owned; `self.raw` is either null (current
+        // process configuration) or live for `'a` by `FontconfigContext` invariant.
+        // Defaults/substitution do not open our font.
+        unsafe {
+            if fc::FcConfigSubstitute(self.raw, pattern.raw(), fc::FcMatchPattern) == 0 {
+                return None;
+            }
+            fc::FcDefaultSubstitute(pattern.raw());
+        }
+        Some(())
     }
 
     pub fn options_for_face(
@@ -708,7 +724,7 @@ impl<'a> FontconfigContext<'a> {
     }
 
     fn prepare_options(&self, pattern: Pattern) -> PolicyLookup {
-        if substitute(self.raw, &pattern).is_none() {
+        if self.substitute(&pattern).is_none() {
             return PolicyLookup::Unavailable;
         }
         #[cfg(test)]
@@ -719,20 +735,6 @@ impl<'a> FontconfigContext<'a> {
         let matched = unsafe { fc::FcFontMatch(self.raw, pattern.raw(), &mut result) };
         policy_from_match(&pattern, matched, result)
     }
-}
-
-/// GNU's `FcConfigSubstitute` + `FcDefaultSubstitute` step before a match
-/// (`src/ftcrfont.c:157-158`), in CONFIG (null: the current configuration).
-fn substitute(config: *mut fc::FcConfig, pattern: &Pattern) -> Option<()> {
-    // SAFETY: pattern is live and owned; config is null or live (callers).
-    // Defaults/substitution do not open our font.
-    unsafe {
-        if fc::FcConfigSubstitute(config, pattern.raw(), fc::FcMatchPattern) == 0 {
-            return None;
-        }
-        fc::FcDefaultSubstitute(pattern.raw());
-    }
-    Some(())
 }
 
 /// The Fontconfig weight a replayed OpenType WEIGHT asks for.
@@ -843,7 +845,10 @@ impl ListedFile {
             return PolicyLookup::Unavailable;
         };
         let config = self.config.as_ptr();
-        if substitute(config, &pattern).is_none() {
+        if FontconfigContext::from_referenced(&self.config)
+            .substitute(&pattern)
+            .is_none()
+        {
             return PolicyLookup::Unavailable;
         }
         let mut result = fc::FcResultNoMatch;
