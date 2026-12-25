@@ -112,7 +112,6 @@ impl std::fmt::Display for ErrorDetail {
 /// none was rooted" state and keeps all Lisp values off native worker threads.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct WatchRegistration {
     callback: Value,
     registered_file_name: Value,
@@ -150,7 +149,6 @@ impl WatchRegistration {
 /// from accidentally delivering a stale event to a newer registration.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct WatchId {
     slot: i64,
     generation: i64,
@@ -164,6 +162,7 @@ impl WatchId {
         Self { slot, generation }
     }
 
+    #[cfg(any(target_os = "linux", test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn to_inotify_lisp(&self) -> Value {
         Value::cons(Value::fixnum(self.slot()), Value::fixnum(self.generation()))
@@ -174,6 +173,7 @@ impl WatchId {
         self.slot
     }
 
+    #[cfg(any(target_os = "linux", test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn generation(&self) -> i64 {
         self.generation

@@ -61,6 +61,7 @@ pub(crate) enum CompileTier {
     /// A second compile the tier spine decided.
     Upgrade(T2Upgrade),
     /// Outside the spine (a direct compile, the AOT drain): never profiles.
+    #[cfg(any(target_os = "linux", test, feature = "test-support"))]
     Plain,
 }
 
@@ -267,7 +268,9 @@ impl BuildScope {
                 ops_len,
                 loop_or_recursive,
             }),
-            CompileTier::T1 | CompileTier::Plain => None,
+            CompileTier::T1 => None,
+            #[cfg(any(target_os = "linux", test, feature = "test-support"))]
+            CompileTier::Plain => None,
         };
         BuildScope {
             _scope: neovm_value::tls_scope::TlsScope::new(&ACTIVE_BUILD, build),

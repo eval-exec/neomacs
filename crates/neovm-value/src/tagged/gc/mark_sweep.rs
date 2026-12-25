@@ -816,6 +816,7 @@ impl TaggedHeap {
     /// write barrier (`record_heap_write`) would skip its first
     /// post-retirement tenured→young edge, the child would never be re-seeded
     /// (`seed_mapped_remembered`) and would be swept while live.
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn value_is_tenured(&self, value: TaggedValue) -> bool {
         if value.is_cons() {
             return false;

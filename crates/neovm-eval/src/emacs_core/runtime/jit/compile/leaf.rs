@@ -1651,6 +1651,7 @@ impl CompiledLeaf {
     /// # Safety
     /// `vmctx` must be null (only for bodies performing no runtime re-entry)
     /// or point to the dormant owner-thread [`Context`] alive for the call.
+    #[cfg(any(target_os = "linux", test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) unsafe fn call(&self, vmctx: *mut u8, args: &[Value]) -> NativeRun {
         // SAFETY: caller guarantees `vmctx`, `args`/`args_ptr`, and `consts` satisfy this leaf's native ABI contract.

@@ -632,6 +632,7 @@ impl TaggedHeap {
     /// The address whose card covers OWNER: a cons cell or an object header.
     /// Mapped owners stay on the window path and the persistent mapped set.
     #[inline]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn owner_card_addr(owner: TaggedValue) -> Option<usize> {
         if owner.is_cons() {
             Some(owner.gc_cons_ptr() as usize)

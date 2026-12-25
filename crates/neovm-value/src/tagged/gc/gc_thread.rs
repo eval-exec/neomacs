@@ -1393,6 +1393,7 @@ fn concurrent_trace_mapped_veclike<const MAJOR: bool, const SYMBOLS: bool, E: Cl
 /// heap whose blocks, pages, and snapshots remain retained until join, and all
 /// words in `job.gray` and `job.satb` must belong to that heap and stay live
 /// through start-of-cycle roots, marks, and barriers.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) unsafe fn run_concurrent_mark(heap: HeapIdentity, job: ConcurrentMarkJob) {
     // SAFETY: upheld by caller contract.
     unsafe { run_concurrent_mark_with_reclaim(heap, None, job) };
@@ -1422,6 +1423,7 @@ pub(super) unsafe fn run_concurrent_mark_with_reclaim(
 /// Same world-stopped start-handshake liveness and retention contract as
 /// [`run_concurrent_mark`], including the enabled leaf/hash snapshots in
 /// `job.claims`.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) unsafe fn run_concurrent_mark_enabled(
     heap: HeapIdentity,
     job: EnabledConcurrentMarkJob,

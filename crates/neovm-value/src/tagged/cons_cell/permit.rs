@@ -158,6 +158,7 @@ fn abort_engaged_without_sink(cell: TaggedValue) -> ! {
 }
 
 impl<'a> ConsWritePermit<'a> {
+    #[cfg(any(test, feature = "test-support"))]
     #[inline(always)]
     fn prepare_in_store(
         store: &'a StoreState,

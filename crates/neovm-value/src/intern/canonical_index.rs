@@ -102,6 +102,7 @@ impl CanonicalIndex {
         self.canonical_by_name.get(&name).copied()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::intern) fn len(&self) -> usize {
         self.canonical_by_name.len()
     }

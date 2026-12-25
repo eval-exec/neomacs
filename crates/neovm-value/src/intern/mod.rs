@@ -1061,6 +1061,7 @@ impl StringInterner {
     }
 
     /// Number of interned name ids allocated so far.
+    #[cfg(any(test, feature = "test-support"))]
     fn len(&self) -> usize {
         self.strings.len()
     }
@@ -1650,6 +1651,7 @@ impl SymbolRegistry {
     }
 
     /// Number of interned name ids allocated so far: the current `NameId` span.
+    #[cfg(any(test, feature = "test-support"))]
     fn name_span(&self) -> usize {
         self.names.len()
     }

@@ -464,6 +464,7 @@ impl ObservedEnvelope {
     }
 
     #[inline]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn already_published(&self, bits: usize) -> bool {
         self.already_published_at_epoch(collection_observation_epoch(), bits)
     }
