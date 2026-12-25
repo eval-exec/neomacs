@@ -90,7 +90,6 @@ pub(crate) struct WpeApi {
     // GLib / GObject core
     pub g_free: unsafe extern "C" fn(gpointer),
     pub g_error_free: unsafe extern "C" fn(*mut GError),
-    #[cfg(test)]
     pub g_error_new_literal: unsafe extern "C" fn(GQuark, gint, *const gchar) -> *mut GError,
     pub g_quark_from_static_string: unsafe extern "C" fn(*const gchar) -> GQuark,
     pub g_bytes_get_data: unsafe extern "C" fn(*mut GBytes, *mut gsize) -> gconstpointer,
@@ -459,7 +458,6 @@ fn load_from_candidates(candidates: &[OsString]) -> Result<WpeApi, WpeLoadError>
             buffer_formats,
             g_free: load_symbol(&library, "g_free")?,
             g_error_free: load_symbol(&library, "g_error_free")?,
-            #[cfg(test)]
             g_error_new_literal: load_symbol(&library, "g_error_new_literal")?,
             g_quark_from_static_string: load_symbol(&library, "g_quark_from_static_string")?,
             g_bytes_get_data: load_symbol(&library, "g_bytes_get_data")?,
