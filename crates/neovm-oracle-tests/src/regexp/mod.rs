@@ -10,6 +10,7 @@ mod dumb_jump_corpus;
 mod engine_divergence_pins;
 mod gnu_divergence;
 mod match_strict_edge_semantics;
+mod null_match_at_end;
 mod operations;
 mod operations_advanced;
 mod opt_semantics;

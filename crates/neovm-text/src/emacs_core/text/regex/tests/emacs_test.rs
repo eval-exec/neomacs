@@ -660,3 +660,41 @@ fn a_forward_search_fails_at_the_end_without_entering_the_matcher() {
         Some(2)
     );
 }
+
+/// GNU `analyze_first_null` (regex-emacs.c:3242-3247): a backreference
+/// reached before any character continues the walk, since its group matched
+/// the empty string on that path.  Such a pattern can match the empty string,
+/// so a forward search still tries -- and finds -- the empty match at the end
+/// of the text; the first-character set comes from what follows the
+/// backreference.
+#[test]
+fn a_backreference_before_any_character_matches_the_empty_string() {
+    let syntax = DefaultSyntaxLookup;
+    for source in ["\\(\\)\\1", "\\(a*\\)\\1", "\\(?:\\(x\\)\\|\\(\\)\\)\\2"] {
+        let pattern = regex_compile(source, false, false).unwrap();
+        assert!(pattern.can_be_null(), "{source:?}");
+        assert_eq!(
+            re_search(&pattern, b"", 0, 0, &syntax, 0).map(|m| m.0),
+            Some(0),
+            "{source:?} on the empty text"
+        );
+        assert_eq!(
+            re_search(&pattern, b"abc", 3, 0, &syntax, 0).map(|m| m.0),
+            Some(3),
+            "{source:?} from the end"
+        );
+        assert_eq!(
+            re_search_segments(&pattern, b"ab", b"c", 3, 0, &syntax, 0).map(|m| m.0),
+            Some(3),
+            "{source:?} from the end, split"
+        );
+    }
+    // Not nullable: `b` follows the empty backreference, and the scan still
+    // finds the match after skipping what cannot start it.
+    let pattern = regex_compile("\\(a*\\)\\1b", false, false).unwrap();
+    assert!(!pattern.can_be_null());
+    assert_eq!(
+        re_search(&pattern, b"xxb", 0, 3, &syntax, 0).map(|m| m.0),
+        Some(2)
+    );
+}
