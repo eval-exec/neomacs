@@ -55,6 +55,36 @@ pub(crate) fn report_frame_shader_failure(
     })
 }
 
+/// Report a native video playback failure from the render thread to Lisp.
+///
+/// Mirrors [`report_frame_shader_failure`]: when `neomacs-video.el` has
+/// defined `neomacs-video-error-functions`, run that hook with the numeric
+/// session ID and error string; otherwise preserve visibility under `-Q` with
+/// an echo-area message.
+pub(crate) fn report_video_failure(
+    eval: &mut super::Context,
+    id: neomacs_display_protocol::VideoId,
+    error: &str,
+) -> Result<InternalEventEffects, neovm_value::error::Flow> {
+    let hook = "neomacs-video-error-functions";
+    if eval.builtin_var_value_by_name(hook).is_none() {
+        let message = format!("Neomacs video {} failed: {error}", id.get());
+        eval.set_current_message(Some(neovm_value::heap_types::LispString::from_utf8(
+            &message,
+        )));
+    } else {
+        let args = [
+            neovm_value::value::Value::symbol(hook),
+            neovm_value::value::Value::fixnum(i64::from(id.get())),
+            neovm_value::value::Value::string(error),
+        ];
+        crate::emacs_core::hook_runtime::run_named_hook_with_args(eval, &args)?;
+    }
+    Ok(InternalEventEffects {
+        redisplay_needed: true,
+    })
+}
+
 /// Single canonical classifier for out-of-band resize / fullscreen geometry
 /// events serviced by `sync_pending_resize_events_in_keyboard_runtime`.
 pub(crate) fn is_resize_or_fullscreen_event(event: &InputEvent) -> bool {
@@ -512,6 +542,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::WebView(..)
         | InputEvent::SurfaceCreateFailed { .. }
         | InputEvent::FrameShaderFailed { .. }
+        | InputEvent::VideoFailed { .. }
         | InputEvent::TerminalCreateFailed { .. }
         | InputEvent::TerminalExited { .. }
         | InputEvent::TerminalTitleChanged { .. }

@@ -250,6 +250,14 @@ pub enum InputEvent {
     FrameShaderFailed {
         error: String,
     },
+    /// A native video playback session entered a terminal failure state on the
+    /// render thread (for example decoder negotiation, missing plugin, or
+    /// surface import failure). The evaluator reports this through
+    /// `neomacs-video-error-functions`.
+    VideoFailed {
+        id: VideoId,
+        error: String,
+    },
     /// Terminal creation failed after the evaluator reserved its typed ID.
     #[cfg(feature = "neo-term")]
     TerminalCreateFailed {
@@ -1678,6 +1686,7 @@ impl RenderComms {
             InputEvent::ImageStateChanged { .. } => "image-state-changed",
             InputEvent::SurfaceCreateFailed { .. } => "surface-create-failed",
             InputEvent::FrameShaderFailed { .. } => "frame-shader-failed",
+            InputEvent::VideoFailed { .. } => "video-failed",
             InputEvent::MenuSelection { .. } => "menu-selection",
             InputEvent::FileDrop { .. } => "file-drop",
             InputEvent::ToolBarClick { .. } => "toolbar-click",

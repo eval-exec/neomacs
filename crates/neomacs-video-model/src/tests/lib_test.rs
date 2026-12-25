@@ -44,6 +44,15 @@ fn performance_default_never_silently_uploads_video_through_the_cpu() {
 }
 
 #[test]
+fn playback_default_permits_observed_cpu_fallback_after_native_paths() {
+    let policy = FrameImportPolicy::PLAYBACK_DEFAULT;
+
+    assert!(policy.permits(VideoCompositorImport::BorrowedNativeSurface));
+    assert!(policy.permits(VideoCompositorImport::GpuBlit));
+    assert!(policy.permits(VideoCompositorImport::CpuUpload));
+}
+
+#[test]
 fn video_service_timing_cannot_target_an_already_missed_presentation() {
     let now = Instant::now();
     let missed_target = now - Duration::from_millis(4);

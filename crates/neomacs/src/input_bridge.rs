@@ -701,6 +701,10 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
         DisplayEvent::FrameShaderFailed { error } => Some(KbInputEvent::FrameShaderFailed {
             error: error.clone(),
         }),
+        DisplayEvent::VideoFailed { id, error } => Some(KbInputEvent::VideoFailed {
+            id: *id,
+            error: error.clone(),
+        }),
         #[cfg(feature = "neo-term")]
         DisplayEvent::TerminalCreateFailed { id, error } => {
             Some(KbInputEvent::TerminalCreateFailed {

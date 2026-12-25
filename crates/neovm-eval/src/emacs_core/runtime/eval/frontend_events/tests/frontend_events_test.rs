@@ -64,6 +64,62 @@ fn frame_shader_failure_uses_customizable_hook_when_loaded() {
     assert!(effects.redisplay_needed);
 }
 
+#[test]
+fn video_failure_is_visible_without_optional_lisp_library() {
+    let mut eval = crate::emacs_core::Context::new(crate::test_utils::unit_runtime());
+    assert!(
+        eval.obarray
+            .symbol_value_copied("neomacs-video-error-functions")
+            .is_none(),
+        "the -Q primitive path starts without neomacs-video.el"
+    );
+
+    let effects = report_video_failure(
+        &mut eval,
+        neomacs_display_protocol::VideoId::new(42),
+        "GStreamer not-negotiated (-4)",
+    )
+    .expect("the fallback reporter must not hide the video failure");
+
+    assert_eq!(
+        eval.current_message_text().as_deref(),
+        Some("Neomacs video 42 failed: GStreamer not-negotiated (-4)")
+    );
+    assert!(effects.redisplay_needed);
+}
+
+#[test]
+fn video_failure_uses_customizable_hook_when_loaded() {
+    let mut eval = crate::emacs_core::Context::new(crate::test_utils::unit_runtime());
+    eval.eval_str(
+        r#"(setq neomacs-video-error-functions
+                 (list (lambda (id error)
+                         (setq neomacs-video-test-failure (cons id error)))))"#,
+    )
+    .expect("install video error hook");
+
+    let effects = report_video_failure(
+        &mut eval,
+        neomacs_display_protocol::VideoId::new(99),
+        "decoder unavailable",
+    )
+    .expect("video error hook should run");
+
+    let captured = eval
+        .obarray
+        .symbol_value_copied("neomacs-video-test-failure")
+        .expect("hook captured the video failure");
+    assert_eq!(captured.cons_car().as_fixnum(), Some(99));
+    assert_eq!(
+        captured
+            .cons_cdr()
+            .as_lisp_string()
+            .and_then(|string| string.as_utf8_str()),
+        Some("decoder unavailable")
+    );
+    assert!(effects.redisplay_needed);
+}
+
 fn assert_policy(
     event: InputEvent,
     class: FrontendEventClass,
@@ -340,6 +396,16 @@ fn every_transport_variant_has_locked_down_semantics() {
     );
     assert_policy(
         InputEvent::DisplayReset,
+        FrontendEventClass::LispSpecial,
+        PendingPolicy::Never,
+        false,
+        true,
+    );
+    assert_policy(
+        InputEvent::VideoFailed {
+            id: neomacs_display_protocol::VideoId::new(7),
+            error: "decoder error".to_owned(),
+        },
         FrontendEventClass::LispSpecial,
         PendingPolicy::Never,
         false,

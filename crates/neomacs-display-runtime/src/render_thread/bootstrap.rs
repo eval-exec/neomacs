@@ -267,11 +267,13 @@ impl RenderApp {
         self.renderer = Some(renderer);
         self.publish_image_cache_usage();
         #[cfg(feature = "video")]
-        if !self.pending_video_recovery.is_empty()
-            && let Some(renderer) = self.renderer.as_mut()
-        {
-            renderer
-                .restore_videos_after_device_loss(std::mem::take(&mut self.pending_video_recovery));
+        if !self.pending_video_recovery.is_empty() {
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.restore_videos_after_device_loss(std::mem::take(
+                    &mut self.pending_video_recovery,
+                ));
+            }
+            self.flush_video_failures();
         }
 
         self.frame_windows

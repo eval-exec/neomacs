@@ -255,6 +255,38 @@ impl From<VideoSessionState> for VideoState {
     }
 }
 
+/// One terminal video-session failure awaiting delivery to the evaluator.
+///
+/// Emitted once per session failure transition so the render thread can notify
+/// Lisp/users without repeating notifications on subsequent control calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoFailureNotification {
+    pub id: VideoId,
+    pub error: VideoCommandError,
+}
+
+/// Exclusive attachment state of one stable editor video session.
+///
+/// Encoding the three valid residency states in one enum makes invalid
+/// combinations (such as an attached native incarnation that simultaneously
+/// holds a terminal failure tombstone or parked manifest) unrepresentable.
+#[derive(Debug, Clone)]
+enum VideoSessionAttachment {
+    /// Attached to an active native decoder incarnation.
+    Active(NativeVideoSessionId),
+    /// Hidden from presentation and parked with its recovery manifest.
+    Parked(PlaybackRecoveryManifest),
+    /// Detached after a terminal failure. The original root-cause error is
+    /// preserved across follow-up commands so callers never lose it to a
+    /// secondary `SessionNotOpen` error.
+    Failed {
+        error: VideoCommandError,
+        /// Retained when device-loss restoration failed before the native
+        /// backend could re-initialize.
+        recovery: Option<PlaybackRecoveryManifest>,
+    },
+}
+
 /// Renderer-facing metadata. The authoritative frame, GPU handles, and native
 /// lease remain together in [`VideoSystem`].
 pub struct CachedVideo {
@@ -263,16 +295,43 @@ pub struct CachedVideo {
     pub height: u32,
     pub state: VideoState,
     pub frame_count: u64,
-    failure: Option<VideoCommandError>,
-    native_id: Option<NativeVideoSessionId>,
-    parked: Option<PlaybackRecoveryManifest>,
+    attachment: VideoSessionAttachment,
 }
 
 impl CachedVideo {
     /// Structured terminal failure retained for frontend diagnostics and
     /// backend-specific remediation such as codec installation.
     pub fn failure(&self) -> Option<&VideoCommandError> {
-        self.failure.as_ref()
+        match &self.attachment {
+            VideoSessionAttachment::Failed { error, .. } => Some(error),
+            VideoSessionAttachment::Active(_) | VideoSessionAttachment::Parked(_) => None,
+        }
+    }
+
+    fn native_id(&self) -> Option<NativeVideoSessionId> {
+        match &self.attachment {
+            VideoSessionAttachment::Active(native_id) => Some(*native_id),
+            VideoSessionAttachment::Parked(_) | VideoSessionAttachment::Failed { .. } => None,
+        }
+    }
+
+    fn recovery_manifest(&self) -> Option<&PlaybackRecoveryManifest> {
+        match &self.attachment {
+            VideoSessionAttachment::Parked(manifest) => Some(manifest),
+            VideoSessionAttachment::Failed { recovery, .. } => recovery.as_ref(),
+            VideoSessionAttachment::Active(_) => None,
+        }
+    }
+
+    fn is_failed(&self) -> bool {
+        matches!(self.attachment, VideoSessionAttachment::Failed { .. })
+    }
+
+    fn needs_system_service(&self) -> bool {
+        matches!(
+            self.attachment,
+            VideoSessionAttachment::Active(_) | VideoSessionAttachment::Parked(_)
+        )
     }
 }
 
@@ -605,6 +664,7 @@ pub struct VideoCache {
     gpu_accounting: VideoGpuAccounting,
     presentation: VideoSubmissionTracker,
     terminal_diagnostics: HashMap<VideoId, neomacs_video::VideoSessionDiagnostics>,
+    pending_failure_notifications: Vec<VideoFailureNotification>,
     last_service: VideoServiceResult,
 }
 
@@ -625,7 +685,7 @@ impl VideoCache {
                 queue,
                 system_sampling,
                 generation,
-                FrameImportPolicy::PERFORMANCE_DEFAULT,
+                FrameImportPolicy::PLAYBACK_DEFAULT,
                 wake,
             )
             .map_err(|error| error.to_string())
@@ -642,6 +702,7 @@ impl VideoCache {
             gpu_accounting: VideoGpuAccounting::default(),
             presentation: VideoSubmissionTracker::default(),
             terminal_diagnostics: HashMap::new(),
+            pending_failure_notifications: Vec::new(),
             last_service: VideoServiceResult::default(),
         }
     }
@@ -679,6 +740,7 @@ impl VideoCache {
             Ok(loop_mode) => loop_mode,
             Err(error) => {
                 let typed_id = VideoId::new(id);
+                let error = VideoCommandError::from(error.to_string());
                 self.videos.insert(
                     typed_id,
                     CachedVideo {
@@ -687,12 +749,13 @@ impl VideoCache {
                         height: 0,
                         state: VideoState::Error,
                         frame_count: 0,
-                        failure: None,
-                        native_id: None,
-                        parked: None,
+                        attachment: VideoSessionAttachment::Failed {
+                            error: error.clone(),
+                            recovery: None,
+                        },
                     },
                 );
-                self.handle_operation_error(typed_id, error.to_string().into());
+                self.record_terminal_failure(typed_id, error, None, true);
                 return;
             }
         };
@@ -730,9 +793,7 @@ impl VideoCache {
                 height: 0,
                 state: VideoState::Loading,
                 frame_count: 0,
-                failure: None,
-                native_id: Some(native_id),
-                parked: None,
+                attachment: VideoSessionAttachment::Active(native_id),
             },
         );
         self.native_to_video.insert(native_id, id);
@@ -744,10 +805,7 @@ impl VideoCache {
         });
         if let Err(error) = result {
             self.native_to_video.remove(&native_id);
-            if let Some(video) = self.videos.get_mut(&id) {
-                video.native_id = None;
-            }
-            self.handle_operation_error(id, error);
+            self.record_terminal_failure(id, error, None, false);
         }
     }
 
@@ -759,10 +817,13 @@ impl VideoCache {
             PlaybackAction::Stop => self.stop(id.get()),
             PlaybackAction::SetLoop(mode) => self.set_loop_mode(id, mode),
             action @ (PlaybackAction::Seek(_) | PlaybackAction::SetRate(_)) => {
+                if self.ignore_command_for_failed_session(id, &action) {
+                    return;
+                }
                 let result = self
                     .videos
                     .get(&id)
-                    .and_then(|video| video.native_id)
+                    .and_then(CachedVideo::native_id)
                     .ok_or_else(|| VideoCommandError::from("video session is not active"))
                     .and_then(|native_id| {
                         self.command(VideoCommand::Playback {
@@ -816,7 +877,7 @@ impl VideoCache {
     ) -> Option<PreparedVideoDraws<'_>> {
         let native_ids: HashMap<_, _> = ids
             .into_iter()
-            .filter_map(|id| Some((id, self.videos.get(&id)?.native_id?)))
+            .filter_map(|id| Some((id, self.videos.get(&id)?.native_id()?)))
             .collect();
         let native = self
             .system
@@ -895,14 +956,18 @@ impl VideoCache {
 
     pub fn play(&mut self, id: u32) {
         let typed_id = VideoId::new(id);
-        let result = if let Some(native_id) = self.videos.get(&typed_id).and_then(|v| v.native_id) {
-            self.command(VideoCommand::Playback {
-                id: native_id.protocol(),
-                action: PlaybackAction::Play,
-            })
-        } else {
-            self.update_parked(typed_id, |manifest| manifest.with_desired_playing(true))
-        };
+        if self.ignore_command_for_failed_session(typed_id, &PlaybackAction::Play) {
+            return;
+        }
+        let result =
+            if let Some(native_id) = self.videos.get(&typed_id).and_then(CachedVideo::native_id) {
+                self.command(VideoCommand::Playback {
+                    id: native_id.protocol(),
+                    action: PlaybackAction::Play,
+                })
+            } else {
+                self.update_parked(typed_id, |manifest| manifest.with_desired_playing(true))
+            };
         match result {
             Ok(()) => self.set_state(typed_id, VideoState::Playing),
             Err(error) => self.handle_operation_error(typed_id, error),
@@ -911,14 +976,18 @@ impl VideoCache {
 
     pub fn pause(&mut self, id: u32) {
         let typed_id = VideoId::new(id);
-        let result = if let Some(native_id) = self.videos.get(&typed_id).and_then(|v| v.native_id) {
-            self.command(VideoCommand::Playback {
-                id: native_id.protocol(),
-                action: PlaybackAction::Pause,
-            })
-        } else {
-            self.update_parked(typed_id, |manifest| manifest.with_desired_playing(false))
-        };
+        if self.ignore_command_for_failed_session(typed_id, &PlaybackAction::Pause) {
+            return;
+        }
+        let result =
+            if let Some(native_id) = self.videos.get(&typed_id).and_then(CachedVideo::native_id) {
+                self.command(VideoCommand::Playback {
+                    id: native_id.protocol(),
+                    action: PlaybackAction::Pause,
+                })
+            } else {
+                self.update_parked(typed_id, |manifest| manifest.with_desired_playing(false))
+            };
         match result {
             Ok(()) => self.set_state(typed_id, VideoState::Paused),
             Err(error) => self.handle_operation_error(typed_id, error),
@@ -927,14 +996,18 @@ impl VideoCache {
 
     pub fn stop(&mut self, id: u32) {
         let typed_id = VideoId::new(id);
-        let result = if let Some(native_id) = self.videos.get(&typed_id).and_then(|v| v.native_id) {
-            self.command(VideoCommand::Playback {
-                id: native_id.protocol(),
-                action: PlaybackAction::Stop,
-            })
-        } else {
-            self.update_parked(typed_id, PlaybackRecoveryManifest::stopped)
-        };
+        if self.ignore_command_for_failed_session(typed_id, &PlaybackAction::Stop) {
+            return;
+        }
+        let result =
+            if let Some(native_id) = self.videos.get(&typed_id).and_then(CachedVideo::native_id) {
+                self.command(VideoCommand::Playback {
+                    id: native_id.protocol(),
+                    action: PlaybackAction::Stop,
+                })
+            } else {
+                self.update_parked(typed_id, PlaybackRecoveryManifest::stopped)
+            };
         match result {
             Ok(()) => self.set_state(typed_id, VideoState::Stopped),
             Err(error) => self.handle_operation_error(typed_id, error),
@@ -949,25 +1022,32 @@ impl VideoCache {
     }
 
     fn set_loop_mode(&mut self, id: VideoId, mode: LoopMode) {
-        let result = if self
-            .videos
-            .get(&id)
-            .and_then(|video| video.native_id)
-            .is_none()
-        {
-            self.update_parked(id, |manifest| manifest.with_loop_mode(mode))
-        } else {
-            let native_id = self.videos[&id]
-                .native_id
-                .expect("checked active native video session");
-            self.command(VideoCommand::Playback {
+        if self.ignore_command_for_failed_session(id, &PlaybackAction::SetLoop(mode)) {
+            return;
+        }
+        let result = match self.videos.get(&id).and_then(CachedVideo::native_id) {
+            None => self.update_parked(id, |manifest| manifest.with_loop_mode(mode)),
+            Some(native_id) => self.command(VideoCommand::Playback {
                 id: native_id.protocol(),
                 action: PlaybackAction::SetLoop(mode),
-            })
+            }),
         };
         if let Err(error) = result {
             self.handle_operation_error(id, error);
         }
+    }
+
+    fn ignore_command_for_failed_session(&self, id: VideoId, action: &PlaybackAction) -> bool {
+        let Some(error) = self.videos.get(&id).and_then(CachedVideo::failure) else {
+            return false;
+        };
+        tracing::debug!(
+            video_id = id.get(),
+            ?action,
+            %error,
+            "ignoring playback command for already-failed video session"
+        );
+        true
     }
 
     pub fn remove(&mut self, id: u32) {
@@ -975,7 +1055,7 @@ impl VideoCache {
     }
 
     pub fn close(&mut self, id: VideoId) {
-        if let Some(native_id) = self.videos.get(&id).and_then(|video| video.native_id) {
+        if let Some(native_id) = self.videos.get(&id).and_then(CachedVideo::native_id) {
             let _ = self.command(VideoCommand::Close {
                 id: native_id.protocol(),
             });
@@ -984,6 +1064,8 @@ impl VideoCache {
         self.videos.remove(&id);
         self.presentation.remove(id);
         self.terminal_diagnostics.remove(&id);
+        self.pending_failure_notifications
+            .retain(|notification| notification.id != id);
         if self
             .channel_targets
             .as_mut()
@@ -1012,7 +1094,7 @@ impl VideoCache {
     ) -> HashMap<VideoId, wgpu::TextureView> {
         let native_ids: Vec<_> = ids
             .into_iter()
-            .filter_map(|id| Some((id, self.videos.get(&id)?.native_id?)))
+            .filter_map(|id| Some((id, self.videos.get(&id)?.native_id()?)))
             .collect();
         let mut views = HashMap::with_capacity(native_ids.len());
         let mut encoder = None;
@@ -1094,22 +1176,23 @@ impl VideoCache {
             .videos
             .get_mut(&id)
             .ok_or_else(|| VideoCommandError::SessionNotOpen { id: id.get() })?;
-        let manifest = video
-            .parked
-            .take()
-            .ok_or_else(|| VideoCommandError::SessionNotOpen { id: id.get() })?;
-        video.parked = Some(update(manifest));
-        Ok(())
+        match &mut video.attachment {
+            VideoSessionAttachment::Parked(manifest) => {
+                let updated = update(manifest.clone());
+                *manifest = updated;
+                Ok(())
+            }
+            VideoSessionAttachment::Active(_) | VideoSessionAttachment::Failed { .. } => {
+                Err(VideoCommandError::SessionNotOpen { id: id.get() })
+            }
+        }
     }
 
     pub fn process_pending(
         &mut self,
         request: neomacs_video::VideoServiceRequest,
     ) -> &VideoServiceResult {
-        let needs_system = self
-            .videos
-            .values()
-            .any(|video| video.native_id.is_some() || video.parked.is_some());
+        let needs_system = self.videos.values().any(CachedVideo::needs_system_service);
         if !needs_system {
             return &self.last_service;
         }
@@ -1132,7 +1215,7 @@ impl VideoCache {
             if let Some(native_id) = self
                 .videos
                 .get(&external_id)
-                .and_then(|video| video.native_id)
+                .and_then(CachedVideo::native_id)
             {
                 native_request.set_presentation_target(native_id.protocol(), target);
             }
@@ -1201,32 +1284,21 @@ impl VideoCache {
         system: &mut VideoSystem,
         external_id: VideoId,
     ) -> Result<(), VideoCommandError> {
-        if let Some(native_id) = self
-            .videos
-            .get(&external_id)
-            .and_then(|video| video.native_id)
-        {
-            return system
-                .set_presentation(native_id.protocol(), PresentationVisibility::Presented);
-        }
-
-        let Some(manifest) = self
-            .videos
-            .get_mut(&external_id)
-            .and_then(|video| video.parked.take())
-        else {
-            return Ok(());
+        let manifest = match self.videos.get(&external_id).map(|video| &video.attachment) {
+            Some(VideoSessionAttachment::Active(native_id)) => {
+                return system
+                    .set_presentation(native_id.protocol(), PresentationVisibility::Presented);
+            }
+            Some(VideoSessionAttachment::Parked(manifest)) => manifest.clone(),
+            Some(VideoSessionAttachment::Failed { .. }) | None => return Ok(()),
         };
         let native_id = self.allocate_native_id();
         let native_manifest = manifest
             .clone()
             .with_presentation(PresentationVisibility::Presented);
         if let Err(error) = system.open_from_manifest(native_id.protocol(), &native_manifest) {
-            self.videos
-                .get_mut(&external_id)
-                .expect("parked video remains registered")
-                .parked = Some(manifest);
-            return Err(error);
+            self.record_terminal_failure(external_id, error, Some(manifest), false);
+            return Ok(());
         }
 
         self.native_to_video.insert(native_id, external_id);
@@ -1234,9 +1306,8 @@ impl VideoCache {
             .videos
             .get_mut(&external_id)
             .expect("resumed video remains registered");
-        video.native_id = Some(native_id);
+        video.attachment = VideoSessionAttachment::Active(native_id);
         video.state = VideoState::Loading;
-        video.failure = None;
         self.terminal_diagnostics.remove(&external_id);
         Ok(())
     }
@@ -1249,7 +1320,7 @@ impl VideoCache {
         let Some(native_id) = self
             .videos
             .get(&external_id)
-            .and_then(|video| video.native_id)
+            .and_then(CachedVideo::native_id)
         else {
             return Ok(());
         };
@@ -1265,16 +1336,47 @@ impl VideoCache {
                     .into_manifest()
                     .with_presentation(PresentationVisibility::Hidden)
             });
+        let failed_diagnostic = if manifest.is_none() {
+            system
+                .diagnostics()
+                .sessions
+                .into_iter()
+                .find(|session| session.id == native_id.protocol())
+        } else {
+            None
+        };
         let close_result = system.command(VideoCommand::Close {
             id: native_id.protocol(),
         });
         self.native_to_video.remove(&native_id);
-        if let Some(video) = self.videos.get_mut(&external_id) {
-            video.native_id = None;
-            video.parked = manifest;
+        match manifest {
+            Some(manifest) => {
+                if let Some(video) = self.videos.get_mut(&external_id) {
+                    video.attachment = VideoSessionAttachment::Parked(manifest);
+                }
+                visibility_result.and(close_result)
+            }
+            None => {
+                let error = failed_diagnostic
+                    .and_then(|mut diagnostic| {
+                        let error = diagnostic.terminal_error.clone();
+                        diagnostic.id = external_id;
+                        diagnostic.state = VideoSessionState::Failed;
+                        diagnostic.presentation_counts = self.presentation.counts(external_id);
+                        diagnostic.presentation_timing = self.presentation.timing(external_id);
+                        diagnostic.gpu_timing = self.presentation.gpu_timing(external_id);
+                        self.terminal_diagnostics.insert(external_id, diagnostic);
+                        error
+                    })
+                    .or_else(|| visibility_result.err())
+                    .or_else(|| close_result.err())
+                    .unwrap_or_else(|| {
+                        VideoCommandError::from("native video backend entered failed state")
+                    });
+                self.record_terminal_failure(external_id, error, None, false);
+                Ok(())
+            }
         }
-
-        visibility_result.and(close_result)
     }
 
     pub fn last_service(&self) -> &VideoServiceResult {
@@ -1309,7 +1411,7 @@ impl VideoCache {
                 .filter(|(id, _)| {
                     self.videos
                         .get(id)
-                        .is_some_and(|video| video.native_id.is_none())
+                        .is_some_and(|video| video.native_id().is_none())
                 })
                 .map(|(_, session)| session.clone()),
         );
@@ -1319,6 +1421,12 @@ impl VideoCache {
 
     pub fn drain_accounting(&mut self) -> Vec<crate::media_budget::MediaAccounting> {
         std::mem::take(&mut self.accounting)
+    }
+
+    /// Drain newly entered terminal video failures for delivery to the
+    /// evaluator. Each session failure is emitted at most once.
+    pub fn drain_failure_notifications(&mut self) -> Vec<VideoFailureNotification> {
+        std::mem::take(&mut self.pending_failure_notifications)
     }
 
     pub fn recovery_manifests(&self) -> Vec<VideoRecoveryManifest> {
@@ -1342,7 +1450,7 @@ impl VideoCache {
         manifests.extend(self.videos.values().filter_map(|video| {
             Some(VideoRecoveryManifest {
                 id: video.id,
-                playback: video.parked.clone()?,
+                playback: video.recovery_manifest()?.clone(),
                 state: video.state,
             })
         }));
@@ -1358,6 +1466,7 @@ impl VideoCache {
             Err(message) => {
                 for manifest in manifests {
                     let external_id = manifest.id();
+                    let error = VideoCommandError::from(message.clone());
                     self.next_id = self.next_id.max(external_id.get().saturating_add(1));
                     self.videos.insert(
                         external_id,
@@ -1367,12 +1476,13 @@ impl VideoCache {
                             height: 0,
                             state: VideoState::Error,
                             frame_count: 0,
-                            failure: None,
-                            native_id: None,
-                            parked: Some(manifest.playback),
+                            attachment: VideoSessionAttachment::Failed {
+                                error: error.clone(),
+                                recovery: Some(manifest.playback.clone()),
+                            },
                         },
                     );
-                    self.handle_operation_error(external_id, message.clone().into());
+                    self.record_terminal_failure(external_id, error, Some(manifest.playback), true);
                 }
                 return;
             }
@@ -1391,9 +1501,7 @@ impl VideoCache {
                     height: 0,
                     state: manifest.state,
                     frame_count: 0,
-                    failure: None,
-                    native_id: None,
-                    parked: Some(manifest.playback),
+                    attachment: VideoSessionAttachment::Parked(manifest.playback),
                 },
             );
             if is_presented && let Err(error) = self.resume_presented(&mut system, external_id) {
@@ -1500,39 +1608,62 @@ impl VideoCache {
         if self.native_to_video.get(&native_id) == Some(&id) {
             self.native_to_video.remove(&native_id);
         }
-        if let Some(video) = self.videos.get_mut(&id)
-            && video.native_id == Some(native_id)
-        {
-            video.native_id = None;
-            video.parked = None;
+        let matches_active = self
+            .videos
+            .get(&id)
+            .is_some_and(|video| video.native_id() == Some(native_id));
+        if matches_active {
+            self.record_terminal_failure(id, error, None, false);
+        } else {
+            self.handle_operation_error(id, error);
         }
-        self.handle_operation_error(id, error);
     }
 
     fn handle_operation_error(&mut self, id: VideoId, error: VideoCommandError) {
-        let is_attached = self
+        if let Some(video) = self.videos.get(&id) {
+            if video.native_id().is_some() {
+                tracing::error!(
+                    video_id = id.get(),
+                    %error,
+                    "video command failed; native session remains active"
+                );
+                return;
+            }
+            if video.is_failed() {
+                tracing::debug!(
+                    video_id = id.get(),
+                    %error,
+                    "preserving original terminal failure for already-failed video session"
+                );
+                return;
+            }
+        }
+
+        let recovery = self
             .videos
             .get(&id)
-            .is_some_and(|video| video.native_id.is_some());
-        if is_attached {
-            tracing::error!(
+            .and_then(CachedVideo::recovery_manifest)
+            .cloned();
+        self.record_terminal_failure(id, error, recovery, false);
+    }
+
+    fn record_terminal_failure(
+        &mut self,
+        id: VideoId,
+        error: VideoCommandError,
+        recovery: Option<PlaybackRecoveryManifest>,
+        newly_constructed: bool,
+    ) {
+        let already_failed =
+            !newly_constructed && self.videos.get(&id).is_some_and(CachedVideo::is_failed);
+        if already_failed {
+            tracing::debug!(
                 video_id = id.get(),
                 %error,
-                "video command failed; native session remains active"
+                "preserving original terminal failure for already-failed video session"
             );
             return;
         }
-
-        self.record_terminal_failure(id, error);
-    }
-
-    fn record_terminal_failure(&mut self, id: VideoId, error: VideoCommandError) {
-        debug_assert!(
-            self.videos
-                .get(&id)
-                .is_none_or(|video| video.native_id.is_none()),
-            "terminal video failure must detach its native incarnation first"
-        );
         let presentation_counts = self.presentation.counts(id);
         let presentation_timing = self.presentation.timing(id);
         let gpu_timing = self.presentation.gpu_timing(id);
@@ -1569,9 +1700,14 @@ impl VideoCache {
         if !already_diagnosed {
             tracing::error!(video_id = id.get(), %error, "video playback failed");
         }
+        self.pending_failure_notifications
+            .push(VideoFailureNotification {
+                id,
+                error: error.clone(),
+            });
         if let Some(video) = self.videos.get_mut(&id) {
             video.state = VideoState::Error;
-            video.failure = Some(error);
+            video.attachment = VideoSessionAttachment::Failed { error, recovery };
         }
     }
 

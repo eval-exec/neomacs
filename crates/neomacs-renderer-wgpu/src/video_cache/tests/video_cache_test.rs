@@ -1,6 +1,7 @@
 use super::{
-    CachedVideo, NativeVideoSessionId, VideoCache, VideoChannelPreparation, VideoGpuAccounting,
-    VideoGpuAccountingChange, VideoState, VideoSystemState, video_channel_preparation,
+    CachedVideo, NativeVideoSessionId, VideoCache, VideoChannelPreparation,
+    VideoFailureNotification, VideoGpuAccounting, VideoGpuAccountingChange, VideoSessionAttachment,
+    VideoState, VideoSystemState, video_channel_preparation,
 };
 use neomacs_display_protocol::types::VideoId;
 use neomacs_video::{
@@ -89,6 +90,7 @@ fn absent_optional_backend_is_logged_once_across_media_requests() {
         gpu_accounting: VideoGpuAccounting::default(),
         presentation: Default::default(),
         terminal_diagnostics: HashMap::new(),
+        pending_failure_notifications: Vec::new(),
         last_service: Default::default(),
     };
 
@@ -309,18 +311,17 @@ fn delayed_gpu_completion_cannot_recreate_a_removed_video_entry() {
                 height: 1080,
                 state: VideoState::Playing,
                 frame_count: 3,
-                failure: None,
-                native_id: None,
-                parked: None,
+                attachment: VideoSessionAttachment::Active(NativeVideoSessionId(VideoId::new(1))),
             },
         )]),
         next_id: 9,
-        next_native_id: 1,
+        next_native_id: 2,
         native_to_video: HashMap::new(),
         accounting: Vec::new(),
         gpu_accounting: VideoGpuAccounting::default(),
         presentation: Default::default(),
         terminal_diagnostics: HashMap::new(),
+        pending_failure_notifications: Vec::new(),
         last_service: Default::default(),
     };
 
@@ -346,9 +347,7 @@ fn reopening_stable_session_detaches_the_previous_native_incarnation() {
                 height: 1080,
                 state: VideoState::Playing,
                 frame_count: 3,
-                failure: None,
-                native_id: Some(previous_native),
-                parked: None,
+                attachment: VideoSessionAttachment::Active(previous_native),
             },
         )]),
         next_id: 8,
@@ -358,6 +357,7 @@ fn reopening_stable_session_detaches_the_previous_native_incarnation() {
         gpu_accounting: VideoGpuAccounting::default(),
         presentation: Default::default(),
         terminal_diagnostics: HashMap::new(),
+        pending_failure_notifications: Vec::new(),
         last_service: Default::default(),
     };
 
@@ -392,9 +392,7 @@ fn terminal_failure_detaches_the_ephemeral_native_incarnation() {
                 height: 1080,
                 state: VideoState::Playing,
                 frame_count: 3,
-                failure: None,
-                native_id: Some(native),
-                parked: None,
+                attachment: VideoSessionAttachment::Active(native),
             },
         )]),
         next_id: 8,
@@ -404,6 +402,7 @@ fn terminal_failure_detaches_the_ephemeral_native_incarnation() {
         gpu_accounting: VideoGpuAccounting::default(),
         presentation: Default::default(),
         terminal_diagnostics: HashMap::new(),
+        pending_failure_notifications: Vec::new(),
         last_service: Default::default(),
     };
 
@@ -411,8 +410,8 @@ fn terminal_failure_detaches_the_ephemeral_native_incarnation() {
 
     let video = &cache.videos[&stable];
     assert_eq!(video.state, VideoState::Error);
-    assert_eq!(video.native_id, None);
-    assert_eq!(video.parked, None);
+    assert_eq!(video.native_id(), None);
+    assert_eq!(video.recovery_manifest(), None);
     assert!(!cache.native_to_video.contains_key(&native));
 
     let diagnostics = cache
@@ -448,9 +447,7 @@ fn active_session_command_failure_does_not_create_a_terminal_tombstone() {
                 height: 1080,
                 state: VideoState::Playing,
                 frame_count: 3,
-                failure: None,
-                native_id: Some(native),
-                parked: None,
+                attachment: VideoSessionAttachment::Active(native),
             },
         )]),
         next_id: 8,
@@ -460,12 +457,13 @@ fn active_session_command_failure_does_not_create_a_terminal_tombstone() {
         gpu_accounting: VideoGpuAccounting::default(),
         presentation: Default::default(),
         terminal_diagnostics: HashMap::new(),
+        pending_failure_notifications: Vec::new(),
         last_service: Default::default(),
     };
 
     cache.handle_operation_error(stable, "command failed".into());
 
-    assert_eq!(cache.videos[&stable].native_id, Some(native));
+    assert_eq!(cache.videos[&stable].native_id(), Some(native));
     assert_eq!(cache.videos[&stable].state, VideoState::Playing);
     assert_eq!(cache.videos[&stable].failure(), None);
     assert!(
@@ -490,9 +488,7 @@ fn typed_missing_plugin_failure_survives_the_renderer_cache_boundary() {
                 height: 0,
                 state: VideoState::Loading,
                 frame_count: 0,
-                failure: None,
-                native_id: Some(native),
-                parked: None,
+                attachment: VideoSessionAttachment::Active(native),
             },
         )]),
         next_id: 8,
@@ -502,6 +498,7 @@ fn typed_missing_plugin_failure_survives_the_renderer_cache_boundary() {
         gpu_accounting: VideoGpuAccounting::default(),
         presentation: Default::default(),
         terminal_diagnostics: HashMap::new(),
+        pending_failure_notifications: Vec::new(),
         last_service: Default::default(),
     };
     let failure = VideoCommandError::MissingPlugins {
@@ -516,4 +513,102 @@ fn typed_missing_plugin_failure_survives_the_renderer_cache_boundary() {
     cache.detach_failed_native_session(stable, native, failure.clone());
 
     assert_eq!(cache.get(stable.get()).unwrap().failure(), Some(&failure));
+}
+
+#[test]
+fn follow_up_commands_on_failed_session_preserve_root_cause_and_emit_once() {
+    let stable = VideoId::new(11);
+    let native = NativeVideoSessionId(VideoId::new(51));
+    let mut cache = VideoCache {
+        sampling: None,
+        channel_targets: None,
+        system: VideoSystemState::unavailable("test fixture"),
+        videos: HashMap::from([(
+            stable,
+            CachedVideo {
+                id: stable,
+                width: 0,
+                height: 0,
+                state: VideoState::Loading,
+                frame_count: 0,
+                attachment: VideoSessionAttachment::Active(native),
+            },
+        )]),
+        next_id: 12,
+        next_native_id: 52,
+        native_to_video: HashMap::from([(native, stable)]),
+        accounting: Vec::new(),
+        gpu_accounting: VideoGpuAccounting::default(),
+        presentation: Default::default(),
+        terminal_diagnostics: HashMap::new(),
+        pending_failure_notifications: Vec::new(),
+        last_service: Default::default(),
+    };
+    let root_cause = VideoCommandError::from("GStreamer not-negotiated (-4)");
+
+    cache.detach_failed_native_session(stable, native, root_cause.clone());
+    assert_eq!(
+        cache.drain_failure_notifications(),
+        vec![VideoFailureNotification {
+            id: stable,
+            error: root_cause.clone(),
+        }]
+    );
+
+    // Follow-up playback commands on the already-failed session must neither
+    // overwrite the root cause with `SessionNotOpen` nor re-emit failures.
+    cache.pause(stable.get());
+    cache.play(stable.get());
+    cache.stop(stable.get());
+    cache.set_loop(stable.get(), -1);
+
+    assert_eq!(
+        cache.get(stable.get()).unwrap().failure(),
+        Some(&root_cause)
+    );
+    let diagnostics = cache
+        .diagnostics()
+        .expect("failed session remains diagnosable");
+    assert_eq!(diagnostics.sessions.len(), 1);
+    assert_eq!(diagnostics.sessions[0].terminal_error, Some(root_cause));
+    assert!(
+        cache.drain_failure_notifications().is_empty(),
+        "follow-up commands on a failed session must not emit duplicate failure events"
+    );
+}
+
+#[test]
+fn closing_a_failed_session_clears_undrained_failure_notifications() {
+    let stable = VideoId::new(12);
+    let native = NativeVideoSessionId(VideoId::new(52));
+    let mut cache = VideoCache {
+        sampling: None,
+        channel_targets: None,
+        system: VideoSystemState::unavailable("test fixture"),
+        videos: HashMap::from([(
+            stable,
+            CachedVideo {
+                id: stable,
+                width: 0,
+                height: 0,
+                state: VideoState::Loading,
+                frame_count: 0,
+                attachment: VideoSessionAttachment::Active(native),
+            },
+        )]),
+        next_id: 13,
+        next_native_id: 53,
+        native_to_video: HashMap::from([(native, stable)]),
+        accounting: Vec::new(),
+        gpu_accounting: VideoGpuAccounting::default(),
+        presentation: Default::default(),
+        terminal_diagnostics: HashMap::new(),
+        pending_failure_notifications: Vec::new(),
+        last_service: Default::default(),
+    };
+
+    cache.detach_failed_native_session(stable, native, "decoder failed".into());
+    cache.close(stable);
+
+    assert!(cache.drain_failure_notifications().is_empty());
 }
