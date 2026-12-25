@@ -2175,7 +2175,7 @@ fn transparent_face_bg_uses_frame_background_for_coverage_blending() {
             let p = pxb(&rgba, x, y);
             for c in 0..3 {
                 assert!(
-                    p[c] + 2 >= bg_px[c],
+                    p[c].saturating_add(2) >= bg_px[c],
                     "pixel ({x},{y}) channel {c} darkened below frame background ({p:?} < {bg_px:?}); transparent face bg leaked black into coverage blend"
                 );
             }
