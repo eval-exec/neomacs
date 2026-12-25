@@ -2931,3 +2931,76 @@ fn slice_byte_range_rebases_onto_buffer_origin_and_buffer_search_success_preserv
         ))
     );
 }
+
+/// `set-fontset-font` matches each font name against every
+/// `font-encoding-alist` pattern in turn, so the compiled-pattern cache sees
+/// a cyclic walk over a full cache. Every lookup of that walk must be served
+/// by the first compilation, and the cache must still evict the least
+/// recently used pattern, not the most recent.
+#[test]
+fn a_cyclic_walk_over_a_full_lisp_pattern_cache_reuses_every_compilation() {
+    crate::test_utils::init_test_tracing();
+    clear_regex_caches();
+    let compile = |pattern: &LispString, case_fold: bool| {
+        compile_lisp_pattern_with_posix_translation(
+            pattern,
+            case_fold,
+            false,
+            true,
+            None,
+            &DefaultSyntaxLookup,
+        )
+        .unwrap()
+    };
+    let patterns: Vec<LispString> = (0..LISP_REGEX_PATTERN_CACHE_SIZE)
+        .map(|n| LispString::from_utf8(&format!("-iso8859-{n}\\'")))
+        .collect();
+    let first: Vec<_> = patterns.iter().map(|p| compile(p, true)).collect();
+    for _ in 0..3 {
+        for (pattern, compiled) in patterns.iter().zip(&first) {
+            assert!(Rc::ptr_eq(&compile(pattern, true), compiled), "{pattern:?}");
+        }
+    }
+    // Case folding is part of the identity: a case-sensitive request is a
+    // new compilation, which evicts the oldest entry, the walk's first, and
+    // which serves the next case-sensitive request.
+    let sensitive = compile(&patterns[5], false);
+    assert!(!Rc::ptr_eq(&sensitive, &first[5]));
+    assert!(Rc::ptr_eq(&compile(&patterns[5], false), &sensitive));
+    assert!(Rc::ptr_eq(&compile(&patterns[5], true), &first[5]));
+    assert!(Rc::ptr_eq(&compile(&patterns[1], true), &first[1]));
+    assert!(!Rc::ptr_eq(&compile(&patterns[0], true), &first[0]));
+    LISP_REGEX_PATTERN_CACHE
+        .with(|cache| assert_eq!(cache.borrow().len(), LISP_REGEX_PATTERN_CACHE_SIZE));
+}
+
+/// The search-pattern cache keeps the same contract as the Lisp one.
+#[test]
+fn a_cyclic_walk_over_a_full_search_pattern_cache_reuses_every_compilation() {
+    crate::test_utils::init_test_tracing();
+    clear_regex_caches();
+    let compile = |pattern: &LispString| match compile_search_pattern_with_posix(
+        pattern,
+        false,
+        false,
+        &DefaultSyntaxLookup,
+    )
+    .unwrap()
+    {
+        CompiledSearchPattern::Emacs(compiled) => compiled,
+        CompiledSearchPattern::Literal(_) => panic!("{pattern:?} compiled to a literal"),
+    };
+    let patterns: Vec<LispString> = (0..SEARCH_PATTERN_CACHE_SIZE)
+        .map(|n| LispString::from_utf8(&format!("^[a-z]+-{n}$")))
+        .collect();
+    let first: Vec<_> = patterns.iter().map(compile).collect();
+    for _ in 0..3 {
+        for (pattern, compiled) in patterns.iter().zip(&first) {
+            assert!(Rc::ptr_eq(&compile(pattern), compiled), "{pattern:?}");
+        }
+    }
+    // A new pattern evicts the oldest entry, the walk's first.
+    compile(&LispString::from_utf8("^extra$"));
+    assert!(Rc::ptr_eq(&compile(&patterns[1]), &first[1]));
+    assert!(!Rc::ptr_eq(&compile(&patterns[0]), &first[0]));
+}

@@ -31,6 +31,7 @@ bitflags.workspace = true
 encoding_rs.workspace = true
 enumflags2.workspace = true
 flate2.workspace = true
+hashbrown.workspace = true
 htmlize.workspace = true
 itoa.workspace = true
 libc.workspace = true

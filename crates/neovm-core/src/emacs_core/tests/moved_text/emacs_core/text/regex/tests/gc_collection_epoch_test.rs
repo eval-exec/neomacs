@@ -316,7 +316,7 @@ impl WarmRegexCaches {
         // Check membership before a lookup could read a reclaimed table.
         assert!(
             SEARCH_PATTERN_CACHE.with(|cache| cache.borrow().iter().any(|entry| {
-                matches!(&entry.5, CompiledSearchPattern::Emacs(cp) if Rc::ptr_eq(cp, &self.search))
+                matches!(entry.value(), CompiledSearchPattern::Emacs(cp) if Rc::ptr_eq(cp, &self.search))
             })),
             "owning-thread collection discarded the search-pattern entry"
         );
@@ -325,7 +325,7 @@ impl WarmRegexCaches {
                 LISP_REGEX_PATTERN_CACHE.with(|cache| cache
                     .borrow()
                     .iter()
-                    .any(|entry| Rc::ptr_eq(entry.compiled(), original))),
+                    .any(|entry| Rc::ptr_eq(entry.value(), original))),
                 "owning-thread collection discarded a Lisp-regexp entry"
             );
         }
@@ -481,15 +481,8 @@ fn assert_foreign_in_progress_activation_clears(phase: ForeignCollectionPhase) {
 /// conditions while Context stays on the thread that constructs it.
 #[must_use]
 pub(super) struct UncoveredRegexCaches {
-    _search: neovm_value::tls_scope::TlsScope<
-        Vec<SearchPatternCacheEntry>,
-        RefCell<Vec<SearchPatternCacheEntry>>,
-    >,
-    #[allow(clippy::vec_box)] // same address-stable MRU representation as TLS
-    _lisp: neovm_value::tls_scope::TlsScope<
-        Vec<Box<LispRegexPatternCacheEntry>>,
-        RefCell<Vec<Box<LispRegexPatternCacheEntry>>>,
-    >,
+    _search: neovm_value::tls_scope::TlsScope<SearchPatternCache, RefCell<SearchPatternCache>>,
+    _lisp: neovm_value::tls_scope::TlsScope<LispRegexPatternCache, RefCell<LispRegexPatternCache>>,
     _literal: neovm_value::tls_scope::TlsScope<
         Option<(usize, Rc<CaseTranslation>)>,
         RefCell<Option<(usize, Rc<CaseTranslation>)>>,
@@ -502,8 +495,8 @@ impl UncoveredRegexCaches {
     pub(super) fn take() -> Self {
         use neovm_value::tls_scope::TlsScope;
         Self {
-            _search: TlsScope::new(&SEARCH_PATTERN_CACHE, Vec::new()),
-            _lisp: TlsScope::new(&LISP_REGEX_PATTERN_CACHE, Vec::new()),
+            _search: TlsScope::new(&SEARCH_PATTERN_CACHE, SearchPatternCache::new()),
+            _lisp: TlsScope::new(&LISP_REGEX_PATTERN_CACHE, LispRegexPatternCache::new()),
             _literal: TlsScope::new(&LITERAL_TRT_CACHE, None),
             _heap: TlsScope::restore(&REGEX_CACHE_HEAP, REGEX_CACHE_HEAP.with(Cell::get)),
             _collection_epoch: TlsScope::restore(
