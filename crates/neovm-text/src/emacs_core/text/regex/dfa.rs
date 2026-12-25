@@ -1491,6 +1491,34 @@ struct StateKey {
     prev: Facts,
 }
 
+/// What a state's closure at the end of the text answers, learned the first
+/// time a candidate reaches the end in that state (see
+/// [`ExistenceDfa::accepts_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndAcceptance {
+    Unlearned,
+    Accepts,
+    Rejects,
+}
+
+impl EndAcceptance {
+    fn learned(self) -> Option<bool> {
+        match self {
+            Self::Unlearned => None,
+            Self::Accepts => Some(true),
+            Self::Rejects => Some(false),
+        }
+    }
+
+    fn of(accepts: bool) -> Self {
+        if accepts {
+            Self::Accepts
+        } else {
+            Self::Rejects
+        }
+    }
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 /// Counters of one DFA (reported under `NEOVM_REGEX_DFA_STATS`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1510,6 +1538,9 @@ pub(crate) struct DfaCounters {
     /// Candidates left to the matcher because the DFA would have read syntax
     /// at or past the lazy `syntax-propertize` frontier.
     pub(crate) frontier_unknown: u64,
+    /// Closures computed at the end of the text: the first visit of a state
+    /// there, and every visit the state's cached acceptance cannot answer.
+    pub(crate) end_closures: u64,
 }
 #[cfg(any(test, feature = "test-support"))]
 /// Counters of one DFA (reported under `NEOVM_REGEX_DFA_STATS`).
@@ -1530,6 +1561,9 @@ pub struct DfaCounters {
     /// Candidates left to the matcher because the DFA would have read syntax
     /// at or past the lazy `syntax-propertize` frontier.
     pub(crate) frontier_unknown: u64,
+    /// Closures computed at the end of the text: the first visit of a state
+    /// there, and every visit the state's cached acceptance cannot answer.
+    pub(crate) end_closures: u64,
 }
 
 impl DfaCounters {
@@ -1581,6 +1615,13 @@ impl DfaCounters {
     /// Copied `frontier_unknown` counter (VIS read arm, lead #1052).
     pub(crate) fn frontier_unknown_for_test(&self) -> u64 {
         self.frontier_unknown
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    /// Copied `end_closures` counter.
+    pub(crate) fn end_closures_for_test(&self) -> u64 {
+        self.end_closures
     }
 }
 
@@ -1639,6 +1680,8 @@ pub(crate) struct ExistenceDfa {
     stride_shift: u32,
     trans: Vec<u32>,
     states: Vec<StateKey>,
+    /// Per state index, its closure's answer at the end of the text.
+    end_acceptance: Vec<EndAcceptance>,
     state_ids: FxHashMap<StateKey, u32>,
     /// Start state index + 1 per previous-character facts (0: not built).
     start: [u32; 32],
@@ -1667,6 +1710,8 @@ pub struct ExistenceDfa {
     pub(crate) stride_shift: u32,
     pub(crate) trans: Vec<u32>,
     states: Vec<StateKey>,
+    /// Per state index, its closure's answer at the end of the text.
+    end_acceptance: Vec<EndAcceptance>,
     state_ids: FxHashMap<StateKey, u32>,
     /// Start state index + 1 per previous-character facts (0: not built).
     pub(crate) start: [u32; 32],
@@ -1729,6 +1774,7 @@ impl ExistenceDfa {
             stride_shift: MIN_STRIDE_SHIFT,
             trans: Vec::new(),
             states: Vec::new(),
+            end_acceptance: Vec::new(),
             state_ids: FxHashMap::default(),
             start: [0; 32],
             scratch: ClosureScratch::default(),
@@ -1803,6 +1849,7 @@ impl ExistenceDfa {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn clear_states(&mut self) {
         self.states.clear();
+        self.end_acceptance.clear();
         self.state_ids.clear();
         self.trans.clear();
         self.trans.resize(self.stride(), UNKNOWN);
@@ -1848,6 +1895,7 @@ impl ExistenceDfa {
         let index = self.states.len() as u32;
         self.memory += key.kernel.len() * 4 + 48 + self.stride() * 4;
         self.states.push(key.clone());
+        self.end_acceptance.push(EndAcceptance::Unlearned);
         self.state_ids.insert(key, index);
         self.trans.resize(self.trans.len() + self.stride(), UNKNOWN);
         self.counters.states += 1;
@@ -1885,6 +1933,17 @@ impl ExistenceDfa {
     #[inline]
     fn prev_reads_syntax(&self) -> bool {
         self.prev_mask.0 & !(Facts::EDGE.0 | Facts::NEWLINE.0) != 0
+    }
+
+    /// Whether consuming the character at `at.d` enters a state marked
+    /// [`Facts::NON_HEAD_PREV`]: it begins with a continuation byte, and
+    /// some assertion reads the previous character's syntax.  The mark is a
+    /// fact of the text, not of the character's class, so such a transition
+    /// is never read from or written to the cache: an entry learned on a
+    /// head character of the same class would enter the unmarked state.
+    #[inline]
+    fn enters_non_head_prev<H: Haystack + ?Sized>(&self, at: &Place<'_, H>) -> bool {
+        self.prev_reads_syntax() && at.target_multibyte && (at.text.byte(at.d) & 0xC0) == 0x80
     }
 
     /// Compute the transition out of the state at `row` on the character of
@@ -1934,10 +1993,7 @@ impl ExistenceDfa {
                 // `!CHAR_HEAD_P`), so the facts carried here do not decide
                 // what a closure reads.  Mark the state, keeping every
                 // transition out of it out of the cache.
-                if self.prev_reads_syntax()
-                    && at.target_multibyte
-                    && (at.text.byte(at.d) & 0xC0) == 0x80
-                {
+                if self.enters_non_head_prev(at) {
                     facts = facts | Facts::NON_HEAD_PREV;
                 }
                 self.intern_state(&next, facts)
@@ -1970,8 +2026,18 @@ impl ExistenceDfa {
     }
 
     /// Whether the state at `row`, at `at` (the match stop), accepts.
+    ///
+    /// At the end of the text the answer is learned once per state, as a
+    /// transition is learned once per (state, class). There is no next
+    /// character there, so the closure's assertions read only what the
+    /// state's previous-character facts decide, except where
+    /// [`Self::end_decided_by_state`] says otherwise.
     fn accepts_at<H: Haystack + ?Sized>(&mut self, row: u32, at: &Place<'_, H>) -> bool {
         let index = self.index_of(row) as usize;
+        let decided = self.end_decided_by_state(index, at);
+        if decided && let Some(accepts) = self.end_acceptance[index].learned() {
+            return accepts;
+        }
         let mut positions = std::mem::take(&mut self.positions);
         positions.clear();
         let accept = self.nfa.closure(
@@ -1981,7 +2047,29 @@ impl ExistenceDfa {
             &mut positions,
         );
         self.positions = positions;
+        if at.d == at.text.len() {
+            self.counters.end_closures += 1;
+        }
+        if decided {
+            self.end_acceptance[index] = EndAcceptance::of(accept);
+        }
         accept
+    }
+
+    /// Whether the closure of the state at `index` at `at` is a function of
+    /// the state alone. It is at the end of the text, where `$` and `\'`
+    /// hold and a boundary assertion reads only the previous character,
+    /// whose syntax the state's previous-character facts carry -- read at
+    /// its position where `syntax-table` properties apply, as for a cached
+    /// transition -- unless:
+    ///
+    /// * the pattern tests point (`\=`), which may or may not be there;
+    /// * the previous character begins with a continuation byte
+    ///   ([`Facts::NON_HEAD_PREV`]), where the scan reads an earlier one.
+    fn end_decided_by_state<H: Haystack + ?Sized>(&self, index: usize, at: &Place<'_, H>) -> bool {
+        at.d == at.text.len()
+            && !self.has_at_dot
+            && !self.states[index].prev.contains(Facts::NON_HEAD_PREV)
     }
 
     /// Can a match of `pattern` start at `p` and end by `stop`?  The same
@@ -2736,11 +2824,11 @@ impl ExistenceDfa {
         // are what that lookup answers there.  A cached transition stays a
         // function of (state, class): the assertions it evaluated read only
         // the facts both carry, and a class read at a position is interned
-        // like any other.  Two kinds never enter the cache: pair-dependent
-        // ones, and transitions out of a state whose previous character
-        // begins with a continuation byte (`NON_HEAD_PREV`), because the
-        // previous-character scan at a later position crosses that byte and
-        // reads an earlier character instead.
+        // like any other.  Three kinds never enter the cache: pair-dependent
+        // ones, transitions on a character that begins with a continuation
+        // byte, and transitions out of the state such a character enters
+        // (`NON_HEAD_PREV`), because the previous-character scan at a later
+        // position crosses that byte and reads an earlier character instead.
         // Preserve the existing projection: positional assertions retain the
         // original invocation plan; the base table uses physical coordinates.
         let base_syntax = MatchSyntax::physical(&base);
@@ -2844,6 +2932,8 @@ impl ExistenceDfa {
             let next = if d == special {
                 special = usize::MAX;
                 self.special_transition(row, class, &place(d))
+            } else if self.enters_non_head_prev(&place(d)) {
+                self.transition(row, class, &place(d), false)
             } else {
                 match self.trans[row as usize + class as usize] {
                     UNKNOWN => self.transition(row, class, &place(d), true),
@@ -3097,6 +3187,7 @@ pub(crate) struct DfaStats {
     pub(crate) positional_chars: u64,
     pub(crate) plain_runs: u64,
     pub(crate) frontier_unknown: u64,
+    pub(crate) end_closures: u64,
     /// Verify mode: a rejection the matcher contradicted (a missed match).
     pub(crate) verify_bad_no: u64,
     /// Verify mode: an acceptance the matcher contradicted.
@@ -3136,6 +3227,7 @@ pub struct DfaStats {
     pub(crate) positional_chars: u64,
     pub(crate) plain_runs: u64,
     pub(crate) frontier_unknown: u64,
+    pub(crate) end_closures: u64,
     /// Verify mode: a rejection the matcher contradicted (a missed match).
     pub(crate) verify_bad_no: u64,
     /// Verify mode: an acceptance the matcher contradicted.
@@ -3165,6 +3257,7 @@ thread_local! {
             positional_chars: 0,
             plain_runs: 0,
             frontier_unknown: 0,
+            end_closures: 0,
             verify_bad_no: 0,
             verify_bad_yes: 0,
         })
@@ -3425,6 +3518,7 @@ impl Drop for DfaLease<'_> {
                     positional_chars: now.positional_chars - before.positional_chars,
                     plain_runs: now.plain_runs - before.plain_runs,
                     frontier_unknown: now.frontier_unknown - before.frontier_unknown,
+                    end_closures: now.end_closures - before.end_closures,
                 }
             }
             _ => DfaCounters::default(),
@@ -3441,6 +3535,7 @@ impl Drop for DfaLease<'_> {
             s.positional_chars += delta.positional_chars;
             s.plain_runs += delta.plain_runs;
             s.frontier_unknown += delta.frontier_unknown;
+            s.end_closures += delta.end_closures;
             s.skipped += skipped;
             s.overflow_guarded += overflow_guarded;
         });

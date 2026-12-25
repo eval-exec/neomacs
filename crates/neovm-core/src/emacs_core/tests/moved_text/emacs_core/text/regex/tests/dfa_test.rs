@@ -2174,6 +2174,159 @@ fn an_earlier_verdict_does_not_poison_a_later_candidate_over_a_non_head_run() {
     }
 }
 
+/// The `NON_HEAD_PREV` mark is a fact of the text, not of a class: a
+/// character that begins with a continuation byte can share its class with a
+/// head character.  Here `\x85\x85` (one character, under a punctuation
+/// `syntax-table` property) shares the class of `.`.  A transition learned on
+/// `.` in `xa.b` enters an unmarked state, where `\B` before `b` fails; the
+/// same step in `xa\x85\x85b` must enter the marked state instead, where the
+/// previous-character scan crosses both continuation bytes, reads `a`, and
+/// `\B` holds.
+#[test]
+fn a_transition_on_a_non_head_character_is_never_read_from_the_cache() {
+    let mut compiled = regex_compile(".\\B.", false, false).unwrap();
+    compiled.target_multibyte = true;
+    let mut dfa = ExistenceDfa::new(Nfa::build(&compiled).unwrap());
+    let head = b"xa.b";
+    let non_head = b"xa\x85\x85b";
+    let property = PropertyRunLookup::new(
+        &DefaultSyntaxLookup,
+        vec![(2, 4, RunSyntax::Descriptor(SyntaxClass::Punctuation))],
+    );
+    assert!(
+        re_match(&compiled, non_head, 2, non_head.len(), &property, 0).is_some(),
+        "the matcher reads `a` before `b`"
+    );
+    for round in 0..2 {
+        check_dfa_against_matcher(&compiled, &mut dfa, head, &DefaultSyntaxLookup, "head");
+        check_dfa_against_matcher(
+            &compiled,
+            &mut dfa,
+            non_head,
+            &property,
+            &format!("non-head, round {round}"),
+        );
+    }
+}
+
+/// A state's answer at the end of the text is learned once. Font names end
+/// in their registry and `font-encoding-alist` anchors registries with `$`,
+/// so most candidates of `find_font_encoding`'s walk reach the end.
+#[test]
+fn a_states_end_of_text_answer_is_learned_once() {
+    let compiled = regex_compile("iso8859-1$", false, true).unwrap();
+    let mut dfa = ExistenceDfa::new(Nfa::build(&compiled).unwrap());
+    let texts: [&[u8]; 4] = [
+        b"dejavu sans-iso8859-1",
+        b"symbola-ISO8859-15",
+        b"x-iso8859-1",
+        b"iso8859-",
+    ];
+    let mut decided = 0;
+    for round in 0..20 {
+        for text in texts {
+            let (yes, no, unknown) = check_dfa_against_matcher(
+                &compiled,
+                &mut dfa,
+                text,
+                &DefaultSyntaxLookup,
+                &format!("round {round}"),
+            );
+            assert_eq!(unknown, 0);
+            decided += yes + no;
+        }
+    }
+    let computed = dfa.counters().end_closures_for_test();
+    let states = dfa.counters().states_for_test();
+    assert!(decided > 1_000, "{decided}");
+    assert!(
+        computed <= states,
+        "{computed} end-of-text closures for {states} states"
+    );
+}
+
+/// Every assertion the end of the text can decide, answered from one DFA
+/// across texts whose last characters differ in syntax, width and newline,
+/// with and without a `syntax-table` property on the last character: the
+/// cached answer of a state is the matcher's at every end it reaches.  The
+/// texts ending in a lone continuation byte (`\x85`) reach one state from
+/// different earlier characters, which the previous-character scan at the
+/// end reads instead (`Facts::NON_HEAD_PREV`).
+#[test]
+fn end_of_text_answers_agree_with_the_matcher_across_texts() {
+    let texts: [&[u8]; 13] = [
+        b"xa",
+        b"x a",
+        b"xa_",
+        b"xa.",
+        b"xa\n",
+        "xaé".as_bytes(),
+        "xa中".as_bytes(),
+        b"a",
+        b"",
+        b"a\x85",
+        b" \x85",
+        b"xa\x85\x85",
+        b"x \x85\x85",
+    ];
+    for source in [
+        "a\\b",
+        "a\\B",
+        "a\\>",
+        "a\\_>",
+        "a$",
+        "a\\'",
+        "\\(?:a\\|_\\)\\b",
+        "[a.]\\>\\|é$",
+        "a\\=",
+        "^$",
+        "\\`\\'",
+        ".\\>",
+        ".\\_>",
+        ".\\B",
+    ] {
+        for multibyte in [true, false] {
+            let mut compiled = regex_compile(source, false, false).unwrap();
+            compiled.target_multibyte = multibyte;
+            let Ok(nfa) = Nfa::build(&compiled) else {
+                continue;
+            };
+            let mut dfa = ExistenceDfa::new(nfa);
+            for _ in 0..2 {
+                for text in texts {
+                    let boundaries = char_boundaries(text, multibyte);
+                    let last = match boundaries.as_slice() {
+                        [.., before, end] => (*before, *end),
+                        _ => (0, 0),
+                    };
+                    let on_last = |class| {
+                        PropertyRunLookup::new(
+                            &DefaultSyntaxLookup,
+                            vec![(last.0, last.1, RunSyntax::Descriptor(class))],
+                        )
+                    };
+                    let punctuation = on_last(SyntaxClass::Punctuation);
+                    let word = on_last(SyntaxClass::Word);
+                    for (lookup, name) in [
+                        (&DefaultSyntaxLookup as &dyn SyntaxLookup, "default"),
+                        (&CustomTableLookup, "custom"),
+                        (&punctuation, "last is punctuation"),
+                        (&word, "last is word"),
+                    ] {
+                        check_dfa_against_matcher(
+                            &compiled,
+                            &mut dfa,
+                            text,
+                            lookup,
+                            &format!("{source:?} mb={multibyte} {name}"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn nfa_of(pattern: &str) -> Nfa {
     let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
     Nfa::build(&compiled).unwrap_or_else(|why| panic!("{pattern:?} is ineligible: {why:?}"))
