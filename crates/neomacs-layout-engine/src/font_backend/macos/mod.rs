@@ -604,7 +604,7 @@ impl CoreTextBackend {
             }
         }
 
-        let data = std::fs::read(path).ok()?;
+        let data = neomacs_font_materializer::FontBytes::open_file(path).ok()?;
         let face_count = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
         let (cached, selected) = if face_count == 1 {
             ttf_parser::Face::parse(&data, 0).ok()?;
@@ -614,15 +614,7 @@ impl CoreTextBackend {
             for face_index in 0..face_count {
                 let name = ttf_parser::Face::parse(&data, face_index)
                     .ok()
-                    .and_then(|face| {
-                        face.names()
-                            .into_iter()
-                            .find(|name| {
-                                name.name_id == ttf_parser::name_id::POST_SCRIPT_NAME
-                                    && name.is_unicode()
-                            })
-                            .and_then(|name| name.to_string())
-                    });
+                    .and_then(|face| postscript_name_from_face(&face));
                 if let Some(name) = name {
                     faces.insert(name, face_index);
                 }
@@ -636,6 +628,41 @@ impl CoreTextBackend {
             .insert(path.to_path_buf(), cached);
         selected
     }
+}
+
+/// Extract a face's OpenType PostScript name (`name_id == 6`) from either a
+/// Unicode record (Windows/Unicode platform) or a Macintosh Roman record
+/// (`platform_id == Macintosh`, `encoding_id == 0`).
+///
+/// Apple system font collections such as `Apple Color Emoji.ttc`,
+/// `STHeiti Light.ttc`, and several faces of `Songti.ttc` store their
+/// PostScript names exclusively in Macintosh Roman records. Missing those
+/// records caused `file_face_index_for_postscript_name` to return `None`,
+/// demoting 50–183 MiB on-disk `.ttc` files to `Locator::Native` and copying
+/// all of their tables into permanent heap `FontMemoryAsset` buffers.
+fn postscript_name_from_face(face: &ttf_parser::Face<'_>) -> Option<String> {
+    if let Some(unicode) = face
+        .names()
+        .into_iter()
+        .find(|name| name.name_id == ttf_parser::name_id::POST_SCRIPT_NAME && name.is_unicode())
+        .and_then(|name| name.to_string())
+    {
+        return Some(unicode);
+    }
+    face.names()
+        .into_iter()
+        .find(|name| {
+            name.name_id == ttf_parser::name_id::POST_SCRIPT_NAME
+                && name.platform_id == ttf_parser::PlatformId::Macintosh
+                && name.encoding_id == 0
+        })
+        .and_then(|name| {
+            if name.name.is_ascii() {
+                std::str::from_utf8(name.name).ok().map(str::to_owned)
+            } else {
+                None
+            }
+        })
 }
 
 #[cfg(test)]

@@ -983,7 +983,13 @@ impl FontFileCache {
         let num_tables = tables.len() as u16;
         let table_dir_len = 12usize + tables.len() * 16;
         let table_data_start = Self::align4(table_dir_len);
-        let mut out = vec![0u8; table_data_start];
+        let total_len: usize = table_data_start
+            + tables
+                .iter()
+                .map(|(_, table)| Self::align4(table.len()))
+                .sum::<usize>();
+        let mut out = Vec::with_capacity(total_len);
+        out.resize(table_data_start, 0);
         let mut records = Vec::with_capacity(tables.len());
 
         for (tag, table) in tables {

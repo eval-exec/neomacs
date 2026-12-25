@@ -653,3 +653,72 @@ fn a_complete_family_lists_only_its_real_faces() {
     assert_eq!(listed.len(), 4);
     assert!(listed.iter().all(|entry| !entry.contains('+')));
 }
+
+/// Regression test (#607): Apple system `.ttc` collections such as
+/// `Apple Color Emoji.ttc` (183 MiB) and `STHeiti Light.ttc` (53 MiB) store
+/// their PostScript names exclusively in Macintosh Roman (`platform_id == 1`,
+/// `encoding_id == 0`) name records. `file_face_index_for_postscript_name` must
+/// resolve those faces directly to on-disk `PlatformFontCandidateLocator::File`
+/// entries rather than falling back to `Locator::Native` and serializing
+/// hundreds of megabytes of SFNT tables into heap `FontMemoryAsset` buffers.
+#[test]
+fn macos_mac_roman_ttc_collections_resolve_as_file_locators() {
+    use crate::font_backend::{FontBackend, FontCandidateQuery, FontCandidateScope};
+    use crate::font_backend::{PlatformFontCandidateLocator, RequiredFontCoverage, TextDirection};
+
+    let backend = CoreTextBackend::default();
+    for (path, expected_faces) in [
+        (
+            "/System/Library/Fonts/Apple Color Emoji.ttc",
+            &[("AppleColorEmoji", 0u32), (".AppleColorEmojiUI", 1u32)][..],
+        ),
+        (
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            &[("STHeitiTC-Light", 0u32), ("STHeitiSC-Light", 1u32)][..],
+        ),
+    ] {
+        let path = Path::new(path);
+        if !path.exists() {
+            continue;
+        }
+        for &(ps_name, expected_index) in expected_faces {
+            assert_eq!(
+                backend.file_face_index_for_postscript_name(path, ps_name),
+                Some(expected_index),
+                "{path:?} must resolve MacRoman PostScript name {ps_name:?} to face {expected_index}"
+            );
+        }
+    }
+
+    // End-to-end check: resolving an emoji character must select a file-backed
+    // candidate rather than falling back to `Locator::Native` memory copying.
+    let emoji_query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(FontFamilyName::new("Apple Color Emoji").unwrap()),
+        required: RequiredFontCoverage::Character('⛔'),
+        charset_ranges: Vec::new(),
+        any_of_chars: None,
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        preferred_spacing: None,
+        text_direction: TextDirection::Ltr,
+        preferred_registry: None,
+    };
+    let candidates = backend.list_candidates(&emoji_query);
+    assert!(
+        !candidates.is_empty(),
+        "macOS must list Apple Color Emoji for U+26D4"
+    );
+    assert!(
+        candidates.iter().all(|candidate| matches!(
+            candidate.matched.locator,
+            PlatformFontCandidateLocator::File(_)
+        )),
+        "Apple Color Emoji candidates must stay file-backed, never Locator::Native: {:?}",
+        candidates
+            .iter()
+            .map(|c| (&c.matched.identity.postscript_name, &c.matched.locator))
+            .collect::<Vec<_>>()
+    );
+}
