@@ -1,6 +1,11 @@
 ;;; Fixed-pitch does not imply that CJK glyphs occupy one cell. -*- lexical-binding: t; -*-
 (require 'json)
 (when (display-graphic-p)
+  ;; Restrict X11 frames to Fontconfig (`ftcrhb`) so host Xvfb core XLFD fonts
+  ;; (e.g. `xfonts-base`'s 16x16 GB2312 `gb16st`) cannot bypass `FONTCONFIG_FILE`
+  ;; and steal CJK characters out of `PlemolJP Console NF`.
+  (when (eq window-system 'x)
+    (modify-frame-parameters nil '((font-backend ftcrhb))))
   (set-frame-font (font-spec :family "PlemolJP Console NF" :size 13) nil t))
 (switch-to-buffer (get-buffer-create "cjk"))
 (erase-buffer)

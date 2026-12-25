@@ -167,6 +167,22 @@ pub(crate) fn run_fresh_build_pipeline(
         ensure_binaries_exist(&paths)?;
     }
 
+    // Materialize `etc/DOC` from the built binary's compiled-in GNU 31.1
+    // section index + docstring tables before `loadup.el` calls
+    // `(Snarf-documentation "DOC")`, mirroring GNU `src/Makefile.in`'s
+    // `make-docfile` step. Byte-preserving so unchanged builds keep mtimes.
+    let doc_file_path = options.runtime_root.join("etc/DOC");
+    run_command(
+        options,
+        &options.repo_root,
+        &paths.final_bin,
+        &[
+            OsString::from("--write-doc-file"),
+            doc_file_path.as_os_str().to_os_string(),
+        ],
+        runtime_envs,
+    )?;
+
     let mut envs = runtime_envs.to_vec();
     envs.push((
         OsString::from("NEOMACS_RUNTIME_ROOT"),

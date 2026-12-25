@@ -2068,6 +2068,121 @@ fn filled_box_composite_matches_full_render_during_motion() {
     }
 }
 
+fn animated_cursor_overlaps_cell(
+    animated: Option<AnimatedCursor>,
+    cell: (u32, u32, u32, u32),
+) -> bool {
+    let Some(anim) = animated else {
+        return false;
+    };
+    let (cx, cy, cw, ch) = cell;
+    let cell_x0 = cx as f32;
+    let cell_y0 = cy as f32;
+    let cell_x1 = (cx + cw) as f32;
+    let cell_y1 = (cy + ch) as f32;
+    let (ax0, ay0, ax1, ay1) = match anim.corners {
+        Some(corners) => corners.into_iter().fold(
+            (
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ),
+            |(x0, y0, x1, y1), (px, py)| (x0.min(px), y0.min(py), x1.max(px), y1.max(py)),
+        ),
+        None => (anim.x, anim.y, anim.x + anim.width, anim.y + anim.height),
+    };
+    ax0 < cell_x1 && ax1 > cell_x0 && ay0 < cell_y1 && ay1 > cell_y0
+}
+
+fn assert_filled_box_pixels_match(
+    label: &str,
+    full: &[u8],
+    comp: &[u8],
+    cell: (u32, u32, u32, u32),
+    overlaps_cell: bool,
+) {
+    let (cx, cy, cw, ch) = cell;
+    let mut max_strict_diff = 0i32;
+    let mut max_lcd_overhang_diff = 0i32;
+    for y in 0..H {
+        for x in 0..W {
+            let a = pxb(full, x, y);
+            let b = pxb(comp, x, y);
+            let px_diff = (0..4)
+                .map(|c| (a[c] as i32 - b[c] as i32).abs())
+                .max()
+                .unwrap_or(0);
+            // Under LCD subpixel rendering (`rgba=rgb`), FreeType's 5-tap FIR
+            // filter spreads a small horizontal fringe 1px past the cell's left
+            // or right edge in the static cursorless texture. When an in-flight
+            // cursor overlaps the cell, full render switches that cell to
+            // grayscale alpha (zero FIR overhang), while the scissored cell
+            // redraw intentionally leaves adjacent columns outside `cell`
+            // untouched so neighboring glyphs are never clobbered.
+            let on_1px_lcd_overhang_strip =
+                overlaps_cell && y >= cy && y < cy + ch && (x + 1 == cx || x == cx + cw);
+            if on_1px_lcd_overhang_strip {
+                max_lcd_overhang_diff = max_lcd_overhang_diff.max(px_diff);
+            } else {
+                max_strict_diff = max_strict_diff.max(px_diff);
+            }
+        }
+    }
+    eprintln!(
+        "{label}: max_strict_diff={max_strict_diff}, max_lcd_overhang_diff={max_lcd_overhang_diff}"
+    );
+    assert!(
+        max_strict_diff <= 2,
+        "{label}: composite must match full render, max_strict_diff={max_strict_diff}"
+    );
+    assert!(
+        max_lcd_overhang_diff <= 16,
+        "{label}: 1px LCD overhang outside cell scissor diverged beyond subpixel fringe (possible black-bg halo), max_lcd_overhang_diff={max_lcd_overhang_diff}"
+    );
+}
+
+#[test]
+fn transparent_face_bg_uses_frame_background_for_coverage_blending() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    let frame = filled_box_frame();
+    h.atlas.set_current_frame_fonts(frame.font_bindings());
+    let (t, v) = make_tex(&h.renderer, "transparent-face-bg");
+    h.renderer.render_frame_glyphs(
+        &v,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let rgba = read_tex(&h.renderer, &t);
+    // `filled_box_frame` paints light grey fg (0.9) on a dark slate-blue
+    // `frame.background` (0.10, 0.12, 0.16 => sRGB ~[89, 97, 111]) with face
+    // `bg: None` (`Color::TRANSPARENT`). Every pixel of the glyph and any 1px
+    // LCD fringe must blend between `frame.background` and `fg` — never drop
+    // toward `[0, 0, 0]` as happened when `Color::TRANSPARENT` was passed as
+    // opaque coverage `bg_color`.
+    let bg_px = pxb(&rgba, 0, 0);
+    for y in 14..36 {
+        for x in 18..32 {
+            let p = pxb(&rgba, x, y);
+            for c in 0..3 {
+                assert!(
+                    p[c] + 2 >= bg_px[c],
+                    "pixel ({x},{y}) channel {c} darkened below frame background ({p:?} < {bg_px:?}); transparent face bg leaked black into coverage blend"
+                );
+            }
+        }
+    }
+}
+
 fn assert_filled_box_composite_matches_full_render(animated: Option<AnimatedCursor>) {
     let Some(mut h) = try_harness() else {
         return;
@@ -2120,6 +2235,7 @@ fn assert_filled_box_composite_matches_full_render(animated: Option<AnimatedCurs
     h.renderer
         .render_cursor_only(&vc, &frame, mapping_for(&frame, W, H), true, animated, None);
     // cursor cell = the glyph cell (20,16,10,18)
+    let cell = (20, 16, 10, 18);
     h.renderer.render_frame_cell_loaded(
         &vc,
         &frame,
@@ -2127,27 +2243,16 @@ fn assert_filled_box_composite_matches_full_render(animated: Option<AnimatedCurs
         mapping_for(&frame, W, H),
         true,
         animated,
-        (20, 16, 10, 18),
+        cell,
     );
     let comp = read_tex(&h.renderer, &tc);
 
-    let mut max_diff = 0i32;
-    for y in 0..H {
-        for x in 0..W {
-            let a = pxb(&full, x, y);
-            let b = pxb(&comp, x, y);
-            for c in 0..4 {
-                let d = (a[c] as i32 - b[c] as i32).abs();
-                if d > max_diff {
-                    max_diff = d;
-                }
-            }
-        }
-    }
-    eprintln!("filled-box composite vs full: max_diff={}", max_diff);
-    assert!(
-        max_diff <= 2,
-        "filled-box composite must match full render, max_diff={max_diff}"
+    assert_filled_box_pixels_match(
+        "filled-box composite vs full",
+        &full,
+        &comp,
+        cell,
+        animated_cursor_overlaps_cell(animated, cell),
     );
 }
 
@@ -2177,9 +2282,10 @@ fn coalesced_retained_composite_matches_full_render_and_submits_once() {
         None,
     );
     let bg = h.renderer.create_texture_bind_group(&vs);
+    let cell = (20, 16, 10, 18);
     let cells = [neomacs_renderer_wgpu::renderer::RetainedCursorCellDraw {
         mini: &frame,
-        scissor: (20, 16, 10, 18),
+        scissor: cell,
     }];
 
     for (label, cursor_visible, animated) in [
@@ -2247,19 +2353,12 @@ fn coalesced_retained_composite_matches_full_render_and_submits_once() {
         );
         let comp = read_tex(&h.renderer, &tc);
 
-        let mut max_diff = 0i32;
-        for y in 0..H {
-            for x in 0..W {
-                let a = pxb(&full, x, y);
-                let b = pxb(&comp, x, y);
-                for c in 0..4 {
-                    max_diff = max_diff.max((a[c] as i32 - b[c] as i32).abs());
-                }
-            }
-        }
-        assert!(
-            max_diff <= 2,
-            "{label}: coalesced composite must match full render, max_diff={max_diff}"
+        assert_filled_box_pixels_match(
+            label,
+            &full,
+            &comp,
+            cell,
+            cursor_visible && animated_cursor_overlaps_cell(animated, cell),
         );
     }
 

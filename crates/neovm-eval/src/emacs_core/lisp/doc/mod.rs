@@ -1157,12 +1157,17 @@ fn populate_doc_metadata_after_snarf(
             super::eval::SymbolValueLookup::Bound(val) => doc_dir_value_to_path_buf(val),
             super::eval::SymbolValueLookup::Unbound => None,
         };
-        doc_dir
+        let from_disk = doc_dir
             .map(|dir| dir.join(filename))
             .and_then(|path| std::fs::read(path).ok())
             .map(|bytes| scan_doc_build_files(&bytes))
-            .filter(|entries| !entries.is_empty())
-            .map(Value::list)
+            .filter(|entries| !entries.is_empty());
+        let entries = from_disk.unwrap_or_else(|| {
+            crate::emacs_core::doc_file::build_files()
+                .map(Value::string)
+                .collect()
+        });
+        (!entries.is_empty()).then(|| Value::list(entries))
     } else {
         None
     };
