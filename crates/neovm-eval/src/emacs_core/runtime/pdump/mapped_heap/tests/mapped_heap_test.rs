@@ -435,6 +435,58 @@ fn emits_value_fixups_for_raw_slots_that_need_runtime_remap() {
 }
 
 #[test]
+fn bool_vector_references_bake_as_relocations_not_value_fixups() {
+    use crate::emacs_core::pdump::types::{DumpHeapRef, DumpValue};
+    use neovm_value::tagged::header::{BoolVectorObj, VecLikeType};
+    let bool_vector = DumpValue::BoolVector(DumpHeapRef { index: 0 });
+    let mut tagged_heap = DumpTaggedHeap {
+        objects: vec![
+            DumpHeapObject::BoolVector {
+                nbits: 3,
+                words: vec![0b101],
+            },
+            DumpHeapObject::Vector(vec![bool_vector.clone(), bool_vector]),
+        ],
+        mapped_cons: Vec::new(),
+        mapped_floats: Vec::new(),
+        mapped_strings: Vec::new(),
+        mapped_veclikes: Vec::new(),
+        mapped_slots: Vec::new(),
+    };
+
+    let heap = extract_tagged_heap_payloads(
+        &mut tagged_heap,
+        &mut crate::emacs_core::pdump::types::DumpObarray {
+            symbols: Vec::new(),
+            global_members: Vec::new(),
+            function_unbound: Vec::new(),
+            function_epoch: 0,
+            plain_rows: None,
+        },
+    );
+
+    let span = tagged_heap.mapped_veclikes[0].expect("bool-vector span");
+    assert_eq!(span.len as usize, std::mem::size_of::<BoolVectorObj>());
+    // SAFETY: `heap.bytes` outlives the view.
+    let view = unsafe { MappedHeapView::from_slice(&heap.bytes) };
+    assert_eq!(view.veclike_type(span).unwrap(), VecLikeType::BoolVector);
+    // Both referencing words are plain relocations to the span; none is a
+    // Value-class fixup the loader would rewrite into the image every load.
+    assert!(heap.value_fixups.is_empty(), "{:?}", heap.value_fixups);
+    let slots = tagged_heap.mapped_slots[1].expect("vector slots");
+    for slot in 0..2u64 {
+        let location = slots.offset + slot * std::mem::size_of::<TaggedValue>() as u64;
+        assert!(heap.relocations.iter().any(|relocation| {
+            relocation.location_offset == location && relocation.addend == TAG_VECLIKE as u8
+        }));
+        assert_eq!(
+            read_usize(&heap.bytes, location as usize),
+            span.offset as usize
+        );
+    }
+}
+
+#[test]
 fn reserves_mapped_vectorlike_headers_as_heap_objects() {
     let mut tagged_heap = DumpTaggedHeap {
         objects: vec![

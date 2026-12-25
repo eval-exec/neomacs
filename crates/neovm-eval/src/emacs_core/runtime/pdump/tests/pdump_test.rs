@@ -580,6 +580,64 @@ fn test_pdump_round_trip_preserves_mule_table_definition_history() {
 }
 
 #[test]
+fn file_pdump_bakes_bool_vector_references_and_keeps_their_identity() {
+    use crate::emacs_core::print::print_value;
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    // A spilled (130 bits, 3 words) and an inline (3 bits) bool-vector, each
+    // referenced from several image words (cons cars and a vector slot).
+    eval.eval_str(
+        "(progn
+           (defvar pdump-bv-spill (make-bool-vector 130 nil))
+           (defvar pdump-bv-refs
+             (list pdump-bv-spill pdump-bv-spill (make-bool-vector 3 t)
+                   (vector pdump-bv-spill))))",
+    )
+    .expect("build bool-vector fixture");
+    let dir = tempfile::tempdir().expect("temporary dump directory");
+    let path = dir.path().join("bool-vectors.pdump");
+    dump_to_file(&eval, &path).expect("dump bool-vectors");
+    drop(eval);
+
+    {
+        let image = mmap_image::load_image(&path).expect("map dumped image");
+        let section = image
+            .section(DumpSectionKind::ValueRelocations)
+            .expect("value fixups section");
+        let parts = value_fixups::section_parts(section).expect("value fixups parts");
+        let mut bool_vector_fixups = 0usize;
+        value_fixups::for_each_value_entry(&parts, |_, value| {
+            if matches!(value, types::DumpValue::BoolVector(_)) {
+                bool_vector_fixups += 1;
+            }
+            Ok(())
+        })
+        .expect("walk value fixups");
+        assert_eq!(
+            bool_vector_fixups, 0,
+            "bool-vector references must be baked relocations, not per-load fixups"
+        );
+    }
+
+    let mut restored = load_from_dump_with_proof(&path, crate::test_utils::unit_runtime())
+        .expect("reload bool-vectors");
+    let result = restored
+        .eval_str(
+            "(progn
+               (aset pdump-bv-spill 129 t)
+               (aset (nth 2 pdump-bv-refs) 0 nil)
+               (list (eq (nth 0 pdump-bv-refs) (nth 1 pdump-bv-refs))
+                     (eq pdump-bv-spill (aref (nth 3 pdump-bv-refs) 0))
+                     (aref (nth 1 pdump-bv-refs) 129)
+                     (bool-vector-count-population pdump-bv-spill)
+                     (append (nth 2 pdump-bv-refs) nil)
+                     (length pdump-bv-spill)))",
+        )
+        .expect("use restored bool-vectors");
+    assert_eq!(print_value(&result), "(t t t 1 (nil t t) 130)");
+}
+
+#[test]
 fn test_pdump_round_trip_preserves_physical_ids_aliases_and_allocator_frontier() {
     use neovm_text::emacs_core::charset::{
         builtin_charset_id_internal, builtin_define_charset_alias, builtin_define_charset_internal,

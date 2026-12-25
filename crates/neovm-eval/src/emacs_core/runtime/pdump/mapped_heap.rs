@@ -17,9 +17,9 @@ use super::value_fixups::RawValueFixup;
 use bytemuck::{Pod, Zeroable};
 use neovm_value::heap_types::LispString;
 use neovm_value::tagged::header::{
-    ByteCodeObj, ByteCodeSlotObject, ByteCodeSlotObjects, CharTableObj, ConsCell, FloatObj,
-    GcHeader, HeapObjectKind, LambdaObj, MacroObj, MarkerObj, OverlayObj, RecordObj, StringObj,
-    SubCharTableObj, VecLikeHeader, VecLikeType, VectorObj,
+    BoolVectorObj, ByteCodeObj, ByteCodeSlotObject, ByteCodeSlotObjects, CharTableObj, ConsCell,
+    FloatObj, GcHeader, HeapObjectKind, LambdaObj, MacroObj, MarkerObj, OverlayObj, RecordObj,
+    StringObj, SubCharTableObj, VecLikeHeader, VecLikeType, VectorObj,
 };
 use neovm_value::tagged::pdump_image::{
     BC_FLAG_HAS_ARGLIST, BC_FLAG_HAS_DOC_FORM, BC_FLAG_HAS_DOCSTRING, BC_FLAG_HAS_ENV,
@@ -901,6 +901,16 @@ fn extract_tagged_heap_payloads(
                 heap.mapped_veclikes[index] =
                     Some(builder.reserve_typed_object::<SubCharTableObj>());
             }
+            // GNU `dump_bool_vector` writes the vector into the dump, so a
+            // reference to it is an ordinary intra-dump pointer. Here the
+            // span is what turns every reference into a baked relocation:
+            // without one, each of the ~103K category-set references in the
+            // category tables' sub-char-tables was a Value-class fixup
+            // rewritten into the image on every load (205 COW pages). The
+            // struct itself stays descriptor-written at load, like markers.
+            DumpHeapObject::BoolVector { .. } => {
+                heap.mapped_veclikes[index] = Some(builder.reserve_typed_object::<BoolVectorObj>());
+            }
             // Cons, Float, Str, and ByteCode are reserved in the second pass
             // below (cons/float in packed arenas; str/bytecode alongside their
             // variable-length payload spans). The remaining variants stay
@@ -911,7 +921,6 @@ fn extract_tagged_heap_payloads(
             | DumpHeapObject::ByteCode(_)
             | DumpHeapObject::HashTable(_)
             | DumpHeapObject::Obarray { .. }
-            | DumpHeapObject::BoolVector { .. }
             | DumpHeapObject::Buffer(_)
             | DumpHeapObject::Window(_)
             | DumpHeapObject::Frame(_)
@@ -1369,9 +1378,16 @@ impl MappedHeapBuilder {
                         self.write_raw_string_obj(span.offset as usize, *size, *size_byte, data);
                     }
                 }
+                DumpHeapObject::BoolVector { .. } => {
+                    if let Some(span) = heap.mapped_veclikes.get(index).copied().flatten() {
+                        self.write_raw_veclike_header(
+                            span.offset as usize,
+                            VecLikeType::BoolVector,
+                        );
+                    }
+                }
                 DumpHeapObject::HashTable(_)
                 | DumpHeapObject::Obarray { .. }
-                | DumpHeapObject::BoolVector { .. }
                 | DumpHeapObject::Buffer(_)
                 | DumpHeapObject::Window(_)
                 | DumpHeapObject::Frame(_)
@@ -1814,6 +1830,7 @@ fn mapped_heap_ref_target(value: &DumpValue, heap: &DumpTaggedHeap) -> Option<(u
         | DumpValue::Macro(id)
         | DumpValue::Marker(id)
         | DumpValue::Overlay(id)
+        | DumpValue::BoolVector(id)
         // ByteCode spans ARE in mapped_veclikes; routing references to them
         // through an ordinary TAG_VECLIKE relocation (bit-identical to what
         // the Value-class fixup produced) turns 6,860 of the 8,685 every-load
@@ -1829,7 +1846,6 @@ fn mapped_heap_ref_target(value: &DumpValue, heap: &DumpTaggedHeap) -> Option<(u
         | DumpValue::True
         | DumpValue::Int(_)
         | DumpValue::Symbol(_)
-        | DumpValue::BoolVector(_)
         | DumpValue::HashTable(_)
         | DumpValue::Obarray(_)
         | DumpValue::Subr(_)

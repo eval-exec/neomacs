@@ -136,6 +136,7 @@ fn object_span_row(
         | DumpHeapObject::Record(_)
         | DumpHeapObject::Marker(_)
         | DumpHeapObject::Overlay(_)
+        | DumpHeapObject::BoolVector { .. }
         | DumpHeapObject::CharTable { .. }
         | DumpHeapObject::SubCharTable { .. } => {
             let vl = heap.mapped_veclikes.get(index).and_then(|s| *s);
@@ -177,7 +178,6 @@ fn object_span_row(
         // Category C: no HeapImage representation.
         DumpHeapObject::HashTable(_)
         | DumpHeapObject::Obarray { .. }
-        | DumpHeapObject::BoolVector { .. }
         | DumpHeapObject::Subr { .. }
         | DumpHeapObject::Buffer(_)
         | DumpHeapObject::Window(_)

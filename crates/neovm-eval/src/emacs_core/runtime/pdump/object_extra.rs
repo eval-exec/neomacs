@@ -645,7 +645,9 @@ fn mapped_object_is_self_contained(
                 | VecLikeType::Record
                 | VecLikeType::CharTable
                 | VecLikeType::SubCharTable => Ok(true),
-                VecLikeType::Marker | VecLikeType::Overlay => Ok(false),
+                // Bool-vectors carry their bits in the descriptor; the span only
+                // gives references a stable relocation target.
+                VecLikeType::Marker | VecLikeType::Overlay | VecLikeType::BoolVector => Ok(false),
                 VecLikeType::ByteCode => Ok((object.len as usize)
                     > std::mem::size_of::<neovm_value::tagged::header::ByteCodeObj>()),
                 other @ (VecLikeType::Bignum
@@ -655,7 +657,6 @@ fn mapped_object_is_self_contained(
                 | VecLikeType::Process
                 | VecLikeType::Frame
                 | VecLikeType::Window
-                | VecLikeType::BoolVector
                 | VecLikeType::Buffer
                 | VecLikeType::HashTable
                 | VecLikeType::Obarray
