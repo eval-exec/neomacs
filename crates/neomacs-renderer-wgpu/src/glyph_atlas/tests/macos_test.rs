@@ -2,7 +2,7 @@ use super::*;
 use cosmic_text::{FontSystem, SubpixelBin};
 use objc2_core_foundation::CFData;
 
-fn monaco() -> (std::sync::Arc<Font>, String) {
+fn monaco() -> (std::sync::Arc<Font>, fontdb::FaceInfo) {
     let mut system = FontSystem::new();
     let id = system
         .db()
@@ -11,8 +11,9 @@ fn monaco() -> (std::sync::Arc<Font>, String) {
             ..Default::default()
         })
         .expect("macOS supplies Monaco");
-    let name = system.db().face(id).unwrap().post_script_name.clone();
-    (system.get_font(id, fontdb::Weight::NORMAL).unwrap(), name)
+    let font = system.get_font(id, fontdb::Weight::NORMAL).unwrap();
+    let info = system.db().face(id).unwrap().clone();
+    (font, info)
 }
 
 fn key(font: &Font, ch: char, size: f32) -> CacheKey {
@@ -161,13 +162,13 @@ fn macos_native_subpixel_placement_matches_swash() {
 /// exact face per font id.
 #[test]
 fn macos_native_shares_one_backing_copy_across_sizes() {
-    let (font, name) = monaco();
-    let file = backing_hash(font.data());
+    let (font, info) = monaco();
+    let file = BackingKey::from_source(&info.source, font.data());
     let mut native = NativeRasterizer::default();
     let small = native
         .rasterize(
             &font,
-            &name,
+            &info,
             key(&font, 'H', 16.0),
             &[],
             FontSynthesis::None,
@@ -175,10 +176,17 @@ fn macos_native_shares_one_backing_copy_across_sizes() {
         .unwrap();
     assert!(!small.data.is_empty());
     let first = &*native.backing[&file][0] as *const CFData;
+    // Zero-copy invariant: CoreFoundation views the mmap/font slice directly
+    // rather than duplicating the font file onto the heap.
+    assert_eq!(
+        unsafe { native.backing[&file][0].as_bytes_unchecked().as_ptr() },
+        font.data().as_ptr(),
+        "CFData backing must reference font bytes directly without copying"
+    );
     let large = native
         .rasterize(
             &font,
-            &name,
+            &info,
             key(&font, 'H', 32.0),
             &[],
             FontSynthesis::None,
@@ -187,7 +195,7 @@ fn macos_native_shares_one_backing_copy_across_sizes() {
     assert!(!large.data.is_empty());
     assert_eq!(native.sources.len(), 1, "one exact face per font id");
     assert_eq!(native.fonts.len(), 2, "one physical-size font per size");
-    assert_eq!(native.backing.len(), 1, "one copy of the backing file");
+    assert_eq!(native.backing.len(), 1, "one backing per file");
     assert_eq!(native.backing[&file].len(), 1);
     assert_eq!(
         &*native.backing[&file][0] as *const CFData, first,
@@ -196,17 +204,43 @@ fn macos_native_shares_one_backing_copy_across_sizes() {
 }
 
 #[test]
+fn macos_native_zero_copy_cfdata_releases_arc_font_on_drop() {
+    let (font, _info) = monaco();
+    let baseline = std::sync::Arc::strong_count(&font);
+    let cfdata = cfdata_no_copy_from_font(&font).expect("zero-copy CFData");
+    assert_eq!(
+        unsafe { cfdata.as_bytes_unchecked().as_ptr() },
+        font.data().as_ptr(),
+        "CFData must point directly into the font's existing backing"
+    );
+    assert_eq!(
+        std::sync::Arc::strong_count(&font),
+        baseline + 1,
+        "CFAllocator must retain one Arc<Font> while CFData is alive"
+    );
+    drop(cfdata);
+    assert_eq!(
+        std::sync::Arc::strong_count(&font),
+        baseline,
+        "dropping CFData must release its retained Arc<Font>"
+    );
+}
+
+#[test]
 fn macos_native_replay_never_substitutes_a_different_font() {
-    let (font, name) = monaco();
-    let data = CFData::from_bytes(font.data());
+    let (font, info) = monaco();
+    let data = cfdata_no_copy_from_font(&font).expect("zero-copy CFData");
     assert!(open_exact_font(&data, "Not-The-Selected-Font", 16.0).is_none());
-    let opened = open_exact_font(&data, &name, 16.0).unwrap();
-    assert_eq!(unsafe { opened.post_script_name() }.to_string(), name);
+    let opened = open_exact_font(&data, &info.post_script_name, 16.0).unwrap();
+    assert_eq!(
+        unsafe { opened.post_script_name() }.to_string(),
+        info.post_script_name
+    );
     let mut native = NativeRasterizer::default();
     let space = native
         .rasterize(
             &font,
-            &name,
+            &info,
             key(&font, ' ', 16.0),
             &[],
             FontSynthesis::None,
@@ -217,7 +251,7 @@ fn macos_native_replay_never_substitutes_a_different_font() {
         let mask = native
             .rasterize(
                 &font,
-                &name,
+                &info,
                 key(&font, 't', size),
                 &[],
                 FontSynthesis::None,
@@ -229,12 +263,15 @@ fn macos_native_replay_never_substitutes_a_different_font() {
             font_size_bits: size.to_bits(),
             variations: Vec::new(),
         }];
-        assert_eq!(unsafe { sized.post_script_name() }.to_string(), name);
+        assert_eq!(
+            unsafe { sized.post_script_name() }.to_string(),
+            info.post_script_name
+        );
     }
     let upright = native
         .rasterize(
             &font,
-            &name,
+            &info,
             key(&font, 't', 16.0),
             &[],
             FontSynthesis::None,
@@ -243,7 +280,7 @@ fn macos_native_replay_never_substitutes_a_different_font() {
     let mut synthetic = key(&font, 't', 16.0);
     synthetic.flags = CacheKeyFlags::FAKE_ITALIC;
     let oblique = native
-        .rasterize(&font, &name, synthetic, &[], FontSynthesis::None)
+        .rasterize(&font, &info, synthetic, &[], FontSynthesis::None)
         .expect("FAKE_ITALIC must rasterize natively via CoreGraphics shear");
     assert_ne!(
         oblique.data, upright.data,
@@ -264,12 +301,12 @@ fn macos_native_shares_backing_across_separately_pinned_collection_faces() {
             .pin_exact_face(&mut system, "/System/Library/Fonts/Menlo.ttc", index)
             .unwrap();
         let id = pin.fontdb_id();
-        let name = system.db().face(id).unwrap().post_script_name.clone();
         let font = system.get_font(id, fontdb::Weight::NORMAL).unwrap();
+        let info = system.db().face(id).unwrap().clone();
         let mask = native
             .rasterize(
                 &font,
-                &name,
+                &info,
                 key(&font, 'H', 16.0),
                 &[],
                 FontSynthesis::None,
@@ -278,7 +315,7 @@ fn macos_native_shares_backing_across_separately_pinned_collection_faces() {
         assert!(mask.data.iter().any(|&p| p > 0));
         assert_eq!(
             unsafe { native.sources[&id].as_ref().unwrap().post_script_name() }.to_string(),
-            name,
+            info.post_script_name,
             "backing reuse must preserve the selected collection member"
         );
         fonts.push(font);
@@ -289,7 +326,7 @@ fn macos_native_shares_backing_across_separately_pinned_collection_faces() {
     assert_eq!(
         native.backing.len(),
         1,
-        "one copy across independent mappings"
+        "one backing across independent mappings of the same file"
     );
     assert_eq!(native.backing.values().next().unwrap().len(), 1);
 }
@@ -297,15 +334,16 @@ fn macos_native_shares_backing_across_separately_pinned_collection_faces() {
 #[test]
 fn macos_native_backing_compares_bytes_on_hash_collision() {
     let mut backing = FxHashMap::default();
+    let key = BackingKey::MemoryHash(backing_hash(b"new"));
     // Force a collision with different, equally sized contents. A hash is
     // only an accelerator, never the authority for selecting font bytes.
-    backing.insert(backing_hash(b"new"), vec![CFData::from_bytes(b"old")]);
-    let data = intern_backing(&mut backing, b"new");
+    backing.insert(key.clone(), vec![CFData::from_bytes(b"old")]);
+    let data = intern_memory_backing_bytes(&mut backing, b"new");
     assert_eq!(data.to_vec(), b"new");
-    assert_eq!(backing[&backing_hash(b"new")].len(), 2);
-    let again = intern_backing(&mut backing, &b"new".to_vec());
+    assert_eq!(backing[&key].len(), 2);
+    let again = intern_memory_backing_bytes(&mut backing, &b"new".to_vec());
     assert!(std::ptr::eq(&*data, &*again));
-    assert_eq!(backing[&backing_hash(b"new")].len(), 2);
+    assert_eq!(backing[&key].len(), 2);
 }
 
 /// Inspect the same exact Monaco glyphs with Swash (upper row) and Core
@@ -469,8 +507,8 @@ fn macos_native_rasterizes_variable_font_weights_and_synthetic_styles() {
     .find_map(|path| files.pin_exact_face(&mut system, path, 0).ok())
     .expect("macOS supplies a variable font (SFNSMono / SFNS / Skia)");
     let var_id = pin.fontdb_id();
-    let var_name = system.db().face(var_id).unwrap().post_script_name.clone();
     let var_font = system.get_font(var_id, fontdb::Weight::NORMAL).unwrap();
+    let var_name = system.db().face(var_id).unwrap().clone();
     assert!(
         var_font
             .as_swash()

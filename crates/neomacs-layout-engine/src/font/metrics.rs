@@ -179,7 +179,7 @@ pub(crate) fn font_px_metrics_from_outline_asset(
             )
         }
         neomacs_display_protocol::font::FontOutlineAsset::File(file) => {
-            let bytes = std::fs::read(file.path()).ok()?;
+            let bytes = neomacs_font_materializer::FontBytes::open_file(file.path()).ok()?;
             font_px_metrics_from_outline_bytes(&bytes, file.face_index(), font_size, variations)
         }
     }

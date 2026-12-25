@@ -19,7 +19,8 @@ use super::{RasterContent, RasterGlyphImage, SYNTHETIC_BOLD_FACTOR};
 use cosmic_text::{CacheKey, CacheKeyFlags, Font};
 use neomacs_display_protocol::font::{FontSynthesis, FontVariationCoord};
 use objc2_core_foundation::{
-    CFArray, CFData, CFDictionary, CFNumber, CFRetained, CFString, CGAffineTransform, CGPoint,
+    CFAllocator, CFAllocatorContext, CFArray, CFData, CFDictionary, CFIndex, CFNumber, CFRetained,
+    CFString, CGAffineTransform, CGPoint,
 };
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
@@ -30,8 +31,11 @@ use objc2_core_text::{
     kCTFontVariationAttribute,
 };
 use rustc_hash::{FxHashMap, FxHasher};
+use std::ffi::c_void;
 use std::hash::Hasher;
+use std::path::PathBuf;
 use std::ptr::{self, NonNull};
+use std::sync::Arc;
 use swash::TableProvider;
 
 /// GNU `src/macfont.m:111`: horizontal shear `c = 0.25` (`atan(0.25) ≈ 14.04°`).
@@ -85,13 +89,40 @@ impl GlyphSynthesisPlan {
     }
 }
 
+/// Deduplication key for zero-copy CoreFoundation font data backings.
+///
+/// File-backed fonts (`Source::SharedFile` / `Source::File`) are keyed by path
+/// and byte length so multi-tens-of-megabyte `.ttc` collections (such as CJK
+/// system fonts) are never hashed or faulted across every page just to open a
+/// single glyph. In-memory fonts (`Source::Binary`) hash their bytes and still
+/// compare byte equality inside the bucket on collision.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum BackingKey {
+    File { path: PathBuf, len: usize },
+    MemoryHash(u64),
+}
+
+impl BackingKey {
+    fn from_source(source: &fontdb::Source, bytes: &[u8]) -> Self {
+        match source {
+            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => Self::File {
+                path: path.clone(),
+                len: bytes.len(),
+            },
+            fontdb::Source::Binary(_) => Self::MemoryHash(backing_hash(bytes)),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct NativeRasterizer {
     // Independently pinned collection faces can map the same file at different
-    // addresses. Intern by content, comparing bytes within hash buckets so a
-    // collision can never substitute another font. `clear()` drops the backing
-    // together with the fonts, which retain their own reference meanwhile.
-    backing: FxHashMap<u64, Vec<CFRetained<CFData>>>,
+    // addresses. File-backed faces share one zero-copy `CFData` per `(path, len)`
+    // and in-memory faces intern by content hash + byte comparison. `clear()`
+    // drops the backing map together with the fonts, while each `CFData`'s
+    // custom `CFAllocator` retains its `Arc<Font>` until CoreText releases the
+    // last reference.
+    backing: FxHashMap<BackingKey, Vec<CFRetained<CFData>>>,
     // fontdb IDs are generation-local, so `clear()` drops these caches when
     // the font system is replaced. Sizes are physical font sizes (the backing
     // scale is already multiplied in), so a DPI change adds entries instead
@@ -109,15 +140,15 @@ impl NativeRasterizer {
 
     pub(super) fn rasterize(
         &mut self,
-        source: &Font,
-        postscript_name: &str,
+        source: &Arc<Font>,
+        info: &fontdb::FaceInfo,
         key: CacheKey,
         explicit_variations: &[FontVariationCoord],
         synthesis: FontSynthesis,
     ) -> Option<RasterGlyphImage> {
         self.rasterize_with_polarity(
             source,
-            postscript_name,
+            info,
             key,
             explicit_variations,
             synthesis,
@@ -130,8 +161,8 @@ impl NativeRasterizer {
     /// light-on-dark control to keep the contrast choice honest.
     fn rasterize_with_polarity(
         &mut self,
-        source: &Font,
-        postscript_name: &str,
+        source: &Arc<Font>,
+        info: &fontdb::FaceInfo,
         key: CacheKey,
         explicit_variations: &[FontVariationCoord],
         synthesis: FontSynthesis,
@@ -160,15 +191,14 @@ impl NativeRasterizer {
             explicit_variations,
             plan.weight_fallback(key.font_weight.0),
         );
-        // Hash/compare only when a face is first opened, never per glyph or
-        // size. Separate mappings of identical bytes share the native copy.
+        // Zero-copy CoreFoundation backing retaining `source`'s `Arc<Font>`.
         let backing = &mut self.backing;
         let base = self
             .sources
             .entry(key.font_id)
             .or_insert_with(|| {
-                let data = intern_backing(backing, source.data());
-                open_exact_font(&data, postscript_name, 1.0)
+                let data = intern_backing(backing, source, &info.source)?;
+                open_exact_font(&data, &info.post_script_name, 1.0)
             })
             .as_ref()?;
         let font_key = CoreTextFontKey {
@@ -205,14 +235,98 @@ fn backing_hash(bytes: &[u8]) -> u64 {
     hash.finish()
 }
 
+/// Wrap `source.data()` in a zero-copy `CFData` whose custom `CFAllocator`
+/// retains an `Arc<Font>` clone until CoreFoundation/CoreText releases the
+/// last reference to the `CFData`.
+fn cfdata_no_copy_from_font(source: &Arc<Font>) -> Option<CFRetained<CFData>> {
+    let bytes = source.data();
+    if bytes.is_empty() {
+        return Some(CFData::from_bytes(&[]));
+    }
+    let length = CFIndex::try_from(bytes.len()).ok()?;
+
+    unsafe extern "C-unwind" fn release_arc_font(info: *const c_void) {
+        // SAFETY: `info` was created via `Box::into_raw(Box::new(Arc::clone(source)))`
+        // and CoreFoundation invokes `release` exactly once when the allocator's
+        // retain count reaches zero.
+        if !info.is_null() {
+            unsafe {
+                drop(Box::from_raw(info as *mut Arc<Font>));
+            }
+        }
+    }
+
+    unsafe extern "C-unwind" fn noop_deallocate(_ptr: *mut c_void, _info: *mut c_void) {
+        // The underlying bytes live in the `Arc<Font>` owned by `info` and are
+        // released when CoreFoundation destroys the `CFAllocator` itself.
+    }
+
+    let boxed = Box::into_raw(Box::new(Arc::clone(source)));
+    let mut context = CFAllocatorContext {
+        version: 0,
+        info: boxed.cast::<c_void>(),
+        retain: None,
+        release: Some(release_arc_font),
+        copyDescription: None,
+        allocate: None,
+        reallocate: None,
+        deallocate: Some(noop_deallocate),
+        preferredSize: None,
+    };
+    // SAFETY: `context` is valid for the duration of `CFAllocator::new`, which
+    // copies the context and takes ownership of `boxed` on success.
+    let Some(deallocator) = (unsafe { CFAllocator::new(None, &mut context) }) else {
+        // SAFETY: `CFAllocator::new` failed without assuming ownership of `boxed`.
+        unsafe {
+            drop(Box::from_raw(boxed));
+        }
+        return None;
+    };
+    // SAFETY: `bytes.as_ptr()` stays valid for the lifetime of the `Arc<Font>`
+    // owned by `deallocator` (`cosmic_text::Font` holds its `Mmap` / `Vec` in
+    // an `Arc`, so moving the `Arc` does not relocate the bytes), and
+    // `CFData::with_bytes_no_copy` retains `deallocator` until the `CFData` is
+    // destroyed.
+    unsafe { CFData::with_bytes_no_copy(None, bytes.as_ptr(), length, Some(&deallocator)) }
+}
+
 fn intern_backing(
-    backing: &mut FxHashMap<u64, Vec<CFRetained<CFData>>>,
+    backing: &mut FxHashMap<BackingKey, Vec<CFRetained<CFData>>>,
+    source: &Arc<Font>,
+    font_source: &fontdb::Source,
+) -> Option<CFRetained<CFData>> {
+    let bytes = source.data();
+    let key = BackingKey::from_source(font_source, bytes);
+    let is_file = matches!(key, BackingKey::File { .. });
+    let candidates = backing.entry(key).or_default();
+    if is_file {
+        if let Some(existing) = candidates.first() {
+            return Some(existing.clone());
+        }
+    } else {
+        for data in candidates.iter() {
+            // SAFETY: these are immutable `CFData` views created below; no
+            // mutable alias is exposed or passed to CoreText.
+            if unsafe { data.as_bytes_unchecked() } == bytes {
+                return Some(data.clone());
+            }
+        }
+    }
+    let data = cfdata_no_copy_from_font(source)?;
+    candidates.push(data.clone());
+    Some(data)
+}
+
+#[cfg(test)]
+fn intern_memory_backing_bytes(
+    backing: &mut FxHashMap<BackingKey, Vec<CFRetained<CFData>>>,
     bytes: &[u8],
 ) -> CFRetained<CFData> {
-    let candidates = backing.entry(backing_hash(bytes)).or_default();
+    let candidates = backing
+        .entry(BackingKey::MemoryHash(backing_hash(bytes)))
+        .or_default();
     for data in candidates.iter() {
-        // SAFETY: these are immutable CFData copies created below; no mutable
-        // alias is exposed or passed to CoreText.
+        // SAFETY: immutable test `CFData` buffers created below.
         if unsafe { data.as_bytes_unchecked() } == bytes {
             return data.clone();
         }

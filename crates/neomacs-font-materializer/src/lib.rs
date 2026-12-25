@@ -8,6 +8,7 @@
 use std::cfg_select;
 
 pub mod color_glyph;
+pub mod font_bytes;
 mod fontdb;
 pub mod native_catalog;
 pub mod raster_sources;
@@ -37,6 +38,7 @@ pub use color_glyph::{
     ColorGlyphError, ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag,
     layered_color_glyph_claim,
 };
+pub use font_bytes::FontBytes;
 pub use fontdb::{
     FontDbLoadOutcome, FontDbSourceError, FontFileCache, LegacyBitmapFormat, PinnedFontFace,
     discover_system_font_catalog_ahead, reset_system_font_database, reset_system_font_system,

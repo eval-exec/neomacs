@@ -166,8 +166,10 @@ impl OtfCapabilityCache {
         file: &str,
         face_index: u32,
     ) -> Option<std::sync::Arc<OtfCapability>> {
-        self.get_entry_with(file, face_index, |path| std::fs::read(path))
-            .and_then(|(parsed, _)| parsed)
+        self.get_entry_with(file, face_index, |path| {
+            neomacs_font_materializer::FontBytes::open_file(path)
+        })
+        .and_then(|(parsed, _)| parsed)
     }
 
     pub(crate) fn get_core(
@@ -175,8 +177,10 @@ impl OtfCapabilityCache {
         file: &str,
         face_index: u32,
     ) -> Option<std::sync::Arc<neovm_core::emacs_core::eval::FontOtfCapability>> {
-        self.get_entry_with(file, face_index, |path| std::fs::read(path))
-            .and_then(|(_, core)| core)
+        self.get_entry_with(file, face_index, |path| {
+            neomacs_font_materializer::FontBytes::open_file(path)
+        })
+        .and_then(|(_, core)| core)
     }
 
     #[cfg(test)]
@@ -186,8 +190,10 @@ impl OtfCapabilityCache {
         face_index: u32,
         read: impl FnOnce(&str) -> std::io::Result<Vec<u8>>,
     ) -> Option<std::sync::Arc<OtfCapability>> {
-        self.get_entry_with(file, face_index, read)
-            .and_then(|(parsed, _)| parsed)
+        self.get_entry_with(file, face_index, |path| {
+            read(path).map(neomacs_font_materializer::FontBytes::from_vec)
+        })
+        .and_then(|(parsed, _)| parsed)
     }
 
     fn remove_entry(&mut self, file: &str, face_index: u32) {
@@ -209,7 +215,7 @@ impl OtfCapabilityCache {
         &mut self,
         file: &str,
         face_index: u32,
-        read: impl FnOnce(&str) -> std::io::Result<Vec<u8>>,
+        read: impl FnOnce(&str) -> std::io::Result<neomacs_font_materializer::FontBytes>,
     ) -> Option<(
         Option<std::sync::Arc<OtfCapability>>,
         Option<std::sync::Arc<neovm_core::emacs_core::eval::FontOtfCapability>>,
@@ -256,7 +262,7 @@ impl OtfCapabilityCache {
 }
 
 pub fn otf_capability(file: &str, face_index: u32) -> Option<OtfCapability> {
-    let data = std::fs::read(file).ok()?;
+    let data = neomacs_font_materializer::FontBytes::open_file(file).ok()?;
     otf_capability_from_bytes(&data, face_index)
 }
 
