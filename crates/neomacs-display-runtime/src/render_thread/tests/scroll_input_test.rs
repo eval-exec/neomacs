@@ -379,13 +379,13 @@ fn ns_suppressed_momentum_emits_touch_end_once_per_momentum_sequence_like_gnu_ns
 }
 
 #[test]
-fn subpixel_buffered_samples_still_forward_to_webview_while_suppressed_momentum_does_not() {
+fn subpixel_samples_buffer_while_suppressed_ns_momentum_emits_touch_end_then_suppress() {
     let mut input = ScrollInput::default();
     let mut t = target();
     t.policy = ScrollInputPolicy::ns(1.0, false);
 
     // Valid subpixel sample `(0.25, -0.5)` at scale 2.0 rounds to zero for Lisp
-    // (retained in fractional debt) yet must still forward to embedded WebViews.
+    // and is retained in fractional debt.
     let subpixel = input.convert(
         MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.25, -0.5)),
         t,
@@ -393,10 +393,8 @@ fn subpixel_buffered_samples_still_forward_to_webview_while_suppressed_momentum_
         ScrollSource::Finger,
     );
     assert_eq!(subpixel, ScrollOutcome::Buffered);
-    assert!(subpixel.forwards_to_webview());
 
-    // Suppressed NS momentum emits TouchEnd once, then Suppress; neither forwards
-    // to WebViews.
+    // Suppressed NS momentum emits TouchEnd once, then Suppress.
     let first_momentum = input.convert(
         MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -4.0)),
         t,
@@ -404,7 +402,6 @@ fn subpixel_buffered_samples_still_forward_to_webview_while_suppressed_momentum_
         ScrollSource::Momentum,
     );
     assert_eq!(first_momentum, ScrollOutcome::TouchEnd);
-    assert!(!first_momentum.forwards_to_webview());
 
     let next_momentum = input.convert(
         MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -4.0)),
@@ -413,5 +410,4 @@ fn subpixel_buffered_samples_still_forward_to_webview_while_suppressed_momentum_
         ScrollSource::Momentum,
     );
     assert_eq!(next_momentum, ScrollOutcome::Suppress);
-    assert!(!next_momentum.forwards_to_webview());
 }

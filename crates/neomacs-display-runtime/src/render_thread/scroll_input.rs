@@ -52,23 +52,11 @@ pub(super) enum ScrollOutcome {
     /// a suppressed NS momentum phase (`src/nsterm.m:7803-7813`).
     TouchEnd,
     /// Valid scroll sample whose Lisp displacement rounded to zero and was
-    /// retained in fractional debt. No Lisp event is emitted, while raw
-    /// subpixel consumers (such as embedded WebViews) still receive the sample.
+    /// retained in fractional debt. No Lisp event is emitted.
     Buffered,
-    /// Suppress the event without forwarding to Lisp or WebViews (subsequent
+    /// Suppress the event without emitting a Lisp scroll event (subsequent
     /// suppressed NS momentum sample, unsupported variant, or invalid input).
     Suppress,
-}
-
-impl ScrollOutcome {
-    /// Whether raw subpixel consumers (such as embedded WebViews) should still
-    /// receive the original scroll delta. Subpixel samples buffered for Lisp
-    /// fractional conservation still reach WebViews; suppressed NS momentum
-    /// and invalid samples do not.
-    #[cfg(any(test, feature = "webview"))]
-    pub(super) const fn forwards_to_webview(self) -> bool {
-        matches!(self, Self::Emit(_) | Self::Buffered)
-    }
 }
 
 #[derive(Default)]

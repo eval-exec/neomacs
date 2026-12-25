@@ -57,6 +57,7 @@ readonly -a packages=(
     xvfb
     xauth
     x11-utils
+    xdotool
     dbus
     fonts-noto-core
     fonts-dejavu-core
@@ -77,6 +78,6 @@ makeinfo --version >/dev/null
 install-info --version >/dev/null
 ldconfig -p | grep -Fq 'libWPEWebKit-2.0.so.1'
 
-for program in Xvfb xauth xdpyinfo dbus-run-session fc-match; do
+for program in Xvfb xauth xdpyinfo xdotool dbus-run-session fc-match; do
     command -v "$program" >/dev/null
 done
