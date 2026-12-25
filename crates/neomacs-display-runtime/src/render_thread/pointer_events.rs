@@ -129,6 +129,45 @@ struct WebViewPointerHit {
 }
 
 #[cfg(feature = "webview")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ResolvedWebViewPointer {
+    target: WebViewDeliveryTarget,
+    position: WebContentPoint,
+}
+
+#[cfg(feature = "webview")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WebViewWheelAction {
+    /// Forward a representable scroll delta to the owning WebView.
+    Forward {
+        target: WebViewDeliveryTarget,
+        position: WebContentPoint,
+        delta: WebViewScrollDelta,
+        modifiers: WebViewModifiers,
+    },
+    /// The wheel gesture landed on a WebView, so Emacs must not scroll,
+    /// but the raw platform delta was non-finite or unrepresentable.
+    DropInvalidDelta,
+}
+
+/// Exclusive routing decision for one native mouse-wheel / trackpad-scroll event.
+///
+/// Matches GNU Emacs (`src/xterm.c:21734-21755, 22676-22836`,
+/// `src/xwidget.c:204-227`, and native AppKit `WKWebView` subview hit-testing):
+/// a wheel gesture landing on an embedded WebView belongs exclusively to that
+/// WebView and must not also emit an Emacs wheel event or compositor scroll
+/// prediction.
+enum WheelRoute {
+    #[cfg(feature = "webview")]
+    WebView(WebViewWheelAction),
+    Emacs {
+        position: PointerPosition,
+        target: PointerTarget,
+        outcome: super::scroll_input::ScrollOutcome,
+    },
+}
+
+#[cfg(feature = "webview")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WebViewDeliveryTarget {
     Current(neomacs_display_protocol::WebViewId),
@@ -360,6 +399,33 @@ impl RenderApp {
     ) -> Option<WebViewPointerHit> {
         let (glyphs, point) = render.glyph_hit_target(target_fid, ev_x, ev_y)?;
         webview_glyph_hit_test(glyphs, point)
+    }
+
+    #[cfg(feature = "webview")]
+    fn resolve_webview_pointer(
+        render: &super::frame_windows::GuiFrameRenderState,
+        pointer_capture: Option<WebViewPointerCapture>,
+        surface_x: f32,
+        surface_y: f32,
+        target_fid: u64,
+        ev_x: f32,
+        ev_y: f32,
+    ) -> Option<ResolvedWebViewPointer> {
+        if let Some(capture) = pointer_capture {
+            return Some(ResolvedWebViewPointer {
+                target: WebViewDeliveryTarget::Captured(capture.target),
+                position: WebContentPoint::new(
+                    surface_x - capture.surface_origin_x,
+                    surface_y - capture.surface_origin_y,
+                ),
+            });
+        }
+        Self::webview_target_for_frame_window(render, target_fid, ev_x, ev_y).map(|hit| {
+            ResolvedWebViewPointer {
+                target: WebViewDeliveryTarget::Current(hit.view),
+                position: hit.position,
+            }
+        })
     }
 
     /// The shader surface under a pointer at frame-local `(x, y)`, and where
@@ -1497,39 +1563,22 @@ impl RenderApp {
                 renderer.surface_mouse_hover(surface_id, u, v);
             }
             #[cfg(feature = "webview")]
-            {
-                let hit = pointer_capture.map_or_else(
-                    || {
-                        Self::webview_target_for_frame_window(
-                            &window_state.render,
-                            target_fid,
-                            ev_x,
-                            ev_y,
-                        )
+            if let Some(resolved) = Self::resolve_webview_pointer(
+                &window_state.render,
+                pointer_capture,
+                lx,
+                ly,
+                target_fid,
+                ev_x,
+                ev_y,
+            ) {
+                webview_delivery = Some((
+                    resolved.target,
+                    WebViewInput::PointerMove {
+                        position: resolved.position,
+                        modifiers: Self::webview_modifiers(modifiers),
                     },
-                    |capture| {
-                        Some(WebViewPointerHit {
-                            view: capture.target.view(),
-                            position: WebContentPoint::new(
-                                lx - capture.surface_origin_x,
-                                ly - capture.surface_origin_y,
-                            ),
-                        })
-                    },
-                );
-                if let Some(hit) = hit {
-                    let delivery = pointer_capture
-                        .map_or(WebViewDeliveryTarget::Current(hit.view), |capture| {
-                            WebViewDeliveryTarget::Captured(capture.target)
-                        });
-                    webview_delivery = Some((
-                        delivery,
-                        WebViewInput::PointerMove {
-                            position: hit.position,
-                            modifiers: Self::webview_modifiers(modifiers),
-                        },
-                    ));
-                }
+                ));
             }
             let appearance_target = pointer_owner
                 .target()
@@ -1598,104 +1647,147 @@ impl RenderApp {
         phase: TouchPhase,
         source: winit::event::ScrollSource,
     ) {
-        if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
-            let scale = window_state.scale_factor();
-            let pointer_owner = Self::pointer_owner(
-                window_state,
-                window_state.render.mouse_pos.0,
-                window_state.render.mouse_pos.1,
-            );
-            let (ev_x, ev_y, target_fid) = pointer_owner.raw_target().unwrap_or_else(|| {
-                Self::pointer_target_for_frame_window(
+        #[cfg(feature = "webview")]
+        let pointer_capture = self.webview_pointer_capture;
+        let modifiers = self.modifiers;
+        let Some(route) = self
+            .frame_windows
+            .get_by_winit_mut(window_id)
+            .and_then(|window_state| {
+                let scale = window_state.scale_factor();
+                let pointer_owner = Self::pointer_owner(
                     window_state,
                     window_state.render.mouse_pos.0,
                     window_state.render.mouse_pos.1,
-                )
-            });
-            let position = PointerPosition {
-                x: ev_x,
-                y: ev_y,
-                target_frame_id: target_fid,
-            };
-            let target = match Self::positioned_pointer_target(
-                &window_state.render,
-                pointer_owner,
-                position,
-            ) {
-                Ok(target) => target,
-                Err(error) => {
-                    window_state.render.scroll_input.reset();
-                    tracing::error!(
-                        ?error,
-                        target_fid,
-                        ev_x,
-                        ev_y,
-                        "dropping incoherent mouse-wheel input"
-                    );
-                    return;
-                }
-            };
-            let target_window = match target {
-                PointerTarget::Presented { hit: Some(hit), .. } => hit.region().window(),
-                _ => None,
-            };
-            let frame = window_state.render.frame_for_target(target_fid);
-            let policy = frame
-                .map(|frame| frame.scroll_input_policy)
-                .unwrap_or_default();
-            let info = frame.and_then(|frame| {
-                frame
-                    .window_infos
-                    .iter()
-                    .find(|info| Some(info.window_id) == target_window)
-            });
-            let scroll_target = super::scroll_input::ScrollTarget {
-                frame: target_fid,
-                window: target_window,
-                buffer: info.map(|info| info.buffer_id),
-                height: info
-                    .map(|info| info.bounds.height)
-                    .or_else(|| frame.map(|frame| frame.height))
-                    .unwrap_or(1.0),
-                scale,
-                policy,
-                modifiers: self.modifiers,
-                device,
-            };
-            let outcome =
-                window_state
-                    .render
-                    .scroll_input
-                    .convert(delta, scroll_target, phase, source);
-            #[cfg(feature = "webview")]
-            let webview_delivery = outcome
-                .forwards_to_webview()
-                .then(|| webview_scroll_delta(delta, scale))
-                .flatten()
-                .and_then(|delta| {
-                    Self::webview_target_for_frame_window(
-                        &window_state.render,
-                        target_fid,
-                        ev_x,
-                        ev_y,
+                );
+                let (ev_x, ev_y, target_fid) = pointer_owner.raw_target().unwrap_or_else(|| {
+                    Self::pointer_target_for_frame_window(
+                        window_state,
+                        window_state.render.mouse_pos.0,
+                        window_state.render.mouse_pos.1,
                     )
-                    .map(|hit| {
-                        (
-                            WebViewDeliveryTarget::Current(hit.view),
-                            WebViewInput::Scroll {
-                                position: hit.position,
-                                delta,
-                                modifiers: Self::webview_modifiers(self.modifiers),
-                            },
-                        )
-                    })
                 });
-            match outcome {
-                super::scroll_input::ScrollOutcome::Emit(delta) => {
-                    let action = PointerAction::Scroll {
-                        delta,
-                        modifiers: self.modifiers,
+                #[cfg(feature = "webview")]
+                if let Some(resolved) = Self::resolve_webview_pointer(
+                    &window_state.render,
+                    pointer_capture,
+                    window_state.render.mouse_pos.0,
+                    window_state.render.mouse_pos.1,
+                    target_fid,
+                    ev_x,
+                    ev_y,
+                ) {
+                    window_state.render.scroll_input.reset();
+                    let action = match webview_scroll_delta(delta, scale) {
+                        Some(delta) => WebViewWheelAction::Forward {
+                            target: resolved.target,
+                            position: resolved.position,
+                            delta,
+                            modifiers: Self::webview_modifiers(modifiers),
+                        },
+                        None => WebViewWheelAction::DropInvalidDelta,
                     };
+                    return Some(WheelRoute::WebView(action));
+                }
+                let position = PointerPosition {
+                    x: ev_x,
+                    y: ev_y,
+                    target_frame_id: target_fid,
+                };
+                let target = match Self::positioned_pointer_target(
+                    &window_state.render,
+                    pointer_owner,
+                    position,
+                ) {
+                    Ok(target) => target,
+                    Err(error) => {
+                        window_state.render.scroll_input.reset();
+                        tracing::error!(
+                            ?error,
+                            target_fid,
+                            ev_x,
+                            ev_y,
+                            "dropping incoherent mouse-wheel input"
+                        );
+                        return None;
+                    }
+                };
+                let target_window = match target {
+                    PointerTarget::Presented { hit: Some(hit), .. } => hit.region().window(),
+                    _ => None,
+                };
+                let frame = window_state.render.frame_for_target(target_fid);
+                let policy = frame
+                    .map(|frame| frame.scroll_input_policy)
+                    .unwrap_or_default();
+                let info = frame.and_then(|frame| {
+                    frame
+                        .window_infos
+                        .iter()
+                        .find(|info| Some(info.window_id) == target_window)
+                });
+                let scroll_target = super::scroll_input::ScrollTarget {
+                    frame: target_fid,
+                    window: target_window,
+                    buffer: info.map(|info| info.buffer_id),
+                    height: info
+                        .map(|info| info.bounds.height)
+                        .or_else(|| frame.map(|frame| frame.height))
+                        .unwrap_or(1.0),
+                    scale,
+                    policy,
+                    modifiers,
+                    device,
+                };
+                let outcome =
+                    window_state
+                        .render
+                        .scroll_input
+                        .convert(delta, scroll_target, phase, source);
+                Some(WheelRoute::Emacs {
+                    position,
+                    target,
+                    outcome,
+                })
+            })
+        else {
+            return;
+        };
+
+        match route {
+            #[cfg(feature = "webview")]
+            WheelRoute::WebView(action) => match action {
+                WebViewWheelAction::Forward {
+                    target: delivery,
+                    position,
+                    delta,
+                    modifiers,
+                } => {
+                    if let Some(system) = self.webview_system.as_mut() {
+                        let view = delivery.view();
+                        if let Some(target) = delivery.resolve(system)
+                            && let Err(error) = system.input(
+                                target,
+                                WebViewInput::Scroll {
+                                    position,
+                                    delta,
+                                    modifiers,
+                                },
+                            )
+                        {
+                            tracing::warn!(%view, %error, "dropping WebView scroll input");
+                        }
+                    }
+                }
+                WebViewWheelAction::DropInvalidDelta => {}
+            },
+            WheelRoute::Emacs {
+                position,
+                target,
+                outcome,
+            } => match outcome {
+                super::scroll_input::ScrollOutcome::Emit(delta) => {
+                    let action = PointerAction::Scroll { delta, modifiers };
                     let input = InputEvent::PositionedPointer(PositionedPointerInput {
                         position,
                         target,
@@ -1718,10 +1810,10 @@ impl RenderApp {
                         },
                         Some(receipt),
                     ) = (delta, receipt)
-                        && self.modifiers == 0
+                        && modifiers == 0
                         && horizontal.abs() <= vertical.abs()
                         && let Some(state) = self.frame_windows.get_by_winit_mut(window_id)
-                        && state.render.emacs_frame_id == target_fid
+                        && state.render.emacs_frame_id == position.target_frame_id
                         && matches!(
                             state.render.compositor.layout,
                             super::frame_compositor::layout_driver::LayoutDriver::Settled
@@ -1736,8 +1828,8 @@ impl RenderApp {
                         && state.render.compositor.input_scroll.push(
                             &state.render.compositor.coverage_retention,
                             frame,
-                            ev_x,
-                            ev_y,
+                            position.x,
+                            position.y,
                             -vertical.round(),
                             receipt,
                             token,
@@ -1759,20 +1851,9 @@ impl RenderApp {
                 }
                 super::scroll_input::ScrollOutcome::Buffered
                 | super::scroll_input::ScrollOutcome::Suppress => {}
-            }
-            #[cfg(feature = "webview")]
-            if let Some((delivery, input)) = webview_delivery
-                && let Some(system) = self.webview_system.as_mut()
-            {
-                let view = delivery.view();
-                if let Some(target) = delivery.resolve(system)
-                    && let Err(error) = system.input(target, input)
-                {
-                    tracing::warn!(%view, %error, "dropping WebView scroll input");
-                }
-            }
-            self.record_idle_dim_activity(window_id);
+            },
         }
+        self.record_idle_dim_activity(window_id);
     }
 
     pub(super) fn handle_pinch_gesture(

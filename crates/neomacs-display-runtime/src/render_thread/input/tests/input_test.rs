@@ -286,6 +286,228 @@ fn wheel_input_atomically_carries_its_presented_region() {
     assert!(emacs.input_rx.try_recv().is_err());
 }
 
+#[cfg(feature = "webview")]
+fn make_xwidget_wheel_frame(
+    policy: neomacs_display_protocol::ScrollInputPolicy,
+) -> FrameGlyphBuffer {
+    let mut frame = FrameGlyphBuffer::with_size(200.0, 128.0);
+    frame.presentation_id = PresentationId::new(92);
+    frame.scroll_input_policy = policy;
+    frame
+        .install_presented_hit_index(
+            PresentedHitIndex::from_parts(
+                frame.presentation_id,
+                vec![PresentedHitRegion::new(
+                    Some(neomacs_display_protocol::DisplayWindowId::new(1)),
+                    PresentedRegionKind::TextBody,
+                    FrameRect::new(0.0, 0.0, 200.0, 128.0).unwrap(),
+                    0,
+                )],
+                vec![],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    frame.add_window_info(
+        neomacs_display_protocol::DisplayWindowId::new(1),
+        1,
+        1,
+        100,
+        1000,
+        Default::default(),
+        0.0,
+        0.0,
+        200.0,
+        128.0,
+        0.0,
+        0.0,
+        0.0,
+        true,
+        false,
+        16.0,
+        String::new(),
+        String::new(),
+        false,
+    );
+    frame.set_draw_context(
+        neomacs_display_protocol::DisplayWindowId::new(1),
+        neomacs_display_protocol::GlyphRowRole::Text,
+        Some(neomacs_display_protocol::Rect::new(20.0, 20.0, 100.0, 70.0)),
+    );
+    let content =
+        neomacs_display_protocol::XwidgetContentExtent::new(120.0, 80.0).expect("xwidget extent");
+    frame.add_xwidget(
+        neomacs_display_protocol::XwidgetId::new(7),
+        neomacs_display_protocol::WebViewId::new(91),
+        neomacs_display_protocol::XwidgetPresentationGeometry::new(
+            neomacs_display_protocol::GeometryPoint::<
+                neomacs_display_protocol::FrameSpace,
+                neomacs_display_protocol::LogicalPixels,
+            >::from_px(20.0, 20.0)
+            .expect("xwidget origin"),
+            content,
+            neomacs_display_protocol::XwidgetLayoutAdvance::new(neomacs_display_protocol::Px(
+                100.0,
+            ))
+            .expect("xwidget advance"),
+            None,
+        ),
+    );
+    frame
+}
+
+#[cfg(feature = "webview")]
+#[test]
+fn wheel_over_presented_xwidget_does_not_scroll_emacs() {
+    let (mut app, emacs) = make_test_app_with_input(200, 128, 1.0);
+    let window_id = winit::window::WindowId::from_raw(1);
+    app.frame_windows.primary_winit_id = Some(window_id);
+
+    let window = app.frame_windows.primary_window_mut().unwrap();
+    window.render.set_emacs_frame_id(0x42);
+    window.render.set_mouse_pos((50.0, 50.0));
+    let frame =
+        make_xwidget_wheel_frame(neomacs_display_protocol::ScrollInputPolicy::ns(1.0, false));
+    window
+        .render
+        .set_current_frame(Some(frame), None, Default::default(), Default::default());
+
+    for (delta, source) in [
+        (
+            winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
+            winit::event::ScrollSource::Wheel,
+        ),
+        (
+            winit::event::MouseScrollDelta::ContinuousLineDelta(0.0, -1.0),
+            winit::event::ScrollSource::Wheel,
+        ),
+        (
+            winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+                0.0, -24.0,
+            )),
+            winit::event::ScrollSource::Finger,
+        ),
+        (
+            winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+                0.0, -12.0,
+            )),
+            winit::event::ScrollSource::Momentum,
+        ),
+    ] {
+        app.handle_mouse_wheel(
+            window_id,
+            None,
+            delta,
+            winit::event::TouchPhase::Moved,
+            source,
+        );
+        assert!(
+            emacs.input_rx.try_recv().is_err(),
+            "wheel over an xwidget-webkit view must not emit an Emacs scroll/touch-end event for {delta:?}/{source:?}"
+        );
+    }
+}
+
+#[cfg(feature = "webview")]
+#[test]
+fn wheel_outside_or_over_clipped_xwidget_still_scrolls_emacs() {
+    let (mut app, emacs) = make_test_app_with_input(200, 128, 1.0);
+    let window_id = winit::window::WindowId::from_raw(1);
+    app.frame_windows.primary_winit_id = Some(window_id);
+
+    let window = app.frame_windows.primary_window_mut().unwrap();
+    window.render.set_emacs_frame_id(0x42);
+    let frame = make_xwidget_wheel_frame(neomacs_display_protocol::ScrollInputPolicy::generic());
+    window
+        .render
+        .set_current_frame(Some(frame), None, Default::default(), Default::default());
+
+    for pos in [(10.0, 10.0), (130.0, 50.0)] {
+        app.frame_windows
+            .primary_window_mut()
+            .unwrap()
+            .render
+            .set_mouse_pos(pos);
+        app.handle_mouse_wheel(
+            window_id,
+            None,
+            winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
+            winit::event::TouchPhase::Moved,
+            winit::event::ScrollSource::Wheel,
+        );
+        assert!(
+            emacs.input_rx.try_recv().is_ok(),
+            "wheel at {pos:?} (outside visible xwidget clip) must still reach Emacs"
+        );
+    }
+}
+
+#[cfg(feature = "webview")]
+#[test]
+fn wheel_over_xwidget_resets_emacs_scroll_fractional_debt() {
+    let (mut app, emacs) = make_test_app_with_input(200, 128, 1.0);
+    let window_id = winit::window::WindowId::from_raw(1);
+    app.frame_windows.primary_winit_id = Some(window_id);
+
+    let window = app.frame_windows.primary_window_mut().unwrap();
+    window.render.set_emacs_frame_id(0x42);
+    let frame = make_xwidget_wheel_frame(neomacs_display_protocol::ScrollInputPolicy::generic());
+    window
+        .render
+        .set_current_frame(Some(frame), None, Default::default(), Default::default());
+
+    // Accumulate 0.75 lines of fractional debt outside the xwidget.
+    app.frame_windows
+        .primary_window_mut()
+        .unwrap()
+        .render
+        .set_mouse_pos((10.0, 10.0));
+    for _ in 0..3 {
+        app.handle_mouse_wheel(
+            window_id,
+            None,
+            winit::event::MouseScrollDelta::LineDelta(0.0, -0.25),
+            winit::event::TouchPhase::Moved,
+            winit::event::ScrollSource::Wheel,
+        );
+        assert!(emacs.input_rx.try_recv().is_err());
+    }
+
+    // Wheel over the xwidget owns the gesture and resets Emacs fractional debt.
+    app.frame_windows
+        .primary_window_mut()
+        .unwrap()
+        .render
+        .set_mouse_pos((50.0, 50.0));
+    app.handle_mouse_wheel(
+        window_id,
+        None,
+        winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Wheel,
+    );
+    assert!(emacs.input_rx.try_recv().is_err());
+
+    // Returning outside the xwidget starts fresh; a single -0.25 sample must
+    // stay buffered rather than combining with stale -0.75 debt to emit -1.0.
+    app.frame_windows
+        .primary_window_mut()
+        .unwrap()
+        .render
+        .set_mouse_pos((10.0, 10.0));
+    app.handle_mouse_wheel(
+        window_id,
+        None,
+        winit::event::MouseScrollDelta::LineDelta(0.0, -0.25),
+        winit::event::TouchPhase::Moved,
+        winit::event::ScrollSource::Wheel,
+    );
+    assert!(
+        emacs.input_rx.try_recv().is_err(),
+        "stale Emacs scroll fractional debt must not survive across a WebView wheel gesture"
+    );
+}
+
 #[test]
 fn continuous_x11_scroll_reaches_pixel_delivery_at_fractional_and_whole_units() {
     let (mut app, emacs) = make_test_app_with_input(200, 128, 1.0);

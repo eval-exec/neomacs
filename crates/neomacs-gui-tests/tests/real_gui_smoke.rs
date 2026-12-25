@@ -149,6 +149,196 @@ fn static_xwidget_page_survives_renderer_device_replacement() {
     }
 }
 
+/// Issue #1419: rolling a real mouse wheel over an `xwidget-webkit` view must
+/// scroll only the embedded web page and leave `window-start`, `point`, and
+/// `window-vscroll` untouched so the web view is never pushed out of the
+/// Emacs window.
+#[cfg(target_os = "linux")]
+#[test]
+fn xwidget_webkit_wheel_scrolls_page_without_scrolling_emacs_window() {
+    let Some(backend) = requested_backend() else {
+        eprintln!("skipping xwidget wheel regression; set NEOMACS_GUI_TEST_BACKEND=x11 to run it");
+        return;
+    };
+    if backend != GuiBackend::LinuxX11 {
+        eprintln!(
+            "skipping xwidget wheel regression on {backend:?}; X11 xdotool input is X11-only"
+        );
+        return;
+    }
+
+    let workspace_root = workspace_root();
+    let binary = neomacs_binary(&workspace_root);
+    assert!(
+        binary.exists(),
+        "build {binary:?} with --features webview before running the xwidget wheel regression"
+    );
+    if !xwidget_backend_available(&binary) {
+        eprintln!(
+            "skipping xwidget wheel regression: {binary:?} has no xwidget backend \
+             ((featurep 'xwidget-internal) is nil)"
+        );
+        return;
+    }
+    if std::process::Command::new("xdotool")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipping xwidget wheel regression: xdotool is not installed");
+        return;
+    }
+
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-xwidget-wheel")
+        .expect("create owned GUI scratch");
+    let session = DisplayHarness::for_backend(backend)
+        .start_session(&artifact_root)
+        .expect("display session should start");
+    let scenario = GuiScenario::new(
+        "xwidget-wheel-scroll",
+        workspace_root.join("crates/neomacs-gui-tests/fixtures/xwidget-wheel-scroll.el"),
+    );
+    let mut plan = GuiTestPlan::new(backend, &workspace_root, &artifact_root, scenario)
+        .with_program(binary)
+        .with_env(
+            "NEOMACS_GUI_XWIDGET_WHEEL_CONTROL",
+            artifact_root.display().to_string(),
+        );
+    if webview_runtime_expected() {
+        plan = plan.with_env("NEOMACS_GUI_TEST_WEBVIEW", "1");
+    }
+    for (key, value) in session.env() {
+        plan = plan.with_env(key.clone(), value.clone());
+    }
+
+    let ready_path = artifact_root.join("ready.json");
+    let done_path = artifact_root.join("wheel-done");
+    let stop_path = artifact_root.join("stop");
+    let session_env = session.env().to_vec();
+
+    let (result, driver_result) = std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            plan.run_with(
+                &mut ProcessGuiCommandRunner,
+                GuiRunOptions::with_timeout(Duration::from_secs(30)),
+            )
+        });
+        let cap = neomacs_gui_tests::timing::HangCap::from_secs(20);
+        let ready: Result<serde_json::Value, String> = loop {
+            if let Ok(text) = std::fs::read_to_string(&ready_path)
+                && let Ok(parsed) = serde_json::from_str(&text)
+            {
+                break Ok(parsed);
+            }
+            if run.is_finished() {
+                break Err("Neomacs exited before writing ready.json".into());
+            }
+            if cap.is_expired() {
+                let _ = std::fs::write(&stop_path, "timeout");
+                break Err("timed out waiting for xwidget-wheel-scroll ready.json".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let driver = ready.and_then(|ready| {
+            let desktop_x = ready["desktop_x"]
+                .as_i64()
+                .ok_or_else(|| format!("missing desktop_x in {ready}"))?;
+            let desktop_y = ready["desktop_y"]
+                .as_i64()
+                .ok_or_else(|| format!("missing desktop_y in {ready}"))?;
+            let run_xdotool = |args: &[String]| -> Result<(), String> {
+                let output = std::process::Command::new("xdotool")
+                    .args(args)
+                    .envs(session_env.iter().map(|(k, v)| (k, v)))
+                    .output()
+                    .map_err(|err| format!("spawn xdotool {args:?}: {err}"))?;
+                if !output.status.success() {
+                    return Err(format!(
+                        "xdotool {args:?} failed ({}): {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr)
+                    ));
+                }
+                Ok(())
+            };
+            run_xdotool(&[
+                "mousemove".into(),
+                "--sync".into(),
+                desktop_x.to_string(),
+                desktop_y.to_string(),
+            ])?;
+            run_xdotool(&[
+                "click".into(),
+                "--repeat".into(),
+                "5".into(),
+                "--delay".into(),
+                "80".into(),
+                "5".into(),
+            ])?;
+            std::fs::write(&done_path, "done")
+                .map_err(|err| format!("write wheel-done marker: {err}"))?;
+            Ok(())
+        });
+        if driver.is_err() {
+            let _ = std::fs::write(&stop_path, "driver-error");
+        }
+        (run.join().expect("GUI runner thread"), driver)
+    });
+
+    let result = result.expect("xwidget wheel GUI run should produce artifacts");
+    assert!(driver_result.is_ok(), "{driver_result:?}; {result:#?}");
+    assert_eq!(result.status, GuiRunStatus::Passed, "{result:#?}");
+
+    let state: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&result.artifacts.gui_state)
+            .expect("xwidget wheel GUI state JSON"),
+    )
+    .expect("parse xwidget wheel GUI state JSON");
+    assert_eq!(
+        state["before"]["window_start"].as_u64(),
+        Some(1),
+        "fixture must start at window-start=1: {state:#?}"
+    );
+    assert_eq!(
+        state["after"]["window_start"].as_u64(),
+        Some(1),
+        "mouse wheel over an xwidget-webkit view must not move Emacs window-start: {state:#?}"
+    );
+    assert_eq!(
+        state["after"]["point"].as_u64(),
+        Some(1),
+        "mouse wheel over an xwidget-webkit view must not move Emacs point: {state:#?}"
+    );
+    assert_eq!(
+        state["after"]["vscroll"].as_u64(),
+        Some(0),
+        "mouse wheel over an xwidget-webkit view must not change Emacs window-vscroll: {state:#?}"
+    );
+
+    let snapshot_json = std::fs::read_to_string(&result.artifacts.frame_snapshot_json)
+        .expect("xwidget wheel frame snapshot JSON");
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&snapshot_json).expect("snapshot JSON parses");
+    assert!(
+        xwidget_glyph(&snapshot).is_some(),
+        "xwidget glyph must remain visible in the Emacs window after wheel scrolling"
+    );
+
+    if webview_runtime_expected() {
+        let before_scroll_y = state["before"]["scroll_y"]
+            .as_f64()
+            .expect("before scroll_y must be numeric when NEOMACS_GUI_TEST_WEBVIEW=1");
+        let after_scroll_y = state["after"]["scroll_y"]
+            .as_f64()
+            .expect("after scroll_y must be numeric when NEOMACS_GUI_TEST_WEBVIEW=1");
+        assert!(
+            after_scroll_y > before_scroll_y,
+            "wheel-down over an xwidget-webkit view must scroll the web page itself: \
+             before={before_scroll_y}, after={after_scroll_y}"
+        );
+    }
+}
+
 /// The skip probe must follow `(featurep 'xwidget-internal)`, the R8 agreement
 /// predicate, and not `(fboundp 'xwidget-insert)`.
 ///
