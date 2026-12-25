@@ -20,8 +20,10 @@ windows-tools = []
 release-pdump-tests = []
 # Linux production builds enable `video` through `cargo xtask fresh-build`.
 # Keep it out of Cargo defaults so this Linux packaging concern does not change
-# the established macOS/Windows feature surface.
-default = ["jit", "platform-allocator", "neo-term", "sqlite"]
+# the established macOS/Windows feature surface. `webview` is enabled by default
+# on all platforms: Linux loads `libWPEWebKit-2.0.so.1` dynamically at runtime
+# via `dlopen` (zero link-time WPE dependency) and degrades cleanly when absent.
+default = ["jit", "platform-allocator", "neo-term", "sqlite", "webview"]
 # Use the memory-efficient allocator on Linux without changing the established
 # allocator on macOS and Windows.
 platform-allocator = ["dep:neomacs-allocator", "tikv-jemalloc-sys"]

@@ -15,8 +15,7 @@ use super::error::{DisplayError, DisplayResult};
 use super::display::{WpePlatformDisplay, buffer_dmabuf_info};
 use super::glib_error::GlibErrorSlot;
 use super::native;
-use super::sys::platform as plat;
-use super::sys::webkit as wk;
+use super::sys::{self, WpeBufferFormatsApi};
 use crate::{
     ButtonState, FocusIntent, PointerButton, ScriptError, ScriptRequest, ScriptRequestId,
     ScriptWorld, WebContentPoint, WebContentSize, WebProcessFailure, WebValue, WebViewEvent,
@@ -233,7 +232,10 @@ impl SoftwarePixelLayout {
 
         let mut packed = Vec::with_capacity(self.packed_len());
         for row in source.chunks_exact(self.stride).take(self.height) {
-            for pixel in row[..self.width * SOFTWARE_PIXEL_BYTES_PER_PIXEL].chunks_exact(4) {
+            for pixel in row[..self.width * SOFTWARE_PIXEL_BYTES_PER_PIXEL]
+                .as_chunks::<4>()
+                .0
+            {
                 packed.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
             }
         }
@@ -259,10 +261,10 @@ enum SoftwarePixelLayoutError {
 /// mutate WPE's internal cache, so representing the foreign object as a Rust
 /// shared reference would promise an aliasing guarantee that the C API does
 /// not make.
-struct BorrowedWpeBuffer(NonNull<plat::WPEBuffer>);
+struct BorrowedWpeBuffer(NonNull<sys::WPEBuffer>);
 
 impl BorrowedWpeBuffer {
-    unsafe fn from_render_callback(buffer: *mut plat::WPEBuffer) -> Self {
+    unsafe fn from_render_callback(buffer: *mut sys::WPEBuffer) -> Self {
         Self(NonNull::new_unchecked(buffer))
     }
 
@@ -271,16 +273,17 @@ impl BorrowedWpeBuffer {
         width: u32,
         height: u32,
     ) -> Result<BorrowedWpePixels<'_>, SoftwarePixelImportError> {
+        let api = sys::loaded_api();
         let mut error = GlibErrorSlot::new();
-        let bytes = plat::wpe_buffer_import_to_pixels(self.0.as_ptr(), error.out_ptr().cast());
+        let bytes = (api.wpe_buffer_import_to_pixels)(self.0.as_ptr(), error.out_ptr());
 
         if bytes.is_null() {
             let message = error.into_message("pixel import failed without an error");
             return Err(SoftwarePixelImportError::Native(message));
         }
 
-        let mut byte_len: plat::gsize = 0;
-        let data = plat::g_bytes_get_data(bytes, &mut byte_len);
+        let mut byte_len: sys::gsize = 0;
+        let data = (api.g_bytes_get_data)(bytes, &mut byte_len);
         if data.is_null() || byte_len == 0 {
             return Err(SoftwarePixelImportError::Empty);
         }
@@ -332,14 +335,15 @@ pub(super) struct NativeWpeBufferLease {
 /// A completed frame still retained for recovery. WebKit may render its next
 /// frame, but cannot recycle this allocation until this value is dropped.
 pub(super) struct RenderedWpeBuffer {
-    view: NonNull<plat::WPEView>,
-    buffer: NonNull<plat::WPEBuffer>,
+    view: NonNull<sys::WPEView>,
+    buffer: NonNull<sys::WPEBuffer>,
 }
 
 impl NativeWpeBufferLease {
-    unsafe fn retain(view: *mut plat::WPEView, buffer: *mut plat::WPEBuffer) -> Self {
-        plat::g_object_ref(view.cast());
-        plat::g_object_ref(buffer.cast());
+    unsafe fn retain(view: *mut sys::WPEView, buffer: *mut sys::WPEBuffer) -> Self {
+        let api = sys::loaded_api();
+        (api.g_object_ref)(view.cast());
+        (api.g_object_ref)(buffer.cast());
         Self {
             pending: Some(RenderedWpeBuffer {
                 view: NonNull::new_unchecked(view),
@@ -353,8 +357,9 @@ impl NativeWpeBufferLease {
             .pending
             .take()
             .expect("one pending frame acknowledgement");
+        let api = sys::loaded_api();
         unsafe {
-            plat::wpe_view_buffer_rendered(buffer.view.as_ptr(), buffer.buffer.as_ptr());
+            (api.wpe_view_buffer_rendered)(buffer.view.as_ptr(), buffer.buffer.as_ptr());
         }
         buffer
     }
@@ -363,8 +368,9 @@ impl NativeWpeBufferLease {
 impl Drop for NativeWpeBufferLease {
     fn drop(&mut self) {
         if let Some(buffer) = &self.pending {
+            let api = sys::loaded_api();
             unsafe {
-                plat::wpe_view_buffer_rendered(buffer.view.as_ptr(), buffer.buffer.as_ptr());
+                (api.wpe_view_buffer_rendered)(buffer.view.as_ptr(), buffer.buffer.as_ptr());
             }
         }
         // Dropping the pending buffer also releases it. `into_rendered` moved
@@ -374,11 +380,12 @@ impl Drop for NativeWpeBufferLease {
 
 impl RenderedWpeBuffer {
     pub(super) fn copy_pixels(&self) -> Option<crate::PixelFrame> {
+        let api = sys::loaded_api();
         // SAFETY: this reactor-local owner keeps both WPE references alive and
         // has not released the native allocation for reuse by the producer.
         unsafe {
-            let width = plat::wpe_buffer_get_width(self.buffer.as_ptr()) as u32;
-            let height = plat::wpe_buffer_get_height(self.buffer.as_ptr()) as u32;
+            let width = (api.wpe_buffer_get_width)(self.buffer.as_ptr()) as u32;
+            let height = (api.wpe_buffer_get_height)(self.buffer.as_ptr()) as u32;
             let borrowed = BorrowedWpeBuffer(self.buffer);
             match borrowed.import_pixels(width, height) {
                 Ok(pixels) => Some(crate::PixelFrame::new(
@@ -397,10 +404,11 @@ impl RenderedWpeBuffer {
 
 impl Drop for RenderedWpeBuffer {
     fn drop(&mut self) {
+        let api = sys::loaded_api();
         unsafe {
-            plat::wpe_view_buffer_released(self.view.as_ptr(), self.buffer.as_ptr());
-            plat::g_object_unref(self.buffer.as_ptr().cast());
-            plat::g_object_unref(self.view.as_ptr().cast());
+            (api.wpe_view_buffer_released)(self.view.as_ptr(), self.buffer.as_ptr());
+            (api.g_object_unref)(self.buffer.as_ptr().cast());
+            (api.g_object_unref)(self.view.as_ptr().cast());
         }
     }
 }
@@ -434,16 +442,16 @@ enum CallbackDataState {
 /// invoke a callback after `BufferCallbackData` is freed.
 struct ViewCallbackRegistration {
     data: NonNull<BufferCallbackData>,
-    decide_policy_handler_id: plat::gulong,
-    process_failed_handler_id: plat::gulong,
+    decide_policy_handler_id: sys::gulong,
+    process_failed_handler_id: sys::gulong,
     state: CallbackDataState,
 }
 
 impl ViewCallbackRegistration {
     fn new(
         data: NonNull<BufferCallbackData>,
-        decide_policy_handler_id: plat::gulong,
-        process_failed_handler_id: plat::gulong,
+        decide_policy_handler_id: sys::gulong,
+        process_failed_handler_id: sys::gulong,
     ) -> Self {
         Self {
             data,
@@ -488,12 +496,13 @@ impl ViewCallbackRegistration {
     /// on the reactor thread.
     unsafe fn disconnect(
         &mut self,
-        web_view: *mut wk::WebKitWebView,
-        wpe_view: *mut plat::WPEView,
+        web_view: *mut sys::WebKitWebView,
+        wpe_view: *mut sys::WPEView,
     ) {
         if self.state != CallbackDataState::Connected {
             return;
         }
+        let api = sys::loaded_api();
         let sink_cleared = if !wpe_view.is_null() {
             native::clear_render_buffer_callback(wpe_view)
         } else {
@@ -505,8 +514,8 @@ impl ViewCallbackRegistration {
                 &mut self.process_failed_handler_id,
             ] {
                 if *handler_id != 0 {
-                    if plat::g_signal_handler_is_connected(web_view.cast(), *handler_id) != 0 {
-                        plat::g_signal_handler_disconnect(web_view.cast(), *handler_id);
+                    if (api.g_signal_handler_is_connected)(web_view.cast(), *handler_id) != 0 {
+                        (api.g_signal_handler_disconnect)(web_view.cast(), *handler_id);
                     }
                     *handler_id = 0;
                 }
@@ -581,10 +590,10 @@ pub struct WpeWebView {
     pub progress: f64,
 
     /// The WebKit web view
-    web_view: *mut wk::WebKitWebView,
+    web_view: *mut sys::WebKitWebView,
 
     /// The WPEView (obtained from WebKitWebView)
-    wpe_view: *mut plat::WPEView,
+    wpe_view: *mut sys::WPEView,
 
     /// Callback data and its native signal/render-sink handles.
     callbacks: ViewCallbackRegistration,
@@ -611,6 +620,7 @@ impl WpeWebView {
             height
         );
 
+        let api = sys::api().map_err(|error| DisplayError::WebKit(error.to_string()))?;
         let display = creation.platform_display.raw();
         if display.is_null() {
             return Err(DisplayError::WebKit("WPE Platform display is null".into()));
@@ -631,8 +641,8 @@ impl WpeWebView {
                 let related_prop = CString::new("related-view").unwrap();
                 // SAFETY: `display` is checked non-null and borrowed from `platform_display`,
                 // and `related` borrows a live `WpeWebView` whose `native()` pointer stays valid.
-                plat::g_object_new(
-                    wk::webkit_web_view_get_type(),
+                (api.g_object_new)(
+                    (api.webkit_web_view_get_type)(),
                     display_prop.as_ptr(),
                     display as *mut libc::c_void,
                     related_prop.as_ptr(),
@@ -643,15 +653,15 @@ impl WpeWebView {
                 let session_prop = CString::new("network-session").unwrap();
                 // SAFETY: `display` is checked non-null and borrowed from `platform_display`,
                 // and `network_session` borrows a live `NetworkSession` whose raw handle stays valid.
-                plat::g_object_new(
-                    wk::webkit_web_view_get_type(),
+                (api.g_object_new)(
+                    (api.webkit_web_view_get_type)(),
                     display_prop.as_ptr(),
                     display as *mut libc::c_void,
                     session_prop.as_ptr(),
                     creation.network_session.raw().as_ptr(),
                     ptr::null::<libc::c_char>(),
                 )
-            } as *mut wk::WebKitWebView;
+            } as *mut sys::WebKitWebView;
             tracing::debug!("WpeWebView::new: web_view={:?}", web_view);
 
             if web_view.is_null() {
@@ -660,29 +670,29 @@ impl WpeWebView {
                 ));
             }
 
-            let settings = wk::webkit_web_view_get_settings(web_view);
+            let settings = (api.webkit_web_view_get_settings)(web_view);
             if settings.is_null() {
-                plat::g_object_unref(web_view.cast());
+                (api.g_object_unref)(web_view.cast());
                 return Err(DisplayError::WebKit(
                     "Failed to acquire WebKitSettings".into(),
                 ));
             }
-            wk::webkit_settings_set_enable_javascript(
+            (api.webkit_settings_set_enable_javascript)(
                 settings,
                 i32::from(creation.policy.javascript()),
             );
-            wk::webkit_settings_set_enable_developer_extras(
+            (api.webkit_settings_set_enable_developer_extras)(
                 settings,
                 i32::from(creation.policy.developer_tools()),
             );
 
             // Get the WPEView from WebKitWebView
-            let wpe_view = wk::webkit_web_view_get_wpe_view(web_view);
+            let wpe_view = (api.webkit_web_view_get_wpe_view)(web_view);
             tracing::debug!("WpeWebView::new: wpe_view={:?}", wpe_view);
 
             if wpe_view.is_null() {
                 // Clean up
-                plat::g_object_unref(web_view as *mut _);
+                (api.g_object_unref)(web_view.cast());
                 return Err(DisplayError::WebKit(
                     "Failed to get WPEView from WebKitWebView - display may not be connected"
                         .into(),
@@ -690,7 +700,7 @@ impl WpeWebView {
             }
 
             // Set initial size
-            plat::wpe_view_resized(wpe_view as *mut _, width as i32, height as i32);
+            (api.wpe_view_resized)(wpe_view, width as i32, height as i32);
 
             // Allocate callback data
             // Store raw pixel data in callback, create textures on main thread
@@ -709,12 +719,12 @@ impl WpeWebView {
             // render_buffer vfunc transfers each accepted frame into Rust and
             // lets the frame lease decide the exact acknowledgement time.
             if !native::set_render_buffer_callback(
-                wpe_view.cast(),
+                wpe_view,
                 render_buffer_callback,
                 callback_data.as_ptr().cast(),
             ) {
                 let _ = Box::from_raw(callback_data.as_ptr());
-                plat::g_object_unref(web_view.cast());
+                (api.g_object_unref)(web_view.cast());
                 return Err(DisplayError::WebKit(
                     "WPE display did not create the Rust frame-owning view".into(),
                 ));
@@ -722,13 +732,13 @@ impl WpeWebView {
 
             // Connect decide-policy signal for new window handling
             let decide_policy_signal = CString::new("decide-policy").unwrap();
-            let decide_policy_handler_id = plat::g_signal_connect_data(
-                web_view as *mut _,
+            let decide_policy_handler_id = (api.g_signal_connect_data)(
+                web_view.cast(),
                 decide_policy_signal.as_ptr(),
                 Some(std::mem::transmute::<
                     unsafe extern "C" fn(
-                        *mut wk::WebKitWebView,
-                        *mut wk::WebKitPolicyDecision,
+                        *mut sys::WebKitWebView,
+                        *mut sys::WebKitPolicyDecision,
                         u32,
                         *mut libc::c_void,
                     ) -> i32,
@@ -744,13 +754,13 @@ impl WpeWebView {
             );
 
             let process_failed_signal = CString::new("web-process-terminated").unwrap();
-            let process_failed_handler_id = plat::g_signal_connect_data(
+            let process_failed_handler_id = (api.g_signal_connect_data)(
                 web_view.cast(),
                 process_failed_signal.as_ptr(),
                 Some(std::mem::transmute::<
                     unsafe extern "C" fn(
-                        *mut wk::WebKitWebView,
-                        wk::WebKitWebProcessTerminationReason,
+                        *mut sys::WebKitWebView,
+                        sys::WebKitWebProcessTerminationReason,
                         *mut libc::c_void,
                     ),
                     unsafe extern "C" fn(),
@@ -767,7 +777,7 @@ impl WpeWebView {
 
             // The custom display attaches a matching custom toplevel while it
             // creates the view, keeping WPE's same-display invariant intact.
-            let toplevel = plat::wpe_view_get_toplevel(wpe_view.cast());
+            let toplevel = (api.wpe_view_get_toplevel)(wpe_view);
             if toplevel.is_null() {
                 tracing::warn!("WpeWebView::new: custom view has no toplevel");
             } else {
@@ -777,15 +787,15 @@ impl WpeWebView {
                     neomacs_display_protocol::DeviceScale::ONE,
                 )
                 .get();
-                if plat::wpe_toplevel_get_scale(toplevel) != initial_scale {
-                    plat::wpe_toplevel_scale_changed(toplevel, initial_scale);
+                if (api.wpe_toplevel_get_scale)(toplevel) != initial_scale {
+                    (api.wpe_toplevel_scale_changed)(toplevel, initial_scale);
                 }
-                plat::wpe_toplevel_resize(toplevel, width as i32, height as i32);
+                (api.wpe_toplevel_resize)(toplevel, width as i32, height as i32);
             }
 
             // Map and make the view visible so it starts rendering
-            plat::wpe_view_set_visible(wpe_view as *mut plat::WPEView, 1);
-            plat::wpe_view_map(wpe_view as *mut plat::WPEView);
+            (api.wpe_view_set_visible)(wpe_view, 1);
+            (api.wpe_view_map)(wpe_view);
             tracing::debug!("WpeWebView::new: view mapped and set visible");
 
             tracing::info!(
@@ -805,7 +815,7 @@ impl WpeWebView {
                 title: None,
                 progress: 0.0,
                 web_view,
-                wpe_view: wpe_view as *mut _,
+                wpe_view,
                 callbacks,
                 events,
                 wake: creation.wake,
@@ -813,7 +823,7 @@ impl WpeWebView {
         }
     }
 
-    pub(crate) fn native(&self) -> NonNull<wk::WebKitWebView> {
+    pub(crate) fn native(&self) -> NonNull<sys::WebKitWebView> {
         // Construction rejects a null WebKitWebView and the pointer remains
         // valid until this wrapper's Drop implementation releases it.
         unsafe { NonNull::new_unchecked(self.web_view) }
@@ -826,6 +836,7 @@ impl WpeWebView {
         self.progress = 0.0;
 
         let c_uri = CString::new(uri).map_err(|_| DisplayError::WebKit("Invalid URI".into()))?;
+        let api = sys::loaded_api();
 
         tracing::debug!(
             "WpeWebView::load_uri: calling webkit_web_view_load_uri({:?}, {:?})",
@@ -833,7 +844,7 @@ impl WpeWebView {
             uri
         );
         unsafe {
-            wk::webkit_web_view_load_uri(self.web_view, c_uri.as_ptr());
+            (api.webkit_web_view_load_uri)(self.web_view, c_uri.as_ptr());
         }
         tracing::info!("WPE: Loading URI: {}", uri);
         Ok(())
@@ -846,9 +857,10 @@ impl WpeWebView {
 
         let c_html = CString::new(html).map_err(|_| DisplayError::WebKit("Invalid HTML".into()))?;
         let c_base_uri = base_uri.and_then(|u| CString::new(u).ok());
+        let api = sys::loaded_api();
 
         unsafe {
-            wk::webkit_web_view_load_html(
+            (api.webkit_web_view_load_html)(
                 self.web_view,
                 c_html.as_ptr(),
                 c_base_uri
@@ -864,9 +876,10 @@ impl WpeWebView {
 
     /// Navigate back
     pub fn go_back(&mut self) -> DisplayResult<()> {
+        let api = sys::loaded_api();
         unsafe {
-            if wk::webkit_web_view_can_go_back(self.web_view) != 0 {
-                wk::webkit_web_view_go_back(self.web_view);
+            if (api.webkit_web_view_can_go_back)(self.web_view) != 0 {
+                (api.webkit_web_view_go_back)(self.web_view);
             }
         }
         Ok(())
@@ -874,9 +887,10 @@ impl WpeWebView {
 
     /// Navigate forward
     pub fn go_forward(&mut self) -> DisplayResult<()> {
+        let api = sys::loaded_api();
         unsafe {
-            if wk::webkit_web_view_can_go_forward(self.web_view) != 0 {
-                wk::webkit_web_view_go_forward(self.web_view);
+            if (api.webkit_web_view_can_go_forward)(self.web_view) != 0 {
+                (api.webkit_web_view_go_forward)(self.web_view);
             }
         }
         Ok(())
@@ -885,8 +899,9 @@ impl WpeWebView {
     /// Reload the page
     pub fn reload(&mut self) -> DisplayResult<()> {
         self.state = WpeViewState::Loading;
+        let api = sys::loaded_api();
         unsafe {
-            wk::webkit_web_view_reload(self.web_view);
+            (api.webkit_web_view_reload)(self.web_view);
         }
         Ok(())
     }
@@ -904,9 +919,10 @@ impl WpeWebView {
             events: self.events.clone(),
             wake: self.wake.clone(),
         });
+        let api = sys::loaded_api();
 
         unsafe {
-            wk::webkit_web_view_evaluate_javascript(
+            (api.webkit_web_view_evaluate_javascript)(
                 self.web_view,
                 c_script.as_ptr(),
                 -1,
@@ -931,24 +947,25 @@ impl WpeWebView {
     /// Update view state from WebKit
     pub fn update(&mut self) {
         tracing::trace!("WpeWebView::update() called for view {}", self.view_id);
+        let api = sys::loaded_api();
         unsafe {
             // Update title
-            let title_ptr = wk::webkit_web_view_get_title(self.web_view);
+            let title_ptr = (api.webkit_web_view_get_title)(self.web_view);
             if !title_ptr.is_null() {
                 self.title = Some(CStr::from_ptr(title_ptr).to_string_lossy().into_owned());
             }
 
             // Update URL
-            let uri_ptr = wk::webkit_web_view_get_uri(self.web_view);
+            let uri_ptr = (api.webkit_web_view_get_uri)(self.web_view);
             if !uri_ptr.is_null() {
                 self.url = CStr::from_ptr(uri_ptr).to_string_lossy().into_owned();
             }
 
             // Update progress
-            self.progress = wk::webkit_web_view_get_estimated_load_progress(self.web_view);
+            self.progress = (api.webkit_web_view_get_estimated_load_progress)(self.web_view);
 
             // Update state
-            if wk::webkit_web_view_is_loading(self.web_view) != 0 {
+            if (api.webkit_web_view_is_loading)(self.web_view) != 0 {
                 self.state = WpeViewState::Loading;
             } else {
                 self.state = WpeViewState::Ready;
@@ -983,14 +1000,15 @@ impl WpeWebView {
     fn apply_backing_scale(&self) -> Result<(), String> {
         let effective =
             WpeBackingScale::resolve(self.width, self.height, self.requested_scale).get();
+        let api = sys::loaded_api();
         // SAFETY: the reactor owns this live view and borrows its toplevel only here.
         unsafe {
-            let toplevel = plat::wpe_view_get_toplevel(self.wpe_view);
+            let toplevel = (api.wpe_view_get_toplevel)(self.wpe_view);
             if toplevel.is_null() {
                 return Err("WPE view has no toplevel".into());
             }
-            if plat::wpe_toplevel_get_scale(toplevel) != effective {
-                plat::wpe_toplevel_scale_changed(toplevel, effective);
+            if (api.wpe_toplevel_get_scale)(toplevel) != effective {
+                (api.wpe_toplevel_scale_changed)(toplevel, effective);
             }
         }
         Ok(())
@@ -1002,13 +1020,14 @@ impl WpeWebView {
         self.height = height;
         let effective =
             WpeBackingScale::resolve(self.width, self.height, self.requested_scale).get();
+        let api = sys::loaded_api();
         // Lower the backing scale before growing the logical view so WPE never
         // observes a transient oversize buffer, and raise it only after
         // shrinking the logical view for the same reason.
         // SAFETY: the reactor owns this live view and borrows its toplevel only here.
         let current_scale = unsafe {
-            let toplevel = plat::wpe_view_get_toplevel(self.wpe_view);
-            (!toplevel.is_null()).then(|| plat::wpe_toplevel_get_scale(toplevel))
+            let toplevel = (api.wpe_view_get_toplevel)(self.wpe_view);
+            (!toplevel.is_null()).then(|| (api.wpe_toplevel_get_scale)(toplevel))
         };
         if current_scale.is_some_and(|current| effective < current)
             && let Err(error) = self.apply_backing_scale()
@@ -1016,7 +1035,7 @@ impl WpeWebView {
             tracing::warn!(view = ?self.view_id, %error, "failed to clamp WPE backing scale before resize");
         }
         unsafe {
-            plat::wpe_view_resized(self.wpe_view, width as i32, height as i32);
+            (api.wpe_view_resized)(self.wpe_view, width as i32, height as i32);
         }
         if current_scale.is_none_or(|current| effective > current)
             && let Err(error) = self.apply_backing_scale()
@@ -1027,13 +1046,14 @@ impl WpeWebView {
 
     /// Apply native keyboard-focus state to the WPE view.
     pub fn set_focus(&self, intent: FocusIntent) -> bool {
+        let api = sys::loaded_api();
         unsafe {
-            let before = plat::wpe_view_get_has_focus(self.wpe_view) != 0;
+            let before = (api.wpe_view_get_has_focus)(self.wpe_view) != 0;
             match intent {
-                FocusIntent::Focus => plat::wpe_view_focus_in(self.wpe_view),
-                FocusIntent::Blur => plat::wpe_view_focus_out(self.wpe_view),
+                FocusIntent::Focus => (api.wpe_view_focus_in)(self.wpe_view),
+                FocusIntent::Blur => (api.wpe_view_focus_out)(self.wpe_view),
             }
-            before != (plat::wpe_view_get_has_focus(self.wpe_view) != 0)
+            before != ((api.wpe_view_get_has_focus)(self.wpe_view) != 0)
         }
     }
 
@@ -1090,18 +1110,19 @@ impl WpeWebView {
         state: ButtonState,
         modifiers: WebViewModifiers,
     ) {
+        let api = sys::loaded_api();
         unsafe {
             let event_type = match state {
-                ButtonState::Pressed => plat::WPEEventType_WPE_EVENT_KEYBOARD_KEY_DOWN,
-                ButtonState::Released => plat::WPEEventType_WPE_EVENT_KEYBOARD_KEY_UP,
+                ButtonState::Pressed => sys::WPE_EVENT_KEYBOARD_KEY_DOWN,
+                ButtonState::Released => sys::WPE_EVENT_KEYBOARD_KEY_UP,
             };
             let wpe_modifiers = Self::convert_modifiers(modifiers);
             let time = Self::get_time_ms();
 
-            let event = plat::wpe_event_keyboard_new(
+            let event = (api.wpe_event_keyboard_new)(
                 event_type,
                 self.wpe_view,
-                plat::WPEInputSource_WPE_INPUT_SOURCE_KEYBOARD,
+                sys::WPE_INPUT_SOURCE_KEYBOARD,
                 time,
                 wpe_modifiers,
                 hardware_key_code,
@@ -1109,8 +1130,8 @@ impl WpeWebView {
             );
 
             if !event.is_null() {
-                plat::wpe_view_event(self.wpe_view, event);
-                plat::wpe_event_unref(event);
+                (api.wpe_view_event)(self.wpe_view, event);
+                (api.wpe_event_unref)(event);
                 tracing::debug!(
                     ?state,
                     key_value,
@@ -1124,13 +1145,14 @@ impl WpeWebView {
     }
 
     fn send_pointer_move(&self, position: WebContentPoint, modifiers: WebViewModifiers) {
+        let api = sys::loaded_api();
         unsafe {
             let wpe_modifiers = Self::convert_modifiers(modifiers);
             let time = Self::get_time_ms();
-            let event = plat::wpe_event_pointer_move_new(
-                plat::WPEEventType_WPE_EVENT_POINTER_MOVE,
+            let event = (api.wpe_event_pointer_move_new)(
+                sys::WPE_EVENT_POINTER_MOVE,
                 self.wpe_view,
-                plat::WPEInputSource_WPE_INPUT_SOURCE_MOUSE,
+                sys::WPE_INPUT_SOURCE_MOUSE,
                 time,
                 wpe_modifiers,
                 position.x().into(),
@@ -1139,8 +1161,8 @@ impl WpeWebView {
                 0.0,
             );
             if !event.is_null() {
-                plat::wpe_view_event(self.wpe_view, event);
-                plat::wpe_event_unref(event);
+                (api.wpe_view_event)(self.wpe_view, event);
+                (api.wpe_event_unref)(event);
             }
         }
     }
@@ -1152,12 +1174,13 @@ impl WpeWebView {
         state: ButtonState,
         modifiers: WebViewModifiers,
     ) {
+        let api = sys::loaded_api();
         unsafe {
             let wpe_modifiers = Self::convert_modifiers(modifiers);
             let time = Self::get_time_ms();
             let event_type = match state {
-                ButtonState::Pressed => plat::WPEEventType_WPE_EVENT_POINTER_DOWN,
-                ButtonState::Released => plat::WPEEventType_WPE_EVENT_POINTER_UP,
+                ButtonState::Pressed => sys::WPE_EVENT_POINTER_DOWN,
+                ButtonState::Released => sys::WPE_EVENT_POINTER_UP,
             };
             let button = match button {
                 PointerButton::Primary => 1,
@@ -1171,10 +1194,10 @@ impl WpeWebView {
                 ButtonState::Pressed => 1,
                 ButtonState::Released => 0,
             };
-            let event = plat::wpe_event_pointer_button_new(
+            let event = (api.wpe_event_pointer_button_new)(
                 event_type,
                 self.wpe_view,
-                plat::WPEInputSource_WPE_INPUT_SOURCE_MOUSE,
+                sys::WPE_INPUT_SOURCE_MOUSE,
                 time,
                 wpe_modifiers,
                 button,
@@ -1183,8 +1206,8 @@ impl WpeWebView {
                 press_count,
             );
             if !event.is_null() {
-                plat::wpe_view_event(self.wpe_view, event);
-                plat::wpe_event_unref(event);
+                (api.wpe_view_event)(self.wpe_view, event);
+                (api.wpe_event_unref)(event);
             }
         }
     }
@@ -1199,10 +1222,11 @@ impl WpeWebView {
             WebViewScrollDelta::Lines { x, y } => (x, y, 0),
             WebViewScrollDelta::Pixels { x, y } => (x, y, 1),
         };
+        let api = sys::loaded_api();
         unsafe {
-            let event = plat::wpe_event_scroll_new(
+            let event = (api.wpe_event_scroll_new)(
                 self.wpe_view,
-                plat::WPEInputSource_WPE_INPUT_SOURCE_MOUSE,
+                sys::WPE_INPUT_SOURCE_MOUSE,
                 Self::get_time_ms(),
                 Self::convert_modifiers(modifiers),
                 x.into(),
@@ -1213,8 +1237,8 @@ impl WpeWebView {
                 position.y().into(),
             );
             if !event.is_null() {
-                plat::wpe_view_event(self.wpe_view, event);
-                plat::wpe_event_unref(event);
+                (api.wpe_view_event)(self.wpe_view, event);
+                (api.wpe_event_unref)(event);
             }
         }
     }
@@ -1222,16 +1246,16 @@ impl WpeWebView {
     fn convert_modifiers(modifiers: WebViewModifiers) -> u32 {
         let mut wpe_mods = 0u32;
         if modifiers.contains(WebViewModifiers::SHIFT) {
-            wpe_mods |= plat::WPEModifiers_WPE_MODIFIER_KEYBOARD_SHIFT;
+            wpe_mods |= sys::WPE_MODIFIER_KEYBOARD_SHIFT;
         }
         if modifiers.contains(WebViewModifiers::CONTROL) {
-            wpe_mods |= plat::WPEModifiers_WPE_MODIFIER_KEYBOARD_CONTROL;
+            wpe_mods |= sys::WPE_MODIFIER_KEYBOARD_CONTROL;
         }
         if modifiers.intersects(WebViewModifiers::META | WebViewModifiers::SUPER) {
-            wpe_mods |= plat::WPEModifiers_WPE_MODIFIER_KEYBOARD_META;
+            wpe_mods |= sys::WPE_MODIFIER_KEYBOARD_META;
         }
         if modifiers.contains(WebViewModifiers::ALT) {
-            wpe_mods |= plat::WPEModifiers_WPE_MODIFIER_KEYBOARD_ALT;
+            wpe_mods |= sys::WPE_MODIFIER_KEYBOARD_ALT;
         }
         wpe_mods
     }
@@ -1247,8 +1271,8 @@ impl WpeWebView {
 }
 
 unsafe extern "C" fn web_process_terminated_callback(
-    _web_view: *mut wk::WebKitWebView,
-    reason: wk::WebKitWebProcessTerminationReason,
+    _web_view: *mut sys::WebKitWebView,
+    reason: sys::WebKitWebProcessTerminationReason,
     user_data: *mut libc::c_void,
 ) {
     guard_wpe_callback("web-process-terminated", (), || unsafe {
@@ -1256,15 +1280,9 @@ unsafe extern "C" fn web_process_terminated_callback(
             return;
         };
         let failure = match reason {
-            wk::WebKitWebProcessTerminationReason_WEBKIT_WEB_PROCESS_CRASHED => {
-                WebProcessFailure::Crashed
-            }
-            wk::WebKitWebProcessTerminationReason_WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT => {
-                WebProcessFailure::ExceededMemoryLimit
-            }
-            wk::WebKitWebProcessTerminationReason_WEBKIT_WEB_PROCESS_TERMINATED_BY_API => {
-                WebProcessFailure::Terminated
-            }
+            sys::WEBKIT_WEB_PROCESS_CRASHED => WebProcessFailure::Crashed,
+            sys::WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT => WebProcessFailure::ExceededMemoryLimit,
+            sys::WEBKIT_WEB_PROCESS_TERMINATED_BY_API => WebProcessFailure::Terminated,
             other => WebProcessFailure::Other(other as i32),
         };
         callback
@@ -1281,6 +1299,7 @@ unsafe extern "C" fn web_process_terminated_callback(
 
 impl Drop for WpeWebView {
     fn drop(&mut self) {
+        let api = sys::loaded_api();
         unsafe {
             // Disconnect every native callback handle (WPEView render sink and
             // WebKitWebView GObject signals) before releasing the GObject ref
@@ -1289,7 +1308,7 @@ impl Drop for WpeWebView {
             // userdata.
             self.callbacks.disconnect(self.web_view, self.wpe_view);
             if !self.web_view.is_null() {
-                plat::g_object_unref(self.web_view as *mut _);
+                (api.g_object_unref)(self.web_view.cast());
             }
         }
         // `self.callbacks` drops immediately after `drop(&mut self)`, freeing
@@ -1308,9 +1327,9 @@ struct ScriptCallbackData {
 }
 
 unsafe extern "C" fn script_finished_callback(
-    source: *mut wk::GObject,
-    result: *mut wk::GAsyncResult,
-    user_data: wk::gpointer,
+    source: *mut sys::GObject,
+    result: *mut sys::GAsyncResult,
+    user_data: sys::gpointer,
 ) {
     guard_wpe_callback("script-finished", (), || unsafe {
         if user_data.is_null() {
@@ -1332,12 +1351,12 @@ unsafe extern "C" fn script_finished_callback(
 }
 
 unsafe fn finish_script(
-    web_view: *mut wk::WebKitWebView,
-    result: *mut wk::GAsyncResult,
+    web_view: *mut sys::WebKitWebView,
+    result: *mut sys::GAsyncResult,
 ) -> Result<WebValue, ScriptError> {
+    let api = sys::loaded_api();
     let mut error = GlibErrorSlot::new();
-    let value =
-        wk::webkit_web_view_evaluate_javascript_finish(web_view, result, error.out_ptr().cast());
+    let value = (api.webkit_web_view_evaluate_javascript_finish)(web_view, result, error.out_ptr());
     if error.is_set() {
         return Err(ScriptError::Rejected(
             error.into_message("WebKit rejected script evaluation"),
@@ -1347,24 +1366,25 @@ unsafe fn finish_script(
         return Err(ScriptError::ProcessFailed);
     }
 
-    let converted = if wk::jsc_value_is_undefined(value) != 0 || wk::jsc_value_is_null(value) != 0 {
-        Ok(WebValue::Null)
-    } else {
-        let json = wk::jsc_value_to_json(value, 0);
-        if json.is_null() {
-            Err(ScriptError::Rejected(
-                "WebKit returned a non-serializable script value".to_owned(),
-            ))
+    let converted =
+        if (api.jsc_value_is_undefined)(value) != 0 || (api.jsc_value_is_null)(value) != 0 {
+            Ok(WebValue::Null)
         } else {
-            let parsed = CStr::from_ptr(json).to_string_lossy();
-            let converted = serde_json::from_str(parsed.as_ref())
-                .map(WebValue::from_json)
-                .map_err(|error| ScriptError::Rejected(error.to_string()));
-            wk::g_free(json.cast());
-            converted
-        }
-    };
-    wk::g_object_unref(value.cast());
+            let json = (api.jsc_value_to_json)(value, 0);
+            if json.is_null() {
+                Err(ScriptError::Rejected(
+                    "WebKit returned a non-serializable script value".to_owned(),
+                ))
+            } else {
+                let parsed = CStr::from_ptr(json).to_string_lossy();
+                let converted = serde_json::from_str(parsed.as_ref())
+                    .map(WebValue::from_json)
+                    .map_err(|error| ScriptError::Rejected(error.to_string()));
+                (api.g_free)(json.cast());
+                converted
+            }
+        };
+    (api.g_object_unref)(value.cast());
     converted
 }
 
@@ -1405,21 +1425,21 @@ fn guard_wpe_callback<T>(name: &str, neutral: T, body: impl FnOnce() -> T) -> T 
 /// the next reactor service pass, while DMA-BUF releases it after GPU
 /// retirement.
 unsafe extern "C" fn render_buffer_callback(
-    wpe_view: *mut plat::WPEView,
-    buffer: *mut plat::WPEBuffer,
-    _damage_rects: *const plat::WPERectangle,
-    _damage_rect_count: plat::guint,
-    _error: *mut *mut plat::GError,
+    wpe_view: *mut sys::WPEView,
+    buffer: *mut sys::WPEBuffer,
+    _damage_rects: *const sys::WPERectangle,
+    _damage_rect_count: sys::guint,
+    _error: *mut *mut sys::GError,
     user_data: *mut libc::c_void,
-) -> plat::gboolean {
+) -> sys::gboolean {
     guard_wpe_callback("render_buffer_callback", 0, || unsafe {
         i32::from(capture_render_buffer(wpe_view, buffer, user_data))
     })
 }
 
 unsafe fn capture_render_buffer(
-    wpe_view: *mut plat::WPEView,
-    buffer: *mut plat::WPEBuffer,
+    wpe_view: *mut sys::WPEView,
+    buffer: *mut sys::WPEBuffer,
     user_data: *mut libc::c_void,
 ) -> bool {
     tracing::trace!("render_buffer_callback called: buffer={:?}", buffer);
@@ -1429,9 +1449,10 @@ unsafe fn capture_render_buffer(
         return false;
     }
 
+    let api = sys::loaded_api();
     let callback_data = &*(user_data as *const BufferCallbackData);
-    let width = plat::wpe_buffer_get_width(buffer) as u32;
-    let height = plat::wpe_buffer_get_height(buffer) as u32;
+    let width = (api.wpe_buffer_get_width)(buffer) as u32;
+    let height = (api.wpe_buffer_get_height)(buffer) as u32;
 
     if width == 0
         || height == 0
@@ -1483,8 +1504,8 @@ unsafe fn capture_render_buffer(
 /// `wpe_view` and `buffer` must be live GObject instances valid on the WPE
 /// reactor thread for the duration of this callback.
 unsafe fn capture_dmabuf(
-    wpe_view: *mut plat::WPEView,
-    buffer: *mut plat::WPEBuffer,
+    wpe_view: *mut sys::WPEView,
+    buffer: *mut sys::WPEBuffer,
     width: u32,
     height: u32,
     formats: &neomacs_display_protocol::DmaBufImportFormats,
@@ -1518,13 +1539,20 @@ unsafe fn capture_dmabuf(
 
     // WPE 2.52 moved the fence accessors from WPEBufferDMABuf onto the base
     // WPEBuffer type.
-    #[cfg(not(wpe_buffer_formats_api_v2))]
-    let rendering_fence = {
-        let dma_buf = buffer.cast::<plat::WPEBufferDMABuf>();
-        plat::wpe_buffer_dma_buf_get_rendering_fence(dma_buf)
+    let api = sys::loaded_api();
+    let rendering_fence = match &api.buffer_formats {
+        WpeBufferFormatsApi::V2_50 {
+            buffer_dma_buf_get_rendering_fence,
+            ..
+        } => {
+            let dma_buf = buffer.cast::<sys::WPEBufferDMABuf>();
+            buffer_dma_buf_get_rendering_fence(dma_buf)
+        }
+        WpeBufferFormatsApi::V2_52 {
+            buffer_get_rendering_fence,
+            ..
+        } => buffer_get_rendering_fence(buffer),
     };
-    #[cfg(wpe_buffer_formats_api_v2)]
-    let rendering_fence = plat::wpe_buffer_get_rendering_fence(buffer);
     let rendering_fence = if rendering_fence < 0 {
         None
     } else {
@@ -1551,8 +1579,8 @@ unsafe fn capture_dmabuf(
 }
 
 unsafe fn capture_pixels(
-    wpe_view: *mut plat::WPEView,
-    buffer: *mut plat::WPEBuffer,
+    wpe_view: *mut sys::WPEView,
+    buffer: *mut sys::WPEBuffer,
     width: u32,
     height: u32,
 ) -> Option<CapturedFrame> {
@@ -1594,8 +1622,8 @@ unsafe fn capture_pixels(
 /// Thin panic-containment shim over [`decide_policy_callback_impl`]; see
 /// [`guard_wpe_callback`].
 unsafe extern "C" fn decide_policy_callback(
-    web_view: *mut wk::WebKitWebView,
-    decision: *mut wk::WebKitPolicyDecision,
+    web_view: *mut sys::WebKitWebView,
+    decision: *mut sys::WebKitPolicyDecision,
     decision_type: u32,
     user_data: *mut libc::c_void,
 ) -> i32 {
@@ -1616,8 +1644,8 @@ unsafe extern "C" fn decide_policy_callback(
 }
 
 unsafe fn decide_policy_callback_impl(
-    _web_view: *mut wk::WebKitWebView,
-    decision: *mut wk::WebKitPolicyDecision,
+    _web_view: *mut sys::WebKitWebView,
+    decision: *mut sys::WebKitPolicyDecision,
     decision_type: u32,
     user_data: *mut libc::c_void,
 ) -> i32 {
@@ -1630,26 +1658,27 @@ unsafe fn decide_policy_callback_impl(
         return 0; // FALSE - let WebKit handle it
     }
 
+    let api = sys::loaded_api();
     let callback_data = &*(user_data as *const BufferCallbackData);
 
     match decision_type {
         WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION => {
             // Cast to WebKitNavigationPolicyDecision
-            let nav_decision = decision as *mut wk::WebKitNavigationPolicyDecision;
+            let nav_decision = decision as *mut sys::WebKitNavigationPolicyDecision;
 
             // Get the navigation action
             let nav_action =
-                wk::webkit_navigation_policy_decision_get_navigation_action(nav_decision);
+                (api.webkit_navigation_policy_decision_get_navigation_action)(nav_decision);
             if nav_action.is_null() {
                 tracing::warn!("decide_policy_callback: null navigation action");
-                wk::webkit_policy_decision_ignore(decision);
+                (api.webkit_policy_decision_ignore)(decision);
                 return 1; // TRUE - we handled it
             }
 
             // Get the request URL
-            let request = wk::webkit_navigation_action_get_request(nav_action);
+            let request = (api.webkit_navigation_action_get_request)(nav_action);
             let url = if !request.is_null() {
-                let uri_ptr = wk::webkit_uri_request_get_uri(request);
+                let uri_ptr = (api.webkit_uri_request_get_uri)(request);
                 if !uri_ptr.is_null() {
                     CStr::from_ptr(uri_ptr).to_string_lossy().into_owned()
                 } else {
@@ -1663,7 +1692,7 @@ unsafe fn decide_policy_callback_impl(
                 view_id = callback_data.view_id,
                 "ignoring page-requested new window for {url:?}"
             );
-            wk::webkit_policy_decision_ignore(decision);
+            (api.webkit_policy_decision_ignore)(decision);
             1 // TRUE - we handled it (by ignoring)
         }
 

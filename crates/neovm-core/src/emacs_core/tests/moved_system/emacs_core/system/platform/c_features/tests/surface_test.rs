@@ -247,9 +247,10 @@ fn the_derived_list_keeps_gnus_relative_order() {
     let names = crate::emacs_core::c_features::initial_feature_names();
     let mut expected = vec!["threads"];
     std::cfg_select! {
-        neomacs_have_wkwebview => {
-            // macOS has the native WKWebView backend; GNU's table puts
-            // xwidget-internal immediately after threads.
+        feature = "xwidgets" => {
+            // GNU's table puts xwidget-internal immediately after threads
+            // whenever HAVE_XWIDGETS (`feature = "xwidgets"`, implied by
+            // `webview`) is compiled in.
             expected.push("xwidget-internal");
         }
         _ => {}

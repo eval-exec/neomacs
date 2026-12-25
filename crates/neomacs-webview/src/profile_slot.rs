@@ -389,7 +389,7 @@ impl ProfileSlot {
         root: &Path,
         policy: ProfileSlotPolicy,
     ) -> Result<Self, ProfileSlotError> {
-        Self::acquire_with_trust(root, policy, |directory| FilesystemTrust::of(directory))
+        Self::acquire_with_trust(root, policy, FilesystemTrust::of)
     }
 
     fn acquire_with_trust(

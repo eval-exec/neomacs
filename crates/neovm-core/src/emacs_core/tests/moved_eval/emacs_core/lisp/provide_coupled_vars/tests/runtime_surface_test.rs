@@ -44,7 +44,7 @@ fn the_features_the_table_is_conditioned_on_match_the_linked_adapters() {
         "nil",
         "nil",
         std::cfg_select! {
-            neomacs_have_wkwebview => "t",
+            feature = "xwidgets" => "t",
             _ => "nil",
         },
         std::cfg_select! {

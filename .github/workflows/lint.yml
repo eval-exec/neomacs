@@ -243,11 +243,9 @@ jobs:
         with:
           cache-key: ci-publication-lint
 
-      # Ubuntu 24.04 publishes no wpewebkit package, and neomacs-webview's
-      # Linux backend requires WebKit WPE 2.0 from build.rs. The pinned WPE
-      # 2.52 toolchain comes from the flake, so every Linux compilation runs in
-      # that shell (the same setup the GUI webview job uses).
-      - name: Set up Nix for the pinned WPE WebKit toolchain
+      # The video feature still links GStreamer; keep the pinned Nix dev shell
+      # here so the combined feature sweep has every native dev dependency.
+      - name: Set up Nix for the pinned Linux dev toolchain
         uses: ./.github/actions/setup-nix
 
       # The windows-gnu steps link zlib through mingw's gcc (libz-sys builds
@@ -276,8 +274,9 @@ jobs:
               -D unfulfilled_lint_expectations
           "
 
-      # The webview cfg is not in the workspace defaults. Compile it on Linux
-      # in the WPE shell and on Windows (next step with mingw).
+      # Compile the Linux webview crates explicitly with `--features webview`
+      # as well (runtime dlopen requires no WPE dev headers, and compiling all
+      # targets checks unit tests too).
       - name: Publication calls with the Linux webview feature
         run: |
           nix develop --accept-flake-config --command bash -c "

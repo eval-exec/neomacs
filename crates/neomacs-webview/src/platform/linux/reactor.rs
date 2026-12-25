@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 use super::engine::WpeBackend;
-use super::sys::platform as plat;
+use super::sys::{self, GMainContext};
 use super::view::{
     CapturedFrame, DmaBufData, NativeWpeBufferLease, RenderedWpeBuffer, WpeFrameTransport,
     WpeViewCreation, WpeViewState, WpeWebView,
@@ -87,7 +87,7 @@ struct ReactorSignal {
 /// Typed cross-thread capability for GLib's explicitly thread-safe wake call.
 /// It permits no access to the context other than `g_main_context_wakeup`.
 #[derive(Clone, Copy)]
-struct WakeableMainContext(NonNull<plat::GMainContext>);
+struct WakeableMainContext(NonNull<GMainContext>);
 
 // SAFETY: GLib documents g_main_context_wakeup as callable from any thread;
 // the mutex in ReactorSignal serializes it with reactor teardown.
@@ -95,7 +95,7 @@ unsafe impl Send for WakeableMainContext {}
 unsafe impl Sync for WakeableMainContext {}
 
 impl ReactorSignal {
-    fn install_context(&self, context: *mut plat::GMainContext) {
+    fn install_context(&self, context: *mut GMainContext) {
         *self.context.lock().expect("WPE reactor context") = Some(WakeableMainContext(
             NonNull::new(context).expect("WPE reactor context is null"),
         ));
@@ -110,7 +110,7 @@ impl ReactorSignal {
         if let Some(context) = *context {
             // SAFETY: `install_context` publishes one referenced context and
             // `clear_context` is serialized with this call before teardown.
-            unsafe { plat::g_main_context_wakeup(context.0.as_ptr()) };
+            unsafe { (sys::loaded_api().g_main_context_wakeup)(context.0.as_ptr()) };
         }
     }
 }
@@ -458,31 +458,30 @@ struct WpeRuntime {
 ///
 /// 1. `WPE_DRM_RENDER_NODE` or `WPE_DRM_DEVICE` — the overrides WebKit
 ///    documents for its inference.
-/// 2. udev enumeration of the DRM render nodes: prefer a node whose kernel
-///    driver is not `nvidia`.  WebKit imports web-process buffers through
-///    Mesa's GBM; NVIDIA's proprietary driver does not export buffers Mesa
-///    GBM can import, so on hybrid Intel/NVIDIA laptops the NVIDIA node
+/// 2. sysfs enumeration of `/sys/class/drm/renderD*`: prefer a node whose
+///    kernel driver is not `nvidia`.  WebKit imports web-process buffers
+///    through Mesa's GBM; NVIDIA's proprietary driver does not export buffers
+///    Mesa GBM can import, so on hybrid Intel/NVIDIA laptops the NVIDIA node
 ///    crashes the same way the inference does, while the iGPU node works
 ///    (verified on a Raptor Lake + RTX 4070 Max-Q machine).
 /// 3. Nothing — single-GPU machines and unknown topologies keep WebKit's
 ///    own inference.
-fn scan_drm_render_nodes() -> Option<Vec<(String, String)>> {
-    let mut enumerator = udev::Enumerator::new().ok()?;
-    enumerator.match_subsystem("drm").ok()?;
+fn scan_drm_render_nodes_in(drm_class_dir: &std::path::Path) -> Option<Vec<(String, String)>> {
+    let entries = std::fs::read_dir(drm_class_dir).ok()?;
     let mut nodes: Vec<(String, String)> = Vec::new();
-    for device in enumerator.scan_devices().ok()? {
-        let Some(name) = device.devnode().and_then(|path| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        }) else {
-            continue;
-        };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
         if !name.starts_with("renderD") {
             continue;
         }
-        nodes.push((name, drm_node_driver(&device)));
+        let driver = drm_node_driver(&entry.path());
+        nodes.push((name, driver));
     }
     Some(nodes)
+}
+
+fn scan_drm_render_nodes() -> Option<Vec<(String, String)>> {
+    scan_drm_render_nodes_in(std::path::Path::new("/sys/class/drm"))
 }
 
 fn select_wpe_device_with(
@@ -506,17 +505,17 @@ fn select_wpe_device() -> Option<String> {
     select_wpe_device_with(scan_drm_render_nodes)
 }
 
-/// Kernel driver name of a DRM node, walked up to its PCI ancestor: the
-/// render node and its card device carry no `DRIVER` property of their own.
-fn drm_node_driver(device: &udev::Device) -> String {
-    let mut parent = device.parent();
-    while let Some(node) = parent {
-        if let Some(driver) = node.property_value("DRIVER") {
-            return driver.to_string_lossy().into_owned();
-        }
-        parent = node.parent();
-    }
-    String::new()
+/// Kernel driver name of a DRM render node from sysfs (`<node>/device/driver`
+/// symlink basename, e.g. `amdgpu`, `i915`, `xe`, `nvidia`).
+fn drm_node_driver(node_sysfs_path: &std::path::Path) -> String {
+    std::fs::read_link(node_sysfs_path.join("device/driver"))
+        .ok()
+        .and_then(|target| {
+            target
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default()
 }
 
 /// Choose among `(node_name, kernel_driver)` render nodes.
@@ -654,7 +653,7 @@ impl WpeRuntime {
         })
     }
 
-    fn context(&self) -> *mut plat::GMainContext {
+    fn context(&self) -> *mut GMainContext {
         self.backend.main_context()
     }
 
@@ -1065,7 +1064,7 @@ fn run_reactor(
         // `g_main_context_wakeup`, so this blocks only until real WebKit/GLib
         // work or a typed reactor command exists. Per-frame retirement never
         // pauses unrelated native sources.
-        unsafe { plat::g_main_context_iteration(context, 1) };
+        unsafe { (sys::loaded_api().g_main_context_iteration)(context, 1) };
     }
 
     runtime.views.clear();

@@ -1,30 +1,29 @@
 //! WPEPlatform process and display initialization.
 //!
-//! Uses the modern WPE Platform API (wpe-platform-2.0) for GPU-accelerated
-//! web rendering instead of legacy wpebackend-fdo.
-
-use super::error::{DisplayError, DisplayResult};
+//! Uses the modern WPE Platform API (wpe-platform-2.0) loaded dynamically at
+//! runtime for GPU-accelerated web rendering instead of legacy wpebackend-fdo.
 
 use super::display::WpePlatformDisplay;
-use super::sys::platform as plat;
+use super::error::{DisplayError, DisplayResult};
+use super::sys::{self, GMainContext, WpeApi};
 
-struct ThreadMainContext(*mut plat::GMainContext);
+struct ThreadMainContext(*mut GMainContext);
 
 impl ThreadMainContext {
-    unsafe fn new() -> DisplayResult<Self> {
-        let context = plat::g_main_context_new();
+    unsafe fn new(api: &'static WpeApi) -> DisplayResult<Self> {
+        let context = (api.g_main_context_new)();
         if context.is_null() {
             return Err(DisplayError::WebKit(
                 "failed to create the WebKit GLib main context".into(),
             ));
         }
-        if plat::g_main_context_acquire(context) == 0 {
-            plat::g_main_context_unref(context);
+        if (api.g_main_context_acquire)(context) == 0 {
+            (api.g_main_context_unref)(context);
             return Err(DisplayError::WebKit(
                 "failed to acquire the WebKit GLib main context".into(),
             ));
         }
-        plat::g_main_context_push_thread_default(context);
+        (api.g_main_context_push_thread_default)(context);
         Ok(Self(context))
     }
 }
@@ -32,9 +31,10 @@ impl ThreadMainContext {
 impl Drop for ThreadMainContext {
     fn drop(&mut self) {
         unsafe {
-            plat::g_main_context_pop_thread_default(self.0);
-            plat::g_main_context_release(self.0);
-            plat::g_main_context_unref(self.0);
+            let api = sys::loaded_api();
+            (api.g_main_context_pop_thread_default)(self.0);
+            (api.g_main_context_release)(self.0);
+            (api.g_main_context_unref)(self.0);
         }
     }
 }
@@ -119,7 +119,8 @@ impl WpeBackend {
         _egl_display_hint: *mut libc::c_void,
         device_path: Option<&str>,
     ) -> DisplayResult<Self> {
-        let main_context = ThreadMainContext::new()?;
+        let api = sys::api().map_err(|err| DisplayError::WebKit(err.to_string()))?;
+        let main_context = ThreadMainContext::new(api)?;
 
         check_sandbox_prerequisites().map_err(DisplayError::WebKit)?;
         let platform_display = if let Some(path) = device_path {
@@ -146,7 +147,7 @@ impl WpeBackend {
     }
 
     /// The context owned by the current WPE reactor thread.
-    pub(super) const fn main_context(&self) -> *mut plat::GMainContext {
+    pub(super) const fn main_context(&self) -> *mut GMainContext {
         self._main_context.0
     }
 }

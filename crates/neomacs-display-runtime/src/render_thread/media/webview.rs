@@ -10,6 +10,13 @@ impl RenderApp {
         };
         system.service();
         for event in system.drain_events() {
+            if matches!(event, neomacs_webview::WebViewEvent::Ready { .. }) {
+                // On Linux the WPE reactor starts lazily on first view creation
+                // so GUI startup never dlopens WPE or spawns helper processes
+                // until a webview is actually opened. Re-claim SIGCHLD once a
+                // view becomes ready (GNU src/xwidget.c:382, :4281).
+                neovm_core::emacs_core::reclaim_child_signal();
+            }
             self.comms.send_input(InputEvent::WebView(event));
         }
     }

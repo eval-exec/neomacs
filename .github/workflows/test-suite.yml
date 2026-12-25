@@ -1601,19 +1601,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The default Linux production runtime omits `webview` (Cargo.toml's
-  # production capabilities keep the WPE/WKWebView layer off by default), so
-  # the two oversized-xwidget page-composition regressions have no xwidget
-  # backend in the GUI job above and skip there by an explicit runtime probe.
-  # This job is the place they RUN: it builds the same workspace from source
-  # with `--features webview` inside the pinned Nix dev shell (the flake's
-  # nix-wpe-webkit cache supplies WebKit WPE 2.52.x) and drives both tests
-  # with NEOMACS_GUI_TEST_WEBVIEW=1, including the deterministic magenta WPE
-  # pixel proof. Verified locally against a webview fresh-build: both pass
-  # in ~4.05 s each (2026-11-18, WPE WebKit 2.52.3). The same WPE shell runs
-  # `cargo nextest run -p neomacs-webview --features webview --lib`: the
-  # Linux create/load/destroy regression is compiled only with that feature,
-  # and the test sets G_DEBUG=fatal-criticals itself.
+  # The default Linux build enables `webview` and loads `libWPEWebKit-2.0.so.1`
+  # dynamically at runtime via `dlopen` (zero DT_NEEDED linkage). Standard
+  # Ubuntu 24.04 runners do not ship WPE WebKit 2.50+, so the GUI job above
+  # checks layout without `NEOMACS_GUI_TEST_WEBVIEW=1`. This job runs inside
+  # the pinned Nix dev shell (where `nix-wpe-webkit` supplies WPE 2.52.x) with
+  # `NEOMACS_GUI_TEST_WEBVIEW=1` and `NEOMACS_REQUIRE_WPE_TESTS=1` to verify
+  # live WPE page composition, magenta pixel proof, and the `neomacs-webview`
+  # Linux test suite under `G_DEBUG=fatal-criticals`.
   neomacs-xwidget-webview-gui:
     name: xwidget webview page composition (linux x86_64, X11)
     if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all' || github.event.inputs.job == 'neomacs-xwidget-webview-gui') }}
@@ -1666,7 +1661,7 @@ jobs:
           nix develop --accept-flake-config --command bash -c "
             set -euo pipefail
             cd \"${GITHUB_WORKSPACE:-$PWD}\"
-            CC=gcc CXX=g++ cargo nextest run -p neomacs-webview --features webview --lib
+            NEOMACS_REQUIRE_WPE_TESTS=1 CC=gcc CXX=g++ cargo nextest run -p neomacs-webview --features webview --lib
           "
 
       # Failure-only. A green run keeps no screenshots. The directory holds

@@ -1,19 +1,7 @@
 //! WPEPlatform display integration for GPU-accelerated web rendering.
 //!
-//! This module uses the new WPE Platform API (wpe-platform-2.0) instead of
-//! the legacy wpebackend-fdo. The Platform API provides:
-//! - Direct dma-buf buffer access (zero-copy GPU rendering)
-//! - Proper device handling for WebKit subprocesses
-//! - Cleaner architecture with GObject signals
-//!
-//! Architecture:
-//! ```text
-//! WPEDisplay (headless) → WebKitWebView → WPEView
-//!                                            ↓ "buffer-rendered" signal
-//!                                         WPEBuffer
-//!                                            ↓ wpe_buffer_import_to_egl_image()
-//!                                         EGLImage → GdkTexture
-//! ```
+//! This module uses the WPE Platform API (wpe-platform-2.0) loaded dynamically
+//! at runtime instead of legacy wpebackend-fdo.
 
 use std::ffi::CString;
 use tracing::{debug, info, warn};
@@ -21,13 +9,13 @@ use tracing::{debug, info, warn};
 use super::error::{DisplayError, DisplayResult};
 use super::glib_error::GlibErrorSlot;
 use super::native;
-use super::sys::platform as plat;
+use super::sys::{self, WPEBuffer, WPEBufferDMABuf, WPEDisplay};
 
 /// WPE Platform Display wrapper
 ///
 /// Uses headless mode for embedding - doesn't require a Wayland compositor
 pub struct WpePlatformDisplay {
-    display: *mut plat::WPEDisplay,
+    display: *mut WPEDisplay,
     egl_display: *mut libc::c_void,
 }
 
@@ -49,6 +37,7 @@ impl WpePlatformDisplay {
 
     /// Internal implementation for headless display creation.
     fn new_headless_internal(device_path: Option<&str>) -> DisplayResult<Self> {
+        let api = sys::api().map_err(|err| DisplayError::WebKit(err.to_string()))?;
         unsafe {
             if let Some(path) = device_path {
                 info!(
@@ -67,10 +56,7 @@ impl WpePlatformDisplay {
                 let c_path = CString::new(path)
                     .map_err(|_| DisplayError::WebKit("Invalid device path".into()))?;
                 let mut error = GlibErrorSlot::new();
-                let d = plat::wpe_display_headless_new_for_device(
-                    c_path.as_ptr(),
-                    error.out_ptr().cast(),
-                );
+                let d = (api.wpe_display_headless_new_for_device)(c_path.as_ptr(), error.out_ptr());
                 if d.is_null() {
                     let error_msg = error.into_message("Unknown error");
                     return Err(DisplayError::WebKit(format!(
@@ -80,7 +66,7 @@ impl WpePlatformDisplay {
                 }
                 d
             } else {
-                plat::wpe_display_headless_new()
+                (api.wpe_display_headless_new)()
             };
 
             if delegate.is_null() {
@@ -89,7 +75,7 @@ impl WpePlatformDisplay {
                 ));
             }
             let display = native::new_display(delegate);
-            plat::g_object_unref(delegate.cast());
+            (api.g_object_unref)(delegate.cast());
             if display.is_null() {
                 return Err(DisplayError::WebKit(
                     "Failed to create Neomacs WPE display adapter".into(),
@@ -103,10 +89,10 @@ impl WpePlatformDisplay {
 
             // Connect the display
             let mut error = GlibErrorSlot::new();
-            let connected = plat::wpe_display_connect(display, error.out_ptr().cast());
+            let connected = (api.wpe_display_connect)(display, error.out_ptr());
             if connected == 0 {
                 let error_msg = error.into_message("Unknown error");
-                plat::g_object_unref(display as *mut _);
+                (api.g_object_unref)(display.cast());
                 return Err(DisplayError::WebKit(format!(
                     "Failed to connect WPE display: {}",
                     error_msg
@@ -116,7 +102,7 @@ impl WpePlatformDisplay {
 
             // Get EGL display from WPE Platform
             let mut error = GlibErrorSlot::new();
-            let egl_display = plat::wpe_display_get_egl_display(display, error.out_ptr().cast());
+            let egl_display = (api.wpe_display_get_egl_display)(display, error.out_ptr());
             if egl_display.is_null() {
                 let error_msg = error.into_message("Unknown error");
                 warn!(
@@ -135,7 +121,7 @@ impl WpePlatformDisplay {
     }
 
     /// Get the raw WPEDisplay pointer
-    pub fn raw(&self) -> *mut plat::WPEDisplay {
+    pub fn raw(&self) -> *mut WPEDisplay {
         self.display
     }
 
@@ -149,7 +135,7 @@ impl Drop for WpePlatformDisplay {
     fn drop(&mut self) {
         unsafe {
             if !self.display.is_null() {
-                plat::g_object_unref(self.display as *mut _);
+                (sys::loaded_api().g_object_unref)(self.display.cast());
             }
         }
     }
@@ -166,28 +152,28 @@ impl Drop for WpePlatformDisplay {
 /// via `g_type_check_instance_is_a` before any DMA-BUF getter runs. When
 /// `buffer` is a `WPEBufferDMABuf`, this must be called on the thread that owns
 /// the buffer (the WPE reactor thread) so DMA-BUF getters observe valid state.
-pub unsafe fn buffer_dmabuf_info(buffer: *mut plat::WPEBuffer) -> Option<DmaBufInfo> {
+pub unsafe fn buffer_dmabuf_info(buffer: *mut WPEBuffer) -> Option<DmaBufInfo> {
+    if buffer.is_null() {
+        return None;
+    }
+    let api = sys::api().ok()?;
     unsafe {
-        if buffer.is_null() {
-            return None;
-        }
-
         // Check if buffer is WPEBufferDMABuf type
-        let dmabuf_type = plat::wpe_buffer_dma_buf_get_type();
-        let buffer_type = plat::g_type_check_instance_is_a(buffer as *mut _, dmabuf_type);
+        let dmabuf_type = (api.wpe_buffer_dma_buf_get_type)();
+        let buffer_type = (api.g_type_check_instance_is_a)(buffer.cast(), dmabuf_type);
 
         if buffer_type == 0 {
             debug!("buffer_dmabuf_info: buffer is not WPEBufferDMABuf");
             return None;
         }
 
-        let dmabuf = buffer as *mut plat::WPEBufferDMABuf;
+        let dmabuf = buffer.cast::<WPEBufferDMABuf>();
 
-        let fourcc = plat::wpe_buffer_dma_buf_get_format(dmabuf);
-        let n_planes = plat::wpe_buffer_dma_buf_get_n_planes(dmabuf);
-        let modifier = plat::wpe_buffer_dma_buf_get_modifier(dmabuf);
-        let width = plat::wpe_buffer_get_width(buffer) as u32;
-        let height = plat::wpe_buffer_get_height(buffer) as u32;
+        let fourcc = (api.wpe_buffer_dma_buf_get_format)(dmabuf);
+        let n_planes = (api.wpe_buffer_dma_buf_get_n_planes)(dmabuf);
+        let modifier = (api.wpe_buffer_dma_buf_get_modifier)(dmabuf);
+        let width = (api.wpe_buffer_get_width)(buffer) as u32;
+        let height = (api.wpe_buffer_get_height)(buffer) as u32;
 
         if n_planes == 0 || n_planes > 4 {
             warn!("buffer_dmabuf_info: invalid plane count: {}", n_planes);
@@ -196,9 +182,9 @@ pub unsafe fn buffer_dmabuf_info(buffer: *mut plat::WPEBuffer) -> Option<DmaBufI
 
         let mut planes = Vec::with_capacity(n_planes as usize);
         for i in 0..n_planes {
-            let fd = plat::wpe_buffer_dma_buf_get_fd(dmabuf, i);
-            let stride = plat::wpe_buffer_dma_buf_get_stride(dmabuf, i);
-            let offset = plat::wpe_buffer_dma_buf_get_offset(dmabuf, i);
+            let fd = (api.wpe_buffer_dma_buf_get_fd)(dmabuf, i);
+            let stride = (api.wpe_buffer_dma_buf_get_stride)(dmabuf, i);
+            let offset = (api.wpe_buffer_dma_buf_get_offset)(dmabuf, i);
             planes.push(DmaBufPlane { fd, stride, offset });
         }
 

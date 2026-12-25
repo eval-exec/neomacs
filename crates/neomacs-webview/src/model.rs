@@ -991,3 +991,24 @@ pub enum WebViewInitError {
     #[error("webview initialization failed: {0}")]
     Backend(String),
 }
+
+/// Live runtime availability of the compiled WebView backend on this host.
+///
+/// Distinguishes a build's compiled backend capabilities from whether the
+/// host's runtime library (such as `libWPEWebKit-2.0.so.1` on Linux) is
+/// actually present and loadable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebViewRuntimeAvailability {
+    Available(neomacs_display_protocol::WebViewCapabilities),
+    Unavailable {
+        compiled: neomacs_display_protocol::WebViewCapabilities,
+        reason: String,
+    },
+}
+
+impl WebViewRuntimeAvailability {
+    #[must_use]
+    pub const fn is_available(&self) -> bool {
+        matches!(self, Self::Available(_))
+    }
+}

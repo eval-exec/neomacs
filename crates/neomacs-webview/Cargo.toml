@@ -10,7 +10,7 @@ autotests = false
 
 [features]
 default = []
-webview = ["dep:bindgen", "dep:glib", "dep:objc2-web-kit", "dep:pkg-config", "dep:udev", "dep:url"]
+webview = ["dep:libloading", "dep:objc2-web-kit", "dep:url"]
 
 [dependencies]
 bitflags.workspace = true
@@ -36,8 +36,7 @@ raw-window-handle.workspace = true
 sha2.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-glib = { workspace = true, optional = true }
-udev = { version = "0.9", optional = true }
+libloading = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 url = { workspace = true, optional = true }
@@ -57,10 +56,6 @@ windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core.workspace = true
-
-[build-dependencies]
-bindgen = { workspace = true, optional = true }
-pkg-config = { workspace = true, optional = true }
 
 [dev-dependencies]
 neomacs-test-env.workspace = true

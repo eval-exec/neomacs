@@ -114,6 +114,19 @@ impl WebViewSystem {
         CurrentPlatform::capabilities()
     }
 
+    /// Probe whether the compiled backend's runtime libraries are available on
+    /// the current host (for example `libWPEWebKit-2.0.so.1` on Linux).
+    #[must_use]
+    pub fn runtime_availability() -> crate::WebViewRuntimeAvailability {
+        CurrentPlatform::runtime_availability()
+    }
+
+    /// True when the compiled WebView backend is usable on the current host.
+    #[must_use]
+    pub fn is_runtime_available() -> bool {
+        Self::runtime_availability().is_available()
+    }
+
     /// Update transport support after the receiving GPU device is replaced.
     pub fn set_dma_buf_import_formats(
         &mut self,

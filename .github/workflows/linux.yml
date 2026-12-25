@@ -168,25 +168,13 @@ jobs:
             -p neomacs \
             --no-deps -- -D warnings
 
-      # webview variant for the two crates that expose the feature. This is
-      # type-check only (no linking), but neomacs-webview's build.rs runs bindgen
-      # and therefore needs the EGL/WPE dev headers; wpe-platform-2.0 is optional
-      # (build.rs skips it when absent). Kept best-effort so a runner without
-      # these packages does not block the hard gate above — the wpe gate is
-      # verified locally where the WPE stack is installed.
-      - name: Install WPE dev headers (best-effort)
-        continue-on-error: true
-        run: |
-          sudo apt-get install -y --no-install-recommends \
-            libegl-dev \
-            libwpewebkit-1.0-dev \
-            libwpe-1.0-dev \
-            libwpebackend-fdo-1.0-dev
-
-      - name: Clippy (renderer-wgpu + display-runtime, webview feature)
-        continue-on-error: true
+      # webview loads libWPEWebKit-2.0.so.1 dynamically at runtime via dlopen,
+      # so compiling and linting with `--features webview` requires no WPE dev
+      # headers or libraries on Ubuntu 24.04.
+      - name: Clippy (webview + renderer-wgpu + display-runtime, webview feature)
         run: |
           cargo clippy \
+            -p neomacs-webview \
             -p neomacs-renderer-wgpu \
             -p neomacs-display-runtime \
             --no-deps --features webview -- -D warnings

@@ -50,6 +50,10 @@ impl MacPlatform {
         )
     }
 
+    pub(crate) fn runtime_availability() -> crate::WebViewRuntimeAvailability {
+        crate::WebViewRuntimeAvailability::Available(Self::capabilities())
+    }
+
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
         let (profile_slot, slot_error) = match config.profile_root.as_deref() {
             Some(root) => {

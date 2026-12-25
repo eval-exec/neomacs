@@ -41,10 +41,10 @@ jobs:
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
       # The full product's cargo features, shared by the compile step and the
-      # bootstrap below so both describe one build. `video` is what this
+      # bootstrap below so both describe one build. `video,webview` is what this
       # platform declares in [workspace.metadata.neomacs-production-capabilities];
       # a test pins this list to that table.
-      RELEASE_FEATURES: video,neomacs-layout-engine/freetype-bundled
+      RELEASE_FEATURES: video,webview,neomacs-layout-engine/freetype-bundled
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -231,7 +231,7 @@ jobs:
       TMPDIR: ${{ github.workspace }}/tmp
       # Must match build-linux exactly: xtask's bootstrap reuses the compile
       # artifact only when package, features and profile agree.
-      RELEASE_FEATURES: video,neomacs-layout-engine/freetype-bundled
+      RELEASE_FEATURES: video,webview,neomacs-layout-engine/freetype-bundled
     steps:
       # TMPDIR must exist before the first dnf runs -- dnf honors TMPDIR, the job
       # points it at the workspace, and dnf dies without it:
@@ -617,9 +617,9 @@ jobs:
       RUST_BACKTRACE: 1
       NEOMACS_RELEASE_TARGET: ${{ matrix.target }}
       # Shared by the compile step and the bootstrap below so both describe one
-      # build. Include the Windows helper capability declared in
+      # build. Include the Windows capabilities declared in
       # [workspace.metadata.neomacs-production-capabilities].
-      RELEASE_FEATURES: windows-tools,neomacs-layout-engine/freetype-bundled
+      RELEASE_FEATURES: webview,windows-tools,neomacs-layout-engine/freetype-bundled
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -14,6 +14,13 @@ impl UnsupportedPlatform {
         crate::WebViewCapabilities::not_built()
     }
 
+    pub(crate) fn runtime_availability() -> crate::WebViewRuntimeAvailability {
+        crate::WebViewRuntimeAvailability::Unavailable {
+            compiled: Self::capabilities(),
+            reason: crate::WebViewInitError::NotBuilt.to_string(),
+        }
+    }
+
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
         Self {
             _config: config,

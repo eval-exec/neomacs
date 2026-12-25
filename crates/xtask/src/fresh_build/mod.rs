@@ -654,8 +654,18 @@ pub(crate) fn verify_built_product(_options: &FreshBuildOptions, binary: &Path) 
         )
         .into());
     }
+    let has_linked_wpe = dynamic.lines().any(|line| {
+        line.contains("Shared library: [libWPE") || line.contains("Shared library: [libwpe")
+    });
+    if has_linked_wpe {
+        return Err(format!(
+            "{} must load WPE WebKit at runtime via dlopen instead of linking libWPE*/libwpe* via DT_NEEDED",
+            binary.display()
+        )
+        .into());
+    }
     println!(
-        "+ verified {expected} product linkage in {}",
+        "+ verified {expected} product linkage (and zero DT_NEEDED WPE linkage) in {}",
         binary.display()
     );
     Ok(())

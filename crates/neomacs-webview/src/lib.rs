@@ -31,8 +31,8 @@ pub use model::{
     WebContentSize, WebContentSizeError, WebProcessFailure, WebProfileId, WebValue, WebViewCommand,
     WebViewCommandError, WebViewCreate, WebViewEvent, WebViewFrame, WebViewFrameTransport,
     WebViewGeneration, WebViewHost, WebViewInitError, WebViewInput, WebViewInputTarget,
-    WebViewModifiers, WebViewOccurrenceId, WebViewPolicy, WebViewSceneRevision, WebViewScrollDelta,
-    WebViewState, WebViewSystemConfig, WebViewWake,
+    WebViewModifiers, WebViewOccurrenceId, WebViewPolicy, WebViewRuntimeAvailability,
+    WebViewSceneRevision, WebViewScrollDelta, WebViewState, WebViewSystemConfig, WebViewWake,
 };
 pub use neomacs_display_protocol::{
     WebViewCapabilities, WebViewEngineId, WebViewId, WebViewInputRouting, WebViewPresentationModel,
