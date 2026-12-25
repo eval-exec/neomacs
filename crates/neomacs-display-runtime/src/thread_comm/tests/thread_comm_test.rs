@@ -1362,17 +1362,6 @@ fn render_command_set_scroll_indicators() {
 }
 
 #[test]
-fn render_command_set_titlebar_height() {
-    let cmd = RenderCommand::Config(ConfigCommand::SetTitlebarHeight { height: 32.0 });
-    match cmd {
-        RenderCommand::Config(ConfigCommand::SetTitlebarHeight { height }) => {
-            assert_eq!(height, 32.0)
-        }
-        other => panic!("Expected SetTitlebarHeight, got {:?}", other),
-    }
-}
-
-#[test]
 fn render_command_set_show_fps() {
     let cmd = RenderCommand::Config(ConfigCommand::SetShowFps { enabled: true });
     match cmd {

@@ -1,5 +1,5 @@
-//! The frame's own furniture: the custom titlebar, the menu / tool / compact
-//! bars, and the rounded corner mask.
+//! The frame's own furniture: the menu / tool / compact bars and the rounded
+//! corner mask.
 //!
 //! Owns: the descriptor structs that carry each band's items, bounds and
 //! colors to the renderer, the read of `FrameChrome` that fills them from the
@@ -64,8 +64,8 @@ struct GuiFrameCompactBarOverlay<'a> {
     toolbar: &'a ToolbarResources,
 }
 
-/// Draw the titlebar and whichever bars this presentation declares, in the
-/// order they stack: titlebar, menu bar, tool bar, compact bar.
+/// Draw whichever frame bars this presentation declares, in the order they
+/// stack: menu bar, tool bar, compact bar.
 pub(super) fn draw(
     renderer: &mut WgpuRenderer,
     native: NativeDrawContext<'_>,
@@ -75,8 +75,6 @@ pub(super) fn draw(
     toolbar: &ToolbarResources,
 ) {
     let (width, height) = native.content_size;
-    let native_chrome = native.chrome;
-    let titlebar_background = (frame.background.r, frame.background.g, frame.background.b);
 
     let menu_bar = frame.frame_chrome.bands().iter().find_map(|band| {
         let FrameChromeContent::MenuBar(content) = band.content() else {
@@ -117,22 +115,6 @@ pub(super) fn draw(
 
     let interaction = render.chrome.interaction;
     let glyph_atlas = render.compositor.glyph_atlas.as_mut().unwrap();
-
-    if !native_chrome.decorations_enabled
-        && !native_chrome.is_fullscreen
-        && native_chrome.titlebar_height > 0.0
-    {
-        renderer.render_custom_titlebar(
-            surface_view,
-            &native_chrome.title,
-            native_chrome.titlebar_height,
-            native_chrome.titlebar_hover,
-            Some(titlebar_background),
-            glyph_atlas,
-            width,
-            height,
-        );
-    }
 
     if let Some(menu_bar) = menu_bar {
         renderer.render_menu_bar(

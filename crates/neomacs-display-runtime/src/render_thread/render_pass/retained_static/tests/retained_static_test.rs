@@ -398,7 +398,7 @@ fn commit_then_cursor_motion_reuses_root_glyph_pass_without_second_build() {
     let mut renderer = WgpuRenderer::new(None, W, H).expect("real GPU required");
     let now = neomacs_display_protocol::frame_time::observe_platform_now();
 
-    for (label, with_chrome) in [("no-chrome", false), ("with-titlebar-chrome", true)] {
+    for (label, with_chrome) in [("no-chrome", false), ("with-corner-mask-chrome", true)] {
         let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false, now);
         let mut frame = filled_box_scene_frame(W as f32, H as f32, 11);
         render.set_current_frame(
@@ -412,7 +412,7 @@ fn commit_then_cursor_motion_reuses_root_glyph_pass_without_second_build() {
         let chrome = WindowChrome {
             decorations_enabled: !with_chrome,
             is_fullscreen: false,
-            titlebar_height: if with_chrome { 24.0 } else { 0.0 },
+            corner_radius: if with_chrome { 12.0 } else { 0.0 },
             title: "Stage2B".to_string(),
             ..WindowChrome::default()
         };

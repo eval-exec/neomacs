@@ -2793,15 +2793,6 @@ fn content_change_outranks_a_pending_cursor_change() {
 // =======================================================================
 
 #[test]
-fn a_new_window_has_never_had_its_titlebar_clicked() {
-    // Seeding this with the creation time made the first click within the
-    // double-click interval of opening a window maximize it instead of
-    // starting a drag. "Never clicked" is a distinct state, so it gets one.
-    let chrome = crate::render_thread::state::WindowChrome::default();
-    assert!(chrome.last_titlebar_click.is_none());
-}
-
-#[test]
 fn a_new_window_counts_its_creation_as_activity_so_it_does_not_dim_at_once() {
     // IdleDimState deliberately has no Default: there is no honest zero value
     // for "when was this window last active", and treating None as "idle

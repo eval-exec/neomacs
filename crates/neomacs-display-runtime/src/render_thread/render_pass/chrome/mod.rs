@@ -4,10 +4,9 @@
 //! Owns: the sequence, and only the sequence. Two kinds of thing are drawn
 //! here and they differ in what decides they exist:
 //!
-//! - `frame_bands` — the frame's own furniture. The custom titlebar, the menu
-//!   / tool / compact bars and the rounded corner mask are there because the
-//!   frame is configured that way, they occupy reserved geometry, and they do
-//!   not animate.
+//! - `frame_bands` — the frame's own furniture. The menu / tool / compact bars
+//!   and the rounded corner mask are there because the frame is configured
+//!   that way, they occupy reserved geometry, and they do not animate.
 //! - `transient_overlays` — the popup menu, the tooltip, the IME pre-edit box,
 //!   the visual bell, the FPS readout and the typing-speed readout. Each is
 //!   there because of something that just happened, and three of them are
