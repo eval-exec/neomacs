@@ -1,30 +1,6 @@
 name: Windows installer contract
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .cargo/config.toml
-      - .github/workflows/windows-installer.yml
-      - .github/actions/install-build-deps/**
-      - docs/**
-      - assets/windows-installer.nsi
-      - scripts/generate-nsis-uninstall-include.sh
-      - scripts/compile-windows-installer.sh
-      - scripts/package-release.sh
-      - scripts/package-windows-installer.sh
-      - scripts/package-windows-installer-upgrade-fixtures.sh
-      - scripts/run-windows-installer-contract.ps1
-      - scripts/test-windows-installer.ps1
-      - scripts/test-windows-installer-upgrade.ps1
-      - scripts/verify-windows-crt-imports.ps1
-      - crates/xtask/**
-      - Cargo.toml
-      - crates/neomacs/Cargo.toml
-      - crates/neomacs/src/bin/runneomacs/**
-      - crates/neomacs/src/bin/cmdproxy/**
-      - crates/neomacs/tests/windows_launcher.rs
   workflow_dispatch:
 
 # Cancel any in-progress run for the same ref when a newer push or dispatch
