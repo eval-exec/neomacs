@@ -275,6 +275,10 @@ if $install_nerd_fonts; then
     # xfonts-base's Misc-Fixed PCF faces from both GNU Emacs and Neomacs.
     # Ubuntu's 70-yes-bitmaps.conf is empty (<fontconfig/>), while
     # 70-force-bitmaps.conf explicitly accepts outline=false bitmap fonts.
+    # Ubuntu 24.04 also builds FreeType with PCF_CONFIG_OPTION_LONG_FAMILY_NAMES,
+    # exposing xfonts-base's Fixed faces as "Misc Fixed" instead of "Fixed";
+    # append "Fixed" at scan time so FcFontList (used by GNU Emacs ftfont.c and
+    # Neomacs) and fc-match both resolve family "Fixed" under /X11/misc/.
     sudo rm -f /etc/fonts/conf.d/*no-bitmaps*.conf
     if [[ -f /usr/share/fontconfig/conf.avail/70-force-bitmaps.conf ]]; then
         sudo ln -sf \
@@ -285,15 +289,28 @@ if $install_nerd_fonts; then
             /usr/share/fontconfig/conf.avail/70-yes-bitmaps.conf \
             /etc/fonts/conf.d/70-yes-bitmaps.conf
     fi
+    sudo tee /etc/fonts/conf.d/71-misc-fixed-alias.conf >/dev/null <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <match target="scan">
+    <test name="family">
+      <string>Misc Fixed</string>
+    </test>
+    <edit name="family" mode="append">
+      <string>Fixed</string>
+    </edit>
+  </match>
+</fontconfig>
+EOF
     sudo fc-cache -r -f
     rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/fontconfig"
     fixed_match=$(fc-match -f '%{file}\n' "Fixed")
     if [[ $fixed_match != *'/X11/misc/'* ]]; then
         echo "expected Fontconfig \"Fixed\" to resolve under /X11/misc/, got: $fixed_match" >&2
         fc-conflist >&2 || true
-        sudo fc-cache -fv /usr/share/fonts/X11/misc >&2 || true
-        ls -la /usr/share/fonts/X11/misc 2>&1 | head -n 10 >&2 || true
-        fc-list :scalable=false 2>&1 | head -n 20 >&2 || true
+        fc-list :family="Misc Fixed" 2>&1 | head -n 10 >&2 || true
+        fc-list :family=Fixed 2>&1 | head -n 10 >&2 || true
         exit 1
     fi
 fi
