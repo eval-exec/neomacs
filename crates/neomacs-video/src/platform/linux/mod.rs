@@ -14,7 +14,7 @@ use crate::backend::{Platform, ProductionPlatform};
 use crate::sampling::GpuVideoContext;
 use crate::{FrameImportPolicy, GpuVideoFrame, VideoDecodeBackend, VideoInitError, VideoWake};
 
-use decoder::{GstreamerDecoder, NativeVideoFormatSupport};
+use decoder::{GstreamerDecoder, LinuxDmaBufSupport, NativeVideoFormatSupport};
 use frame::LinuxFrameLease;
 use importer::LinuxFrameImporter;
 
@@ -35,12 +35,17 @@ impl ProductionPlatform for LinuxPlatform {
         wake: VideoWake,
     ) -> Result<(Self::Decoder, Self::Importer), VideoInitError> {
         let renderer_drm_device = gpu.linux_render_device();
-        let renderer_features = gpu.device().features();
-        let native_formats = NativeVideoFormatSupport::new(
-            renderer_features.contains(wgpu::Features::TEXTURE_FORMAT_NV12),
-            renderer_features.contains(wgpu::Features::TEXTURE_FORMAT_P010),
-        );
-        let decoder = GstreamerDecoder::new(wake, policy, renderer_drm_device, native_formats)
+        let dmabuf_support =
+            if renderer_drm_device.is_some() && dmabuf::supports_dmabuf_import(gpu.device()) {
+                let renderer_features = gpu.device().features();
+                LinuxDmaBufSupport::Available(NativeVideoFormatSupport::new(
+                    renderer_features.contains(wgpu::Features::TEXTURE_FORMAT_NV12),
+                    renderer_features.contains(wgpu::Features::TEXTURE_FORMAT_P010),
+                ))
+            } else {
+                LinuxDmaBufSupport::Unavailable
+            };
+        let decoder = GstreamerDecoder::new(wake, policy, renderer_drm_device, dmabuf_support)
             .map_err(|message| VideoInitError::Backend {
                 backend: VideoDecodeBackend::GStreamer,
                 message,

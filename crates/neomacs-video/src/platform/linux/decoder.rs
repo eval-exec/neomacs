@@ -52,6 +52,26 @@ impl NativeVideoFormatSupport {
     }
 }
 
+/// Whether the active Vulkan renderer can import Linux DRM DMA-BUF surfaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinuxDmaBufSupport {
+    /// Hardware Vulkan device backed by a DRM render node with DMA-BUF import
+    /// extensions enabled.
+    Available(NativeVideoFormatSupport),
+    /// Renderer cannot import DMA-BUF surfaces (for example software Vulkan
+    /// `llvmpipe`, non-Vulkan backends, or missing Vulkan DMA-BUF extensions).
+    Unavailable,
+}
+
+impl LinuxDmaBufSupport {
+    const fn native_formats(self) -> NativeVideoFormatSupport {
+        match self {
+            Self::Available(formats) => formats,
+            Self::Unavailable => NativeVideoFormatSupport::new(false, false),
+        }
+    }
+}
+
 /// Bounded state machine for modifier-bearing output negotiation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DmaDrmNegotiation {
@@ -81,7 +101,7 @@ pub(crate) struct GstreamerDecoder {
     reaper_join: Option<thread::JoinHandle<()>>,
     import_policy: FrameImportPolicy,
     renderer_drm_device: Option<LinuxDrmDevice>,
-    native_formats: NativeVideoFormatSupport,
+    dmabuf_support: LinuxDmaBufSupport,
 }
 
 struct Worker {
@@ -98,7 +118,7 @@ struct WorkerStartup {
     loop_mode: LoopMode,
     import_policy: FrameImportPolicy,
     renderer_drm_device: Option<LinuxDrmDevice>,
-    native_formats: NativeVideoFormatSupport,
+    dmabuf_support: LinuxDmaBufSupport,
     linear_fallback_requested: Arc<AtomicBool>,
 }
 
@@ -120,7 +140,7 @@ impl GstreamerDecoder {
         wake: VideoWake,
         import_policy: FrameImportPolicy,
         renderer_drm_device: Option<LinuxDrmDevice>,
-        native_formats: NativeVideoFormatSupport,
+        dmabuf_support: LinuxDmaBufSupport,
     ) -> Result<Self, String> {
         gst::init().map_err(|error| error.to_string())?;
         let (output, incoming) = backend_bridge(wake);
@@ -141,7 +161,7 @@ impl GstreamerDecoder {
             reaper_join: Some(reaper_join),
             import_policy,
             renderer_drm_device,
-            native_formats,
+            dmabuf_support,
         })
     }
 
@@ -159,7 +179,7 @@ impl GstreamerDecoder {
         let output = self.output.clone();
         let import_policy = self.import_policy;
         let renderer_drm_device = self.renderer_drm_device;
-        let native_formats = self.native_formats;
+        let dmabuf_support = self.dmabuf_support;
         let shutting_down = Arc::new(AtomicBool::new(false));
         let worker_shutdown = Arc::clone(&shutting_down);
         let linear_fallback_requested = Arc::new(AtomicBool::new(false));
@@ -175,7 +195,7 @@ impl GstreamerDecoder {
                         loop_mode,
                         import_policy,
                         renderer_drm_device,
-                        native_formats,
+                        dmabuf_support,
                         linear_fallback_requested: worker_fallback_requested,
                     },
                     command_rx,
@@ -302,7 +322,7 @@ fn install_linear_fallback(
     appsink: &gst_app::AppSink,
     sink_pad: &gst::Pad,
     import_policy: FrameImportPolicy,
-    native_formats: NativeVideoFormatSupport,
+    dmabuf_support: LinuxDmaBufSupport,
     negotiation: &mut DmaDrmNegotiation,
     output_generation: &mut DecoderOutputGeneration,
     deadline: &mut Option<Instant>,
@@ -315,7 +335,7 @@ fn install_linear_fallback(
     }
     let fallback_caps = preferred_sink_caps(
         import_policy,
-        native_formats,
+        dmabuf_support,
         DmaDrmNegotiation::LinearFallback,
     );
     appsink.set_caps(Some(&fallback_caps));
@@ -353,12 +373,12 @@ fn run_worker_inner(
         mut loop_mode,
         import_policy,
         renderer_drm_device,
-        native_formats,
+        dmabuf_support,
         linear_fallback_requested,
     } = startup;
     let uri = source_uri(source)?;
     let mut dma_drm_negotiation = DmaDrmNegotiation::Preferred;
-    let caps = preferred_sink_caps(import_policy, native_formats, dma_drm_negotiation);
+    let caps = preferred_sink_caps(import_policy, dmabuf_support, dma_drm_negotiation);
     let appsink = gst_app::AppSink::builder()
         .caps(&caps)
         .max_buffers(2)
@@ -433,7 +453,7 @@ fn run_worker_inner(
                 &appsink,
                 &sink_pad,
                 import_policy,
-                native_formats,
+                dmabuf_support,
                 &mut dma_drm_negotiation,
                 &mut output_generation,
                 &mut fallback_deadline,
@@ -465,7 +485,7 @@ fn run_worker_inner(
                         &appsink,
                         &sink_pad,
                         import_policy,
-                        native_formats,
+                        dmabuf_support,
                         &mut dma_drm_negotiation,
                         &mut output_generation,
                         &mut fallback_deadline,
@@ -549,14 +569,15 @@ fn run_worker_inner(
                 need_preroll = !playing;
                 continue;
             }
-            if let Some(rejected) = rejected_dma_drm_format(caps, native_formats)? {
+            if let Some(rejected) = rejected_dma_drm_format(caps, dmabuf_support.native_formats())?
+            {
                 match request_linear_fallback(&linear_fallback_requested, output_generation) {
                     DecoderReconfiguration::Applied { generation } => {
                         install_linear_fallback(
                             &appsink,
                             &sink_pad,
                             import_policy,
-                            native_formats,
+                            dmabuf_support,
                             &mut dma_drm_negotiation,
                             &mut output_generation,
                             &mut fallback_deadline,
@@ -705,7 +726,7 @@ fn apply_command(
     appsink: &gst_app::AppSink,
     sink_pad: &gst::Pad,
     import_policy: FrameImportPolicy,
-    native_formats: NativeVideoFormatSupport,
+    dmabuf_support: LinuxDmaBufSupport,
     dma_drm_negotiation: &mut DmaDrmNegotiation,
     output_generation: &mut DecoderOutputGeneration,
     fallback_deadline: &mut Option<Instant>,
@@ -801,7 +822,7 @@ fn apply_command(
                 appsink,
                 sink_pad,
                 import_policy,
-                native_formats,
+                dmabuf_support,
                 dma_drm_negotiation,
                 output_generation,
                 fallback_deadline,
@@ -845,59 +866,92 @@ fn source_uri(source: VideoSource) -> Result<String, String> {
 
 fn preferred_sink_caps(
     policy: FrameImportPolicy,
-    native_formats: NativeVideoFormatSupport,
+    dmabuf_support: LinuxDmaBufSupport,
     dma_drm_negotiation: DmaDrmNegotiation,
 ) -> gst::Caps {
     let mut builder = gst::Caps::builder_full();
-    // Modern GStreamer includes a hardware/driver-specific modifier in the
-    // `drm-format` string. Caps cannot express "these fourccs with any
-    // modifier", so the generic form is followed by validation of the actual
-    // negotiated sample. An unsupported fourcc causes exactly one transition
-    // to the explicitly constrained linear/packed caps below.
-    //
-    // Requiring a bare "NV12" or "P010" drm-format would exclude the real
-    // modifier-bearing output advertised by VA decoders.
-    if native_formats.any() && dma_drm_negotiation == DmaDrmNegotiation::Preferred {
-        builder = builder.structure_with_features(
-            gst::Structure::builder("video/x-raw")
-                .field("format", "DMA_DRM")
-                .build(),
-            gst::CapsFeatures::new(["memory:DMABuf"]),
-        );
+    match dmabuf_support {
+        LinuxDmaBufSupport::Available(native_formats) => {
+            // Modern GStreamer includes a hardware/driver-specific modifier in
+            // the `drm-format` string. Caps cannot express "these fourccs with
+            // any modifier", so the generic form is followed by validation of
+            // the actual negotiated sample. An unsupported fourcc causes
+            // exactly one transition to the explicitly constrained
+            // linear/packed caps below.
+            //
+            // Requiring a bare "NV12" or "P010" drm-format would exclude the
+            // real modifier-bearing output advertised by VA decoders.
+            //
+            // When `AllowCpuUpload` already failed `DMA_DRM` import on modern
+            // `gstva` decoders, keeping legacy `memory:DMABuf` structures in
+            // `LinearFallback` causes `playsink`'s `videoconvert` to stay in
+            // `memory:DMABuf` without forwarding `VideoMeta`, aborting with
+            // `not-negotiated (-4)`. Drop straight to system memory instead.
+            let emit_dmabuf_tiers = dma_drm_negotiation == DmaDrmNegotiation::Preferred
+                || !matches!(policy, FrameImportPolicy::AllowCpuUpload);
+            if emit_dmabuf_tiers {
+                if native_formats.any() && dma_drm_negotiation == DmaDrmNegotiation::Preferred {
+                    builder = builder.structure_with_features(
+                        gst::Structure::builder("video/x-raw")
+                            .field("format", "DMA_DRM")
+                            .build(),
+                        gst::CapsFeatures::new(["memory:DMABuf"]),
+                    );
+                }
+                let mut native_drm_formats = Vec::with_capacity(2);
+                if native_formats.p010 {
+                    native_drm_formats.push("P010");
+                }
+                if native_formats.nv12 {
+                    native_drm_formats.push("NV12");
+                }
+                if !native_drm_formats.is_empty() {
+                    let legacy_formats: Vec<_> = native_drm_formats
+                        .iter()
+                        .map(|format| match *format {
+                            "P010" => "P010_10LE",
+                            format => format,
+                        })
+                        .collect();
+                    // GStreamer 1.20 represents linear DMA-BUF surfaces with
+                    // the ordinary video format in caps. Keep this after the
+                    // 1.24 DMA_DRM form so newer runtimes can still negotiate
+                    // explicit modifiers, while the release binary remains
+                    // compatible with the 1.20 API/ABI baseline.
+                    builder = builder.structure_with_features(
+                        gst::Structure::builder("video/x-raw")
+                            .field("format", gst::List::new(legacy_formats))
+                            .build(),
+                        gst::CapsFeatures::new(["memory:DMABuf"]),
+                    );
+                }
+                builder = builder.structure_with_features(
+                    gst::Structure::builder("video/x-raw")
+                        .field("format", gst::List::new(["BGRA", "RGBA"]))
+                        .field("colorimetry", "sRGB")
+                        .build(),
+                    gst::CapsFeatures::new(["memory:DMABuf"]),
+                );
+            }
+        }
+        LinuxDmaBufSupport::Unavailable => {
+            // When the active renderer cannot import DMA-BUF surfaces (e.g.
+            // software Vulkan `llvmpipe`), never advertise `memory:DMABuf`
+            // under `AllowCpuUpload` — otherwise a hardware VA decoder on the
+            // host would negotiate tiled DMA-BUF and fail import on every
+            // frame. Under strict GPU-only policies, keep the packed DMA-BUF
+            // requirement so CPU upload remains rejected.
+            if !matches!(policy, FrameImportPolicy::AllowCpuUpload) {
+                builder = builder.structure_with_features(
+                    gst::Structure::builder("video/x-raw")
+                        .field("format", gst::List::new(["BGRA", "RGBA"]))
+                        .field("colorimetry", "sRGB")
+                        .build(),
+                    gst::CapsFeatures::new(["memory:DMABuf"]),
+                );
+            }
+        }
     }
-    let mut native_drm_formats = Vec::with_capacity(2);
-    if native_formats.p010 {
-        native_drm_formats.push("P010");
-    }
-    if native_formats.nv12 {
-        native_drm_formats.push("NV12");
-    }
-    if !native_drm_formats.is_empty() {
-        let legacy_formats: Vec<_> = native_drm_formats
-            .iter()
-            .map(|format| match *format {
-                "P010" => "P010_10LE",
-                format => format,
-            })
-            .collect();
-        // GStreamer 1.20 represents linear DMA-BUF surfaces with the ordinary
-        // video format in caps. Keep this after the 1.24 DMA_DRM form so newer
-        // runtimes can still negotiate explicit modifiers, while the release
-        // binary remains compatible with the 1.20 API/ABI baseline.
-        builder = builder.structure_with_features(
-            gst::Structure::builder("video/x-raw")
-                .field("format", gst::List::new(legacy_formats))
-                .build(),
-            gst::CapsFeatures::new(["memory:DMABuf"]),
-        );
-    }
-    let builder = builder.structure_with_features(
-        gst::Structure::builder("video/x-raw")
-            .field("format", gst::List::new(["BGRA", "RGBA"]))
-            .field("colorimetry", "sRGB")
-            .build(),
-        gst::CapsFeatures::new(["memory:DMABuf"]),
-    );
     if matches!(policy, FrameImportPolicy::AllowCpuUpload) {
         builder
             .structure(

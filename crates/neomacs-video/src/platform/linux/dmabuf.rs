@@ -11,6 +11,40 @@ use super::frame::DmaBufSurface;
 use crate::sampling::{GpuFrameRelease, SubmittedWorkRetirement};
 use crate::{BiPlanarVideoFormat, PackedVideoFormat, VideoFrameFormat, VideoGeometry};
 
+const REQUIRED_DMABUF_EXTENSIONS: [&std::ffi::CStr; 4] = [
+    ash::khr::external_memory_fd::NAME,
+    ash::ext::external_memory_dma_buf::NAME,
+    ash::ext::image_drm_format_modifier::NAME,
+    ash::ext::queue_family_foreign::NAME,
+];
+
+/// Return whether the active wgpu device is backed by a Vulkan 1.1+ device
+/// with all extensions required for Linux DMA-BUF import enabled.
+pub(super) fn supports_dmabuf_import(device: &wgpu::Device) -> bool {
+    use wgpu::hal::api::Vulkan;
+
+    // SAFETY: `device.as_hal::<Vulkan>()` returns an `Arc`-backed resource
+    // guard keeping the Vulkan instance and physical device alive for the
+    // read-only capability query below.
+    let Some(hal) = (unsafe { device.as_hal::<Vulkan>() }) else {
+        return false;
+    };
+    let instance = hal.shared_instance().raw_instance();
+    let physical = hal.raw_physical_device();
+    // SAFETY: `hal` supplies a matching live instance and physical-device pair.
+    let physical_properties = unsafe { instance.get_physical_device_properties(physical) };
+    let api = physical_properties
+        .api_version
+        .min(hal.shared_instance().instance_api_version());
+    if api < vk::API_VERSION_1_1 {
+        return false;
+    }
+    let extensions = hal.enabled_device_extensions();
+    REQUIRED_DMABUF_EXTENSIONS
+        .iter()
+        .all(|extension| extensions.contains(extension))
+}
+
 struct ImportParams<'a> {
     /// Unique DMA-BUF memory objects supplied by the producer.
     fds: Vec<BorrowedFd<'a>>,
@@ -97,12 +131,7 @@ impl ImportPlan {
             return Err("native DMA-BUF import requires Vulkan 1.1".into());
         }
         let extensions = hal.enabled_device_extensions();
-        for extension in [
-            ash::khr::external_memory_fd::NAME,
-            ash::ext::external_memory_dma_buf::NAME,
-            ash::ext::image_drm_format_modifier::NAME,
-            ash::ext::queue_family_foreign::NAME,
-        ] {
+        for extension in REQUIRED_DMABUF_EXTENSIONS {
             if !extensions.contains(&extension) {
                 return Err(format!("Vulkan device did not enable {extension:?}"));
             }

@@ -161,6 +161,12 @@ impl WgpuRenderer {
         self.caches.video.process_pending(request)
     }
 
+    /// Drain newly entered terminal video failures so the render thread can
+    /// report them to the evaluator once per failure transition.
+    pub fn drain_video_failures(&mut self) -> Vec<crate::video_cache::VideoFailureNotification> {
+        self.caches.video.drain_failure_notifications()
+    }
+
     pub fn video_recovery_manifests(&self) -> Vec<crate::video_cache::VideoRecoveryManifest> {
         self.caches.video.recovery_manifests()
     }

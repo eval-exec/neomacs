@@ -63,6 +63,7 @@ impl RenderApp {
             return;
         };
         let service = renderer.process_pending_videos(request).clone();
+        self.flush_video_failures();
         self.frame_coordinator.reconcile_video_service_deadline(
             service
                 .next_deadline
@@ -87,6 +88,22 @@ impl RenderApp {
                     }
                 }
             }
+        }
+    }
+
+    /// Forward newly entered terminal video-session failures to the evaluator
+    /// once per failure transition so errors reach Lisp instead of staying in
+    /// render-thread logs.
+    pub(in super::super) fn flush_video_failures(&mut self) {
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        for failure in renderer.drain_video_failures() {
+            self.comms
+                .send_input(crate::thread_comm::InputEvent::VideoFailed {
+                    id: failure.id,
+                    error: failure.error.to_string(),
+                });
         }
     }
 }

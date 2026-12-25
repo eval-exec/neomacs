@@ -1768,6 +1768,13 @@ pub enum InputEvent {
     /// A full-frame shader failed to build on the render thread after
     /// evaluator-side validation accepted it.
     FrameShaderFailed { error: String },
+    /// A native video playback session entered a terminal failure state on the
+    /// render thread. Runs `neomacs-video-error-functions` with the session id
+    /// and error string, or shows an echo-area message when unbound.
+    VideoFailed {
+        id: neomacs_display_protocol::VideoId,
+        error: String,
+    },
     /// A compositor-owned neo-term failed to create after reserving its ID.
     TerminalCreateFailed {
         id: crate::emacs_core::eval::protocol::TerminalId,
@@ -2362,6 +2369,7 @@ impl InputEvent {
             | Self::WebView(_)
             | Self::SurfaceCreateFailed { .. }
             | Self::FrameShaderFailed { .. }
+            | Self::VideoFailed { .. }
             | Self::TerminalCreateFailed { .. }
             | Self::TerminalExited { .. }
             | Self::TerminalTitleChanged { .. } => ReadCharOrigin::Ordinary,
@@ -2491,6 +2499,7 @@ impl InputEvent {
             | Self::WebView(_)
             | Self::SurfaceCreateFailed { .. }
             | Self::FrameShaderFailed { .. }
+            | Self::VideoFailed { .. }
             | Self::TerminalCreateFailed { .. }
             | Self::TerminalExited { .. }
             | Self::TerminalTitleChanged { .. } => return None,
@@ -2595,6 +2604,7 @@ impl InputEvent {
             | Self::WebView(_)
             | Self::SurfaceCreateFailed { .. }
             | Self::FrameShaderFailed { .. }
+            | Self::VideoFailed { .. }
             | Self::TerminalCreateFailed { .. }
             | Self::TerminalExited { .. }
             | Self::TerminalTitleChanged { .. } => false,
@@ -2689,6 +2699,7 @@ impl InputEvent {
             | Self::WebView(_)
             | Self::SurfaceCreateFailed { .. }
             | Self::FrameShaderFailed { .. }
+            | Self::VideoFailed { .. }
             | Self::TerminalCreateFailed { .. }
             | Self::TerminalExited { .. }
             | Self::TerminalTitleChanged { .. } => {}
@@ -2821,6 +2832,7 @@ impl InputEvent {
             | Self::WebView(_)
             | Self::SurfaceCreateFailed { .. }
             | Self::FrameShaderFailed { .. }
+            | Self::VideoFailed { .. }
             | Self::TerminalCreateFailed { .. }
             | Self::TerminalExited { .. }
             | Self::TerminalTitleChanged { .. } => 0,
@@ -5441,6 +5453,11 @@ impl crate::emacs_core::eval::Context {
                     outcome =
                         outcome.merge(SpecialInputServiceOutcome::from_internal_effects(effects));
                 }
+                InputEvent::VideoFailed { id, error } => {
+                    let effects = super::frontend_events::report_video_failure(self, id, &error)?;
+                    outcome =
+                        outcome.merge(SpecialInputServiceOutcome::from_internal_effects(effects));
+                }
                 InputEvent::TerminalCreateFailed { id, error } => {
                     self.handle_terminal_create_failed_input_event(id, &error)?;
                     outcome = outcome.merge(SpecialInputServiceOutcome::default().after_callback());
@@ -7201,6 +7218,13 @@ impl crate::emacs_core::eval::Context {
             }
             InputEvent::FrameShaderFailed { error } => {
                 let effects = super::frontend_events::report_frame_shader_failure(self, &error)?;
+                if effects.redisplay_needed {
+                    self.redisplay()?;
+                }
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::VideoFailed { id, error } => {
+                let effects = super::frontend_events::report_video_failure(self, id, &error)?;
                 if effects.redisplay_needed {
                     self.redisplay()?;
                 }

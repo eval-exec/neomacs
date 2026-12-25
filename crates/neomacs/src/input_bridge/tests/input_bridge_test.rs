@@ -153,6 +153,22 @@ fn frame_shader_failure_reaches_the_evaluator() {
 }
 
 #[test]
+fn video_failure_reaches_the_evaluator_with_id_and_error() {
+    let id = neomacs_display_protocol::VideoId::new(1342177280);
+    let event = convert_display_event(&DisplayEvent::VideoFailed {
+        id,
+        error: "GStreamer not-negotiated (-4)".to_owned(),
+    });
+    match event {
+        Some(KbInputEvent::VideoFailed { id: actual, error }) => {
+            assert_eq!(actual, id);
+            assert_eq!(error, "GStreamer not-negotiated (-4)");
+        }
+        other => panic!("expected VideoFailed, got {other:?}"),
+    }
+}
+
+#[test]
 #[cfg(feature = "neo-term")]
 fn terminal_lifecycle_events_reach_the_evaluator_losslessly() {
     let id = neovm_core::emacs_core::display_host::TerminalId::new(17).unwrap();

@@ -362,16 +362,22 @@ impl RenderApp {
             AssetCommand::Video(VideoSessionCommand::Open { id, request }) => {
                 tracing::info!(video_id = id.get(), source = ?request.source, "opening video");
                 #[cfg(feature = "video")]
-                if let Some(ref mut renderer) = self.renderer {
-                    renderer.open_video(id, request);
-                    tracing::info!(video_id = id.get(), "video open queued");
+                {
+                    if let Some(ref mut renderer) = self.renderer {
+                        renderer.open_video(id, request);
+                        tracing::info!(video_id = id.get(), "video open queued");
+                    }
+                    self.flush_video_failures();
                 }
             }
             AssetCommand::Video(VideoSessionCommand::Control { id, action }) => {
                 tracing::debug!(video_id = id.get(), ?action, "controlling video");
                 #[cfg(feature = "video")]
-                if let Some(ref mut renderer) = self.renderer {
-                    renderer.control_video(id, action);
+                {
+                    if let Some(ref mut renderer) = self.renderer {
+                        renderer.control_video(id, action);
+                    }
+                    self.flush_video_failures();
                 }
             }
             AssetCommand::Video(VideoSessionCommand::Close { id }) => {

@@ -1,6 +1,6 @@
 use super::{
-    DmaBufMemoryLayout, DmaDrmNegotiation, NativeVideoFormatSupport, ParsedDrmFormat,
-    PipelineDrmIdentity, PipelineDrmTopology, advertise_required_video_meta,
+    DmaBufMemoryLayout, DmaDrmNegotiation, LinuxDmaBufSupport, NativeVideoFormatSupport,
+    ParsedDrmFormat, PipelineDrmIdentity, PipelineDrmTopology, advertise_required_video_meta,
     classify_pipeline_error, decoder_kind_from_factory_class, dma_buf_compositor_import,
     frame_format_from_fourcc, missing_video_plugin, preferred_sink_caps,
     reject_incomplete_fallback_at_eos, rejected_dma_drm_format, request_linear_fallback,
@@ -133,10 +133,10 @@ fn packed_dmabuf_fallback_retains_its_srgb_contract() {
     gstreamer::init().unwrap();
     let caps = preferred_sink_caps(
         FrameImportPolicy::AllowCpuUpload,
-        NativeVideoFormatSupport {
+        LinuxDmaBufSupport::Available(NativeVideoFormatSupport {
             nv12: true,
             p010: true,
-        },
+        }),
         DmaDrmNegotiation::Preferred,
     );
 
@@ -168,10 +168,10 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
     gstreamer::init().unwrap();
     let caps = preferred_sink_caps(
         FrameImportPolicy::AllowGpuBlit,
-        NativeVideoFormatSupport {
+        LinuxDmaBufSupport::Available(NativeVideoFormatSupport {
             nv12: true,
             p010: false,
-        },
+        }),
         DmaDrmNegotiation::Preferred,
     );
     assert_eq!(
@@ -193,10 +193,10 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
 
     let fallback_caps = preferred_sink_caps(
         FrameImportPolicy::AllowGpuBlit,
-        NativeVideoFormatSupport {
+        LinuxDmaBufSupport::Available(NativeVideoFormatSupport {
             nv12: true,
             p010: false,
-        },
+        }),
         DmaDrmNegotiation::LinearFallback,
     );
     assert_eq!(fallback_caps.size(), 2);
@@ -208,10 +208,10 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
 
     let all_native_formats = preferred_sink_caps(
         FrameImportPolicy::AllowGpuBlit,
-        NativeVideoFormatSupport {
+        LinuxDmaBufSupport::Available(NativeVideoFormatSupport {
             nv12: true,
             p010: true,
-        },
+        }),
         DmaDrmNegotiation::Preferred,
     );
     assert_eq!(
@@ -233,10 +233,10 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
 
     let packed_only = preferred_sink_caps(
         FrameImportPolicy::AllowGpuBlit,
-        NativeVideoFormatSupport {
+        LinuxDmaBufSupport::Available(NativeVideoFormatSupport {
             nv12: false,
             p010: false,
-        },
+        }),
         DmaDrmNegotiation::Preferred,
     );
     assert_eq!(packed_only.size(), 1);
@@ -247,6 +247,43 @@ fn sink_caps_accept_modifier_bearing_dma_drm_then_validate_the_sample() {
             .get::<String>("colorimetry")
             .unwrap(),
         "sRGB"
+    );
+
+    let unavailable_playback = preferred_sink_caps(
+        FrameImportPolicy::PLAYBACK_DEFAULT,
+        LinuxDmaBufSupport::Unavailable,
+        DmaDrmNegotiation::Preferred,
+    );
+    assert_eq!(unavailable_playback.size(), 1);
+    assert!(
+        !unavailable_playback
+            .features(0)
+            .is_some_and(|features| features.contains("memory:DMABuf")),
+        "software renderers without DMA-BUF support must negotiate system memory directly"
+    );
+    assert_eq!(
+        unavailable_playback
+            .structure(0)
+            .unwrap()
+            .get::<String>("colorimetry")
+            .unwrap(),
+        "sRGB"
+    );
+
+    let playback_fallback = preferred_sink_caps(
+        FrameImportPolicy::PLAYBACK_DEFAULT,
+        LinuxDmaBufSupport::Available(NativeVideoFormatSupport {
+            nv12: true,
+            p010: false,
+        }),
+        DmaDrmNegotiation::LinearFallback,
+    );
+    assert_eq!(playback_fallback.size(), 1);
+    assert!(
+        !playback_fallback
+            .features(0)
+            .is_some_and(|features| features.contains("memory:DMABuf")),
+        "PLAYBACK_DEFAULT fallback after DMA_DRM rejection must drop cleanly to system memory"
     );
 }
 
@@ -460,4 +497,118 @@ fn opaque_xrgb_dmabufs_do_not_enter_the_alpha_sampling_pipeline() {
     );
     assert!(frame_format_from_fourcc(0x3432_5258).is_err());
     assert!(frame_format_from_fourcc(0x3432_4258).is_err());
+}
+
+#[test]
+fn h264_mp4_opens_and_decodes_on_linux_gstreamer() {
+    use super::GstreamerDecoder;
+    use crate::backend::{BackendEvent, DecoderBackend};
+    use crate::{InitialPlayback, VideoCommand, VideoServiceRequest, VideoSource, VideoWake};
+    use gstreamer::prelude::*;
+    use neomacs_display_protocol::types::VideoId;
+    use std::time::{Duration, Instant};
+
+    gstreamer::init().unwrap();
+    if gstreamer::ElementFactory::find("x264enc").is_none()
+        || gstreamer::ElementFactory::find("mp4mux").is_none()
+    {
+        return;
+    }
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "neomacs-video-h264-regression-{}.mp4",
+        std::process::id()
+    ));
+    let pipeline = gstreamer::parse::launch(&format!(
+        "videotestsrc num-buffers=15 ! video/x-raw,width=320,height=240,framerate=30/1,format=I420 ! x264enc ! mp4mux ! filesink location={}",
+        tmp_path.display()
+    ))
+    .unwrap();
+    pipeline.set_state(gstreamer::State::Playing).unwrap();
+    let bus = pipeline.bus().unwrap();
+    for msg in bus.iter_timed(gstreamer::ClockTime::from_seconds(5)) {
+        match msg.view() {
+            gstreamer::MessageView::Eos(..) => break,
+            gstreamer::MessageView::Error(err) => panic!("generate h264 clip failed: {err:?}"),
+            _ => {}
+        }
+    }
+    pipeline.set_state(gstreamer::State::Null).unwrap();
+
+    // Ensure cleanup even if an assertion panics.
+    struct TempFileGuard(std::path::PathBuf);
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _cleanup = TempFileGuard(tmp_path.clone());
+
+    let run_decode = |policy: FrameImportPolicy, dmabuf_support: LinuxDmaBufSupport| {
+        let mut decoder =
+            GstreamerDecoder::new(VideoWake::new(|| {}), policy, None, dmabuf_support).unwrap();
+        let id = VideoId::new(1);
+        decoder
+            .command(VideoCommand::Open {
+                id,
+                source: VideoSource::File(tmp_path.clone()),
+                initial_playback: InitialPlayback::Playing,
+                loop_mode: LoopMode::Off,
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut opened = false;
+        let mut frames = 0usize;
+        let mut failure = None;
+        while Instant::now() < deadline && frames == 0 && failure.is_none() {
+            let events = decoder.service(&VideoServiceRequest::new(Instant::now()));
+            for event in events {
+                match event {
+                    BackendEvent::Opened { .. } => opened = true,
+                    BackendEvent::Frame { .. } => frames += 1,
+                    BackendEvent::Failed { error, .. } => failure = Some(error),
+                    _ => {}
+                }
+            }
+            if frames == 0 && failure.is_none() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let _ = decoder.command(VideoCommand::Close { id });
+        (opened, frames, failure)
+    };
+
+    // Regression for #1422: on software renderers (e.g. llvmpipe, where no DRM
+    // DMA-BUF import is available), PERFORMANCE_DEFAULT (AllowGpuBlit) fails
+    // negotiation, while PLAYBACK_DEFAULT (AllowCpuUpload) negotiates system
+    // memory directly and decodes H.264 cleanly.
+    let (perf_opened, perf_frames, perf_failure) = run_decode(
+        FrameImportPolicy::PERFORMANCE_DEFAULT,
+        LinuxDmaBufSupport::Unavailable,
+    );
+    assert!(
+        !perf_opened && perf_frames == 0 && perf_failure.is_some(),
+        "PERFORMANCE_DEFAULT should reject CPU-only software renderer negotiation"
+    );
+
+    let (sw_opened, sw_frames, sw_failure) = run_decode(
+        FrameImportPolicy::PLAYBACK_DEFAULT,
+        LinuxDmaBufSupport::Unavailable,
+    );
+    assert!(
+        sw_opened && sw_frames > 0 && sw_failure.is_none(),
+        "PLAYBACK_DEFAULT must open and decode H.264 when DMA-BUF import is unavailable; got opened={sw_opened} frames={sw_frames} failure={sw_failure:?}"
+    );
+
+    // Hardware-capable caps under PLAYBACK_DEFAULT must also open and decode
+    // cleanly (preferring DMA-BUF when a hardware decoder is available, and
+    // falling back to system memory when only a software decoder is usable).
+    let (hw_opened, hw_frames, hw_failure) = run_decode(
+        FrameImportPolicy::PLAYBACK_DEFAULT,
+        LinuxDmaBufSupport::Available(NativeVideoFormatSupport::new(true, true)),
+    );
+    assert!(
+        hw_opened && hw_frames > 0 && hw_failure.is_none(),
+        "PLAYBACK_DEFAULT must open and decode H.264 with hardware-capable caps; got opened={hw_opened} frames={hw_frames} failure={hw_failure:?}"
+    );
 }

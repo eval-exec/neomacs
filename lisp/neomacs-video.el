@@ -56,6 +56,17 @@ last such reference disappears, GC closes the corresponding native session.")
 (defvar-local neomacs-video--buffer-handle nil
   "Video handle displayed by the current `neomacs-video-mode' buffer.")
 
+(defun neomacs-video--report-error (id error)
+  "Default handler for `neomacs-video-error-functions': message ID and ERROR."
+  (message "Neomacs video %s failed: %s" id error))
+
+(defvar neomacs-video-error-functions
+  (list #'neomacs-video--report-error)
+  "Abnormal hook run when a native video session enters a terminal error state.
+Each function is called with two arguments: the numeric video session ID
+\(matching `:id' in `neomacs-video-diagnostics') and the renderer's error
+string.  The default member reports the failure with `message'.")
+
 (defun neomacs-video--normalize-source (file)
   "Return FILE as a URI or an absolute local filename."
   (if (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*://" file)

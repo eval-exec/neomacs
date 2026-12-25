@@ -822,10 +822,17 @@ pub enum FrameImportPolicy {
 }
 
 impl FrameImportPolicy {
-    /// Neomacs's product default: preserve GPU residency while allowing one
-    /// observable native GPU blit for platforms and drivers that cannot lend
-    /// decoder/player surfaces directly. CPU upload remains explicit opt-in.
+    /// Strict zero-CPU-upload policy for performance benchmarks and hardware
+    /// residency gates: preserve GPU residency while allowing one observable
+    /// native GPU blit for platforms and drivers that cannot lend decoder or
+    /// player surfaces directly.
     pub const PERFORMANCE_DEFAULT: Self = Self::AllowGpuBlit;
+
+    /// Interactive playback default: prefer zero-copy native surfaces and GPU
+    /// blits first (by backend caps priority), and fall back to explicitly
+    /// observed CPU upload when no hardware DMA-BUF path is negotiable for the
+    /// active codec, driver, or software renderer.
+    pub const PLAYBACK_DEFAULT: Self = Self::AllowCpuUpload;
 
     pub const fn permits(self, import: VideoCompositorImport) -> bool {
         match self {
