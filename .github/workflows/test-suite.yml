@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - main
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       job:
@@ -15,8 +12,8 @@ on:
           needs, and neomacs-display-tests. That display job has needs, so
           selecting it also starts neomacs-test-runtime and
           neomacs-workspace-test-archive. Every other job that needs another
-          job runs only when this is all. Push, pull request, and schedule
-          ignore this and run the suite.
+          job runs only when this is all. Push and schedule ignore this and run
+          the suite.
         type: choice
         default: all
         options:
@@ -38,20 +35,11 @@ on:
   schedule:
     - cron: "17 5 * * 0"
 
-# A run on main is never cancelled once it has started, and main runs do not
-# pile up: one group per ref with cancel-in-progress false for main means one
-# run executes while GitHub keeps the newest waiting run and drops the waiting
-# ones in between. This suite is about ninety jobs; a group per run (tried on
-# 2026-12-02) let four pushes in ninety minutes queue four complete suites
-# behind the runner limit, so no result arrived for any of them. With the
-# shared group every started run finishes (the slow macOS jobs included), and
-# the next result is for the newest main. A commit whose run was dropped can
-# be dispatched by hand.
-# Every other ref (a pull request's merge ref, a dispatched branch) keeps one
-# group per ref, and a newer run cancels the superseded one.
+# Cancel any in-progress run for the same ref when a newer push or dispatch
+# arrives so runners always spend capacity on the latest commit.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

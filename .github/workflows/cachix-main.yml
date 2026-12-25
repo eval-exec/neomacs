@@ -8,10 +8,10 @@ on:
 permissions:
   contents: read
 
-# Keep an expensive active build; coalesce pending requests for the same ref.
+# Cancel any in-progress run for the same ref when a newer run starts.
 concurrency:
   group: cachix-main-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   publish-main-closure:

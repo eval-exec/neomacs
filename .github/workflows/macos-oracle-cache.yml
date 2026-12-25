@@ -3,14 +3,13 @@ name: macos oracle cache
 # Populate the pinned GNU Emacs oracle cache that the macOS test-suite jobs
 # restore.
 #
-# WHY THIS IS A WORKFLOW OF ITS OWN.  The test-suite workflow cancels a pull
-# request's in-progress run when a new push supersedes it (cancel-in-progress;
-# only runs on main are exempt), so a cold macOS oracle build started there
-# can be cancelled before its attested save step runs.  This workflow is not
-# part of that concurrency group and does not cancel itself
-# (cancel-in-progress: false); a schedule or a manual dispatch
-# warms the cache entry keyed by (GNU commit, recipe profile, runner image,
-# recipe scripts), and the test-suite jobs then restore it in seconds.
+# WHY THIS IS A WORKFLOW OF ITS OWN.  The test-suite workflow cancels any
+# in-progress run when a newer push supersedes it (cancel-in-progress: true),
+# so a cold macOS oracle build started there can be cancelled before its
+# attested save step runs.  This workflow has its own concurrency group so a
+# schedule or manual dispatch warms the cache entry keyed by (GNU commit,
+# recipe profile, runner image, recipe scripts) independently of main pushes,
+# and the test-suite jobs then restore it in seconds.
 #
 # A missing cache is not a silent skip: test-suite.yml's own
 # `gnu-emacs-oracle-macos` job builds the same entry in-run before the test
@@ -29,8 +28,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-oracle-cache
-  cancel-in-progress: false
+  group: macos-oracle-cache-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   warm:
