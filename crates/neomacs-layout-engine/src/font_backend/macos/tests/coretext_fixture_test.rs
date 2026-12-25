@@ -690,35 +690,36 @@ fn macos_mac_roman_ttc_collections_resolve_as_file_locators() {
         }
     }
 
-    // End-to-end check: resolving an emoji character must select a file-backed
-    // candidate rather than falling back to `Locator::Native` memory copying.
-    let emoji_query = FontCandidateQuery {
-        scope: FontCandidateScope::Family(FontFamilyName::new("Apple Color Emoji").unwrap()),
-        required: RequiredFontCoverage::Character('⛔'),
-        charset_ranges: Vec::new(),
-        any_of_chars: None,
-        languages: Vec::new(),
-        requested_weight: 400,
-        requested_slant: FontSlant::Normal,
-        requested_width: FontWidth::Normal,
-        preferred_spacing: None,
-        text_direction: TextDirection::Ltr,
-        preferred_registry: None,
-    };
-    let candidates = backend.list_candidates(&emoji_query);
-    assert!(
-        !candidates.is_empty(),
-        "macOS must list Apple Color Emoji for U+26D4"
-    );
-    assert!(
-        candidates.iter().all(|candidate| matches!(
-            candidate.matched.locator,
-            PlatformFontCandidateLocator::File(_)
-        )),
-        "Apple Color Emoji candidates must stay file-backed, never Locator::Native: {:?}",
-        candidates
-            .iter()
-            .map(|c| (&c.matched.identity.postscript_name, &c.matched.locator))
-            .collect::<Vec<_>>()
-    );
+    // End-to-end check: resolving emoji (MacRoman TTC) and PingFang SC
+    // (variable TTC with `fvar` named-instance PostScript names) must select
+    // file-backed candidates rather than falling back to `Locator::Native`.
+    for (family_name, ch) in [("Apple Color Emoji", '⛔'), ("PingFang SC", '中')] {
+        let query = FontCandidateQuery {
+            scope: FontCandidateScope::Family(FontFamilyName::new(family_name).unwrap()),
+            required: RequiredFontCoverage::Character(ch),
+            charset_ranges: Vec::new(),
+            any_of_chars: None,
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: FontSlant::Normal,
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::LeftToRight,
+        };
+        let candidates = backend.list_candidates(&query);
+        assert!(
+            !candidates.is_empty(),
+            "macOS must list {family_name} for {ch:?}"
+        );
+        assert!(
+            candidates.iter().all(|candidate| matches!(
+                candidate.matched.locator,
+                PlatformFontCandidateLocator::File(_)
+            )),
+            "{family_name} candidates must stay file-backed, never Locator::Native: {:?}",
+            candidates
+                .iter()
+                .map(|c| (&c.matched.identity.postscript_name, &c.matched.locator))
+                .collect::<Vec<_>>()
+        );
+    }
 }

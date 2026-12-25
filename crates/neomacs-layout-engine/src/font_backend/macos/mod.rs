@@ -612,11 +612,10 @@ impl CoreTextBackend {
         } else {
             let mut faces = HashMap::new();
             for face_index in 0..face_count {
-                let name = ttf_parser::Face::parse(&data, face_index)
-                    .ok()
-                    .and_then(|face| postscript_name_from_face(&face));
-                if let Some(name) = name {
-                    faces.insert(name, face_index);
+                if let Ok(face) = ttf_parser::Face::parse(&data, face_index) {
+                    for name in postscript_names_from_face(&face) {
+                        faces.entry(name).or_insert(face_index);
+                    }
                 }
             }
             let selected = faces.get(postscript_name).copied();
@@ -630,21 +629,14 @@ impl CoreTextBackend {
     }
 }
 
-/// Extract a face's OpenType PostScript name (`name_id == 6`) from either a
-/// Unicode record (Windows/Unicode platform) or a Macintosh Roman record
+/// Decode one OpenType `name` record by `name_id`, preferring Unicode
+/// (Windows/Unicode platform) and falling back to Macintosh Roman ASCII
 /// (`platform_id == Macintosh`, `encoding_id == 0`).
-///
-/// Apple system font collections such as `Apple Color Emoji.ttc`,
-/// `STHeiti Light.ttc`, and several faces of `Songti.ttc` store their
-/// PostScript names exclusively in Macintosh Roman records. Missing those
-/// records caused `file_face_index_for_postscript_name` to return `None`,
-/// demoting 50–183 MiB on-disk `.ttc` files to `Locator::Native` and copying
-/// all of their tables into permanent heap `FontMemoryAsset` buffers.
-fn postscript_name_from_face(face: &ttf_parser::Face<'_>) -> Option<String> {
+fn decode_name_id(face: &ttf_parser::Face<'_>, target_name_id: u16) -> Option<String> {
     if let Some(unicode) = face
         .names()
         .into_iter()
-        .find(|name| name.name_id == ttf_parser::name_id::POST_SCRIPT_NAME && name.is_unicode())
+        .find(|name| name.name_id == target_name_id && name.is_unicode())
         .and_then(|name| name.to_string())
     {
         return Some(unicode);
@@ -652,7 +644,7 @@ fn postscript_name_from_face(face: &ttf_parser::Face<'_>) -> Option<String> {
     face.names()
         .into_iter()
         .find(|name| {
-            name.name_id == ttf_parser::name_id::POST_SCRIPT_NAME
+            name.name_id == target_name_id
                 && name.platform_id == ttf_parser::PlatformId::Macintosh
                 && name.encoding_id == 0
         })
@@ -663,6 +655,90 @@ fn postscript_name_from_face(face: &ttf_parser::Face<'_>) -> Option<String> {
                 None
             }
         })
+}
+
+/// Extract `fvar` named-instance `postScriptNameID` values from a raw OpenType
+/// `fvar` table (OpenType spec §`fvar`: 16-byte header, followed by axes and
+/// `instanceCount` records of `instanceSize` bytes; optional `postScriptNameID`
+/// sits at offset `4 + axisCount * 4` when `instanceSize >= 6 + axisCount * 4`).
+fn fvar_instance_postscript_name_ids(fvar: &[u8]) -> Vec<u16> {
+    let read_u16 = |offset: usize| -> Option<u16> {
+        let bytes: [u8; 2] = fvar.get(offset..offset + 2)?.try_into().ok()?;
+        Some(u16::from_be_bytes(bytes))
+    };
+    let Some(axes_array_offset) = read_u16(4).map(usize::from) else {
+        return Vec::new();
+    };
+    let Some(axis_count) = read_u16(8).map(usize::from) else {
+        return Vec::new();
+    };
+    let Some(axis_size) = read_u16(10).map(usize::from) else {
+        return Vec::new();
+    };
+    let Some(instance_count) = read_u16(12).map(usize::from) else {
+        return Vec::new();
+    };
+    let Some(instance_size) = read_u16(14).map(usize::from) else {
+        return Vec::new();
+    };
+    let Some(ps_id_rel_offset) = axis_count.checked_mul(4).and_then(|n| n.checked_add(4)) else {
+        return Vec::new();
+    };
+    if instance_size < ps_id_rel_offset + 2 {
+        return Vec::new();
+    }
+    let Some(instances_start) = axis_count
+        .checked_mul(axis_size)
+        .and_then(|bytes| axes_array_offset.checked_add(bytes))
+    else {
+        return Vec::new();
+    };
+    let mut ids = Vec::with_capacity(instance_count);
+    for idx in 0..instance_count {
+        let Some(rec_start) = idx
+            .checked_mul(instance_size)
+            .and_then(|off| instances_start.checked_add(off))
+        else {
+            break;
+        };
+        let Some(ps_name_id) = read_u16(rec_start + ps_id_rel_offset) else {
+            break;
+        };
+        // OpenType spec: 0xFFFF means no PostScript name is specified for this instance.
+        if ps_name_id != 0xFFFF {
+            ids.push(ps_name_id);
+        }
+    }
+    ids
+}
+
+/// Extract every PostScript name identifying `face` inside a `.ttc` collection:
+/// its base `POST_SCRIPT_NAME` (`name_id == 6`) plus all `fvar` named-instance
+/// PostScript names.
+///
+/// Apple system font collections use both patterns:
+/// - `Apple Color Emoji.ttc` and `STHeiti Light.ttc` store `name_id == 6`
+///   exclusively in Macintosh Roman (`platform_id == 1`, `encoding_id == 0`).
+/// - Variable collections such as `PingFangUI.ttc` expose named instances like
+///   `PingFangSC-Regular` through `fvar` `postScriptNameID` while `name_id == 6`
+///   names only the default weight (`PingFangSC-Medium`).
+///
+/// Missing either form demoted 50–183 MiB on-disk `.ttc` files to
+/// `Locator::Native` and copied all of their SFNT tables into permanent heap
+/// `FontMemoryAsset` buffers.
+fn postscript_names_from_face(face: &ttf_parser::Face<'_>) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(base) = decode_name_id(face, ttf_parser::name_id::POST_SCRIPT_NAME) {
+        names.push(base);
+    }
+    if let Some(fvar) = face.raw_face().table(ttf_parser::Tag::from_bytes(b"fvar")) {
+        for name_id in fvar_instance_postscript_name_ids(fvar) {
+            if let Some(instance_ps) = decode_name_id(face, name_id) {
+                names.push(instance_ps);
+            }
+        }
+    }
+    names
 }
 
 #[cfg(test)]
