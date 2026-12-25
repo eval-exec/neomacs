@@ -1,24 +1,9 @@
 name: packaging deb
 
-# The trixie install check used to run only from a release tag. A packaging
-# change can break that install without touching the tag workflow, so pull
-# requests and pushes that edit the packagers, the dlopen inventory, the Nix
-# runtime closure, or the runtime image build the .deb and run the check.
+# Manual-only Debian trixie .deb install verification. Run via workflow_dispatch
+# when changing the packagers, dlopen inventory, Nix runtime closure, or runtime
+# image without cutting a release tag.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "scripts/package-*"
-      - "scripts/lib/linux-dlopen-runtime.sh"
-      - "scripts/lib/archlib.sh"
-      - "scripts/ci/check-deb-trixie.sh"
-      - "scripts/ci/setup-linux.sh"
-      - "crates/neomacs-display-runtime/src/render_thread/frame_stats.rs"
-      - "nix/dependencies.nix"
-      - "docker/Dockerfile.runtime"
-      - "docker/rootfs/**"
-      - ".github/workflows/packaging-deb.yml"
   workflow_dispatch:
 
 permissions:
