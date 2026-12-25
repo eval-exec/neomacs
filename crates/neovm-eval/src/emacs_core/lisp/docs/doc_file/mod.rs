@@ -9,6 +9,7 @@
 //! `GNU_DOC_SECTIONS` index lets `cargo xtask fresh-build` emit a complete,
 //! deterministic `etc/DOC` with zero duplicated docstring text.
 
+use std::borrow::Cow;
 use std::cfg_select;
 use std::fs;
 use std::io;
@@ -439,12 +440,15 @@ pub fn write_etc_doc_if_changed(path: &Path) -> io::Result<DocFileWriteOutcome> 
     {
         return Ok(DocFileWriteOutcome::Unchanged);
     }
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, rendered)?;
+    let publish_path = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            fs::create_dir_all(parent)?;
+            Cow::Borrowed(path)
+        }
+        Some(_) => Cow::Owned(Path::new(".").join(path)),
+        None => Cow::Borrowed(path),
+    };
+    neomacs_atomic_publish::write_atomically(&publish_path, &rendered)?;
     Ok(DocFileWriteOutcome::Written)
 }
 
@@ -591,5 +595,30 @@ mod tests {
 
         assert!(build_files().any(|file| file == "data.o"));
         assert!(!build_files().any(|file| file == "dosfns.o"));
+    }
+
+    #[test]
+    fn write_etc_doc_if_changed_publishes_atomically_and_is_idempotent() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let doc_path = dir.path().join("etc").join("DOC");
+
+        assert_eq!(
+            write_etc_doc_if_changed(&doc_path).expect("initial write"),
+            DocFileWriteOutcome::Written
+        );
+        let first_bytes = fs::read(&doc_path).expect("read written DOC");
+        assert_eq!(first_bytes, render_etc_doc());
+
+        assert_eq!(
+            write_etc_doc_if_changed(&doc_path).expect("idempotent rewrite"),
+            DocFileWriteOutcome::Unchanged
+        );
+
+        neomacs_atomic_publish::write_atomically(&doc_path, b"stale").expect("seed stale DOC");
+        assert_eq!(
+            write_etc_doc_if_changed(&doc_path).expect("replace stale DOC"),
+            DocFileWriteOutcome::Written
+        );
+        assert_eq!(fs::read(&doc_path).expect("read replaced DOC"), first_bytes);
     }
 }

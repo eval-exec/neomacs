@@ -271,20 +271,28 @@ if $install_nerd_fonts; then
     sudo fc-cache -f "$nerd_fonts_dir"
     fc-match -f '%{file}\n' "JetBrainsMono Nerd Font" | grep -Fq "$nerd_fonts_dir/"
 
-    # Ubuntu 24.04 enables 70-no-bitmaps*.conf by default, hiding xfonts-base's
-    # Misc-Fixed PCF faces from both GNU Emacs and Neomacs. Enable bitmap fonts
-    # so the fontset-reorder and HiDPI bitmap strike oracles see Misc-Fixed.
-    sudo rm -f \
-        /etc/fonts/conf.d/70-no-bitmaps.conf \
-        /etc/fonts/conf.d/70-no-bitmaps-except-emoji.conf \
-        /etc/fonts/conf.d/70-no-bitmaps-and-emoji.conf
-    if [[ -f /usr/share/fontconfig/conf.avail/70-yes-bitmaps.conf ]]; then
+    # Ubuntu 24.04 enables 70-no-bitmaps-except-emoji.conf by default, hiding
+    # xfonts-base's Misc-Fixed PCF faces from both GNU Emacs and Neomacs.
+    # Ubuntu's 70-yes-bitmaps.conf is empty (<fontconfig/>), while
+    # 70-force-bitmaps.conf explicitly accepts outline=false bitmap fonts.
+    sudo rm -f /etc/fonts/conf.d/*no-bitmaps*.conf
+    if [[ -f /usr/share/fontconfig/conf.avail/70-force-bitmaps.conf ]]; then
+        sudo ln -sf \
+            /usr/share/fontconfig/conf.avail/70-force-bitmaps.conf \
+            /etc/fonts/conf.d/70-force-bitmaps.conf
+    elif [[ -f /usr/share/fontconfig/conf.avail/70-yes-bitmaps.conf ]]; then
         sudo ln -sf \
             /usr/share/fontconfig/conf.avail/70-yes-bitmaps.conf \
             /etc/fonts/conf.d/70-yes-bitmaps.conf
     fi
-    sudo fc-cache -f /usr/share/fonts/X11/misc
-    fc-match -f '%{file}\n' "Fixed" | grep -Fq '/X11/misc/'
+    sudo fc-cache -f
+    fixed_match=$(fc-match -f '%{file}\n' "Fixed")
+    if [[ $fixed_match != *'/X11/misc/'* ]]; then
+        echo "expected Fontconfig \"Fixed\" to resolve under /X11/misc/, got: $fixed_match" >&2
+        ls -la /etc/fonts/conf.d/ >&2 || true
+        fc-list :family=Fixed >&2 || true
+        exit 1
+    fi
 fi
 
 for program in "${required_commands[@]}"; do
