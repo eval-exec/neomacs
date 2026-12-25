@@ -6,9 +6,12 @@
 //! heap `Vec<u8>` every time a caller inspects tiny OpenType tables (`head`,
 //! `hhea`, `OS/2`, `GSUB`, `GPOS`) or decodes a single color glyph.
 //!
-//! [`FontBytes`] maps regular files read-only through [`memmap2::Mmap`] so only
-//! the touched pages fault in as clean kernel page-cache memory rather than
-//! dirty process heap.
+//! [`FontBytes::map_file`] maps regular files read-only through
+//! [`memmap2::Mmap`] under an explicit `unsafe` contract (matching
+//! `memmap2::MmapOptions::map` and `fontdb::Database::make_shared_face_data`),
+//! so only touched pages fault in as clean kernel page-cache memory rather than
+//! dirty process heap. [`FontBytes::read_file`] provides a safe owned
+//! alternative for callers without that immutability guarantee.
 
 use std::fmt;
 use std::fs::File;
@@ -27,26 +30,42 @@ enum FontBytesBacking {
 }
 
 impl FontBytes {
-    /// Open a font file on disk without copying its payload onto the heap.
+    /// Memory-map a font file read-only without copying its payload onto the
+    /// heap.
     ///
-    /// Regular non-empty files are memory-mapped read-only. Empty files and
-    /// non-mappable descriptors (such as pipes or special files) fall back to
-    /// an owned buffer.
-    pub fn open_file(path: impl AsRef<Path>) -> io::Result<Self> {
+    /// Regular non-empty files are mapped via [`memmap2::MmapOptions::map`].
+    /// Empty files and non-mappable descriptors (such as pipes or special
+    /// files) fall back to an owned buffer.
+    ///
+    /// # Safety
+    ///
+    /// The caller must guarantee that the file at `path` is not concurrently
+    /// modified or truncated by this process or another process while the
+    /// returned `FontBytes` (or any clone of it) remains alive. Violating this
+    /// precondition can produce undefined behavior or `SIGBUS` on Unix,
+    /// identically to [`memmap2::MmapOptions::map`] and
+    /// `fontdb::Database::make_shared_face_data`.
+    pub unsafe fn map_file(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
         let file = File::open(path)?;
         let len = file.metadata()?.len();
         if len == 0 {
             return Ok(Self::from_vec(Vec::new()));
         }
-        // SAFETY: Mirrors `fontdb::Database::load_font_file` and
-        // `make_shared_face_data`: font assets are read-only files and callers
-        // receive only an immutable `&[u8]` slice. If mapping fails (for
-        // example on a non-regular file), fall back to `std::fs::read`.
+        // SAFETY: Upheld by the caller's contract above. If the OS refuses to
+        // map a non-regular file, fall back to an owned read.
         match unsafe { memmap2::MmapOptions::new().map(&file) } {
             Ok(mmap) => Ok(Self(Arc::new(FontBytesBacking::Mapped(mmap)))),
-            Err(_) => std::fs::read(path).map(Self::from_vec),
+            Err(_) => Self::read_file(path),
         }
+    }
+
+    /// Safely read a font file into an owned heap buffer.
+    ///
+    /// Prefer [`Self::map_file`] for immutable installed font assets so large
+    /// `.ttc` collections are not duplicated onto the process heap.
+    pub fn read_file(path: impl AsRef<Path>) -> io::Result<Self> {
+        std::fs::read(path.as_ref()).map(Self::from_vec)
     }
 
     /// Wrap owned in-memory font bytes.
@@ -112,29 +131,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn open_file_memory_maps_non_empty_regular_file() {
+    fn map_file_memory_maps_non_empty_regular_file() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("sample.ttf");
         let payload = b"OTTO\x00\x01\x00\x00test-font-bytes";
         std::fs::write(&path, payload).expect("write fixture");
 
-        let bytes = FontBytes::open_file(&path).expect("open_file");
+        // SAFETY: `path` is a private temporary fixture not mutated while mapped.
+        let bytes = unsafe { FontBytes::map_file(&path) }.expect("map_file");
         assert!(bytes.is_mapped(), "regular font file must be memory-mapped");
         assert_eq!(&*bytes, payload);
         assert!(format!("{bytes:?}").contains("Mapped"));
+
+        let owned = FontBytes::read_file(&path).expect("read_file");
+        assert!(!owned.is_mapped());
+        assert_eq!(&*owned, payload);
     }
 
     #[test]
-    fn open_file_handles_empty_and_missing_files() {
+    fn map_file_handles_empty_and_missing_files() {
         let dir = tempfile::tempdir().expect("tempdir");
         let empty_path = dir.path().join("empty.ttf");
         std::fs::write(&empty_path, b"").expect("write empty file");
 
-        let empty = FontBytes::open_file(&empty_path).expect("empty file opens");
+        // SAFETY: `empty_path` is a private temporary fixture not mutated while open.
+        let empty = unsafe { FontBytes::map_file(&empty_path) }.expect("empty file opens");
         assert!(!empty.is_mapped());
         assert!(empty.is_empty());
 
-        let missing = FontBytes::open_file(dir.path().join("does-not-exist.ttf"))
+        // SAFETY: missing path returns NotFound before creating any mapping.
+        let missing = unsafe { FontBytes::map_file(dir.path().join("does-not-exist.ttf")) }
             .expect_err("missing file must error");
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
     }

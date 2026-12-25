@@ -179,7 +179,10 @@ pub(crate) fn font_px_metrics_from_outline_asset(
             )
         }
         neomacs_display_protocol::font::FontOutlineAsset::File(file) => {
-            let bytes = neomacs_font_materializer::FontBytes::open_file(file.path()).ok()?;
+            // SAFETY: Installed font files are read-only assets; the mapping
+            // lives only for this synchronous metric extraction.
+            let bytes =
+                unsafe { neomacs_font_materializer::FontBytes::map_file(file.path()) }.ok()?;
             font_px_metrics_from_outline_bytes(&bytes, file.face_index(), font_size, variations)
         }
     }

@@ -91,25 +91,35 @@ impl GlyphSynthesisPlan {
 
 /// Deduplication key for zero-copy CoreFoundation font data backings.
 ///
-/// File-backed fonts (`Source::SharedFile` / `Source::File`) are keyed by path
-/// and byte length so multi-tens-of-megabyte `.ttc` collections (such as CJK
-/// system fonts) are never hashed or faulted across every page just to open a
-/// single glyph. In-memory fonts (`Source::Binary`) hash their bytes and still
-/// compare byte equality inside the bucket on collision.
+/// Direct on-disk file mappings (`Source::SharedFile` / `Source::File` whose
+/// byte length matches the file on disk) are keyed by `(path, len)` and
+/// verified against page 0 (up to 4 KiB, already faulted by table parsing),
+/// avoiding hashing/faulting every page of a 50–180 MiB `.ttc`. Decoded
+/// webfont payloads (e.g. WOFF/WOFF2 faces stored in `Source::SharedFile` with
+/// decoded SFNT bytes) and `Source::Binary` buffers hash and compare full bytes
+/// so two equal-length decoded faces from the same archive can never collide.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum BackingKey {
-    File { path: PathBuf, len: usize },
+    MappedFile { path: PathBuf, len: usize },
     MemoryHash(u64),
 }
 
 impl BackingKey {
     fn from_source(source: &fontdb::Source, bytes: &[u8]) -> Self {
         match source {
-            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => Self::File {
-                path: path.clone(),
-                len: bytes.len(),
-            },
-            fontdb::Source::Binary(_) => Self::MemoryHash(backing_hash(bytes)),
+            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _)
+                if std::fs::metadata(path)
+                    .ok()
+                    .is_some_and(|meta| meta.len() == bytes.len() as u64) =>
+            {
+                Self::MappedFile {
+                    path: path.clone(),
+                    len: bytes.len(),
+                }
+            }
+            fontdb::Source::File(_)
+            | fontdb::Source::SharedFile(_, _)
+            | fontdb::Source::Binary(_) => Self::MemoryHash(backing_hash(bytes)),
         }
     }
 }
@@ -297,11 +307,18 @@ fn intern_backing(
 ) -> Option<CFRetained<CFData>> {
     let bytes = source.data();
     let key = BackingKey::from_source(font_source, bytes);
-    let is_file = matches!(key, BackingKey::File { .. });
+    let is_mapped_file = matches!(key, BackingKey::MappedFile { .. });
     let candidates = backing.entry(key).or_default();
-    if is_file {
-        if let Some(existing) = candidates.first() {
-            return Some(existing.clone());
+    if is_mapped_file {
+        // Verify page-0 SFNT/TTC header bytes (already faulted by parsing) so
+        // an equal-length decoded payload or replaced file cannot collide.
+        let head = bytes.len().min(4096);
+        for data in candidates.iter() {
+            // SAFETY: immutable `CFData` views created below.
+            let existing = unsafe { data.as_bytes_unchecked() };
+            if existing.len() == bytes.len() && existing[..head] == bytes[..head] {
+                return Some(data.clone());
+            }
         }
     } else {
         for data in candidates.iter() {

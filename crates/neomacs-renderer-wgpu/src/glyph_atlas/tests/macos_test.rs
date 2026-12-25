@@ -346,6 +346,30 @@ fn macos_native_backing_compares_bytes_on_hash_collision() {
     assert_eq!(backing[&key].len(), 2);
 }
 
+#[test]
+fn macos_native_backing_distinguishes_equal_length_decoded_shared_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Simulate a compressed WOFF2 archive on disk whose decoded standalone
+    // faces are stored via `Source::SharedFile(path, decoded_bytes)` with
+    // equal decoded lengths and different contents.
+    let archive_path = dir.path().join("collection.woff2");
+    std::fs::write(&archive_path, b"wOF2-compressed").expect("write woff2 placeholder");
+    let face_a = std::sync::Arc::new(b"decoded-sfnt-face-A!".to_vec());
+    let face_b = std::sync::Arc::new(b"decoded-sfnt-face-B!".to_vec());
+    assert_eq!(face_a.len(), face_b.len());
+
+    let src_a = fontdb::Source::SharedFile(archive_path.clone(), face_a.clone());
+    let src_b = fontdb::Source::SharedFile(archive_path, face_b.clone());
+    let key_a = BackingKey::from_source(&src_a, &face_a);
+    let key_b = BackingKey::from_source(&src_b, &face_b);
+    assert!(matches!(key_a, BackingKey::MemoryHash(_)));
+    assert!(matches!(key_b, BackingKey::MemoryHash(_)));
+    assert_ne!(
+        key_a, key_b,
+        "decoded WOFF2 faces with the same path and equal length must not share a backing key"
+    );
+}
+
 /// Inspect the same exact Monaco glyphs with Swash (upper row) and Core
 /// Graphics (lower row), on dark and light backgrounds. This isolates native
 /// smoothing from WGPU, font selection and layout. No screenshot permissions

@@ -167,7 +167,9 @@ impl OtfCapabilityCache {
         face_index: u32,
     ) -> Option<std::sync::Arc<OtfCapability>> {
         self.get_entry_with(file, face_index, |path| {
-            neomacs_font_materializer::FontBytes::open_file(path)
+            // SAFETY: Installed font files are read-only assets; the mapping
+            // lives only for this synchronous table probe.
+            unsafe { neomacs_font_materializer::FontBytes::map_file(path) }
         })
         .and_then(|(parsed, _)| parsed)
     }
@@ -178,7 +180,9 @@ impl OtfCapabilityCache {
         face_index: u32,
     ) -> Option<std::sync::Arc<neovm_core::emacs_core::eval::FontOtfCapability>> {
         self.get_entry_with(file, face_index, |path| {
-            neomacs_font_materializer::FontBytes::open_file(path)
+            // SAFETY: Installed font files are read-only assets; the mapping
+            // lives only for this synchronous table probe.
+            unsafe { neomacs_font_materializer::FontBytes::map_file(path) }
         })
         .and_then(|(_, core)| core)
     }
@@ -262,7 +266,9 @@ impl OtfCapabilityCache {
 }
 
 pub fn otf_capability(file: &str, face_index: u32) -> Option<OtfCapability> {
-    let data = neomacs_font_materializer::FontBytes::open_file(file).ok()?;
+    // SAFETY: Installed font files are read-only assets; the mapping lives
+    // only for this synchronous table probe.
+    let data = unsafe { neomacs_font_materializer::FontBytes::map_file(file) }.ok()?;
     otf_capability_from_bytes(&data, face_index)
 }
 

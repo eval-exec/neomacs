@@ -604,7 +604,9 @@ impl CoreTextBackend {
             }
         }
 
-        let data = neomacs_font_materializer::FontBytes::open_file(path).ok()?;
+        // SAFETY: Installed font files are read-only assets; the mapping lives
+        // only for this synchronous PostScript-name table scan.
+        let data = unsafe { neomacs_font_materializer::FontBytes::map_file(path) }.ok()?;
         let face_count = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
         let (cached, selected) = if face_count == 1 {
             ttf_parser::Face::parse(&data, 0).ok()?;

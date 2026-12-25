@@ -319,9 +319,13 @@ impl ColorGlyphRasterizer {
                 {
                     return Ok(None);
                 }
-                let bytes = FontBytes::open_file(&path).map_err(|error| ColorGlyphError::Read {
-                    path: path.clone(),
-                    reason: error.to_string(),
+                // SAFETY: Installed color font files are read-only assets,
+                // mirroring `fontdb::Database::make_shared_face_data`.
+                let bytes = unsafe { FontBytes::map_file(&path) }.map_err(|error| {
+                    ColorGlyphError::Read {
+                        path: path.clone(),
+                        reason: error.to_string(),
+                    }
                 })?;
                 (path, bytes, face_index)
             }
