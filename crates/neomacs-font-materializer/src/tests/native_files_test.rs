@@ -5,6 +5,7 @@ use super::*;
 fn copy_fixture(source: &Path, directory: &Path, name: &str) -> PathBuf {
     std::fs::create_dir_all(directory).expect("create fixture directory");
     let path = directory.join(name);
+    #[expect(clippy::disallowed_methods, reason = "test fixture under tempdir")]
     std::fs::copy(source, &path).expect("copy fixture font");
     path
 }
@@ -32,6 +33,7 @@ fn unscanned_files_are_added_once_after_the_scanned_faces() {
         "Serif.ttf",
     );
     let not_a_font = registered.join("notes.ttf");
+    #[expect(clippy::disallowed_methods, reason = "test fixture under tempdir")]
     std::fs::write(&not_a_font, b"not a font").expect("write non-font file");
     let mut database = fontdb::Database::new();
     database.load_fonts_dir(&scanned);
