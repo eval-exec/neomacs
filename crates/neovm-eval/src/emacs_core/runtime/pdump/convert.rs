@@ -70,9 +70,9 @@ use neovm_value::kmacro::KmacroManager;
 use neovm_value::symbol::{LispSymbol, Obarray, SymbolTrappedWrite};
 use neovm_value::tagged::gc::with_tagged_heap;
 use neovm_value::tagged::header::{
-    ByteCodeObj, ByteCodeSlotObject, ByteCodeSlotObjects, CLOSURE_MIN_SLOTS, CharTableObj,
-    ConsCell, FloatObj, HeapObjectKind, LambdaObj, LispValueVec, MacroObj, MarkerObj, OverlayObj,
-    RecordObj, StringObj, SubCharTableObj, VecLikeHeader, VectorObj,
+    BoolVectorObj, ByteCodeObj, ByteCodeSlotObject, ByteCodeSlotObjects, CLOSURE_MIN_SLOTS,
+    CharTableObj, ConsCell, FloatObj, HeapObjectKind, LambdaObj, LispValueVec, MacroObj, MarkerObj,
+    OverlayObj, RecordObj, StringObj, SubCharTableObj, VecLikeHeader, VectorObj,
 };
 use neovm_value::tagged::value::TaggedValue;
 use neovm_value::value::{
@@ -1295,9 +1295,9 @@ impl<'a> LoadDecoder<'a> {
                     }
                 }
             }
-            VecLikeType::Marker | VecLikeType::Overlay => {
+            VecLikeType::Marker | VecLikeType::Overlay | VecLikeType::BoolVector => {
                 return Err(DumpError::ImageFormatError(
-                    "mapped marker/overlay is missing ObjectExtra descriptor".into(),
+                    "mapped marker/overlay/bool-vector is missing ObjectExtra descriptor".into(),
                 ));
             }
             other @ (VecLikeType::Bignum
@@ -1307,7 +1307,6 @@ impl<'a> LoadDecoder<'a> {
             | VecLikeType::Process
             | VecLikeType::Frame
             | VecLikeType::Window
-            | VecLikeType::BoolVector
             | VecLikeType::Buffer
             | VecLikeType::HashTable
             | VecLikeType::Obarray
@@ -2037,7 +2036,28 @@ impl<'a> LoadDecoder<'a> {
                 let nbits = usize::try_from(*nbits).map_err(|_| {
                     DumpError::ImageFormatError("bool-vector bit count overflows usize".into())
                 })?;
-                Value::make_bool_vector(nbits, words.clone())
+                if words.len() != BoolVectorObj::words_for(nbits) {
+                    return Err(DumpError::ImageFormatError(format!(
+                        "bool-vector of {nbits} bits carries {} storage words",
+                        words.len()
+                    )));
+                }
+                // A mapped span is what every baked reference to this vector
+                // points at, so the object must be built there, never in the
+                // arena (that would split its identity in two).
+                if let Some(ptr) =
+                    self.mapped_typed_object_for_object::<BoolVectorObj>(id, "bool-vector")?
+                {
+                    unsafe {
+                        // SAFETY: `ptr` is the validated, aligned, exclusively
+                        // owned BoolVectorObj span of this pre-publish image
+                        // object; nothing has read it yet.
+                        std::ptr::write(ptr, BoolVectorObj::new(nbits, words.clone()));
+                        Value::from_veclike_ptr(ptr.cast::<VecLikeHeader>())
+                    }
+                } else {
+                    Value::make_bool_vector(nbits, words.clone())
+                }
             }
             DumpHeapObject::Str {
                 data,

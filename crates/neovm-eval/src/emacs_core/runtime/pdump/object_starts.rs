@@ -63,6 +63,17 @@ pub(crate) fn build_object_starts(heap: &DumpTaggedHeap) -> Result<Vec<u8>, Dump
 
     for (i, obj) in heap.objects.iter().enumerate() {
         let row = object_span_row(obj, heap, i)?;
+        // A reserved veclike span is the relocation target of every baked
+        // reference to the object (`mapped_heap_ref_target`); the loader only
+        // builds the object there when this row says so. Any other row makes
+        // the loader allocate a second copy while the baked words point at an
+        // uninitialized span, so refuse the image instead.
+        if heap.mapped_veclikes.get(i).copied().flatten().is_some() && row.tag != SPAN_VECTORLIKE {
+            return Err(DumpError::SerializationError(format!(
+                "object {i} has a mapped vectorlike span but an object-starts row of tag {}",
+                row.tag
+            )));
+        }
         let start = HEADER_SIZE + i * ROW_SIZE;
         bytes[start..start + ROW_SIZE].copy_from_slice(bytemuck::bytes_of(&row));
     }
@@ -136,6 +147,7 @@ fn object_span_row(
         | DumpHeapObject::Record(_)
         | DumpHeapObject::Marker(_)
         | DumpHeapObject::Overlay(_)
+        | DumpHeapObject::BoolVector { .. }
         | DumpHeapObject::CharTable { .. }
         | DumpHeapObject::SubCharTable { .. } => {
             let vl = heap.mapped_veclikes.get(index).and_then(|s| *s);
@@ -177,7 +189,6 @@ fn object_span_row(
         // Category C: no HeapImage representation.
         DumpHeapObject::HashTable(_)
         | DumpHeapObject::Obarray { .. }
-        | DumpHeapObject::BoolVector { .. }
         | DumpHeapObject::Subr { .. }
         | DumpHeapObject::Buffer(_)
         | DumpHeapObject::Window(_)
