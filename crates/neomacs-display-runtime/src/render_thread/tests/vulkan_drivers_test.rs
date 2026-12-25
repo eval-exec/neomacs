@@ -19,33 +19,35 @@ fn fixture_symlink(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).unwrap();
 }
 
-fn fake_drm(root: &Path, cards: &[FakeCard<'_>]) {
-    let stage = StageDir::at(root).unwrap();
-    for card in cards {
-        let device = root.join("devices").join(card.card);
+fn cards(fake: &[FakeCard<'_>]) -> Vec<DrmCard> {
+    let root = neomacs_test_env::TestScratchDir::new("vulkan-drivers").unwrap();
+    let stage = StageDir::at(root.path()).unwrap();
+    for card in fake {
+        let card_rel = ::neomacs_test_env::RelativeTestPath::new(card.card).unwrap();
+        let device = root.path().join("devices").join(&card_rel);
         fs::create_dir_all(&device).unwrap();
         if let Some(driver) = card.driver {
-            let target = root.join("drivers").join(driver);
+            let driver_rel = ::neomacs_test_env::RelativeTestPath::new(driver).unwrap();
+            let target = root.path().join("drivers").join(driver_rel);
             fs::create_dir_all(&target).unwrap();
             fixture_symlink(&target, &device.join("driver"));
         }
-        let card_dir = root.join("class").join(card.card);
+        let card_dir = root.path().join("class").join(&card_rel);
         fs::create_dir_all(&card_dir).unwrap();
         fixture_symlink(&device, &card_dir.join("device"));
         for (connector, status) in card.connectors {
-            let status_file = format!("class/{}-{connector}/status", card.card);
+            let status_file = ::neomacs_test_env::RelativeTestPath::new(format!(
+                "class/{}-{connector}/status",
+                card.card
+            ))
+            .unwrap();
             stage
                 .write(status_file, format!("{status}\n").as_bytes())
                 .unwrap();
         }
     }
     stage.write("class/version", b"drm 1.1.0\n").unwrap();
-    fs::create_dir_all(root.join("class/renderD128")).unwrap();
-}
-
-fn cards(fake: &[FakeCard<'_>]) -> Vec<DrmCard> {
-    let root = tempfile::tempdir().unwrap();
-    fake_drm(root.path(), fake);
+    fs::create_dir_all(root.path().join("class/renderD128")).unwrap();
     read_drm_cards(&root.path().join("class")).unwrap()
 }
 

@@ -16,6 +16,8 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED, GetLastError,
 };
 
+#[cfg(any(test, feature = "test-support"))]
+use super::super::reap::ChildOwnershipIo;
 use super::super::{
     ProcessBytesRead, ProcessOutputDestination, ProcessReadOutcome,
     process_output_read_from_io_result,

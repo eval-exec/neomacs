@@ -72,8 +72,10 @@ fn wait_for_phase(
     }
 }
 
-fn ack_phase(dir: &Path, phase: &str) {
-    let ack = dir.join(format!("ack-{phase}"));
+fn ack_phase(artifacts: &neomacs_test_env::TestScratchDir, phase: &str) {
+    let rel = neomacs_test_env::RelativeTestPath::new(format!("ack-{phase}"))
+        .expect("relative phase ack name");
+    let ack = artifacts.path().join(rel);
     fs::write(&ack, b"ok").expect("write phase ack");
 }
 
@@ -246,7 +248,7 @@ focus_follows_mouse yes
             "per-frame backdrop-blur child frame must produce a wide smooth Gaussian/Kawase transition across seam_x={seam_x} (got transition width {blur_width}, control={ctrl_width})"
         );
     }
-    ack_phase(artifacts.path(), "child-blur-on");
+    ack_phase(&artifacts, "child-blur-on");
 
     // ---------------------------------------------------------------------
     // Phase 2: global (neomacs-backdrop-blur-mode 1) ON, but this child frame
@@ -292,7 +294,7 @@ focus_follows_mouse yes
             "disabling blur must sharply narrow seam transition (disabled_width={disabled_width}, phase1_blur_width={blur_width})"
         );
     }
-    ack_phase(artifacts.path(), "child-blur-disabled");
+    ack_phase(&artifacts, "child-blur-disabled");
 
     // ---------------------------------------------------------------------
     // Phase 3: child frame deleted, frosted mode-line active, blinking box
@@ -306,8 +308,6 @@ focus_follows_mouse yes
         Duration::from_secs(20),
     );
     let img3a = capture(&display_env, artifacts.path(), "phase3_blink_a.png").to_rgb8();
-    thread::sleep(Duration::from_millis(350));
-    let img3b = capture(&display_env, artifacts.path(), "phase3_blink_b.png").to_rgb8();
 
     assert!(
         mode_line_h >= 4 && mode_line_y + mode_line_h <= img3a.height(),
@@ -327,22 +327,30 @@ focus_follows_mouse yes
         );
     }
 
-    let mut max_diff = 0u8;
     let x0 = seam_x.saturating_sub(80);
     let x1 = (seam_x + 80).min(img3a.width().saturating_sub(1));
-    for y in mode_line_y..(mode_line_y + mode_line_h) {
-        for x in x0..=x1 {
-            let a = img3a.get_pixel(x, y);
-            let b = img3b.get_pixel(x, y);
-            for c in 0..3 {
-                max_diff = max_diff.max(a[c].abs_diff(b[c]));
+    let _receipt = neomacs_gui_tests::NegativeSoak::observe(
+        neomacs_gui_tests::MIN_NEGATIVE_SOAK,
+        Duration::from_millis(250),
+        || {
+            let sample = capture(&display_env, artifacts.path(), "phase3_blink_b.png").to_rgb8();
+            let mut max_diff = 0u8;
+            for y in mode_line_y..(mode_line_y + mode_line_h) {
+                for x in x0..=x1 {
+                    let a = img3a.get_pixel(x, y);
+                    let b = sample.get_pixel(x, y);
+                    for c in 0..3 {
+                        max_diff = max_diff.max(a[c].abs_diff(b[c]));
+                    }
+                }
             }
-        }
-    }
-    assert!(
-        max_diff <= 2,
-        "frosted mode-line must remain stable across RetainedStatic cursor-blink ticks (max_diff={max_diff})"
+            assert!(
+                max_diff <= 2,
+                "frosted mode-line must remain stable across RetainedStatic cursor-blink ticks (max_diff={max_diff})"
+            );
+            max_diff
+        },
     );
 
-    ack_phase(artifacts.path(), "retained-static-stable");
+    ack_phase(&artifacts, "retained-static-stable");
 }

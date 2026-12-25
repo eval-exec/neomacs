@@ -12,9 +12,7 @@ pub(in super::super) fn detect_tty_type() -> Option<String> {
 
 /// Initial Windows console VT/attribute snapshot read from the live console
 /// session before entering raw mode (`src/w32console.c:1034-1038`, `:1082-1084`).
-pub(in super::super) fn initialize_w32_console_state(
-    evaluator: &mut neovm_core::emacs_core::eval::Context,
-) {
+pub(crate) fn initialize_w32_console_state(evaluator: &mut neovm_core::emacs_core::eval::Context) {
     if let Some(snapshot) = super::super::super::tty_output::windows::console_init_snapshot() {
         neovm_core::emacs_core::terminal::w32console::configure_w32_console_state(
             snapshot.vt_mode,

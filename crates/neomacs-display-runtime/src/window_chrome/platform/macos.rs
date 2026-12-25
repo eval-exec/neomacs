@@ -30,6 +30,7 @@ type CgsSetWindowBackgroundBlurRadius =
     unsafe extern "C" fn(connection: u32, window_number: isize, radius: i32) -> i32;
 
 struct CgsBlurSymbols {
+    _process_image: libloading::os::unix::Library,
     main_connection_id: CgsMainConnectionId,
     set_blur_radius: CgsSetWindowBackgroundBlurRadius,
 }
@@ -40,26 +41,29 @@ fn cgs_blur_symbols() -> Option<&'static CgsBlurSymbols> {
         .get_or_init(|| {
             // Weak dynamic lookup (same pattern used by Ghostty/WezTerm/Alacritty/Kitty):
             // avoids private-framework link-time coupling and degrades cleanly if absent.
-            // SAFETY: `dlsym` is called with valid NUL-terminated C strings and
-            // `RTLD_DEFAULT`; the resolved function pointers match Apple's CGS ABI.
+            // SAFETY: `Library::this()` resolves symbols from the current process image
+            // (equivalent to `RTLD_DEFAULT`) without raw pointer transmutes; the
+            // resolved signatures match Apple's CGS ABI and `_process_image` stays alive
+            // in the process-wide `OnceLock`.
             unsafe {
-                let conn_sym = libc::dlsym(libc::RTLD_DEFAULT, c"CGSMainConnectionID".as_ptr());
-                let blur_sym = libc::dlsym(
-                    libc::RTLD_DEFAULT,
-                    c"CGSSetWindowBackgroundBlurRadius".as_ptr(),
-                );
-                if conn_sym.is_null() || blur_sym.is_null() {
+                let library = libloading::os::unix::Library::this();
+                let Ok(conn_sym) = library.get::<CgsMainConnectionId>(b"CGSMainConnectionID\0")
+                else {
                     tracing::debug!("macOS CGS window background blur symbols unavailable");
                     return None;
-                }
+                };
+                let Ok(blur_sym) = library
+                    .get::<CgsSetWindowBackgroundBlurRadius>(b"CGSSetWindowBackgroundBlurRadius\0")
+                else {
+                    tracing::debug!("macOS CGS window background blur symbols unavailable");
+                    return None;
+                };
+                let main_connection_id = *conn_sym;
+                let set_blur_radius = *blur_sym;
                 Some(CgsBlurSymbols {
-                    main_connection_id: std::mem::transmute::<*mut libc::c_void, CgsMainConnectionId>(
-                        conn_sym,
-                    ),
-                    set_blur_radius: std::mem::transmute::<
-                        *mut libc::c_void,
-                        CgsSetWindowBackgroundBlurRadius,
-                    >(blur_sym),
+                    _process_image: library,
+                    main_connection_id,
+                    set_blur_radius,
                 })
             }
         })
