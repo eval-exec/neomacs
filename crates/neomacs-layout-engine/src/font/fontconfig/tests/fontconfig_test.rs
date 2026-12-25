@@ -1202,6 +1202,54 @@ fn generic_family_aliases_resolve_through_canonical_fontconfig_names() {
     assert_eq!(super::resolve_family(owner, "DejaVu Sans"), "DejaVu Sans");
 }
 
+/// GNU resolves one `ftfont_generic_family_list` slot at a time, when a spec
+/// first names it (`ftfont_resolve_generic_family`); spellings of one generic
+/// share its slot, and other families never query.
+#[test]
+fn generic_families_resolve_one_at_a_time_on_first_query() {
+    let config = native_fixture();
+    config.clear_caches();
+    let owner = super::test_config::QueryOwner::Fixture(&config);
+    let queries = {
+        let before = super::generic_family_queries();
+        move || super::generic_family_queries() - before
+    };
+
+    let mono = super::resolve_family(owner, "Mono");
+    assert_eq!(queries(), 1, "only the requested generic is matched");
+    assert_eq!(super::resolve_family(owner, "monospace"), mono);
+    assert_eq!(super::resolve_family(owner, "Monospace"), mono);
+    assert_eq!(queries(), 1, "spellings of one generic share its slot");
+
+    super::resolve_family(owner, "Sans");
+    super::resolve_family(owner, "sans-serif");
+    assert_eq!(queries(), 2);
+    assert_eq!(super::resolve_family(owner, "DejaVu Sans"), "DejaVu Sans");
+    assert_eq!(queries(), 2, "a concrete family never queries");
+    super::resolve_family(owner, "serif");
+    assert_eq!(queries(), 3);
+
+    // A catalog change retires every slot.
+    config.clear_caches();
+    assert_eq!(super::resolve_family(owner, "monospace"), mono);
+    assert_eq!(queries(), 4);
+}
+
+/// GNU stores nil in a slot nothing matched and does not ask again; the
+/// requested name is kept.
+#[test]
+fn an_unmatched_generic_is_remembered() {
+    use crate::font_backend::FontFamilyName;
+    let family = FontFamilyName::new("Absent").unwrap();
+    let config = super::test_config::TestFontconfig::new(&[], &family, &family, &family).unwrap();
+    let owner = super::test_config::QueryOwner::Fixture(&config);
+    let before = super::generic_family_queries();
+    for _ in 0..3 {
+        assert_eq!(super::resolve_family(owner, "Monospace"), "Monospace");
+    }
+    assert_eq!(super::generic_family_queries() - before, 1);
+}
+
 /// One exact face's rendering policy is matched once per native catalog
 /// publication, however many services ask and reset.
 #[test]
