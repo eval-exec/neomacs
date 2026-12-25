@@ -1596,7 +1596,7 @@ pub(crate) fn in_line_insts_for_test() -> u64 {
 
 /// Cap the queue at `cap` jobs for pushes and admissions from this thread
 /// (tests only); `None` returns to the knob.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn force_queue_cap_for_test(cap: Option<usize>) {
     QUEUE_CAP_TEST.with(|c| c.set(cap));
 }
