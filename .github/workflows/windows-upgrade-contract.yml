@@ -7,16 +7,6 @@ name: Windows upgrade contract (fast)
 # release round.  This runs the fixture half alone, in minutes, on both
 # architectures.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/windows-upgrade-contract.yml
-      - assets/windows-installer.nsi
-      - scripts/compile-windows-installer.sh
-      - scripts/generate-nsis-uninstall-include.sh
-      - scripts/package-windows-installer-upgrade-fixtures.sh
-      - scripts/test-windows-installer-upgrade.ps1
   workflow_dispatch:
 
 # Cancel any in-progress run for the same ref when a newer push or dispatch
