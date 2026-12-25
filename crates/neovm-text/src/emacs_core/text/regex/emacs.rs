@@ -10584,9 +10584,15 @@ fn compile_fastmap_walk(
                 }
 
                 RegexOp::Duplicate => {
-                    // Backreferences can match anything — set all.
-                    fastmap = [true; 256];
-                    break;
+                    // GNU `analyze_first` (regex-emacs.c:3075-3081) and
+                    // `analyze_first_null` (:3242-3247): a backreference
+                    // reached before any character refers to a group that
+                    // matched the empty string on this path (an unset group
+                    // fails), so it matches empty and the walk continues
+                    // past its group byte.  Stopping here left
+                    // `can_be_null` false for `\(\)\1` and `\(a*\)\1`,
+                    // which match the empty string.
+                    pc += 1;
                 }
 
                 RegexOp::NoOp => {
