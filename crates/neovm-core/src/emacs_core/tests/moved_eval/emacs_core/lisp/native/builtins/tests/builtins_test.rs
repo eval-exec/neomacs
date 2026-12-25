@@ -15805,6 +15805,78 @@ fn batch_newline_output_uses_stdout_not_echo_area() {
 }
 
 #[test]
+fn initial_frame_message_routes_to_stderr_not_echo_area_like_gnu() {
+    // GNU xdisp.c `message3_frame_nolog` checks `noninteractive || FRAME_INITIAL_P (f)`:
+    // in `--daemon` / `--fg-daemon` (`noninteractive` is nil, selected frame is the
+    // initial bootstrap frame with `frame.initial == true`), `message` logs to
+    // `*Messages*` and prints to stderr without invoking `set-message-function` or
+    // populating `current-message`, while `(message nil)` still invokes
+    // `clear-message-function`. Once a non-initial client frame is selected,
+    // `message` populates the echo area normally.
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    eval.set_variable("noninteractive", Value::NIL);
+    let buf = eval.edit.buffers.create_buffer("*scratch*");
+    eval.edit.buffers.set_current(buf);
+    let frame_id = eval.frame_manager_mut().create_frame("F1", 80, 24, buf);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .initial = true;
+
+    let res = eval
+        .eval_str(
+            r#"(let ((smf nil) (cmf nil) (cur nil))
+                 (let ((set-message-function (lambda (m) (setq smf m) m))
+                       (clear-message-function (lambda () (setq cmf t) nil)))
+                   (message "DAEMON-INITIAL-MSG")
+                   (setq cur (current-message))
+                   (message nil))
+                 (list smf cmf cur))"#,
+        )
+        .expect("initial-frame message probe");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&res),
+        "(nil t nil)",
+        "FRAME_INITIAL_P must skip set-message-function and current-message like GNU"
+    );
+    let messages_buf = eval
+        .edit
+        .buffers
+        .find_buffer_by_name("*Messages*")
+        .expect("*Messages* buffer must be logged");
+    let logged = eval
+        .edit
+        .buffers
+        .get(messages_buf)
+        .expect("*Messages* live")
+        .buffer_string();
+    assert!(
+        logged.contains("DAEMON-INITIAL-MSG"),
+        "*Messages* must still record the message: {logged:?}"
+    );
+
+    // Selecting a live non-initial frame switches back to the echo-area target.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .initial = false;
+    let client_res = eval
+        .eval_str(
+            r#"(let ((smf nil) (cur nil))
+                 (let ((set-message-function (lambda (m) (setq smf m) m)))
+                   (message "CLIENT-FRAME-MSG")
+                   (setq cur (current-message)))
+                 (list smf cur))"#,
+        )
+        .expect("non-initial frame message probe");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&client_res),
+        "(\"CLIENT-FRAME-MSG\" \"CLIENT-FRAME-MSG\")"
+    );
+}
+
+#[test]
 fn make_string_nonunicode_char_code_bounds_match_oracle() {
     crate::test_utils::init_test_tracing();
     let overflow = dispatch_builtin_pure(

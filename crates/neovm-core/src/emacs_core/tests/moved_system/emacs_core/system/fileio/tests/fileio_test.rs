@@ -10242,6 +10242,12 @@ fn write_region_ordinary_interactive_visit_t_reports_native_wrote_message() {
     let (_dir, mut eval, target) = auto_save_write_handler_fixture();
     eval.eval_str("(setq asr-action 'delegate noninteractive nil)")
         .unwrap();
+    // GNU `message3_frame_nolog` sends messages on `FRAME_INITIAL_P` to stderr
+    // without populating `current-message`; mark the fixture's selected frame
+    // non-initial to test the interactive echo-area path.
+    if let Some(frame) = eval.frame_manager_mut().selected_frame_mut() {
+        frame.initial = false;
+    }
     assert!(eval.current_message_text().is_none());
     builtin_write_region(
         &mut eval,

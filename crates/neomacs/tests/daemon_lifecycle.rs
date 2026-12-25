@@ -2364,3 +2364,76 @@ fn startup_wait_expiry_leaves_initializer_owned_and_never_replays_request() {
         daemon.assert_exited();
     }
 }
+
+#[test]
+fn daemon_startup_emits_elisp_messages_and_warnings_to_stderr() {
+    // GH #1433: GNU `message3_frame_nolog` routes messages on `FRAME_INITIAL_P`
+    // to stderr, so `neomacs --daemon` and `neomacs --fg-daemon` emit Elisp
+    // startup messages, warnings, and `"Starting Emacs daemon."` to stderr
+    // before `(daemon-initialized)` detaches stdio, while honoring
+    // `inhibit-message`.
+    let fixture = Fixture::new();
+    fixture.write_init(
+        r#"(message "DAEMON-INIT-MSG")
+           (display-warning 'test "DAEMON-INIT-WARN")
+           (let ((inhibit-message t))
+             (message "DAEMON-INHIBITED-MSG"))"#,
+    );
+
+    let mut bg = fixture.editor();
+    bg.arg("--daemon=logs");
+    let bg_out = bounded(bg, Duration::from_secs(60));
+    assert!(bg_out.status.success(), "{bg_out:?}");
+    let bg_stderr = String::from_utf8_lossy(&bg_out.stderr);
+    assert!(
+        bg_stderr.contains("Starting Emacs daemon."),
+        "bg --daemon stderr must include startup banner: {bg_stderr:?}"
+    );
+    assert!(
+        bg_stderr.contains("DAEMON-INIT-MSG"),
+        "bg --daemon stderr must include init (message ...): {bg_stderr:?}"
+    );
+    assert!(
+        bg_stderr.contains("DAEMON-INIT-WARN"),
+        "bg --daemon stderr must include init (display-warning ...): {bg_stderr:?}"
+    );
+    assert!(
+        !bg_stderr.contains("DAEMON-INHIBITED-MSG"),
+        "bg --daemon stderr must honor inhibit-message: {bg_stderr:?}"
+    );
+    fixture.eval("logs", "(kill-emacs)");
+
+    // Foreground daemon keeps stderr attached after `(daemon-initialized)`, so
+    // subsequent `(message ...)` calls on the initial frame also reach stderr.
+    let fg_fixture = Fixture::new();
+    fg_fixture.write_init(r#"(message "FG-INIT-MSG")"#);
+    let fg_stderr_path = fg_fixture.path("fg-daemon-stderr");
+    let fg_stderr_file = fs::File::create(&fg_stderr_path).unwrap();
+    let mut fg_cmd = fg_fixture.editor();
+    fg_cmd
+        .arg("--fg-daemon=fglogs")
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(fg_stderr_file));
+    let mut fg = OwnedChild(fg_cmd.spawn().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !fg_fixture.socket("fglogs").exists() {
+        assert!(Instant::now() < deadline, "fg-daemon never became ready");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(
+        fg_fixture.eval(
+            "fglogs",
+            r#"(progn (message "FG-AFTER-INIT") (current-message))"#
+        ),
+        "nil"
+    );
+    fg_fixture.eval("fglogs", "(kill-emacs)");
+    assert!(wait_child(&mut fg.0, Duration::from_secs(30)).success());
+    let fg_stderr = fs::read_to_string(&fg_stderr_path).unwrap();
+    assert!(
+        fg_stderr.contains("Starting Emacs daemon."),
+        "{fg_stderr:?}"
+    );
+    assert!(fg_stderr.contains("FG-INIT-MSG"), "{fg_stderr:?}");
+    assert!(fg_stderr.contains("FG-AFTER-INIT"), "{fg_stderr:?}");
+}
