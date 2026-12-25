@@ -115,10 +115,7 @@ fn xpm_named_colors_resolve_like_gnu_and_paint_that_way() {
 
     // The editor under test: the same fixture, and the swatches it paints must
     // carry exactly those colors.
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();

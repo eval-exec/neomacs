@@ -1,17 +1,11 @@
 use neomacs_gui_tests::{
-    DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
+    DisplayHarness, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::time::Duration;
 
 #[test]
 fn printer_quit_is_caught_before_returning_to_interactive_evaluation() {
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("x11") => GuiBackend::LinuxX11,
-        Ok("macos") => GuiBackend::Macos,
-        Ok("windows") => GuiBackend::Windows,
-        _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::workspace_root();
     let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-printer-quit")

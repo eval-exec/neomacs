@@ -1,19 +1,12 @@
 //! Native GUI smoke; does not substitute for AppKit visual QA.
 use neomacs_gui_tests::{
-    DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
-    ProcessGuiCommandRunner,
+    DisplayHarness, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::time::Duration;
 
 #[test]
 fn startup_global_tab_line_paints_scratch_visited_and_split_windows() {
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("macos") => GuiBackend::Macos,
-        Ok("windows") => GuiBackend::Windows,
-        Ok("x11") => GuiBackend::LinuxX11,
-        _ => panic!("set NEOMACS_GUI_TEST_BACKEND to the native backend"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::crate_root!().join("../..");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/issue-583-tab-line");
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-window-chrome")
@@ -157,13 +150,7 @@ fn startup_global_tab_line_paints_scratch_visited_and_split_windows() {
 #[test]
 // Prerequisites: requires a built binary/pdump and the requested native GUI backend.
 fn native_chrome_theme_change_keeps_both_frames_alive() {
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("macos") => GuiBackend::Macos,
-        Ok("windows") => GuiBackend::Windows,
-        Ok("x11") => GuiBackend::LinuxX11,
-        _ => panic!("set NEOMACS_GUI_TEST_BACKEND to the native backend"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-window-chrome")

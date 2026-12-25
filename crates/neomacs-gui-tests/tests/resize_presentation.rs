@@ -280,14 +280,11 @@ fn run_resize_test(scenario: ResizeScenario) {
 }
 
 fn x11_backend_requested() -> bool {
-    match std::env::var("NEOMACS_GUI_TEST_BACKEND").ok().as_deref() {
-        None => cfg!(target_os = "linux"),
-        Some("x11" | "linux-x11") => true,
-        Some("wayland" | "linux-wayland" | "macos" | "windows") => {
-            eprintln!("skipping resize presentation test; native window capture is X11-only");
-            false
-        }
-        Some(other) => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
+    if neomacs_gui_tests::active_backend() == GuiBackend::LinuxX11 {
+        true
+    } else {
+        eprintln!("skipping resize presentation test; native window capture is X11-only");
+        false
     }
 }
 

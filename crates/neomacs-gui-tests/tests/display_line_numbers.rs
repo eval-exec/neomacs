@@ -23,10 +23,7 @@ fn check_current_line(case: &str) {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-display-line-numbers")
         .expect("create owned GUI scratch");
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

@@ -22,13 +22,9 @@ use serde_json::Value;
 
 #[test]
 fn native_x11_focus_routes_typing_to_the_focused_frame() {
-    match std::env::var("NEOMACS_GUI_TEST_BACKEND").ok().as_deref() {
-        None | Some("x11" | "linux-x11") => {}
-        Some("wayland" | "linux-wayland" | "macos" | "windows") => {
-            eprintln!("native focus test requires NEOMACS_GUI_TEST_BACKEND=x11");
-            return;
-        }
-        Some(other) => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
+    if neomacs_gui_tests::active_backend() != GuiBackend::LinuxX11 {
+        eprintln!("native focus test requires NEOMACS_GUI_TEST_BACKEND=x11");
+        return;
     }
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-native-frame-focus")

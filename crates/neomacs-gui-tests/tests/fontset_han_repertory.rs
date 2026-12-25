@@ -54,11 +54,7 @@ fn han_fontset_rule_with_absent_registry_selects_same_face_as_unicode_registry()
     )
     .unwrap();
     let binary = neomacs_test_env::neomacs_binary_path(&root);
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland" | "linux-wayland") => GuiBackend::LinuxWayland,
-        Ok("x11" | "linux-x11") | Err(_) => GuiBackend::LinuxX11,
-        Ok(other) => panic!("unsupported GUI backend {other}"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&control)
         .unwrap();

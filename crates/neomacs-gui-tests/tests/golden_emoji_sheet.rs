@@ -18,7 +18,7 @@
 #![cfg(target_os = "linux")]
 
 use neomacs_gui_tests::{
-    DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
+    DisplayHarness, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::{fs, time::Duration};
 
@@ -81,10 +81,7 @@ fn colrv1_emoji_sheet_matches_its_golden() {
     )
     .unwrap();
 
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();

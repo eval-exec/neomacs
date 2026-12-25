@@ -42,10 +42,7 @@ fn font_entities_and_displayed_objects_report_glyph_coverage() {
         "<fontconfig><dir>{}</dir><cachedir>{}</cachedir><alias><family>monospace</family><prefer><family>Spleen</family></prefer></alias></fontconfig>",
         fonts.display(), artifacts.join("fontcache").display())).unwrap();
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/font-coverage/init.el");
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
         .unwrap();

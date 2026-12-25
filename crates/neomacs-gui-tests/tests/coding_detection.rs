@@ -47,10 +47,7 @@ fn preferred_gbk_and_windows_1252_files_match_gnu_in_gui() {
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-coding-detection")
         .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/coding-detection/init.el");
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
         .unwrap();

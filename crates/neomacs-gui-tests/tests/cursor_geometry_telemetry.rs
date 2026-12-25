@@ -9,21 +9,9 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use neomacs_gui_tests::{
-    DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
+    DisplayHarness, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::{fs, io, time::Duration};
-
-/// Honor explicit compositor selection, defaulting to the host's native backend.
-fn backend(configured: Option<&str>) -> GuiBackend {
-    match configured {
-        Some("wayland" | "linux-wayland") => GuiBackend::LinuxWayland,
-        Some("x11" | "linux-x11") => GuiBackend::LinuxX11,
-        Some("macos") => GuiBackend::Macos,
-        None if cfg!(target_os = "macos") => GuiBackend::Macos,
-        None => GuiBackend::LinuxX11,
-        Some(other) => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
-    }
-}
 
 /// The value of `key=` in LINE, up to the next space or `)`.
 fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -76,8 +64,7 @@ fn cursor_info_y(info: &str) -> f32 {
 #[test]
 fn cursor_geometry_log_places_the_drawn_cursor_on_the_row_under_point() {
     let root = neomacs_infra::crate_root!().join("../..");
-    let configured = std::env::var("NEOMACS_GUI_TEST_BACKEND").ok();
-    let backend = backend(configured.as_deref());
+    let backend = neomacs_gui_tests::active_backend();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-cursor-geometry-telemetry")
         .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)

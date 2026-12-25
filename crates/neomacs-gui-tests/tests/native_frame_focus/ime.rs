@@ -264,9 +264,9 @@ fn hermetic_dbus_config(socket_tmpdir: &Path) -> String {
 
 #[test]
 fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
-    if std::env::var("NEOMACS_GUI_TEST_BACKEND").ok().as_deref() != Some("x11") {
+    if neomacs_gui_tests::active_backend() != GuiBackend::LinuxX11 {
         eprintln!(
-            "set NEOMACS_GUI_TEST_BACKEND=x11; requires fcitx5 with pinyin and unicode, dbus-daemon and xdotool"
+            "fcitx5 X11 IME test requires LinuxX11 backend; requires fcitx5 with pinyin and unicode, dbus-daemon and xdotool"
         );
         return;
     }

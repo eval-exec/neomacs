@@ -27,8 +27,26 @@ pub use timing::{
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::str::FromStr;
 use std::thread;
 use std::time::Duration;
+
+/// Environment variable selecting the GUI test backend (`x11`, `linux-x11`,
+/// `wayland`, `linux-wayland`, `macos`, `windows`).
+pub const GUI_TEST_BACKEND_ENV: &str = "NEOMACS_GUI_TEST_BACKEND";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuiBackendParseError {
+    raw: String,
+}
+
+impl std::fmt::Display for GuiBackendParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unsupported {GUI_TEST_BACKEND_ENV}={:?}", self.raw)
+    }
+}
+
+impl std::error::Error for GuiBackendParseError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuiBackend {
@@ -38,7 +56,40 @@ pub enum GuiBackend {
     Windows,
 }
 
+impl FromStr for GuiBackend {
+    type Err = GuiBackendParseError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        match raw {
+            "wayland" | "linux-wayland" => Ok(Self::LinuxWayland),
+            "x11" | "linux-x11" => Ok(Self::LinuxX11),
+            "macos" => Ok(Self::Macos),
+            "windows" => Ok(Self::Windows),
+            other => Err(GuiBackendParseError {
+                raw: other.to_string(),
+            }),
+        }
+    }
+}
+
 impl GuiBackend {
+    /// Default GUI test backend for the host when `NEOMACS_GUI_TEST_BACKEND`
+    /// is unset.
+    ///
+    /// On Linux, the harness always starts its own isolated display server
+    /// (`Xvfb` for X11 or headless `weston` for Wayland) rather than attaching
+    /// to the caller's desktop session, so Linux defaults deterministically to
+    /// `LinuxX11` even when `WAYLAND_DISPLAY` is set in the ambient desktop
+    /// environment. Pass `NEOMACS_GUI_TEST_BACKEND=wayland` explicitly to
+    /// drive the Wayland backend.
+    pub const fn host_default() -> Self {
+        cfg_select! {
+            target_os = "macos" => { Self::Macos }
+            windows => { Self::Windows }
+            _ => { Self::LinuxX11 }
+        }
+    }
+
     pub fn runner_kind(self) -> RunnerKind {
         match self {
             Self::LinuxX11 => RunnerKind::Xvfb,
@@ -221,32 +272,31 @@ impl GuiBackend {
     }
 }
 
-/// The backend a test should drive: `NEOMACS_GUI_TEST_BACKEND` when set,
-/// otherwise the host's native backend.
+/// Resolve an optional `NEOMACS_GUI_TEST_BACKEND` value into a [`GuiBackend`].
 ///
-/// One resolver for the whole suite keeps a test from hard-coding a platform
-/// while the runner's environment says another.
-pub fn requested_backend() -> Option<GuiBackend> {
-    let configured = std::env::var("NEOMACS_GUI_TEST_BACKEND").unwrap_or_else(|_| {
-        cfg_select! {
-            target_os = "macos" => { "macos".to_string() }
-            windows => { "windows".to_string() }
-            _ => {
-                if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                    "wayland".to_string()
-                } else {
-                    "x11".to_string()
-                }
-            }
-        }
-    });
-    match configured.as_str() {
-        "wayland" | "linux-wayland" => Some(GuiBackend::LinuxWayland),
-        "x11" | "linux-x11" => Some(GuiBackend::LinuxX11),
-        "macos" => Some(GuiBackend::Macos),
-        "windows" => Some(GuiBackend::Windows),
-        other => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
+/// When `configured` is `None`, returns [`GuiBackend::host_default`].
+pub fn resolve_gui_backend(configured: Option<&str>) -> Result<GuiBackend, GuiBackendParseError> {
+    match configured {
+        Some(raw) => raw.parse(),
+        None => Ok(GuiBackend::host_default()),
     }
+}
+
+/// The backend a test should drive: `NEOMACS_GUI_TEST_BACKEND` when set,
+/// otherwise [`GuiBackend::host_default`] (`LinuxX11` on Linux, `Macos` on
+/// macOS, `Windows` on Windows).
+///
+/// One resolver for the whole suite keeps every test from duplicating env
+/// parsing or panicking when `NEOMACS_GUI_TEST_BACKEND` is unset.
+pub fn active_backend() -> GuiBackend {
+    let configured = std::env::var(GUI_TEST_BACKEND_ENV).ok();
+    resolve_gui_backend(configured.as_deref()).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// The backend a test should drive: `NEOMACS_GUI_TEST_BACKEND` when set,
+/// otherwise [`GuiBackend::host_default`].
+pub fn requested_backend() -> Option<GuiBackend> {
+    Some(active_backend())
 }
 
 /// Capabilities of the host running the test, beyond the backend's own.
@@ -1204,5 +1254,94 @@ mod capability_probe_tests {
     fn a_harness_owned_linux_compositor_is_always_presentable() {
         assert!(screen_presentable(GuiBackend::LinuxX11));
         assert!(screen_presentable(GuiBackend::LinuxWayland));
+    }
+}
+
+#[cfg(test)]
+mod backend_resolver_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_backend_names_and_aliases_parse() {
+        assert_eq!(resolve_gui_backend(Some("x11")), Ok(GuiBackend::LinuxX11));
+        assert_eq!(
+            resolve_gui_backend(Some("linux-x11")),
+            Ok(GuiBackend::LinuxX11)
+        );
+        assert_eq!(
+            resolve_gui_backend(Some("wayland")),
+            Ok(GuiBackend::LinuxWayland)
+        );
+        assert_eq!(
+            resolve_gui_backend(Some("linux-wayland")),
+            Ok(GuiBackend::LinuxWayland)
+        );
+        assert_eq!(resolve_gui_backend(Some("macos")), Ok(GuiBackend::Macos));
+        assert_eq!(
+            resolve_gui_backend(Some("windows")),
+            Ok(GuiBackend::Windows)
+        );
+    }
+
+    #[test]
+    fn unset_backend_defaults_to_host_default_and_x11_on_linux() {
+        assert_eq!(resolve_gui_backend(None), Ok(GuiBackend::host_default()));
+        #[cfg(target_os = "linux")]
+        assert_eq!(resolve_gui_backend(None), Ok(GuiBackend::LinuxX11));
+        #[cfg(target_os = "macos")]
+        assert_eq!(resolve_gui_backend(None), Ok(GuiBackend::Macos));
+        #[cfg(windows)]
+        assert_eq!(resolve_gui_backend(None), Ok(GuiBackend::Windows));
+    }
+
+    #[test]
+    fn unknown_backend_returns_typed_error() {
+        let error = resolve_gui_backend(Some("unknown")).expect_err("unknown backend must fail");
+        assert_eq!(
+            error.to_string(),
+            "unsupported NEOMACS_GUI_TEST_BACKEND=\"unknown\""
+        );
+    }
+
+    /// Guard: integration tests under `crates/neomacs-gui-tests/tests/` must
+    /// route backend selection through `neomacs_gui_tests::active_backend()`
+    /// (or `resolve_gui_backend`) rather than reading `NEOMACS_GUI_TEST_BACKEND`
+    /// directly via `env::var` / `env::var_os`.
+    #[test]
+    fn gui_tests_use_central_backend_resolver() {
+        fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).expect("read tests dir") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    collect_rs_files(&path, out);
+                } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                    out.push(path);
+                }
+            }
+        }
+
+        let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let mut files = Vec::new();
+        collect_rs_files(&tests_dir, &mut files);
+        files.sort();
+
+        let mut offenders = Vec::new();
+        for file in files {
+            let source = fs::read_to_string(&file).expect("read test source");
+            for (index, line) in source.lines().enumerate() {
+                if line.contains("NEOMACS_GUI_TEST_BACKEND")
+                    && (line.contains("env::var(") || line.contains("env::var_os("))
+                {
+                    let rel = file.strip_prefix(&tests_dir).unwrap_or(&file);
+                    offenders.push(format!("{}:{}: {}", rel.display(), index + 1, line.trim()));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "GUI tests must use neomacs_gui_tests::active_backend() instead of reading \
+             NEOMACS_GUI_TEST_BACKEND directly:\n{}",
+            offenders.join("\n")
+        );
     }
 }

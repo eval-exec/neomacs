@@ -6,8 +6,8 @@
 use std::{fs, path::Path, thread, time::Duration};
 
 use neomacs_gui_tests::{
-    DisplayHarness, GuiArtifactSet, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario,
-    GuiTestPlan, ProcessGuiCommandRunner,
+    DisplayHarness, GuiArtifactSet, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
+    ProcessGuiCommandRunner,
 };
 use serde_json::Value;
 
@@ -22,11 +22,7 @@ fn delayed_svg_shows_its_introduction_once_then_repeats_the_steady_cycle() {
 }
 
 fn run_svg_scenario(scenario: &str, fixture: &str, introduction: bool) {
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland" | "linux-wayland") => GuiBackend::LinuxWayland,
-        Ok("x11" | "linux-x11") | Err(_) => GuiBackend::LinuxX11,
-        Ok(other) => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::workspace_root();
     let binary = neomacs_test_env::neomacs_binary_path(&root);
     assert!(binary.exists(), "fresh GUI binary required: {binary:?}");

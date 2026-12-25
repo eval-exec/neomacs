@@ -7,13 +7,7 @@ use std::time::Duration;
 
 #[test]
 fn unselected_compact_frame_preserves_geometry_after_parameter_and_font_changes() {
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("x11") => GuiBackend::LinuxX11,
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("macos") => GuiBackend::Macos,
-        Ok("windows") => GuiBackend::Windows,
-        _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::crate_root!().join("../..");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/compact-frame-geometry");
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-compact-frame-geometry")

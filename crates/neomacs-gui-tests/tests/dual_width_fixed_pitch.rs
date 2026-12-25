@@ -25,10 +25,7 @@ fn fixed_pitch_cjk_layout_and_measurement_match_gnu() {
     // usually calls it dual-width (90); force 100 to exercise the same policy.
     fs::write(&config, format!("<fontconfig><dir>{}/fonts</dir><cachedir>{}/cache</cachedir><match target=\"scan\"><test name=\"family\" compare=\"eq\"><string>PlemolJP Console NF</string></test><edit name=\"spacing\" mode=\"assign\"><int>100</int></edit></match></fontconfig>",control.display(),control.display())).unwrap();
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/dual-width-fixed-pitch/init.el");
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&control)
         .unwrap();

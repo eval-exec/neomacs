@@ -1,19 +1,12 @@
 use neomacs_gui_tests::{
-    DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
-    ProcessGuiCommandRunner,
+    DisplayHarness, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use std::time::Duration;
 
 #[test]
 // Prerequisites: requires a built binary/pdump and a native GUI backend.
 fn child_frame_position_apis_preserve_coordinate_intent_in_rendered_placement() {
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        Ok("x11") => GuiBackend::LinuxX11,
-        Ok("macos") => GuiBackend::Macos,
-        Ok("windows") => GuiBackend::Windows,
-        _ => panic!("set NEOMACS_GUI_TEST_BACKEND"),
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = neomacs_test_env::neomacs_binary_path(&root);
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-child-frame-position")

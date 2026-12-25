@@ -302,10 +302,7 @@ fn gif_disposal_and_transparency_match_gnu_gif_load() {
         .to_rgba8();
 
     // 2. Neomacs run: captures both Elisp state and surface readback PNG.
-    let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
-        Ok("wayland") => GuiBackend::LinuxWayland,
-        _ => GuiBackend::LinuxX11,
-    };
+    let backend = neomacs_gui_tests::active_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("native"))
         .unwrap();

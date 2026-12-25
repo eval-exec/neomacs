@@ -20,13 +20,9 @@ use super::{
 
 #[test]
 fn child_frame_select_frame_set_input_focus_routes_q_and_ctrl_g() {
-    match std::env::var("NEOMACS_GUI_TEST_BACKEND").ok().as_deref() {
-        None | Some("x11" | "linux-x11") => {}
-        Some("wayland" | "linux-wayland" | "macos" | "windows") => {
-            eprintln!("child frame X11 focus test requires NEOMACS_GUI_TEST_BACKEND=x11");
-            return;
-        }
-        Some(other) => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
+    if neomacs_gui_tests::active_backend() != GuiBackend::LinuxX11 {
+        eprintln!("child frame X11 focus test requires NEOMACS_GUI_TEST_BACKEND=x11");
+        return;
     }
 
     let root = neomacs_infra::workspace_root();
