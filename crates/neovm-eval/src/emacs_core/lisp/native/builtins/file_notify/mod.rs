@@ -174,10 +174,23 @@ pub(crate) fn prepare_deliveries_for_test<Event: FileNotifyEvent>(
     FILE_NOTIFY_STATE.with(|slot| prepare_deliveries(&slot.borrow().registry, batch))
 }
 
+/// Maximum queued `kboard.unread_events` depth before `drain_file_notify_events`
+/// applies backpressure to the OS notification channel.
+///
+/// Mirrors GNU's bounded `kbd_buffer` model (`src/keyboard.h:382`,
+/// `src/keyboard.c:3849-3865`) while preventing repeated
+/// `wait_reading_process_output` passes from emptying the bounded worker
+/// channel into an unbounded Lisp event queue during filesystem storms
+/// (issue #1405).
+pub(crate) const FILE_NOTIFY_UNREAD_BACKPRESSURE_LIMIT: usize = 256;
+
 pub(crate) fn drain_file_notify_events(
     ctx: &mut crate::emacs_core::eval::Context,
 ) -> Result<usize, Flow> {
     if !registry::FILE_NOTIFY_MAY_BE_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(0);
+    }
+    if ctx.command_loop.keyboard.unread_events_len() >= FILE_NOTIFY_UNREAD_BACKPRESSURE_LIMIT {
         return Ok(0);
     }
     let (events, terminated, failure) = FILE_NOTIFY_STATE.with(|slot| {

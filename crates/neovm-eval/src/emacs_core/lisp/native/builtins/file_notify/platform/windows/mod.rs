@@ -287,10 +287,21 @@ mod native {
             if let Some(rx) = self.rx.as_ref() {
                 let delivery = rx.drain_consistent();
                 delivery_overflow = delivery.overflowed;
+                let mut overflow_data_events = 0usize;
                 for record in delivery.records {
                     match record {
                         DeliveryRecord::Event(message) => match message {
-                            WorkerMessage::Event(event) => events.push(event),
+                            WorkerMessage::Event(event) => {
+                                if delivery_overflow {
+                                    if overflow_data_events
+                                        >= super::super::delivery::OVERFLOW_DATA_EVENT_CAP
+                                    {
+                                        continue;
+                                    }
+                                    overflow_data_events += 1;
+                                }
+                                events.push(event);
+                            }
                             WorkerMessage::Overflow(watch_id) => rescans.push(watch_id),
                         },
                         DeliveryRecord::Control(termination) => match termination {
