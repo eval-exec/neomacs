@@ -7,38 +7,13 @@ on:
   push:
     branches:
       - main
-  pull_request:
-    branches:
-      - main
-    paths:
-      # Selected test module trees (`neovm-eval --lib`) and their shared state:
-      - 'crates/neovm-eval/src/emacs_core/runtime/eval/parallel_entry/**'
-      - 'crates/neovm-eval/src/emacs_core/runtime/eval/parallel_exec/**'
-      - 'crates/neovm-eval/src/emacs_core/runtime/eval/green/**'
-      - 'crates/neovm-eval/src/emacs_core/runtime/eval/world/**'
-      - 'crates/neovm-eval/src/emacs_core/runtime/eval/world.rs'
-      - 'crates/neovm-eval/src/emacs_core/runtime/jit/parallel/**'
-      - 'crates/neovm-eval/src/emacs_core/runtime/threads/**'
-      - 'crates/neovm-value/src/tagged/gc/**'
-      - 'crates/neovm-value/src/tagged/gc.rs'
-      - 'crates/neovm-value/src/tagged/transport/**'
-      - 'crates/neovm-value/src/tagged/transport.rs'
-      - 'crates/neovm-value/src/tagged/collection_reads/**'
-      - 'crates/neovm-value/src/tagged/collection_reads.rs'
-      - 'crates/neovm-value/src/symbol/**'
-      - 'crates/neovm-value/src/quit.rs'
-      # Runner script, workflow, and nextest `tsan` profile:
-      - 'scripts/ci/run-tsan-parallel-rows.sh'
-      - '.github/workflows/tsan-parallel.yml'
-      - '.config/nextest.toml'
   workflow_dispatch:
 
-# One concurrency group per ref, matching test-suite.yml on main: a running
-# main job is never cancelled and queued main runs coalesce to the newest
-# commit, while PR/branch runs cancel superseded runs.
+# Cancel any in-progress run for the same ref when a newer push or dispatch
+# arrives.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

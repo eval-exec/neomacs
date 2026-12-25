@@ -5,19 +5,9 @@ name: packaging deb
 # requests and pushes that edit the packagers, the dlopen inventory, the Nix
 # runtime closure, or the runtime image build the .deb and run the check.
 on:
-  pull_request:
-    paths:
-      - "scripts/package-*"
-      - "scripts/lib/linux-dlopen-runtime.sh"
-      - "scripts/lib/archlib.sh"
-      - "scripts/ci/check-deb-trixie.sh"
-      - "scripts/ci/setup-linux.sh"
-      - "crates/neomacs-display-runtime/src/render_thread/frame_stats.rs"
-      - "nix/dependencies.nix"
-      - "docker/Dockerfile.runtime"
-      - "docker/rootfs/**"
-      - ".github/workflows/packaging-deb.yml"
   push:
+    branches:
+      - main
     paths:
       - "scripts/package-*"
       - "scripts/lib/linux-dlopen-runtime.sh"
@@ -35,8 +25,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: packaging-deb-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: packaging-deb-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check-deb-trixie:

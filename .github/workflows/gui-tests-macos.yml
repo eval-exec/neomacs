@@ -9,12 +9,14 @@ name: gui tests macos
 # hosts; each scenario declares the capabilities it needs and the harness
 # reports `unsupported` when the host lacks one.
 #
-# The path filter keeps unrelated PRs from paying for a macOS release build.
-# Runtime, display and harness changes can all affect GUI behavior, as can a
-# dependency bump or a change to the oracle/driver actions.
+# The path filter keeps unrelated pushes on main from paying for a macOS
+# release build. Runtime, display and harness changes can all affect GUI
+# behavior, as can a dependency bump or a change to the oracle/driver actions.
 
 on:
-  pull_request:
+  push:
+    branches:
+      - main
     paths:
       - 'crates/neomacs-gui-tests/**'
       - 'crates/neomacs-infra/**'
@@ -41,12 +43,11 @@ on:
 permissions:
   contents: read
 
-# A run on main is never cancelled and never queued behind another run (a
-# group of its own per run); on any other ref a newer run cancels the
-# superseded one. test-suite.yml's concurrency note has the reasons.
+# Cancel any in-progress run for the same ref when a newer push or dispatch
+# arrives.
 concurrency:
-  group: gui-tests-macos-${{ github.ref == 'refs/heads/main' && github.run_id || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: gui-tests-macos-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   neomacs-gui-tests-macos:
