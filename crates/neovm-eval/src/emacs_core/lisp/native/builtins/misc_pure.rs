@@ -467,9 +467,34 @@ fn write_message_to_stderr(
     }
 }
 
+/// Where GNU `message3_frame_nolog` (`src/xdisp.c`) routes a non-inhibited
+/// message:
+/// - `Stderr`: when `noninteractive` or when the selected frame is the
+///   bootstrap initial frame (`FRAME_INITIAL_P`, including `--daemon` /
+///   `--fg-daemon` before a client frame is selected).
+/// - `EchoArea`: interactive display on a live non-initial frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MessageOutputTarget {
+    Stderr,
+    EchoArea,
+}
+
+fn message_output_target(ctx: &super::eval::Context) -> MessageOutputTarget {
+    if ctx.noninteractive()
+        || ctx
+            .frame_manager()
+            .selected_frame()
+            .is_some_and(|frame| frame.initial)
+    {
+        MessageOutputTarget::Stderr
+    } else {
+        MessageOutputTarget::EchoArea
+    }
+}
+
 /// GNU `message3_nolog` (`src/xdisp.c:12622`): display a literal message in
-/// the echo area (or stderr in noninteractive mode) without formatting `%`
-/// directives and without logging to `*Messages*`.
+/// the echo area (or stderr in noninteractive / `FRAME_INITIAL_P` mode)
+/// without formatting `%` directives and without logging to `*Messages*`.
 ///
 /// Used both by `builtin_message` after logging and by `restore_message`
 /// paths such as `do-auto-save` (`src/fileio.c:6503` -> `src/xdisp.c:13482`).
@@ -486,40 +511,44 @@ pub fn display_message_nolog(
             None => neovm_value::heap_types::LispString::from_emacs_bytes(Vec::new()),
         };
 
-        // GNU xdisp.c `message3_frame_nolog`: when the selected frame is the
-        // initial frame (FRAME_INITIAL_P, i.e. batch / noninteractive), the
-        // message is *only* sent to stderr via `message_to_stderr`.
-        // `set_message` is NOT called (so `set-message-function` never runs), the
-        // echo-area buffer stays empty, and `current-message` (which reads that
-        // buffer) returns nil.  Only the interactive branch
-        // (INTERACTIVE && glyphs_initialized_p) populates the echo area.
-        if ctx.noninteractive() {
-            // GNU `message3`: `if (! inhibit_message) message3_nolog (m);` — an
-            // inhibited message is logged to *Messages* only, never printed.
-            let inhibit_message = ctx
-                .visible_variable_value_or_nil("inhibit-message")
-                .is_truthy();
-            if !inhibit_message {
-                write_message_to_stderr(ctx, Some(&lisp_msg));
+        // GNU xdisp.c `message3_frame_nolog`: when `noninteractive` or the
+        // selected frame is the initial frame (`FRAME_INITIAL_P`, including
+        // `--daemon` / `--fg-daemon` startup), the message is *only* sent to
+        // stderr via `message_to_stderr`. `set_message` is NOT called (so
+        // `set-message-function` never runs), the echo-area buffer stays empty,
+        // and `current-message` returns nil. Only a live non-initial interactive
+        // frame populates the echo area.
+        match message_output_target(ctx) {
+            MessageOutputTarget::Stderr => {
+                // GNU `message3`: `if (! inhibit_message) message3_nolog (m);` — an
+                // inhibited message is logged to *Messages* only, never printed.
+                let inhibit_message = ctx
+                    .visible_variable_value_or_nil("inhibit-message")
+                    .is_truthy();
+                if !inhibit_message {
+                    write_message_to_stderr(ctx, Some(&lisp_msg));
+                }
             }
-            return Ok(());
-        }
-
-        // Interactive display path (GNU `set_message`): consult
-        // `set-message-function`, then materialize the echo-area buffers and
-        // store the message so `current-message` can read it back.
-        let displayed_message = message_echo_result(ctx, &lisp_msg)?;
-        match &displayed_message {
-            EchoMessageSetResult::EchoArea(displayed) => {
-                ctx.ensure_echo_area_buffers();
-                ctx.set_current_message(Some(displayed.clone()));
-                // GNU `message3_nolog` (`src/xdisp.c:12681, 12683`) calls
-                // `do_pending_window_change (false)` around echo-area display.
-                ctx.do_pending_window_change(false);
-                ctx.gnu_display_message_geometry_flow()?;
+            MessageOutputTarget::EchoArea => {
+                // Interactive display path (GNU `set_message`): consult
+                // `set-message-function`, then materialize the echo-area buffers and
+                // store the message so `current-message` can read it back.
+                let displayed_message = message_echo_result(ctx, &lisp_msg)?;
+                match &displayed_message {
+                    EchoMessageSetResult::EchoArea(displayed) => {
+                        ctx.ensure_echo_area_buffers();
+                        ctx.set_current_message(Some(displayed.clone()));
+                        // GNU `message3_nolog` (`src/xdisp.c:12681, 12683`) calls
+                        // `do_pending_window_change (false)` around echo-area display.
+                        ctx.do_pending_window_change(false);
+                        ctx.gnu_display_message_geometry_flow()?;
+                    }
+                    EchoMessageSetResult::LispHandled => {
+                        ctx.discard_current_message_without_clear_hook()
+                    }
+                    EchoMessageSetResult::Inhibited => {}
+                }
             }
-            EchoMessageSetResult::LispHandled => ctx.discard_current_message_without_clear_hook(),
-            EchoMessageSetResult::Inhibited => {}
         }
         Ok(())
     })();
@@ -585,20 +614,22 @@ fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalR
         MessageLogTermination::FlushPendingFragment,
     );
     let cleared = ctx.clear_echo_area_message()?;
-    if !ctx.noninteractive() {
-        if cleared == super::eval::EchoMessageClearResult::ClearEchoArea {
-            ctx.do_pending_window_change(false);
-            ctx.gnu_display_message_geometry_flow()?;
+    match message_output_target(ctx) {
+        MessageOutputTarget::EchoArea => {
+            if cleared == super::eval::EchoMessageClearResult::ClearEchoArea {
+                ctx.do_pending_window_change(false);
+                ctx.gnu_display_message_geometry_flow()?;
+            }
         }
-        return Ok(Value::NIL);
+        MessageOutputTarget::Stderr => {
+            if !ctx
+                .visible_variable_value_or_nil("inhibit-message")
+                .is_truthy()
+            {
+                write_message_to_stderr(ctx, None);
+            }
+        }
     }
-    if ctx
-        .visible_variable_value_or_nil("inhibit-message")
-        .is_truthy()
-    {
-        return Ok(Value::NIL);
-    }
-    write_message_to_stderr(ctx, None);
     Ok(Value::NIL)
 }
 
