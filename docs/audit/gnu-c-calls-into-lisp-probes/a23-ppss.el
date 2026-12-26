@@ -1,0 +1,1 @@
+(with-temp-buffer (emacs-lisp-mode) (insert "a ; b \" c\n") (let (log (orig (symbol-function 'syntax-ppss))) (fset 'syntax-ppss (lambda (&rest a) (push a log) (apply orig a))) (goto-char (point-max)) (forward-comment -1) (print (length log))))

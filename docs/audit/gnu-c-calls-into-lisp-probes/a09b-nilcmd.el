@@ -1,0 +1,1 @@
+(let (log) (fset 'undo-auto--add-boundary (lambda () (push 'boundary log))) (fset 'undefined (lambda () (interactive) (push 'undefined log))) (let ((pre-command-hook (list (lambda () (setq this-command nil))))) (execute-kbd-macro "a")) (print (nreverse log)))

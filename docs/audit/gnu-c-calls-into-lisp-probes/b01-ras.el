@@ -1,0 +1,1 @@
+(let (calls) (with-temp-buffer (setq buffer-auto-save-file-name "/tmp/probe-ras#") (advice-add 'rename-auto-save-file :override (lambda () (push 'ras calls))) (rename-buffer "probe-ras-2")) (print calls))

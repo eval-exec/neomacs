@@ -1,0 +1,1 @@
+(print (let* ((b (get-buffer-create "dw")) (w2 (split-window)) cfg (n 0)) (set-window-buffer w2 b) (set-window-dedicated-p w2 t) (setq cfg (current-window-configuration)) (delete-window w2) (kill-buffer b) (advice-add 'window-deletable-p :before (lambda (&rest _) (setq n (1+ n)))) (set-window-configuration cfg) (list n (length (window-list)))))

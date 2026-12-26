@@ -1,0 +1,1 @@
+(print (with-current-buffer "*scratch*" (set-window-buffer nil (current-buffer)) (setq-local window-point-insertion-type t) (set-window-buffer nil (get-buffer-create "rb")) (marker-insertion-type (nth 2 (car (window-prev-buffers))))))

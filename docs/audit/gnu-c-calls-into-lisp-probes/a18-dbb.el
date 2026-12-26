@@ -1,0 +1,1 @@
+(with-temp-buffer (use-local-map (make-sparse-keymap)) (let (log) (fset 'help--describe-map-tree (lambda (_m _p _s _pre title &rest _) (push title log))) (let ((overriding-terminal-local-map (make-sparse-keymap))) (describe-buffer-bindings (current-buffer))) (print (list (length log) (and (seq-find (lambda (s) (string-search "Major Mode Bindings" s)) log) t)))))

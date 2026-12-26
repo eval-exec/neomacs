@@ -1,0 +1,1 @@
+(let (calls) (advice-add 'record-window-buffer :before (lambda (&rest a) (push a calls))) (global-set-key [f5] (lambda () (interactive) (read-from-minibuffer "x: "))) (execute-kbd-macro [f5 ?a return]) (print (length calls)))
