@@ -81,6 +81,31 @@ fn pending_gpu_evaluator_shutdown_finishes_gracefully() {
 }
 
 #[test]
+fn cancelled_gpu_worker_propagates_finalizer_bypass_across_ok_and_error_outcomes() {
+    let exit = Outcome::EvaluatorExited
+        .finish(Ok::<(), String>(()), true)
+        .expect("cancelled prelude exits cleanly");
+    assert_eq!(exit, RenderLoopExit::GpuStartupCancelled);
+    assert!(exit.requires_finalizer_bypass());
+    assert!(!RenderLoopExit::Finished.requires_finalizer_bypass());
+
+    let prep_cancelled = Outcome::Failed("init error".into())
+        .finish(Ok::<(), String>(()), true)
+        .expect_err("preparation error");
+    assert!(prep_cancelled.requires_finalizer_bypass());
+
+    let prep_clean = Outcome::Failed("init error".into())
+        .finish(Ok::<(), String>(()), false)
+        .expect_err("preparation error");
+    assert!(!prep_clean.requires_finalizer_bypass());
+
+    let interrupted = Outcome::Preparing
+        .finish(Ok::<(), String>(()), false)
+        .expect_err("interrupted startup");
+    assert!(interrupted.requires_finalizer_bypass());
+}
+
+#[test]
 fn ready_publication_follows_xg_frame_resized() {
     let requested = RequestedContentSize::new(672, 663);
     let publish = ReadySizePublication::Publish;

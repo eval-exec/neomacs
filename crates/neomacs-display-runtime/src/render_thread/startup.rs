@@ -196,8 +196,8 @@ impl std::fmt::Display for StartupInterrupt {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderLoopError {
-    #[error("{0}")]
-    Preparation(String),
+    #[error("{detail}")]
+    Preparation { detail: String, gpu_cancelled: bool },
     /// The evaluator may still be in external I/O. The caller must not join it
     /// before ending the process in response to this native startup failure.
     #[error("native event loop closed during GUI preparation: {0}")]
@@ -206,11 +206,34 @@ pub enum RenderLoopError {
     EventLoop(String),
 }
 
+impl RenderLoopError {
+    /// Whether a GPU startup/prelude worker may still be running inside
+    /// foreign driver code, requiring process exit to bypass library
+    /// finalizers (`_exit` / `TerminateProcess`).
+    pub const fn requires_finalizer_bypass(&self) -> bool {
+        match self {
+            Self::StartupInterrupted(_) => true,
+            Self::Preparation { gpu_cancelled, .. } => *gpu_cancelled,
+            Self::EventLoop(_) => false,
+        }
+    }
+}
+
+#[must_use = "GpuStartupCancelled requires bypassing foreign-library finalizers on process exit"]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RenderLoopExit {
     Finished,
     /// Native resources have been released, but a driver worker may still be
     /// inside foreign code. Process exit must bypass library exit callbacks.
     GpuStartupCancelled,
+}
+
+impl RenderLoopExit {
+    /// Whether process exit must bypass foreign-library finalizers (`_exit` /
+    /// `TerminateProcess`) so `_dl_fini` cannot race a live GPU startup worker.
+    pub const fn requires_finalizer_bypass(self) -> bool {
+        matches!(self, Self::GpuStartupCancelled)
+    }
 }
 
 pub(super) enum InitialWindow {
@@ -316,7 +339,10 @@ impl Outcome {
                         .map_or_else(|| "event loop exited".into(), |error| error.to_string()),
                 },
             )),
-            Self::Failed(error) => Err(RenderLoopError::Preparation(error)),
+            Self::Failed(detail) => Err(RenderLoopError::Preparation {
+                detail,
+                gpu_cancelled,
+            }),
             Self::GpuFailed(error) => Err(RenderLoopError::StartupInterrupted(
                 StartupInterrupt::Gpu(error),
             )),
@@ -606,7 +632,7 @@ pub(super) fn run(
     }));
     std::mem::take(&mut *outcome.borrow_mut()).finish(
         result,
-        gpu_cancelled.load(std::sync::atomic::Ordering::Relaxed),
+        gpu_cancelled.load(std::sync::atomic::Ordering::Acquire),
     )
 }
 
