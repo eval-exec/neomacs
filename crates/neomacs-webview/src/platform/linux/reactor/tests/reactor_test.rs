@@ -282,3 +282,75 @@ fn sysfs_drm_scan_reads_driver_symlink_basenames_without_udev() {
     );
     assert_eq!(pick_render_node(nodes), Some("renderD129".to_owned()));
 }
+
+#[test]
+fn frame_lease_table_enforces_per_view_cap_and_resumes_in_fifo_order() {
+    use std::cell::RefCell;
+
+    use super::{FrameLeaseTable, MAX_OUTSTANDING_LEASES_PER_VIEW};
+
+    let view_a = (crate::WebViewId::new(1), crate::WebViewGeneration::new(1));
+    let view_b = (crate::WebViewId::new(2), crate::WebViewGeneration::new(1));
+    let mut table = FrameLeaseTable::<u64, u64>::new(MAX_OUTSTANDING_LEASES_PER_VIEW);
+    let acknowledged = RefCell::new(Vec::new());
+    let ack = |seq: u64| {
+        acknowledged.borrow_mut().push(seq);
+        seq
+    };
+
+    // First MAX_OUTSTANDING_LEASES_PER_VIEW leases for view_a acknowledge immediately.
+    for seq in 1..=(MAX_OUTSTANDING_LEASES_PER_VIEW as u64) {
+        assert!(
+            table.insert(FrameLeaseId(seq), view_a, seq, ack),
+            "lease {seq} within cap must acknowledge immediately"
+        );
+    }
+    assert_eq!(
+        table.rendered_count_for(view_a),
+        MAX_OUTSTANDING_LEASES_PER_VIEW
+    );
+    assert_eq!(table.backpressured_count_for(view_a), 0);
+    assert_eq!(acknowledged.borrow().len(), MAX_OUTSTANDING_LEASES_PER_VIEW);
+
+    // Leases past the cap enter Backpressured without acknowledging yet.
+    let overflow_1 = MAX_OUTSTANDING_LEASES_PER_VIEW as u64 + 1;
+    let overflow_2 = MAX_OUTSTANDING_LEASES_PER_VIEW as u64 + 2;
+    assert!(!table.insert(FrameLeaseId(overflow_1), view_a, overflow_1, ack));
+    assert!(!table.insert(FrameLeaseId(overflow_2), view_a, overflow_2, ack));
+    assert_eq!(
+        table.rendered_count_for(view_a),
+        MAX_OUTSTANDING_LEASES_PER_VIEW
+    );
+    assert_eq!(table.backpressured_count_for(view_a), 2);
+    assert_eq!(
+        acknowledged.borrow().len(),
+        MAX_OUTSTANDING_LEASES_PER_VIEW,
+        "backpressured leases must not call wpe_view_buffer_rendered yet"
+    );
+
+    // A separate view has an independent budget and is not stalled by view_a.
+    assert!(table.insert(FrameLeaseId(100), view_b, 100, ack));
+    assert_eq!(table.rendered_count_for(view_b), 1);
+
+    // Retiring lease 1 of view_a promotes overflow_1 (oldest backpressured) to Rendered.
+    let removed = table.remove(&FrameLeaseId(1), ack);
+    assert_eq!(removed, Some((view_a, 1)));
+    table.acknowledge_backpressured(view_a, ack);
+    assert_eq!(
+        table.rendered_count_for(view_a),
+        MAX_OUTSTANDING_LEASES_PER_VIEW
+    );
+    assert_eq!(table.backpressured_count_for(view_a), 1);
+    assert_eq!(acknowledged.borrow().last().copied(), Some(overflow_1));
+
+    // Retiring lease 2 of view_a promotes overflow_2 and clears all backpressure.
+    let removed = table.remove(&FrameLeaseId(2), ack);
+    assert_eq!(removed, Some((view_a, 2)));
+    table.acknowledge_backpressured(view_a, ack);
+    assert_eq!(
+        table.rendered_count_for(view_a),
+        MAX_OUTSTANDING_LEASES_PER_VIEW
+    );
+    assert_eq!(table.backpressured_count_for(view_a), 0);
+    assert_eq!(acknowledged.borrow().last().copied(), Some(overflow_2));
+}

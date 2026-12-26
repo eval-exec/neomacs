@@ -769,6 +769,70 @@ fn delete_terminal_noelisp_ignores_host_delete_failures() {
 }
 
 #[test]
+fn delete_terminal_noelisp_retires_all_frames_and_terminal_even_when_frame_host_errors() {
+    struct FailingFrameReleaseHost;
+    impl neovm_eval::emacs_core::eval::DisplayHost for FailingFrameReleaseHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn retire_gui_frame_alpha(&mut self, _frame: crate::window::FrameId) -> Result<(), String> {
+            Err("display connection already gone".to_owned())
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.set_display_host(Box::new(FailingFrameReleaseHost));
+    let scratch = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(scratch);
+    let _f1 = eval
+        .frame_manager_mut()
+        .create_frame_on_terminal("F1", TERMINAL_ID, 80, 25, scratch);
+    let _f2 = eval
+        .frame_manager_mut()
+        .create_frame_on_terminal("F2", TERMINAL_ID, 80, 25, scratch);
+
+    let err = delete_terminal_noelisp_owned(&mut eval, TERMINAL_ID)
+        .expect_err("first frame release error must still be surfaced");
+    match err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "error");
+            assert!(
+                sig.data
+                    .first()
+                    .and_then(|v| v.as_utf8_str())
+                    .is_some_and(|msg| msg.contains("display connection already gone")),
+                "unexpected signal data: {:?}",
+                sig.data
+            );
+        }
+        other => panic!("expected frame release error signal, got {other:?}"),
+    }
+    assert!(
+        eval.frame_manager().frame_list().is_empty(),
+        "noelisp terminal deletion must retire every frame even after an earlier frame release error"
+    );
+    assert!(
+        builtin_terminal_live_p(&mut eval, &vec![terminal_handle_value()])
+            .unwrap()
+            .is_nil(),
+        "disconnected terminal record must not remain live after a frame release error"
+    );
+}
+
+#[test]
 fn make_terminal_frame_is_eval_backed_frame_creation() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();

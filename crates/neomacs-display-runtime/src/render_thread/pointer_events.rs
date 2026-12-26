@@ -397,6 +397,25 @@ impl RenderApp {
         webview_glyph_hit_test(glyphs, point)
     }
 
+    #[cfg(feature = "webview")]
+    fn validate_webview_pointer_capture<T: Copy + PartialEq>(
+        capture_slot: &mut Option<WebViewPointerCapture<T>>,
+        window_id: WindowId,
+        current_target: impl FnOnce(T) -> Option<T>,
+    ) -> Option<WebViewPointerCapture<T>> {
+        let capture = (*capture_slot)?;
+        if capture.window_id != window_id {
+            return None;
+        }
+        let still_current =
+            current_target(capture.target).is_some_and(|current| current == capture.target);
+        if !still_current {
+            *capture_slot = None;
+            return None;
+        }
+        Some(capture)
+    }
+
     /// Return the active WebView button capture for `window_id` only if its
     /// target still matches the current presented scene revision.
     ///
@@ -409,20 +428,12 @@ impl RenderApp {
         &mut self,
         window_id: WindowId,
     ) -> Option<WebViewPointerCapture> {
-        let capture = self.webview_pointer_capture?;
-        if capture.window_id != window_id {
-            return None;
-        }
-        let still_current = self
-            .webview_system
-            .as_ref()
-            .and_then(|system| system.presented_target(capture.target.view()))
-            .is_some_and(|current| current == capture.target);
-        if !still_current {
-            self.webview_pointer_capture = None;
-            return None;
-        }
-        Some(capture)
+        let system = self.webview_system.as_ref();
+        Self::validate_webview_pointer_capture(
+            &mut self.webview_pointer_capture,
+            window_id,
+            |target| system.and_then(|s| s.presented_target(target.view())),
+        )
     }
 
     #[cfg(feature = "webview")]

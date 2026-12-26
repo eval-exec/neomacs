@@ -10389,13 +10389,14 @@ pub(crate) fn delete_frame_owned(
                 minibuffer_child = Some(MinibufferChildFrame(child_id));
             }
             crate::window::ChildFrameDisposal::Delete => {
-                let _ = delete_frame_owned(
-                    eval,
-                    child_id,
+                let child_mode = if mode == DeleteFrameMode::Noelisp {
+                    DeleteFrameMode::Noelisp
+                } else {
                     DeleteFrameMode::Public {
                         force_non_nil: false,
-                    },
-                )?;
+                    }
+                };
+                let _ = delete_frame_owned(eval, child_id, child_mode)?;
             }
         }
     }
