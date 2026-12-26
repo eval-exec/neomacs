@@ -112,16 +112,14 @@ impl Context {
     /// The body of `temp_output_buffer_setup` between its
     /// `record_unwind_current_buffer` and its `unbind_to`.
     fn prepare_temp_output_buffer(&mut self, bufname: Value, old: Option<BufferId>) -> EvalResult {
-        let buffer = builtin_get_buffer_create(self, &[bufname, Value::NIL])?;
-        builtin_set_buffer_1(self, buffer)?;
+        let created = builtin_get_buffer_create(self, &[bufname, Value::NIL])?;
+        builtin_set_buffer_1(self, created)?;
+        // Fkill_all_local_variables runs `change-major-mode-hook`, which may
+        // make another buffer current.  From here GNU works on
+        // `current_buffer`, not on the buffer it created, and so does this.
         builtin_kill_all_local_variables(self, &[Value::NIL])?;
         builtin_delete_all_overlays(&mut self.edit.buffers, &[])?;
-        let Some(id) = buffer.as_buffer_id() else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("bufferp"), buffer],
-            ));
-        };
+        let id = self.current_temp_output_buffer()?;
         let directory = old
             .and_then(|old| self.edit.buffers.get(old))
             .and_then(|old| old.buffer_local_value("default-directory"))
@@ -131,7 +129,7 @@ impl Context {
         .is_truthy();
         let buffers = &mut self.edit.buffers;
         // bset_directory, bset_read_only, bset_filename, bset_undo_list and
-        // bset_enable_multibyte_characters (print.c:603-609).
+        // bset_enable_multibyte_characters on current_buffer (print.c:603-610).
         buffers.set_buffer_local_property(id, "default-directory", directory);
         buffers.set_buffer_local_property(id, "buffer-read-only", Value::NIL);
         buffers.set_buffer_file_name(id, Value::NIL);
@@ -142,8 +140,18 @@ impl Context {
         self.try_specbind(intern("inhibit-read-only"), Value::T)?;
         self.try_specbind(intern("inhibit-modification-hooks"), Value::T)?;
         builtin_erase_buffer(self)?;
+        // XSETBUFFER (buf, current_buffer), after Ferase_buffer.
+        let buffer = Value::make_buffer(self.current_temp_output_buffer()?);
         run_named_hook(self, intern("temp-buffer-setup-hook"), &[])?;
         Ok(buffer)
+    }
+
+    /// GNU's `current_buffer`, which always exists there.
+    fn current_temp_output_buffer(&self) -> Result<BufferId, Flow> {
+        self.edit
+            .buffers
+            .current_buffer_id()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))
     }
 
     /// GNU `temp_output_buffer_show` (src/window.c:4537), called by opcode

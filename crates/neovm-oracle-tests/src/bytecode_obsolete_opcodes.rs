@@ -184,6 +184,94 @@ fn oracle_bytecode_obsolete_temp_output_buffer_hook_exits_restore_state_under_ji
     assert_oracle_parity_with_env_expect(TEMP_OUTPUT_BUFFER_HOOK_EXIT_FORM, JIT_ENV, expect);
 }
 
+/// `change-major-mode-hook`, which `kill-all-local-variables` runs during
+/// 0220's setup, makes another buffer current.  GNU's
+/// `temp_output_buffer_setup` then erases, prepares and binds
+/// `standard-output` to that buffer, not the one it created: every step
+/// after `Fkill_all_local_variables` works on `current_buffer`, and `buf` is
+/// taken after `Ferase_buffer` (print.c:601-613).  0221 shows that buffer.
+const TEMP_OUTPUT_BUFFER_MAJOR_MODE_HOOK_SWITCH_FORM: &str = r#"(let* ((other (get-buffer-create "*neovm-tob-other*"))
+       temp-buffer-show-function temp-buffer-setup-hook temp-buffer-show-hook
+       (change-major-mode-hook
+        (list (lambda ()
+                (when (equal (buffer-name) "*neovm-tob-switch*")
+                  (set-buffer other))))))
+  (with-current-buffer other (erase-buffer) (insert "other-old"))
+  (with-current-buffer (get-buffer-create "*neovm-tob-switch*")
+    (erase-buffer)
+    (insert "switch-old"))
+  (list (funcall (make-byte-code 0 "\300\220\301\302\041\210\303\221\207"
+                                 ["*neovm-tob-switch*" princ "hi" 42] 3))
+        (with-current-buffer other
+          (list (buffer-string) buffer-read-only buffer-undo-list (buffer-modified-p)
+                (and (get-buffer-window other) t)))
+        (with-current-buffer "*neovm-tob-switch*"
+          (list (buffer-string) (and (get-buffer-window (current-buffer)) t)))))"#;
+
+#[test]
+fn oracle_bytecode_obsolete_temp_output_buffer_follows_hook_buffer_switch() {
+    let expect = expect_test::expect![[r#""OK (42 (\"hi\" nil t nil t) (\"switch-old\" nil))""#]];
+    assert_oracle_parity_expect(TEMP_OUTPUT_BUFFER_MAJOR_MODE_HOOK_SWITCH_FORM, expect);
+}
+
+#[test]
+fn oracle_bytecode_obsolete_temp_output_buffer_follows_hook_buffer_switch_under_jit() {
+    let expect = expect_test::expect![[r#""OK (42 (\"hi\" nil t nil t) (\"switch-old\" nil))""#]];
+    assert_oracle_parity_with_env_expect(
+        TEMP_OUTPUT_BUFFER_MAJOR_MODE_HOOK_SWITCH_FORM,
+        JIT_ENV,
+        expect,
+    );
+}
+
+/// `condition-case` and 0217 dispatch to the clauses they captured at entry
+/// (GNU's alloca'd `clauses`, eval.c:1624-1631): a body that unlinks its
+/// clause from the handler list, collects garbage and allocates, then
+/// signals, still reaches that clause.
+const CONDITION_CASE_UNLINKED_CLAUSE_FORM: &str = r#"(progn
+  (defvar neovm--cc-cell nil)
+  (defvar neovm--cc-form nil)
+  (defun neovm--cc-churn ()
+    (garbage-collect)
+    (let (junk) (dotimes (i 200000) (push (cons i (number-to-string i)) junk)) (length junk)))
+  (list
+   ;; Interpreted condition-case: unlink the clause from the form, then collect.
+   (progn
+     (setq neovm--cc-form
+           (list 'condition-case 'err
+                 '(progn (setcar (cdr (cdr (cdr neovm--cc-form))) nil)
+                         (neovm--cc-churn)
+                         (signal 'error (list "x")))
+                 (list 'error (list 'list ''caught (list 'quote (copy-sequence "survived")) 'err))))
+     (condition-case e (eval neovm--cc-form nil) (error (list 'escaped e))))
+   ;; Opcode 0217: unlink the clause from the handler list in the constants.
+   (let ((handlers (list (list 'error (list 'list ''caught (list 'quote (copy-sequence "survived")))))))
+     (setq neovm--cc-cell handlers)
+     (condition-case e
+         (funcall (make-byte-code 0 "\300\301\302\217\207"
+                                  (vector nil '(progn (setcar neovm--cc-cell nil)
+                                                      (neovm--cc-churn)
+                                                      (signal 'error (list "y")))
+                                          handlers)
+                                  3))
+       (error (list 'escaped e))))))"#;
+
+#[test]
+fn oracle_bytecode_condition_case_dispatches_an_unlinked_clause() {
+    let expect = expect_test::expect![[
+        r#""OK ((caught \"survived\" (error \"x\")) (caught \"survived\"))""#
+    ]];
+    assert_oracle_parity_expect(CONDITION_CASE_UNLINKED_CLAUSE_FORM, expect);
+}
+
+#[test]
+fn oracle_bytecode_condition_case_dispatches_an_unlinked_clause_under_jit() {
+    let expect = expect_test::expect![[
+        r#""OK ((caught \"survived\" (error \"x\")) (caught \"survived\"))""#
+    ]];
+    assert_oracle_parity_with_env_expect(CONDITION_CASE_UNLINKED_CLAUSE_FORM, JIT_ENV, expect);
+}
+
 /// Bytes with no opcode: 0153 (a retired buffer opcode), 0 (GNU dispatches
 /// `Bstack_ref` to `insn_default`) and 0200 signal with their byte offset
 /// when they run; one after the `return` never runs; making a function of

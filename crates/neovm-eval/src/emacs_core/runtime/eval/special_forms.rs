@@ -1414,8 +1414,39 @@ impl Context {
         })
     }
 
+    /// Run BODY under the condition-case clauses HANDLERS_VEC, captured at
+    /// entry.  GNU keeps them in `clauses`, an alloca'd array on the C stack
+    /// (eval.c:1624-1631) that its collector scans conservatively, so a
+    /// clause stays alive and dispatchable after BODY unlinks it from the
+    /// handler list.  Neomacs roots precisely, and a condition frame roots
+    /// only the clause's conditions, so the clauses are VM roots until this
+    /// returns.
     #[doc(hidden)]
     pub fn run_condition_case_body(
+        &mut self,
+        var: Value,
+        var_id: SymId,
+        handlers_vec: &[Value],
+        success_handler_idx: Option<usize>,
+        eval_body: impl FnOnce(&mut Self) -> EvalResult,
+    ) -> EvalResult {
+        let roots = self.save_vm_roots();
+        for &clause in handlers_vec {
+            self.push_vm_frame_root(clause);
+        }
+        let result = self.dispatch_condition_case_body(
+            var,
+            var_id,
+            handlers_vec,
+            success_handler_idx,
+            eval_body,
+        );
+        self.restore_vm_roots(roots);
+        result
+    }
+
+    /// `run_condition_case_body` with HANDLERS_VEC already rooted.
+    fn dispatch_condition_case_body(
         &mut self,
         var: Value,
         var_id: SymId,
