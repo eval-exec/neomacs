@@ -58,6 +58,7 @@ const EXCLUDED_CRATES: &[&str] = &[
     "xtask",
     "neomacs-perf",
     "neomacs-diagnostics",
+    "neomacs-cli-tests",
     "neomacs-gui-tests",
     "neomacs-tui-tests",
     "neomacs-melpa-tests",

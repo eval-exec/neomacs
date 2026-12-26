@@ -42,7 +42,7 @@ fn neomacs_binary() -> PathBuf {
 /// The attested GNU 31.1 oracle resolved by the shared test helper
 /// (`neomacs_test_oracle::gnu::gnu_oracle()`).
 fn gnu_binary() -> PathBuf {
-    crate::common::oracle_emacs_path()
+    neomacs_cli_tests::probes::oracle_emacs_path()
 }
 
 #[derive(Debug)]

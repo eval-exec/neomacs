@@ -150,6 +150,7 @@ const ALLOWED_SAFE_VIEW_RETURN_TYPES: &[&str] = &[
 /// under `crates/` with a `src/` directory MUST be either scanned or listed
 /// here (bidirectional crate-list completeness).
 const EXCLUDED_WORKSPACE_CRATES: &[&str] = &[
+    "neomacs-cli-tests",
     "neomacs-gui-tests",
     "neomacs-melpa-test-support",
     "neomacs-melpa-tests",

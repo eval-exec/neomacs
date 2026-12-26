@@ -81,7 +81,9 @@ With the normal Linux build prerequisites and Rust toolchain installed, run from
 the repository root:
 
 ```sh
-cargo nextest run -p neomacs --test daemon_lifecycle
+cargo build -p neomacs --bin neomacs --bin neomacsclient
+NEOMACS_BIN=target/debug/neomacs \
+  cargo nextest run -p neomacs-cli-tests --test daemon_lifecycle
 ```
 
 Nothing has to be prepared first, and nothing outside the checkout is required.
@@ -109,8 +111,9 @@ The native gate does not require a GNU installation. To additionally exercise a
 GNU client, explicitly select it:
 
 ```sh
+NEOMACS_BIN=target/debug/neomacs \
 NEOMACS_GNU_EMACSCLIENT=/path/to/emacsclient \
-  cargo nextest run -p neomacs --test daemon_lifecycle
+  cargo nextest run -p neomacs-cli-tests --test daemon_lifecycle
 ```
 
 A selected oracle must pass; it is not silently skipped if missing or failing.
@@ -136,7 +139,10 @@ example:
 
 ```sh
 CARGO_TARGET_DIR=target/daemon-lifecycle \
-  cargo nextest run -p neomacs --test daemon_lifecycle
+  cargo build -p neomacs --bin neomacs --bin neomacsclient
+CARGO_TARGET_DIR=target/daemon-lifecycle \
+NEOMACS_BIN=target/daemon-lifecycle/debug/neomacs \
+  cargo nextest run -p neomacs-cli-tests --test daemon_lifecycle
 ```
 
 The build generates only the ordinary bootstrap inputs in the checkout and build

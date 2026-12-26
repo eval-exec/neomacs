@@ -71,9 +71,9 @@ jobs:
         env:
           NEOMACS_BUILD_PROFILE: release
         run: |
-          cargo nextest list -p neomacs --cargo-profile release --features windows-tools --test windows_launcher \
+          cargo nextest list -p neomacs-cli-tests --cargo-profile release --features windows-tools --test windows_launcher \
             --list-type binaries-only --message-format json > "$RUNNER_TEMP/launcher-binaries.json"
-          cargo metadata --format-version 1 --features windows-tools > "$RUNNER_TEMP/launcher-cargo.json"
+          cargo metadata --format-version 1 --features neomacs-cli-tests/windows-tools > "$RUNNER_TEMP/launcher-cargo.json"
 
       - name: Run fresh build
         shell: bash

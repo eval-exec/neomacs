@@ -33,9 +33,10 @@ const LOWER_CRATES: [&str; 8] = [
 // crate leaves this list by its own change, because every scanner starts
 // walking the new tree at once.
 //
-// - `neomacs-gui-tests` and `neomacs-tui-tests`: their `src/` is harness code,
-//   not product code, and the capability guards exist to constrain the product.
-//   A harness helper must not be able to satisfy a production rule.
+// - `neomacs-cli-tests`, `neomacs-gui-tests`, and `neomacs-tui-tests`: their
+//   `src/` is harness code, not product code, and the capability guards exist
+//   to constrain the product. A harness helper must not be able to satisfy a
+//   production rule.
 // - `neomacs-melpa-tests`, `neomacs-melpa-test-support`: external-package
 //   fixtures, same reason.
 // - `xtask`, `neomacs-perf`, `neomacs-diagnostics`: build and measurement

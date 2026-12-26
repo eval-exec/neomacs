@@ -60,10 +60,19 @@ ALLOWED_EXTRA_TARGETS = {
     ("neovm-core", "cons_write_permit_contracts"),
     # A process-wide global allocator must not leak into other tests.
     ("neovm-core", "gnu_overlay_deletion_allocations"),
-    ("neomacs", "daemon_lifecycle"),
-    ("neomacs", "windows_launcher"),
+    ("neomacs-cli-tests", "daemon_lifecycle"),
+    ("neomacs-cli-tests", "windows_launcher"),
     ("neomacs-gui-tests", "native_display"),
 }
+
+# Packages that own production `[[bin]]` executables (such as `neomacs`) must
+# not declare `[[test]]` integration targets: Cargo compiles every `[[bin]]` of
+# a package that has integration tests to populate `CARGO_BIN_EXE_*`, which
+# makes `cargo nextest run --workspace --cargo-profile release` overwrite the
+# stamped, feature-configured `target/release/neomacs` built by
+# `cargo xtask fresh-build`. Put out-of-process binary tests in
+# `crates/neomacs-cli-tests` instead.
+FORBIDDEN_INTEGRATION_TEST_PACKAGES = {"neomacs"}
 
 
 class InputError(ValueError):
@@ -135,6 +144,10 @@ def check_metadata(metadata: dict) -> list[tuple[str, list[str]]]:
             for target in package["targets"]
             if "test" in target["kind"] and target.get("test", False)
         )
+        if name in FORBIDDEN_INTEGRATION_TEST_PACKAGES:
+            if targets:
+                failures.append((name, targets))
+            continue
         unmerged = [
             target for target in targets if (name, target) not in ALLOWED_EXTRA_TARGETS
         ]
@@ -176,15 +189,17 @@ def main(argv=None, stdin=None) -> int:
     failures = check_metadata(metadata)
     if failures:
         print(
-            "error: crates with more than one integration test binary:",
+            "error: disallowed integration test binary targets:",
             file=sys.stderr,
         )
         for name, targets in failures:
             print(f"  {name}: {', '.join(targets)}", file=sys.stderr)
         print(
-            "Merge the test files into one #[path]-module binary (see "
-            "crates/neomacs-tui-tests/tests/tui.rs), or add a justified "
-            "allowlist entry in scripts/ci/check-test-targets.py.",
+            "Merge multiple test files into one #[path]-module binary (see "
+            "crates/neomacs-tui-tests/tests/tui.rs), put out-of-process "
+            "neomacs binary tests in crates/neomacs-cli-tests (never in "
+            "crates/neomacs/tests/), or add a justified allowlist entry in "
+            "scripts/ci/check-test-targets.py.",
             file=sys.stderr,
         )
         return 1

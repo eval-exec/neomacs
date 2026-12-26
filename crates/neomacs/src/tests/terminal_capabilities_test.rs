@@ -651,7 +651,7 @@ pub(crate) fn run_native_fixture_child() -> bool {
         .arg(directory.path())
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/terminal-capabilities.src"
+            "/src/tests/fixtures/terminal-capabilities.src"
         ))
         .output()
         .expect("ncurses tic is required for native fixtures");

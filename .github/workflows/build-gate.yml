@@ -362,7 +362,7 @@ jobs:
           cargo check -p neovm-core --tests --features perf-probes,contract-fixtures
           cargo check -p neomacs-layout-engine --tests --features perf-probes
           cargo check -p neomacs-tui-tests --tests --features doom-repro
-          cargo check -p neomacs --tests --features release-pdump-tests
+          cargo check -p neomacs-cli-tests --tests --features release-pdump-tests
           cargo check --manifest-path crates/neovm-core/tests/host-service-transport/Cargo.toml --locked --all-targets
           cargo check --manifest-path crates/neovm-core/tests/host-wake-transport/Cargo.toml --locked --all-targets
           cargo check --manifest-path crates/neovm-core/tests/intern-shared-models/Cargo.toml --locked --all-targets
@@ -398,8 +398,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo nextest list --locked -p neovm-core --cargo-profile release-fast --lib --list-type binaries-only --message-format json > "$RUNNER_TEMP/network-core-binaries.json"
-          cargo nextest list --locked -p neomacs --cargo-profile release-fast --features release-pdump-tests --test neomacs_integration --list-type binaries-only --message-format json > "$RUNNER_TEMP/network-client-binaries.json"
-          cargo metadata --locked --format-version 1 --features neomacs/release-pdump-tests > "$RUNNER_TEMP/network-cargo.json"
+          cargo nextest list --locked -p neomacs-cli-tests --cargo-profile release-fast --features release-pdump-tests --test neomacs_integration --list-type binaries-only --message-format json > "$RUNNER_TEMP/network-client-binaries.json"
+          cargo metadata --locked --format-version 1 --features neomacs-cli-tests/release-pdump-tests > "$RUNNER_TEMP/network-cargo.json"
 
       - name: Build matching fresh Windows runtime
         shell: bash

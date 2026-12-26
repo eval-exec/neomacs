@@ -852,6 +852,7 @@ fn gc_restore_shim_is_an_unsafe_extern() {
 
 const EXCLUDED_WORKSPACE_CRATES: &[&str] = &[
     "neomacs-bench",
+    "neomacs-cli-tests",
     "neomacs-melpa-tests",
     "neomacs-xtask",
     "neovm-oracle-tests",

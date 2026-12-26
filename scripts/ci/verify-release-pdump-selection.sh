@@ -28,7 +28,7 @@ set -euo pipefail
 readonly filter=${RELEASE_PDUMP_FILTER:?RELEASE_PDUMP_FILTER must be set (defined once in linux.yml)}
 readonly modules=(batch_startup jit_observability main_stack_overflow)
 
-if ! list=$(cargo nextest list -p neomacs --features release-pdump-tests -E "$filter"); then
+if ! list=$(cargo nextest list -p neomacs-cli-tests --features release-pdump-tests -E "$filter"); then
     echo "ERROR: cargo nextest list failed for the release-pdump selection" >&2
     exit 1
 fi
@@ -40,7 +40,7 @@ printf '%s\n' "$list" >&2
 
 failed=0
 for module in "${modules[@]}"; do
-    source_file="crates/neomacs/tests/${module}.rs"
+    source_file="crates/neomacs-cli-tests/tests/${module}.rs"
     expected=$(grep -cE '^[[:space:]]*#\[test\]' "$source_file")
     # Test list lines look like `<package>::<binary> <test name>`; the test name
     # of a module test starts with the module path.

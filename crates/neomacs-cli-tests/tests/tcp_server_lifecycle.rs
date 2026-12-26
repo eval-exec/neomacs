@@ -162,7 +162,7 @@ fn real_tcp_server_auth_file_accepts_native_client_eval() {
         "TCP loopback auth address"
     );
     assert_eq!(key.len(), 64, "GNU-format authentication key length");
-    let mut command = environment.command(env!("CARGO_BIN_EXE_neomacsclient"));
+    let mut command = environment.command(neomacs_cli_tests::neomacsclient_binary());
     command
         .arg("--server-file")
         .arg(&auth_file)

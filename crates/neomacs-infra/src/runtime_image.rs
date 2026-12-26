@@ -1,6 +1,7 @@
 //! The editor's bootstrap runtime image, provisioned by the suites that need it.
 //!
-//! `tests/daemon_lifecycle.rs` runs the real `neomacs` daemon, and the daemon
+//! `crates/neomacs-cli-tests/tests/daemon_lifecycle.rs` runs the real `neomacs`
+//! daemon, and the daemon
 //! boots from the runtime image beside its own binary
 //! (`RuntimeImageRole::Bootstrap`, resolved by the editor's own loader).  No
 //! `cargo build` produces that image: it is dumped by a byte copy of the
@@ -72,7 +73,8 @@ const OUTPUT_TAIL_LINES: usize = 40;
 /// that hardcodes any of them has created a second producer of the layout.
 #[derive(Clone, Debug)]
 pub struct BootstrapImagePlan {
-    /// The editor binary the suite will run (`CARGO_BIN_EXE_neomacs`).  Both
+    /// The editor binary the suite will run (`NEOMACS_BIN` or
+    /// `target/release/neomacs`).  Both
     /// images are written beside it: the loader searches the executable's
     /// directory and `PATH_EXEC`, and for a development build those are the
     /// same place.

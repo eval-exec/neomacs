@@ -3804,7 +3804,6 @@ dependencies = [
  "neomacs-terminfo",
  "neomacs-test-env",
  "neomacs-test-fonts",
- "neomacs-test-oracle",
  "neomacs-video-model",
  "neomacs-webview",
  "neovm-core",
@@ -3842,6 +3841,23 @@ dependencies = [
 name = "neomacs-atomic-publish"
 version = "0.0.23"
 dependencies = [
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "neomacs-cli-tests"
+version = "0.0.23"
+dependencies = [
+ "libc",
+ "neomacs-infra",
+ "neomacs-test-env",
+ "neomacs-test-oracle",
+ "neovm-core",
+ "rustix 1.1.6",
+ "serde_json",
+ "signal-hook 0.4.4",
+ "socket2",
  "tempfile",
  "windows-sys 0.61.2",
 ]

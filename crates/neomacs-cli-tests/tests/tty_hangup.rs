@@ -322,7 +322,7 @@ fn run_editor(engine: &str, binary: &Path, frames: SecondaryFrames) -> Captured 
 }
 
 fn assert_hangup_matches_gnu(frames: SecondaryFrames) {
-    let gnu = crate::common::oracle_emacs_path();
+    let gnu = neomacs_cli_tests::probes::oracle_emacs_path();
     let neomacs = neomacs_binary();
     let reference = run_editor("GNU", &gnu, frames);
     let ours = run_editor("Neomacs", &neomacs, frames);
