@@ -42,8 +42,10 @@ the attested oracle and on Neomacs.
   `;;; probe: ID` line.  The id in brackets after each entry below names
   its probe.
 - Runner: `scripts/audit/run-lisp-call-probes.sh GNU NEOMACS PROBES.el [ID...]`.
-  It runs each probe under `-Q --batch` with lexical-binding and stdin from
-  `/dev/null`.
+  It runs each probe under `-Q --batch` with lexical-binding, stdin from
+  `/dev/null` and a 30 second kill timeout.  The verdict compares each
+  run's exit status and whole output, minus backtrace lines.  An unknown
+  ID is an error.
 - Transcript: the appendix at the end.  It holds the oracle check's profile
   and feature lines and both printed results for every probe.
 - Binaries: the oracle (`oracle profile: linux-gtk3`, with a feature line
@@ -69,10 +71,17 @@ or the network.  Its GNU result is UNATTESTED.
     save-current-buffer.
   - Adjacent, not by-name.  GNU signals "Invalid byte opcode: op=N, ptr=P"
     only when an invalid opcode executes, but Neomacs fails the whole
-    decode.  Neomacs also rejects the obsolete opcodes 0215 (`catch`),
-    0217 (`condition-case`) and 0220/0221 (`temp-output-buffer-*`), which
-    GNU still runs.  Through 0221, GNU's `temp_output_buffer_show` also
-    calls `display-buffer` (window.c:4489); that path is UNPORTED.
+    decode.
+- **display-buffer, window.c:4489, through opcode 0221** (UNPORTED).
+  [c08, c09, c10]  Neomacs rejects the obsolete opcodes 0215 (`catch`),
+  0217 (`condition-case`) and 0220/0221 (`temp-output-buffer-*`) at decode,
+  with "obsolete GNU opcode".  GNU still runs them, and 0221's
+  `temp_output_buffer_show` calls `display-buffer`.
+  - 0215 with tag `tag` and body `(throw 'tag 5)`: GNU `5`.
+  - 0217 with body `(error "x")` and handlers `((error 'caught))`: GNU
+    `caught`.
+  - 0220 then 0221 on `"*tob*"`, recording `display-buffer` calls:
+    GNU `(42 ("*tob*" "*tob*") t)`.
 
 ### 2. Reader
 
@@ -98,9 +107,15 @@ or the network.  Its GNU result is UNATTESTED.
   HIST=t, and passes the same string object it returns.  Neomacs also falls
   back silently when the function is unbound.
   - GNU: `((probe-h t) t)`.  Neomacs: `((probe-h minibuffer-history) nil)`.
-- **minibuffer-inactive-mode, minibuf.c:1019** (MISSING). [b14]  GNU puts `
-  *Minibuf-0*` in this mode at startup and on each read.
-  - Major mode: GNU `minibuffer-inactive-mode`, Neomacs `fundamental-mode`.
+- **minibuffer-inactive-mode, minibuf.c:1019** (MISSING). [b14, b14b]
+  set_minibuffer_mode puts ` *Minibuf-0*` in this mode at startup, and
+  read_minibuf calls it again (minibuf.c:823) before each read.  The exit
+  call (minibuf.c:1220) is ported.
+  - Startup major mode of ` *Minibuf-0*`: GNU `minibuffer-inactive-mode`,
+    Neomacs `fundamental-mode`.
+  - `(minibuffer-depth)` and buffer at each call during one
+    `read-from-minibuffer`: GNU `((1 " *Minibuf-0*") (0 " *Minibuf-1*"))`,
+    Neomacs `((0 " *Minibuf-1*"))`.
 - **format-prompt, minibuf.c:1565** (INLINE). [b15]  `read-buffer` builds its
   prompt in Rust.  It also uses HIST nil instead of `buffer-name-history`.
   - GNU: `((("B" "*scratch*")) ("*scratch*"))`.  Neomacs: `(nil nil)`.
@@ -148,11 +163,16 @@ or the network.  Its GNU result is UNATTESTED.
 
 - **copy-directory, delete-directory and delete-file, fileio.c:2827-2847**
   (INLINE). [b07]  `rename-file` across filesystems copies and deletes in
-  Rust.
+  Rust.  The probe checks that source and target are on different devices
+  and prints `inconclusive-same-filesystem` otherwise.
   - GNU: `(copy del)`.  Neomacs: `nil`.
 - **get-buffer-window-list, fileio.c:3986** (MISSING). [b08]
   `insert-file-contents` with REPLACE does not rescale other windows' points.
   - Calls: GNU 1, Neomacs 0.
+- **display-warning, fileio.c:6243** (CONDITION). [b18]  `auto_save_error`
+  returns quietly when `display-warning` is unbound; GNU calls it anyway.
+  - Unwritable auto-save name, `display-warning` unbound, `(do-auto-save t)`.
+    GNU: `((void-function display-warning) nil)`.  Neomacs: `(done t)`.
 - **make-lock-file-name, filelock.c:558** (CONDITION). [b09]  Neomacs falls
   back to a Rust `.#` name when the function is unbound.
   - GNU: `void-function`.  Neomacs: `nil`.
@@ -281,10 +301,9 @@ network, so their probes cannot run in batch.
 | Menus | `substitute-command-keys` in menus (keyboard.c:9100), errors (print.c:1112) and syntax descriptions (syntax.c:1448) |
 | Files | `substitute-env-in-file-name`, `after-insert-file-set-coding`, `format-decode`, `format-annotate-function`, `make-directory` |
 | File locks | `userlock--ask-user-about-supersession-threat`, `ask-user-about-lock`, `userlock--handle-unlock-error` |
-| Minibuffer | `minibuffer-quit-recursive-edit`, `minibuffer-mode`, `minibuffer-inactive-mode` at exit |
+| Minibuffer | `minibuffer-quit-recursive-edit`, `minibuffer-mode`, `minibuffer-inactive-mode` at exit (minibuf.c:1220) |
 | Frames | `make-initial-minibuffer-frame` |
 | Shutdown | `run-hook-query-error-with-timeout` (emacs.c:3020) |
-| Auto-save | `display-warning` for auto-save errors (fileio.c:6243) |
 | Selection | `gui-set-selection` for `select-active-regions` (keyboard.c:1638) |
 | Windows | `window--resize-root-window` in `set-window-configuration`; `window--resize-root-window-vertically` |
 | TTY faces | `tty-color-desc`, `tty-color-alist`; `tty-set-up-initial-frame-faces` at startup (dispnew.c:7186) |
@@ -313,129 +332,144 @@ oracle profile: linux-gtk3
 oracle features: CAIRO DBUS FREETYPE GIF GLIB GMP GNUTLS GSETTINGS HARFBUZZ JPEG LCMS2 LIBXML2 MODULES NOTIFY INOTIFY PDUMPER PNG RSVG SECCOMP SQLITE3 THREADS TIFF TOOLKIT_SCROLL_BARS TREE_SITTER WEBP X11 XDBE XIM XINERAMA XINPUT2 XPM XRANDR GTK3 ZLIB
 GNU Emacs 31.1
 DIFF a01b-op141
-  GNU: t
-  NEO: (err (invalid-function #<subr %%obsolete-mark>))
+  GNU: t exit=0
+  NEO: (err (invalid-function #<subr %%obsolete-mark>)) exit=0
 DIFF a01-intp
-  GNU: cell
-  NEO: (err (invalid-function #<subr %%obsolete-forward-char>))
+  GNU: cell exit=0
+  NEO: (err (invalid-function #<subr %%obsolete-forward-char>)) exit=0
 DIFF a02b-autofill
-  GNU: nil
-  NEO: t
+  GNU: nil exit=0
+  NEO: t exit=0
 DIFF a02-si0
-  GNU: (amalg post)
-  NEO: nil
+  GNU: (amalg post) exit=0
+  NEO: nil exit=0
 DIFF a03-oclo
-  GNU: (err (error "boom"))
-  NEO: nil
+  GNU: (err (error "boom")) exit=0
+  NEO: nil exit=0
 DIFF a04b-docunb
-  GNU: (void-function function-documentation)
-  NEO: Error if LIST is not nil and not a cons cell.  See also `car-safe'. Lisp concepts such as car, cdr, cons cell and list. (fn LIST)"
+  GNU: (void-function function-documentation) exit=0
+  NEO: Error if LIST is not nil and not a cons cell.  See also `car-safe'. Lisp concepts such as car, cdr, cons cell and list. (fn LIST)" exit=0
 DIFF a04-doc
-  GNU: ((called nil))
-  NEO: nil
+  GNU: ((called nil)) exit=0
+  NEO: nil exit=0
 DIFF a05-dvalias
-  GNU: (((defvaralias losing-value dw-a) "Overwriting value of ‘dw-a’ by aliasing to ‘dw-b’"))
-  NEO: nil
+  GNU: (((defvaralias losing-value dw-a) "Overwriting value of ‘dw-a’ by aliasing to ‘dw-b’")) exit=0
+  NEO: nil exit=0
 DIFF a06-undoable
-  GNU: (void-function undo-auto--undoable-change)
-  NEO: ok
+  GNU: (void-function undo-auto--undoable-change) exit=0
+  NEO: ok exit=0
 DIFF a09b-nilcmd
-  GNU: (undefined)
-  NEO: (boundary undefined)
+  GNU: (undefined) exit=0
+  NEO: (boundary undefined) exit=0
 DIFF a09-boundary
-  GNU: After 0 kbd macro iterations: boom Error: error ("boom")
-  NEO: Error: error ("boom") survived "a"
+  GNU: After 0 kbd macro iterations: boom Error: error ("boom") exit=255
+  NEO: Error: error ("boom") survived "a" exit=0
 DIFF a10-deact
-  GNU: After 0 kbd macro iterations: boom Error: error ("boom")
-  NEO: Error: error ("boom") survived
+  GNU: After 0 kbd macro iterations: boom Error: error ("boom") exit=255
+  NEO: Error: error ("boom") survived exit=0
 DIFF a12-helpform
-  GNU: (97 (shown))
-  NEO: (8 nil)
+  GNU: (97 (shown)) exit=0
+  NEO: (8 nil) exit=0
 DIFF a13-readt
-  GNU: (cell (("Lisp expression: ")))
-  NEO: Lisp expression:  Error: end-of-file ("Error reading from stdin") End of file during parsing: Error reading from stdin
+  GNU: (cell (("Lisp expression: "))) exit=0
+  NEO: Lisp expression:  Error: end-of-file ("Error reading from stdin") End of file during parsing: Error reading from stdin exit=255
 DIFF a14-charname
-  GNU: (90 (("NOT A REAL NAME" t)))
-  NEO: Error: invalid-read-syntax ("\\N{NOT A REAL NAME}") Invalid read syntax: "\\N{NOT A REAL NAME}"
+  GNU: (90 (("NOT A REAL NAME" t))) exit=0
+  NEO: Error: invalid-read-syntax ("\\N{NOT A REAL NAME}") Invalid read syntax: "\\N{NOT A REAL NAME}" exit=255
 DIFF a15-mapkm
-  GNU: (sorted)
-  NEO: nil
+  GNU: (sorted) exit=0
+  NEO: nil exit=0
 DIFF a18-dbb
-  GNU: (6 t)
-  NEO: (5 nil)
+  GNU: (6 t) exit=0
+  NEO: (5 nil) exit=0
 SAME a19-dale
-  GNU: (error "boom")
-  NEO: (error "boom")
+  GNU: (error "boom") exit=0
+  NEO: (error "boom") exit=0
 DIFF a20-readpos
-  GNU: (rebound "Lisp expression: ")
-  NEO: Lisp expression:  Error: end-of-file ("Error reading from stdin") End of file during parsing: Error reading from stdin
+  GNU: (rebound "Lisp expression: ") exit=0
+  NEO: Lisp expression:  Error: end-of-file ("Error reading from stdin") End of file during parsing: Error reading from stdin exit=255
 DIFF a22-propz
-  GNU: (error "internal--syntax-propertize did not move syntax-propertize--done")
-  NEO: (error "boom")
+  GNU: (error "internal--syntax-propertize did not move syntax-propertize--done") exit=0
+  NEO: (error "boom") exit=0
 DIFF a23-ppss
-  GNU: 1
-  NEO: 0
+  GNU: 1 exit=0
+  NEO: 0 exit=0
 DIFF b01-ras
-  GNU: (ras)
-  NEO: nil
+  GNU: (ras) exit=0
+  NEO: nil exit=0
 DIFF b02-uniq
-  GNU: (("probe-u" nil))
-  NEO: nil
+  GNU: (("probe-u" nil)) exit=0
+  NEO: nil exit=0
 DIFF b03-scratch
-  GNU: (t lisp-interaction-mode)
-  NEO: (nil fundamental-mode)
+  GNU: (t lisp-interaction-mode) exit=0
+  NEO: (nil fundamental-mode) exit=0
 SAME b05-delas
-  GNU: nil
-  NEO: nil
+  GNU: nil exit=0
+  NEO: nil exit=0
 DIFF b07-rename-exdev
-  GNU: (copy del)
-  NEO: nil
+  GNU: (copy del) exit=0
+  NEO: nil exit=0
 DIFF b08-gbwl
-  GNU: 1
-  NEO: 0
+  GNU: 1 exit=0
+  NEO: 0 exit=0
 DIFF b09-lockname
-  GNU: void-function
-  NEO: nil
+  GNU: void-function exit=0
+  NEO: nil exit=0
 DIFF b10-rwb
-  GNU: 1
-  NEO: 0
+  GNU: 1 exit=0
+  NEO: 0 exit=0
 DIFF b11-aim
-  GNU: ("probe-im")
-  NEO: nil
+  GNU: ("probe-im") exit=0
+  NEO: nil exit=0
 DIFF b13-hist
-  GNU: ((probe-h t) t)
-  NEO: ((probe-h minibuffer-history) nil)
+  GNU: ((probe-h t) t) exit=0
+  NEO: ((probe-h minibuffer-history) nil) exit=0
+DIFF b14b-mb-inactive-read
+  GNU: ((1 " *Minibuf-0*") (0 " *Minibuf-1*")) exit=0
+  NEO: ((0 " *Minibuf-1*")) exit=0
 DIFF b14-mb0
-  GNU: minibuffer-inactive-mode
-  NEO: fundamental-mode
+  GNU: minibuffer-inactive-mode exit=0
+  NEO: fundamental-mode exit=0
 DIFF b15-fprompt
-  GNU: ((("B" "*scratch*")) ("*scratch*"))
-  NEO: (nil nil)
+  GNU: ((("B" "*scratch*")) ("*scratch*")) exit=0
+  NEO: (nil nil) exit=0
 DIFF b17-msgmode
-  GNU: x messages-buffer-mode
-  NEO: x fundamental-mode
+  GNU: x messages-buffer-mode exit=0
+  NEO: x fundamental-mode exit=0
+DIFF b18-autosave-warning
+  GNU: ((void-function display-warning) nil) exit=0
+  NEO: (done t) exit=0
 DIFF c02b-dowi-root
-  GNU: 2
-  NEO: 0
+  GNU: 2 exit=0
+  NEO: 0 exit=0
 DIFF c02-dowi
-  GNU: 2
-  NEO: 0
+  GNU: 2 exit=0
+  NEO: 0 exit=0
 DIFF c03-setsize
-  GNU: 2
-  NEO: 0
+  GNU: 2 exit=0
+  NEO: 0 exit=0
 DIFF c04-deletable
-  GNU: (1 1)
-  NEO: (0 2)
+  GNU: (1 1) exit=0
+  NEO: (0 2) exit=0
 DIFF c05b-rwb-ins
-  GNU: t
-  NEO: nil
+  GNU: t exit=0
+  NEO: nil exit=0
 DIFF c05-rwb
-  GNU: 1
-  NEO: 0
+  GNU: 1 exit=0
+  NEO: 0 exit=0
 DIFF c06-owfs
-  GNU: (#<buffer osb> ((t nil)))
-  NEO: (#<buffer *scratch*> nil)
+  GNU: (#<buffer osb> ((t nil))) exit=0
+  NEO: (#<buffer *scratch*> nil) exit=0
 DIFF c07-kbqw
-  GNU: 1
-  NEO: 0
+  GNU: 1 exit=0
+  NEO: 0 exit=0
+DIFF c08-op215-catch
+  GNU: 5 exit=0
+  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x8D at byte offset 2") bytecode decode error: obsolete GNU opcode 0x8D at byte offset 2 exit=255
+DIFF c09-op217-condcase
+  GNU: caught exit=0
+  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x8F at byte offset 3") bytecode decode error: obsolete GNU opcode 0x8F at byte offset 3 exit=255
+DIFF c10-op220-221-tob
+  GNU: (42 ("*tob*" "*tob*") t) exit=0
+  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x90 at byte offset 1") bytecode decode error: obsolete GNU opcode 0x90 at byte offset 1 exit=255
 ```
