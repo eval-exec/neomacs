@@ -2294,10 +2294,14 @@ impl FaceTable {
 
     /// Ensure a face exists (create empty if not present).
     pub fn ensure_face(&mut self, name: &str) {
+        self.ensure_face_symbol(face_symbol_value(name), name);
+    }
+
+    /// Ensure a face exists keyed by its symbol identity (preserving
+    /// uninterned face symbols without interning `name` into `obarray`).
+    pub fn ensure_face_symbol(&mut self, symbol: Value, name: &str) {
         self.update_faces(|faces| {
-            faces
-                .entry(face_symbol_value(name))
-                .or_insert_with(|| Face::new(name));
+            faces.entry(symbol).or_insert_with(|| Face::new(name));
         });
     }
 

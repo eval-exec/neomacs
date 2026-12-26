@@ -68,17 +68,29 @@ pub(crate) fn named_face_change_scope<'a>(
     }
 }
 
-pub(crate) fn record_named_face_change(
+/// Record a face change keyed by `ResolvedFaceName` (`SymId`), checking
+/// `face-no-inherit` by symbol identity without interning uninterned symbols.
+pub(crate) fn record_face_symbol_change(
     context: &mut neovm_eval::emacs_core::eval::Context,
-    face: &str,
+    face: ResolvedFaceName,
     scope: FaceChangeScope<'_>,
 ) {
-    let scope = if crate::face::realization::enabled() {
-        named_face_change_scope(context, face, scope)
+    let scope = if crate::face::realization::enabled()
+        && context
+            .obarray()
+            .get_property_id(face.id(), neovm_value::intern::intern("face-no-inherit"))
+            .is_some_and(|value| value.is_truthy())
+    {
+        match scope {
+            FaceChangeScope::AllFrames => FaceChangeScope::Frames(&[]),
+            FaceChangeScope::Frames(frames) | FaceChangeScope::DefinitionsOnly(frames) => {
+                FaceChangeScope::DefinitionsOnly(frames)
+            }
+        }
     } else {
         scope
     };
-    record_face_change_for(context, scope, Some(face));
+    record_face_change_for(context, scope, face.is_canonical().then_some(face.name()));
 }
 
 /// GNU sets one global `face_change` flag, or `f->face_change` on the frames
