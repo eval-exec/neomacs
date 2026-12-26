@@ -4278,6 +4278,14 @@ fn native_visibility_reconcile_handles_non_activating_restore_and_wayland_fallba
     );
     assert_eq!(
         NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
+            .adoption_iconify_republish(Some(true)),
+        (
+            NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed),
+            Some(WindowIconifyTransition::Iconified),
+        )
+    );
+    assert_eq!(
+        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
             .adoption_iconify_republish(Some(false)),
         (
             NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck),

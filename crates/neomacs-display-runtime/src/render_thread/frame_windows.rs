@@ -1429,10 +1429,19 @@ impl NativeWindowVisibility {
                 Self::Iconified(IconifyConfirmation::Confirmed),
                 Some(WindowIconifyTransition::Iconified),
             ),
-            Self::Iconified(IconifyConfirmation::PendingMinimizeAck) => (
-                Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
-                None,
-            ),
+            Self::Iconified(IconifyConfirmation::PendingMinimizeAck) => {
+                if matches!(live_is_minimized, Some(true)) {
+                    (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        Some(WindowIconifyTransition::Iconified),
+                    )
+                } else {
+                    (
+                        Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+                        None,
+                    )
+                }
+            }
             Self::Visible => {
                 if matches!(live_is_minimized, Some(true)) {
                     (
