@@ -1741,6 +1741,15 @@ pub enum InputEvent {
     /// GNU keyboard.c:8129 deletes the whole terminal with `noelisp`;
     /// graphical display loss has a different backend-specific ordering.
     TtyHangup { terminal_id: u64 },
+    /// The native graphical display connection closed (render loop exited,
+    /// e.g. Wayland/X11 compositor disconnect).
+    ///
+    /// Mirrors GNU `x_connection_closed` (`src/xterm.c:26745`): retires only
+    /// live graphical (`WindowSystem`) terminals and their frames via
+    /// `noelisp` without dispatching `handle-delete-frame` onto another
+    /// terminal's frame and without clobbering an active `kill-emacs` exit
+    /// status.
+    DisplayDisconnected,
     /// GNU `THREAD_EVENT`: `thread-signal` targeted the main thread
     /// (`src/thread.c:1007-1013`).  The reader rebuilds
     /// `(thread-event SENDER ERROR-SYMBOL DATA)` and runs its
@@ -2364,6 +2373,7 @@ impl InputEvent {
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
             | Self::TtyHangup { .. }
+            | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
             | Self::DisplayReset
             | Self::WebView(_)
@@ -2494,6 +2504,7 @@ impl InputEvent {
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
             | Self::TtyHangup { .. }
+            | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
             | Self::DisplayReset
             | Self::WebView(_)
@@ -2599,6 +2610,7 @@ impl InputEvent {
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
             | Self::TtyHangup { .. }
+            | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
             | Self::DisplayReset
             | Self::WebView(_)
@@ -2694,6 +2706,7 @@ impl InputEvent {
             | Self::SystemFontRenderingChanged { .. }
             | Self::SelectWindow { .. }
             | Self::TtyHangup { .. }
+            | Self::DisplayDisconnected
             | Self::ThreadEvent { .. }
             | Self::DisplayReset
             | Self::WebView(_)
@@ -2826,6 +2839,7 @@ impl InputEvent {
             | Self::SelectWindow { .. }
             | Self::WindowClose { .. }
             | Self::TtyHangup { .. }
+            | Self::DisplayDisconnected
             // A THREAD_EVENT is an input event, never the quit character.
             | Self::ThreadEvent { .. }
             | Self::DisplayReset
@@ -5427,6 +5441,11 @@ impl crate::emacs_core::eval::Context {
                         outcome.merge(SpecialInputServiceOutcome::any_activity().after_callback());
                     self.delete_input_terminal_noelisp(terminal_id)?;
                 }
+                InputEvent::DisplayDisconnected => {
+                    outcome =
+                        outcome.merge(SpecialInputServiceOutcome::any_activity().after_callback());
+                    self.handle_display_disconnected_input_event()?;
+                }
                 InputEvent::DisplayReset => {
                     // Like Resize: apply here, let the outcome trigger the
                     // redisplay after servicing.
@@ -5695,10 +5714,36 @@ impl crate::emacs_core::eval::Context {
         // shuts down.
         crate::emacs_core::eval::lifecycle::delete_terminal_noelisp_owned(
             self,
-            terminal_id,
-            crate::emacs_core::eval::ShutdownRequest::fatal_signal(FatalSignal::Hangup),
+            crate::emacs_core::eval::lifecycle::NoelispTerminalDisconnect::Terminal {
+                terminal_id,
+                shutdown_if_last: crate::emacs_core::eval::ShutdownRequest::fatal_signal(
+                    FatalSignal::Hangup,
+                ),
+            },
         )
         .map(|_| ())
+    }
+
+    fn handle_display_disconnected_input_event(&mut self) -> Result<(), neovm_value::error::Flow> {
+        let was_running = self.shutdown_phase == crate::emacs_core::eval::ShutdownPhase::Running;
+        // GNU `x_connection_closed` (`src/xterm.c:26745-26982`): retire only
+        // live graphical terminals and their frames via `noelisp`, never
+        // touching initial/TTY terminals or fabricating a `delete-frame` event.
+        // If no other live terminal remains and shutdown is not already active,
+        // exit with `EX_SOFTWARE` (70), matching `Fkill_emacs (make_fixnum (70), Qnil)`.
+        crate::emacs_core::eval::lifecycle::delete_terminal_noelisp_owned(
+            self,
+            crate::emacs_core::eval::lifecycle::NoelispTerminalDisconnect::GraphicalDisplay {
+                shutdown_if_last: crate::emacs_core::eval::ShutdownRequest {
+                    exit_code: 70,
+                    restart: false,
+                },
+            },
+        )?;
+        if was_running && let Some(request) = self.shutdown_request {
+            return Err(neovm_value::error::Flow::shutdown(request));
+        }
+        Ok(())
     }
 
     /// Read a complete key sequence through keymaps.
@@ -7086,6 +7131,10 @@ impl crate::emacs_core::eval::Context {
             }
             InputEvent::TtyHangup { terminal_id } => {
                 self.delete_input_terminal_noelisp(terminal_id)?;
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::DisplayDisconnected => {
+                self.handle_display_disconnected_input_event()?;
                 Ok(ReadCharInputOutcome::Consumed)
             }
             InputEvent::ThreadEvent {

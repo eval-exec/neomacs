@@ -240,13 +240,30 @@ impl FileIoHooks {
     }
 }
 
+/// Which live terminal(s) an asynchronous native disconnect retires without
+/// running Lisp hooks (`noelisp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoelispTerminalDisconnect {
+    /// One specific terminal id (e.g., TTY hangup on `terminal_id`, GNU
+    /// `src/keyboard.c:8113-8124`).
+    Terminal {
+        terminal_id: u64,
+        shutdown_if_last: ShutdownRequest,
+    },
+    /// Every live graphical (`WindowSystem`) terminal attached to a lost
+    /// native display connection (GNU `src/xterm.c:26745`
+    /// `x_connection_closed`). Never touches `Initial` or `Termcap`
+    /// terminals, and never re-enters an already-active `kill-emacs-hook`.
+    GraphicalDisplay { shutdown_if_last: ShutdownRequest },
+}
+
 /// Terminal-registry operations the input reader publishes through the same
 /// cold descriptor (E6 registry handle).  The Lisp registry state itself
 /// stays in the display layer until its E5 payload moves.
 #[derive(Clone, Copy)]
 pub struct TerminalHooks {
     handle_value: fn() -> Value,
-    delete_noelisp: fn(&mut Context, u64) -> EvalResult,
+    delete_noelisp: fn(&mut Context, NoelispTerminalDisconnect) -> EvalResult,
     frame_terminal: fn(&mut Context, &[Value]) -> EvalResult,
     suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
     print_handle: fn(&Value) -> Option<String>,
@@ -278,7 +295,7 @@ impl TerminalHooks {
     #[allow(clippy::too_many_arguments)]
     pub const fn new(
         handle_value: fn() -> Value,
-        delete_noelisp: fn(&mut Context, u64) -> EvalResult,
+        delete_noelisp: fn(&mut Context, NoelispTerminalDisconnect) -> EvalResult,
         frame_terminal: fn(&mut Context, &[Value]) -> EvalResult,
         suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
         print_handle: fn(&Value) -> Option<String>,
@@ -693,7 +710,7 @@ impl TerminalHooks {
     }
 
     #[doc(hidden)]
-    pub fn delete_noelisp(&self) -> fn(&mut Context, u64) -> EvalResult {
+    pub fn delete_noelisp(&self) -> fn(&mut Context, NoelispTerminalDisconnect) -> EvalResult {
         self.delete_noelisp
     }
 
@@ -1220,34 +1237,19 @@ impl super::keyboard::FatalSignalShutdown for ShutdownRequest {
     }
 }
 
-/// GNU's last-terminal test is one live terminal (`!terminal_list->next_terminal`),
-/// and zero also takes the fatal path (keyboard.c:8113-8124; emacs.c:441-462
-/// turns it into `Fkill_emacs`). The eval unit runtime's slot is an exact
-/// premise-asserting implementation: it refuses the fold the moment a
-/// terminal record exists there and answers no terminals, so the zero branch
-/// here is exact by construction — no cfg(test) pointer comparison in this
-/// caller.
-fn last_live_display_terminal() -> bool {
-    (lifecycle_hooks().terminal().live_terminal_ids())().len() <= 1
-}
-
-/// Delete a terminal without running Lisp hooks (input-reader disconnect).
+/// Delete terminal(s) without running Lisp hooks (input-reader or display
+/// connection disconnect).
 ///
-/// When this is the last live terminal, publish `shutdown_if_last` first,
-/// while the frame and terminal are still live. Dying then keeps the queued
-/// delete walks from running. A non-last terminal only queues the delete.
-/// The eval unit runtime's delete slot is an exact premise-asserting empty
-/// fold: it refuses the call the moment a terminal record with this id
-/// exists there, so no cfg(test) pointer comparison lives in this caller.
+/// The display-layer owner inspects the live terminal set for `disconnect` so
+/// a graphical display disconnect retires only live `WindowSystem` terminals
+/// (never touching `Initial` or `Termcap` terminals, and never re-entering an
+/// active `kill-emacs-hook`), while a TTY hangup follows GNU
+/// `src/keyboard.c:8113-8124`.
 pub fn delete_terminal_noelisp_owned(
     ctx: &mut Context,
-    terminal_id: u64,
-    shutdown_if_last: ShutdownRequest,
+    disconnect: NoelispTerminalDisconnect,
 ) -> EvalResult {
-    if last_live_display_terminal() {
-        let _ = ctx.shutdown_with_hooks(shutdown_if_last);
-    }
-    (lifecycle_hooks().terminal().delete_noelisp())(ctx, terminal_id)
+    (lifecycle_hooks().terminal().delete_noelisp())(ctx, disconnect)
 }
 
 /// Suspend Emacs and reset/re-initialize active TTY modes through the display

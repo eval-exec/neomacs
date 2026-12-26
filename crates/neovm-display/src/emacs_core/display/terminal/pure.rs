@@ -2148,6 +2148,67 @@ pub fn delete_terminal_noelisp_owned(
     delete_terminal_owned(eval, terminal_id, DeleteTerminalMode::Noelisp)
 }
 
+/// Asynchronous noelisp terminal teardown invoked from input/display disconnect
+/// events (`TerminalHooks::delete_noelisp`).
+#[doc(hidden)]
+pub fn delete_terminal_noelisp_for_disconnect(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    disconnect: neovm_eval::emacs_core::eval::lifecycle::NoelispTerminalDisconnect,
+) -> EvalResult {
+    use neovm_eval::emacs_core::eval::ShutdownPhase;
+    use neovm_eval::emacs_core::eval::lifecycle::NoelispTerminalDisconnect;
+
+    match disconnect {
+        NoelispTerminalDisconnect::Terminal {
+            terminal_id,
+            shutdown_if_last,
+        } => {
+            // GNU `src/keyboard.c:8113-8124`: when this is the last live
+            // terminal, initiate fatal shutdown before deleting the terminal
+            // so `kill-emacs-hook` sees a live frame and terminal.
+            let last_live = with_terminal_manager(|slot| {
+                slot.borrow()
+                    .live_terminal_ids_in_keyboard_poll_order()
+                    .len()
+                    <= 1
+            });
+            if last_live {
+                let _ = eval.shutdown_with_hooks(shutdown_if_last);
+            }
+            delete_terminal_owned(eval, terminal_id, DeleteTerminalMode::Noelisp)
+        }
+        NoelispTerminalDisconnect::GraphicalDisplay { shutdown_if_last } => {
+            // GNU `x_connection_closed` (`src/xterm.c:26745-26982`): retire
+            // only live graphical (`WindowSystem`) terminals and their frames.
+            // Never touch `Initial` or `Termcap` terminals, and never re-enter
+            // an already-active `kill-emacs-hook` (issues #1439, #1440).
+            let (graphical_ids, has_other_live) = with_terminal_manager(|slot| {
+                let manager = slot.borrow();
+                let mut graphical = Vec::new();
+                let mut other_live = false;
+                for terminal in manager.live_terminals() {
+                    if terminal.output_method == TerminalOutputMethod::WindowSystem {
+                        graphical.push(terminal.id);
+                    } else {
+                        other_live = true;
+                    }
+                }
+                (graphical, other_live)
+            });
+            if graphical_ids.is_empty() {
+                return Ok(Value::NIL);
+            }
+            if !has_other_live && eval.shutdown_phase == ShutdownPhase::Running {
+                let _ = eval.shutdown_with_hooks(shutdown_if_last);
+            }
+            for terminal_id in graphical_ids {
+                let _ = delete_terminal_owned(eval, terminal_id, DeleteTerminalMode::Noelisp)?;
+            }
+            Ok(Value::NIL)
+        }
+    }
+}
+
 /// Roll back a freshly opened TTY terminal if `make-terminal-frame` fails
 /// after `open_tty_main_job_on_main` already installed it for `frame_id`
 /// (S3b.3 S1 / R1 / N-a).

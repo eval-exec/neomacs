@@ -402,6 +402,13 @@ fn every_transport_variant_has_locked_down_semantics() {
         true,
     );
     assert_policy(
+        InputEvent::DisplayDisconnected,
+        FrontendEventClass::LispSpecial,
+        PendingPolicy::Never,
+        false,
+        true,
+    );
+    assert_policy(
         InputEvent::VideoFailed {
             id: neomacs_display_protocol::VideoId::new(7),
             error: "decoder error".to_owned(),

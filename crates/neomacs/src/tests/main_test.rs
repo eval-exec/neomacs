@@ -14058,3 +14058,74 @@ fn minibuffer_read_from_fontification_paints_prompt_during_outer_redisplay() {
         "follow-up painted frame must have cleared the exited minibuffer prompt, got: {last_frame:?}"
     );
 }
+
+#[test]
+fn disconnected_render_channel_ignores_teardown_and_highlight_refreshes() {
+    let (cmd_tx, cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let shared = shared_primary_window_size(800, 600);
+    let mut host = PrimaryWindowDisplayHost {
+        frame_opacity: Default::default(),
+        resources: Default::default(),
+        system_fonts: Default::default(),
+        font_entities: Default::default(),
+        tooltip_client: Default::default(),
+        cmd_tx: cmd_tx.clone(),
+        render_waker: None,
+        font_sizing: FontSizing::gnu_x11_fallback(),
+        primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
+        gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
+        last_window_titles: Mutex::new(std::collections::HashMap::new()),
+        last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
+        display_identity: None,
+        font_metrics: None,
+        primary_window_size: Arc::clone(&shared),
+        image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
+        video: Default::default(),
+        resolved_webkits: Mutex::new(std::collections::HashMap::new()),
+        resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
+        render_capabilities: Arc::new(SharedRenderCapabilities::default()),
+        requested_frame_shader: Mutex::new(None),
+        #[cfg(feature = "neo-term")]
+        terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        platform: Default::default(),
+    };
+
+    // Simulate render loop exiting (e.g., Wayland compositor disconnect).
+    drop(cmd_rx);
+
+    // Issue #1440: teardown and passive highlight/focus-redirect refreshes must
+    // succeed once the render thread has exited so `delete-frame` and
+    // `kill-emacs` are never aborted by a disconnected channel error.
+    neovm_core::emacs_core::DisplayHost::set_gui_frame_focus_redirects(
+        &mut host,
+        vec![(FrameId(0x100000001), None)],
+    )
+    .expect("focus-redirect highlight refresh must ignore disconnected render channel");
+    neovm_core::emacs_core::DisplayHost::retire_gui_frame_alpha(&mut host, FrameId(0x100000001))
+        .expect("retire alpha must ignore disconnected render channel");
+    neovm_core::emacs_core::DisplayHost::remove_gui_child_frame(&mut host, FrameId(0x100000002))
+        .expect("remove child frame must ignore disconnected render channel");
+    neovm_core::emacs_core::DisplayHost::destroy_gui_frame(&mut host, FrameId(0x100000001))
+        .expect("destroy GUI frame must ignore disconnected render channel");
+    neovm_core::emacs_core::DisplayHost::hide_popup_menu(
+        &mut host,
+        neomacs_display_protocol::menu::MenuToken::fresh(),
+    )
+    .expect("hide popup menu must ignore disconnected render channel");
+
+    // Commands that require a live renderer to materialize new window state
+    // still report the disconnected channel error.
+    let err = neovm_core::emacs_core::DisplayHost::set_gui_frame_position(
+        &mut host,
+        FrameId(0x100000003),
+        10,
+        20,
+    )
+    .expect_err("live window mutation must still fail on disconnected render channel");
+    assert!(
+        err.contains("disconnected"),
+        "expected disconnected channel error, got: {err}"
+    );
+}

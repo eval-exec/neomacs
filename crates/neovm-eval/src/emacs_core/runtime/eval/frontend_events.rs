@@ -552,10 +552,10 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::SelectionLost { .. }
         | InputEvent::SelectionRefreshRequest { .. }
         | InputEvent::NativeMenuBarItemsDiscarded { .. } => ServiceDuringWait,
-        InputEvent::TtyHangup { .. } => {
-            // A lost device is not command input. Wait servicing routes
-            // this typed event to handle_tty_hangup_input_event, which
-            // deletes the terminal with noelisp and defers its hooks.
+        InputEvent::TtyHangup { .. } | InputEvent::DisplayDisconnected => {
+            // A lost device or graphical display is not command input. Wait
+            // servicing routes these typed events to noelisp teardown and
+            // defers hooks without synthesizing a `delete-frame` event.
             ServiceDuringWait
         }
         InputEvent::Focus { focused, .. } => special_input(

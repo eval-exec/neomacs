@@ -914,11 +914,13 @@ fn run_render_loop_with_startup(
         tracing::error!("Event loop error: {:?}", e);
     }
 
-    // Notify Emacs that the render thread is exiting so it can shut down gracefully.
-    // This handles cases like Wayland connection loss (ExitFailure(1)) where the
-    // window disappears without an explicit close request.
-    tracing::info!("Render thread exiting, sending WindowClose to Emacs");
-    let _ = exit_input.send(InputEvent::WindowClose { emacs_frame_id: 0 });
+    // Notify Emacs that the graphical display connection has closed (render
+    // loop exited, e.g. Wayland connection reset / ExitFailure(1)). This is
+    // distinct from a window-manager close request (`WindowClose`): Emacs
+    // retires only this display's graphical frames and terminal with `noelisp`
+    // rather than dispatching `handle-delete-frame` onto another terminal.
+    tracing::info!("Render thread exiting, sending DisplayDisconnected to Emacs");
+    let _ = exit_input.send(InputEvent::DisplayDisconnected);
 
     result
 }
