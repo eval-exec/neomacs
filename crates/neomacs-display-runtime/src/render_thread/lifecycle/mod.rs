@@ -439,6 +439,13 @@ impl RenderApp {
                         window.as_ref(),
                         presentation_policy.post_configure_reveal(visibility),
                     );
+                    let primary_sched_id = self.frame_windows.primary_event_frame_id();
+                    if let Some(ws) = self.frame_windows.primary_window() {
+                        let _ = self.frame_coordinator.set_visible(
+                            super::frame_sched::NativeWindowId(primary_sched_id),
+                            ws.visibility.is_scheduler_visible(),
+                        );
+                    }
                     neomacs_display_protocol::startup_timeline::record(
                         neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
                     );
@@ -680,7 +687,7 @@ impl RenderApp {
                     self.menus.commit_retirements(&popup_commit);
                 }
             }
-            self.frame_windows.process_creates(
+            let created_windows = self.frame_windows.process_creates(
                 event_loop,
                 &self.comms,
                 &mut self.window_icon,
@@ -688,6 +695,13 @@ impl RenderApp {
                 &gpu.device,
                 &gpu.adapter,
             );
+            for created in created_windows {
+                let id = super::frame_sched::NativeWindowId(created.emacs_frame_id);
+                let _ = self
+                    .frame_coordinator
+                    .set_visible(id, created.visibility.is_scheduler_visible());
+                let _ = self.frame_coordinator.set_focused(id, created.os_focused);
+            }
         }
         let destroyed = self.frame_windows.process_destroys();
         for frame_id in &destroyed {

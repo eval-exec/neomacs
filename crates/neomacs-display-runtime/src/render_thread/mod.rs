@@ -46,6 +46,7 @@ mod modifier_policy_cooking_test;
 mod modifier_sides;
 mod monitor_tracker;
 mod native_size_move;
+mod native_visibility;
 mod pinch_input;
 mod platform_pointer;
 mod pointer_events;

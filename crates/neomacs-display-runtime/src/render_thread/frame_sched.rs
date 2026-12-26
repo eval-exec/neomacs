@@ -908,10 +908,6 @@ impl FrameCoordinator {
 
     /// Mark a window minimized/hidden or shown. Same eligibility semantics as
     /// occlusion.
-    // Wired when a minimize/hide event source lands (plan Stage 7 policy);
-    // Occluded already covers the Wayland/macOS not-showing case. Covered by
-    // the scheduler tests.
-    #[allow(dead_code)]
     pub(crate) fn set_visible(&mut self, id: NativeWindowId, visible: bool) -> PacingAction {
         self.mutate_presentation(id, |p| p.visible = visible)
     }

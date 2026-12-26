@@ -223,14 +223,29 @@ impl RenderApp {
             }
             WindowCommand::SetWindowVisibility { frame, visibility } => {
                 let emacs_frame_id = frame.raw_id();
-                if !self
+                match self
                     .frame_windows
                     .set_visibility(emacs_frame_id, visibility)
                 {
-                    tracing::warn!(
-                        "SetWindowVisibility requested for unknown frame_id=0x{:x}",
-                        emacs_frame_id
-                    );
+                    super::frame_windows::SetVisibilityOutcome::Applied {
+                        target_fid,
+                        sched_id,
+                        effects,
+                    } => {
+                        self.apply_native_visibility_effects(
+                            target_fid,
+                            sched_id,
+                            effects,
+                            super::frame_windows::FullscreenObservationContext::AfterCommand,
+                        );
+                    }
+                    super::frame_windows::SetVisibilityOutcome::PendingCreateUpdated => {}
+                    super::frame_windows::SetVisibilityOutcome::Unknown => {
+                        tracing::warn!(
+                            "SetWindowVisibility requested for unknown frame_id=0x{:x}",
+                            emacs_frame_id
+                        );
+                    }
                 }
             }
             WindowCommand::NsHideApplication { action } => {
@@ -509,18 +524,20 @@ impl RenderApp {
                     0,
                     emacs_frame_id,
                 );
-                if let Some(state) = self.frame_windows.get_mut(emacs_frame_id) {
-                    state.publish_initial_position_and_fullscreen(&self.comms, emacs_frame_id);
-                }
+                let adoption_effects = self.frame_windows.get_mut(emacs_frame_id).map(|state| {
+                    state.publish_initial_position_and_fullscreen(&self.comms, emacs_frame_id)
+                });
                 let has_focus = self
                     .frame_windows
                     .get(emacs_frame_id)
                     .and_then(|state| state.window())
                     .is_some_and(|window| window.has_focus());
+                let mut adopted_os_focused = has_focus;
                 if let Some(state) = self.frame_windows.get_mut(emacs_frame_id) {
                     if has_focus {
                         state.set_os_focused(true);
                     }
+                    adopted_os_focused = state.os_focused;
                     if state.os_focused {
                         let focused_fid = state.input_focus_frame_id();
                         self.comms
@@ -533,9 +550,22 @@ impl RenderApp {
                 }
                 // The window's scheduling identity moves from the pending id
                 // (0) to the adopted Emacs frame id; retire the old entry so
-                // its deadlines and request token cannot go stale.
+                // its deadlines and request token cannot go stale, then seed
+                // visibility and focus eligibility on the adopted id.
                 self.frame_coordinator
                     .remove_window(super::frame_sched::NativeWindowId(0));
+                if let Some(effects) = adoption_effects {
+                    self.apply_native_visibility_effects(
+                        emacs_frame_id,
+                        emacs_frame_id,
+                        effects,
+                        super::frame_windows::FullscreenObservationContext::AfterCommand,
+                    );
+                }
+                let _ = self.frame_coordinator.set_focused(
+                    super::frame_sched::NativeWindowId(emacs_frame_id),
+                    adopted_os_focused,
+                );
             }
             WindowCommand::ShowChildFrame { frame_id } => {
                 tracing::info!(

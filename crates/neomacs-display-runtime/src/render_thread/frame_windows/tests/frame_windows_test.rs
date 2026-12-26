@@ -2100,7 +2100,44 @@ fn primary_visibility_survives_pending_identity_adoption_and_detachment() {
 
     // A visibility command can arrive before a native window exists. Its
     // intent belongs to the logical frame, independently of native ownership.
-    assert!(mgr.set_visibility(42, WindowVisibility::Invisible));
+    assert_eq!(
+        mgr.set_visibility(42, WindowVisibility::Invisible),
+        SetVisibilityOutcome::Applied {
+            target_fid: 42,
+            sched_id: 42,
+            effects: NativeVisibilityEffects {
+                iconify_transition: None,
+                scheduler_visible: Some(false),
+                restore_refresh: RestoreRefresh::None,
+            },
+        }
+    );
+    // A `FrameRef::Primary` (`0`) visibility command resolves to the adopted
+    // primary frame's `target_fid` and `sched_id` rather than leaking raw `0`.
+    assert_eq!(
+        mgr.set_visibility(0, WindowVisibility::Visible),
+        SetVisibilityOutcome::Applied {
+            target_fid: 42,
+            sched_id: 42,
+            effects: NativeVisibilityEffects {
+                iconify_transition: None,
+                scheduler_visible: Some(true),
+                restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
+            },
+        }
+    );
+    assert_eq!(
+        mgr.set_visibility(42, WindowVisibility::Invisible),
+        SetVisibilityOutcome::Applied {
+            target_fid: 42,
+            sched_id: 42,
+            effects: NativeVisibilityEffects {
+                iconify_transition: None,
+                scheduler_visible: Some(false),
+                restore_refresh: RestoreRefresh::None,
+            },
+        }
+    );
     let mut detached = mgr.take_primary_window().expect("adopted primary state");
     assert_eq!(
         detached.visibility.as_window_visibility(),
@@ -4099,218 +4136,28 @@ fn effective_chrome_background_folds_live_background_alpha_and_whole_frame_alpha
 }
 
 #[test]
-fn native_visibility_reconcile_restores_iconified_window_across_platforms() {
-    // Regression for #1477: C-z iconifies the frame, OS confirms minimize, then
-    // OS restores the window from the taskbar/dock -> must emit Deiconified and
-    // return to Visible so Emacs resumes redisplay.
-    let vis = NativeWindowVisibility::from_requested(WindowVisibility::Iconified);
+fn set_visibility_returns_typed_outcomes_for_live_pending_and_unknown_frames() {
+    let mut mgr = GuiFrameWindowManager::new();
     assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
+        mgr.set_visibility(999, WindowVisibility::Iconified),
+        SetVisibilityOutcome::Unknown
     );
 
-    // Stale pre-minimize RedrawRequested or SurfaceResized while waiting for OS
-    // minimize acknowledgement must NOT falsely deiconify.
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::RedrawRequested {
-        is_minimized: Some(false),
-    });
-    assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
-    );
-    assert_eq!(ev, None);
-
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::SurfaceResized {
-        non_empty: true,
-        is_minimized: Some(false),
-    });
-    assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
-    );
-    assert_eq!(ev, None);
-
-    // Windows WM_KILLFOCUS / X11 Unmap / macOS miniaturize confirms programmatic
-    // minimization and emits Iconified once (matching GNU `xterm.c:20072` /
-    // `w32term.c:5822` so `special-event-map` iconify handlers run for C-z).
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::FocusChanged {
-        focused: false,
-        is_minimized: Some(true),
-    });
-    assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed)
-    );
-    assert_eq!(ev, Some(WindowIconifyTransition::Iconified));
-
-    // Subsequent minimize-confirmed observations do NOT emit duplicate Iconified.
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::OccludedChanged {
-        occluded: true,
-        is_minimized: Some(true),
-    });
-    assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed)
-    );
-    assert_eq!(ev, None);
-
-    // Restoring from Windows taskbar / macOS dock / X11 / Wayland delivers
-    // Focused(true) -> must transition to Visible and emit Deiconified.
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::FocusChanged {
-        focused: true,
-        is_minimized: Some(false),
-    });
-    assert_eq!(vis, NativeWindowVisibility::Visible);
-    assert_eq!(ev, Some(WindowIconifyTransition::Deiconified));
-
-    // A second Focused(true) while already Visible is a no-op.
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::FocusChanged {
-        focused: true,
-        is_minimized: Some(false),
-    });
-    assert_eq!(vis, NativeWindowVisibility::Visible);
-    assert_eq!(ev, None);
-}
-
-#[test]
-fn native_visibility_reconcile_handles_non_activating_restore_and_wayland_fallback() {
-    // Non-activating Windows restore (SW_SHOWNOACTIVATE) delivers RedrawRequested
-    // with is_minimized=Some(false) after minimize was confirmed.
-    let confirmed = NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed);
-    let (vis, ev) = confirmed.reconcile(NativeVisibilityObservation::RedrawRequested {
-        is_minimized: Some(false),
-    });
-    assert_eq!(vis, NativeWindowVisibility::Visible);
-    assert_eq!(ev, Some(WindowIconifyTransition::Deiconified));
-
-    // macOS / X11 un-occluded restore without focus.
-    let (vis, ev) = confirmed.reconcile(NativeVisibilityObservation::OccludedChanged {
-        occluded: false,
-        is_minimized: Some(false),
-    });
-    assert_eq!(vis, NativeWindowVisibility::Visible);
-    assert_eq!(ev, Some(WindowIconifyTransition::Deiconified));
-
-    // Wayland (`is_minimized == None`) non-activating restore: Occluded(true)
-    // confirms programmatic minimize once, then Occluded(false) restores
-    // visibility without requiring focus or user input.
-    let (vis, ev) = NativeWindowVisibility::from_requested(WindowVisibility::Iconified).reconcile(
-        NativeVisibilityObservation::OccludedChanged {
-            occluded: true,
-            is_minimized: None,
-        },
+    mgr.request_create(
+        77,
+        800,
+        600,
+        "pending".to_string(),
+        default_geometry_hints(),
+        false,
+        WindowVisibility::Visible,
     );
     assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed)
-    );
-    assert_eq!(ev, Some(WindowIconifyTransition::Iconified));
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::OccludedChanged {
-        occluded: false,
-        is_minimized: None,
-    });
-    assert_eq!(vis, NativeWindowVisibility::Visible);
-    assert_eq!(ev, Some(WindowIconifyTransition::Deiconified));
-
-    // Wayland / tiling WM that ignores set_minimized(true) (`is_minimized == None`):
-    // user input while PendingMinimizeAck recovers immediately to Visible.
-    let pending = NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck);
-    let (vis, ev) =
-        pending.reconcile(NativeVisibilityObservation::UserInput { is_minimized: None });
-    assert_eq!(vis, NativeWindowVisibility::Visible);
-    assert_eq!(ev, Some(WindowIconifyTransition::Deiconified));
-
-    // OS-initiated titlebar minimize (Visible -> Iconified).
-    let (vis, ev) =
-        NativeWindowVisibility::Visible.reconcile(NativeVisibilityObservation::FocusChanged {
-            focused: false,
-            is_minimized: Some(true),
-        });
-    assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed)
-    );
-    assert_eq!(ev, Some(WindowIconifyTransition::Iconified));
-
-    // Unfocused Win32 programmatic minimize (`PendingMinimizeAck` with no
-    // FocusChanged(false)): Win32 emits WM_WINDOWPOSCHANGED -> Moved(-32000, -32000)
-    // with `is_minimized == Some(true)` to confirm minimize, and on passive restore
-    // emits Moved(x, y) with `is_minimized == Some(false)` to restore visibility.
-    let pending = NativeWindowVisibility::from_requested(WindowVisibility::Iconified);
-    let (vis, ev) = pending.reconcile(NativeVisibilityObservation::PositionChanged {
-        is_minimized: Some(false),
-    });
-    assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
-    );
-    assert_eq!(ev, None);
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::PositionChanged {
-        is_minimized: Some(true),
-    });
-    assert_eq!(
-        vis,
-        NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed)
-    );
-    assert_eq!(ev, Some(WindowIconifyTransition::Iconified));
-    let (vis, ev) = vis.reconcile(NativeVisibilityObservation::PositionChanged {
-        is_minimized: Some(false),
-    });
-    assert_eq!(vis, NativeWindowVisibility::Visible);
-    assert_eq!(ev, Some(WindowIconifyTransition::Deiconified));
-
-    // Pre-adoption native minimize: adoption republishes `Iconified` once for
-    // `Confirmed` (or live minimized) and does not duplicate `PendingMinimizeAck`.
-    assert_eq!(
-        NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed)
-            .adoption_iconify_republish(Some(true)),
-        (
-            NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed),
-            Some(WindowIconifyTransition::Iconified),
-        )
+        mgr.set_visibility(77, WindowVisibility::Iconified),
+        SetVisibilityOutcome::PendingCreateUpdated
     );
     assert_eq!(
-        NativeWindowVisibility::Visible.adoption_iconify_republish(Some(true)),
-        (
-            NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed),
-            Some(WindowIconifyTransition::Iconified),
-        )
+        mgr.pending_creates[0].visibility,
+        WindowVisibility::Iconified
     );
-    assert_eq!(
-        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
-            .adoption_iconify_republish(Some(true)),
-        (
-            NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed),
-            Some(WindowIconifyTransition::Iconified),
-        )
-    );
-    assert_eq!(
-        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
-            .adoption_iconify_republish(Some(false)),
-        (
-            NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck),
-            None,
-        )
-    );
-    assert_eq!(
-        NativeWindowVisibility::Invisible.adoption_iconify_republish(Some(true)),
-        (NativeWindowVisibility::Invisible, None)
-    );
-
-    // Explicitly invisible (`make-frame-invisible`) frames never transition.
-    for obs in [
-        NativeVisibilityObservation::FocusChanged {
-            focused: true,
-            is_minimized: Some(false),
-        },
-        NativeVisibilityObservation::OccludedChanged {
-            occluded: false,
-            is_minimized: Some(false),
-        },
-        NativeVisibilityObservation::UserInput { is_minimized: None },
-    ] {
-        let (vis, ev) = NativeWindowVisibility::Invisible.reconcile(obs);
-        assert_eq!(vis, NativeWindowVisibility::Invisible);
-        assert_eq!(ev, None);
-    }
 }

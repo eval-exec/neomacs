@@ -41,7 +41,7 @@ use neomacs_display_protocol::{
 use neomacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use neovm_core::window::GuiFrameGeometryHints;
 
-use crate::thread_comm::{WindowFullscreenMode, WindowIconifyTransition, WindowVisibility};
+use crate::thread_comm::{WindowFullscreenMode, WindowVisibility};
 
 /// Unique across resize, device loss, destruction and recreation (no handle ABA).
 pub(super) fn next_surface_generation() -> u64 {
@@ -1326,217 +1326,18 @@ pub(super) enum FocusWindowOutcome {
     },
 }
 
-/// Whether the OS has confirmed a programmatic minimize request.
+pub(super) use super::native_visibility::{
+    NativeVisibilityEffects, NativeVisibilityObservation, NativeWindowVisibility, RestoreRefresh,
+    SetVisibilityOutcome,
+};
+
+/// Metadata for a secondary frame window materialized by
+/// [`GuiFrameWindowManager::process_creates`], used to seed `FrameCoordinator`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum IconifyConfirmation {
-    /// Programmatic `set_minimized(true)` was just issued; passive events
-    /// already in flight (such as a queued `RedrawRequested`) must not
-    /// prematurely deiconify before the OS acknowledges minimization.
-    PendingMinimizeAck,
-    /// The OS confirmed minimization (via `is_minimized() == Some(true)`,
-    /// focus loss, occlusion, or an OS-initiated minimize). Any authoritative
-    /// restored signal transitions back to [`NativeWindowVisibility::Visible`].
-    Confirmed,
-}
-
-/// Authoritative native window visibility state for a top-level GUI frame.
-///
-/// Unifies logical visibility (`Visible` / `Iconified` / `Invisible`) with
-/// [`IconifyConfirmation`] so an unconfirmed-minimize state on a visible or
-/// invisible window is unrepresentable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NativeWindowVisibility {
-    Visible,
-    Iconified(IconifyConfirmation),
-    Invisible,
-}
-
-/// Native window event observation fed into [`NativeWindowVisibility::reconcile`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NativeVisibilityObservation {
-    FocusChanged {
-        focused: bool,
-        is_minimized: Option<bool>,
-    },
-    OccludedChanged {
-        occluded: bool,
-        is_minimized: Option<bool>,
-    },
-    SurfaceResized {
-        non_empty: bool,
-        is_minimized: Option<bool>,
-    },
-    PositionChanged {
-        is_minimized: Option<bool>,
-    },
-    RedrawRequested {
-        is_minimized: Option<bool>,
-    },
-    UserInput {
-        is_minimized: Option<bool>,
-    },
-}
-
-impl NativeVisibilityObservation {
-    const fn is_minimized(self) -> Option<bool> {
-        match self {
-            Self::FocusChanged { is_minimized, .. }
-            | Self::OccludedChanged { is_minimized, .. }
-            | Self::SurfaceResized { is_minimized, .. }
-            | Self::PositionChanged { is_minimized }
-            | Self::RedrawRequested { is_minimized }
-            | Self::UserInput { is_minimized } => is_minimized,
-        }
-    }
-}
-
-impl NativeWindowVisibility {
-    pub(super) const fn from_requested(visibility: WindowVisibility) -> Self {
-        match visibility {
-            WindowVisibility::Visible => Self::Visible,
-            WindowVisibility::Iconified => Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
-            WindowVisibility::Invisible => Self::Invisible,
-        }
-    }
-
-    pub(super) const fn is_iconified(self) -> bool {
-        matches!(self, Self::Iconified(_))
-    }
-
-    pub(super) const fn as_window_visibility(self) -> WindowVisibility {
-        match self {
-            Self::Visible => WindowVisibility::Visible,
-            Self::Iconified(_) => WindowVisibility::Iconified,
-            Self::Invisible => WindowVisibility::Invisible,
-        }
-    }
-
-    /// Reconcile initial native visibility at primary-frame adoption.
-    ///
-    /// If a native minimize arrived while the primary window was still unkeyed
-    /// (`emacs_frame_id == 0`), `InputRoute::resolve` discarded the pre-adoption
-    /// `WindowIconifyChanged` event. Adopting a confirmed-iconified (or
-    /// currently OS-minimized) window republishes `Iconified` once for the real
-    /// frame ID, while `PendingMinimizeAck` waits for OS confirmation so no
-    /// duplicate notification is sent.
-    pub(super) const fn adoption_iconify_republish(
-        self,
-        live_is_minimized: Option<bool>,
-    ) -> (Self, Option<WindowIconifyTransition>) {
-        match self {
-            Self::Invisible => (Self::Invisible, None),
-            Self::Iconified(IconifyConfirmation::Confirmed) => (
-                Self::Iconified(IconifyConfirmation::Confirmed),
-                Some(WindowIconifyTransition::Iconified),
-            ),
-            Self::Iconified(IconifyConfirmation::PendingMinimizeAck) => {
-                if matches!(live_is_minimized, Some(true)) {
-                    (
-                        Self::Iconified(IconifyConfirmation::Confirmed),
-                        Some(WindowIconifyTransition::Iconified),
-                    )
-                } else {
-                    (
-                        Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
-                        None,
-                    )
-                }
-            }
-            Self::Visible => {
-                if matches!(live_is_minimized, Some(true)) {
-                    (
-                        Self::Iconified(IconifyConfirmation::Confirmed),
-                        Some(WindowIconifyTransition::Iconified),
-                    )
-                } else {
-                    (Self::Visible, None)
-                }
-            }
-        }
-    }
-
-    /// Reconcile native OS visibility against an observed window event.
-    ///
-    /// Mirrors GNU Emacs 31.1 `ICONIFY_EVENT` / `DEICONIFY_EVENT` transitions
-    /// across Win32 (`src/w32term.c:5822-5905`), X11 (`src/xterm.c:18786-18810`),
-    /// AppKit (`src/nsterm.m:8758-8804`), and Wayland (`src/pgtkterm.c:5598-5677`).
-    pub(super) const fn reconcile(
-        self,
-        observation: NativeVisibilityObservation,
-    ) -> (Self, Option<WindowIconifyTransition>) {
-        match self {
-            // Explicitly withdrawn (`make-frame-invisible`) frames are never
-            // iconified or deiconified by OS minimize/restore observations.
-            Self::Invisible => (Self::Invisible, None),
-            Self::Visible => {
-                if matches!(observation.is_minimized(), Some(true)) {
-                    (
-                        Self::Iconified(IconifyConfirmation::Confirmed),
-                        Some(WindowIconifyTransition::Iconified),
-                    )
-                } else {
-                    (Self::Visible, None)
-                }
-            }
-            Self::Iconified(IconifyConfirmation::PendingMinimizeAck) => {
-                if matches!(observation.is_minimized(), Some(true)) {
-                    return (
-                        Self::Iconified(IconifyConfirmation::Confirmed),
-                        Some(WindowIconifyTransition::Iconified),
-                    );
-                }
-                match observation {
-                    NativeVisibilityObservation::FocusChanged { focused: false, .. }
-                    | NativeVisibilityObservation::OccludedChanged { occluded: true, .. } => (
-                        Self::Iconified(IconifyConfirmation::Confirmed),
-                        Some(WindowIconifyTransition::Iconified),
-                    ),
-                    NativeVisibilityObservation::FocusChanged { focused: true, .. }
-                    | NativeVisibilityObservation::UserInput { .. } => {
-                        (Self::Visible, Some(WindowIconifyTransition::Deiconified))
-                    }
-                    NativeVisibilityObservation::OccludedChanged {
-                        occluded: false, ..
-                    }
-                    | NativeVisibilityObservation::SurfaceResized { .. }
-                    | NativeVisibilityObservation::PositionChanged { .. }
-                    | NativeVisibilityObservation::RedrawRequested { .. } => (
-                        Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
-                        None,
-                    ),
-                }
-            }
-            Self::Iconified(IconifyConfirmation::Confirmed) => {
-                if matches!(observation.is_minimized(), Some(true)) {
-                    return (Self::Iconified(IconifyConfirmation::Confirmed), None);
-                }
-                match observation {
-                    NativeVisibilityObservation::FocusChanged { focused: true, .. }
-                    | NativeVisibilityObservation::UserInput { .. }
-                    | NativeVisibilityObservation::OccludedChanged {
-                        occluded: false, ..
-                    }
-                    | NativeVisibilityObservation::SurfaceResized {
-                        non_empty: true,
-                        is_minimized: Some(false),
-                    }
-                    | NativeVisibilityObservation::PositionChanged {
-                        is_minimized: Some(false),
-                    }
-                    | NativeVisibilityObservation::RedrawRequested {
-                        is_minimized: Some(false),
-                    } => (Self::Visible, Some(WindowIconifyTransition::Deiconified)),
-                    NativeVisibilityObservation::FocusChanged { focused: false, .. }
-                    | NativeVisibilityObservation::OccludedChanged { .. }
-                    | NativeVisibilityObservation::SurfaceResized { .. }
-                    | NativeVisibilityObservation::PositionChanged { .. }
-                    | NativeVisibilityObservation::RedrawRequested { .. } => {
-                        (Self::Iconified(IconifyConfirmation::Confirmed), None)
-                    }
-                }
-            }
-        }
-    }
+pub(super) struct CreatedFrameWindow {
+    pub emacs_frame_id: u64,
+    pub visibility: NativeWindowVisibility,
+    pub os_focused: bool,
 }
 
 /// Per-window state for a top-level GUI frame.
@@ -3079,26 +2880,57 @@ pub(super) fn apply_window_visibility(window: &dyn Window, visibility: WindowVis
 }
 
 impl GuiFrameWindowState {
-    pub(super) fn set_visibility(&mut self, visibility: WindowVisibility) {
-        self.visibility = NativeWindowVisibility::from_requested(visibility);
+    pub(super) fn set_visibility(
+        &mut self,
+        visibility: WindowVisibility,
+    ) -> NativeVisibilityEffects {
+        let (next, effects) = self.visibility.apply_programmatic_request(visibility);
+        self.visibility = next;
         if let Some(window) = self.window() {
             apply_window_visibility(window.as_ref(), visibility);
         }
+        effects
     }
 
     pub(super) fn reconcile_native_visibility(
         &mut self,
         observation: NativeVisibilityObservation,
-    ) -> Option<WindowIconifyTransition> {
-        let (next, transition) = self.visibility.reconcile(observation);
+    ) -> NativeVisibilityEffects {
+        let (next, effects) = self.visibility.reconcile_observation(observation);
         self.visibility = next;
-        if transition == Some(WindowIconifyTransition::Deiconified) {
-            if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-                native.mark_surface_needs_configure();
-            }
-            self.render.mark_dirty();
+        effects
+    }
+
+    /// Refresh swapchain configuration, dirty render state, fullscreen mode,
+    /// and real on-screen outer position when a frame returns to visible
+    /// (matching GNU `src/w32term.c:5830-5905` restoring `left_pos`/`top_pos`
+    /// and `fullscreen = maximized` after iconification).
+    pub(super) fn refresh_surface_and_geometry_after_restore(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+        fullscreen_context: FullscreenObservationContext,
+        refresh: RestoreRefresh,
+    ) {
+        if !refresh.needs_surface_refresh() {
+            return;
         }
-        transition
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            native.mark_surface_needs_configure();
+            native.observe_and_publish_fullscreen(comms, emacs_frame_id, fullscreen_context);
+            if refresh.publishes_position()
+                && self
+                    .visibility
+                    .allows_position_publication(native.window.is_minimized())
+            {
+                native.observe_and_publish_outer_position_with_notify(
+                    comms,
+                    emacs_frame_id,
+                    crate::thread_comm::WindowMoveNotify::PositionOnly,
+                );
+            }
+        }
+        self.render.mark_dirty();
     }
 
     /// Seed pending primary window metadata from [`super::startup::InitialWindowPreparation`]
@@ -3545,12 +3377,10 @@ impl GuiFrameWindowState {
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
-    ) {
+    ) -> NativeVisibilityEffects {
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
             let live_is_minimized = native.window.is_minimized();
-            let (next_visibility, iconify_republish) = self
-                .visibility
-                .adoption_iconify_republish(live_is_minimized);
+            let (next_visibility, effects) = self.visibility.reconcile_adoption(live_is_minimized);
             self.visibility = next_visibility;
             // Re-publish position and insets on adoption even if an earlier
             // pre-adoption observation ran while emacs_frame_id was still 0.
@@ -3560,16 +3390,20 @@ impl GuiFrameWindowState {
             native.last_reported_outer_position = None;
             native.last_reported_frame_insets = None;
             native.seed_published_content_size(emacs_frame_id);
-            if !self.visibility.is_iconified() && live_is_minimized != Some(true) {
+            if self
+                .visibility
+                .allows_position_publication(live_is_minimized)
+            {
                 native.observe_and_publish_initial_outer_position(comms, emacs_frame_id);
             }
             native.seed_or_publish_initial_fullscreen(comms, emacs_frame_id);
             native.observe_and_publish_frame_insets(comms, emacs_frame_id);
-            if let Some(transition) = iconify_republish {
-                comms.send_input(crate::thread_comm::InputEvent::WindowIconifyChanged {
-                    transition,
-                    emacs_frame_id,
-                });
+            effects
+        } else {
+            NativeVisibilityEffects {
+                iconify_transition: None,
+                scheduler_visible: Some(self.visibility.is_scheduler_visible()),
+                restore_refresh: RestoreRefresh::None,
             }
         }
     }
@@ -4459,10 +4293,20 @@ impl GuiFrameWindowManager {
         &mut self,
         emacs_frame_id: u64,
         visibility: WindowVisibility,
-    ) -> bool {
+    ) -> SetVisibilityOutcome {
+        let sched_id = if self.is_primary_frame_id(emacs_frame_id) {
+            self.primary_event_frame_id()
+        } else {
+            emacs_frame_id
+        };
         if let Some(window) = self.get_mut(emacs_frame_id) {
-            window.set_visibility(visibility);
-            return true;
+            let target_fid = window.render.emacs_frame_id;
+            let effects = window.set_visibility(visibility);
+            return SetVisibilityOutcome::Applied {
+                target_fid,
+                sched_id,
+                effects,
+            };
         }
         let mut found = false;
         for pending in self
@@ -4473,7 +4317,11 @@ impl GuiFrameWindowManager {
             pending.visibility = visibility;
             found = true;
         }
-        found
+        if found {
+            SetVisibilityOutcome::PendingCreateUpdated
+        } else {
+            SetVisibilityOutcome::Unknown
+        }
     }
 
     pub(super) fn set_appearance(
@@ -4699,7 +4547,10 @@ impl GuiFrameWindowManager {
 
     /// Process pending window creations. Must be called from the event loop
     /// (requires ActiveEventLoop for window creation).
-    pub fn process_creates(
+    ///
+    /// Returns metadata for each materialized window so the caller can seed
+    /// `FrameCoordinator` visibility and focus eligibility.
+    pub(super) fn process_creates(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
         comms: &crate::thread_comm::RenderComms,
@@ -4707,8 +4558,9 @@ impl GuiFrameWindowManager {
         instance: &wgpu::Instance,
         device: &wgpu::Device,
         adapter: &wgpu::Adapter,
-    ) {
+    ) -> Vec<CreatedFrameWindow> {
         let pending = std::mem::take(&mut self.pending_creates);
+        let mut created = Vec::new();
         #[cfg(target_os = "macos")]
         let refresh_views = !pending.is_empty();
         for req in pending {
@@ -4965,10 +4817,22 @@ impl GuiFrameWindowManager {
                                 emacs_frame_id: req.emacs_frame_id,
                             });
                         }
-                        native
-                            .observe_and_publish_initial_outer_position(comms, req.emacs_frame_id);
+                        if state
+                            .visibility
+                            .allows_position_publication(native.window.is_minimized())
+                        {
+                            native.observe_and_publish_initial_outer_position(
+                                comms,
+                                req.emacs_frame_id,
+                            );
+                        }
                         native.seed_or_publish_initial_fullscreen(comms, req.emacs_frame_id);
                         native.observe_and_publish_frame_insets(comms, req.emacs_frame_id);
+                        created.push(CreatedFrameWindow {
+                            emacs_frame_id: req.emacs_frame_id,
+                            visibility: state.visibility,
+                            os_focused: state.os_focused,
+                        });
                     }
                 }
                 Err(e) => {
@@ -4984,6 +4848,7 @@ impl GuiFrameWindowManager {
         if refresh_views {
             super::macos_quit_redirect::refresh_frame_views(self);
         }
+        created
     }
 
     /// Process pending window destructions, reporting the frames that went
