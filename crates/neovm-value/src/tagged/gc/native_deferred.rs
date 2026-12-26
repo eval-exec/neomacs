@@ -16,7 +16,9 @@
 //! reproduces only the existing explicit drop, with no added close.
 
 use super::TaggedHeap;
-use crate::tagged::header::{EmacsFinalizer, ModuleFunctionObj, SqliteObj, UserPtrObj};
+use crate::tagged::header::{
+    EmacsFinalizer, ModuleFunctionObj, ModuleThreadAffinity, SqliteObj, UserPtrObj,
+};
 
 /// One detached native object waiting for its post-stop reclamation.
 pub(super) enum DeferredNativeReclaim {
@@ -24,11 +26,13 @@ pub(super) enum DeferredNativeReclaim {
         object: *mut UserPtrObj,
         native: *mut std::ffi::c_void,
         finalizer: EmacsFinalizer,
+        affinity: ModuleThreadAffinity,
     },
     ModuleFunction {
         object: *mut ModuleFunctionObj,
         data: *mut std::ffi::c_void,
         finalizer: EmacsFinalizer,
+        affinity: ModuleThreadAffinity,
     },
     Sqlite {
         object: *mut SqliteObj,
@@ -63,6 +67,7 @@ impl PendingNativeDestroys {
                     object,
                     native,
                     finalizer,
+                    affinity,
                 } => {
                     // SAFETY: the stopped sweep detached this initialized
                     // object from every list and transferred its finalizer
@@ -70,7 +75,9 @@ impl PendingNativeDestroys {
                     // excludes heap/TLS/evaluator reentry.
                     unsafe {
                         if let Some(finalizer) = finalizer {
-                            finalizer(native);
+                            crate::tagged::header::module_finalizer::invoke_module_finalizer(
+                                affinity, finalizer, native,
+                            );
                         }
                         drop(Box::from_raw(object));
                     }
@@ -79,12 +86,15 @@ impl PendingNativeDestroys {
                     object,
                     data,
                     finalizer,
+                    affinity,
                 } => {
                     // SAFETY: same ownership transfer as UserPtr; the module
                     // registered this callback for this closure data.
                     unsafe {
                         if let Some(finalizer) = finalizer {
-                            finalizer(data);
+                            crate::tagged::header::module_finalizer::invoke_module_finalizer(
+                                affinity, finalizer, data,
+                            );
                         }
                         drop(Box::from_raw(object));
                     }
@@ -158,11 +168,18 @@ impl TaggedHeap {
             .expect("deferral checked by the caller");
         // SAFETY: the stopped sweep detached this initialized box and the
         // caller checked the deferral mode; the field is exclusively owned.
-        let (native, finalizer) = unsafe { ((*object).ptr, (*object).finalizer.take()) };
+        let (native, finalizer, affinity) = unsafe {
+            (
+                (*object).ptr,
+                (*object).finalizer.take(),
+                (*object).thread_affinity,
+            )
+        };
         pending.push(DeferredNativeReclaim::UserPtr {
             object,
             native,
             finalizer,
+            affinity,
         });
     }
 
@@ -176,11 +193,18 @@ impl TaggedHeap {
             .expect("deferral checked by the caller");
         // SAFETY: as for UserPtr; the module registered the callback for this
         // closure data and the drain owns both.
-        let (data, finalizer) = unsafe { ((*object).data, (*object).finalizer.take()) };
+        let (data, finalizer, affinity) = unsafe {
+            (
+                (*object).data,
+                (*object).finalizer.take(),
+                (*object).thread_affinity,
+            )
+        };
         pending.push(DeferredNativeReclaim::ModuleFunction {
             object,
             data,
             finalizer,
+            affinity,
         });
     }
 

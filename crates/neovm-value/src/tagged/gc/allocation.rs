@@ -1149,10 +1149,32 @@ impl TaggedHeap {
         ptr: *mut std::ffi::c_void,
         finalizer: EmacsFinalizer,
     ) -> TaggedValue {
+        // SAFETY: caller upholds `alloc_user_ptr`'s ownership contract.
+        unsafe {
+            self.alloc_user_ptr_with_affinity(
+                ptr,
+                finalizer,
+                crate::tagged::header::ModuleThreadAffinity::EvaluatorThread,
+            )
+        }
+    }
+
+    /// Allocate a [`UserPtrObj`] with an explicit [`ModuleThreadAffinity`]
+    /// governing which thread invokes `finalizer` on GC sweep.
+    ///
+    /// # Safety
+    /// Same contract as [`Self::alloc_user_ptr`].
+    pub unsafe fn alloc_user_ptr_with_affinity(
+        &mut self,
+        ptr: *mut std::ffi::c_void,
+        finalizer: EmacsFinalizer,
+        thread_affinity: crate::tagged::header::ModuleThreadAffinity,
+    ) -> TaggedValue {
         let obj = Box::new(UserPtrObj {
             header: VecLikeHeader::new(VecLikeType::UserPtr),
             ptr,
             finalizer,
+            thread_affinity,
         });
         let raw = Box::into_raw(obj);
         // SAFETY: newly boxed object has an initialized `VecLikeHeader` and has not been linked yet.

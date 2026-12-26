@@ -35,7 +35,7 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::sync::Arc;
@@ -229,21 +229,85 @@ pub(super) fn classify_module_affinity(
     ModuleThreadAffinity::EvaluatorThread
 }
 
-/// Read the leading Mach-O header/load-command bytes of `path` and return the
-/// first detected [`MacOsMainThreadFramework`], if any.
+/// Read the Mach-O header/load-command bytes of `path` and return the first
+/// detected [`MacOsMainThreadFramework`], if any.
 ///
-/// Bounded to 256 KiB per file (sufficient for fat headers and load commands
-/// of real macOS dylibs/bundles without reading multi-megabyte code sections).
+/// For single-architecture Mach-O images, reads at most 256 KiB from offset 0.
+/// For Universal/Fat binaries (`FAT_MAGIC` / `FAT_MAGIC_64`), reads the fat
+/// architecture table first and then seeks to each architecture slice to apply
+/// a separate 256 KiB header read bound per slice, so framework-linked slices
+/// located past the first 256 KiB of a fat binary are still detected without
+/// reading multi-megabyte code sections.
 pub(super) fn path_detect_macos_main_thread_framework(
     path: &Path,
 ) -> Option<MacOsMainThreadFramework> {
-    const MAX_HEADER_READ: usize = 256 * 1024;
-    let file = File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.take(MAX_HEADER_READ as u64)
-        .read_to_end(&mut bytes)
+    const MAX_SLICE_HEADER_READ: usize = 256 * 1024;
+    let mut file = File::open(path).ok()?;
+    let mut header_prefix = Vec::new();
+    file.by_ref()
+        .take(MAX_SLICE_HEADER_READ as u64)
+        .read_to_end(&mut header_prefix)
         .ok()?;
-    macho_detect_main_thread_framework(&bytes)
+    let container = MachOContainer::parse(&header_prefix)?;
+    match container {
+        MachOContainer::Single => macho_slice_detect_framework(&header_prefix),
+        MachOContainer::Fat32 { nfat } => {
+            let mut slice_buf = Vec::new();
+            for i in 0..nfat {
+                let entry_off = 8usize.saturating_add(i.saturating_mul(20));
+                let slice_off = read_be_u32(&header_prefix, entry_off + 8)? as u64;
+                let slice_size = read_be_u32(&header_prefix, entry_off + 12)? as u64;
+                let read_len = slice_size.min(MAX_SLICE_HEADER_READ as u64);
+                if read_len == 0 {
+                    continue;
+                }
+                slice_buf.clear();
+                if file.seek(SeekFrom::Start(slice_off)).is_err() {
+                    continue;
+                }
+                if file
+                    .by_ref()
+                    .take(read_len)
+                    .read_to_end(&mut slice_buf)
+                    .is_err()
+                {
+                    continue;
+                }
+                if let Some(fw) = macho_slice_detect_framework(&slice_buf) {
+                    return Some(fw);
+                }
+            }
+            None
+        }
+        MachOContainer::Fat64 { nfat } => {
+            let mut slice_buf = Vec::new();
+            for i in 0..nfat {
+                let entry_off = 8usize.saturating_add(i.saturating_mul(32));
+                let slice_off = read_be_u64(&header_prefix, entry_off + 8)?;
+                let slice_size = read_be_u64(&header_prefix, entry_off + 16)?;
+                let read_len = slice_size.min(MAX_SLICE_HEADER_READ as u64);
+                if read_len == 0 {
+                    continue;
+                }
+                slice_buf.clear();
+                if file.seek(SeekFrom::Start(slice_off)).is_err() {
+                    continue;
+                }
+                if file
+                    .by_ref()
+                    .take(read_len)
+                    .read_to_end(&mut slice_buf)
+                    .is_err()
+                {
+                    continue;
+                }
+                if let Some(fw) = macho_slice_detect_framework(&slice_buf) {
+                    return Some(fw);
+                }
+            }
+            None
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,6 +331,21 @@ enum MachOContainer {
     Fat32 { nfat: usize },
     Fat64 { nfat: usize },
     Single,
+}
+
+impl MachOContainer {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let magic_be = read_be_u32(bytes, 0)?;
+        Some(match magic_be {
+            FAT_MAGIC => Self::Fat32 {
+                nfat: (read_be_u32(bytes, 4)? as usize).min(64),
+            },
+            FAT_MAGIC_64 => Self::Fat64 {
+                nfat: (read_be_u32(bytes, 4)? as usize).min(64),
+            },
+            _ => Self::Single,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,17 +425,9 @@ fn read_be_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 /// Inspect a Mach-O single-architecture image or Universal/Fat binary and
 /// return the first [`MacOsMainThreadFramework`] referenced by any dylib load
 /// command, if any.
+#[cfg(test)]
 pub(crate) fn macho_detect_main_thread_framework(bytes: &[u8]) -> Option<MacOsMainThreadFramework> {
-    let magic_be = read_be_u32(bytes, 0)?;
-    let container = match magic_be {
-        FAT_MAGIC => MachOContainer::Fat32 {
-            nfat: (read_be_u32(bytes, 4)? as usize).min(64),
-        },
-        FAT_MAGIC_64 => MachOContainer::Fat64 {
-            nfat: (read_be_u32(bytes, 4)? as usize).min(64),
-        },
-        _ => MachOContainer::Single,
-    };
+    let container = MachOContainer::parse(bytes)?;
 
     match container {
         MachOContainer::Fat32 { nfat } => {
@@ -864,5 +935,31 @@ mod tests {
             Some(ModuleThreadAffinity::MainThreadCooperative)
         );
         assert_eq!(parsed.matches_path("/tmp/libvterm.dylib"), None);
+    }
+
+    #[test]
+    fn macho_path_detects_framework_slice_beyond_256kib_prefix() {
+        let mut large_cpu_slice = build_macho64_le(&[(
+            MachOLoadCommand::LC_LOAD_DYLIB,
+            "/usr/lib/libSystem.B.dylib",
+        )]);
+        // Pad the first architecture slice past the 256 KiB per-slice header bound
+        // so the second slice starts at offset > 300 KiB.
+        large_cpu_slice.resize(300 * 1024, 0);
+
+        let webkit_slice = build_macho64_le(&[(
+            MachOLoadCommand::LC_LOAD_DYLIB,
+            "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit",
+        )]);
+
+        let fat = build_fat_macho(&[large_cpu_slice, webkit_slice]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file_path = dir.path().join("universal_webkit.dylib");
+        std::fs::write(&file_path, &fat).expect("write universal macho");
+
+        assert_eq!(
+            path_detect_macos_main_thread_framework(&file_path),
+            Some(MacOsMainThreadFramework::WebKit)
+        );
     }
 }

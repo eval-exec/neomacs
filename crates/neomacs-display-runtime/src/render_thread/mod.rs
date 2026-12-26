@@ -28,6 +28,8 @@ mod input;
 mod input_backpressure_test;
 mod lifecycle;
 #[cfg(target_os = "macos")]
+pub mod macos_main_thread;
+#[cfg(target_os = "macos")]
 mod macos_menu_bar;
 #[cfg(any(target_os = "macos", test))]
 mod macos_menu_bar_slots;

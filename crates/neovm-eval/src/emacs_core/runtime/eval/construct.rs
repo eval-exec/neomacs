@@ -721,6 +721,8 @@ impl Context {
             Value::make_string(super::super::lread::module_file_suffix()),
         );
         obarray.make_special("module-file-suffix");
+        obarray.seed_value("neomacs-main-thread-modules", Value::NIL);
+        obarray.make_special("neomacs-main-thread-modules");
         obarray.seed_value(
             "dynamic-library-suffixes",
             Value::list(

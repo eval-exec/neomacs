@@ -2168,10 +2168,29 @@ fn render_fullscreen_mode(fullscreen: FrameFullscreen) -> WindowFullscreenMode {
 struct RenderLoopMainThreadExecutor {
     cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
     render_waker: GuiEventLoopWaker,
+    render_state: SharedImageRenderState,
 }
 
 impl neomacs_display_protocol::MainThreadExecutor for RenderLoopMainThreadExecutor {
     fn dispatch(&self, task: neomacs_display_protocol::MainThreadTask) -> Result<(), String> {
+        if self.render_state.renderer_exited() {
+            return Err("render thread has already exited".to_owned());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // Outside blocking `cmd_rx` modal holds (like `menuNeedsUpdate:`),
+            // schedule on macOS's GCD main queue so the task executes on OS
+            // Thread 0 *between* `winit` callbacks when `EventHandler` is
+            // unborrowed — allowing `MacOsRunLoopPump` to deliver native AppKit
+            // keyboard/mouse events for `read-event`/minibuffer prompts without
+            // hitting winit's re-entrancy panic.
+            if !neomacs_display_runtime::render_thread::macos_main_thread::in_cmd_rx_hold() {
+                neomacs_display_runtime::render_thread::macos_main_thread::dispatch_on_macos_main_runloop(
+                    task,
+                );
+                return Ok(());
+            }
+        }
         self.cmd_tx
             .send(RenderCommand::Lifecycle(
                 LifecycleCommand::RunMainThreadTask(task),
@@ -2182,10 +2201,56 @@ impl neomacs_display_protocol::MainThreadExecutor for RenderLoopMainThreadExecut
     }
 
     fn wake_pump(&self) {
+        #[cfg(target_os = "macos")]
+        {
+            neomacs_display_runtime::render_thread::macos_main_thread::wake_macos_main_runloop();
+        }
         let _ = self.cmd_tx.try_send(RenderCommand::Lifecycle(
             LifecycleCommand::WakeMainThreadPump,
         ));
         self.render_waker.wake();
+    }
+}
+
+/// Bridges `neovm-value`'s GC finalizer dispatch hook onto the GUI
+/// `MainThreadExecutor` so `MainThreadCooperative` `UserPtrObj` and
+/// `ModuleFunctionObj` finalizers release AppKit/WebKit objects on OS Thread 0.
+struct GuiMainThreadFinalizerDispatcher {
+    executor: Arc<RenderLoopMainThreadExecutor>,
+}
+
+impl neovm_core::MainThreadFinalizerDispatcher for GuiMainThreadFinalizerDispatcher {
+    unsafe fn dispatch_finalizer(
+        &self,
+        finalizer: unsafe extern "C" fn(*mut std::ffi::c_void),
+        data: *mut std::ffi::c_void,
+    ) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            if neomacs_display_runtime::render_thread::macos_main_thread::is_os_main_thread() {
+                // SAFETY: already on OS Thread 0; caller upholds finalizer validity.
+                unsafe { finalizer(data) };
+                return true;
+            }
+        }
+        let data_addr = data as usize;
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let task = neomacs_display_protocol::MainThreadTask::new(move |_| {
+            // SAFETY: `data_addr` carries the exact pointer handed to this
+            // finalizer; per GNU `emacs-module.h`, `emacs_finalizer` cannot
+            // re-enter `emacs_env` or GC.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                finalizer(data_addr as *mut std::ffi::c_void);
+            }));
+            let _ = done_tx.send(());
+        });
+        if neomacs_display_protocol::MainThreadExecutor::dispatch(self.executor.as_ref(), task)
+            .is_err()
+        {
+            return false;
+        }
+        let _ = done_rx.recv();
+        true
     }
 }
 
@@ -2200,6 +2265,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         Some(Arc::new(RenderLoopMainThreadExecutor {
             cmd_tx: self.cmd_tx.clone(),
             render_waker,
+            render_state: self.image_catalog.render_state().clone(),
         }))
     }
 
@@ -6402,6 +6468,18 @@ fn run_gui_evaluator_worker(
         &gui_image_metadata,
         shared_terminals,
         GuiHostInstall::Startup,
+    );
+    // Keep MainThreadCooperative module finalizers (`user_ptr` and
+    // `module_function`) dispatched onto OS Thread 0 for the full GUI worker
+    // lifetime, restoring the previous hook automatically on exit/unwind.
+    let _main_thread_finalizer_guard = neovm_core::install_main_thread_finalizer_dispatcher(
+        Arc::new(GuiMainThreadFinalizerDispatcher {
+            executor: Arc::new(RenderLoopMainThreadExecutor {
+                cmd_tx: emacs_comms.cmd_tx.clone(),
+                render_waker: render_waker.clone(),
+                render_state: gui_image_metadata.clone(),
+            }),
+        }),
     );
     let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
     let secondary_input_tx = input;

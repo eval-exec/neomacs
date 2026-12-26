@@ -1654,10 +1654,12 @@ unsafe extern "C" fn module_make_user_ptr(
         if !unsafe { module_function_begin(env) } {
             return std::ptr::null_mut();
         }
+        // SAFETY: `module_function_begin(env)` confirmed `env` and `private_members` are live.
+        let affinity = unsafe { (*(*env).private_members).affinity };
         let alloc = |h: &mut neovm_value::tagged::gc::TaggedHeap| {
             // SAFETY: the emacs-module ABI gives `fin` ownership of `ptr`.
             // This `unsafe extern "C"` entry is that contract.
-            unsafe { h.alloc_user_ptr(ptr, fin) }
+            unsafe { h.alloc_user_ptr_with_affinity(ptr, fin, affinity) }
         };
         // SAFETY: the module ABI runs this FFI entry on the evaluator thread that
         // owns the installed heap; pure allocation (`alloc_user_ptr`) never
@@ -1784,6 +1786,10 @@ unsafe extern "C" fn module_set_user_finalizer(
             unsafe {
                 let up = veclike_ptr as *mut UserPtrObj;
                 (*up).finalizer = fin;
+                if (*(*env).private_members).affinity == ModuleThreadAffinity::MainThreadCooperative
+                {
+                    (*up).thread_affinity = ModuleThreadAffinity::MainThreadCooperative;
+                }
             }
             return;
         }
@@ -2284,6 +2290,10 @@ unsafe extern "C" fn module_set_function_finalizer(
             unsafe {
                 let mf = veclike_ptr as *mut ModuleFunctionObj;
                 (*mf).finalizer = fin;
+                if (*(*env).private_members).affinity == ModuleThreadAffinity::MainThreadCooperative
+                {
+                    (*mf).thread_affinity = ModuleThreadAffinity::MainThreadCooperative;
+                }
             }
             return;
         }
@@ -2672,7 +2682,37 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
     // Unix); `path_str` is a display form used only for error text and the
     // already-loaded registry key (module paths are ASCII in practice).
     let path_str = path.display().to_string();
-    let lib = ModuleLibrary::open(&path).map_err(|err| {
+    // Classify affinity BEFORE `ModuleLibrary::open` (`dlopen`) so native
+    // `__attribute__((constructor))`, C++ static initializers, and Objective-C
+    // `+load` methods in AppKit/WebKit modules also run on OS Thread 0.
+    let affinity = main_thread::classify_module_affinity(ctx, &path, &path_str);
+    let main_executor = (affinity == ModuleThreadAffinity::MainThreadCooperative)
+        .then(|| {
+            ctx.local_display_host_ref()
+                .and_then(|host| host.main_thread_executor())
+        })
+        .flatten();
+    let open_result = if let Some(executor) = main_executor.as_ref() {
+        let open_path = path.clone();
+        match main_thread::run_on_main_thread_cooperative(
+            std::sync::Arc::clone(executor),
+            move || ModuleLibrary::open(&open_path),
+        ) {
+            main_thread::MainThreadCallOutcome::Returned(result) => result,
+            main_thread::MainThreadCallOutcome::Panicked(payload) => {
+                return Err(module_panic_flow(payload));
+            }
+            main_thread::MainThreadCallOutcome::HostUnavailable(err) => {
+                return Err(signal(
+                    LispCondition::ModuleOpenFailed,
+                    vec![Value::string(&path_str), Value::string(err)],
+                ));
+            }
+        }
+    } else {
+        ModuleLibrary::open(&path)
+    };
+    let lib = open_result.map_err(|err| {
         signal(
             LispCondition::ModuleOpenFailed,
             vec![Value::string(&path_str), Value::string(err.loader_detail())],
@@ -2704,13 +2744,6 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
         })?;
     let init_fn_ptr: EmacsInitFn = *init_fn;
 
-    let affinity = main_thread::classify_module_affinity(ctx, &path, &path_str);
-    let main_executor = (affinity == ModuleThreadAffinity::MainThreadCooperative)
-        .then(|| {
-            ctx.local_display_host_ref()
-                .and_then(|host| host.main_thread_executor())
-        })
-        .flatten();
     let mut env_priv = emacs_env_private::new_boxed_with_affinity(affinity);
     let env_priv_ptr: *mut emacs_env_private = &mut *env_priv;
 

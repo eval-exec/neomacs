@@ -2111,7 +2111,13 @@ impl TaggedHeap {
                                 // ownership-ending invocation. EmacsFinalizer's
                                 // GNU contract excludes heap/TLS/env reentry;
                                 // the collector's protected loan remains live.
-                                unsafe { fin((*up).ptr) };
+                                unsafe {
+                                    crate::tagged::header::module_finalizer::invoke_module_finalizer(
+                                        (*up).thread_affinity,
+                                        fin,
+                                        (*up).ptr,
+                                    );
+                                }
                             }
                         }
                         // SAFETY: UserPtrObj has no custom destructor and owns
@@ -2135,7 +2141,13 @@ impl TaggedHeap {
                                 // this closure data; explicit reclaim ends it.
                                 // Its EmacsFinalizer contract excludes heap/TLS/
                                 // env reentry while this sweep loan is live.
-                                unsafe { fin((*mf).data) };
+                                unsafe {
+                                    crate::tagged::header::module_finalizer::invoke_module_finalizer(
+                                        (*mf).thread_affinity,
+                                        fin,
+                                        (*mf).data,
+                                    );
+                                }
                             }
                         }
                         // SAFETY: this object only owns its inert Rust identity;
