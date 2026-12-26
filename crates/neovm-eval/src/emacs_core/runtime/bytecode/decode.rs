@@ -13,6 +13,7 @@ use super::chunk::GnuByteOffsetMapEntry;
 use super::opcode::Op;
 use neovm_value::intern::{SymId, intern};
 pub(crate) use neovm_value::tagged::bytecode::decode_data::StackProof;
+use neovm_value::tagged::bytecode::opcode::ObsoleteOp;
 use neovm_value::value::{Value, ValueKind};
 
 /// Errors that can occur during GNU bytecode decoding.
@@ -20,31 +21,31 @@ use neovm_value::value::{Value, ValueKind};
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum DecodeError {
-    /// Unknown or unimplemented opcode byte.
-    UnknownOpcode(u8, usize),
     /// Premature end of bytecode stream while reading operand.
     UnexpectedEnd(usize),
+    /// A byte string of this many bytes, longer than byte offsets are stored
+    /// in (`u32`).
+    TooLong(usize),
     /// Jump target byte offset not found in the offset map.
     InvalidJumpTarget {
         target_byte_offset: usize,
         source_byte_offset: usize,
     },
-    /// Obsolete opcode that should not appear in modern .elc files.
-    ObsoleteOpcode(u8, usize),
 }
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DecodeError::UnknownOpcode(byte, off) => {
-                write!(
-                    f,
-                    "unknown GNU opcode 0x{:02X} at byte offset {}",
-                    byte, off
-                )
-            }
             DecodeError::UnexpectedEnd(off) => {
                 write!(f, "unexpected end of bytecode at offset {}", off)
+            }
+            DecodeError::TooLong(len) => {
+                write!(
+                    f,
+                    "bytecode of {} bytes is longer than {} bytes",
+                    len,
+                    u32::MAX
+                )
             }
             DecodeError::InvalidJumpTarget {
                 target_byte_offset,
@@ -54,13 +55,6 @@ impl fmt::Display for DecodeError {
                     f,
                     "jump target byte offset {} not found (from instruction at byte {})",
                     target_byte_offset, source_byte_offset
-                )
-            }
-            DecodeError::ObsoleteOpcode(byte, off) => {
-                write!(
-                    f,
-                    "obsolete GNU opcode 0x{:02X} at byte offset {}",
-                    byte, off
                 )
             }
         }
@@ -249,6 +243,7 @@ pub(crate) fn opcode_min_operands(op: &Op) -> usize {
         | Op::Goto(_)
         | Op::Return
         | Op::TrapOutOfRangeConstant(_)
+        | Op::InvalidOpcode { .. }
         | Op::Unbind(_)
         | Op::PopHandler
         | Op::SaveCurrentBuffer
@@ -287,6 +282,7 @@ pub(crate) fn opcode_min_operands(op: &Op) -> usize {
         | Op::PushCatch(_)
         | Op::PushConditionCaseRaw(_) => 1,
         Op::StackRef(n) | Op::StackSet(n) => *n as usize + 1,
+        Op::Obsolete(op) => op.operands(),
         Op::DiscardN(raw) => {
             let n = (*raw & 0x7F) as usize;
             if n == 0 {
@@ -511,7 +507,7 @@ pub(crate) fn verify_stack_effects_with_tables(
                 }
                 (2, -2)
             }
-            Op::Return | Op::Throw | Op::TrapOutOfRangeConstant(_) => {
+            Op::Return | Op::Throw | Op::TrapOutOfRangeConstant(_) | Op::InvalidOpcode { .. } => {
                 // Terminal ops do not fall through. Throw still consumes two
                 // operands; accepting it at a shallower depth would certify a
                 // body the verified driver then pops below the frame.
@@ -576,6 +572,7 @@ pub(crate) fn verify_stack_effects_with_tables(
             Op::Aset | Op::Put | Op::Substring => (3, -2),
             Op::List(n) | Op::Concat(n) => (*n as usize, 1 - (*n as isize)),
             Op::SaveCurrentBuffer | Op::SaveExcursion | Op::SaveRestriction => (0, 0),
+            Op::Obsolete(op) => (op.operands(), op.stack_delta()),
             Op::PushCatch(target) | Op::PushConditionCaseRaw(target) => {
                 if depth < 1 {
                     return None;
@@ -725,98 +722,98 @@ struct JumpPatch {
     source_byte: usize,
 }
 
-/// All inline builtin symbols referenced by GNU bytecode opcodes (0140..0177
-/// plus `set-marker`, `match-beginning`, `match-end`, `upcase`, `downcase`,
-/// `insert`). Cached once in a fixed array so deferred decoding resolves each
-/// `SymId` in O(1) without touching the global interner `RwLock`.
-#[derive(Clone, Copy, Debug)]
+/// The functions GNU bytecode opcodes call by name: the buffer and point
+/// opcodes 0140..0177 plus `set-marker`, `match-beginning`, `match-end`,
+/// `upcase`, `downcase` and `insert` (src/bytecode.c).  Each symbol is
+/// cached once in a fixed array, so deferred decoding resolves its `SymId` in
+/// O(1) without touching the global interner `RwLock`.
+///
+/// All but one are primitives GNU runs directly, bypassing the function
+/// cell.  `InteractiveP` is the exception: `Binteractive_p` is
+/// `call0 (Qinteractive_p)` (bytecode.c:1485), a call of the Lisp function
+/// lisp/subr.el defines, so it goes through the function cell.  The VM's
+/// `CallBuiltinSym` dispatch does exactly that for a name that has no
+/// primitive.
+#[derive(Clone, Copy, Debug, strum::EnumCount, strum::IntoStaticStr, strum::VariantArray)]
 #[repr(usize)]
 enum GnuInlineBuiltin {
-    Point = 0,
-    ObsoleteMark,
+    #[strum(serialize = "point")]
+    Point,
+    #[strum(serialize = "goto-char")]
     GotoChar,
+    #[strum(serialize = "insert")]
     Insert,
+    #[strum(serialize = "point-max")]
     PointMax,
+    #[strum(serialize = "point-min")]
     PointMin,
+    #[strum(serialize = "char-after")]
     CharAfter,
+    #[strum(serialize = "following-char")]
     FollowingChar,
+    #[strum(serialize = "preceding-char")]
     PrecedingChar,
+    #[strum(serialize = "current-column")]
     CurrentColumn,
+    #[strum(serialize = "indent-to")]
     IndentTo,
-    ObsoleteScanBuffer,
+    #[strum(serialize = "eolp")]
     Eolp,
+    #[strum(serialize = "eobp")]
     Eobp,
+    #[strum(serialize = "bolp")]
     Bolp,
+    #[strum(serialize = "bobp")]
     Bobp,
+    #[strum(serialize = "current-buffer")]
     CurrentBuffer,
+    #[strum(serialize = "set-buffer")]
     SetBuffer,
-    ObsoleteInteractiveP,
-    ObsoleteForwardChar,
+    #[strum(serialize = "interactive-p")]
+    InteractiveP,
+    #[strum(serialize = "forward-char")]
     ForwardChar,
+    #[strum(serialize = "forward-word")]
     ForwardWord,
+    #[strum(serialize = "skip-chars-forward")]
     SkipCharsForward,
+    #[strum(serialize = "skip-chars-backward")]
     SkipCharsBackward,
+    #[strum(serialize = "forward-line")]
     ForwardLine,
+    #[strum(serialize = "char-syntax")]
     CharSyntax,
+    #[strum(serialize = "buffer-substring")]
     BufferSubstring,
+    #[strum(serialize = "delete-region")]
     DeleteRegion,
+    #[strum(serialize = "narrow-to-region")]
     NarrowToRegion,
+    #[strum(serialize = "widen")]
     Widen,
+    #[strum(serialize = "end-of-line")]
     EndOfLine,
+    #[strum(serialize = "set-marker")]
     SetMarker,
+    #[strum(serialize = "match-beginning")]
     MatchBeginning,
+    #[strum(serialize = "match-end")]
     MatchEnd,
+    #[strum(serialize = "upcase")]
     Upcase,
+    #[strum(serialize = "downcase")]
     Downcase,
 }
 
 impl GnuInlineBuiltin {
-    const COUNT: usize = 36;
-
-    const NAMES: [&'static str; Self::COUNT] = [
-        "point",
-        "%%obsolete-mark",
-        "goto-char",
-        "insert",
-        "point-max",
-        "point-min",
-        "char-after",
-        "following-char",
-        "preceding-char",
-        "current-column",
-        "indent-to",
-        "%%obsolete-scan-buffer",
-        "eolp",
-        "eobp",
-        "bolp",
-        "bobp",
-        "current-buffer",
-        "set-buffer",
-        "%%obsolete-interactive-p",
-        "%%obsolete-forward-char",
-        "forward-char",
-        "forward-word",
-        "skip-chars-forward",
-        "skip-chars-backward",
-        "forward-line",
-        "char-syntax",
-        "buffer-substring",
-        "delete-region",
-        "narrow-to-region",
-        "widen",
-        "end-of-line",
-        "set-marker",
-        "match-beginning",
-        "match-end",
-        "upcase",
-        "downcase",
-    ];
-
     #[inline]
     fn sym_id(self) -> SymId {
+        use strum::{EnumCount, VariantArray};
         static IDS: std::sync::OnceLock<[SymId; GnuInlineBuiltin::COUNT]> =
             std::sync::OnceLock::new();
-        let table = IDS.get_or_init(|| std::array::from_fn(|i| intern(Self::NAMES[i])));
+        let table = IDS.get_or_init(|| {
+            std::array::from_fn(|i| intern(<&'static str>::from(Self::VARIANTS[i])))
+        });
         table[self as usize]
     }
 }
@@ -884,13 +881,18 @@ trait DecodeSink {
 }
 
 /// Walk `bytecodes` once, instruction by instruction, reporting each to
-/// `sink`. Fails on the first undecodable instruction: an unknown or
-/// obsolete opcode, or an operand past the end.
+/// `sink`. Fails on the first undecodable instruction, an operand past the
+/// end. A byte GNU has no opcode for is not undecodable: it decodes to
+/// [`Op::InvalidOpcode`], which signals only if it runs, as in GNU.
 #[inline]
 fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<(), DecodeError> {
     let mut pos: usize = 0;
     let mut instr_idx: usize = 0;
     let len = bytecodes.len();
+    // Byte offsets are stored as `u32` (`InstrStarts`, `Op::InvalidOpcode`).
+    if u32::try_from(len).is_err() {
+        return Err(DecodeError::TooLong(len));
+    }
 
     while pos < len {
         let byte_offset = pos;
@@ -905,7 +907,10 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
             // -- Immediate-arg groups (8 bytes each) --
 
             // 0-7: stack-ref
-            0..=5 => sink.op(Op::StackRef(byte as u16)),
+            // 0 is `Bstack_ref` with offset 0, which GNU never emits (it uses
+            // `Bdup`) and runs as `insn_default` (bytecode.c:1687-1693).
+            0 => sink.op(invalid_opcode(byte, byte_offset)),
+            1..=5 => sink.op(Op::StackRef(byte as u16)),
             6 => {
                 let arg = fetch1(bytecodes, &mut pos, byte_offset)?;
                 sink.op(Op::StackRef(arg as u16));
@@ -983,11 +988,8 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
                 sink.jump(JumpKind::PushCatch, target, byte_offset);
             }
 
-            // 51-55: reserved/unused
-            51..=55 => {
-                // Treat as unknown but skip gracefully
-                return Err(DecodeError::UnknownOpcode(byte, byte_offset));
-            }
+            // 51-55 (063-067): no GNU opcode.
+            51..=55 => sink.op(invalid_opcode(byte, byte_offset)),
 
             56 => sink.op(Op::Nth),
             57 => sink.op(Op::Symbolp),
@@ -1042,18 +1044,15 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
             // the original pool end when the caller supplied a
             // truncated pool (observed with cl-generic dispatch
             // lambdas sharing a bytecode template).
-            96..=127 => {
-                if byte == 114 {
-                    sink.op(Op::SaveCurrentBuffer);
-                } else {
-                    let (builtin, arg_count) = buffer_op_info(byte);
-                    sink.builtin(builtin, arg_count);
-                }
-            }
+            96..=127 => match BufferOpcode::decode(byte) {
+                BufferOpcode::Inline(builtin, arg_count) => sink.builtin(builtin, arg_count),
+                BufferOpcode::SaveCurrentBuffer => sink.op(Op::SaveCurrentBuffer),
+                BufferOpcode::Unused => sink.op(invalid_opcode(byte, byte_offset)),
+            },
 
             // 128: unused in GNU Emacs. `byte-constant2` starts at 129 and
             // single-byte constants are encoded as 192..=255.
-            128 => return Err(DecodeError::UnknownOpcode(byte, byte_offset)),
+            128 => sink.op(invalid_opcode(byte, byte_offset)),
 
             // 129: constant2 with 2-byte index
             129 => {
@@ -1107,19 +1106,19 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
                 sink.op(Op::SaveRestriction);
             }
 
-            // 141: obsolete (was catch before Emacs 25)
-            141 => return Err(DecodeError::ObsoleteOpcode(byte, byte_offset)),
+            141 => sink.op(Op::Obsolete(ObsoleteOp::Catch)),
 
             142 => {
                 // unwind-protect: GNU pops cleanup fn from TOS (no operand)
                 sink.op(Op::UnwindProtectPop);
             }
 
-            // 143, 144, 145: obsolete
-            143..=145 => return Err(DecodeError::ObsoleteOpcode(byte, byte_offset)),
+            143 => sink.op(Op::Obsolete(ObsoleteOp::ConditionCase)),
+            144 => sink.op(Op::Obsolete(ObsoleteOp::TempOutputBufferSetup)),
+            145 => sink.op(Op::Obsolete(ObsoleteOp::TempOutputBufferShow)),
 
-            // 146: unused
-            146 => return Err(DecodeError::UnknownOpcode(byte, byte_offset)),
+            // 146 (0222): no GNU opcode.
+            146 => sink.op(invalid_opcode(byte, byte_offset)),
 
             147 => {
                 // set-marker (GNU bytecode.c Bset_marker, inline dispatch)
@@ -1161,7 +1160,7 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
             168 => sink.op(Op::Integerp),
 
             // 169-174: unused/reserved in modern Emacs
-            169..=174 => return Err(DecodeError::UnknownOpcode(byte, byte_offset)),
+            169..=174 => sink.op(invalid_opcode(byte, byte_offset)),
 
             175 => {
                 // listN: 1-byte count
@@ -1190,7 +1189,7 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
             }
 
             // 180-181: unused/reserved
-            180..=181 => return Err(DecodeError::UnknownOpcode(byte, byte_offset)),
+            180..=181 => sink.op(invalid_opcode(byte, byte_offset)),
 
             182 => {
                 // discardN: 1-byte (high bit = preserve TOS)
@@ -1201,7 +1200,7 @@ fn walk_gnu_bytecode<S: DecodeSink>(bytecodes: &[u8], sink: &mut S) -> Result<()
             183 => sink.op(Op::Switch),
 
             // 184-191: unused/reserved
-            184..=191 => return Err(DecodeError::UnknownOpcode(byte, byte_offset)),
+            184..=191 => sink.op(invalid_opcode(byte, byte_offset)),
 
             // 192-255: constant with 6-bit immediate
             192..=255 => {
@@ -1411,6 +1410,17 @@ fn patch_jumps(
 
 // --- Helper functions ---
 
+/// The op for a byte GNU's `exec_byte_code` has no case for: it decodes, and
+/// signals "Invalid byte opcode" only if it runs (bytecode.c:1687-1693).
+fn invalid_opcode(opcode: u8, byte_offset: usize) -> Op {
+    Op::InvalidOpcode {
+        opcode,
+        // Lossless: `walk_gnu_bytecode` rejects a byte string longer than
+        // `u32::MAX` bytes before it reports any instruction.
+        byte_offset: byte_offset as u32,
+    }
+}
+
 /// Fetch a 1-byte operand.
 fn fetch1(bytecodes: &[u8], pos: &mut usize, byte_offset: usize) -> Result<u8, DecodeError> {
     if *pos >= bytecodes.len() {
@@ -1448,42 +1458,57 @@ fn add_or_find_symbol(constants: &mut Vec<Value>, name: &str) -> u16 {
     idx
 }
 
-/// Map buffer/point opcode byte (96-127) to (cached inline builtin, arg count).
-const fn buffer_op_info(byte: u8) -> (GnuInlineBuiltin, u8) {
-    match byte {
-        96 => (GnuInlineBuiltin::Point, 0),
-        97 => (GnuInlineBuiltin::ObsoleteMark, 0), // obsolete
-        98 => (GnuInlineBuiltin::GotoChar, 1),
-        99 => (GnuInlineBuiltin::Insert, 1),
-        100 => (GnuInlineBuiltin::PointMax, 0),
-        101 => (GnuInlineBuiltin::PointMin, 0),
-        102 => (GnuInlineBuiltin::CharAfter, 1),
-        103 => (GnuInlineBuiltin::FollowingChar, 0),
-        104 => (GnuInlineBuiltin::PrecedingChar, 0),
-        105 => (GnuInlineBuiltin::CurrentColumn, 0),
-        106 => (GnuInlineBuiltin::IndentTo, 1),
-        107 => (GnuInlineBuiltin::ObsoleteScanBuffer, 0), // obsolete
-        108 => (GnuInlineBuiltin::Eolp, 0),
-        109 => (GnuInlineBuiltin::Eobp, 0),
-        110 => (GnuInlineBuiltin::Bolp, 0),
-        111 => (GnuInlineBuiltin::Bobp, 0),
-        112 => (GnuInlineBuiltin::CurrentBuffer, 0),
-        113 => (GnuInlineBuiltin::SetBuffer, 1),
-        114 => unreachable!(),
-        115 => (GnuInlineBuiltin::ObsoleteInteractiveP, 0), // obsolete
-        116 => (GnuInlineBuiltin::ObsoleteForwardChar, 0),  // obsolete
-        117 => (GnuInlineBuiltin::ForwardChar, 1),
-        118 => (GnuInlineBuiltin::ForwardWord, 1),
-        119 => (GnuInlineBuiltin::SkipCharsForward, 2),
-        120 => (GnuInlineBuiltin::SkipCharsBackward, 2),
-        121 => (GnuInlineBuiltin::ForwardLine, 1),
-        122 => (GnuInlineBuiltin::CharSyntax, 1),
-        123 => (GnuInlineBuiltin::BufferSubstring, 2),
-        124 => (GnuInlineBuiltin::DeleteRegion, 2),
-        125 => (GnuInlineBuiltin::NarrowToRegion, 2),
-        126 => (GnuInlineBuiltin::Widen, 0),
-        127 => (GnuInlineBuiltin::EndOfLine, 1),
-        _ => unreachable!(),
+/// What a buffer/point opcode byte (0140..0177, 96..=127) does, as GNU's
+/// `exec_byte_code` defines it (src/bytecode.c:166-197, 935-942, 1412-1545).
+#[derive(Clone, Copy, Debug)]
+enum BufferOpcode {
+    /// Call `.0` with `.1` arguments from the stack.
+    Inline(GnuInlineBuiltin, u8),
+    /// `Bsave_current_buffer` (0162), and its pre-Emacs-20 alias
+    /// `Bsave_current_buffer_OBSOLETE` (0141), which GNU still runs.
+    SaveCurrentBuffer,
+    /// 0153 (`Bscan_buffer` in v17) and 0163 (`Bset_mark` in v17): no
+    /// `CASE`, so GNU's interpreter signals "Invalid byte opcode".
+    Unused,
+}
+
+impl BufferOpcode {
+    const fn decode(byte: u8) -> Self {
+        use GnuInlineBuiltin as B;
+        let (builtin, arg_count) = match byte {
+            96 => (B::Point, 0),
+            97 | 114 => return Self::SaveCurrentBuffer,
+            98 => (B::GotoChar, 1),
+            99 => (B::Insert, 1),
+            100 => (B::PointMax, 0),
+            101 => (B::PointMin, 0),
+            102 => (B::CharAfter, 1),
+            103 => (B::FollowingChar, 0),
+            104 => (B::PrecedingChar, 0),
+            105 => (B::CurrentColumn, 0),
+            106 => (B::IndentTo, 1),
+            107 | 115 => return Self::Unused,
+            108 => (B::Eolp, 0),
+            109 => (B::Eobp, 0),
+            110 => (B::Bolp, 0),
+            111 => (B::Bobp, 0),
+            112 => (B::CurrentBuffer, 0),
+            113 => (B::SetBuffer, 1),
+            116 => (B::InteractiveP, 0),
+            117 => (B::ForwardChar, 1),
+            118 => (B::ForwardWord, 1),
+            119 => (B::SkipCharsForward, 2),
+            120 => (B::SkipCharsBackward, 2),
+            121 => (B::ForwardLine, 1),
+            122 => (B::CharSyntax, 1),
+            123 => (B::BufferSubstring, 2),
+            124 => (B::DeleteRegion, 2),
+            125 => (B::NarrowToRegion, 2),
+            126 => (B::Widen, 0),
+            127 => (B::EndOfLine, 1),
+            _ => unreachable!(),
+        };
+        Self::Inline(builtin, arg_count)
     }
 }
 

@@ -266,7 +266,9 @@ fn op_is_inlinable(op: &Op, feedback: NumericFeedback) -> bool {
         | Op::MakeClosure(..)
         | Op::CallBuiltin(..)
         | Op::CallBuiltinSym(..)
-        | Op::TrapOutOfRangeConstant(..) => false,
+        | Op::TrapOutOfRangeConstant(..)
+        | Op::Obsolete(..)
+        | Op::InvalidOpcode { .. } => false,
     }
 }
 

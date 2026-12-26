@@ -506,6 +506,15 @@ impl Context {
                     NativeUnwindAction::RestoreKboardConfiguration { was } => {
                         self.restore_kboard_configuration(was)
                     }
+                    // GNU restore_buffer's storage half: the buffer comes
+                    // back if it is live, with no error to raise here.
+                    NativeUnwindAction::RestoreBuffer { buffer } => {
+                        if let Some(id) = buffer.as_buffer_id() {
+                            self.restore_current_buffer_storage_if_live(id);
+                        }
+                    }
+                    // Selecting a window runs no storage-only restore.
+                    NativeUnwindAction::SelectWindowNorecord { .. } => {}
                 },
                 SpecBinding::GcRoot { .. }
                 | SpecBinding::Backtrace1 { .. }

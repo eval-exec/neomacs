@@ -11,6 +11,7 @@ use neovm_eval::test_support::authority::{
     lazy_gnu_decode_count_for_test, stack_param_optional_for_test, validate_gnu_bytecode_for_test,
 };
 use neovm_value::intern::intern;
+use neovm_value::tagged::bytecode::opcode::ObsoleteOp;
 use neovm_value::value::HashTableTest;
 use neovm_value::value::Value;
 
@@ -137,12 +138,58 @@ fn decode_constant_range() {
     assert_eq!(ops, vec![Op::Constant(0), Op::Constant(63), Op::Return]);
 }
 
+/// A byte with no opcode decodes: GNU's `insn_default` signals when the
+/// byte RUNS (src/bytecode.c:1687-1693), so making the function succeeds.
+/// Byte 0 is one, as GNU's dispatch sends `Bstack_ref` there too.
 #[test]
-fn decode_rejects_unused_opcode_128() {
+fn decode_defers_unused_opcodes_to_execution() {
     crate::test_utils::init_test_tracing();
     let mut constants = vec![Value::fixnum(42)];
-    let err = decode_gnu_bytecode(&[128, 0, 135], &mut constants).unwrap_err();
-    assert!(matches!(err, DecodeError::UnknownOpcode(128, 0)));
+    let ops = decode_gnu_bytecode(&[128, 0, 135], &mut constants).unwrap();
+    assert_eq!(
+        ops,
+        vec![
+            Op::InvalidOpcode {
+                opcode: 128,
+                byte_offset: 0
+            },
+            Op::InvalidOpcode {
+                opcode: 0,
+                byte_offset: 1
+            },
+            Op::Return,
+        ]
+    );
+    // Every byte GNU's dispatch table leaves to `insn_default`.
+    let unused = [0u8, 51, 52, 53, 54, 55, 107, 115, 128, 146]
+        .into_iter()
+        .chain(169..=174)
+        .chain(180..=181)
+        .chain(184..=191);
+    for byte in unused {
+        let ops = decode_gnu_bytecode(&[byte], &mut constants).unwrap();
+        assert_eq!(
+            ops.first(),
+            Some(&Op::InvalidOpcode {
+                opcode: byte,
+                byte_offset: 0
+            }),
+            "byte {byte}"
+        );
+    }
+}
+
+/// Each obsolete opcode decodes from the byte GNU's `exec_byte_code` gives
+/// it (src/bytecode.c:960-1042), one byte wide.
+#[test]
+fn decode_obsolete_opcodes_from_their_gnu_bytes() {
+    crate::test_utils::init_test_tracing();
+    use strum::VariantArray as _;
+    let mut constants = Vec::new();
+    for &op in ObsoleteOp::VARIANTS {
+        let ops = decode_gnu_bytecode(&[op.gnu_byte(), 135], &mut constants).unwrap();
+        assert_eq!(ops, vec![Op::Obsolete(op), Op::Return], "{op:?}");
+    }
 }
 
 #[test]
@@ -392,11 +439,13 @@ fn validate_matches_decode_on_every_error_kind() {
     let cases: &[(&[u8], Result<(), DecodeError>)] = &[
         (&[], Ok(())),
         (&[192, 135], Ok(())),
-        // Unused and obsolete opcodes.
-        (&[192, 128], Err(DecodeError::UnknownOpcode(128, 1))),
-        (&[51], Err(DecodeError::UnknownOpcode(51, 0))),
-        (&[141], Err(DecodeError::ObsoleteOpcode(141, 0))),
-        (&[192, 144, 135], Err(DecodeError::ObsoleteOpcode(144, 1))),
+        // Unused and obsolete opcodes decode; an unused one signals when
+        // it runs.
+        (&[192, 128], Ok(())),
+        (&[51], Ok(())),
+        (&[0], Ok(())),
+        (&[141], Ok(())),
+        (&[192, 144, 135], Ok(())),
         // Operands past the end: fetch1 and fetch2.
         (&[6], Err(DecodeError::UnexpectedEnd(0))),
         (&[192, 7, 1], Err(DecodeError::UnexpectedEnd(1))),
@@ -428,7 +477,15 @@ fn validate_matches_decode_on_every_error_kind() {
             }),
         ),
         // A bad jump before an undecodable instruction: the walk fails first.
-        (&[130, 9, 0, 128], Err(DecodeError::UnknownOpcode(128, 3))),
+        (&[130, 9, 0, 6], Err(DecodeError::UnexpectedEnd(3))),
+        // An unused opcode is decodable, so the bad jump is the error.
+        (
+            &[130, 9, 0, 128],
+            Err(DecodeError::InvalidJumpTarget {
+                target_byte_offset: 9,
+                source_byte_offset: 0,
+            }),
+        ),
         // Handler pushes are jumps too.
         (
             &[49, 1, 0, 135],

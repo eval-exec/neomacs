@@ -11,6 +11,7 @@ use crate::emacs_core::subr::effect_schema::{
 };
 use crate::emacs_core::subr::leaf::LeafId;
 use neovm_value::intern::NIL_SYM_ID;
+use neovm_value::tagged::bytecode::opcode::ObsoleteOp;
 
 #[test]
 fn generated_dispatch_is_dense_and_equals_the_catalog_projection() {
@@ -18,8 +19,9 @@ fn generated_dispatch_is_dense_and_equals_the_catalog_projection() {
     // Five post-P3 World clipboard primitives (w32-set/get-clipboard-data,
     // w32-selection-exists-p, w32-selection-targets, w32--get-clipboard-data-media).
     // Eleven World Bcall leaves from #1154: hash-table-count/-p/-size/-test/
-    // -weakness, puthash, remhash and the four sxhash variants.
-    assert_eq!(entries.len(), 1_753);
+    // -weakness, puthash, remhash and the four sxhash variants. Two World
+    // opcodes: `Obsolete` and `InvalidOpcode`.
+    assert_eq!(entries.len(), 1_755);
     for (index, entry) in entries.iter().enumerate() {
         let slot = primitive_slot(index).expect("dense row");
         assert_eq!(
@@ -202,7 +204,7 @@ fn owner_local_admission_is_typed() {
     ));
 }
 
-/// Every `Op` variant with one concrete payload, from two lists.
+/// Every `Op` variant with one concrete payload, from three lists.
 ///
 /// The lists feed an exhaustive `match` on `Op` with no wildcard arm, so an
 /// `Op` variant without a row here fails the test build; the same lists
@@ -211,19 +213,22 @@ macro_rules! op_samples {
     (
         unit { $($unit:ident),* $(,)? }
         tuple { $($tuple:ident ($($payload:expr),*)),* $(,)? }
+        named { $($named:ident { $($field:ident : $value:expr),* }),* $(,)? }
     ) => {
         // Exhaustive by construction: one arm per listed variant, no `_`.
         fn every_variant_is_listed(op: &Op) -> bool {
             match op {
                 $(Op::$unit => true,)*
                 $(Op::$tuple { .. } => true,)*
+                $(Op::$named { .. } => true,)*
             }
         }
 
         fn op_samples() -> Vec<(&'static str, Op)> {
             vec![
                 $((stringify!($unit), Op::$unit),)*
-                $((stringify!($tuple), Op::$tuple($($payload),*))),*
+                $((stringify!($tuple), Op::$tuple($($payload),*)),)*
+                $((stringify!($named), Op::$named { $($field: $value),* })),*
             ]
         }
     };
@@ -300,6 +305,7 @@ op_samples! {
     tuple {
         Constant(0u16),
         TrapOutOfRangeConstant(0u16),
+        Obsolete(ObsoleteOp::Catch),
         StackRef(1u16),
         StackSet(1u16),
         DiscardN(2u8),
@@ -323,6 +329,9 @@ op_samples! {
         CallBuiltin(0u16, 2u8),
         CallBuiltinSym(NIL_SYM_ID, 2u8),
     }
+    named {
+        InvalidOpcode { opcode: 0, byte_offset: 0 },
+    }
 }
 
 /// The opcode dispatch table, the catalog inventory and the owner-local
@@ -330,7 +339,7 @@ op_samples! {
 /// whose stepper dispatched on these rows; the serial owner admits by the
 /// same `admits_owner_slot`).
 #[test]
-fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
+fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_91_opcodes() {
     let (mut scalar, mut sealed, mut escape) = (0, 0, 0);
     let (mut plain_var, mut ret, mut arith) = (0, 0, 0);
     let mut authorities = Vec::new();
@@ -383,7 +392,7 @@ fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
     }
     assert_eq!(
         (scalar, sealed, escape, plain_var, ret, arith),
-        (19, 8, 42, 4, 1, 15),
+        (19, 8, 44, 4, 1, 15),
         "inventory partition"
     );
     let count = |authority| {
@@ -395,5 +404,5 @@ fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
     assert_eq!(count(SealedAuthority::ConsFieldRead), 4);
     assert_eq!(count(SealedAuthority::ConsAllocation), 2);
     assert_eq!(count(SealedAuthority::ConsFieldWrite), 2);
-    assert_eq!(op_samples().len(), 89, "one sample per Op variant");
+    assert_eq!(op_samples().len(), 91, "one sample per Op variant");
 }

@@ -65,31 +65,43 @@ or the network.  Its GNU result is UNATTESTED.
 
 ### 1. Bytecode decoding
 
-- **interactive-p, bytecode.c:1485** (MISSING). [a01, a01b]  Neomacs decodes
-  opcode 0164 as `%%obsolete-forward-char` and 0141 as `%%obsolete-mark`.
+- Fixed: **interactive-p, bytecode.c:1485**. [a01, a01b]  The appendix
+  records the build before the fix, which decoded opcode 0164 as
+  `%%obsolete-forward-char` and 0141 as `%%obsolete-mark`.
   - Probe: `(fset 'interactive-p (lambda () 'cell))`, then
     `(funcall (make-byte-code '() "\164\207" [] 1))`.
-    GNU: `cell`.  Neomacs:
+    GNU: `cell`.  That build:
     `(invalid-function #<subr %%obsolete-forward-char>)`.
-  - Opcode 0141 errors with `#<subr %%obsolete-mark>` where GNU runs
+  - Opcode 0141 errored with `#<subr %%obsolete-mark>` where GNU runs
     save-current-buffer.
-- Adjacent, not by-name. [c08, c09]  GNU signals "Invalid byte opcode:
-  op=N, ptr=P" only when an invalid opcode executes, but Neomacs fails the
-  whole decode.  Neomacs also rejects the obsolete opcodes 0215 (`catch`)
+  - Now 0164 calls the `interactive-p` cell and 0141 runs
+    save-current-buffer, in the interpreter and under the JIT.  The oracle
+    tests are in `crates/neovm-oracle-tests/src/bytecode_buffer_opcodes.rs`.
+- Fixed: **invalid and obsolete opcodes**. [c08, c09]  The appendix
+  records the build before the fix.  GNU signals "Invalid byte opcode:
+  op=N, ptr=P" only when an invalid opcode executes, but that build failed
+  the whole decode.  It also rejected the obsolete opcodes 0215 (`catch`)
   and 0217 (`condition-case`), with "obsolete GNU opcode".  GNU still runs
   them (bytecode.c:960, 1022).
   - 0215 with tag `tag` and body `(throw 'tag 5)`: GNU `5`.
   - 0217 with body `(error "x")` and handlers `((error 'caught))`: GNU
     `caught`.
-- **display-buffer, window.c:4489, through opcode 0221** (UNPORTED).
+  - Now every byte without an opcode, byte 0 included, decodes and
+    signals GNU's error when it runs, and 0215 and 0217 run the evaluator's
+    `catch` and `condition-case`.  The oracle tests are in
+    `crates/neovm-oracle-tests/src/bytecode_obsolete_opcodes.rs`.
+- Fixed: **display-buffer, window.c:4489, through opcode 0221**.
   [c10, c10b]  GNU's 0221 calls `temp_output_buffer_show`, which calls
-  `display-buffer`.  Neomacs rejects 0220 and 0221 at decode.
+  `display-buffer`.  That build rejected 0220 and 0221 at decode.
   - c10 runs 0220 then 0221 on `"*tob*"`, recording `display-buffer`
-    calls.  GNU: `(42 ("*tob*" "*tob*") t)`.  Neomacs stops at 0220
+    calls.  GNU: `(42 ("*tob*" "*tob*") t)`.  That build stopped at 0220
     (byte offset 1).
   - c10b binds `standard-output` with `varbind` and runs 0221 alone.
-    GNU: `(42 ("*tob2*" "*tob2*") t)`.  Neomacs rejects 0221 (byte
+    GNU: `(42 ("*tob2*" "*tob2*") t)`.  That build rejected 0221 (byte
     offset 4).
+  - Now 0220 and 0221 run ports of `temp_output_buffer_setup` (print.c:591)
+    and `temp_output_buffer_show` (window.c:4537), which call
+    `display-buffer` through its function cell.
 
 ### 2. Reader
 
@@ -305,6 +317,7 @@ network, so their probes cannot run in batch.
 
 | Area | Callees (GNU site) |
 |---|---|
+| Bytecode | `interactive-p` through opcode 0164 (bytecode.c:1485); `display-buffer` through opcode 0221 (window.c:4489) |
 | callint.c (since #1475) | `read-file-name`, `handle-shift-selection`, `add-to-history`, `read-number`, `use-region-p`, `read-minibuffer`, `eval-minibuffer` |
 | Editing | `undo-auto-amalgamate` and `kill-forward-chars` (cmds.c:236, 258) |
 | Prompts | `y-or-n-p` (fns.c:3649, fileio.c:2216) |

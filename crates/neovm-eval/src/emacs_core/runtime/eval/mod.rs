@@ -1732,6 +1732,14 @@ pub enum NativeUnwindAction {
     RestoreKboardConfiguration {
         was: crate::emacs_core::eval::data::command_loop::KboardInputLock,
     },
+    /// GNU `record_unwind_protect (restore_buffer, BUFFER)`
+    /// (src/buffer.c:2438): `Fset_buffer (BUFFER)`, which signals if BUFFER
+    /// was killed meanwhile.
+    RestoreBuffer { buffer: Value },
+    /// GNU `record_unwind_protect (select_window_norecord, WINDOW)`
+    /// (src/window.c:3767): `Fselect_window (WINDOW, Qt)` if WINDOW is
+    /// still live.
+    SelectWindowNorecord { window: Value },
 }
 
 impl NativeUnwindAction {
@@ -1749,6 +1757,8 @@ impl NativeUnwindAction {
             Self::PrintBufferUnwind => {}
             Self::RestoreKboardConfiguration { .. } => {}
             Self::KeyboardBinding(binding) => visit(binding.old_value),
+            Self::RestoreBuffer { buffer } => visit(*buffer),
+            Self::SelectWindowNorecord { window } => visit(*window),
         }
     }
 
@@ -1793,6 +1803,10 @@ impl NativeUnwindAction {
                 context.restore_kboard_configuration(was);
                 Ok(Value::NIL)
             }
+            Self::RestoreBuffer { buffer } => {
+                neovm_edit::emacs_core::buffer::builtin_set_buffer_1(context, buffer)
+            }
+            Self::SelectWindowNorecord { window } => context.select_window_norecord(window),
         };
         context.restore_vm_roots(root_scope);
         result
@@ -9250,6 +9264,7 @@ mod hash_test_gc_inhibit;
 mod attention;
 mod minibuffer_window;
 pub(crate) mod profiler;
+mod temp_output_buffer;
 #[cfg(feature = "test-support")]
 pub use attention::AttentionBit;
 pub(crate) use attention::AttentionMask;
