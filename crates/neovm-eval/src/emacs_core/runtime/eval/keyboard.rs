@@ -5725,12 +5725,12 @@ impl crate::emacs_core::eval::Context {
     }
 
     fn handle_display_disconnected_input_event(&mut self) -> Result<(), neovm_value::error::Flow> {
-        let was_running = self.shutdown_phase == crate::emacs_core::eval::ShutdownPhase::Running;
         // GNU `x_connection_closed` (`src/xterm.c:26745-26982`): retire only
         // live graphical terminals and their frames via `noelisp`, never
         // touching initial/TTY terminals or fabricating a `delete-frame` event.
         // If no other live terminal remains and shutdown is not already active,
-        // exit with `EX_SOFTWARE` (70), matching `Fkill_emacs (make_fixnum (70), Qnil)`.
+        // exit with `EX_SOFTWARE` (70), matching `Fkill_emacs (make_fixnum (70), Qnil)`,
+        // and propagate both `Flow::shutdown` and any non-local exit from `kill-emacs-hook`.
         crate::emacs_core::eval::lifecycle::delete_terminal_noelisp_owned(
             self,
             crate::emacs_core::eval::lifecycle::NoelispTerminalDisconnect::GraphicalDisplay {
@@ -5740,9 +5740,6 @@ impl crate::emacs_core::eval::Context {
                 },
             },
         )?;
-        if was_running && let Some(request) = self.shutdown_request {
-            return Err(neovm_value::error::Flow::shutdown(request));
-        }
         Ok(())
     }
 

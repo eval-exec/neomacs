@@ -590,8 +590,19 @@ fn display_disconnected_on_sole_gui_terminal_exits_70_when_running_and_preserves
     }
     ctx.frame_manager_mut().select_frame(gui_frame);
     ctx.sync_keyboard_terminal_owner();
-    ctx.eval_str("(progn (setq hook-runs 0) (setq kill-emacs-hook (list (lambda () (setq hook-runs (1+ hook-runs))))))")
-        .expect("install hook");
+    ctx.set_variable("test-solo-gui-frame", Value::make_frame(gui_frame.0));
+    ctx.eval_str(
+        "(progn
+  (setq hook-runs 0)
+  (setq hook-saw-gui-frame-live 'unset)
+  (setq hook-saw-terminals 'unset)
+  (setq kill-emacs-hook
+        (list (lambda ()
+                (setq hook-runs (1+ hook-runs))
+                (setq hook-saw-gui-frame-live (frame-live-p test-solo-gui-frame))
+                (setq hook-saw-terminals (terminal-list))))))",
+    )
+    .expect("install hook");
     let publisher = crate::host_input::HostInputPublisher::install(&mut ctx);
     publisher
         .send(crate::keyboard::InputEvent::DisplayDisconnected)
@@ -607,10 +618,59 @@ fn display_disconnected_on_sole_gui_terminal_exits_70_when_running_and_preserves
         ctx.eval_str("hook-runs").expect("hook-runs"),
         Value::fixnum(1)
     );
+    assert!(
+        ctx.eval_str("hook-saw-gui-frame-live")
+            .expect("hook-saw-gui-frame-live")
+            .is_nil(),
+        "GNU x_connection_closed retires dead graphical frames before running kill-emacs-hook"
+    );
+    assert!(
+        ctx.eval_str("hook-saw-terminals")
+            .expect("hook-saw-terminals")
+            .is_nil(),
+        "GNU x_connection_closed retires the dead graphical terminal before running kill-emacs-hook"
+    );
     drop(_recorder);
     drop(ctx);
 
-    // 2. Standalone GUI Emacs whose kill-emacs-hook stops its own compositor:
+    // 2. Non-local exit (`throw`) from `kill-emacs-hook` on sole graphical
+    //    disconnect must propagate to its enclosing `catch` rather than being
+    //    swallowed after retiring the graphical terminal.
+    let mut throwing = crate::test_utils::new_context();
+    let _throwing_recorder = install_recording_shutdown_auto_save(&mut throwing);
+    let scratch = throwing.buffer_manager_mut().create_buffer("*scratch*");
+    throwing.buffer_manager_mut().set_current(scratch);
+    let identity = GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-throw")
+        .expect("valid Wayland display name");
+    throwing.initialize_graphical_terminal(identity);
+    let gui_frame = throwing.frame_manager_mut().create_frame_on_terminal(
+        "F1",
+        crate::emacs_core::terminal::pure::TERMINAL_ID,
+        80,
+        25,
+        scratch,
+    );
+    if let Some(frame) = throwing.frame_manager_mut().get_mut(gui_frame) {
+        frame.set_window_system(Some(Value::symbol("neo")));
+    }
+    throwing.frame_manager_mut().select_frame(gui_frame);
+    throwing.sync_keyboard_terminal_owner();
+    throwing
+        .eval_str("(setq kill-emacs-hook (list (lambda () (throw 'abort-exit 'caught-throw))))")
+        .expect("install throwing hook");
+    let publisher = crate::host_input::HostInputPublisher::install(&mut throwing);
+    publisher
+        .send(crate::keyboard::InputEvent::DisplayDisconnected)
+        .expect("publish DisplayDisconnected");
+    let caught = throwing
+        .eval_str("(catch 'abort-exit (sleep-for 0.02) 'swallowed)")
+        .expect("throw from kill-emacs-hook must reach enclosing catch");
+    assert_eq!(caught, Value::symbol("caught-throw"));
+    assert!(throwing.shutdown_request().is_none());
+    drop(_throwing_recorder);
+    drop(throwing);
+
+    // 3. Standalone GUI Emacs whose kill-emacs-hook stops its own compositor:
     //    must NOT re-enter kill-emacs-hook or overwrite (kill-emacs 15) with 70.
     let mut in_hook = crate::test_utils::new_context();
     let _in_hook_recorder = install_recording_shutdown_auto_save(&mut in_hook);
