@@ -1247,12 +1247,29 @@ impl Context {
             Some(quoted) => quoted,
             None => self.eval_sub(tag_form)?,
         };
+        let body = tail.cons_cdr();
+        self.internal_catch(tag, |ctx| ctx.sf_progn_value(body))
+    }
+
+    /// GNU `internal_catch` (src/eval.c): run BODY with a catch for TAG,
+    /// and return what BODY returns or what a matching `throw` throws.
+    /// `catch` runs its body forms through it, and the obsolete opcode 0215
+    /// one form through `eval_sub` (bytecode.c:960).
+    // Inlined so `catch` and `condition-case` keep the code they had
+    // before the bytecode opcodes shared it.
+    #[inline]
+    #[doc(hidden)]
+    pub fn internal_catch(
+        &mut self,
+        tag: Value,
+        body: impl FnOnce(&mut Self) -> EvalResult,
+    ) -> EvalResult {
         self.push_condition_frame(ConditionFrame::Catch {
             tag,
             resume: ResumeTarget::InterpreterCatch,
         });
         let specpdl_count = self.specpdl.len();
-        let result = match self.sf_progn_value(tail.cons_cdr()).kinded() {
+        let result = match body(self).kinded() {
             Ok(value) => Ok(value),
             Err(FlowKind::Signal(sig)) => match self.dispatch_signal_if_needed(sig) {
                 Ok(dispatched) => Err(Flow::signal_boxed(dispatched)),
@@ -1318,7 +1335,6 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_condition_case_value_named(&mut self, call_name: SymId, tail: Value) -> EvalResult {
-        let symbol_mode = self.symbol_mode();
         let nargs = self.value_list_len_or_error(tail)?;
         if nargs < 2 {
             return Err(signal(
@@ -1326,19 +1342,37 @@ impl Context {
                 vec![Value::from_sym_id(call_name), Value::fixnum(nargs as i64)],
             ));
         }
-        let var = self.unwrap_symbol(tail.cons_car());
+        let rest = tail.cons_cdr();
+        if !rest.is_cons() {
+            return Err(self.listp_error(tail));
+        }
+        // `Fcondition_case` (src/eval.c): the length check above is
+        // `eval_sub`'s, and the rest is `internal_lisp_condition_case`.
+        self.internal_lisp_condition_case(tail.cons_car(), rest.cons_car(), rest.cons_cdr())
+    }
+
+    /// GNU `internal_lisp_condition_case` (src/eval.c): check VAR and each
+    /// handler, then evaluate BODYFORM under the handlers.  `condition-case`
+    /// calls it, and so does the obsolete opcode 0217 (bytecode.c:1022),
+    /// with no length check: a non-list tail of HANDLERS ends the handlers.
+    // Inlined so `catch` and `condition-case` keep the code they had
+    // before the bytecode opcodes shared it.
+    #[inline]
+    #[doc(hidden)]
+    pub fn internal_lisp_condition_case(
+        &mut self,
+        var: Value,
+        body: Value,
+        handlers: Value,
+    ) -> EvalResult {
+        let symbol_mode = self.symbol_mode();
+        let var = self.unwrap_symbol(var);
         let Some(var_id) = var.as_symbol_id(symbol_mode) else {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("symbolp"), var],
             ));
         };
-        let rest = tail.cons_cdr();
-        if !rest.is_cons() {
-            return Err(self.listp_error(tail));
-        }
-        let body = rest.cons_car();
-        let handlers = rest.cons_cdr();
 
         let mut handlers_vec = Vec::new();
         let mut success_handler_idx: Option<usize> = None;
@@ -1375,17 +1409,44 @@ impl Context {
                 success_handler_idx = Some(handler_index);
             }
         }
-        if !cursor.is_nil() {
-            return Err(self.listp_error(handlers));
-        }
-
         self.run_condition_case_body(var, var_id, &handlers_vec, success_handler_idx, |ctx| {
             ctx.eval_sub(body)
         })
     }
 
+    /// Run BODY under the condition-case clauses HANDLERS_VEC, captured at
+    /// entry.  GNU keeps them in `clauses`, an alloca'd array on the C stack
+    /// (eval.c:1624-1631) that its collector scans conservatively, so a
+    /// clause stays alive and dispatchable after BODY unlinks it from the
+    /// handler list.  Neomacs roots precisely, and a condition frame roots
+    /// only the clause's conditions, so the clauses are VM roots until this
+    /// returns.
     #[doc(hidden)]
     pub fn run_condition_case_body(
+        &mut self,
+        var: Value,
+        var_id: SymId,
+        handlers_vec: &[Value],
+        success_handler_idx: Option<usize>,
+        eval_body: impl FnOnce(&mut Self) -> EvalResult,
+    ) -> EvalResult {
+        let roots = self.save_vm_roots();
+        for &clause in handlers_vec {
+            self.push_vm_frame_root(clause);
+        }
+        let result = self.dispatch_condition_case_body(
+            var,
+            var_id,
+            handlers_vec,
+            success_handler_idx,
+            eval_body,
+        );
+        self.restore_vm_roots(roots);
+        result
+    }
+
+    /// `run_condition_case_body` with HANDLERS_VEC already rooted.
+    fn dispatch_condition_case_body(
         &mut self,
         var: Value,
         var_id: SymId,

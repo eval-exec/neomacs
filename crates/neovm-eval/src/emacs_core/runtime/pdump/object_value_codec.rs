@@ -14,6 +14,7 @@ pub(crate) use super::types::{
 };
 
 use crate::emacs_core::bytecode::opcode::Op;
+use neovm_value::tagged::bytecode::opcode::ObsoleteOp;
 
 const HEAP_CONS: u8 = 0;
 const HEAP_VECTOR: u8 = 1;
@@ -482,6 +483,10 @@ const OP_MAKE_CLOSURE: u8 = 86;
 const OP_CALL_BUILTIN: u8 = 87;
 const OP_CALL_BUILTIN_SYM: u8 = 88;
 const OP_TRAP_OUT_OF_RANGE_CONSTANT: u8 = 89;
+/// `arg` is the [`ObsoleteOp`] discriminant.
+const OP_OBSOLETE: u8 = 90;
+/// `arg` is the byte offset and `extra` the byte.
+const OP_INVALID_OPCODE: u8 = 91;
 
 /// Flat fixed-width bytecode instruction records: one bounds check and a
 /// direct `Op` construction per instruction. The old per-field cursor
@@ -522,6 +527,11 @@ fn write_ops(out: &mut Vec<u8>, ops: &[Op]) {
             Op::TrapOutOfRangeConstant(value) => {
                 put_op(out, OP_TRAP_OUT_OF_RANGE_CONSTANT, *value as u32, 0)
             }
+            Op::Obsolete(op) => put_op(out, OP_OBSOLETE, u32::from(*op as u8), 0),
+            Op::InvalidOpcode {
+                opcode,
+                byte_offset,
+            } => put_op(out, OP_INVALID_OPCODE, *byte_offset, *opcode),
             Op::Nil => put_op(out, OP_NIL, 0, 0),
             Op::True => put_op(out, OP_TRUE, 0, 0),
             Op::Pop => put_op(out, OP_POP, 0, 0),
@@ -1084,6 +1094,19 @@ impl<'a> Cursor<'a> {
                 OP_GOTO_IF_NOT_NIL_ELSE_POP => Op::GotoIfNotNilElsePop(arg),
                 OP_PUSH_CONDITION_CASE_RAW => Op::PushConditionCaseRaw(arg),
                 OP_TRAP_OUT_OF_RANGE_CONSTANT => Op::TrapOutOfRangeConstant(arg as u16),
+                OP_OBSOLETE => {
+                    let op = u8::try_from(arg)
+                        .ok()
+                        .and_then(ObsoleteOp::from_repr)
+                        .ok_or_else(|| {
+                            DumpError::ImageFormatError(format!("unknown obsolete op {arg}"))
+                        })?;
+                    Op::Obsolete(op)
+                }
+                OP_INVALID_OPCODE => Op::InvalidOpcode {
+                    opcode: extra,
+                    byte_offset: arg,
+                },
                 OP_NIL => Op::Nil,
                 OP_TRUE => Op::True,
                 OP_POP => Op::Pop,

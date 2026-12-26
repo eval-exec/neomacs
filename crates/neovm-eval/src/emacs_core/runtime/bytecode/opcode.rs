@@ -205,6 +205,8 @@ impl OpDisasmExt for Op {
             Op::TrapOutOfRangeConstant(idx) => {
                 format!("constant {} ; <out of range>", idx)
             }
+            Op::Obsolete(op) => <&'static str>::from(*op).to_string(),
+            Op::InvalidOpcode { opcode, .. } => format!("invalid-opcode {opcode}"),
             Op::Nil => "nil".to_string(),
             Op::True => "true".to_string(),
             Op::Pop => "pop".to_string(),

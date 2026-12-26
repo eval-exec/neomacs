@@ -123,7 +123,9 @@ impl OpBranchTargetsExt for Op {
             | Self::MakeClosure(..)
             | Self::CallBuiltin(..)
             | Self::CallBuiltinSym(..)
-            | Self::TrapOutOfRangeConstant(..) => BranchTargets::None,
+            | Self::TrapOutOfRangeConstant(..)
+            | Self::Obsolete(..)
+            | Self::InvalidOpcode { .. } => BranchTargets::None,
         }
     }
 }

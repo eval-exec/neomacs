@@ -467,9 +467,9 @@ fn prepared_call_cache_lazy_gnu_materializes_before_caching_and_survives_repeat_
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
 
     // Real lazy GNU bytecode: (lambda (x) (1+ x)) encoded as [stack-ref 0, add1, return].
-    ctx.eval_str("(fset 'pcc-lazy-a (make-byte-code 257 (unibyte-string 0 84 135) [] 2))")
+    ctx.eval_str("(fset 'pcc-lazy-a (make-byte-code 257 (unibyte-string 137 84 135) [] 2))")
         .unwrap();
-    ctx.eval_str("(fset 'pcc-lazy-b (make-byte-code 257 (unibyte-string 0 84 84 135) [] 2))")
+    ctx.eval_str("(fset 'pcc-lazy-b (make-byte-code 257 (unibyte-string 137 84 84 135) [] 2))")
         .unwrap();
     def_polymorphic_driver(&mut ctx, "pcc-lazy-drv", "pcc-lazy-a", "pcc-lazy-b");
 
@@ -540,7 +540,7 @@ fn prepared_call_cache_debug_assert_trips_if_lazy_gnu_cached_before_materializat
     let _jit_off = JitOffGuard::new();
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
 
-    ctx.eval_str("(fset 'pcc-unmat-a (make-byte-code 257 (unibyte-string 0 84 135) [] 2))")
+    ctx.eval_str("(fset 'pcc-unmat-a (make-byte-code 257 (unibyte-string 137 84 135) [] 2))")
         .unwrap();
     def_add_k(&mut ctx, "pcc-unmat-b", 2);
     def_polymorphic_driver(&mut ctx, "pcc-unmat-drv", "pcc-unmat-a", "pcc-unmat-b");
