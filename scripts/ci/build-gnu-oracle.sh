@@ -42,6 +42,15 @@
 # "uncompressing FILE.el.gz...done" into the message stream the MELPA/TUI
 # harnesses compare.
 #
+# Every characterized profile links SQLite.  GNU configures it on by default
+# (OPTION_DEFAULT_ON([sqlite3]), configure.ac:551; detection at
+# configure.ac:3645-3680), so a stock GNU 31.1 has the sqlite-* primitives,
+# and packages built on them (emacsql, org-roam, forge, the ETAF apps) need
+# them to be compared at all.  configure does not fail when the library is
+# absent (sqlite3 is not in its MISSING list, configure.ac:5505-5557), so the
+# guard is check-gnu-oracle.sh, which requires SQLITE3 and a working
+# (sqlite-available-p).
+#
 # On Linux and Windows the oracle also bundles the pinned Tree-sitter runtime.  GNU's
 # `treesit' refuses a grammar whose ABI is newer than the runtime it was
 # COMPILED against (src/treesit.c:728-755 compares the language's abi_version
@@ -181,7 +190,9 @@ case $(uname -s) in
                 --without-libsystemd
                 --without-selinux
                 --without-gpm
-                --without-sqlite3
+                # SQLite is GNU's default (OPTION_DEFAULT_ON, configure.ac:551);
+                # see the header.
+                --with-sqlite3
                 --with-tree-sitter
                 --x-includes="$brew_prefix/include:$brew_gmp/include"
                 --x-libraries="$brew_prefix/lib:$brew_gmp/lib"
@@ -218,14 +229,16 @@ case $(uname -s) in
                 --with-rsvg
                 --with-webp
                 --without-imagemagick
-                # The Linux reference is a tree-sitter + lcms2 build and a
-                # --without-sqlite3 build.  Pinning the same surface keeps
-                # host-to-host comparisons about the window system rather
-                # than about which Homebrew libraries happened to be
-                # installed; check-gnu-oracle.sh requires/forbids these.
+                # The Linux reference is a tree-sitter + lcms2 + sqlite3
+                # build.  Pinning the same surface keeps host-to-host
+                # comparisons about the window system rather than about
+                # which Homebrew libraries happened to be installed;
+                # check-gnu-oracle.sh requires/forbids these.  SQLite is the
+                # SDK's libsqlite3 (no Homebrew copy), so it moves with the
+                # macOS release, not with the runner's package set.
                 --with-tree-sitter
                 --with-lcms2
-                --without-sqlite3
+                --with-sqlite3
                 --with-native-compilation=no
                 --without-compress-install
                 # Darwin's file-notify backend (src/kqueue.c); asking for it
@@ -281,10 +294,12 @@ case $(uname -s) in
             --with-gnutls=ifavailable
             --with-xml2=ifavailable
             --with-libgmp=ifavailable
-            # The same choices as the Linux reference: no sound, no SQLite,
-            # and no host-dependent ACL support.
+            # The same choices as the Linux reference: SQLite (loaded as
+            # libsqlite3-0.dll through dynamic-library-alist,
+            # lisp/term/w32-nt.el:96), no sound, and no host-dependent ACL
+            # support.
             --with-sound=no
-            --without-sqlite3
+            --with-sqlite3
             --disable-acl
         )
         ;;
@@ -324,7 +339,9 @@ case $(uname -s) in
             --without-libsystemd
             --without-selinux
             --without-gpm
-            --without-sqlite3
+            # SQLite is GNU's default (see the header); check-gnu-oracle.sh
+            # rejects an oracle that silently built without it.
+            --with-sqlite3
             # ACL is auto unless disabled (m4/acl.m4). CI and the main box
             # have no libacl, so their feature line omits ACL. A host with
             # libacl would otherwise build a different oracle, and file-acl

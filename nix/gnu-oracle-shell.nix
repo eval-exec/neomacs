@@ -53,6 +53,7 @@ let
     libwebp
     librsvg
     lcms2
+    sqlite
     zlib
     libxcb
     libxfixes
