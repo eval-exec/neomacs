@@ -1292,13 +1292,15 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
                     &shared.edit.buffers,
                     Some(minibuf_id),
                 );
-            Ok(Value::heap_string(
-                super::minibuffer_contents_lisp_string_in_state(
-                    shared.variables(),
-                    &shared.edit.buffers,
-                    preserve_text_properties,
-                )?,
-            ))
+            let contents = Value::heap_string(super::minibuffer_contents_lisp_string_in_state(
+                shared.variables(),
+                &shared.edit.buffers,
+                preserve_text_properties,
+            )?);
+            // GNU sets `last_minibuf_string` here, before the read's
+            // unwind runs the exit hooks (src/minibuf.c:937-944).
+            shared.record_accepted_minibuffer_string(contents);
+            Ok(contents)
         }
         MinibufferCommandOutcome::Aborted(flow) => Err(flow),
     }
@@ -1317,17 +1319,33 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
             .as_lisp_string()
             .expect("an accepted minibuffer command must return its contents")
             .clone();
-        if history_add_new_input_enabled(
+        // `add-to-history` runs Lisp, and a nested read there would replace
+        // `last_minibuf_string`, so the result keeps its own root until it
+        // is returned.
+        let roots = shared.save_specpdl_roots();
+        shared.push_specpdl_root(result_value);
+        let history = if history_add_new_input_enabled(
             shared.variables(),
             shared.edit.buffers.current_buffer(),
         )
             && let Some(history_name) = history_spec.history_name
             && let Some(history_entry) = minibuffer_history_entry(&result_text, default_val)
         {
-            add_minibuffer_history_after_unwind(shared, history_name, &history_entry)?;
-        }
-
-        finish_minibuffer_result_after_unwind(shared, result_text, read_arg, default_val)
+            add_minibuffer_history_after_unwind(shared, history_name, &history_entry).map(drop)
+        } else {
+            Ok(())
+        };
+        let finished = history.and_then(|()| {
+            if read_arg.is_nil() {
+                // GNU returns the string object it recorded in
+                // `last_minibuf_string` (src/minibuf.c:979).
+                Ok(result_value)
+            } else {
+                finish_minibuffer_result_after_unwind(shared, result_text, read_arg, default_val)
+            }
+        });
+        shared.restore_specpdl_roots(roots);
+        finished
     });
     if result.is_ok() {
         shared.note_interactive_minibuffer_read();

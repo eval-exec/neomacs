@@ -507,12 +507,38 @@ fn intern_symbol_reader_result(result: Value) -> Value {
 
 fn finish_symbol_reader_with_minibuffer(
     args: &[Value],
+    read_from_minibuffer: impl FnMut(&[Value]) -> EvalResult,
+) -> EvalResult {
+    let name = finish_symbol_reader_name_with_minibuffer(args, read_from_minibuffer)?;
+    Ok(intern_symbol_reader_result(name))
+}
+
+/// The string a symbol reader reads, before it is interned.
+fn finish_symbol_reader_name_with_minibuffer(
+    args: &[Value],
     mut read_from_minibuffer: impl FnMut(&[Value]) -> EvalResult,
 ) -> EvalResult {
     let minibuffer_args = symbol_reader_minibuffer_args(args);
     let result = read_from_minibuffer(&minibuffer_args)?;
-    let result = read_entries::apply_empty_string_default(result, minibuffer_args[5]);
-    Ok(intern_symbol_reader_result(result))
+    Ok(read_entries::apply_empty_string_default(
+        result,
+        minibuffer_args[5],
+    ))
+}
+
+/// `read-command`'s two halves for `call-interactively`'s `a` and `C`
+/// letters, which keep the string they read as the prompt-visible value and
+/// pass the interned symbol as the argument (src/callint.c:466-469, 500-503).
+pub(crate) fn finish_read_command_name_with_minibuffer(
+    args: &[Value],
+    read_from_minibuffer: impl FnMut(&[Value]) -> EvalResult,
+) -> EvalResult {
+    finish_symbol_reader_name_with_minibuffer(args, read_from_minibuffer)
+}
+
+/// Intern a name from [`finish_read_command_name_with_minibuffer`].
+pub(crate) fn intern_read_command_name(name: Value) -> Value {
+    intern_symbol_reader_result(name)
 }
 
 pub(crate) fn finish_read_command_with_minibuffer(
