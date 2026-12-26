@@ -6,11 +6,12 @@
 #
 # Each probe is the form under a `;;; probe: ID' line.  It runs under
 # `-Q --batch' with lexical-binding, stdin from /dev/null, and a 30 second
-# kill timeout.  The verdict compares each run's exit status and its whole
-# output, minus backtrace lines and the missing lexical-binding cookie
-# warning; the summary shows the last three lines of that output.  With IDs,
-# only those probes run;
-# an unknown ID is an error.
+# kill timeout.  The verdict compares each run's stdout, its stderr and its
+# exit status.  Only these are dropped: empty lines, the indented backtrace
+# frames that follow an `Error: ' line, and the `debug-early-backtrace...done'
+# line.  The summary shows the last four lines.  An ID is a full probe ID or
+# its short form before the first `-' (`a01' for `a01-intp'); with IDs, only
+# those probes run, and an unknown ID is an error.
 set -euo pipefail
 if [ $# -lt 3 ]; then
   echo "usage: $0 GNU_EMACS NEOMACS PROBES.el [ID...]" >&2
@@ -38,38 +39,58 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 awk -v dir="$dir" '/^;;; probe: / { out = dir "/" $3 ".el"; next } out { print > out }' "$probes"
 
-# Every requested ID must name a probe; check them all before running any.
-unknown=0
-for id in "$@"; do
-  if [ ! -f "$dir/$id.el" ]; then
-    echo "$0: unknown probe: $id" >&2
-    unknown=1
-  fi
-done
-[ "$unknown" = 0 ] || exit 2
+# Map each requested ID to its full ID; check them all before running any.
+full_id() {
+  local id=$1 m
+  [[ $id =~ ^[A-Za-z0-9_-]+$ ]] || return 1
+  if [ -f "$dir/$id.el" ]; then printf '%s\n' "$id"; return; fi
+  m=("$dir/$id"-*.el)
+  [ ${#m[@]} -eq 1 ] && [ -f "${m[0]}" ] || return 1
+  basename "${m[0]}" .el
+}
+selected=()
+if [ $# -eq 0 ]; then
+  for file in "$dir"/*.el; do selected+=("$(basename "$file" .el)"); done
+else
+  unknown=0
+  for id in "$@"; do
+    if full=$(full_id "$id"); then
+      selected+=("$full")
+    else
+      echo "$0: unknown probe: $id" >&2
+      unknown=1
+    fi
+  done
+  [ "$unknown" = 0 ] || exit 2
+fi
 
-# run EMACS FILE: print the filtered output, then a final "exit=N" line
-# (137 is the timeout's SIGKILL).
+# run EMACS FILE: print the filtered stdout, then the filtered stderr, then a
+# final "exit=N" line (137 is the timeout's SIGKILL).
 run() {
-  local emacs=$1 file=$2 raw status
-  status=0
-  raw=$(cd /tmp && timeout -s KILL 30 "$emacs" -Q --batch \
-          --eval '(setq lexical-binding t)' \
-          --eval "(eval (car (read-from-string (concat \"(progn \" (with-temp-buffer (insert-file-contents \"$file\") (buffer-string)) \")\"))) t)" \
-          </dev/null 2>&1) || status=$?
-  printf '%s\n' "$raw" \
-    | { grep -v -e '^ ' -e '^$' -e 'debug-early-backtrace' -e '^Warning' \
-          -e '^You can add' -e '^See ' -e '^for more' -e 'Missing .lexical-binding' || true; }
+  local emacs=$1 file=$2 status=0
+  (cd /tmp && timeout -s KILL 30 "$emacs" -Q --batch \
+     --eval '(setq lexical-binding t)' \
+     --eval "(eval (car (read-from-string (concat \"(progn \" (with-temp-buffer (insert-file-contents \"$file\") (buffer-string)) \")\"))) t)" \
+     </dev/null >"$dir/out" 2>"$dir/err") || status=$?
+  clean <"$dir/out"
+  clean <"$dir/err"
   printf 'exit=%d\n' "$status"
+}
+
+clean() {
+  awk '/^Error: / { print; frames = 1; next }
+       frames && /^  / { next }
+       { frames = 0 }
+       /^$/ || /^debug-early-backtrace\.\.\.done$/ { next }
+       { print }'
 }
 
 summary() {
   tail -4 | tr '\n' ' ' | sed 's/ *$//'
 }
 
-for file in "$dir"/*.el; do
-  id=$(basename "$file" .el)
-  if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qxF -- "$id"; then continue; fi
+for id in "${selected[@]}"; do
+  file="$dir/$id.el"
   g=$(run "$gnu" "$file")
   n=$(run "$neo" "$file")
   if [ "$g" = "$n" ]; then verdict=SAME; else verdict=DIFF; fi

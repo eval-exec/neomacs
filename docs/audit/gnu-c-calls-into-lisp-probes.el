@@ -56,7 +56,7 @@
 (with-temp-buffer (use-local-map (make-sparse-keymap)) (let (log) (fset 'help--describe-map-tree (lambda (_m _p _s _pre title &rest _) (push title log))) (let ((overriding-terminal-local-map (make-sparse-keymap))) (describe-buffer-bindings (current-buffer))) (print (list (length log) (and (seq-find (lambda (s) (string-search "Major Mode Bindings" s)) log) t)))))
 
 ;;; probe: a19-dale
-(let ((f (make-temp-file "dale" nil ".el" "(setq dale-x 1)"))) (fset 'do-after-load-evaluation (lambda (_f) (error "boom"))) (print (condition-case e (progn (load f nil t) 'no-error) (error e))))
+(let ((f (make-temp-file "dale" nil ".el" ";; -*- lexical-binding: t -*-\n(setq dale-x 1)"))) (fset 'do-after-load-evaluation (lambda (_f) (error "boom"))) (print (condition-case e (progn (load f nil t) 'no-error) (error e))))
 
 ;;; probe: a20-readpos
 (progn (fset 'read-minibuffer (lambda (p &rest _) (list 'rebound p))) (print (read-positioning-symbols t)))
@@ -89,6 +89,16 @@
     (rename-file src dst)
     (print (nreverse calls))
     (delete-directory dst t)))
+
+;;; probe: b07b-rename-file-exdev
+(let* ((src (make-temp-file "rfsrc" nil nil "x")) (dst (format "/dev/shm/rfdst-%d" (emacs-pid))) calls)
+  (if (equal (file-attribute-device-number (file-attributes src))
+             (file-attribute-device-number (file-attributes "/dev/shm")))
+      (print 'inconclusive-same-filesystem)
+    (advice-add 'delete-file :before (lambda (&rest _) (push 'del calls)))
+    (rename-file src dst)
+    (print (list (nreverse calls) (file-exists-p dst) (file-exists-p src)))
+    (delete-file dst)))
 
 ;;; probe: b08-gbwl
 (let ((f (make-temp-file "ifc" nil nil "abc\n")) calls) (advice-add 'get-buffer-window-list :before (lambda (&rest a) (push a calls))) (with-temp-buffer (insert-file-contents f nil nil nil t)) (print (length calls)))
@@ -152,3 +162,6 @@
 
 ;;; probe: c10-op220-221-tob
 (let (calls temp-buffer-show-function) (advice-add 'display-buffer :before (lambda (b &rest _) (push (buffer-name b) calls))) (print (list (funcall (make-byte-code 0 "\300\220\301\221\207" ["*tob*" 42] 2)) calls standard-output)))
+
+;;; probe: c10b-op221-tob-show
+(let ((buf (get-buffer-create "*tob2*")) calls temp-buffer-show-function) (advice-add 'display-buffer :before (lambda (b &rest _) (push (buffer-name b) calls))) (print (list (funcall (make-byte-code 0 "\301\030\301\302\221\207" (vector 'standard-output buf 42) 2)) calls standard-output)))

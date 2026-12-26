@@ -39,13 +39,15 @@ Each site was read in GNU and matched to its Neomacs port, then classified:
 A divergence is **confirmed** when its probe printed different results on
 the attested oracle and on Neomacs.
 - Probe forms: `docs/audit/gnu-c-calls-into-lisp-probes.el`, each under a
-  `;;; probe: ID` line.  The id in brackets after each entry below names
-  its probe.
+  `;;; probe: ID` line.  The id in brackets after each entry below is the
+  probe's short id, the part of its full id before the first `-` (`c10`
+  for `c10-op220-221-tob`).  The runner accepts either form.
 - Runner: `scripts/audit/run-lisp-call-probes.sh GNU NEOMACS PROBES.el [ID...]`.
   It runs each probe under `-Q --batch` with lexical-binding, stdin from
   `/dev/null` and a 30 second kill timeout.  The verdict compares each
-  run's exit status and whole output, minus backtrace lines.  An unknown
-  ID is an error.
+  run's stdout, stderr and exit status.  It drops only empty lines, the
+  indented backtrace frames after an `Error: ` line, and the
+  `debug-early-backtrace...done` line.  An unknown ID is an error.
 - Transcript: the appendix at the end.  It holds the oracle check's profile
   and feature lines and both printed results for every probe.
 - Binaries: the oracle (`oracle profile: linux-gtk3`, with a feature line
@@ -69,19 +71,23 @@ or the network.  Its GNU result is UNATTESTED.
     `(invalid-function #<subr %%obsolete-forward-char>)`.
   - Opcode 0141 errors with `#<subr %%obsolete-mark>` where GNU runs
     save-current-buffer.
-  - Adjacent, not by-name.  GNU signals "Invalid byte opcode: op=N, ptr=P"
-    only when an invalid opcode executes, but Neomacs fails the whole
-    decode.
-- **display-buffer, window.c:4489, through opcode 0221** (UNPORTED).
-  [c08, c09, c10]  Neomacs rejects the obsolete opcodes 0215 (`catch`),
-  0217 (`condition-case`) and 0220/0221 (`temp-output-buffer-*`) at decode,
-  with "obsolete GNU opcode".  GNU still runs them, and 0221's
-  `temp_output_buffer_show` calls `display-buffer`.
+- Adjacent, not by-name. [c08, c09]  GNU signals "Invalid byte opcode:
+  op=N, ptr=P" only when an invalid opcode executes, but Neomacs fails the
+  whole decode.  Neomacs also rejects the obsolete opcodes 0215 (`catch`)
+  and 0217 (`condition-case`), with "obsolete GNU opcode".  GNU still runs
+  them (bytecode.c:960, 1022).
   - 0215 with tag `tag` and body `(throw 'tag 5)`: GNU `5`.
   - 0217 with body `(error "x")` and handlers `((error 'caught))`: GNU
     `caught`.
-  - 0220 then 0221 on `"*tob*"`, recording `display-buffer` calls:
-    GNU `(42 ("*tob*" "*tob*") t)`.
+- **display-buffer, window.c:4489, through opcode 0221** (UNPORTED).
+  [c10, c10b]  GNU's 0221 calls `temp_output_buffer_show`, which calls
+  `display-buffer`.  Neomacs rejects 0220 and 0221 at decode.
+  - c10 runs 0220 then 0221 on `"*tob*"`, recording `display-buffer`
+    calls.  GNU: `(42 ("*tob*" "*tob*") t)`.  Neomacs stops at 0220
+    (byte offset 1).
+  - c10b binds `standard-output` with `varbind` and runs 0221 alone.
+    GNU: `(42 ("*tob2*" "*tob2*") t)`.  Neomacs rejects 0221 (byte
+    offset 4).
 
 ### 2. Reader
 
@@ -162,10 +168,14 @@ or the network.  Its GNU result is UNATTESTED.
 ### 6. Files
 
 - **copy-directory, delete-directory and delete-file, fileio.c:2827-2847**
-  (INLINE). [b07]  `rename-file` across filesystems copies and deletes in
-  Rust.  The probe checks that source and target are on different devices
-  and prints `inconclusive-same-filesystem` otherwise.
-  - GNU: `(copy del)`.  Neomacs: `nil`.
+  (INLINE). [b07, b07b]  `rename-file` across filesystems copies and
+  deletes in Rust.  Both probes check that source and target are on
+  different devices and print `inconclusive-same-filesystem` otherwise.
+  - A directory (b07), with `copy-directory` and `delete-directory`
+    advised.  GNU: `(copy del)`.  Neomacs: `nil`.
+  - A regular file (b07b), with `delete-file` advised; it prints the calls
+    and whether the target and source exist.  GNU: `((del) t nil)`.
+    Neomacs: `(nil t nil)`.
 - **get-buffer-window-list, fileio.c:3986** (MISSING). [b08]
   `insert-file-contents` with REPLACE does not rescale other windows' points.
   - Calls: GNU 1, Neomacs 0.
@@ -348,7 +358,7 @@ DIFF a03-oclo
   NEO: nil exit=0
 DIFF a04b-docunb
   GNU: (void-function function-documentation) exit=0
-  NEO: Error if LIST is not nil and not a cons cell.  See also `car-safe'. Lisp concepts such as car, cdr, cons cell and list. (fn LIST)" exit=0
+  NEO: See Info node `(elisp)Cons Cells' for a discussion of related basic Lisp concepts such as car, cdr, cons cell and list. (fn LIST)" exit=0
 DIFF a04-doc
   GNU: ((called nil)) exit=0
   NEO: nil exit=0
@@ -362,10 +372,10 @@ DIFF a09b-nilcmd
   GNU: (undefined) exit=0
   NEO: (boundary undefined) exit=0
 DIFF a09-boundary
-  GNU: After 0 kbd macro iterations: boom Error: error ("boom") exit=255
+  GNU: Error: error ("boom") After 0 kbd macro iterations: boom exit=255
   NEO: Error: error ("boom") survived "a" exit=0
 DIFF a10-deact
-  GNU: After 0 kbd macro iterations: boom Error: error ("boom") exit=255
+  GNU: Error: error ("boom") After 0 kbd macro iterations: boom exit=255
   NEO: Error: error ("boom") survived exit=0
 DIFF a12-helpform
   GNU: (97 (shown)) exit=0
@@ -406,6 +416,9 @@ DIFF b03-scratch
 SAME b05-delas
   GNU: nil exit=0
   NEO: nil exit=0
+DIFF b07b-rename-file-exdev
+  GNU: ((del) t nil) exit=0
+  NEO: (nil t nil) exit=0
 DIFF b07-rename-exdev
   GNU: (copy del) exit=0
   NEO: nil exit=0
@@ -434,8 +447,8 @@ DIFF b15-fprompt
   GNU: ((("B" "*scratch*")) ("*scratch*")) exit=0
   NEO: (nil nil) exit=0
 DIFF b17-msgmode
-  GNU: x messages-buffer-mode exit=0
-  NEO: x fundamental-mode exit=0
+  GNU: messages-buffer-mode x exit=0
+  NEO: fundamental-mode x exit=0
 DIFF b18-autosave-warning
   GNU: ((void-function display-warning) nil) exit=0
   NEO: (done t) exit=0
@@ -469,6 +482,9 @@ DIFF c08-op215-catch
 DIFF c09-op217-condcase
   GNU: caught exit=0
   NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x8F at byte offset 3") bytecode decode error: obsolete GNU opcode 0x8F at byte offset 3 exit=255
+DIFF c10b-op221-tob-show
+  GNU: (42 ("*tob2*" "*tob2*") t) exit=0
+  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x91 at byte offset 4") bytecode decode error: obsolete GNU opcode 0x91 at byte offset 4 exit=255
 DIFF c10-op220-221-tob
   GNU: (42 ("*tob*" "*tob*") t) exit=0
   NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x90 at byte offset 1") bytecode decode error: obsolete GNU opcode 0x90 at byte offset 1 exit=255
