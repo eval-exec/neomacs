@@ -137,6 +137,70 @@ const CHECKED_IN_GNU_GTK: [FrameBarState; 7] = [
     },
 ];
 
+/// GNU macos-ns (`lisp/term/ns-win.el:857`): NS turns Menu Bar mode on during
+/// window-system initialization (after `early-init.el`), rewriting
+/// `menu-bar-lines` in `default-frame-alist` to `1` at `setup` and `idle`.
+const CHECKED_IN_GNU_MACOS_NS: [FrameBarState; 7] = [
+    FrameBarState {
+        tag: "setup",
+        menu: 1,
+        tool: 0,
+        mode: true,
+        top: 0,
+    },
+    FrameBarState {
+        tag: "idle",
+        menu: 1,
+        tool: 0,
+        mode: true,
+        top: 0,
+    },
+    FrameBarState {
+        tag: "shown",
+        menu: 1,
+        tool: 0,
+        mode: true,
+        top: 0,
+    },
+    FrameBarState {
+        tag: "hidden",
+        menu: 0,
+        tool: 0,
+        mode: true,
+        top: 0,
+    },
+    FrameBarState {
+        tag: "local-enable",
+        menu: 1,
+        tool: 0,
+        mode: false,
+        top: 0,
+    },
+    FrameBarState {
+        tag: "global-enable",
+        menu: 1,
+        tool: 0,
+        mode: true,
+        top: 0,
+    },
+    FrameBarState {
+        tag: "global-disable",
+        menu: 0,
+        tool: 0,
+        mode: false,
+        top: 0,
+    },
+];
+
+fn checked_in_gnu_states(backend: GuiBackend) -> &'static [FrameBarState] {
+    match backend {
+        GuiBackend::Macos => &CHECKED_IN_GNU_MACOS_NS,
+        GuiBackend::LinuxX11 | GuiBackend::LinuxWayland | GuiBackend::Windows => {
+            &CHECKED_IN_GNU_GTK
+        }
+    }
+}
+
 /// What one run of the fixture produced.
 struct FixtureRun {
     states: Vec<FrameBarState>,
@@ -270,7 +334,10 @@ fn gnu_states(backend: GuiBackend) -> (LispStateSource, Vec<FrameBarState>) {
         let run = fixture_run(backend, &scratch, &session, &oracle.executable_path());
         (LispStateSource::Oracle, run.states)
     } else {
-        (LispStateSource::CheckedIn, CHECKED_IN_GNU_GTK.to_vec())
+        (
+            LispStateSource::CheckedIn,
+            checked_in_gnu_states(backend).to_vec(),
+        )
     }
 }
 

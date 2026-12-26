@@ -61,6 +61,7 @@ jobs:
       TMPDIR: ${{ github.workspace }}/tmp
       NEOMACS_GUI_TEST_BACKEND: macos
       NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOVM_ORACLE_MODE: verify
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

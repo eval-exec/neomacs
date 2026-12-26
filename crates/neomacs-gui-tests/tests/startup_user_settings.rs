@@ -144,9 +144,21 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
     let state = result.gui_state.expect("startup hook witness");
     assert_eq!(state["early_init_count"], 1, "{state}");
     assert_eq!(state["setup_count"], 1, "{state}");
-    let expected = match command_line {
-        CommandLine::NoActions => "(t 0 0 nil nil)",
-        CommandLine::EvalAction => "(t 0 0 nil t)",
+    // GNU NS turns Menu Bar mode on during window-system initialization after
+    // `early-init.el` (`lisp/term/ns-win.el:857`), rewriting `menu-bar-lines`
+    // in `default-frame-alist` to `1` (`lisp/menu-bar.el:2635-2644`). X11,
+    // Wayland, and Windows keep `0` from `early-init.el`.
+    let expected = match (backend, command_line) {
+        (GuiBackend::Macos, CommandLine::NoActions) => "(t 1 0 nil nil)",
+        (GuiBackend::Macos, CommandLine::EvalAction) => "(t 1 0 nil t)",
+        (
+            GuiBackend::LinuxX11 | GuiBackend::LinuxWayland | GuiBackend::Windows,
+            CommandLine::NoActions,
+        ) => "(t 0 0 nil nil)",
+        (
+            GuiBackend::LinuxX11 | GuiBackend::LinuxWayland | GuiBackend::Windows,
+            CommandLine::EvalAction,
+        ) => "(t 0 0 nil t)",
     };
     assert_eq!(state["setup"], expected, "{state}");
     let mode = neomacs_test_oracle::gnu::OracleMode::from_env().expect("valid oracle mode");
