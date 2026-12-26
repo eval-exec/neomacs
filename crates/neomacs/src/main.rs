@@ -2165,7 +2165,44 @@ fn render_fullscreen_mode(fullscreen: FrameFullscreen) -> WindowFullscreenMode {
     }
 }
 
+struct RenderLoopMainThreadExecutor {
+    cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
+    render_waker: GuiEventLoopWaker,
+}
+
+impl neomacs_display_protocol::MainThreadExecutor for RenderLoopMainThreadExecutor {
+    fn dispatch(&self, task: neomacs_display_protocol::MainThreadTask) -> Result<(), String> {
+        self.cmd_tx
+            .send(RenderCommand::Lifecycle(
+                LifecycleCommand::RunMainThreadTask(task),
+            ))
+            .map_err(|_| "render thread command channel disconnected".to_owned())?;
+        self.render_waker.wake();
+        Ok(())
+    }
+
+    fn wake_pump(&self) {
+        let _ = self.cmd_tx.try_send(RenderCommand::Lifecycle(
+            LifecycleCommand::WakeMainThreadPump,
+        ));
+        self.render_waker.wake();
+    }
+}
+
 impl DisplayHost for PrimaryWindowDisplayHost {
+    fn main_thread_executor(
+        &self,
+    ) -> Option<Arc<dyn neomacs_display_protocol::MainThreadExecutor>> {
+        if self.image_catalog.render_state().renderer_exited() {
+            return None;
+        }
+        let render_waker = self.render_waker.as_ref()?.clone();
+        Some(Arc::new(RenderLoopMainThreadExecutor {
+            cmd_tx: self.cmd_tx.clone(),
+            render_waker,
+        }))
+    }
+
     /// Validate daemon admission against the connection owned by this host;
     /// accepting a name never opens a second native connection.
     fn graphical_connection_identity(

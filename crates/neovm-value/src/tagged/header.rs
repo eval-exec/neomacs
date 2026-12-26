@@ -2778,9 +2778,28 @@ pub struct UserPtrObj {
 
 /// Heap-allocated module function for dynamic module API.
 ///
+/// Execution thread affinity for a dynamic module and its functions.
+///
+/// Most dynamic modules (vterm, sqlite, libgit2, tree-sitter) are pure CPU/IO
+/// libraries and run directly on the evaluator thread with zero cross-thread
+/// overhead. On macOS GUI sessions, dynamic modules that link main-thread-only
+/// Apple UI frameworks (AppKit, WebKit, Cocoa, etc.) run on OS Thread 0 via a
+/// cooperative bidirectional trampoline so `Context` and GC remain pinned to
+/// the evaluator thread while AppKit/WebKit assertions are satisfied.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ModuleThreadAffinity {
+    /// Run directly on the evaluator thread (zero IPC overhead).
+    #[default]
+    EvaluatorThread = 0,
+    /// Run on the OS GUI main thread via the cooperative bidirectional
+    /// trampoline whenever a [`MainThreadExecutor`] is attached.
+    MainThreadCooperative = 1,
+}
+
 /// Mirrors GNU `struct Lisp_Module_Function` (`emacs-module.c`).
 /// Stores the C function pointer, closure data, optional finalizer,
-/// arity metadata, and Lisp-visible doc/interactive slots.
+/// arity metadata, execution affinity, and Lisp-visible doc/interactive slots.
 #[repr(C)]
 pub struct ModuleFunctionObj {
     pub header: VecLikeHeader,
@@ -2801,6 +2820,8 @@ pub struct ModuleFunctionObj {
     pub(crate) documentation: TaggedValue,
     /// Interactive form (Lisp value).
     pub interactive_form: TaggedValue,
+    /// Thread affinity inherited from the dynamic module that created this function.
+    pub thread_affinity: ModuleThreadAffinity,
 }
 
 impl ModuleFunctionObj {

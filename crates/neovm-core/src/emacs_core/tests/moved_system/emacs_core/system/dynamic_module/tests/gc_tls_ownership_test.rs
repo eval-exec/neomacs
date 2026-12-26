@@ -15,6 +15,7 @@ impl Environment {
             non_local_exit_symbol: Value::NIL,
             non_local_exit_data: Value::NIL,
             storage: emacs_value_storage::new(),
+            affinity: neovm_value::tagged::header::ModuleThreadAffinity::EvaluatorThread,
         });
         let mut env = Box::new(unsafe { std::mem::zeroed::<emacs_env>() });
         unsafe { initialize_environment(&mut *env, &mut *private) };

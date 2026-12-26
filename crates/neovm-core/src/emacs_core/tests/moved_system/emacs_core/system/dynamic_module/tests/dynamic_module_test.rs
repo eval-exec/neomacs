@@ -31,6 +31,7 @@ impl TestEnv {
             non_local_exit_symbol: Value::NIL,
             non_local_exit_data: Value::NIL,
             storage: emacs_value_storage::new(),
+            affinity: neovm_value::tagged::header::ModuleThreadAffinity::EvaluatorThread,
         });
         let mut env = Box::new(unsafe { std::mem::zeroed::<emacs_env>() });
         let env_ptr = &mut *env as *mut emacs_env;
@@ -656,4 +657,453 @@ int emacs_module_init(struct emacs_runtime *ert) {
         .eval_str("(neomacs-issue-1441-check)")
         .expect("call consumer module function");
     assert_eq!(value, Value::fixnum(1441));
+}
+
+// ============================================================================
+// Issue #1446: Cooperative main-thread dynamic module trampoline tests
+// ============================================================================
+
+mod main_thread_trampoline_tests {
+    use super::*;
+    use neomacs_display_protocol::SelectionValue;
+    use neovm_eval::emacs_core::eval::GuiFrameHostRequest;
+    use neovm_eval::emacs_core::eval::protocol::{
+        DisplayHost, MainThreadExecutor, MainThreadPump, MainThreadTask,
+    };
+    use neovm_value::tagged::header::ModuleThreadAffinity;
+    use std::ffi::CString;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::thread::ThreadId;
+
+    enum MockMainCmd {
+        RunTask(MainThreadTask),
+        Wake,
+        SyncClipboardRead(crossbeam_channel::Sender<String>),
+        Shutdown,
+    }
+
+    struct MockMainThreadRuntime {
+        cmd_tx: crossbeam_channel::Sender<MockMainCmd>,
+        main_thread_id: ThreadId,
+        clipboard_reads_on_main: Arc<AtomicUsize>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    struct MockMainPump<'a> {
+        cmd_rx: &'a crossbeam_channel::Receiver<MockMainCmd>,
+        clipboard_reads: &'a AtomicUsize,
+        shutdown: &'a mut bool,
+    }
+
+    impl MockMainPump<'_> {
+        fn handle_one(&mut self, cmd: MockMainCmd) {
+            match cmd {
+                MockMainCmd::RunTask(task) => {
+                    let mut nested = MockMainPump {
+                        cmd_rx: self.cmd_rx,
+                        clipboard_reads: self.clipboard_reads,
+                        shutdown: self.shutdown,
+                    };
+                    task.run(&mut nested);
+                }
+                MockMainCmd::Wake => {}
+                MockMainCmd::SyncClipboardRead(reply) => {
+                    let count = self.clipboard_reads.fetch_add(1, Ordering::SeqCst) + 1;
+                    let _ = reply.send(format!("main-clipboard-{count}"));
+                }
+                MockMainCmd::Shutdown => *self.shutdown = true,
+            }
+        }
+    }
+
+    impl MainThreadPump for MockMainPump<'_> {
+        fn pump_until_ready(&mut self, is_ready: &dyn Fn() -> bool) {
+            while !is_ready() {
+                if let Ok(cmd) = self.cmd_rx.try_recv() {
+                    self.handle_one(cmd);
+                    continue;
+                }
+                if is_ready() {
+                    break;
+                }
+                match self.cmd_rx.recv() {
+                    Ok(cmd) => self.handle_one(cmd),
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+
+    impl MockMainThreadRuntime {
+        fn spawn() -> Self {
+            let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<MockMainCmd>();
+            let (id_tx, id_rx) = crossbeam_channel::bounded::<ThreadId>(1);
+            let clipboard_reads = Arc::new(AtomicUsize::new(0));
+            let reads_for_thread = Arc::clone(&clipboard_reads);
+            let handle = std::thread::spawn(move || {
+                let _ = id_tx.send(std::thread::current().id());
+                let mut shutdown = false;
+                let mut pump = MockMainPump {
+                    cmd_rx: &cmd_rx,
+                    clipboard_reads: &reads_for_thread,
+                    shutdown: &mut shutdown,
+                };
+                while !*pump.shutdown {
+                    match pump.cmd_rx.recv() {
+                        Ok(cmd) => pump.handle_one(cmd),
+                        Err(_) => break,
+                    }
+                }
+            });
+            let main_thread_id = id_rx.recv().expect("mock main thread id");
+            Self {
+                cmd_tx,
+                main_thread_id,
+                clipboard_reads_on_main: clipboard_reads,
+                handle: Some(handle),
+            }
+        }
+
+        fn display_host(&self) -> Box<dyn DisplayHost> {
+            Box::new(MockMainDisplayHost {
+                cmd_tx: self.cmd_tx.clone(),
+            })
+        }
+    }
+
+    impl Drop for MockMainThreadRuntime {
+        fn drop(&mut self) {
+            let _ = self.cmd_tx.send(MockMainCmd::Shutdown);
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    struct MockMainExecutor {
+        cmd_tx: crossbeam_channel::Sender<MockMainCmd>,
+    }
+
+    impl MainThreadExecutor for MockMainExecutor {
+        fn dispatch(&self, task: MainThreadTask) -> Result<(), String> {
+            self.cmd_tx
+                .send(MockMainCmd::RunTask(task))
+                .map_err(|_| "mock main thread stopped".to_owned())
+        }
+
+        fn wake_pump(&self) {
+            let _ = self.cmd_tx.send(MockMainCmd::Wake);
+        }
+    }
+
+    struct MockMainDisplayHost {
+        cmd_tx: crossbeam_channel::Sender<MockMainCmd>,
+    }
+
+    impl DisplayHost for MockMainDisplayHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn main_thread_executor(&self) -> Option<Arc<dyn MainThreadExecutor>> {
+            Some(Arc::new(MockMainExecutor {
+                cmd_tx: self.cmd_tx.clone(),
+            }))
+        }
+
+        fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
+            let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+            self.cmd_tx
+                .send(MockMainCmd::SyncClipboardRead(reply_tx))
+                .map_err(|_| "mock main thread stopped".to_owned())?;
+            let text = reply_rx
+                .recv()
+                .map_err(|_| "mock main thread dropped clipboard reply".to_owned())?;
+            Ok(Some(SelectionValue::Decoded(text)))
+        }
+    }
+
+    fn alloc_test_module_fn(
+        subr: unsafe extern "C-unwind" fn(
+            *mut emacs_env,
+            isize,
+            *mut emacs_value,
+            *mut c_void,
+        ) -> emacs_value,
+        data: *mut c_void,
+        affinity: ModuleThreadAffinity,
+    ) -> Value {
+        unsafe {
+            neovm_value::tagged::gc::with_tagged_heap(|h| {
+                h.alloc_module_function_with_affinity(
+                    0,
+                    4,
+                    subr as *const c_void,
+                    data,
+                    Value::NIL,
+                    Value::NIL,
+                    affinity,
+                )
+            })
+        }
+    }
+
+    #[test]
+    fn main_thread_trampoline_runs_module_on_main_and_proxies_env_callbacks_to_evaluator() {
+        let runtime = MockMainThreadRuntime::spawn();
+        let eval_thread_id = std::thread::current().id();
+        assert_ne!(eval_thread_id, runtime.main_thread_id);
+
+        let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+        ctx.set_display_host(runtime.display_host());
+
+        struct Probe {
+            expected_main: ThreadId,
+            observed_module_thread: std::sync::Mutex<Option<ThreadId>>,
+        }
+        let probe = Box::new(Probe {
+            expected_main: runtime.main_thread_id,
+            observed_module_thread: std::sync::Mutex::new(None),
+        });
+        let probe_ptr = Box::into_raw(probe);
+
+        unsafe extern "C-unwind" fn subr_on_main(
+            env: *mut emacs_env,
+            _nargs: isize,
+            _args: *mut emacs_value,
+            data: *mut c_void,
+        ) -> emacs_value {
+            let probe = unsafe { &*(data as *const Probe) };
+            let current = std::thread::current().id();
+            *probe.observed_module_thread.lock().unwrap() = Some(current);
+            assert_eq!(current, probe.expected_main);
+            assert!(in_main_thread_proxy_session_for_test());
+
+            // Call multiple emacs_env vtable primitives from Thread 0 — all
+            // must proxy safely to the evaluator thread.
+            let plus = CString::new("+").unwrap();
+            let plus_sym = unsafe { ((*env).intern.unwrap())(env, plus.as_ptr()) };
+            let a = unsafe { ((*env).make_integer.unwrap())(env, 19) };
+            let b = unsafe { ((*env).make_integer.unwrap())(env, 23) };
+            let mut call_args = [a, b];
+            unsafe { ((*env).funcall.unwrap())(env, plus_sym, 2, call_args.as_mut_ptr()) }
+        }
+
+        let func = alloc_test_module_fn(
+            subr_on_main,
+            probe_ptr as *mut c_void,
+            ModuleThreadAffinity::MainThreadCooperative,
+        );
+        let result = apply_module_function(&mut ctx, func, vec![]).expect("module call succeeds");
+        assert_eq!(result, Value::fixnum(42));
+        let probe = unsafe { Box::from_raw(probe_ptr) };
+        assert_eq!(
+            *probe.observed_module_thread.lock().unwrap(),
+            Some(runtime.main_thread_id)
+        );
+        assert!(!in_main_thread_proxy_session_for_test());
+    }
+
+    #[test]
+    fn main_thread_trampoline_reentrant_display_host_and_nested_module_calls_do_not_deadlock() {
+        let runtime = MockMainThreadRuntime::spawn();
+        let eval_thread_id = std::thread::current().id();
+        let main_thread_id = runtime.main_thread_id;
+
+        let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+        ctx.set_display_host(runtime.display_host());
+
+        struct NestedProbe {
+            main_id: ThreadId,
+            eval_id: ThreadId,
+            inner_main_ran: AtomicBool,
+            inner_eval_ran: AtomicBool,
+            display_host_reply: std::sync::Mutex<Option<String>>,
+        }
+        let probe = Box::new(NestedProbe {
+            main_id: main_thread_id,
+            eval_id: eval_thread_id,
+            inner_main_ran: AtomicBool::new(false),
+            inner_eval_ran: AtomicBool::new(false),
+            display_host_reply: std::sync::Mutex::new(None),
+        });
+        let probe_ptr = Box::into_raw(probe);
+
+        // Module C (EvaluatorThread): runs directly on evaluator thread, then
+        // makes a synchronous DisplayHost call back to the main thread while
+        // outer main-thread modules A and B are waiting in their pumps.
+        unsafe extern "C-unwind" fn subr_eval_leaf(
+            env: *mut emacs_env,
+            _nargs: isize,
+            _args: *mut emacs_value,
+            data: *mut c_void,
+        ) -> emacs_value {
+            let probe = unsafe { &*(data as *const NestedProbe) };
+            assert_eq!(std::thread::current().id(), probe.eval_id);
+            assert!(!in_main_thread_proxy_session_for_test());
+            probe.inner_eval_ran.store(true, Ordering::SeqCst);
+
+            let ctx_ptr = current_module_context_for_test();
+            assert!(!ctx_ptr.is_null());
+            let clip_reply = unsafe { &mut *ctx_ptr }
+                .with_local_display_host(|_ctx, host| host.clipboard_text())
+                .expect("local display host")
+                .expect("clipboard_text succeeds");
+            if let Some(SelectionValue::Decoded(s)) = clip_reply {
+                *probe.display_host_reply.lock().unwrap() = Some(s.clone());
+                let bytes = s.as_bytes();
+                unsafe {
+                    ((*env).make_string.unwrap())(
+                        env,
+                        bytes.as_ptr() as *const std::ffi::c_char,
+                        bytes.len() as isize,
+                    )
+                }
+            } else {
+                std::ptr::null_mut()
+            }
+        }
+
+        // Module B (MainThreadCooperative): runs on main thread, calls Module C via Lisp.
+        unsafe extern "C-unwind" fn subr_inner_main(
+            env: *mut emacs_env,
+            _nargs: isize,
+            _args: *mut emacs_value,
+            data: *mut c_void,
+        ) -> emacs_value {
+            let probe = unsafe { &*(data as *const NestedProbe) };
+            assert_eq!(std::thread::current().id(), probe.main_id);
+            assert!(in_main_thread_proxy_session_for_test());
+            probe.inner_main_ran.store(true, Ordering::SeqCst);
+
+            let sym_name = CString::new("neomacs-test-eval-leaf").unwrap();
+            let sym = unsafe { ((*env).intern.unwrap())(env, sym_name.as_ptr()) };
+            unsafe { ((*env).funcall.unwrap())(env, sym, 0, std::ptr::null_mut()) }
+        }
+
+        // Module A (MainThreadCooperative): runs on main thread, calls Module B via Lisp.
+        unsafe extern "C-unwind" fn subr_outer_main(
+            env: *mut emacs_env,
+            _nargs: isize,
+            _args: *mut emacs_value,
+            data: *mut c_void,
+        ) -> emacs_value {
+            let probe = unsafe { &*(data as *const NestedProbe) };
+            assert_eq!(std::thread::current().id(), probe.main_id);
+            assert!(in_main_thread_proxy_session_for_test());
+
+            let sym_name = CString::new("neomacs-test-inner-main").unwrap();
+            let sym = unsafe { ((*env).intern.unwrap())(env, sym_name.as_ptr()) };
+            unsafe { ((*env).funcall.unwrap())(env, sym, 0, std::ptr::null_mut()) }
+        }
+
+        let eval_leaf = alloc_test_module_fn(
+            subr_eval_leaf,
+            probe_ptr as *mut c_void,
+            ModuleThreadAffinity::EvaluatorThread,
+        );
+        let inner_main = alloc_test_module_fn(
+            subr_inner_main,
+            probe_ptr as *mut c_void,
+            ModuleThreadAffinity::MainThreadCooperative,
+        );
+        let outer_main = alloc_test_module_fn(
+            subr_outer_main,
+            probe_ptr as *mut c_void,
+            ModuleThreadAffinity::MainThreadCooperative,
+        );
+        ctx.obarray_mut()
+            .set_symbol_function("neomacs-test-eval-leaf", eval_leaf);
+        ctx.obarray_mut()
+            .set_symbol_function("neomacs-test-inner-main", inner_main);
+
+        let result =
+            apply_module_function(&mut ctx, outer_main, vec![]).expect("nested calls succeed");
+        assert_eq!(result.as_utf8_str(), Some("main-clipboard-1"));
+
+        let probe = unsafe { Box::from_raw(probe_ptr) };
+        assert!(probe.inner_main_ran.load(Ordering::SeqCst));
+        assert!(probe.inner_eval_ran.load(Ordering::SeqCst));
+        assert_eq!(
+            probe.display_host_reply.lock().unwrap().as_deref(),
+            Some("main-clipboard-1")
+        );
+        assert_eq!(runtime.clipboard_reads_on_main.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn main_thread_trampoline_contains_panics_and_propagates_nonlocal_signals() {
+        let runtime = MockMainThreadRuntime::spawn();
+        let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+        ctx.set_display_host(runtime.display_host());
+
+        unsafe extern "C-unwind" fn subr_signals(
+            env: *mut emacs_env,
+            _nargs: isize,
+            _args: *mut emacs_value,
+            _data: *mut c_void,
+        ) -> emacs_value {
+            let err_sym_name = CString::new("error").unwrap();
+            let err_sym = unsafe { ((*env).intern.unwrap())(env, err_sym_name.as_ptr()) };
+            let msg = b"main-thread signal";
+            let msg_val = unsafe {
+                ((*env).make_string.unwrap())(
+                    env,
+                    msg.as_ptr() as *const std::ffi::c_char,
+                    msg.len() as isize,
+                )
+            };
+            let list_name = CString::new("list").unwrap();
+            let list_sym = unsafe { ((*env).intern.unwrap())(env, list_name.as_ptr()) };
+            let mut list_args = [msg_val];
+            let data =
+                unsafe { ((*env).funcall.unwrap())(env, list_sym, 1, list_args.as_mut_ptr()) };
+            if let Some(sig_fn) = unsafe { (*env).non_local_exit_signal } {
+                unsafe { sig_fn(env, err_sym, data) };
+            }
+            std::ptr::null_mut()
+        }
+
+        let sig_func = alloc_test_module_fn(
+            subr_signals,
+            std::ptr::null_mut(),
+            ModuleThreadAffinity::MainThreadCooperative,
+        );
+        let err = apply_module_function(&mut ctx, sig_func, vec![])
+            .expect_err("signal must propagate from main thread");
+        let sig = err.as_signal().expect("Flow::Signal");
+        assert_eq!(sig.symbol_name(), "error");
+        assert_eq!(sig.data, vec![Value::string("main-thread signal")]);
+
+        unsafe extern "C-unwind" fn subr_panics(
+            _env: *mut emacs_env,
+            _nargs: isize,
+            _args: *mut emacs_value,
+            _data: *mut c_void,
+        ) -> emacs_value {
+            panic!("boom on main thread");
+        }
+
+        let panic_func = alloc_test_module_fn(
+            subr_panics,
+            std::ptr::null_mut(),
+            ModuleThreadAffinity::MainThreadCooperative,
+        );
+        let err = apply_module_function(&mut ctx, panic_func, vec![])
+            .expect_err("panic must be contained as Lisp error");
+        let sig = err.as_signal().expect("Flow::Signal");
+        assert_eq!(sig.symbol_name(), "error");
+        assert!(
+            sig.data[0]
+                .as_utf8_str()
+                .is_some_and(|msg| msg.contains("boom on main thread")),
+            "unexpected panic signal: {:?}",
+            sig.data
+        );
+    }
 }

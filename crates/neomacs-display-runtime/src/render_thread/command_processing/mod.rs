@@ -36,39 +36,62 @@ impl RenderApp {
             should_exit = true;
         }
 
-        while let Some(cmd) = self
-            .startup_commands
-            .pop_front()
-            .or_else(|| platform::pop_deferred_command(self))
-            .or_else(|| self.comms.cmd_rx.try_recv().ok())
-        {
-            match cmd {
-                RenderCommand::Lifecycle(c) => {
-                    if let LifecycleCommand::Shutdown = c {
-                        tracing::info!("Render thread received shutdown command");
-                        self.lifecycle_flags.request_shutdown(
-                            super::state::RenderShutdownReason::EvaluatorShutdown,
-                        );
-                        should_exit = true;
-                        continue;
-                    }
-                }
-                RenderCommand::Window(c) => {
-                    if matches!(c, WindowCommand::ScrollBlit { .. }) {
-                        tracing::debug!("ScrollBlit ignored (full-frame rendering mode)");
-                        continue;
-                    }
-                    self.handle_window(c);
-                }
-                RenderCommand::Asset(c) => self.handle_asset(c),
-                #[cfg(feature = "neo-term")]
-                RenderCommand::Terminal(c) => self.handle_terminal(c),
-                RenderCommand::Ui(c) => self.handle_ui(c),
-                RenderCommand::Config(c) => self.handle_config(c),
-                RenderCommand::Clipboard(c) => self.handle_clipboard(c, event_loop_now),
+        while let Some(cmd) = self.pop_next_command() {
+            if self.dispatch_single_command(cmd, event_loop_now) {
+                should_exit = true;
             }
         }
 
+        should_exit
+    }
+
+    fn pop_next_command(&mut self) -> Option<RenderCommand> {
+        self.startup_commands
+            .pop_front()
+            .or_else(|| platform::pop_deferred_command(self))
+            .or_else(|| self.comms.cmd_rx.try_recv().ok())
+    }
+
+    fn dispatch_single_command(
+        &mut self,
+        cmd: RenderCommand,
+        event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
+    ) -> bool {
+        let mut should_exit = false;
+        match cmd {
+            RenderCommand::Lifecycle(c) => match c {
+                LifecycleCommand::Shutdown => {
+                    tracing::info!("Render thread received shutdown command");
+                    self.lifecycle_flags
+                        .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
+                    should_exit = true;
+                }
+                LifecycleCommand::RunMainThreadTask(task) => {
+                    let mut pump = RenderAppMainThreadPump {
+                        app: self,
+                        event_loop_now,
+                        should_exit: &mut should_exit,
+                    };
+                    task.run(&mut pump);
+                }
+                LifecycleCommand::WakeMainThreadPump
+                | LifecycleCommand::SuspendTty
+                | LifecycleCommand::ResumeTty => {}
+            },
+            RenderCommand::Window(c) => {
+                if matches!(c, WindowCommand::ScrollBlit { .. }) {
+                    tracing::debug!("ScrollBlit ignored (full-frame rendering mode)");
+                    return false;
+                }
+                self.handle_window(c);
+            }
+            RenderCommand::Asset(c) => self.handle_asset(c),
+            #[cfg(feature = "neo-term")]
+            RenderCommand::Terminal(c) => self.handle_terminal(c),
+            RenderCommand::Ui(c) => self.handle_ui(c),
+            RenderCommand::Config(c) => self.handle_config(c),
+            RenderCommand::Clipboard(c) => self.handle_clipboard(c, event_loop_now),
+        }
         should_exit
     }
 
@@ -121,6 +144,36 @@ impl RenderApp {
                         detail: err.clone(),
                     },
                 )
+            }
+        }
+    }
+}
+
+struct RenderAppMainThreadPump<'a, 'el> {
+    app: &'a mut RenderApp,
+    event_loop_now: Option<(&'el dyn ActiveEventLoop, EventTime)>,
+    should_exit: &'a mut bool,
+}
+
+impl neomacs_display_protocol::MainThreadPump for RenderAppMainThreadPump<'_, '_> {
+    fn pump_until_ready(&mut self, is_ready: &dyn Fn() -> bool) {
+        while !is_ready() {
+            if let Some(cmd) = self.app.pop_next_command() {
+                if self.app.dispatch_single_command(cmd, self.event_loop_now) {
+                    *self.should_exit = true;
+                }
+                continue;
+            }
+            if is_ready() {
+                break;
+            }
+            match self.app.comms.cmd_rx.recv() {
+                Ok(cmd) => {
+                    if self.app.dispatch_single_command(cmd, self.event_loop_now) {
+                        *self.should_exit = true;
+                    }
+                }
+                Err(_) => break,
             }
         }
     }

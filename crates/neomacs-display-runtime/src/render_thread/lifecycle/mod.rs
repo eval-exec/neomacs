@@ -1645,22 +1645,100 @@ pub(super) enum StartupHold {
 /// processing. Clipboard commands need no GPU and go to SERVE_CLIPBOARD now
 /// (Lisp's first redisplay asks for the selection owner); every other command
 /// is pushed on DEFERRED in arrival order. A shutdown stops the drain.
-pub(super) fn hold_commands_during_gpu_startup(
+fn handle_held_gpu_startup_command(
+    command: crate::thread_comm::RenderCommand,
     cmd_rx: &crossbeam_channel::Receiver<crate::thread_comm::RenderCommand>,
     deferred: &mut std::collections::VecDeque<crate::thread_comm::RenderCommand>,
     serve_clipboard: &mut dyn FnMut(crate::thread_comm::ClipboardCommand),
 ) -> StartupHold {
     use crate::thread_comm::{HeldCommandClass, LifecycleCommand, RenderCommand};
-    while let Ok(command) = cmd_rx.try_recv() {
-        if matches!(
-            command,
-            RenderCommand::Lifecycle(LifecycleCommand::Shutdown)
-        ) {
-            return StartupHold::ShutdownRequested;
+    if matches!(
+        command,
+        RenderCommand::Lifecycle(LifecycleCommand::Shutdown)
+    ) {
+        return StartupHold::ShutdownRequested;
+    }
+    match command.classify_while_held() {
+        HeldCommandClass::Serviced(clipboard) => {
+            serve_clipboard(clipboard);
+            StartupHold::Drained
         }
-        match command.classify_while_held() {
-            HeldCommandClass::Serviced(clipboard) => serve_clipboard(clipboard),
-            HeldCommandClass::Deferred(command) => deferred.push_back(command),
+        HeldCommandClass::MainThreadTask(task) => {
+            let mut shutdown = false;
+            let mut pump = HeldGpuStartupPump {
+                cmd_rx,
+                deferred,
+                serve_clipboard,
+                shutdown: &mut shutdown,
+            };
+            task.run(&mut pump);
+            if shutdown {
+                StartupHold::ShutdownRequested
+            } else {
+                StartupHold::Drained
+            }
+        }
+        HeldCommandClass::WakePump => StartupHold::Drained,
+        HeldCommandClass::Deferred(command) => {
+            deferred.push_back(command);
+            StartupHold::Drained
+        }
+    }
+}
+
+struct HeldGpuStartupPump<'a> {
+    cmd_rx: &'a crossbeam_channel::Receiver<crate::thread_comm::RenderCommand>,
+    deferred: &'a mut std::collections::VecDeque<crate::thread_comm::RenderCommand>,
+    serve_clipboard: &'a mut dyn FnMut(crate::thread_comm::ClipboardCommand),
+    shutdown: &'a mut bool,
+}
+
+impl neomacs_display_protocol::MainThreadPump for HeldGpuStartupPump<'_> {
+    fn pump_until_ready(&mut self, is_ready: &dyn Fn() -> bool) {
+        while !is_ready() {
+            if let Ok(command) = self.cmd_rx.try_recv() {
+                if handle_held_gpu_startup_command(
+                    command,
+                    self.cmd_rx,
+                    self.deferred,
+                    self.serve_clipboard,
+                ) == StartupHold::ShutdownRequested
+                {
+                    *self.shutdown = true;
+                }
+                continue;
+            }
+            if is_ready() {
+                break;
+            }
+            match self.cmd_rx.recv() {
+                Ok(command) => {
+                    if handle_held_gpu_startup_command(
+                        command,
+                        self.cmd_rx,
+                        self.deferred,
+                        self.serve_clipboard,
+                    ) == StartupHold::ShutdownRequested
+                    {
+                        *self.shutdown = true;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+pub(super) fn hold_commands_during_gpu_startup(
+    cmd_rx: &crossbeam_channel::Receiver<crate::thread_comm::RenderCommand>,
+    deferred: &mut std::collections::VecDeque<crate::thread_comm::RenderCommand>,
+    serve_clipboard: &mut dyn FnMut(crate::thread_comm::ClipboardCommand),
+) -> StartupHold {
+    while let Ok(command) = cmd_rx.try_recv() {
+        if handle_held_gpu_startup_command(command, cmd_rx, deferred, serve_clipboard)
+            == StartupHold::ShutdownRequested
+        {
+            return StartupHold::ShutdownRequested;
         }
     }
     StartupHold::Drained

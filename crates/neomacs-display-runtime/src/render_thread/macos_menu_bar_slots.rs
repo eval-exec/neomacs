@@ -417,6 +417,47 @@ pub(super) enum DeepReply {
     TimedOut,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct HeldMenuFillPump<'a> {
+    cmd_rx: &'a Receiver<RenderCommand>,
+    deferred: &'a mut VecDeque<RenderCommand>,
+    service_clipboard: &'a mut dyn FnMut(ClipboardCommand),
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl neomacs_display_protocol::MainThreadPump for HeldMenuFillPump<'_> {
+    fn pump_until_ready(&mut self, is_ready: &dyn Fn() -> bool) {
+        while !is_ready() {
+            let cmd = match self.cmd_rx.try_recv() {
+                Ok(cmd) => cmd,
+                Err(TryRecvError::Empty) => {
+                    if is_ready() {
+                        break;
+                    }
+                    match self.cmd_rx.recv() {
+                        Ok(cmd) => cmd,
+                        Err(_) => break,
+                    }
+                }
+                Err(TryRecvError::Disconnected) => break,
+            };
+            match cmd.classify_while_held() {
+                HeldCommandClass::Serviced(clipboard) => (self.service_clipboard)(clipboard),
+                HeldCommandClass::MainThreadTask(task) => {
+                    let mut nested = HeldMenuFillPump {
+                        cmd_rx: self.cmd_rx,
+                        deferred: self.deferred,
+                        service_clipboard: self.service_clipboard,
+                    };
+                    task.run(&mut nested);
+                }
+                HeldCommandClass::WakePump => {}
+                HeldCommandClass::Deferred(command) => self.deferred.push_back(command),
+            }
+        }
+    }
+}
+
 /// Wait for the evaluator's deep fill while the evaluator may need the
 /// clipboard worker.
 ///
@@ -443,6 +484,15 @@ pub(super) fn wait_for_deep_fill(
             match cmd_rx.try_recv() {
                 Ok(command) => match command.classify_while_held() {
                     HeldCommandClass::Serviced(clipboard) => service_clipboard(clipboard),
+                    HeldCommandClass::MainThreadTask(task) => {
+                        let mut pump = HeldMenuFillPump {
+                            cmd_rx,
+                            deferred,
+                            service_clipboard,
+                        };
+                        task.run(&mut pump);
+                    }
+                    HeldCommandClass::WakePump => {}
                     HeldCommandClass::Deferred(command) => deferred.push_back(command),
                 },
                 Err(TryRecvError::Empty) => break,
@@ -1132,6 +1182,17 @@ mod tests {
         assert!(matches!(
             RenderCommand::Lifecycle(LifecycleCommand::Shutdown).classify_while_held(),
             HeldCommandClass::Deferred(RenderCommand::Lifecycle(LifecycleCommand::Shutdown))
+        ));
+        assert!(matches!(
+            RenderCommand::Lifecycle(LifecycleCommand::RunMainThreadTask(
+                neomacs_display_protocol::MainThreadTask::new(|_| {})
+            ))
+            .classify_while_held(),
+            HeldCommandClass::MainThreadTask(_)
+        ));
+        assert!(matches!(
+            RenderCommand::Lifecycle(LifecycleCommand::WakeMainThreadPump).classify_while_held(),
+            HeldCommandClass::WakePump
         ));
         assert!(matches!(
             RenderCommand::Config(crate::thread_comm::ConfigCommand::SetCornerRadius {

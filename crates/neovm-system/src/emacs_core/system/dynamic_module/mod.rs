@@ -24,7 +24,9 @@ use neovm_value::error::{EvalResult, Flow, FlowKind, signal};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::{intern, intern_lisp_string, resolve_sym};
 use neovm_value::tagged::gc::{HeapWriteKind, note_heap_write};
-use neovm_value::tagged::header::{ModuleFunctionObj, UserPtrObj, VecLikeType};
+use neovm_value::tagged::header::{
+    ModuleFunctionObj, ModuleThreadAffinity, UserPtrObj, VecLikeType,
+};
 use neovm_value::value::Value;
 
 // ============================================================================
@@ -92,7 +94,7 @@ pub struct emacs_env {
             data: *mut emacs_value,
         ) -> emacs_funcall_exit,
     >,
-    pub(crate) non_local_exit_signal:
+    pub non_local_exit_signal:
         Option<unsafe extern "C" fn(env: *mut emacs_env, symbol: emacs_value, data: emacs_value)>,
     pub(crate) non_local_exit_throw:
         Option<unsafe extern "C" fn(env: *mut emacs_env, tag: emacs_value, value: emacs_value)>,
@@ -303,6 +305,7 @@ pub(crate) struct emacs_env_private {
     pub non_local_exit_symbol: Value,
     pub non_local_exit_data: Value,
     pub storage: emacs_value_storage,
+    pub affinity: ModuleThreadAffinity,
 }
 
 // ============================================================================
@@ -388,6 +391,7 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+mod main_thread;
 mod source_scope;
 
 #[doc(hidden)]
@@ -437,12 +441,18 @@ impl Drop for emacs_value_storage {
 }
 
 impl emacs_env_private {
+    #[cfg(test)]
     fn new_boxed() -> Box<Self> {
+        Self::new_boxed_with_affinity(ModuleThreadAffinity::EvaluatorThread)
+    }
+
+    fn new_boxed_with_affinity(affinity: ModuleThreadAffinity) -> Box<Self> {
         Box::new(Self {
             pending_non_local_exit: emacs_funcall_exit::Return,
             non_local_exit_symbol: Value::NIL,
             non_local_exit_data: Value::NIL,
             storage: emacs_value_storage::new(),
+            affinity,
         })
     }
 }
@@ -805,6 +815,13 @@ fn module_panic_recovery_blocked_via_ctx() -> bool {
 /// pending signal.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 unsafe fn module_guard<R>(env: *mut emacs_env, sentinel: R, body: impl FnOnce() -> R) -> R {
+    if main_thread::in_proxy_session() {
+        return main_thread::proxy_env_call(|| unsafe { module_guard_local(env, sentinel, body) });
+    }
+    unsafe { module_guard_local(env, sentinel, body) }
+}
+
+unsafe fn module_guard_local<R>(env: *mut emacs_env, sentinel: R, body: impl FnOnce() -> R) -> R {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(value) => value,
         Err(payload) => {
@@ -2431,17 +2448,19 @@ unsafe extern "C" fn module_make_function(
             };
             val
         };
+        let affinity = unsafe { (*(*env).private_members).affinity };
         let alloc = |h: &mut neovm_value::tagged::gc::TaggedHeap| {
             // SAFETY: the emacs-module ABI passes `subr` as a live `emacs_function`
             // and `data` that outlives every later invocation.
             unsafe {
-                h.alloc_module_function(
+                h.alloc_module_function_with_affinity(
                     min_arity,
                     max_arity,
                     subr as *const c_void,
                     data,
                     doc_val,
                     Value::NIL,
+                    affinity,
                 )
             }
         };
@@ -2685,7 +2704,14 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
         })?;
     let init_fn_ptr: EmacsInitFn = *init_fn;
 
-    let mut env_priv = emacs_env_private::new_boxed();
+    let affinity = main_thread::classify_module_affinity(ctx, &path, &path_str);
+    let main_executor = (affinity == ModuleThreadAffinity::MainThreadCooperative)
+        .then(|| {
+            ctx.local_display_host_ref()
+                .and_then(|host| host.main_thread_executor())
+        })
+        .flatten();
+    let mut env_priv = emacs_env_private::new_boxed_with_affinity(affinity);
     let env_priv_ptr: *mut emacs_env_private = &mut *env_priv;
 
     let mut env_box = Box::new(emacs_env {
@@ -2740,19 +2766,73 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
     }
 
     let rt_priv = Box::new(emacs_runtime_private { env: env_ptr });
-    let mut rt = Box::new(emacs_runtime {
+    let rt = Box::new(emacs_runtime {
         size: std::mem::size_of::<emacs_runtime>() as isize,
         private_members: Box::into_raw(rt_priv),
         get_environment: Some(module_get_environment),
     });
 
-    // SAFETY: the private env box outlives `active_env`, which drops before `env_priv` is finalized.
+    /// RAII owner of `load_module`'s `emacs_runtime`, `emacs_env`,
+    /// `emacs_env_private`, and local handle storage: tears them down in strict
+    /// reverse order on normal return, error exit, or unwind.
+    struct ModuleInitResources {
+        rt: Box<emacs_runtime>,
+        _env_box: Box<emacs_env>,
+        env_priv: Box<emacs_env_private>,
+    }
+
+    impl Drop for ModuleInitResources {
+        fn drop(&mut self) {
+            finalize_storage(&mut self.env_priv.storage);
+            if !self.rt.private_members.is_null() {
+                // SAFETY: `private_members` came from `Box::into_raw` below and
+                // nothing else frees it; init has returned before Drop runs.
+                drop(unsafe { Box::from_raw(self.rt.private_members) });
+                self.rt.private_members = std::ptr::null_mut();
+            }
+        }
+    }
+
+    let mut resources = ModuleInitResources {
+        rt,
+        _env_box: env_box,
+        env_priv,
+    };
+
+    // SAFETY: `resources.env_priv` outlives `active_env`, which drops before
+    // `resources` finalizes storage.
     let active_env = unsafe { ActiveModuleEnv::push(env_priv_ptr) };
-    let init_code = with_module_context(ctx, || {
-        // SAFETY: the export has the Emacs initialization ABI, its library is
-        // retained, and rt plus its environment remain owned across the call.
-        unsafe { init_fn_ptr(&mut *rt as *mut emacs_runtime) }
-    });
+    let init_code = if let Some(executor) = main_executor {
+        let rt_ptr = main_thread::SendMutPtr::new(&mut *resources.rt as *mut emacs_runtime);
+        let init_ptr = main_thread::SendConstPtr::new(init_fn_ptr as *const c_void);
+        let outcome = with_module_context(ctx, || {
+            main_thread::run_on_main_thread_cooperative(executor, move || {
+                // SAFETY: the export has the Emacs initialization ABI, its
+                // library is retained for the process lifetime, and `rt` plus
+                // its environment stay pinned on the evaluator stack until
+                // this synchronous main-thread call finishes.
+                let init_fn: EmacsInitFn = unsafe { std::mem::transmute(init_ptr.as_ptr()) };
+                unsafe { init_fn(rt_ptr.as_ptr()) }
+            })
+        });
+        match outcome {
+            main_thread::MainThreadCallOutcome::Returned(code) => code,
+            main_thread::MainThreadCallOutcome::Panicked(payload) => {
+                drop(active_env);
+                return Err(module_panic_flow(payload));
+            }
+            main_thread::MainThreadCallOutcome::HostUnavailable(err) => {
+                drop(active_env);
+                return Err(signal("error", vec![Value::string(err)]));
+            }
+        }
+    } else {
+        with_module_context(ctx, || {
+            // SAFETY: the export has the Emacs initialization ABI, its library is
+            // retained, and rt plus its environment remain owned across the call.
+            unsafe { init_fn_ptr(&mut *resources.rt as *mut emacs_runtime) }
+        })
+    };
 
     ctx.maybe_quit()?;
     if init_code != 0 {
@@ -2762,19 +2842,12 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
         ));
     }
 
-    // SAFETY: env_priv still owns this initialized environment, and the
-    // initializer has returned before its pending Lisp exit is inspected.
+    // SAFETY: `resources.env_priv` still owns this initialized environment, and
+    // the initializer has returned before its pending Lisp exit is inspected.
     let env_priv_ref = unsafe { &*env_priv_ptr };
     module_signal_or_throw(env_priv_ref, ctx.symbol_mode())?;
     drop(active_env);
-
-    finalize_storage(&mut env_priv.storage);
-    // SAFETY: `private_members` came from `Box::into_raw` above and nothing
-    // else frees it. Init has returned, so no module code reads the runtime.
-    drop(unsafe { Box::from_raw(rt.private_members) });
-    drop(rt);
-    drop(env_box);
-    drop(env_priv);
+    drop(resources);
 
     let loaded = LoadedModule { library: lib };
 
@@ -2812,8 +2885,15 @@ pub fn apply_module_function(ctx: &mut Context, func: Value, args: Vec<Value>) -
     // including failed initialization; host-provided callbacks are static.
     let subr_fn: emacs_function = unsafe { std::mem::transmute(mf.subr) };
     let data = mf.data;
+    let affinity = mf.thread_affinity;
+    let main_executor = (affinity == ModuleThreadAffinity::MainThreadCooperative)
+        .then(|| {
+            ctx.local_display_host_ref()
+                .and_then(|host| host.main_thread_executor())
+        })
+        .flatten();
 
-    let mut env_priv = emacs_env_private::new_boxed();
+    let mut env_priv = emacs_env_private::new_boxed_with_affinity(affinity);
 
     let mut env = Box::new(emacs_env {
         size: 0,
@@ -2887,19 +2967,56 @@ pub fn apply_module_function(ctx: &mut Context, func: Value, args: Vec<Value>) -
     // SAFETY: the private env box outlives `active_env`, which drops before `env_priv` is finalized.
     let active_env = unsafe { ActiveModuleEnv::push(priv_ptr) };
     let args_ptr = emacs_args.as_mut_ptr();
-    let call = with_module_context(ctx, || {
-        // SAFETY: `subr_fn_unwind` has the verified module-function C ABI from
-        // a permanently mapped library, `env_ptr` and `args_ptr[..nargs]` stay
-        // live for this call, and `with_module_context` / `active_env` own the
-        // thread-local context and local-value roots.
-        catch_unwind(AssertUnwindSafe(|| unsafe {
-            subr_fn_unwind(env_ptr, nargs, args_ptr, data)
-        }))
-    });
+    let outcome = if let Some(executor) = main_executor {
+        let subr_ptr = main_thread::SendConstPtr::new(subr_fn_unwind as *const c_void);
+        let env_send = main_thread::SendMutPtr::new(env_ptr);
+        let args_send = main_thread::SendMutPtr::new(args_ptr);
+        let data_send = main_thread::SendMutPtr::new(data);
+        with_module_context(ctx, || {
+            main_thread::run_on_main_thread_cooperative(executor, move || {
+                // SAFETY: `subr_fn_unwind` has the verified module-function
+                // C ABI from a permanently mapped library, `env_ptr` and
+                // `args_ptr[..nargs]` stay pinned on the evaluator stack for
+                // the entire synchronous call, and every `emacs_env` callback
+                // proxies back to the evaluator thread where `MODULE_CTX`
+                // and `active_env` are installed.
+                let subr_fn: unsafe extern "C-unwind" fn(
+                    env: *mut emacs_env,
+                    nargs: isize,
+                    args: *mut emacs_value,
+                    data: *mut c_void,
+                ) -> emacs_value = unsafe { std::mem::transmute(subr_ptr.as_ptr()) };
+                let ret = unsafe {
+                    subr_fn(
+                        env_send.as_ptr(),
+                        nargs,
+                        args_send.as_ptr(),
+                        data_send.as_ptr(),
+                    )
+                };
+                main_thread::SendMutPtr::new(ret)
+            })
+        })
+    } else {
+        match with_module_context(ctx, || {
+            // SAFETY: `subr_fn_unwind` has the verified module-function C ABI from
+            // a permanently mapped library, `env_ptr` and `args_ptr[..nargs]` stay
+            // live for this call, and `with_module_context` / `active_env` own the
+            // thread-local context and local-value roots.
+            catch_unwind(AssertUnwindSafe(|| unsafe {
+                subr_fn_unwind(env_ptr, nargs, args_ptr, data)
+            }))
+        }) {
+            Ok(ret) => {
+                main_thread::MainThreadCallOutcome::Returned(main_thread::SendMutPtr::new(ret))
+            }
+            Err(payload) => main_thread::MainThreadCallOutcome::Panicked(payload),
+        }
+    };
 
-    let (result, panic_flow) = match call {
-        Ok(result) => (result, None),
-        Err(payload) => {
+    let (result, panic_flow) = match outcome {
+        main_thread::MainThreadCallOutcome::Returned(result) => (result.as_ptr(), None),
+        main_thread::MainThreadCallOutcome::Panicked(payload) => {
             if ctx.module_panic_recovery_blocked() {
                 eprintln!(
                     "neomacs: refusing to contain a module-boundary panic \
@@ -2912,6 +3029,13 @@ pub fn apply_module_function(ctx: &mut Context, func: Value, args: Vec<Value>) -
             }
             ctx.restore_module_boundary(&snap);
             (std::ptr::null_mut(), Some(module_panic_flow(payload)))
+        }
+        main_thread::MainThreadCallOutcome::HostUnavailable(dispatch_err) => {
+            ctx.restore_module_boundary(&snap);
+            (
+                std::ptr::null_mut(),
+                Some(signal("error", vec![Value::string(dispatch_err)])),
+            )
         }
     };
 
@@ -2940,6 +3064,13 @@ pub fn apply_module_function(ctx: &mut Context, func: Value, args: Vec<Value>) -
 
     exit?;
     Ok(ret)
+}
+
+/// Test-only probe for whether the current thread is executing inside a
+/// cooperative main-thread proxy session.
+#[cfg(feature = "test-support")]
+pub fn in_main_thread_proxy_session_for_test() -> bool {
+    main_thread::in_proxy_session()
 }
 
 /// Carrier park: clear the module-environment stack and the raw Context
@@ -3449,6 +3580,7 @@ mod value_storage_tests {
             non_local_exit_symbol: Value::NIL,
             non_local_exit_data: Value::NIL,
             storage,
+            affinity: super::ModuleThreadAffinity::EvaluatorThread,
         });
         let post_move = VALUE_FRAME_SIZE * 2 + 17;
         let mut handles = Vec::with_capacity(post_move);
