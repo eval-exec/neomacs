@@ -210,9 +210,9 @@ fn bootstrap_face_new_frame_defaults_table() -> Value {
     table
 }
 
-pub(crate) fn ensure_face_new_frame_defaults_entry(
+fn ensure_face_new_frame_defaults_entry_by_symbol(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    face_name: &str,
+    face: ResolvedFaceName,
 ) -> Option<Value> {
     let table = eval.builtin_var_value_by_name("face--new-frame-defaults")?;
     // The table is fully seeded once at bootstrap (`register_bootstrap_vars`)
@@ -222,12 +222,12 @@ pub(crate) fn ensure_face_new_frame_defaults_entry(
     // that made `internal-lisp-face-p` the top self-time hotspot. A genuine miss
     // for the single requested face is still handled by the create-on-miss path
     // below, so dropping the blanket re-seed changes no results.
-    let key = Value::from_sym_id(intern(face_name));
+    let key = face.symbol();
     if let Some(entry) = lookup_frame_face_hash_entry(table, key) {
         return Some(entry);
     }
 
-    let face_id = face_id_for_name(face_name)?;
+    let face_id = face_id_for_resolved(face)?;
     // Restore GNU's invariant that a known face carries its numeric id as the
     // `face` symbol property -- this is what `face-id` and `(get FACE 'face)`
     // read (faces.el `face-id`). GNU assigns it in `internal-make-lisp-face`,
@@ -236,8 +236,10 @@ pub(crate) fn ensure_face_new_frame_defaults_entry(
     // frame exists, so that loop is a no-op there and only the entry CAR held
     // the id. Stamp the property at the point the face first becomes known so
     // the id survives for bootstrap faces too, not just runtime `defface`s.
+    // Key by `SymId` (`put_property_id`) so uninterned face symbols are never
+    // interned into `obarray` (#1442).
     eval.obarray_mut()
-        .put_property(face_name, "face", Value::fixnum(face_id))
+        .put_property_id(face.id(), intern("face"), Value::fixnum(face_id))
         .ok();
     let entry = Value::cons(Value::fixnum(face_id), make_lisp_face_vector());
     upsert_frame_face_hash_entry(table, key, entry);
@@ -273,11 +275,19 @@ pub fn remove_face_new_frame_defaults_entry(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn face_new_frame_defaults_vector(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     face_name: &str,
 ) -> Option<Value> {
-    let entry = ensure_face_new_frame_defaults_entry(eval, face_name)?;
+    face_new_frame_defaults_vector_by_symbol(eval, ResolvedFaceName(intern(face_name)))
+}
+
+fn face_new_frame_defaults_vector_by_symbol(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    face: ResolvedFaceName,
+) -> Option<Value> {
+    let entry = ensure_face_new_frame_defaults_entry_by_symbol(eval, face)?;
     if entry.is_cons() {
         Some(entry.cons_cdr())
     } else {
@@ -1019,14 +1029,10 @@ pub fn restore_created_faces_from_table(face_names: &[String]) {
     bump_face_set_generation();
 }
 
-fn mark_created_lisp_face(name: &str) {
-    mark_created_lisp_face_id(face_symbol_id(name), name);
-}
-
 fn mark_created_lisp_face_id(id: SymId, name: &str) {
     let inserted = FACE_ATTR_STATE.with(|slot| slot.borrow_mut().created_lisp_faces.insert(id));
     if inserted {
-        ensure_dynamic_face_id(name);
+        ensure_dynamic_face_id_by_sym(id, name);
         bump_face_set_generation();
     }
 }
@@ -1036,19 +1042,29 @@ pub fn ensure_lisp_face_id_property(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     face_name: &str,
 ) -> Result<(), Flow> {
-    ensure_dynamic_face_id(face_name);
-    if let Some(face_id) = face_id_for_name(face_name) {
+    ensure_lisp_face_id_property_by_symbol(eval, ResolvedFaceName(intern(face_name)))
+}
+
+fn ensure_lisp_face_id_property_by_symbol(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    face: ResolvedFaceName,
+) -> Result<(), Flow> {
+    ensure_dynamic_face_id_by_sym(face.id(), face.name());
+    if let Some(face_id) = face_id_for_resolved(face) {
         eval.obarray_mut()
-            .put_property(face_name, "face", Value::fixnum(face_id))?;
+            .put_property_id(face.id(), intern("face"), Value::fixnum(face_id))?;
     }
     Ok(())
 }
 
 fn ensure_dynamic_face_id(name: &str) {
-    if known_face_id(name).is_some() {
+    ensure_dynamic_face_id_by_sym(face_symbol_id(name), name);
+}
+
+fn ensure_dynamic_face_id_by_sym(face: SymId, name: &str) {
+    if neovm_value::intern::is_canonical_id(face) && known_face_id(name).is_some() {
         return;
     }
-    let face = face_symbol_id(name);
     FACE_ATTR_STATE.with(|slot| {
         let mut state = slot.borrow_mut();
         if !state.created_face_ids.contains_key(&face) {
@@ -1060,12 +1076,23 @@ fn ensure_dynamic_face_id(name: &str) {
 }
 
 fn dynamic_face_id(name: &str) -> Option<i64> {
-    FACE_ATTR_STATE.with(|slot| {
-        slot.borrow()
-            .created_face_ids
-            .get(&face_symbol_id(name))
-            .copied()
-    })
+    dynamic_face_id_by_sym(face_symbol_id(name))
+}
+
+fn dynamic_face_id_by_sym(face: SymId) -> Option<i64> {
+    FACE_ATTR_STATE.with(|slot| slot.borrow().created_face_ids.get(&face).copied())
+}
+
+fn face_id_for_resolved(face: ResolvedFaceName) -> Option<i64> {
+    if face.is_canonical()
+        && let Some(id) = known_face_id(face.name())
+    {
+        return Some(id);
+    }
+    if face.is_canonical() && is_known_lisp_face_name(face.name()) {
+        ensure_dynamic_face_id_by_sym(face.id(), face.name());
+    }
+    dynamic_face_id_by_sym(face.id())
 }
 
 pub(crate) fn face_id_for_name(name: &str) -> Option<i64> {
@@ -1136,10 +1163,6 @@ fn is_selected_created_lisp_face_id(id: SymId) -> bool {
     FACE_ATTR_STATE.with(|slot| slot.borrow().selected_created.contains(&id))
 }
 
-fn mark_selected_created_lisp_face(name: &str) {
-    mark_selected_created_lisp_face_id(face_symbol_id(name));
-}
-
 fn mark_selected_created_lisp_face_id(id: SymId) {
     FACE_ATTR_STATE.with(|slot| {
         slot.borrow_mut().selected_created.insert(id);
@@ -1154,7 +1177,7 @@ fn face_exists_for_domain(name: ResolvedFaceName, defaults_frame: bool) -> bool 
 /// interned id (the attribute setter runs this several times per call; the
 /// registries are id-keyed, so only the static known-name map needs `name`).
 fn face_exists_for_domain_id(id: SymId, name: &str, defaults_frame: bool) -> bool {
-    if is_known_lisp_face_name(name) {
+    if neovm_value::intern::is_canonical_id(id) && is_known_lisp_face_name(name) {
         return true;
     }
     // A face created via defface/internal-make-lisp-face exists for all
@@ -1171,7 +1194,10 @@ fn face_exists_for_domain_id(id: SymId, name: &str, defaults_frame: bool) -> boo
 }
 
 fn get_face_override(face_name: &str, attr: LFaceAttr, defaults_frame: bool) -> Option<Value> {
-    let face = face_symbol_id(face_name);
+    get_face_override_id(face_symbol_id(face_name), attr, defaults_frame)
+}
+
+fn get_face_override_id(face: SymId, attr: LFaceAttr, defaults_frame: bool) -> Option<Value> {
     FACE_ATTR_STATE.with(|slot| {
         let state = slot.borrow();
         let map = if defaults_frame {
@@ -1183,6 +1209,7 @@ fn get_face_override(face_name: &str, attr: LFaceAttr, defaults_frame: bool) -> 
     })
 }
 
+#[cfg(test)]
 fn set_face_override(face_name: &str, attr: LFaceAttr, value: Value, defaults_frame: bool) {
     set_face_override_id(face_symbol_id(face_name), attr, value, defaults_frame);
 }
@@ -1199,8 +1226,12 @@ fn set_face_override_id(face: SymId, attr: LFaceAttr, value: Value, defaults_fra
     });
 }
 
+#[cfg(test)]
 fn clear_face_overrides(face_name: &str, defaults_frame: bool) {
-    let face = face_symbol_id(face_name);
+    clear_face_overrides_id(face_symbol_id(face_name), defaults_frame);
+}
+
+fn clear_face_overrides_id(face: SymId, defaults_frame: bool) {
     FACE_ATTR_STATE.with(|slot| {
         let mut state = slot.borrow_mut();
         if defaults_frame {
@@ -1223,8 +1254,7 @@ pub fn clear_created_lisp_face(name: &str) {
     });
 }
 
-fn merge_defaults_overrides_into_selected(face_name: &str, mode: neovm_value::tagged::SymbolMode) {
-    let face = face_symbol_id(face_name);
+fn merge_defaults_overrides_into_selected_id(face: SymId, mode: neovm_value::tagged::SymbolMode) {
     FACE_ATTR_STATE.with(|slot| {
         let mut state = slot.borrow_mut();
         let defaults = state.defaults_overrides.get(&face).cloned();
@@ -1269,19 +1299,31 @@ fn require_symbol_face_name(face: &Value) -> Result<String, Flow> {
 /// Keeping this distinct from an arbitrary Lisp `Value` prevents face-table
 /// callers from accidentally looking up an unresolved alias.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ResolvedFaceName(SymId);
+pub(crate) struct ResolvedFaceName(SymId);
 
 impl ResolvedFaceName {
     fn from_symbol(value: Value) -> Option<Self> {
         value.as_bare_symbol_id().map(Self)
     }
 
-    fn symbol(self) -> Value {
+    pub(crate) fn id(self) -> SymId {
+        self.0
+    }
+
+    pub(crate) fn symbol(self) -> Value {
         Value::from_sym_id(self.0)
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         resolve_sym(self.0)
+    }
+
+    pub(crate) fn is_canonical(self) -> bool {
+        neovm_value::intern::is_canonical_id(self.0)
+    }
+
+    pub(crate) fn is_canonical_named(self, expected: &str) -> bool {
+        self.is_canonical() && self.name() == expected
     }
 }
 
@@ -1405,13 +1447,14 @@ fn resolve_face_designator(
 fn resolve_copy_source_face_symbol(
     eval: &neovm_eval::emacs_core::eval::Context,
     face: &Value,
-) -> Result<String, Flow> {
+    defaults_frame: bool,
+) -> Result<ResolvedFaceName, Flow> {
     let _ = require_symbol_face_name(face)?;
-    let name = resolve_face_designator(eval, *face, FaceAliasCyclePolicy::Signal)?
+    let resolved = resolve_face_designator(eval, *face, FaceAliasCyclePolicy::Signal)?
         .name()
         .expect("a required symbol resolves to a named face");
-    if is_known_lisp_face_name(name.name()) || is_created_lisp_face(name.name()) {
-        return Ok(name.name().to_owned());
+    if face_exists_for_domain(resolved, defaults_frame) {
+        return Ok(resolved);
     }
     Err(invalid_face_error(*face))
 }
@@ -1449,21 +1492,21 @@ fn resolve_face_name_for_domain(
 fn resolve_face_name_for_merge(
     eval: &neovm_eval::emacs_core::eval::Context,
     face: &Value,
-) -> Result<String, Flow> {
+) -> Result<ResolvedFaceName, Flow> {
     match resolve_face_designator(eval, *face, FaceAliasCyclePolicy::Signal)? {
         ResolvedFaceDesignator::String(name) => {
             if face_exists_for_domain(name, true) {
-                Ok(name.name().to_owned())
+                Ok(name)
             } else {
                 Err(signal(
                     "error",
-                    vec![Value::string("Invalid face"), Value::symbol(name.name())],
+                    vec![Value::string("Invalid face"), name.symbol()],
                 ))
             }
         }
         ResolvedFaceDesignator::Symbol(name) => {
             if face_exists_for_domain(name, true) {
-                Ok(name.name().to_owned())
+                Ok(name)
             } else {
                 Err(invalid_face_error(*face))
             }
@@ -1969,7 +2012,21 @@ fn sync_face_overrides_from_lisp_face_vector(
     defaults_frame: bool,
     mode: neovm_value::tagged::SymbolMode,
 ) {
-    clear_face_overrides(face_name, defaults_frame);
+    sync_face_overrides_from_lisp_face_vector_id(
+        face_symbol_id(face_name),
+        vector,
+        defaults_frame,
+        mode,
+    );
+}
+
+fn sync_face_overrides_from_lisp_face_vector_id(
+    face_id: SymId,
+    vector: Value,
+    defaults_frame: bool,
+    mode: neovm_value::tagged::SymbolMode,
+) {
+    clear_face_overrides_id(face_id, defaults_frame);
     let Some(slots) = vector.as_vector_data() else {
         return;
     };
@@ -1978,18 +2035,22 @@ fn sync_face_overrides_from_lisp_face_vector(
             .get(attr as usize)
             .unwrap_or_else(unspecified_face_symbol);
         if !face_value_is_sentinel(value, FaceSentinel::Unspecified, mode) {
-            set_face_override(face_name, attr, value, defaults_frame);
+            set_face_override_id(face_id, attr, value, defaults_frame);
         }
     }
 }
 
 fn make_lisp_face_vector_for_domain(face_name: &str, defaults_frame: bool) -> Value {
+    make_lisp_face_vector_for_resolved(ResolvedFaceName(intern(face_name)), defaults_frame)
+}
+
+fn make_lisp_face_vector_for_resolved(face: ResolvedFaceName, defaults_frame: bool) -> Value {
     let mut values = Vec::with_capacity(LISP_FACE_VECTOR_LEN);
     values.push(Value::symbol("face"));
     values.extend(
         LFACE_ATTRS
             .iter()
-            .map(|attr| lisp_face_attribute_value(face_name, *attr, defaults_frame)),
+            .map(|attr| lisp_face_attribute_value_for_resolved(face, *attr, defaults_frame)),
     );
     Value::vector(values)
 }
@@ -3096,11 +3157,19 @@ pub(crate) enum FrameFaceInitial {
     SelectedBase,
 }
 
+#[cfg(test)]
 fn ensure_global_lisp_face_vector(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     face_name: &str,
 ) -> Option<Value> {
     crate::emacs_core::xfaces::face_new_frame_defaults_vector(eval, face_name)
+}
+
+fn ensure_global_lisp_face_vector_by_symbol(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    face: ResolvedFaceName,
+) -> Option<Value> {
+    face_new_frame_defaults_vector_by_symbol(eval, face)
 }
 
 pub(crate) fn lookup_frame_lisp_face_vector(
@@ -3235,7 +3304,7 @@ pub(crate) fn ensure_frame_lisp_face_vector(
 }
 
 /// [`ensure_frame_lisp_face_vector`] for callers that already hold the
-/// interned face symbol (the attribute setter runs this per frame per call).
+/// face symbol (preserving uninterned symbol identity without re-interning).
 fn ensure_frame_lisp_face_vector_by_symbol(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
@@ -3248,7 +3317,10 @@ fn ensure_frame_lisp_face_vector_by_symbol(
     }
     let vector = match initial {
         FrameFaceInitial::Empty => make_lisp_face_vector(),
-        FrameFaceInitial::SelectedBase => make_lisp_face_vector_for_domain(face_name, false),
+        FrameFaceInitial::SelectedBase => match ResolvedFaceName::from_symbol(face_sym) {
+            Some(resolved) => make_lisp_face_vector_for_resolved(resolved, false),
+            None => make_lisp_face_vector_for_domain(face_name, false),
+        },
     };
     let frame = eval.frame_manager_mut().get_mut(frame_id)?;
     crate::emacs_core::xfaces::upsert_frame_face_hash_entry(
@@ -3339,16 +3411,17 @@ fn font_face_realization_targets(
 fn set_realized_font_for_target(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     target: FontFaceRealizationTarget,
-    face_symbol: Value,
-    face_name: &str,
+    resolved_face: ResolvedFaceName,
     font_value: Value,
 ) -> Result<bool, Flow> {
+    let face_symbol = resolved_face.symbol();
+    let face_name = resolved_face.name();
     let vector = match target {
         FontFaceRealizationTarget::NewFrameDefaults { .. } => {
-            ensure_global_lisp_face_vector(eval, face_name)
+            ensure_global_lisp_face_vector_by_symbol(eval, resolved_face)
         }
         FontFaceRealizationTarget::LiveFrame(frame_id) => {
-            let initial = if is_known_lisp_face_name(face_name) {
+            let initial = if resolved_face.is_canonical() && is_known_lisp_face_name(face_name) {
                 FrameFaceInitial::SelectedBase
             } else {
                 FrameFaceInitial::Empty
@@ -3606,15 +3679,16 @@ pub(crate) fn derived_face_attrs_from_font_value(value: &Value) -> Vec<(LFaceAtt
     derived
 }
 
-fn apply_derived_font_face_overrides(
-    face_name: &str,
+fn apply_derived_font_face_overrides_id(
+    face: ResolvedFaceName,
     font_value: &Value,
     defaults_frame: bool,
 ) -> Result<(), Flow> {
+    let face_name = face.name();
     for (attr_name, attr_value) in derived_face_attrs_from_font_value(font_value) {
         let (canonical_attr, canonical_value) =
             normalize_face_attr_for_set(face_name, SetFaceAttr::LFace(attr_name), attr_value)?;
-        set_face_override(face_name, canonical_attr, canonical_value, defaults_frame);
+        set_face_override_id(face.id(), canonical_attr, canonical_value, defaults_frame);
     }
     Ok(())
 }
@@ -3663,19 +3737,34 @@ fn lisp_face_attribute_value(face: &str, attr: LFaceAttr, defaults_frame: bool) 
     lisp_face_attribute_base_value(face, attr, defaults_frame)
 }
 
+fn lisp_face_attribute_value_for_resolved(
+    face: ResolvedFaceName,
+    attr: LFaceAttr,
+    defaults_frame: bool,
+) -> Value {
+    if let Some(value) = get_face_override_id(face.id(), attr, defaults_frame) {
+        return value;
+    }
+    if face.is_canonical() {
+        lisp_face_attribute_base_value(face.name(), attr, defaults_frame)
+    } else {
+        unspecified_face_symbol()
+    }
+}
+
 fn resolve_known_face_name_for_compare(
     eval: &neovm_eval::emacs_core::eval::Context,
     face: &Value,
     defaults_frame: bool,
-) -> Result<String, Flow> {
+) -> Result<ResolvedFaceName, Flow> {
     match resolve_face_designator(eval, *face, FaceAliasCyclePolicy::Signal)? {
         ResolvedFaceDesignator::Symbol(name) | ResolvedFaceDesignator::String(name) => {
             if face_exists_for_domain(name, defaults_frame) {
-                Ok(name.name().to_owned())
+                Ok(name)
             } else {
                 Err(signal(
                     "error",
-                    vec![Value::string("Invalid face"), Value::symbol(name.name())],
+                    vec![Value::string("Invalid face"), name.symbol()],
                 ))
             }
         }
@@ -4094,11 +4183,9 @@ pub fn builtin_internal_make_lisp_face(
     expect_min_args("internal-make-lisp-face", &args, 1)?;
     expect_max_args("internal-make-lisp-face", &args, 2)?;
     let _ = require_symbol_face_name(&args[0])?;
-    let face_name = resolve_face_designator(eval, args[0], FaceAliasCyclePolicy::UseDefault)?
+    let resolved = resolve_face_designator(eval, args[0], FaceAliasCyclePolicy::UseDefault)?
         .name()
-        .expect("a required symbol resolves to a named face")
-        .name()
-        .to_owned();
+        .expect("a required symbol resolves to a named face");
     if let Some(frame) = args.get(1)
         && !frame.is_nil()
         && !live_frame_designator_in_state(&eval.frame_manager(), frame)
@@ -4108,26 +4195,32 @@ pub fn builtin_internal_make_lisp_face(
             vec![Value::symbol("frame-live-p"), *frame],
         ));
     }
-    mark_created_lisp_face(&face_name);
-    ensure_lisp_face_id_property(eval, &face_name)?;
-    let _ = ensure_global_lisp_face_vector(eval, &face_name);
+    mark_created_lisp_face_id(resolved.id(), resolved.name());
+    ensure_lisp_face_id_property_by_symbol(eval, resolved)?;
+    let _ = ensure_global_lisp_face_vector_by_symbol(eval, resolved);
     let result = if let Some(frame) = args.get(1).filter(|frame| !frame.is_nil()) {
         let frame_id = frame_id_from_designator(frame)
             .expect("validated frame designator should decode to frame id");
-        let vector =
-            ensure_frame_lisp_face_vector(eval, frame_id, &face_name, FrameFaceInitial::Empty)
-                .unwrap_or_else(make_lisp_face_vector);
+        let vector = ensure_frame_lisp_face_vector_by_symbol(
+            eval,
+            frame_id,
+            resolved.symbol(),
+            resolved.name(),
+            FrameFaceInitial::Empty,
+        )
+        .unwrap_or_else(make_lisp_face_vector);
         reset_lisp_face_vector(vector);
-        clear_face_overrides(&face_name, false);
+        clear_face_overrides_id(resolved.id(), false);
         vector
     } else {
-        let vector =
-            ensure_global_lisp_face_vector(eval, &face_name).unwrap_or_else(make_lisp_face_vector);
+        let vector = ensure_global_lisp_face_vector_by_symbol(eval, resolved)
+            .unwrap_or_else(make_lisp_face_vector);
         reset_lisp_face_vector(vector);
-        clear_face_overrides(&face_name, true);
+        clear_face_overrides_id(resolved.id(), true);
         vector
     };
-    eval.face_table_mut().ensure_face(&face_name);
+    eval.face_table_mut()
+        .ensure_face_symbol(resolved.symbol(), resolved.name());
     let local_frame = args
         .get(1)
         .filter(|frame| !frame.is_nil())
@@ -4138,7 +4231,7 @@ pub fn builtin_internal_make_lisp_face(
     } else {
         realization::FaceChangeScope::Frames(&frames)
     };
-    realization::record_named_face_change(eval, &face_name, scope);
+    realization::record_face_symbol_change(eval, resolved, scope);
     Ok(result)
 }
 
@@ -4154,11 +4247,9 @@ pub fn builtin_internal_copy_lisp_face(
     expect_args("internal-copy-lisp-face", &args, 4)?;
     let _ = require_symbol_face_name(&args[0])?;
     let _ = require_symbol_face_name(&args[1])?;
-    let to_name = resolve_face_designator(eval, args[1], FaceAliasCyclePolicy::UseDefault)?
+    let to_face = resolve_face_designator(eval, args[1], FaceAliasCyclePolicy::UseDefault)?
         .name()
-        .expect("a required symbol resolves to a named face")
-        .name()
-        .to_owned();
+        .expect("a required symbol resolves to a named face");
     let copy_defaults_domain = args[2].is_t();
     if !copy_defaults_domain && !live_frame_designator_in_state(&eval.frame_manager(), &args[2]) {
         return Err(signal(
@@ -4175,15 +4266,15 @@ pub fn builtin_internal_copy_lisp_face(
             vec![Value::symbol("frame-live-p"), args[3]],
         ));
     }
-    let from_name = resolve_copy_source_face_symbol(eval, &args[0])?;
-    mark_created_lisp_face(&to_name);
-    ensure_lisp_face_id_property(eval, &to_name)?;
-    let _ = ensure_global_lisp_face_vector(eval, &to_name);
+    let from_face = resolve_copy_source_face_symbol(eval, &args[0], copy_defaults_domain)?;
+    mark_created_lisp_face_id(to_face.id(), to_face.name());
+    ensure_lisp_face_id_property_by_symbol(eval, to_face)?;
+    let _ = ensure_global_lisp_face_vector_by_symbol(eval, to_face);
     let (src_vector, dst_vector, defaults_frame) = if copy_defaults_domain {
-        let src_vector = ensure_global_lisp_face_vector(eval, &from_name)
+        let src_vector = ensure_global_lisp_face_vector_by_symbol(eval, from_face)
             .ok_or_else(|| invalid_face_error(args[0]))?;
-        let dst_vector =
-            ensure_global_lisp_face_vector(eval, &to_name).unwrap_or_else(make_lisp_face_vector);
+        let dst_vector = ensure_global_lisp_face_vector_by_symbol(eval, to_face)
+            .unwrap_or_else(make_lisp_face_vector);
         (src_vector, dst_vector, true)
     } else {
         let frame_id = frame_id_from_designator(&args[2])
@@ -4194,24 +4285,30 @@ pub fn builtin_internal_copy_lisp_face(
             frame_id_from_designator(&args[3])
                 .expect("validated frame designator should decode to frame id")
         };
-        let src_vector = ensure_frame_lisp_face_vector(
+        let src_vector = ensure_frame_lisp_face_vector_by_symbol(
             eval,
             frame_id,
-            &from_name,
+            from_face.symbol(),
+            from_face.name(),
             FrameFaceInitial::SelectedBase,
         )
         .ok_or_else(|| invalid_face_error(args[0]))?;
-        let dst_vector =
-            ensure_frame_lisp_face_vector(eval, new_frame_id, &to_name, FrameFaceInitial::Empty)
-                .unwrap_or_else(make_lisp_face_vector);
+        let dst_vector = ensure_frame_lisp_face_vector_by_symbol(
+            eval,
+            new_frame_id,
+            to_face.symbol(),
+            to_face.name(),
+            FrameFaceInitial::Empty,
+        )
+        .unwrap_or_else(make_lisp_face_vector);
         (src_vector, dst_vector, false)
     };
     // GNU vcopy (`src/xfaces.c:3183`) keeps `:ignore-defface` in the defaults
     // vector. The public getter, not the copy, presents that slot as
     // `unspecified` (`src/xfaces.c:4288-4289`).
     copy_lisp_face_vector_slots(src_vector, dst_vector);
-    sync_face_overrides_from_lisp_face_vector(
-        &to_name,
+    sync_face_overrides_from_lisp_face_vector_id(
+        to_face.id(),
         dst_vector,
         defaults_frame,
         eval.symbol_mode(),
@@ -4229,7 +4326,7 @@ pub fn builtin_internal_copy_lisp_face(
     } else {
         frame_id_from_designator(if args[3].is_nil() { &args[2] } else { &args[3] })
     };
-    if to_name == "default"
+    if to_face.is_canonical_named("default")
         && let Some(frame_id) = local_frame
     {
         sync_explicit_default_font_attrs_from_vector(eval, frame_id, dst_vector);
@@ -4240,7 +4337,7 @@ pub fn builtin_internal_copy_lisp_face(
     } else {
         realization::FaceChangeScope::Frames(&frames)
     };
-    realization::record_named_face_change(eval, &to_name, scope);
+    realization::record_face_symbol_change(eval, to_face, scope);
 
     Ok(result)
 }
@@ -4308,7 +4405,7 @@ pub fn builtin_internal_set_lisp_face_attribute(
                 // `lface_from_face_name` which calls `Finternal_make_lisp_face`,
                 // which stores the internal face ID as the symbol's `face`
                 // property.  Without this `check-face` / `face-id` fail.
-                ensure_lisp_face_id_property(eval, &face_name)?;
+                ensure_lisp_face_id_property_by_symbol(eval, resolved_face)?;
             }
 
             if attr_name == SetFaceAttr::LFace(LFaceAttr::Inherit) {
@@ -4470,10 +4567,10 @@ pub fn builtin_internal_set_lisp_face_attribute(
                         // target face's current lface attributes (e.g. `:height`).
                         let lface = match target {
                             FontFaceRealizationTarget::LiveFrame(frame_id) => {
-                                lookup_frame_lisp_face_vector(eval, frame_id, &face_name)
+                                lookup_frame_lisp_face_vector_by_symbol(eval, frame_id, face_symbol)
                             }
                             FontFaceRealizationTarget::NewFrameDefaults { .. } => {
-                                ensure_global_lisp_face_vector(eval, &face_name)
+                                ensure_global_lisp_face_vector_by_symbol(eval, resolved_face)
                             }
                         }
                         .map(|vector| runtime_face_from_lisp_face_vector(&face_name, vector));
@@ -4496,7 +4593,8 @@ pub fn builtin_internal_set_lisp_face_attribute(
 
             set_face_override_id(face_id, canonical_attr, canonical_value, defaults_frame);
             if defaults_frame {
-                if let Some(vector) = ensure_global_lisp_face_vector(eval, &face_name) {
+                if let Some(vector) = ensure_global_lisp_face_vector_by_symbol(eval, resolved_face)
+                {
                     let (_, cleared_font) = set_lisp_face_vector_attr_with_font_derivatives(
                         &face_name,
                         vector,
@@ -4511,7 +4609,8 @@ pub fn builtin_internal_set_lisp_face_attribute(
                 }
             } else {
                 let frame_ids = live_frame_ids.expect("live mutation target must have frame IDs");
-                let initial = if is_known_lisp_face_name(&face_name) {
+                let initial = if resolved_face.is_canonical() && is_known_lisp_face_name(&face_name)
+                {
                     FrameFaceInitial::SelectedBase
                 } else {
                     FrameFaceInitial::Empty
@@ -4543,7 +4642,7 @@ pub fn builtin_internal_set_lisp_face_attribute(
                         if changed && !changed_live_frames.contains(&frame_id) {
                             changed_live_frames.push(frame_id);
                         }
-                        if face_name == "default" {
+                        if resolved_face.is_canonical_named("default") {
                             note_explicit_default_font_attr(
                                 eval,
                                 frame_id,
@@ -4557,7 +4656,11 @@ pub fn builtin_internal_set_lisp_face_attribute(
             if canonical_attr == LFaceAttr::Font
                 && !is_reset_like_face_attr_value(&canonical_value, symbol_mode)
             {
-                apply_derived_font_face_overrides(&face_name, &canonical_value, defaults_frame)?;
+                apply_derived_font_face_overrides_id(
+                    resolved_face,
+                    &canonical_value,
+                    defaults_frame,
+                )?;
             }
             Ok(())
         };
@@ -4589,13 +4692,8 @@ pub fn builtin_internal_set_lisp_face_attribute(
                 let mut published_live_override = false;
                 for (target, resolution) in opened_fonts {
                     let effective_value = resolution.font_value;
-                    let changed = set_realized_font_for_target(
-                        eval,
-                        target,
-                        face_symbol,
-                        &face_name,
-                        effective_value,
-                    )?;
+                    let changed =
+                        set_realized_font_for_target(eval, target, resolved_face, effective_value)?;
                     if changed
                         && let FontFaceRealizationTarget::LiveFrame(live_frame_id) = target
                         && !changed_live_frames.contains(&live_frame_id)
@@ -4611,8 +4709,8 @@ pub fn builtin_internal_set_lisp_face_attribute(
                     if publish_override {
                         let defaults_frame = target.defaults_frame();
                         if effective_value != value {
-                            set_face_override(
-                                &face_name,
+                            set_face_override_id(
+                                face_id,
                                 canonical_attr,
                                 effective_value,
                                 defaults_frame,
@@ -4621,8 +4719,8 @@ pub fn builtin_internal_set_lisp_face_attribute(
                         for (derived_attr, derived_value) in
                             derived_face_attrs_from_font_value(&effective_value)
                         {
-                            set_face_override(
-                                &face_name,
+                            set_face_override_id(
+                                face_id,
                                 derived_attr,
                                 derived_value,
                                 defaults_frame,
@@ -4634,7 +4732,7 @@ pub fn builtin_internal_set_lisp_face_attribute(
                         public_effective_value = effective_value;
                     }
 
-                    if face_name == "default"
+                    if resolved_face.is_canonical_named("default")
                         && let FontFaceRealizationTarget::LiveFrame(frame_id) = target
                     {
                         // The `:font` value being set is the face's font.
@@ -4646,7 +4744,7 @@ pub fn builtin_internal_set_lisp_face_attribute(
                         )?;
                     }
                 }
-            } else if face_name == "default"
+            } else if resolved_face.is_canonical_named("default")
                 && default_face_font_attr_affects_frame_font(canonical_attr)
             {
                 // GNU handles FRAME=0 recursively, so each frame reopens the
@@ -4671,7 +4769,9 @@ pub fn builtin_internal_set_lisp_face_attribute(
                 }
             }
 
-            if let Some(parameter) = frame_parameter_for_face_attribute(&face_name, canonical_attr)
+            if resolved_face.is_canonical()
+                && let Some(parameter) =
+                    frame_parameter_for_face_attribute(&face_name, canonical_attr)
                 && !face_value_is_relative_sentinel(canonical_value, symbol_mode)
             {
                 for frame_id in changed_live_frames.iter().copied() {
@@ -4688,9 +4788,9 @@ pub fn builtin_internal_set_lisp_face_attribute(
 
     // GNU xfaces.c:3774-3780 marks only the live frames whose attribute
     // changed. FRAME=t mutates new-frame defaults and affects no live cache.
-    realization::record_named_face_change(
+    realization::record_face_symbol_change(
         eval,
-        &face_name,
+        resolved_face,
         realization::FaceChangeScope::Frames(&changed_live_frames),
     );
 
@@ -4939,7 +5039,7 @@ pub fn builtin_internal_get_lisp_face_attribute(
 
     if defaults_frame {
         let vector = if face_is_canonical {
-            ensure_global_lisp_face_vector(eval, &face_name)
+            ensure_global_lisp_face_vector_by_symbol(eval, face)
         } else {
             lookup_face_new_frame_defaults_vector(eval, face_sym)
         };
@@ -4949,7 +5049,7 @@ pub fn builtin_internal_get_lisp_face_attribute(
             return Ok(present_stored_lisp_face_attribute(value, symbol_mode));
         }
         return Ok(present_stored_lisp_face_attribute(
-            lisp_face_attribute_value(&face_name, attr_name, true),
+            lisp_face_attribute_value_for_resolved(face, attr_name, true),
             symbol_mode,
         ));
     }
@@ -4963,8 +5063,8 @@ pub fn builtin_internal_get_lisp_face_attribute(
         _ => None,
     };
 
-    if face_name == "default"
-        && get_face_override(&face_name, attr_name, false).is_none()
+    if face.is_canonical_named("default")
+        && get_face_override_id(face.id(), attr_name, false).is_none()
         && matches!(
             attr_name,
             LFaceAttr::Font
@@ -4983,19 +5083,21 @@ pub fn builtin_internal_get_lisp_face_attribute(
 
     let lisp_value = frame_id
         .and_then(|frame_id| {
-            let initial = if is_known_lisp_face_name(&face_name) {
+            let initial = if face_is_canonical && is_known_lisp_face_name(&face_name) {
                 FrameFaceInitial::SelectedBase
             } else {
                 FrameFaceInitial::Empty
             };
             if face_is_canonical {
-                ensure_frame_lisp_face_vector(eval, frame_id, &face_name, initial)
+                ensure_frame_lisp_face_vector_by_symbol(
+                    eval, frame_id, face_sym, &face_name, initial,
+                )
             } else {
                 lookup_frame_lisp_face_vector_by_symbol(eval, frame_id, face_sym)
             }
         })
         .and_then(|vector| lisp_face_vector_attr(vector, attr_name))
-        .unwrap_or_else(|| lisp_face_attribute_value(&face_name, attr_name, false));
+        .unwrap_or_else(|| lisp_face_attribute_value_for_resolved(face, attr_name, false));
     // GNU `internal-get-lisp-face-attribute` (xfaces.c:4230-4291) returns the
     // LISP face attribute (`LFACE_*` of `lface_from_face_name`), never the
     // *realized* face. Do NOT fall back to the runtime realized face here: the
@@ -5036,8 +5138,8 @@ pub fn builtin_internal_lisp_face_equal_p(
     let face1 = resolve_known_face_name_for_compare(eval, &args[0], defaults_frame)?;
     let face2 = resolve_known_face_name_for_compare(eval, &args[1], defaults_frame)?;
     for attr in LFACE_ATTRS {
-        let v1 = lisp_face_attribute_value(&face1, attr, defaults_frame);
-        let v2 = lisp_face_attribute_value(&face2, attr, defaults_frame);
+        let v1 = lisp_face_attribute_value_for_resolved(face1, attr, defaults_frame);
+        let v2 = lisp_face_attribute_value_for_resolved(face2, attr, defaults_frame);
         if v1 != v2 {
             return Ok(Value::NIL);
         }
@@ -5159,7 +5261,7 @@ pub fn builtin_internal_lisp_face_empty_p(
     let defaults_frame = frame_defaults_flag(&eval.frame_manager(), args.get(1))?;
     let face = resolve_known_face_name_for_compare(eval, &args[0], defaults_frame)?;
     for attr in LFACE_ATTRS {
-        let v = lisp_face_attribute_value(&face, attr, defaults_frame);
+        let v = lisp_face_attribute_value_for_resolved(face, attr, defaults_frame);
         if !face_value_is_sentinel(v, FaceSentinel::Unspecified, symbol_mode) {
             return Ok(Value::NIL);
         }
@@ -5180,18 +5282,26 @@ pub fn builtin_internal_merge_in_global_face(
             vec![Value::symbol("frame-live-p"), args[1]],
         ));
     }
-    let face_name = resolve_face_name_for_merge(eval, &args[0])?;
-    if !is_known_lisp_face_name(&face_name) {
-        mark_created_lisp_face(&face_name);
-        mark_selected_created_lisp_face(&face_name);
+    let face = resolve_face_name_for_merge(eval, &args[0])?;
+    let face_name = face.name();
+    if !(face.is_canonical() && is_known_lisp_face_name(face_name)) {
+        mark_created_lisp_face_id(face.id(), face_name);
+        mark_selected_created_lisp_face_id(face.id());
     }
-    merge_defaults_overrides_into_selected(&face_name, symbol_mode);
+    merge_defaults_overrides_into_selected_id(face.id(), symbol_mode);
     let frame_id = frame_id_from_designator(&args[1])
         .expect("validated frame designator should decode to frame id");
-    let local_existed = lookup_frame_lisp_face_vector(eval, frame_id, &face_name).is_some();
+    let local_existed =
+        lookup_frame_lisp_face_vector_by_symbol(eval, frame_id, face.symbol()).is_some();
     if let (Some(global_vector), Some(local_vector)) = (
-        ensure_global_lisp_face_vector(eval, &face_name),
-        ensure_frame_lisp_face_vector(eval, frame_id, &face_name, FrameFaceInitial::Empty),
+        ensure_global_lisp_face_vector_by_symbol(eval, face),
+        ensure_frame_lisp_face_vector_by_symbol(
+            eval,
+            frame_id,
+            face.symbol(),
+            face_name,
+            FrameFaceInitial::Empty,
+        ),
     ) {
         let mut global_names_font = false;
         for attr in LFACE_ATTRS {
@@ -5216,8 +5326,8 @@ pub fn builtin_internal_merge_in_global_face(
                 }
             }
         }
-        sync_face_overrides_from_lisp_face_vector(&face_name, local_vector, false, symbol_mode);
-        if face_name == "default" {
+        sync_face_overrides_from_lisp_face_vector_id(face.id(), local_vector, false, symbol_mode);
+        if face.is_canonical_named("default") {
             match eval.frame_face_class(frame_id) {
                 Some(FrameFaceClass::Termcap) => {
                     if crate::face::realization::enabled() {
@@ -5263,14 +5373,17 @@ pub fn builtin_internal_merge_in_global_face(
     }
 
     let affected = [frame_id];
-    let scope = if crate::face::realization::enabled() && local_existed && face_name != "default" {
+    let scope = if crate::face::realization::enabled()
+        && local_existed
+        && !face.is_canonical_named("default")
+    {
         // GNU xfaces.c:4336-4351 merges existing nondefault definitions without
         // freeing realizations. New demands must still read the new lface.
         realization::FaceChangeScope::DefinitionsOnly(&affected)
     } else {
         realization::FaceChangeScope::Frames(&affected)
     };
-    realization::record_named_face_change(eval, &face_name, scope);
+    realization::record_face_symbol_change(eval, face, scope);
     Ok(Value::NIL)
 }
 

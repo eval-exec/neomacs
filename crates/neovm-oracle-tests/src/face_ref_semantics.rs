@@ -183,3 +183,31 @@ fn oracle_face_attributes_as_vector_list_with_plist_legacy_and_filtered_tails() 
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_make_face_and_copy_face_preserve_uninterned_symbol_identity() {
+    let form = r#"(let ((f (make-symbol "neomacs-oracle-uninterned-face-1442"))
+      (g (make-symbol "neomacs-oracle-uninterned-copy-1442"))
+      (u-bold (make-symbol "bold")))
+  (make-face f)
+  (set-face-attribute f nil :weight 'bold :foreground "red")
+  (copy-face f g)
+  (list
+   :facep-f (and (facep f) t)
+   :facep-g (and (facep g) t)
+   :facep-uninterned-bold (and (facep u-bold) t)
+   :intern-soft-f (intern-soft "neomacs-oracle-uninterned-face-1442")
+   :intern-soft-g (intern-soft "neomacs-oracle-uninterned-copy-1442")
+   :facep-interned-f (and (facep (intern "neomacs-oracle-uninterned-face-1442")) t)
+   :weight-f (face-attribute f :weight)
+   :weight-g (face-attribute g :weight)
+   :fg-g (face-attribute g :foreground)
+   :id-f (integerp (face-id f))
+   :id-g (integerp (face-id g))
+   :eq-p (internal-lisp-face-equal-p f g)
+   :empty-p (internal-lisp-face-empty-p f)))"#;
+    let expect = expect_test::expect![[
+        r#""OK (:facep-f t :facep-g t :facep-uninterned-bold nil :intern-soft-f nil :intern-soft-g nil :facep-interned-f nil :weight-f bold :weight-g bold :fg-g \"red\" :id-f t :id-g t :eq-p t :empty-p nil)""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
