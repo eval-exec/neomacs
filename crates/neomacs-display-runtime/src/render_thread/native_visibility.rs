@@ -155,8 +155,17 @@ impl NativeWindowVisibility {
 
     /// Whether `FrameCoordinator` should treat this window as visible/eligible
     /// for frame presentation and ambient pacing.
+    ///
+    /// Only explicitly withdrawn (`Invisible`) and OS-confirmed minimized
+    /// (`Iconified(Confirmed)`) windows suspend presentation eligibility;
+    /// `PendingMinimizeAck` remains eligible until the OS actually confirms
+    /// minimization so tiling WMs that ignore `set_minimized(true)` never
+    /// freeze a still-mapped window at creation, adoption, or runtime.
     pub(super) const fn is_scheduler_visible(self) -> bool {
-        matches!(self, Self::Visible)
+        matches!(
+            self,
+            Self::Visible | Self::Iconified(IconifyConfirmation::PendingMinimizeAck)
+        )
     }
 
     /// Whether an observed outer position reflects a real on-screen window
@@ -205,8 +214,15 @@ impl NativeWindowVisibility {
                 NativeVisibilityEffects::NONE,
             ),
             (Self::Invisible, WindowVisibility::Iconified) => (
+                // `apply_window_visibility(Iconified)` maps the withdrawn window
+                // (`set_visible(true); set_minimized(true)`), so keep it
+                // scheduler-eligible until the OS confirms minimization.
                 Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
-                NativeVisibilityEffects::NONE,
+                NativeVisibilityEffects {
+                    iconify_transition: None,
+                    scheduler_visible: Some(true),
+                    restore_refresh: RestoreRefresh::None,
+                },
             ),
             (
                 Self::Visible | Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
@@ -222,7 +238,21 @@ impl NativeWindowVisibility {
             (Self::Iconified(IconifyConfirmation::Confirmed), WindowVisibility::Invisible) => {
                 (Self::Invisible, NativeVisibilityEffects::NONE)
             }
-            (Self::Iconified(_) | Self::Invisible, WindowVisibility::Visible) => (
+            (
+                Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+                WindowVisibility::Visible,
+            ) => (
+                Self::Visible,
+                NativeVisibilityEffects {
+                    iconify_transition: None,
+                    scheduler_visible: None,
+                    restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
+                },
+            ),
+            (
+                Self::Iconified(IconifyConfirmation::Confirmed) | Self::Invisible,
+                WindowVisibility::Visible,
+            ) => (
                 Self::Visible,
                 NativeVisibilityEffects {
                     iconify_transition: None,
@@ -325,7 +355,18 @@ impl NativeWindowVisibility {
                     );
                 }
                 match observation {
-                    NativeVisibilityObservation::FocusChanged { focused: false, .. }
+                    // Confirm on focus loss only when the backend cannot report
+                    // minimized state (Wayland `is_minimized == None`). When
+                    // the OS explicitly reports `is_minimized == Some(false)`
+                    // (e.g. a tiling WM on X11 that ignored `set_minimized`),
+                    // focus moving to another window is not a minimization.
+                    // `Occluded(true)` still confirms across all backends
+                    // (including non-EWMH X11 WMs whose `UnmapNotify` emits
+                    // `Occluded(true)` without setting `_NET_WM_STATE_HIDDEN`).
+                    NativeVisibilityObservation::FocusChanged {
+                        focused: false,
+                        is_minimized: Some(true) | None,
+                    }
                     | NativeVisibilityObservation::OccludedChanged { occluded: true, .. } => (
                         Self::Iconified(IconifyConfirmation::Confirmed),
                         NativeVisibilityEffects {
@@ -339,11 +380,15 @@ impl NativeWindowVisibility {
                         Self::Visible,
                         NativeVisibilityEffects {
                             iconify_transition: Some(WindowIconifyTransition::Deiconified),
-                            scheduler_visible: Some(true),
+                            scheduler_visible: None,
                             restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
                         },
                     ),
-                    NativeVisibilityObservation::OccludedChanged {
+                    NativeVisibilityObservation::FocusChanged {
+                        focused: false,
+                        is_minimized: Some(false),
+                    }
+                    | NativeVisibilityObservation::OccludedChanged {
                         occluded: false, ..
                     }
                     | NativeVisibilityObservation::SurfaceResized { .. }

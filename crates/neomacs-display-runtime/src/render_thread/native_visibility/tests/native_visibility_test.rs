@@ -13,7 +13,22 @@ fn reconcile_observation_restores_iconified_window_across_platforms() {
         vis,
         NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
     );
-    assert!(!vis.is_scheduler_visible());
+    // Unconfirmed initial/programmatic minimize stays scheduler-eligible until
+    // the OS confirms it (protects tiling WMs that ignore set_minimized(true)).
+    assert!(vis.is_scheduler_visible());
+
+    // Focus moving away while the OS explicitly reports `is_minimized == Some(false)`
+    // (e.g. X11 tiling WM ignoring `set_minimized(true)`) must NOT falsely
+    // confirm minimize or emit `Iconified`.
+    let (vis, effects) = vis.reconcile_observation(NativeVisibilityObservation::FocusChanged {
+        focused: false,
+        is_minimized: Some(false),
+    });
+    assert_eq!(
+        vis,
+        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
+    );
+    assert_eq!(effects, NativeVisibilityEffects::NONE);
 
     // Stale pre-minimize RedrawRequested or SurfaceResized while waiting for OS
     // minimize acknowledgment must NOT falsely deiconify.
@@ -269,10 +284,21 @@ fn programmatic_requests_preserve_confirmed_iconify_and_drive_scheduler_and_rest
     assert_eq!(vis, confirmed);
     assert_eq!(effects, NativeVisibilityEffects::NONE);
 
-    // Programmatic make-frame-visible from Iconified or Invisible restores
-    // scheduler visibility and triggers swapchain + geometry refresh.
+    // Programmatic make-frame-visible from Confirmed/Invisible restores
+    // scheduler visibility (`Some(true)`) + swapchain/geometry refresh;
+    // from PendingMinimizeAck it keeps eligibility (`None`) + refresh.
+    let (vis, effects) = NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
+        .apply_programmatic_request(WindowVisibility::Visible);
+    assert_eq!(vis, NativeWindowVisibility::Visible);
+    assert_eq!(
+        effects,
+        NativeVisibilityEffects {
+            iconify_transition: None,
+            scheduler_visible: None,
+            restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
+        }
+    );
     for hidden in [
-        NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck),
         NativeWindowVisibility::Iconified(IconifyConfirmation::Confirmed),
         NativeWindowVisibility::Invisible,
     ] {
@@ -287,6 +313,27 @@ fn programmatic_requests_preserve_confirmed_iconify_and_drive_scheduler_and_rest
             }
         );
     }
+
+    // PendingMinimizeAck -> Invisible suspends scheduler eligibility;
+    // Confirmed -> Invisible is already ineligible.
+    let (vis, effects) = NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
+        .apply_programmatic_request(WindowVisibility::Invisible);
+    assert_eq!(vis, NativeWindowVisibility::Invisible);
+    assert_eq!(
+        effects,
+        NativeVisibilityEffects {
+            iconify_transition: None,
+            scheduler_visible: Some(false),
+            restore_refresh: RestoreRefresh::None,
+        }
+    );
+    assert_eq!(
+        confirmed.apply_programmatic_request(WindowVisibility::Invisible),
+        (
+            NativeWindowVisibility::Invisible,
+            NativeVisibilityEffects::NONE
+        )
+    );
 
     // Position publication is allowed ONLY when Visible and not OS-minimized.
     assert!(NativeWindowVisibility::Visible.allows_position_publication(Some(false)));
@@ -340,7 +387,7 @@ fn reconcile_adoption_seeds_scheduler_and_republishes_pre_adoption_minimize_once
             NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck),
             NativeVisibilityEffects {
                 iconify_transition: None,
-                scheduler_visible: Some(false),
+                scheduler_visible: Some(true),
                 restore_refresh: RestoreRefresh::None,
             },
         )
