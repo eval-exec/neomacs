@@ -2451,7 +2451,11 @@ fn buffer_invisible_ellipsis_text_reads_display_table_slot() {
 
     // A display table is a char-table with 6 extra slots; slot 4 holds the
     // invisible/selective-display glyph vector.
-    let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+    let table = Value::make_char_table(
+        Value::symbol("display-table"),
+        Value::NIL,
+        neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+    );
     // ` [...] ` : space, '[', '.', '.', '.', ']', space.
     // Use a `(char . face-id)` cons for one glyph (face-id >= 64 path) and bare
     // fixnums for the rest to cover both decode branches.
@@ -2504,7 +2508,11 @@ fn buffer_display_table_glyphs_decodes_per_char_vector() {
     let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = evaluator.buffer_manager_mut().create_buffer("*disp-char*");
 
-    let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+    let table = Value::make_char_table(
+        Value::symbol("display-table"),
+        Value::NIL,
+        neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+    );
     // tab -> [ ?> (?\t packed with a face id) ]
     let packed_tab = ('\t' as i64) | (7i64 << 22);
     let glyphs = Value::vector(vec![Value::fixnum('>' as i64), Value::fixnum(packed_tab)]);
@@ -2635,7 +2643,11 @@ fn buffer_display_table_glyphs_preserves_typed_face_runs() {
         .expect("bold face id")
         .as_fixnum()
         .expect("numeric face id");
-    let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+    let table = Value::make_char_table(
+        Value::symbol("display-table"),
+        Value::NIL,
+        neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+    );
     neovm_core::emacs_core::chartable::ct_set_single(
         &table,
         '\n' as i64,
@@ -2733,27 +2745,90 @@ fn glyph_code_face_encoding_accepts_positive_and_rejects_nonpositive_ids() {
     let positive = ('A' as i64) | (7i64 << 22);
     assert_eq!(
         glyph_code_parts(Value::fixnum(positive)),
-        Some(('A', neovm_core::face::LispFaceId::new(7)))
+        ('A', neovm_core::face::LispFaceId::new(7))
     );
 
+    // GNU `GLYPH_CODE_P` (`src/dispextern.h:2040-2050`) +
+    // `next_element_from_display_vector` (`src/xdisp.c:9338-9339`):
+    // negative glyph codes and negative cons face ids fail `GLYPH_CODE_P`
+    // and display as `' '` with no face override.
     let negative = ('A' as i64) | (-1i64 << 22);
     assert_eq!(
         glyph_code_parts(Value::fixnum(negative)),
-        Some(('A', None)),
-        "packed face ids use signed arithmetic shift and reject negative ids"
+        (' ', None),
+        "negative packed glyph codes fall back to space with no face"
     );
     let zero = 'A' as i64;
     assert_eq!(
         glyph_code_parts(Value::fixnum(zero)),
-        Some(('A', None)),
+        ('A', None),
         "packed zero face id is not a named face"
     );
 
     let negative_cons = Value::cons(Value::fixnum('A' as i64), Value::fixnum(-1));
     assert_eq!(
         glyph_code_parts(negative_cons),
-        Some(('A', None)),
-        "cons face ids reject negative ids"
+        (' ', None),
+        "cons entries with negative face ids fall back to space with no face"
+    );
+    assert_eq!(
+        glyph_code_parts(Value::symbol("foo")),
+        (' ', None),
+        "non-glyph entries fall back to space with no face"
+    );
+}
+
+#[test]
+fn active_display_table_prefers_window_over_buffer_and_enforces_disp_table_p() {
+    let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = evaluator.buffer_manager_mut().create_buffer("*win-dt*");
+    let slots = neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS;
+    let buf_table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, slots);
+    let win_table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, slots);
+    let wrong_purpose = Value::make_char_table(Value::symbol("syntax-table"), Value::NIL, slots);
+    neovm_core::emacs_core::chartable::ct_set_single(
+        &buf_table,
+        'a' as i64,
+        Value::vector(vec![Value::fixnum('B' as i64); 5]),
+    );
+    neovm_core::emacs_core::chartable::ct_set_single(
+        &win_table,
+        'a' as i64,
+        Value::vector(vec![Value::fixnum('W' as i64); 2]),
+    );
+    if let Some(buf) = evaluator.buffer_manager_mut().get_mut(buf_id) {
+        set_buffer_text(buf, "a");
+        buf.set_buffer_local("buffer-display-table", buf_table);
+    }
+
+    let buf = evaluator.buffer_manager().get(buf_id).unwrap();
+    let view = super::borrowed_buffer::BorrowedLayoutBuffer::for_window(
+        buf,
+        evaluator.variables(),
+        neovm_core::buffer::CharPos0::new(0),
+        16,
+        crate::display_property::DisplayPropertyTarget::Graphical,
+    )
+    .with_window_display_table(win_table);
+    assert_eq!(
+        buffer_display_table_glyphs(&view, EmacsChar::from_char('a')).map(|g| g.text),
+        Some("WW".to_string()),
+        "window-display-table overrides buffer-display-table"
+    );
+
+    // Non-DISP_TABLE_P window-display-table falls back to buffer-display-table.
+    let fallback_view = super::borrowed_buffer::BorrowedLayoutBuffer::for_window(
+        buf,
+        evaluator.variables(),
+        neovm_core::buffer::CharPos0::new(0),
+        16,
+        crate::display_property::DisplayPropertyTarget::Graphical,
+    )
+    .with_window_display_table(wrong_purpose);
+    assert_eq!(
+        buffer_display_table_glyphs(&fallback_view, EmacsChar::from_char('a')).map(|g| g.text),
+        Some("BBBBB".to_string()),
+        "invalid window-display-table falls back to buffer-display-table"
     );
 }
 

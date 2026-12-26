@@ -101,7 +101,11 @@ fn source_budget_display_table_join_keeps_unknown_retry_and_fresh_output() {
     let _budget = SourceBudgetGuard::set(true);
     let text = tabbed_source(100);
     let mut frame = SyncFrame::new(&text, end_of_line(&text, 15));
-    let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+    let table = Value::make_char_table(
+        Value::symbol("display-table"),
+        Value::NIL,
+        neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+    );
     neovm_core::emacs_core::chartable::ct_set_single(
         &table,
         '\n' as i64,

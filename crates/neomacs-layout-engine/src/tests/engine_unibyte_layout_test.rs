@@ -182,6 +182,7 @@ fn unibyte_display_table_truncation_uses_byte8_to_char() {
              (set-buffer-multibyte nil)
              (make-local-variable 'truncate-lines)
              (setq truncate-lines t)
+             (put 'display-table 'char-table-extra-slots 18)
              (let ((dt (make-char-table 'display-table)))
                ;; GNU BYTE8_TO_CHAR(#xe5) == #x3fffe5
                (aset dt #x3fffe5 (vector ?X ?\n ?Y))

@@ -1478,8 +1478,12 @@ impl LayoutEngine {
             128,
             crate::display_property::DisplayPropertyTarget::Graphical,
             evaluator.symbol_mode(),
-        );
+        )
+        .with_window_display_table(evaluator.frame_manager().window_display_table(window));
         if !inactive_overlay_arrows(evaluator, Some(buffer_id)) {
+            return Err(RowProgramError::Unsupported);
+        }
+        if crate::neovm_bridge::active_buffer_display_table(&view).is_some() {
             return Err(RowProgramError::Unsupported);
         }
         // The complete body kernel will widen this domain; these policies

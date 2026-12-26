@@ -195,7 +195,11 @@ fn source_budget_newline_remapping_display_table_retries_before_semantic_eob() {
     // pure-deletion witness cannot reject property-only damage.
     let text = tabbed_source(80);
     let mut frame = SyncFrame::new(&text, end_of_line(&text, 15));
-    let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+    let table = Value::make_char_table(
+        Value::symbol("display-table"),
+        Value::NIL,
+        neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+    );
     neovm_core::emacs_core::chartable::ct_set_single(
         &table,
         '\n' as i64,

@@ -32,7 +32,9 @@ use neovm_value::value::*;
 // Container facade (stage-3 C7a): the moved substrate's public surface
 // ---------------------------------------------------------------------------
 
-pub use neovm_value::chartab::{ct_ref, ct_set_single};
+pub use neovm_value::chartab::{
+    DISP_TABLE_EXTRA_SLOTS, DecodedDisplayGlyph, DisplayTable, ct_ref, ct_set_single,
+};
 
 #[doc(hidden)]
 pub use neovm_value::chartab::{

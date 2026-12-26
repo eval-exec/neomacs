@@ -8131,7 +8131,11 @@ fn layout_frame_rust_display_table_maps_char_to_glyph_vector() {
     let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
         // A display table is a char-table with 6 extra slots.  Map the
         // per-char slot for `x` to the glyph vector [?< ?>].
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         let glyphs = Value::vector(vec![Value::fixnum('<' as i64), Value::fixnum('>' as i64)]);
         neovm_core::emacs_core::chartable::ct_set_single(&table, 'x' as i64, glyphs);
         buffer.set_buffer_local("buffer-display-table", table);
@@ -8228,7 +8232,11 @@ fn layout_frame_rust_display_table_preserves_each_glyph_face() {
         .as_fixnum()
         .expect("numeric right face id");
     {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         neovm_core::emacs_core::chartable::ct_set_single(
             &table,
             'x' as i64,
@@ -8312,7 +8320,11 @@ fn layout_frame_rust_display_table_preserves_face_segments_across_wraps() {
     let replacement = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let text = "a\u{a0}b\n";
     let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _text: &str| {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         let glyphs = Value::vector(
             replacement
                 .chars()
@@ -8411,7 +8423,11 @@ fn layout_frame_rust_display_table_embedded_newline_cursor_matches_gnu_row_for_c
     let run_case = |text: &str, ch: char, vec_chars: &[char]| {
         let glyphs_chars: Vec<char> = vec_chars.to_vec();
         let trace = layout_trace_with_buffer_setup(text, 320, 180, move |buffer, _, _| {
-            let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+            let table = Value::make_char_table(
+                Value::symbol("display-table"),
+                Value::NIL,
+                neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+            );
             let glyphs = Value::vector(
                 glyphs_chars
                     .iter()
@@ -8437,7 +8453,11 @@ fn layout_frame_rust_display_table_preserves_face_segments_when_truncated() {
     let replacement = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let text = "a\u{a0}b tail\nc\n";
     let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _text: &str| {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         let glyphs = Value::vector(
             replacement
                 .chars()
@@ -8528,7 +8548,11 @@ fn layout_frame_rust_display_table_newline_glyph_uses_face_and_breaks_row() {
         .as_fixnum()
         .expect("numeric Lisp face id");
     {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         let glyphs = Value::vector(vec![
             Value::cons(Value::fixnum('↪' as i64), Value::fixnum(face_id)),
             Value::fixnum('\n' as i64),
@@ -8642,7 +8666,11 @@ fn layout_frame_rust_display_table_face_preserves_attributes_and_height() {
         .as_fixnum()
         .expect("numeric Lisp face id");
     {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         neovm_core::emacs_core::chartable::ct_set_single(
             &table,
             'x' as i64,
@@ -8713,7 +8741,11 @@ fn layout_frame_rust_display_table_face_preserves_attributes_and_height() {
 fn layout_frame_rust_display_table_replaces_newline_without_row_break() {
     let text = "a\nb\n";
     let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         neovm_core::emacs_core::chartable::ct_set_single(
             &table,
             '\n' as i64,
@@ -8755,7 +8787,11 @@ fn layout_frame_rust_display_table_maps_tab_to_glyph_then_tab() {
     // still render the following text.
     let text = "\tabc\n\tdef\n";
     let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         let glyphs = Value::vector(vec![Value::fixnum('>' as i64), Value::fixnum('\t' as i64)]);
         neovm_core::emacs_core::chartable::ct_set_single(&table, '\t' as i64, glyphs);
         buffer.set_buffer_local("buffer-display-table", table);
@@ -8823,7 +8859,11 @@ fn layout_frame_rust_display_table_empty_vector_displays_nothing() {
     // surrounding text and row survive.
     let text = "a\u{a0}中z\n";
     let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         neovm_core::emacs_core::chartable::ct_set_single(
             &table,
             '\u{a0}' as i64,
@@ -8869,7 +8909,11 @@ fn layout_frame_rust_empty_display_vector_cursor_uses_following_special_glyph() 
     // fallback width is observable.
     let text = "a\u{a0}\u{1}z\n";
     let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         neovm_core::emacs_core::chartable::ct_set_single(
             &table,
             '\u{a0}' as i64,
@@ -8926,7 +8970,11 @@ fn layout_frame_rust_empty_display_vector_before_newline_keeps_cursor_on_its_row
     for (text, newline_col) in [("{\r\nB\n", 1), ("ab\r\nB\n", 2)] {
         let point_byte = text.find('\r').expect("CR in the case text");
         let setup = move |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
-            let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+            let table = Value::make_char_table(
+                Value::symbol("display-table"),
+                Value::NIL,
+                neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+            );
             neovm_core::emacs_core::chartable::ct_set_single(
                 &table,
                 '\r' as i64,
@@ -8964,7 +9012,11 @@ fn layout_frame_rust_leading_empty_display_vector_preserves_row_start_and_point_
     // `\r` with `DisplayRowLeadingSkip::Invisible` so motion and
     // `point_for_buffer_pos` never leave a coverage gap.
     let setup_cr_empty = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         neovm_core::emacs_core::chartable::ct_set_single(
             &table,
             '\r' as i64,
@@ -9257,7 +9309,11 @@ fn layout_frame_rust_display_table_decodes_cons_glyph_code() {
     // decode to their character via GLYPH_CODE_CHAR.
     let text = "axb\n";
     let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
-        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        let table = Value::make_char_table(
+            Value::symbol("display-table"),
+            Value::NIL,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+        );
         // [ (?< . 285)  (?> | (12 << 22)) ] : a cons-form and a face-packed
         // fixnum-form glyph code; both must decode to '<' and '>'.
         let packed = ('>' as i64) | (12i64 << 22);
@@ -37791,7 +37847,11 @@ fn word_wrap_zero_width_cursor_respects_the_source_break() {
         ("aaaa bXbbbbb\n", 7, (1, 1)),
     ] {
         let trace = layout_trace_with_buffer_setup(text, 88, 240, |buffer, _, _| {
-            let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+            let table = Value::make_char_table(
+                Value::symbol("display-table"),
+                Value::NIL,
+                neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+            );
             neovm_core::emacs_core::chartable::ct_set_single(
                 &table,
                 'X' as i64,
@@ -37818,7 +37878,11 @@ fn word_wrap_zero_width_cursor_with_moved_before_string_matches_gnu() {
     for (point, expected) in [(5, (0, 5)), (6, (1, 2))] {
         let trace =
             layout_trace_with_buffer_setup("aaaa Xbbbbbb\n", 88, 240, |buffer, buffer_id, _| {
-                let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+                let table = Value::make_char_table(
+                    Value::symbol("display-table"),
+                    Value::NIL,
+                    neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
+                );
                 neovm_core::emacs_core::chartable::ct_set_single(
                     &table,
                     'X' as i64,

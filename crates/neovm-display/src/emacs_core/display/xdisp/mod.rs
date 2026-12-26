@@ -1148,16 +1148,6 @@ impl RowEdge {
 #[path = "tests/xdisp_row_edge_test.rs"]
 mod row_edge_tests;
 
-/// Per-character column width policy for [`region_text_metrics_with_display`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CharColumnWidth {
-    /// One column per character (matches `window-text-pixel-size`).
-    One,
-    /// The character's display width (1 or 2 for wide chars); matches the
-    /// `neovm_text::encoding::char_width` accounting of `buffer-text-pixel-size`.
-    DisplayWidth,
-}
-
 /// Snapshot of the buffer-local variables that govern GNU `textget`
 /// (`lookup_char_property` with `textprop = true`, `src/intervals.c:1708-1742`)
 /// and `TEXT_PROP_MEANS_INVISIBLE` during a measurement walk.
@@ -1389,7 +1379,7 @@ impl MeasurePropEnv {
 /// the frame the region is measured for: image specs are resolved against it
 /// and a terminal frame displays no image at all (GNU `valid_image_p` is false
 /// without a window system).  `char_width` selects the per-char column
-/// accounting (see [`CharColumnWidth`]).
+/// Compute pixel/cell metrics over `range` using GNU display-width column accounting.
 ///
 /// `range` carries GNU's FROM together with the start of FROM's display line,
 /// which is where the walk begins and what the returned width subtracts (see
@@ -1437,14 +1427,32 @@ fn extra_line_spacing_px(val: &Value, base_line_height: f32) -> f32 {
     0.0
 }
 
+/// Select the active display table for `(window, buffer)` matching GNU
+/// `window_display_table` (`src/window.c:2470-2487`):
+/// `window-display-table` -> `buffer-display-table` -> `standard-display-table`.
+fn active_window_display_table(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    window: crate::window::WindowId,
+    buffer_id: BufferId,
+) -> Option<neovm_value::chartab::DisplayTable> {
+    let buffer = eval.edit.buffers.get(buffer_id);
+    let vars = eval.variables();
+    neovm_value::chartab::DisplayTable::select(
+        Some(eval.frame_manager().window_display_table(window)),
+        vars.value_in_buffer_by_name(buffer, "buffer-display-table"),
+        vars.value_in_buffer_by_name(buffer, "standard-display-table"),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn region_text_metrics_with_display(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
+    window: crate::window::WindowId,
     buffer_id: BufferId,
     range: MeasuredRange,
     apply_trim: bool,
     cell: TextCellPixels,
-    char_width: CharColumnWidth,
     edge: Option<RowEdge>,
     rewind_edge: Option<RowEdge>,
     explicit_x_limit: bool,
@@ -1495,9 +1503,10 @@ pub(crate) fn region_text_metrics_with_display(
             .get(buffer_id)
             .and_then(|buf| buf.buffer_local_value("line-spacing"))
             .unwrap_or(Value::NIL);
+        let display_table = active_window_display_table(eval, window, buffer_id);
         let mut state = ScanState::new(
             cell,
-            char_width,
+            display_table,
             edge,
             rewind_edge,
             explicit_x_limit,
@@ -1653,6 +1662,7 @@ pub(crate) fn region_text_metrics_with_display(
                 display_element_run(eval, frame, buffer_id, scan, &mut prop_env, end)?;
             if display_ran_lisp {
                 next_prop_check_byte = 0;
+                state.set_display_table(active_window_display_table(eval, window, buffer_id));
             }
 
             if let DisplayRunResolution::Replaced(resolved, run_end) = display_run
@@ -2086,7 +2096,9 @@ impl RewindBreakProbe {
 /// columns and embedded newlines exactly like buffer text.
 struct ScanState {
     cell: TextCellPixels,
-    char_width: CharColumnWidth,
+    /// Active GNU display table (`window-display-table` ->
+    /// `buffer-display-table` -> `standard-display-table`) for this walk.
+    display_table: Option<neovm_value::chartab::DisplayTable>,
     /// GNU's post-rewind measurement row edge (`it.last_visible_x = max_x`,
     /// `src/xdisp.c:11922-11924`, or window body width when `X-LIMIT` is nil).
     /// `None` means an unbounded row, which only `buffer-text-pixel-size`
@@ -2162,7 +2174,7 @@ impl ScanState {
     #[allow(clippy::too_many_arguments)]
     fn new(
         cell: TextCellPixels,
-        char_width: CharColumnWidth,
+        display_table: Option<neovm_value::chartab::DisplayTable>,
         measure_edge: Option<RowEdge>,
         rewind_edge: Option<RowEdge>,
         explicit_x_limit: bool,
@@ -2174,7 +2186,7 @@ impl ScanState {
         let cell = TextCellPixels::new(cell.width, cell.height, cell.ascent);
         Self {
             cell,
-            char_width,
+            display_table,
             measure_edge: measure_edge.filter(|edge| edge.x.is_finite()),
             rewind_edge: rewind_edge.filter(|edge| edge.x.is_finite()),
             explicit_x_limit,
@@ -2197,6 +2209,10 @@ impl ScanState {
             glyphs_after_last_break: false,
             active_min_width: None,
         }
+    }
+
+    fn set_display_table(&mut self, display_table: Option<neovm_value::chartab::DisplayTable>) {
+        self.display_table = display_table;
     }
 
     fn has_active_min_width(&self) -> bool {
@@ -2982,9 +2998,27 @@ impl ScanState {
         self.soft_wrap();
     }
 
-    /// Account for one character `code` (newline, tab, or normal), tracking it
-    /// as the last code seen so a trailing newline can be rolled back.
+    /// Account for one source character `code`, expanding any active display
+    /// table glyph vector non-recursively (GNU `DISP_CHAR_VECTOR` /
+    /// `next_element_from_display_vector`, `src/xdisp.c:8488-8513, 9258-9345`).
     fn push_char(&mut self, code: u32) {
+        if let Some(vec) = self
+            .display_table
+            .and_then(|dt| dt.char_vector(i64::from(code)))
+            && let Some(items) = vec.as_vector_data()
+        {
+            for elem in items.iter() {
+                let glyph = neovm_value::chartab::DecodedDisplayGlyph::from_lisp(elem);
+                self.push_literal_char(glyph.ch as u32);
+            }
+            return;
+        }
+        self.push_literal_char(code);
+    }
+
+    /// Account for one literal character `code` (newline, tab, or normal),
+    /// tracking it as the last code seen so a trailing newline can be rolled back.
+    fn push_literal_char(&mut self, code: u32) {
         if code == '\n' as u32 {
             self.newline();
         } else if code == '\t' as u32 {
@@ -3014,12 +3048,9 @@ impl ScanState {
                 }
             }
         } else {
-            let columns = match self.char_width {
-                CharColumnWidth::One => 1.0,
-                CharColumnWidth::DisplayWidth => char::from_u32(code)
-                    .map(neovm_text::encoding::char_width)
-                    .unwrap_or(1) as f32,
-            };
+            let columns = char::from_u32(code)
+                .map(neovm_text::encoding::char_width)
+                .unwrap_or(1) as f32;
             self.advance_columns(columns);
         }
         if self.y_limit_stop.is_none() {
@@ -9227,7 +9258,6 @@ pub fn builtin_window_text_pixel_size_ctx(
         range: measured,
         trim: apply_trim,
         cell,
-        columns: CharColumnWidth::One,
         edge,
         rewind_edge: body_edge,
         explicit_x_limit: explicit_x_limit.is_some(),
@@ -11138,15 +11168,11 @@ impl DisplayVectorRewalk {
         let ch = buffer.char_after_emacs_byte_pos(byte)?;
         let after_newline = buffer.char_before_emacs_byte_pos(byte) == Some('\n');
         let vars = eval.variables();
-        let table = [
-            eval.frame_manager().window_display_table(window_id),
-            vars.value_in_buffer_by_name(Some(buffer), "buffer-display-table")
-                .unwrap_or(Value::NIL),
-            vars.value_in_buffer_by_name(Some(buffer), "standard-display-table")
-                .unwrap_or(Value::NIL),
-        ]
-        .into_iter()
-        .find(|table| display_table_p(*table));
+        let table = neovm_value::chartab::DisplayTable::select(
+            Some(eval.frame_manager().window_display_table(window_id)),
+            vars.value_in_buffer_by_name(Some(buffer), "buffer-display-table"),
+            vars.value_in_buffer_by_name(Some(buffer), "standard-display-table"),
+        );
         let graphical = eval
             .frame_manager()
             .frame_list()
@@ -11157,10 +11183,7 @@ impl DisplayVectorRewalk {
         let glyphless = vars
             .value_in_buffer_by_name(Some(buffer), "glyphless-char-display")
             .is_some_and(|table| glyphless_method_p(table, ch, graphical));
-        let displayed_by_vector = match table
-            .and_then(|table| neovm_value::chartab::ct_lookup(&table, ch as i64).ok())
-            .filter(|entry| entry.is_vector())
-        {
+        let displayed_by_vector = match table.and_then(|table| table.char_vector(ch as i64)) {
             Some(entry) => entry
                 .as_vector_data()
                 .is_some_and(|glyphs| !glyphs.is_empty()),
@@ -11432,15 +11455,6 @@ fn replacing_display_spec_p(spec: Value, graphical: bool) -> bool {
         return items.iter().any(single);
     }
     single(spec)
-}
-
-/// GNU `DISP_TABLE_P' (disptab.h): a char-table whose purpose is
-/// `display-table' and which has the 18 display-table extra slots.
-fn display_table_p(table: Value) -> bool {
-    table.is_char_table()
-        && table.as_char_table_obj().is_some_and(|obj| {
-            obj.purpose() == Value::symbol("display-table") && obj.extras.len() == 18
-        })
 }
 
 struct ResolvedPositionVisibility {
@@ -14428,7 +14442,6 @@ pub fn builtin_buffer_text_pixel_size(
         range: MeasuredRange::starting_at(range.start(), range.end()),
         trim: false,
         cell,
-        columns: CharColumnWidth::DisplayWidth,
         edge,
         rewind_edge: body_edge,
         explicit_x_limit: x_limit.is_some(),
