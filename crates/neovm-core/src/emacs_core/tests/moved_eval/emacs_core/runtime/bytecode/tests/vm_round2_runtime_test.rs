@@ -440,14 +440,32 @@ fn vm_call_interactively_handles_r_capital_spec_via_use_region_p_on_shared_runti
 fn vm_call_interactively_handles_expression_prompt_specs_on_shared_runtime() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
-        vm_eval_str(
+        vm_eval_with_init_str(
             r#"(list
                  (condition-case err
                      (call-interactively '(lambda (expr) (interactive "xExpr: ") expr))
                    (error (car err)))
                  (condition-case err
                      (call-interactively '(lambda (value) (interactive "XExpr: ") value))
-                   (error (car err))))"#
+                   (error (car err))))"#,
+            |eval| {
+                // "x" and "X" call `read-minibuffer' and `eval-minibuffer' by
+                // name (src/callint.c:704, 709); GNU defines both in
+                // lisp/simple.el:1984-2001, outside this harness.  These are
+                // their bodies, with `read--expression' reduced to its
+                // `read-from-minibuffer' call: in batch both reach EOF.
+                let defined = eval.eval_str(
+                    "(progn \
+                       (fset 'read-minibuffer #'(lambda (prompt &optional initial-contents) \
+                         (read-from-minibuffer prompt initial-contents minibuffer-local-map t 'minibuffer-history))) \
+                       (fset 'eval-minibuffer #'(lambda (prompt &optional initial-contents) \
+                         (eval (read-from-minibuffer prompt initial-contents nil t 'read-expression-history)))))",
+                );
+                assert!(
+                    defined.is_ok(),
+                    "define expression reader shims: {defined:?}"
+                );
+            },
         ),
         "OK (end-of-file end-of-file)"
     );
