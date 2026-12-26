@@ -1193,4 +1193,28 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
             }],
         }
     );
+
+    // Reloading updates the current entry without altering back/forward lists.
+    tracker.record_navigation_commit(
+        "https://four.example/".to_owned(),
+        "Four reloaded".to_owned(),
+        NavigationCommitKind::Reload,
+    );
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: vec![WebHistoryItem {
+                title: "One".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }],
+            current: Some(WebHistoryItem {
+                title: "Four reloaded".to_owned(),
+                uri: "https://four.example/".to_owned(),
+            }),
+            forward: vec![WebHistoryItem {
+                title: "One again".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }],
+        }
+    );
 }
