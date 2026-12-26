@@ -2143,7 +2143,7 @@ impl TaggedHeap {
                                 // env reentry while this sweep loan is live.
                                 unsafe {
                                     crate::tagged::header::module_finalizer::invoke_module_finalizer(
-                                        (*mf).thread_affinity,
+                                        (*mf).finalizer_affinity,
                                         fin,
                                         (*mf).data,
                                     );

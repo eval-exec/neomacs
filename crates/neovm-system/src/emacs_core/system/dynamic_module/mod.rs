@@ -2290,10 +2290,10 @@ unsafe extern "C" fn module_set_function_finalizer(
             unsafe {
                 let mf = veclike_ptr as *mut ModuleFunctionObj;
                 (*mf).finalizer = fin;
-                if (*(*env).private_members).affinity == ModuleThreadAffinity::MainThreadCooperative
-                {
-                    (*mf).thread_affinity = ModuleThreadAffinity::MainThreadCooperative;
-                }
+                // Record the registering module's affinity for the finalizer
+                // without altering `(*mf).thread_affinity`, so future calls to
+                // `(*mf).subr` stay on the thread of the module that created it.
+                (*mf).finalizer_affinity = (*(*env).private_members).affinity;
             }
             return;
         }
@@ -3672,5 +3672,94 @@ mod value_storage_tests {
         seen.sort_unstable();
         let expected: Vec<i64> = (1..=(count as i64)).collect();
         assert_eq!(seen, expected);
+    }
+
+    #[test]
+    fn set_function_finalizer_keeps_subr_thread_affinity_separate_from_finalizer_affinity() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        unsafe extern "C" fn dummy_subr(
+            _env: *mut super::emacs_env,
+            _nargs: isize,
+            _args: *mut super::emacs_value,
+            _data: *mut std::ffi::c_void,
+        ) -> super::emacs_value {
+            std::ptr::null_mut()
+        }
+
+        unsafe extern "C" fn record_fin(data: *mut std::ffi::c_void) {
+            let counter = unsafe { &*(data as *const AtomicUsize) };
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
+
+        struct RecordingDispatcher {
+            dispatched: Arc<AtomicUsize>,
+        }
+
+        impl neovm_value::MainThreadFinalizerDispatcher for RecordingDispatcher {
+            unsafe fn dispatch_finalizer(
+                &self,
+                finalizer: unsafe extern "C" fn(*mut std::ffi::c_void),
+                data: *mut std::ffi::c_void,
+            ) -> bool {
+                self.dispatched.fetch_add(1, Ordering::AcqRel);
+                unsafe { finalizer(data) };
+                true
+            }
+        }
+
+        let mut heap = neovm_value::tagged::gc::TaggedHeap::new();
+        let fin_hits = AtomicUsize::new(0);
+        let mf_val = unsafe {
+            heap.alloc_module_function_with_affinity(
+                0,
+                0,
+                dummy_subr as *const std::ffi::c_void,
+                (&fin_hits as *const AtomicUsize) as *mut std::ffi::c_void,
+                Value::NIL,
+                Value::NIL,
+                super::ModuleThreadAffinity::EvaluatorThread,
+            )
+        };
+
+        let mut env_priv = super::emacs_env_private::new_boxed_with_affinity(
+            super::ModuleThreadAffinity::MainThreadCooperative,
+        );
+        // SAFETY: `emacs_env` is a `#[repr(C)]` struct of `Option<extern "C" fn>`
+        // and raw pointers; zero-initialization sets all vtable slots to `None`.
+        let mut env: super::emacs_env = unsafe { std::mem::zeroed() };
+        env.private_members = &mut *env_priv;
+        let handle = allocate_emacs_value(&mut env_priv.storage, mf_val);
+        unsafe {
+            super::module_set_function_finalizer(&mut env, handle, Some(record_fin));
+        }
+
+        let mf = mf_val.as_module_function().expect("ModuleFunctionObj");
+        assert_eq!(
+            mf.thread_affinity,
+            super::ModuleThreadAffinity::EvaluatorThread,
+            "set_function_finalizer must not alter subr execution affinity"
+        );
+        assert_eq!(
+            mf.finalizer_affinity,
+            super::ModuleThreadAffinity::MainThreadCooperative,
+            "set_function_finalizer must record the registering module's affinity for finalization"
+        );
+
+        let dispatched = Arc::new(AtomicUsize::new(0));
+        let _guard =
+            neovm_value::install_main_thread_finalizer_dispatcher(Arc::new(RecordingDispatcher {
+                dispatched: Arc::clone(&dispatched),
+            }));
+        finalize_storage(&mut env_priv.storage);
+        // Explicit shutdown runs finalizers for all remaining heap objects.
+        heap.shutdown().expect("explicit heap shutdown");
+        assert_eq!(
+            dispatched.load(Ordering::Acquire),
+            1,
+            "finalizer with MainThreadCooperative affinity must route through the main-thread dispatcher"
+        );
+        assert_eq!(fin_hits.load(Ordering::Acquire), 1);
     }
 }

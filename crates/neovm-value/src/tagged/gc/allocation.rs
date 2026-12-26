@@ -1240,6 +1240,7 @@ impl TaggedHeap {
             documentation,
             interactive_form,
             thread_affinity,
+            finalizer_affinity: thread_affinity,
         });
         let raw = Box::into_raw(obj);
         // SAFETY: newly boxed object has an initialized `VecLikeHeader` and has not been linked yet.

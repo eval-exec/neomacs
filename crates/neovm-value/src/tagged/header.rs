@@ -2824,7 +2824,12 @@ pub struct ModuleFunctionObj {
     /// Interactive form (Lisp value).
     pub interactive_form: TaggedValue,
     /// Thread affinity inherited from the dynamic module that created this function.
+    /// Governs where `subr` executes.
     pub thread_affinity: ModuleThreadAffinity,
+    /// Thread affinity for `finalizer`. Initialized to `thread_affinity` and
+    /// updated independently by `set_function_finalizer` so attaching a
+    /// finalizer from another module never changes where `subr` executes.
+    pub finalizer_affinity: ModuleThreadAffinity,
 }
 
 impl ModuleFunctionObj {
