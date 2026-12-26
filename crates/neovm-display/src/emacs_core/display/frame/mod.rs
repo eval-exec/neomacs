@@ -1137,7 +1137,8 @@ pub fn builtin_set_frame_height(
             frame_uses_window_system_pixels(frame),
         )
     };
-    let text_height_px = check_frame_pixels(&args[1], pixelwise, char_height)?;
+    let requested_height_px = check_frame_pixels(&args[1], pixelwise, char_height)?;
+    let text_height_px = clamp_requested_text_height_pixels(ctx, fid, requested_height_px)?;
     if uses_window_system_pixels {
         if ctx.has_frame_host_route() && !pretend {
             let desired_cols = {
@@ -1247,6 +1248,7 @@ pub fn builtin_set_frame_height(
             .floor()
             .max(1.0) as i64;
         frame.set_window_layout_text_size(cols, text_lines);
+        sync_batch_non_window_frame_totals(frame, cols, text_lines);
     }
     if ctx
         .frame_manager()
@@ -1300,7 +1302,8 @@ pub fn builtin_set_frame_width(
             frame_uses_window_system_pixels(frame),
         )
     };
-    let text_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
+    let requested_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
+    let text_width_px = clamp_requested_text_width_pixels(ctx, fid, requested_width_px)?;
     if uses_window_system_pixels {
         if ctx.has_frame_host_route() && !pretend {
             let sent_deadline = sent_resize_deadline(ctx)?;
@@ -1391,6 +1394,7 @@ pub fn builtin_set_frame_width(
         .floor()
         .max(1.0) as i64;
         frame.set_window_layout_text_size(cols, text_lines);
+        sync_batch_non_window_frame_totals(frame, cols, text_lines);
     }
     if ctx
         .frame_manager()
@@ -1492,8 +1496,10 @@ pub fn builtin_set_frame_size(
             frame_uses_window_system_pixels(frame),
         )
     };
-    let text_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
-    let text_height_px = check_frame_pixels(&args[2], pixelwise, char_height)?;
+    let requested_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
+    let requested_height_px = check_frame_pixels(&args[2], pixelwise, char_height)?;
+    let text_width_px = clamp_requested_text_width_pixels(ctx, fid, requested_width_px)?;
+    let text_height_px = clamp_requested_text_height_pixels(ctx, fid, requested_height_px)?;
     tracing::debug!(
         "set-frame-size: fid={:?} pixelwise={} gui={} requested_text={}x{} char={}x{}",
         fid,
@@ -1619,6 +1625,7 @@ pub fn builtin_set_frame_size(
             text_lines
         );
         frame.set_window_layout_text_size(cols, text_lines);
+        sync_batch_non_window_frame_totals(frame, cols, text_lines);
     }
     if ctx
         .frame_manager()
@@ -1757,6 +1764,16 @@ pub fn builtin_set_frame_size_and_position_pixelwise(
         .get(fid)
         .is_some_and(|frame| frame.parent_frame.as_frame_id().is_some());
 
+    // GNU `Fset_frame_size_and_position_pixelwise` (`src/frame.c:4730-4745`):
+    // GUI backends with `set_window_size_and_position_hook` (X11/NS/W32)
+    // require positive `1..=INT_MAX` width and height via
+    // `check_integer_range`; non-window frames delegate to `Fset_frame_size`,
+    // which uses `check_frame_pixels` and clamps to minimum window dimensions.
+    if uses_window_system_pixels {
+        let _ = check_positive_frame_pixels(&args[1])?;
+        let _ = check_positive_frame_pixels(&args[2])?;
+    }
+
     builtin_set_frame_size(eval, &[args[0], args[1], args[2], Value::T])?;
     if uses_window_system_pixels || is_child_frame {
         if apply_frame_position(eval.frame_manager_mut(), fid, Some(left), Some(top)) {
@@ -1770,20 +1787,6 @@ pub fn builtin_set_frame_size_and_position_pixelwise(
             .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
         frame.set_parameter(Value::symbol("left"), args[3]);
         frame.set_parameter(Value::symbol("top"), args[4]);
-    }
-
-    if eval
-        .frame_manager()
-        .get(fid)
-        .is_some_and(frame_is_top_level_non_window)
-    {
-        let width = check_frame_pixels(&args[1], true, 1.0)?;
-        let height = check_frame_pixels(&args[2], true, 1.0)?;
-        let frame = eval
-            .frame_manager_mut()
-            .get_mut(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        set_top_level_non_window_pixelwise_totals(frame, width, height);
     }
     Ok(Value::NIL)
 }
@@ -4235,36 +4238,121 @@ pub(crate) fn frame_uses_window_system_pixels(frame: &crate::window::Frame) -> b
     frame.effective_window_system().is_some()
 }
 
+/// Validated signed text-pixel extent returned by GNU `check_frame_pixels`
+/// (`src/frame.c:4546-4561`). Zero and negative values are valid inputs here
+/// and are clamped to the frame's minimum inner dimensions by
+/// `clamp_requested_text_*_pixels` (GNU `adjust_frame_size`, `src/frame.c:908-927`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct RequestedTextPixels(pub(crate) i32);
+
+/// GNU `check_frame_pixels` (`src/frame.c:4546-4561`): validate that `value`
+/// is an integer whose product with `item_size` (or 1 when `pixelwise`) fits
+/// in signed 32-bit `int` (`[INT_MIN / item_size, INT_MAX / item_size]`).
 pub(crate) fn check_frame_pixels(
     value: &Value,
     pixelwise: bool,
     item_size: f32,
-) -> Result<u32, Flow> {
-    let size = expect_int(value)?;
-    if size <= 0 {
+) -> Result<RequestedTextPixels, Flow> {
+    if !value.is_integer() {
         return Err(signal(
-            LispCondition::ArgsOutOfRange,
-            vec![*value, Value::fixnum(1), Value::fixnum(i64::from(i32::MAX))],
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("integerp"), *value],
         ));
     }
     let unit = if pixelwise {
-        1
+        1i64
     } else {
         item_size.max(1.0).round() as i64
     };
-    let pixels = size.checked_mul(unit).ok_or_else(|| {
-        signal(
+    let min_arg = i64::from(i32::MIN) / unit;
+    let max_arg = i64::from(i32::MAX) / unit;
+    let pixels = value
+        .as_int()
+        .and_then(|size| size.checked_mul(unit))
+        .and_then(|pixels| i32::try_from(pixels).ok())
+        .ok_or_else(|| {
+            signal(
+                LispCondition::ArgsOutOfRange,
+                vec![*value, Value::fixnum(min_arg), Value::fixnum(max_arg)],
+            )
+        })?;
+    Ok(RequestedTextPixels(pixels))
+}
+
+/// GNU `check_integer_range (size, 1, INT_MAX)` used by GUI
+/// `Fset_frame_size_and_position_pixelwise` (`src/frame.c:4733-4734`).
+fn check_positive_frame_pixels(value: &Value) -> Result<u32, Flow> {
+    if !value.is_integer() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("integerp"), *value],
+        ));
+    }
+    let Some(size) = value.as_int() else {
+        return Err(signal(
             LispCondition::ArgsOutOfRange,
             vec![*value, Value::fixnum(1), Value::fixnum(i64::from(i32::MAX))],
-        )
-    })?;
-    if pixels <= 0 || pixels > u32::MAX as i64 {
+        ));
+    };
+    if size < 1 || size > i64::from(i32::MAX) {
         return Err(signal(
             LispCondition::ArgsOutOfRange,
             vec![*value, Value::fixnum(1), Value::fixnum(i64::from(i32::MAX))],
         ));
     }
-    Ok(pixels as u32)
+    Ok(size as u32)
+}
+
+/// GNU `adjust_frame_size` (`src/frame.c:860-861, 910-914`): clamp requested
+/// signed text width against `frame-windows-min-size` horizontally.
+fn clamp_requested_text_width_pixels(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    requested: RequestedTextPixels,
+) -> Result<u32, Flow> {
+    let min_inner_w = i64::from(super::font::frame_minimum_inner_pixels(
+        eval,
+        fid,
+        implied_resize::ResizeAxis::Horizontal,
+    )?);
+    let frames = eval.frame_manager();
+    let frame = frames
+        .get(fid)
+        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+    if frame_uses_window_system_pixels(frame) {
+        let ibw = frame.internal_border_width().max(0);
+        let non_text_w = i64::from(frame_non_text_total_width_pixels_in_state(&frames, fid));
+        let new_native_w = (i64::from(requested.0) + non_text_w).max(min_inner_w + 2 * ibw);
+        Ok((new_native_w - non_text_w).max(0) as u32)
+    } else {
+        Ok(i64::from(requested.0).max(min_inner_w).max(1) as u32)
+    }
+}
+
+/// GNU `adjust_frame_size` (`src/frame.c:862-863, 919-926`): clamp requested
+/// signed text height against `frame-windows-min-size` vertically.
+fn clamp_requested_text_height_pixels(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    requested: RequestedTextPixels,
+) -> Result<u32, Flow> {
+    let min_inner_h = i64::from(super::font::frame_minimum_inner_pixels(
+        eval,
+        fid,
+        implied_resize::ResizeAxis::Vertical,
+    )?);
+    let frames = eval.frame_manager();
+    let frame = frames
+        .get(fid)
+        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+    if frame_uses_window_system_pixels(frame) {
+        let bottom_divider = frame.effective_divider_width(FrameDivider::Bottom).max(0);
+        Ok(i64::from(requested.0)
+            .max(min_inner_h - bottom_divider)
+            .max(0) as u32)
+    } else {
+        Ok(i64::from(requested.0).max(min_inner_h).max(1) as u32)
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // keeps text/pixel geometry inputs explicit at the resize boundary
@@ -4310,52 +4398,30 @@ pub(crate) fn frame_text_lines(frame: &crate::window::Frame) -> i64 {
         .unwrap_or_else(|| frame_total_lines(frame))
 }
 
-pub(crate) fn set_top_level_non_window_pixelwise_totals(
+/// Update native/text geometry totals on a non-displayed (`--batch`) frame
+/// after `adjust_frame_size` (`src/frame.c:1094-1101`): keeps delayed logical
+/// `width`/`height` frame parameters intact while `frame-pixel-width`,
+/// `frame-pixel-height`, `frame-text-width`, `frame-text-height`,
+/// `frame-total-cols`, and `frame-total-lines` reflect the clamped text size
+/// plus `FRAME_MARGIN_HEIGHT`.
+fn sync_batch_non_window_frame_totals(
     frame: &mut crate::window::Frame,
-    text_width: u32,
-    text_height: u32,
+    cols: i64,
+    text_lines: i64,
 ) {
-    let text_width = i64::from(text_width).max(1);
-    let text_height = i64::from(text_height).max(1);
-    // GNU frame.c line accounting: FRAME_TOTAL_LINES = FRAME_LINES +
-    // FRAME_MENU_BAR_LINES + FRAME_TAB_BAR_LINES, where FRAME_LINES is the text
-    // area including the minibuffer, excluding the menu/tab bar rows.
-    // `text_height` here is the text-area line count (menu/tab already excluded).
-    //
-    // This helper only owns the NATIVE geometry parameters (total cols/lines,
-    // text lines). It must NOT write the logical `height`/`width` frame
-    // parameters: those are FRAME_LINES/FRAME_COLS and are set by the preceding
-    // `builtin_set_frame_size` call in the pixelwise builtin. Writing `height`
-    // here clobbered the logical char height for top-level TTY frames (regressed
-    // set_frame_size_and_position_pixelwise_updates_top_level_tty_native_totals:
-    // height became text_height+minibuffer instead of the logical FRAME_LINES).
-    // The terminal-resize FRAME_LINES fix lives in `Frame::resize_pixelwise`
-    // (window/mod.rs), a separate path, and is unaffected.
-    let minibuffer_lines = i64::from(frame.minibuffer_leaf.is_some());
-    let frame_lines = text_height
-        .saturating_add(minibuffer_lines)
-        .min(u32::MAX as i64);
-    // Only realized (displayed) chrome adds rows over FRAME_LINES; a
-    // non-displayed frame (--batch) keeps FRAME_TOTAL_LINES == FRAME_LINES,
-    // matching GNU's batch geometry that the oracle pins.
-    let top_margin = if frame.displays_chrome {
-        frame.frame_top_margin()
-    } else {
-        0
-    };
-    let total_lines = frame_lines.saturating_add(top_margin).min(u32::MAX as i64);
-
-    frame.set_parameter(
-        Value::symbol(FRAME_TOTAL_COLS_PARAM),
-        Value::fixnum(text_width),
-    );
+    let cols = cols.max(1);
+    let text_lines = text_lines.max(1);
+    let total_lines = text_lines
+        .saturating_add(frame.frame_top_margin())
+        .min(i64::from(u32::MAX));
+    frame.set_parameter(Value::symbol(FRAME_TOTAL_COLS_PARAM), Value::fixnum(cols));
     frame.set_parameter(
         Value::symbol(FRAME_TOTAL_LINES_PARAM),
         Value::fixnum(total_lines),
     );
     frame.set_parameter(
         Value::symbol(FRAME_TEXT_LINES_PARAM),
-        Value::fixnum(text_height),
+        Value::fixnum(text_lines),
     );
 }
 

@@ -6059,7 +6059,18 @@ fn set_frame_size_builtins_leave_top_level_tty_size_unchanged() {
     assert_eq!(frame.height, 600);
     assert_eq!(frame.parameter("width"), None);
     assert_eq!(frame.parameter("height"), None);
-    assert_eq!(frame.parameter("neovm--frame-text-lines"), None);
+    // GNU `adjust_frame_size` (`src/frame.c:1094-1101`) keeps delayed batch
+    // `width`/`height` frame parameters unchanged while updating
+    // `FRAME_TEXT_LINES`/`FRAME_TOTAL_COLS`/`FRAME_TOTAL_LINES` so
+    // `frame-text-height` / `frame-pixel-height` reflect the resized text area.
+    assert_eq!(
+        frame.parameter("neovm--frame-text-lines"),
+        Some(Value::fixnum(35))
+    );
+    assert_eq!(
+        frame.parameter("neovm--frame-total-cols"),
+        Some(Value::fixnum(100))
+    );
 }
 
 #[test]
@@ -6444,6 +6455,118 @@ fn set_frame_size_and_position_pixelwise_resizes_gui_child_frame() {
     assert_eq!(child_frame.top_pos, 31);
     assert_eq!(child_frame.parameter("left"), Some(Value::fixnum(21)));
     assert_eq!(child_frame.parameter("top"), Some(Value::fixnum(31)));
+}
+
+#[test]
+fn set_frame_size_clamps_zero_and_negative_dimensions_on_gui_child_frame() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let root_id = ev.frame_manager_mut().create_frame("F1", 624, 648, buf);
+    {
+        let root = ev.frame_manager_mut().get_mut(root_id).expect("root frame");
+        root.set_window_system(Some(Value::symbol("neo")));
+        root.char_width = 8.0;
+        root.char_height = 17.0;
+        root.font_pixel_size = 12.0;
+    }
+    ev.set_display_host(Box::new(RecordingDisplayHost::new()));
+    // Stub `frame-windows-min-size` to mirror GNU's child-frame pixel minimums
+    // (80px horizontal, 68px vertical).
+    ev.eval_str("(fset 'frame-windows-min-size (lambda (_f horiz _ign _px) (if horiz 80 68)))")
+        .expect("stub frame-windows-min-size");
+    let root_minibuffer = ev
+        .frame_manager()
+        .get(root_id)
+        .expect("root frame")
+        .minibuffer_window
+        .expect("root minibuffer");
+    let params = Value::list(vec![
+        Value::cons(Value::symbol("parent-frame"), Value::make_frame(root_id.0)),
+        Value::cons(Value::symbol("width"), Value::fixnum(20)),
+        Value::cons(Value::symbol("height"), Value::fixnum(5)),
+        Value::cons(Value::symbol("child-frame-border-width"), Value::fixnum(6)),
+        Value::cons(Value::symbol("left-fringe"), Value::fixnum(16)),
+        Value::cons(Value::symbol("right-fringe"), Value::fixnum(16)),
+        Value::cons(Value::symbol("vertical-scroll-bars"), Value::NIL),
+        Value::cons(Value::symbol("horizontal-scroll-bars"), Value::NIL),
+        Value::cons(
+            Value::symbol("minibuffer"),
+            Value::make_window(root_minibuffer.0),
+        ),
+        Value::cons(Value::symbol("visibility"), Value::T),
+    ]);
+    let child = ev
+        .with_local_display_host_opt(|ev, xf_host| {
+            let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, &vec![params], false)
+        })
+        .expect("x-create-frame");
+    let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
+
+    // Zero / negative dimensions clamp to min_inner - fringes = (48, 68).
+    crate::emacs_core::frame::builtin_set_frame_size(
+        &mut ev,
+        &[child, Value::fixnum(0), Value::fixnum(0)],
+    )
+    .expect("set-frame-size 0 0 must clamp");
+    assert_eq!(
+        super::frame_text_width_pixels_in_state(&ev.frame_manager(), child_id),
+        48
+    );
+    assert_eq!(
+        super::frame_text_height_pixels(ev.frame_manager().get(child_id).expect("child")),
+        68
+    );
+
+    crate::emacs_core::frame::builtin_set_frame_size(
+        &mut ev,
+        &[child, Value::fixnum(80), Value::fixnum(-16), Value::T],
+    )
+    .expect("set-frame-size 80 -16 t must clamp height");
+    assert_eq!(
+        super::frame_text_width_pixels_in_state(&ev.frame_manager(), child_id),
+        80
+    );
+    assert_eq!(
+        super::frame_text_height_pixels(ev.frame_manager().get(child_id).expect("child")),
+        68
+    );
+
+    crate::emacs_core::frame::builtin_set_frame_size(
+        &mut ev,
+        &[child, Value::fixnum(-1), Value::fixnum(-1), Value::T],
+    )
+    .expect("set-frame-size -1 -1 t must clamp");
+    assert_eq!(
+        super::frame_text_width_pixels_in_state(&ev.frame_manager(), child_id),
+        48
+    );
+    assert_eq!(
+        super::frame_text_height_pixels(ev.frame_manager().get(child_id).expect("child")),
+        68
+    );
+
+    // GUI `set-frame-size-and-position-pixelwise` rejects <= 0 per GNU
+    // `src/frame.c:4733-4734` (`check_integer_range (width, 1, INT_MAX)`).
+    let err = crate::emacs_core::frame::builtin_set_frame_size_and_position_pixelwise(
+        &mut ev,
+        &[
+            child,
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(5),
+            Value::fixnum(5),
+        ],
+    )
+    .expect_err("GUI set-frame-size-and-position-pixelwise rejects 0 width");
+    match err.kind() {
+        neovm_value::error::FlowRef::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "args-out-of-range");
+        }
+        other => panic!("expected args-out-of-range signal, got: {other:?}"),
+    }
 }
 
 #[test]
