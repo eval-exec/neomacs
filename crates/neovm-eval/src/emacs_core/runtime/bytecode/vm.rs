@@ -13688,8 +13688,14 @@ impl<'a> Vm<'a> {
             return self.dispatch_vm_builtin(resolve_sym(id), args);
         }
         let args = args.into();
-        if let Some(entry) = lookup_global_subr_entry(id)
-            && entry.dispatch_kind == SubrDispatchKind::Builtin
+        let Some(entry) = lookup_global_subr_entry(id) else {
+            // No primitive has this name: it is a Lisp function an opcode
+            // calls by name, as GNU's `Binteractive_p` does with
+            // `call0 (Qinteractive_p)` (src/bytecode.c:1485).  Call the
+            // symbol, so its current function cell (and any advice) runs.
+            return self.ctx.funcall_general(Value::from_sym_id(id), args);
+        };
+        if entry.dispatch_kind == SubrDispatchKind::Builtin
             && let Some(function) = entry.function
         {
             let nargs = args.len();

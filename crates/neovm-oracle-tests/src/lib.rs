@@ -41,6 +41,7 @@ mod buffer;
 mod bufferp_semantics;
 mod button_semantics;
 mod byte_operations_comprehensive;
+mod bytecode_buffer_opcodes;
 mod call_shell_region_semantics;
 #[cfg(test)]
 #[path = "tests/callback_redefinition.rs"]
