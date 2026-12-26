@@ -19,13 +19,14 @@ use crate::{
     WebViewWake, ZoomDelta,
 };
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct PendingReadyActions {
     /// Whether `StopLoading` was requested while native creation was in flight
     /// for a submitted initial navigation.
     stop_submitted_navigation: bool,
-    /// Accumulated finite zoom delta queued before the view reached `Ready`.
-    zoom_delta: f64,
+    /// Ordered finite zoom deltas queued before the view reached `Ready`,
+    /// replayed individually so backend clamping matches ready-state calls.
+    zoom_deltas: Vec<ZoomDelta>,
     /// Ordered find actions queued before the view reached `Ready`.
     find_actions: Vec<FindAction>,
     /// Ordered synthetic key presses queued before the view reached `Ready`.
@@ -35,16 +36,13 @@ struct PendingReadyActions {
 impl PendingReadyActions {
     fn clear(&mut self) {
         self.stop_submitted_navigation = false;
-        self.zoom_delta = 0.0;
+        self.zoom_deltas.clear();
         self.find_actions.clear();
         self.synthetic_keys.clear();
     }
 
     fn queue_zoom_delta(&mut self, delta: ZoomDelta) {
-        let next = self.zoom_delta + delta.get();
-        if next.is_finite() {
-            self.zoom_delta = next;
-        }
+        self.zoom_deltas.push(delta);
     }
 
     fn queue_find(&mut self, action: FindAction) {
@@ -135,7 +133,7 @@ impl DesiredWebView {
 /// Native creation receives a snapshot of this state. Keeping that snapshot
 /// beside the pending handle lets completion converge to the latest desired
 /// state before clients can observe `Ready`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct MutableWebViewState {
     model_size: WebContentSize,
     navigation: Option<NavigationTarget>,
@@ -557,9 +555,7 @@ impl<P: Platform> WebViewSystemImpl<P> {
                 .update(view, PlatformUpdate::Navigation(target))
                 .map_err(|error| format!("failed to apply latest navigation to {id:?}: {error}"))?;
         }
-        if desired.pending.zoom_delta != 0.0
-            && let Some(delta) = ZoomDelta::new(desired.pending.zoom_delta)
-        {
+        for &delta in &desired.pending.zoom_deltas {
             self.platform
                 .update(view, PlatformUpdate::AdjustZoom(delta))
                 .map_err(|error| format!("failed to apply pending zoom to {id:?}: {error}"))?;

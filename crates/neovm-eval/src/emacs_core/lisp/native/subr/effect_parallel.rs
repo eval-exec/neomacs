@@ -906,7 +906,7 @@ pub(crate) const POST_P3_WORLD_REGISTRATIONS: &[&str] = &[
     "SxhashEqualIncludingProperties",
 ];
 
-/// Canonical P3 totals over the 1,718 classified names (18 retired `TierI::*`
+/// Canonical P3 totals over the 1,729 classified names (18 retired `TierI::*`
 /// opcodes removed with `tier_i`).
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const CANONICAL_WORLD_NAMES: usize = 1_655;
@@ -1234,7 +1234,7 @@ pub(crate) fn canonical_parallel_error<'name>(
         scalar_names,
     )?;
 
-    // Canonical dispatch-arm coverage: every one of the 1,727 names resolves
+    // Canonical dispatch-arm coverage: every one of the 1,729 names resolves
     // to exactly one arm of the generated table.
     let mut scalar_arms = 0;
     let mut sealed_arms = 0;

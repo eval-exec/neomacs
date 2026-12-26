@@ -924,7 +924,7 @@ fn zoom_delta_history_snapshot_and_js_helpers_enforce_invariants() {
     });
     assert!(tab_js.contains(r#"var k="Tab""#));
     assert!(tab_js.contains("var txt=null;"));
-    assert!(tab_js.contains("list[nxt].focus()"));
+    assert!(tab_js.contains("document.activeElement===cand"));
 
     let enter_js = build_js_synthetic_key(SyntheticKeyPress {
         key_value: 0xff0d,
@@ -932,6 +932,7 @@ fn zoom_delta_history_snapshot_and_js_helpers_enforce_invariants() {
     });
     assert!(enter_js.contains(r#"var k="Enter""#));
     assert!(enter_js.contains("requestSubmit"));
+    assert!(enter_js.contains("it==='button'"));
 }
 
 #[test]
@@ -995,7 +996,8 @@ fn early_stop_zoom_and_find_converge_when_view_becomes_ready() {
     assert_eq!(
         system.platform().updates,
         vec![
-            FakeUpdate::AdjustZoom(ZoomDelta::new(0.5).unwrap()),
+            FakeUpdate::AdjustZoom(ZoomDelta::new(0.25).unwrap()),
+            FakeUpdate::AdjustZoom(ZoomDelta::new(0.25).unwrap()),
             FakeUpdate::Find(FindAction::Search {
                 query: "hello".to_owned(),
                 options: WebFindOptions::CASE_INSENSITIVE,
@@ -1113,6 +1115,30 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
             current: Some(WebHistoryItem {
                 title: "Four".to_owned(),
                 uri: "https://four.example/".to_owned(),
+            }),
+            forward: Vec::new(),
+        }
+    );
+
+    // Navigating via a normal link back to an earlier URL (A -> B -> A) records
+    // a fresh visit rather than moving the cursor backward.
+    tracker.record_navigation_commit("https://one.example/".to_owned(), "One again".to_owned());
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: vec![
+                WebHistoryItem {
+                    title: "Four".to_owned(),
+                    uri: "https://four.example/".to_owned(),
+                },
+                WebHistoryItem {
+                    title: "One".to_owned(),
+                    uri: "https://one.example/".to_owned(),
+                },
+            ],
+            current: Some(WebHistoryItem {
+                title: "One again".to_owned(),
+                uri: "https://one.example/".to_owned(),
             }),
             forward: Vec::new(),
         }

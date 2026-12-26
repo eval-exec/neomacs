@@ -546,18 +546,23 @@ impl WindowsWebView {
         let finished_navigation = events
             .iter()
             .any(|event| matches!(event, WebViewEvent::LoadFinished { .. }));
-        if let Ok(title) = webview2_string(|value| unsafe { self.core.DocumentTitle(value) })
-            && title != self.title
-        {
-            self.title = title.clone();
-            self.history.record_title_change(title.clone());
-            events.push(WebViewEvent::TitleChanged {
-                id: self.id,
-                generation: self.generation,
-                title,
-            });
+        let sampled_title = webview2_string(|value| unsafe { self.core.DocumentTitle(value) }).ok();
+        let sampled_uri = webview2_string(|value| unsafe { self.core.Source(value) }).ok();
+        let title_changed = sampled_title
+            .as_ref()
+            .is_some_and(|title| title != &self.title);
+        if let Some(title) = sampled_title {
+            if title_changed {
+                self.title = title.clone();
+                events.push(WebViewEvent::TitleChanged {
+                    id: self.id,
+                    generation: self.generation,
+                    title,
+                });
+            }
         }
-        if let Ok(uri) = webview2_string(|value| unsafe { self.core.Source(value) }) {
+        let mut committed_navigation = false;
+        if let Some(uri) = sampled_uri {
             let uri_changed = uri != self.uri;
             if uri_changed {
                 self.uri = uri.clone();
@@ -570,7 +575,11 @@ impl WindowsWebView {
             if uri_changed || (finished_navigation && self.last_history.current.is_none()) {
                 self.history
                     .record_navigation_commit(uri, self.title.clone());
+                committed_navigation = true;
             }
+        }
+        if title_changed && !committed_navigation {
+            self.history.record_title_change(self.title.clone());
         }
         let snapshot = self.history.snapshot();
         if snapshot != self.last_history {

@@ -395,20 +395,6 @@ impl SessionHistoryTracker {
                 }
                 return;
             }
-            if cur > 0 && self.entries[cur - 1].uri == uri {
-                self.cursor = Some(cur - 1);
-                if !title.is_empty() {
-                    self.entries[cur - 1].title = title;
-                }
-                return;
-            }
-            if cur + 1 < self.entries.len() && self.entries[cur + 1].uri == uri {
-                self.cursor = Some(cur + 1);
-                if !title.is_empty() {
-                    self.entries[cur + 1].title = title;
-                }
-                return;
-            }
             self.entries.truncate(cur + 1);
         }
         self.entries.push(crate::WebHistoryItem { title, uri });
@@ -545,10 +531,11 @@ function prevChar(v,i){{if(i<=0)return 0;var c=v.charCodeAt(i-1);if(i>=2&&c>=0xD
 function nextChar(v,i){{if(i>=v.length)return v.length;var c=v.charCodeAt(i);if(i+1<v.length&&c>=0xD800&&c<=0xDBFF&&v.charCodeAt(i+1)>=0xDC00&&v.charCodeAt(i+1)<=0xDFFF)return i+2;return i+1;}}\
 if(k==='Tab'&&!ct&&!al&&!mt){{\
 var q='a[href],button:not([disabled]),input:not([disabled]):not([type=\"hidden\"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex=\"-1\"])';\
-var list=Array.prototype.slice.call(document.querySelectorAll(q));\
-if(list.length){{var idx=list.indexOf(el);var nxt=sh?(idx<=0?list.length-1:idx-1):(idx<0||idx+1>=list.length?0:idx+1);list[nxt].focus();}}\
+var all=Array.prototype.slice.call(document.querySelectorAll(q));\
+var list=all.filter(function(n){{if(n.closest&&n.closest('[hidden]'))return false;var cs=window.getComputedStyle?window.getComputedStyle(n):null;if(cs&&(cs.display==='none'||cs.visibility==='hidden'))return false;return n.getClientRects&&n.getClientRects().length>0;}});\
+if(list.length){{var idx=list.indexOf(el),step=sh?-1:1;for(var tries=0;tries<list.length;tries++){{idx=(idx+step+list.length)%list.length;var cand=list[idx];cand.focus();if(document.activeElement===cand)break;}}}}\
 }}else if(k==='Enter'&&!ct&&!al&&!mt){{\
-if(isInput){{if(el.form){{if(el.form.requestSubmit)el.form.requestSubmit();else el.form.submit();}}}}\
+if(isInput){{var it=(el.type||'text').toLowerCase();if(it==='button'||it==='reset'||it==='submit'||it==='checkbox'||it==='radio'||it==='file'||it==='image'){{el.click();}}else if(el.form){{if(el.form.requestSubmit)el.form.requestSubmit();else el.form.submit();}}}}\
 else if(isTA){{var s=el.selectionStart??el.value.length,e=el.selectionEnd??el.value.length;el.value=el.value.slice(0,s)+'\\n'+el.value.slice(e);el.selectionStart=el.selectionEnd=s+1;el.dispatchEvent(new Event('input',{{bubbles:true}}));}}\
 else if(el.isContentEditable){{document.execCommand('insertLineBreak',false,null);}}\
 else if(typeof el.click==='function'){{el.click();}}\
