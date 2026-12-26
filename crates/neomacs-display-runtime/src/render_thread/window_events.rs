@@ -164,33 +164,76 @@ impl RenderApp {
             .unwrap_or(0)
     }
 
+    pub(super) fn apply_native_visibility_effects(
+        &mut self,
+        emacs_frame_id: u64,
+        sched_id: u64,
+        effects: super::frame_windows::NativeVisibilityEffects,
+        fullscreen_context: super::frame_windows::FullscreenObservationContext,
+    ) {
+        if effects.is_empty() {
+            return;
+        }
+        if effects.refresh_surface_and_geometry
+            && let Some(ws) = self.frame_windows.get_mut(emacs_frame_id)
+        {
+            ws.refresh_surface_and_geometry_after_restore(
+                &self.comms,
+                emacs_frame_id,
+                fullscreen_context,
+            );
+        }
+        let mut request_redraw = effects.refresh_surface_and_geometry;
+        if let Some(visible) = effects.scheduler_visible {
+            let action = self
+                .frame_coordinator
+                .set_visible(super::frame_sched::NativeWindowId(sched_id), visible);
+            if action == super::frame_sched::PacingAction::RequestRedraw {
+                request_redraw = true;
+            }
+        }
+        if let Some(transition) = effects.iconify_transition {
+            tracing::info!(
+                emacs_frame_id = format_args!("0x{:x}", emacs_frame_id),
+                ?transition,
+                "Observed native OS iconification state change"
+            );
+            self.comms.send_input(InputEvent::WindowIconifyChanged {
+                transition,
+                emacs_frame_id,
+            });
+        }
+        if request_redraw && let Some(ws) = self.frame_windows.get(emacs_frame_id) {
+            ws.request_redraw();
+        }
+    }
+
     fn reconcile_native_iconify_state(
         &mut self,
         window_id: WindowId,
         observation: super::frame_windows::NativeVisibilityObservation,
     ) {
         let emacs_fid = self.emacs_frame_for_window_event(window_id);
-        let transition = self
+        let Some(effects) = self
             .frame_windows
             .get_by_winit_mut(window_id)
-            .and_then(|ws| ws.reconcile_native_visibility(observation));
-        if let Some(transition) = transition {
-            tracing::info!(
-                emacs_frame_id = format_args!("0x{:x}", emacs_fid),
-                ?transition,
-                ?observation,
-                "Observed native OS iconification state change"
-            );
-            self.comms.send_input(InputEvent::WindowIconifyChanged {
-                transition,
-                emacs_frame_id: emacs_fid,
-            });
-            if transition == crate::thread_comm::WindowIconifyTransition::Deiconified
-                && let Some(ws) = self.frame_windows.get_by_winit(window_id)
-            {
-                ws.request_redraw();
-            }
+            .map(|ws| ws.reconcile_native_visibility(observation))
+        else {
+            return;
+        };
+        if effects.is_empty() {
+            return;
         }
+        let sched_id = self
+            .frame_windows
+            .event_frame_for_winit(window_id)
+            .unwrap_or(emacs_fid);
+        self.apply_native_visibility_effects(
+            emacs_fid,
+            sched_id,
+            effects,
+            super::frame_windows::FullscreenObservationContext::AfterNativeResize,
+        );
     }
 
     fn live_window_is_minimized(&self, window_id: WindowId) -> Option<bool> {
@@ -402,9 +445,7 @@ impl RenderApp {
                 );
                 let emacs_fid = self.emacs_frame_for_window_event(window_id);
                 if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id)
-                    && !ws.visibility.is_iconified()
-                    && is_minimized != Some(true)
-                    && ws.visibility != super::frame_windows::NativeWindowVisibility::Invisible
+                    && ws.visibility.allows_position_publication(is_minimized)
                 {
                     ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
                 }

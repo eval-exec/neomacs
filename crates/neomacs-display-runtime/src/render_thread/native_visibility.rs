@@ -1,0 +1,372 @@
+//! Strongly-typed native OS window visibility and iconification state machine.
+//!
+//! Models top-level GUI window visibility (`Visible`, `Iconified`, `Invisible`)
+//! together with OS minimize acknowledgment (`IconifyConfirmation`) so invalid
+//! states (such as an unconfirmed minimize on a visible or withdrawn window)
+//! are unrepresentable at compile time.
+//!
+//! Every visibility change — whether triggered by an OS window event, a
+//! programmatic Emacs command (`iconify-frame`, `make-frame-visible`,
+//! `make-frame-invisible`), or primary-frame adoption — reduces to an explicit
+//! [`NativeVisibilityEffects`] value applied at a single render-thread seam.
+
+use crate::thread_comm::{WindowIconifyTransition, WindowVisibility};
+
+/// Whether the OS has confirmed a programmatic minimize request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IconifyConfirmation {
+    /// Programmatic `set_minimized(true)` was just issued; passive events
+    /// already in flight (such as a queued `RedrawRequested`, `SurfaceResized`,
+    /// or `Moved`) must not falsely deiconify before the OS acknowledges the
+    /// minimize.
+    PendingMinimizeAck,
+    /// The OS confirmed minimization (via `is_minimized() == Some(true)`,
+    /// focus loss, occlusion, or an OS-initiated minimize). Any authoritative
+    /// restored signal transitions back to [`NativeWindowVisibility::Visible`].
+    Confirmed,
+}
+
+/// Authoritative native window visibility state for a top-level GUI frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeWindowVisibility {
+    Visible,
+    Iconified(IconifyConfirmation),
+    Invisible,
+}
+
+/// Native window event observation fed into [`NativeWindowVisibility::reconcile_observation`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeVisibilityObservation {
+    FocusChanged {
+        focused: bool,
+        is_minimized: Option<bool>,
+    },
+    OccludedChanged {
+        occluded: bool,
+        is_minimized: Option<bool>,
+    },
+    SurfaceResized {
+        non_empty: bool,
+        is_minimized: Option<bool>,
+    },
+    PositionChanged {
+        is_minimized: Option<bool>,
+    },
+    RedrawRequested {
+        is_minimized: Option<bool>,
+    },
+    UserInput {
+        is_minimized: Option<bool>,
+    },
+}
+
+impl NativeVisibilityObservation {
+    pub(super) const fn is_minimized(self) -> Option<bool> {
+        match self {
+            Self::FocusChanged { is_minimized, .. }
+            | Self::OccludedChanged { is_minimized, .. }
+            | Self::SurfaceResized { is_minimized, .. }
+            | Self::PositionChanged { is_minimized }
+            | Self::RedrawRequested { is_minimized }
+            | Self::UserInput { is_minimized } => is_minimized,
+        }
+    }
+}
+
+/// Side effects that the render thread must apply atomically after a
+/// [`NativeWindowVisibility`] state transition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct NativeVisibilityEffects {
+    /// Optional GNU `ICONIFY_EVENT` / `DEICONIFY_EVENT` to send to Emacs.
+    pub iconify_transition: Option<WindowIconifyTransition>,
+    /// Update `FrameCoordinator::set_visible` to this eligibility when `Some`.
+    pub scheduler_visible: Option<bool>,
+    /// Reconfigure the wgpu surface, mark the frame dirty, and re-synchronize
+    /// real outer position / fullscreen state (when returning to visible).
+    pub refresh_surface_and_geometry: bool,
+}
+
+impl NativeVisibilityEffects {
+    pub(super) const NONE: Self = Self {
+        iconify_transition: None,
+        scheduler_visible: None,
+        refresh_surface_and_geometry: false,
+    };
+
+    pub(super) const fn is_empty(self) -> bool {
+        self.iconify_transition.is_none()
+            && self.scheduler_visible.is_none()
+            && !self.refresh_surface_and_geometry
+    }
+}
+
+/// Outcome of applying `WindowCommand::SetWindowVisibility` through
+/// [`super::frame_windows::GuiFrameWindowManager`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SetVisibilityOutcome {
+    /// Target frame ID is neither materialized nor queued for creation.
+    Unknown,
+    /// Target frame is still in `pending_creates`; its initial visibility was
+    /// updated and will take effect when materialized.
+    PendingCreateUpdated,
+    /// Target frame window was updated; apply `effects` on `sched_id`.
+    Applied {
+        sched_id: u64,
+        effects: NativeVisibilityEffects,
+    },
+}
+
+impl NativeWindowVisibility {
+    pub(super) const fn from_requested(visibility: WindowVisibility) -> Self {
+        match visibility {
+            WindowVisibility::Visible => Self::Visible,
+            WindowVisibility::Iconified => Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+            WindowVisibility::Invisible => Self::Invisible,
+        }
+    }
+
+    /// Whether `FrameCoordinator` should treat this window as visible/eligible
+    /// for frame presentation and ambient pacing.
+    pub(super) const fn is_scheduler_visible(self) -> bool {
+        matches!(self, Self::Visible)
+    }
+
+    /// Whether an observed outer position reflects a real on-screen window
+    /// location safe to publish to Emacs.
+    ///
+    /// Suppresses publication while iconified, invisible, or reported minimized
+    /// by the OS so Win32's off-screen iconic coordinates (`-32000, -32000`)
+    /// never overwrite Emacs's `left`/`top` frame parameters.
+    pub(super) const fn allows_position_publication(self, live_is_minimized: Option<bool>) -> bool {
+        matches!(self, Self::Visible) && !matches!(live_is_minimized, Some(true))
+    }
+
+    pub(super) const fn as_window_visibility(self) -> WindowVisibility {
+        match self {
+            Self::Visible => WindowVisibility::Visible,
+            Self::Iconified(_) => WindowVisibility::Iconified,
+            Self::Invisible => WindowVisibility::Invisible,
+        }
+    }
+
+    /// Apply a programmatic Emacs visibility command (`iconify-frame`,
+    /// `make-frame-visible`, `make-frame-invisible`).
+    ///
+    /// Preserves an existing [`IconifyConfirmation`] on redundant
+    /// `Iconified -> Iconified` requests so an already-confirmed minimize is
+    /// not downgraded back to `PendingMinimizeAck` (which would emit a
+    /// duplicate `ICONIFY_EVENT`).
+    pub(super) const fn apply_programmatic_request(
+        self,
+        requested: WindowVisibility,
+    ) -> (Self, NativeVisibilityEffects) {
+        match (self, requested) {
+            (Self::Visible, WindowVisibility::Visible)
+            | (Self::Invisible, WindowVisibility::Invisible) => {
+                (self, NativeVisibilityEffects::NONE)
+            }
+            (Self::Iconified(confirmation), WindowVisibility::Iconified) => {
+                (Self::Iconified(confirmation), NativeVisibilityEffects::NONE)
+            }
+            (Self::Visible, WindowVisibility::Iconified) => (
+                Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+                NativeVisibilityEffects {
+                    iconify_transition: None,
+                    scheduler_visible: Some(false),
+                    refresh_surface_and_geometry: false,
+                },
+            ),
+            (Self::Invisible, WindowVisibility::Iconified) => (
+                Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+                NativeVisibilityEffects::NONE,
+            ),
+            (Self::Visible, WindowVisibility::Invisible) => (
+                Self::Invisible,
+                NativeVisibilityEffects {
+                    iconify_transition: None,
+                    scheduler_visible: Some(false),
+                    refresh_surface_and_geometry: false,
+                },
+            ),
+            (Self::Iconified(_), WindowVisibility::Invisible) => {
+                (Self::Invisible, NativeVisibilityEffects::NONE)
+            }
+            (Self::Iconified(_) | Self::Invisible, WindowVisibility::Visible) => (
+                Self::Visible,
+                NativeVisibilityEffects {
+                    iconify_transition: None,
+                    scheduler_visible: Some(true),
+                    refresh_surface_and_geometry: true,
+                },
+            ),
+        }
+    }
+
+    /// Reconcile initial native visibility at primary-frame adoption.
+    ///
+    /// If a native minimize arrived while the primary window was still unkeyed
+    /// (`emacs_frame_id == 0`), `InputRoute::resolve` discarded the pre-adoption
+    /// `WindowIconifyChanged` event. Adopting a confirmed-iconified (or
+    /// currently OS-minimized) window republishes `Iconified` once for the real
+    /// frame ID, while `PendingMinimizeAck` with `live_is_minimized != Some(true)`
+    /// waits for OS confirmation so no duplicate notification is sent.
+    pub(super) const fn reconcile_adoption(
+        self,
+        live_is_minimized: Option<bool>,
+    ) -> (Self, NativeVisibilityEffects) {
+        let (next, transition) = match self {
+            Self::Invisible => (Self::Invisible, None),
+            Self::Iconified(IconifyConfirmation::Confirmed) => (
+                Self::Iconified(IconifyConfirmation::Confirmed),
+                Some(WindowIconifyTransition::Iconified),
+            ),
+            Self::Iconified(IconifyConfirmation::PendingMinimizeAck) => {
+                if matches!(live_is_minimized, Some(true)) {
+                    (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        Some(WindowIconifyTransition::Iconified),
+                    )
+                } else {
+                    (
+                        Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+                        None,
+                    )
+                }
+            }
+            Self::Visible => {
+                if matches!(live_is_minimized, Some(true)) {
+                    (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        Some(WindowIconifyTransition::Iconified),
+                    )
+                } else {
+                    (Self::Visible, None)
+                }
+            }
+        };
+        (
+            next,
+            NativeVisibilityEffects {
+                iconify_transition: transition,
+                scheduler_visible: Some(next.is_scheduler_visible()),
+                refresh_surface_and_geometry: false,
+            },
+        )
+    }
+
+    /// Reconcile native OS visibility against an observed window event.
+    ///
+    /// Mirrors GNU Emacs 31.1 `ICONIFY_EVENT` / `DEICONIFY_EVENT` transitions
+    /// across Win32 (`src/w32term.c:5822-5905`), X11 (`src/xterm.c:18786-18810`,
+    /// `20072-20081`), AppKit (`src/nsterm.m:8758-8804`), and Wayland
+    /// (`src/pgtkterm.c:5598-5677`).
+    pub(super) const fn reconcile_observation(
+        self,
+        observation: NativeVisibilityObservation,
+    ) -> (Self, NativeVisibilityEffects) {
+        match self {
+            // Explicitly withdrawn (`make-frame-invisible`) frames are never
+            // iconified or deiconified by OS minimize/restore observations.
+            Self::Invisible => (Self::Invisible, NativeVisibilityEffects::NONE),
+            Self::Visible => {
+                if matches!(observation.is_minimized(), Some(true)) {
+                    (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        NativeVisibilityEffects {
+                            iconify_transition: Some(WindowIconifyTransition::Iconified),
+                            scheduler_visible: Some(false),
+                            refresh_surface_and_geometry: false,
+                        },
+                    )
+                } else {
+                    (Self::Visible, NativeVisibilityEffects::NONE)
+                }
+            }
+            Self::Iconified(IconifyConfirmation::PendingMinimizeAck) => {
+                if matches!(observation.is_minimized(), Some(true)) {
+                    return (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        NativeVisibilityEffects {
+                            iconify_transition: Some(WindowIconifyTransition::Iconified),
+                            scheduler_visible: Some(false),
+                            refresh_surface_and_geometry: false,
+                        },
+                    );
+                }
+                match observation {
+                    NativeVisibilityObservation::FocusChanged { focused: false, .. }
+                    | NativeVisibilityObservation::OccludedChanged { occluded: true, .. } => (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        NativeVisibilityEffects {
+                            iconify_transition: Some(WindowIconifyTransition::Iconified),
+                            scheduler_visible: Some(false),
+                            refresh_surface_and_geometry: false,
+                        },
+                    ),
+                    NativeVisibilityObservation::FocusChanged { focused: true, .. }
+                    | NativeVisibilityObservation::UserInput { .. } => (
+                        Self::Visible,
+                        NativeVisibilityEffects {
+                            iconify_transition: Some(WindowIconifyTransition::Deiconified),
+                            scheduler_visible: Some(true),
+                            refresh_surface_and_geometry: true,
+                        },
+                    ),
+                    NativeVisibilityObservation::OccludedChanged {
+                        occluded: false, ..
+                    }
+                    | NativeVisibilityObservation::SurfaceResized { .. }
+                    | NativeVisibilityObservation::PositionChanged { .. }
+                    | NativeVisibilityObservation::RedrawRequested { .. } => (
+                        Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+                        NativeVisibilityEffects::NONE,
+                    ),
+                }
+            }
+            Self::Iconified(IconifyConfirmation::Confirmed) => {
+                if matches!(observation.is_minimized(), Some(true)) {
+                    return (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        NativeVisibilityEffects::NONE,
+                    );
+                }
+                match observation {
+                    NativeVisibilityObservation::FocusChanged { focused: true, .. }
+                    | NativeVisibilityObservation::UserInput { .. }
+                    | NativeVisibilityObservation::OccludedChanged {
+                        occluded: false, ..
+                    }
+                    | NativeVisibilityObservation::SurfaceResized {
+                        non_empty: true,
+                        is_minimized: Some(false),
+                    }
+                    | NativeVisibilityObservation::PositionChanged {
+                        is_minimized: Some(false),
+                    }
+                    | NativeVisibilityObservation::RedrawRequested {
+                        is_minimized: Some(false),
+                    } => (
+                        Self::Visible,
+                        NativeVisibilityEffects {
+                            iconify_transition: Some(WindowIconifyTransition::Deiconified),
+                            scheduler_visible: Some(true),
+                            refresh_surface_and_geometry: true,
+                        },
+                    ),
+                    NativeVisibilityObservation::FocusChanged { focused: false, .. }
+                    | NativeVisibilityObservation::OccludedChanged { .. }
+                    | NativeVisibilityObservation::SurfaceResized { .. }
+                    | NativeVisibilityObservation::PositionChanged { .. }
+                    | NativeVisibilityObservation::RedrawRequested { .. } => (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        NativeVisibilityEffects::NONE,
+                    ),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "native_visibility/tests/native_visibility_test.rs"]
+mod tests;
