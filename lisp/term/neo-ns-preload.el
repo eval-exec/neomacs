@@ -1,0 +1,85 @@
+;;; neo-ns-preload.el --- dump-safe macOS defaults  -*- lexical-binding: t -*-
+
+;; Copyright (C) 2026 Free Software Foundation, Inc.
+
+;; This file is part of GNU Emacs.
+
+;;; Commentary:
+
+;; GNU's macOS build preloads `term/ns-win' (lisp/loadup.el:347-356), so its
+;; face, key bindings and `mac-*' variable aliases exist in batch and TTY
+;; sessions and before the user's init file runs.  Neomacs is not an NS build
+;; and `ns-win' refuses to load without the `ns' feature, so the parts that do
+;; not depend on the NS window system are ported here.  `loadup' loads this
+;; file at the position where GNU loads `ns-win'; the position decides the
+;; face IDs of every face defined later.
+;;
+;; `term/neo-preload' holds the Cmd (`super') bindings and the file-panel
+;; commands.
+;;
+;; Not ported from `ns-win' because Neomacs implements them differently or
+;; not at all: the scroll-bar and `drag-n-drop' bindings, the Services and
+;; AppleScript commands, `file-name-coding-system' (Neomacs file primitives
+;; do not run the conversion functions of `utf-8-hfs'), and
+;; `frame-title-format'.
+
+;;; Code:
+
+(defgroup ns nil
+  "GNUstep/macOS specific features."
+  :group 'environment)
+
+;; GNU ns-win.el:297-300.
+(defface ns-working-text-face
+  '((t :underline t))
+  "Face used to highlight working text during compose sequence insert."
+  :group 'ns)
+
+;;;; Key bindings (GNU ns-win.el:160-169, 195-203).
+
+(define-key global-map [home] 'beginning-of-buffer)
+(define-key global-map [end] 'end-of-buffer)
+(define-key global-map [kp-home] 'beginning-of-buffer)
+(define-key global-map [kp-end] 'end-of-buffer)
+(define-key global-map [kp-prior] 'scroll-down-command)
+(define-key global-map [kp-next] 'scroll-up-command)
+
+;; Allow shift-clicks to work similarly to under Nextstep.
+(define-key global-map [S-mouse-1] 'mouse-save-then-kill)
+(global-unset-key [S-down-mouse-1])
+
+(make-non-key-event 'ns-open-temp-file)
+(make-non-key-event 'ns-new-frame)
+(make-non-key-event 'ns-show-prefs)
+(define-key global-map [ns-open-temp-file] [ns-open-file])
+(define-key global-map [ns-new-frame] 'make-frame)
+(define-key global-map [ns-show-prefs] 'customize)
+
+(defun ns-next-frame ()
+  "Switch to next visible frame."
+  (interactive)
+  (other-frame 1))
+
+;;;; Modifier variables (GNU ns-win.el:208-215, 560-568).
+
+;; `term/neo-win' repeats the aliases at GUI startup, when it also ships the
+;; modifier policy to the display.
+(defvaralias 'ns-option-modifier 'ns-alternate-modifier)
+(defvaralias 'ns-right-option-modifier 'ns-right-alternate-modifier)
+(defvaralias 'mac-allow-anti-aliasing 'ns-antialias-text)
+(defvaralias 'mac-command-modifier 'ns-command-modifier)
+(defvaralias 'mac-right-command-modifier 'ns-right-command-modifier)
+(defvaralias 'mac-control-modifier 'ns-control-modifier)
+(defvaralias 'mac-right-control-modifier 'ns-right-control-modifier)
+(defvaralias 'mac-option-modifier 'ns-option-modifier)
+(defvaralias 'mac-right-option-modifier 'ns-right-option-modifier)
+(defvaralias 'mac-function-modifier 'ns-function-modifier)
+
+;;;; Coding systems (GNU ns-win.el:380-382).
+
+;; Used prior to Emacs 25.
+(define-coding-system-alias 'utf-8-nfd 'utf-8-hfs)
+
+(provide 'neo-ns-preload)
+
+;;; neo-ns-preload.el ends here
