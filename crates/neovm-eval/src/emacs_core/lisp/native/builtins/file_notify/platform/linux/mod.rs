@@ -124,7 +124,7 @@ impl InotifyRequest {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum InotifyEventName {
     /// A child name supplied by the kernel and decoded at evaluator time.
     Native(PathBuf),
@@ -320,6 +320,60 @@ impl InotifyBackend {
     }
 }
 
+/// Coalesces data-plane inotify events during a userspace delivery overflow so
+/// a burst on one noisy file cannot starve distinct filenames or unrelated
+/// watches already queued in the drain batch.
+///
+/// Each watch retains up to `per_watch_cap` distinct `(watch_slot, name)`
+/// entries (merging aspects for repeated events on the same file) in arrival
+/// order, preserving exact child filenames for unmodified GNU `filenotify.el`.
+struct OverflowEventCoalescer {
+    per_watch_cap: usize,
+    events: Vec<InotifyEvent>,
+    index_by_key: std::collections::HashMap<(i64, InotifyEventName), usize>,
+    count_by_watch: std::collections::HashMap<i64, usize>,
+}
+
+impl OverflowEventCoalescer {
+    fn new(per_watch_cap: usize) -> Self {
+        Self {
+            per_watch_cap,
+            events: Vec::new(),
+            index_by_key: std::collections::HashMap::new(),
+            count_by_watch: std::collections::HashMap::new(),
+        }
+    }
+
+    fn push(&mut self, event: InotifyEvent) {
+        let watch_slot = event.watch_id.slot();
+        let key = (watch_slot, event.name.clone());
+        if let Some(&idx) = self.index_by_key.get(&key) {
+            let existing = &mut self.events[idx];
+            for aspect in event.aspects {
+                if !existing.aspects.contains(&aspect) {
+                    existing.aspects.push(aspect);
+                }
+            }
+            if existing.cookie == 0 && event.cookie != 0 {
+                existing.cookie = event.cookie;
+            }
+            return;
+        }
+        let watch_count = self.count_by_watch.entry(watch_slot).or_insert(0);
+        if *watch_count >= self.per_watch_cap {
+            return;
+        }
+        *watch_count += 1;
+        let idx = self.events.len();
+        self.index_by_key.insert(key, idx);
+        self.events.push(event);
+    }
+
+    fn into_events(self) -> Vec<InotifyEvent> {
+        self.events
+    }
+}
+
 impl FileNotifyBackend for InotifyBackend {
     type Request = InotifyRequest;
     type Event = InotifyEvent;
@@ -413,24 +467,19 @@ impl FileNotifyBackend for InotifyBackend {
                     "inotify delivery queue overflowed; requesting conservative rescan"
                 );
             }
-            let mut overflow_data_events = 0usize;
+            let mut coalescer = overflowed.then(|| {
+                OverflowEventCoalescer::new(super::super::delivery::OVERFLOW_DATA_EVENT_CAP)
+            });
             for record in delivery.records {
                 match record {
                     DeliveryRecord::Event(event) => {
-                        if overflowed {
-                            if overflow_data_events
-                                >= super::super::delivery::OVERFLOW_DATA_EVENT_CAP
-                            {
-                                continue;
+                        let translated = self.translate_event(event);
+                        if let Some(coalescer) = coalescer.as_mut() {
+                            for item in translated {
+                                coalescer.push(item);
                             }
-                            let translated = self.translate_event(event);
-                            let remaining = super::super::delivery::OVERFLOW_DATA_EVENT_CAP
-                                - overflow_data_events;
-                            let take = translated.len().min(remaining);
-                            overflow_data_events += take;
-                            events.extend(translated.into_iter().take(take));
                         } else {
-                            events.extend(self.translate_event(event));
+                            events.extend(translated);
                         }
                     }
                     DeliveryRecord::Control(control) => match control {
@@ -447,6 +496,11 @@ impl FileNotifyBackend for InotifyBackend {
                         }
                     },
                 }
+            }
+            if let Some(coalescer) = coalescer {
+                let mut coalesced = coalescer.into_events();
+                coalesced.append(&mut events);
+                events = coalesced;
             }
         }
         terminated.sort_by_key(WatchId::slot);

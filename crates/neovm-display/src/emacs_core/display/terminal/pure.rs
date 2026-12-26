@@ -2120,12 +2120,21 @@ pub(crate) fn delete_terminal_owned(
                 .is_some_and(|frame| frame.terminal_id() == terminal_id)
         })
         .collect::<Vec<_>>();
+    let mut first_frame_error = None;
     for frame_id in frames_to_delete {
-        let _ = crate::emacs_core::window_cmds::delete_frame_owned(
+        if let Err(err) = crate::emacs_core::window_cmds::delete_frame_owned(
             eval,
             frame_id,
             crate::emacs_core::window_cmds::DeleteFrameMode::Noelisp,
-        )?;
+        ) {
+            if mode == DeleteTerminalMode::Noelisp {
+                if first_frame_error.is_none() {
+                    first_frame_error = Some(err);
+                }
+            } else {
+                return Err(err);
+            }
+        }
     }
     delete_terminal_record(terminal_id);
     if eval.frame_manager().selected_frame().is_none()
@@ -2137,6 +2146,9 @@ pub(crate) fn delete_terminal_owned(
     // selected frame's (`delete_kboard`, `src/keyboard.c:13174-13182`).
     eval.delete_kboard(eval.terminal_kboard(terminal_id));
     eval.sync_keyboard_terminal_owner();
+    if let Some(err) = first_frame_error {
+        return Err(err);
+    }
     Ok(Value::NIL)
 }
 

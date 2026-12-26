@@ -111,3 +111,66 @@ fn hit_testing_uses_the_widgets_own_extent_not_the_cropped_slot() {
         "past the clip nothing of the widget is visible"
     );
 }
+
+#[test]
+fn validate_webview_pointer_capture_clears_stale_scene_and_isolates_windows() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct TargetToken {
+        view: u32,
+        scene_revision: u64,
+    }
+
+    let win_a = WindowId::from_raw(1);
+    let win_b = WindowId::from_raw(2);
+    let rev1 = TargetToken {
+        view: 11,
+        scene_revision: 1,
+    };
+    let rev2 = TargetToken {
+        view: 11,
+        scene_revision: 2,
+    };
+    let capture = WebViewPointerCapture {
+        window_id: win_a,
+        target: rev1,
+        surface_origin_x: 10.0,
+        surface_origin_y: 20.0,
+    };
+
+    // 1. Live matching scene revision on owning window retains capture.
+    let mut slot = Some(capture);
+    assert_eq!(
+        RenderApp::validate_webview_pointer_capture(&mut slot, win_a, |_| Some(rev1)),
+        Some(capture)
+    );
+    assert_eq!(slot, Some(capture));
+
+    // 2. Events on a different native window do not use or clear win_a's capture.
+    assert_eq!(
+        RenderApp::validate_webview_pointer_capture(&mut slot, win_b, |_| Some(rev1)),
+        None
+    );
+    assert_eq!(
+        slot,
+        Some(capture),
+        "other window must not clobber win_a's live capture"
+    );
+
+    // 3. Advanced scene revision invalidates and clears the stale capture.
+    assert_eq!(
+        RenderApp::validate_webview_pointer_capture(&mut slot, win_a, |_| Some(rev2)),
+        None
+    );
+    assert_eq!(
+        slot, None,
+        "stale capture must be cleared so subsequent wheel/move events re-hit-test"
+    );
+
+    // 4. Closed / hidden view also clears the capture.
+    slot = Some(capture);
+    assert_eq!(
+        RenderApp::validate_webview_pointer_capture(&mut slot, win_a, |_| None),
+        None
+    );
+    assert_eq!(slot, None);
+}

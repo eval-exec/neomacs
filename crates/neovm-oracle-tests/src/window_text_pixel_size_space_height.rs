@@ -257,11 +257,30 @@ fn oracle_prop_window_text_pixel_size_unibyte_display_table_and_overlay_when() {
              "x")
      (set-window-buffer (selected-window) (current-buffer))
      (list (window-text-pixel-size (selected-window) (point-min) (point-max) t)
-           (window-text-pixel-size (selected-window) (point-min) (point-max) t)))))
+           (window-text-pixel-size (selected-window) (point-min) (point-max) t))))
+ ;; 5. Sole reference to buffer-display-table is cleared + GC'd inside `when`:
+ ;;    neither a Lisp local nor the text property retains the table, so only
+ ;;    the iterator's own root keeps the captured table alive for "x".
+ (with-temp-buffer
+   (setq-local buffer-display-table
+               (let ((dt (make-display-table)))
+                 (aset dt ?x [?1 ?2 ?3 ?4 ?5 ?6])
+                 dt))
+   (insert (propertize
+            "p" 'display
+            '((when (progn
+                      (setq buffer-display-table nil)
+                      (garbage-collect)
+                      t)
+                "P")))
+           "x")
+   (set-window-buffer (selected-window) (current-buffer))
+   (list (window-text-pixel-size (selected-window) (point-min) (point-max) t)
+         (window-text-pixel-size (selected-window) (point-min) (point-max) t))))
 "#;
 
     let expect = expect_test::expect![[
-        r#""OK ((5 . 1) (5 . 1) (6 . 1) ((2 . 1) (7 . 1)) ((7 . 1) (2 . 1)))""#
+        r#""OK ((5 . 1) (5 . 1) (6 . 1) ((2 . 1) (7 . 1)) ((7 . 1) (2 . 1)) ((7 . 1) (2 . 1)))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }
