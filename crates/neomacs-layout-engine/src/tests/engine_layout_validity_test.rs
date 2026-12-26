@@ -1068,7 +1068,7 @@ fn prefix_string_space_freshness_ignores_unrelated_property_payloads() {
 #[test]
 fn retained_geometry_rejects_mutated_display_table_glyph_vector() {
     assert_layout_mutation_invalidates_geometry(
-        "(setq glyphs (vector 97) buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 97 glyphs)",
+        "(put 'display-table 'char-table-extra-slots 18) (setq glyphs (vector 97) buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 97 glyphs)",
         "(aset glyphs 0 30028)",
     );
 }
@@ -1076,7 +1076,7 @@ fn retained_geometry_rejects_mutated_display_table_glyph_vector() {
 #[test]
 fn retained_geometry_rejects_mutated_standard_display_table_glyph() {
     assert_layout_mutation_invalidates_geometry(
-        "(setq glyph (cons 97 0) standard-display-table (make-char-table 'display-table nil)) (aset standard-display-table 97 (vector glyph))",
+        "(put 'display-table 'char-table-extra-slots 18) (setq glyph (cons 97 0) standard-display-table (make-char-table 'display-table nil)) (aset standard-display-table 97 (vector glyph))",
         "(setcar glyph 30028)",
     );
 }
@@ -1084,15 +1084,17 @@ fn retained_geometry_rejects_mutated_standard_display_table_glyph() {
 #[test]
 fn retained_geometry_rejects_mutated_default_glyph_vector() {
     assert_layout_mutation_invalidates_geometry(
-        "(setq glyphs (vector 97) buffer-display-table (make-char-table 'display-table nil)) (set-char-table-range buffer-display-table nil glyphs)",
+        "(put 'display-table 'char-table-extra-slots 18) (setq glyphs (vector 97) buffer-display-table (make-char-table 'display-table nil)) (set-char-table-range buffer-display-table nil glyphs)",
         "(aset glyphs 0 30028)",
     );
 }
 
 #[test]
 fn retained_geometry_rejects_mutated_parent_table_glyph_vector() {
+    // GNU `DISP_CHAR_VECTOR` (`src/disptab.h:57-64`, `src/xdisp.c:18414-18434`)
+    // traverses parent char-tables only for non-ASCII characters (`>= 128`).
     assert_layout_mutation_invalidates_geometry(
-        "(setq glyphs (vector 97) parent-table (make-char-table 'display-table nil) buffer-display-table (make-char-table 'display-table nil)) (aset parent-table 97 glyphs) (set-char-table-parent buffer-display-table parent-table)",
+        "(put 'display-table 'char-table-extra-slots 18) (insert \"é\") (goto-char 1) (setq glyphs (vector 97) parent-table (make-char-table 'display-table nil) buffer-display-table (make-char-table 'display-table nil)) (aset parent-table ?é glyphs) (set-char-table-parent buffer-display-table parent-table)",
         "(aset glyphs 0 30028)",
     );
 }
@@ -1100,7 +1102,7 @@ fn retained_geometry_rejects_mutated_parent_table_glyph_vector() {
 #[test]
 fn retained_geometry_rejects_mutated_ellipsis_glyph_vector() {
     assert_layout_mutation_invalidates_geometry(
-        "(put 'display-table 'char-table-extra-slots 6) (setq glyphs (vector 97) buffer-display-table (make-char-table 'display-table nil) buffer-invisibility-spec '((hidden . t))) (set-char-table-extra-slot buffer-display-table 4 glyphs) (put-text-property 1 31 'invisible 'hidden)",
+        "(put 'display-table 'char-table-extra-slots 18) (setq glyphs (vector 97) buffer-display-table (make-char-table 'display-table nil) buffer-invisibility-spec '((hidden . t))) (set-char-table-extra-slot buffer-display-table 4 glyphs) (put-text-property 1 31 'invisible 'hidden)",
         "(aset glyphs 0 30028)",
     );
 }
@@ -1113,7 +1115,7 @@ fn display_table_freshness_ignores_unrelated_vector_mutations() {
         .frame_manager_mut()
         .create_frame("glyph-inputs", 160, 160, buffer);
     let window = eval.frame_manager().get(frame).unwrap().selected_window;
-    eval.eval_str("(progn (setq glyphs (vector 97) unrelated (vector 97) buffer-display-table (make-char-table 'display-table nil) standard-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 97 glyphs) (aset standard-display-table 97 unrelated))").unwrap();
+    eval.eval_str("(progn (put 'display-table 'char-table-extra-slots 18) (setq glyphs (vector 97) unrelated (vector 97) buffer-display-table (make-char-table 'display-table nil) standard-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 97 glyphs) (aset standard-display-table 97 unrelated))").unwrap();
     let before = eval
         .window_layout_attempt_freshness(frame, window, buffer)
         .unwrap();
@@ -1140,7 +1142,7 @@ fn display_table_freshness_ignores_unrelated_vector_mutations() {
 #[test]
 fn retained_geometry_rejects_mutated_display_table_entry() {
     assert_layout_mutation_invalidates_geometry(
-        "(setq buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 97 [97])",
+        "(put 'display-table 'char-table-extra-slots 18) (setq buffer-display-table (make-char-table 'display-table nil)) (aset buffer-display-table 97 [97])",
         "(aset buffer-display-table 97 [97 97 97 97])",
     );
 }
@@ -1148,7 +1150,7 @@ fn retained_geometry_rejects_mutated_display_table_entry() {
 #[test]
 fn retained_geometry_rejects_mutated_display_table_default() {
     assert_layout_mutation_invalidates_geometry(
-        "(setq buffer-display-table (make-char-table 'display-table nil)) (set-char-table-range buffer-display-table nil [97])",
+        "(put 'display-table 'char-table-extra-slots 18) (setq buffer-display-table (make-char-table 'display-table nil)) (set-char-table-range buffer-display-table nil [97])",
         "(set-char-table-range buffer-display-table nil [97 97 97 97])",
     );
 }

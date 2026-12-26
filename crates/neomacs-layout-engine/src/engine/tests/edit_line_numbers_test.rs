@@ -158,6 +158,7 @@ fn display_table_newline_glyphs_still_advance_buffer_line_numbers() {
         r#"(progn
       (setq mode-line-format nil header-line-format nil tab-line-format nil display-line-numbers t)
       (insert "a\nb\nc\n")
+      (put 'display-table 'char-table-extra-slots 18)
       (setq buffer-display-table (make-char-table 'display-table nil))
       (aset buffer-display-table ?\n [?$ ?\n])
       (goto-char (point-min)))"#,

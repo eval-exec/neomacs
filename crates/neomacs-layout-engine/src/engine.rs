@@ -5465,6 +5465,11 @@ impl LayoutEngine {
                                     1,
                                     crate::display_property::DisplayPropertyTarget::Graphical,
                                     evaluator.symbol_mode(),
+                                )
+                                .with_window_display_table(
+                                    evaluator.frame_manager().window_display_table(
+                                        neovm_core::window::WindowId(params.window_id as u64),
+                                    ),
                                 );
                             if let Some(face_line) =
                                 crate::buffer_source::window_render::shorter_face_line_at_window_start(
@@ -5879,6 +5884,9 @@ impl LayoutEngine {
                                                 crate::display_property::DisplayPropertyTarget::Terminal
                                             },
                                             evaluator.symbol_mode(),
+                                        )
+                                        .with_window_display_table(
+                                            evaluator.frame_manager().window_display_table(window_id),
                                         );
                                     let resolved_default =
                                         crate::display_row::face_environment::FrameFaces::new(
@@ -6016,6 +6024,9 @@ impl LayoutEngine {
                                         crate::display_property::DisplayPropertyTarget::Terminal
                                     },
                                     evaluator.symbol_mode(),
+                                )
+                                .with_window_display_table(
+                                    evaluator.frame_manager().window_display_table(window_id),
                                 );
                             self.publish_window_fringe_backgrounds(
                                 &view,
@@ -11484,6 +11495,8 @@ impl LayoutEngine {
             Some(buffer) => {
                 let overlay_source =
                     self.effective_overlay_source_mode(overlay_view_force_captured);
+                let window_display_table =
+                    evaluator.frame_manager().window_display_table(window_id);
                 if cursor_only_replay.is_some() && !overlay_view_full {
                     super::neovm_bridge::LayoutBufferSnapshot::for_cursor_only_replay(
                         buffer,
@@ -11497,6 +11510,7 @@ impl LayoutEngine {
                         overlay_source,
                     )
                     .with_display_when(display_when)
+                    .with_window_display_table(window_display_table)
                 } else {
                     let overlay_span = if overlay_view_full {
                         None
@@ -11514,6 +11528,7 @@ impl LayoutEngine {
                         overlay_source,
                     )
                     .with_display_when(display_when)
+                    .with_window_display_table(window_display_table)
                 }
             }
             None => {

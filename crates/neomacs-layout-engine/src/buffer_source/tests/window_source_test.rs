@@ -533,17 +533,17 @@ fn window_rows_budget_ignores_display_table_and_composition_collapsed_newlines()
     for (label, setup, expect_rows_boundary) in [
         (
             "display-table-empty",
-            "(let ((dt (make-char-table 'display-table nil))) (aset dt ?\\n []) (set (make-local-variable 'buffer-display-table) dt))",
+            "(progn (put 'display-table 'char-table-extra-slots 18) (let ((dt (make-char-table 'display-table nil))) (aset dt ?\\n []) (set (make-local-variable 'buffer-display-table) dt)))",
             false,
         ),
         (
             "display-table-space",
-            "(let ((dt (make-char-table 'display-table nil))) (aset dt ?\\n [? ]) (set (make-local-variable 'buffer-display-table) dt))",
+            "(progn (put 'display-table 'char-table-extra-slots 18) (let ((dt (make-char-table 'display-table nil))) (aset dt ?\\n [? ]) (set (make-local-variable 'buffer-display-table) dt)))",
             false,
         ),
         (
             "display-table-with-trailing-nl",
-            "(let ((dt (make-char-table 'display-table nil))) (aset dt ?\\n [?$ ?\\n]) (set (make-local-variable 'buffer-display-table) dt))",
+            "(progn (put 'display-table 'char-table-extra-slots 18) (let ((dt (make-char-table 'display-table nil))) (aset dt ?\\n [?$ ?\\n]) (set (make-local-variable 'buffer-display-table) dt)))",
             true,
         ),
         (

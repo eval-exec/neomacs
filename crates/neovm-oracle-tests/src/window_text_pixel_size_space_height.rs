@@ -35,3 +35,163 @@ fn oracle_window_text_pixel_size_display_space_height_and_zero_width_specs() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_text_pixel_size_display_tables() {
+    let form = r#"
+(list
+ ;; 1. buffer-display-table multi-glyph expansion (#1443 reproducer)
+ (with-temp-buffer
+   (let ((dt (make-display-table)))
+     (aset dt ?a [?x ?x ?x ?x ?x])
+     (setq-local buffer-display-table dt)
+     (insert "a b")
+     (buffer-text-pixel-size nil nil t)))
+ ;; 2. empty vector [] skips character (both with neighbors and alone)
+ (with-temp-buffer
+   (let ((dt (make-display-table)))
+     (aset dt ?a [])
+     (setq-local buffer-display-table dt)
+     (insert "a b")
+     (buffer-text-pixel-size nil nil t)))
+ (with-temp-buffer
+   (let ((dt (make-display-table)))
+     (aset dt ?a [])
+     (setq-local buffer-display-table dt)
+     (insert "a")
+     (buffer-text-pixel-size nil nil t)))
+ ;; 3. window-display-table overrides buffer-display-table for both builtins
+ (with-temp-buffer
+   (let ((bdt (make-display-table))
+         (wdt (make-display-table)))
+     (aset bdt ?a [?x ?x ?x ?x ?x])
+     (aset wdt ?a [?y ?y])
+     (setq-local buffer-display-table bdt)
+     (insert "a b")
+     (let ((win (selected-window)))
+       (set-window-buffer win (current-buffer))
+       (unwind-protect
+           (progn
+             (set-window-display-table win wdt)
+             (list (window-text-pixel-size win nil nil t)
+                   (buffer-text-pixel-size nil nil t)))
+         (set-window-display-table win nil)))))
+ ;; 4. standard-display-table fallback (including when buffer-display-table is not DISP_TABLE_P)
+ (let ((standard-display-table (make-display-table)))
+   (aset standard-display-table ?a [?z ?z ?z ?z])
+   (list
+    (with-temp-buffer
+      (insert "a b")
+      (buffer-text-pixel-size nil nil t))
+    (with-temp-buffer
+      (setq-local buffer-display-table (make-char-table 'syntax-table))
+      (insert "a b")
+      (buffer-text-pixel-size nil nil t))))
+ ;; 5. glyph codes with face and invalid vector entries fall back to space
+ (with-temp-buffer
+   (let ((dt (make-display-table)))
+     (aset dt ?a (vector (make-glyph-code ?x 'bold) 'foo -1 ?z))
+     (setq-local buffer-display-table dt)
+     (insert "a")
+     (buffer-text-pixel-size nil nil t)))
+ ;; 6. newline remapping: with \n, without \n, and empty []
+ (list
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (aset dt ?\n [?$ ?\n])
+      (setq-local buffer-display-table dt)
+      (insert "ab\ncd")
+      (buffer-text-pixel-size nil nil t)))
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (aset dt ?\n [?$ ?#])
+      (setq-local buffer-display-table dt)
+      (insert "ab\ncd")
+      (buffer-text-pixel-size nil nil t)))
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (aset dt ?\n [])
+      (setq-local buffer-display-table dt)
+      (insert "ab\n")
+      (buffer-text-pixel-size nil nil t))))
+ ;; 7. tab remapping and tab inside display-table vector
+ (list
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (aset dt ?\t [?> ?-])
+      (setq-local buffer-display-table dt)
+      (insert "a\tb")
+      (buffer-text-pixel-size nil nil t)))
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (aset dt ?a [?x ?\t ?y])
+      (setq-local buffer-display-table dt)
+      (insert "a")
+      (buffer-text-pixel-size nil nil t))))
+ ;; 8. wide CJK glyphs in display table for both window-text-pixel-size and buffer-text-pixel-size
+ (with-temp-buffer
+   (let ((dt (make-display-table)))
+     (aset dt ?a [?中 ?文])
+     (setq-local buffer-display-table dt)
+     (insert "a b")
+     (let ((win (selected-window)))
+       (set-window-buffer win (current-buffer))
+       (list (window-text-pixel-size win nil nil t)
+             (buffer-text-pixel-size nil nil t)))))
+ ;; 9. display property beats display table on covered text, while display table applies to display/overlay strings
+ (list
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (aset dt ?a [?x ?x ?x ?x ?x])
+      (setq-local buffer-display-table dt)
+      (insert (propertize "a" 'display "ZZ") "b")
+      (buffer-text-pixel-size nil nil t)))
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (aset dt ?a [?x ?x ?x ?x ?x])
+      (setq-local buffer-display-table dt)
+      (insert (propertize "z" 'display "a"))
+      (buffer-text-pixel-size nil nil t)))
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (aset dt ?a [?x ?x ?x ?x ?x])
+      (setq-local buffer-display-table dt)
+      (insert "z")
+      (let ((ov (make-overlay 1 2)))
+        (overlay-put ov 'before-string "a"))
+      (buffer-text-pixel-size nil nil t))))
+ ;; 10. default slot and ASCII vs non-ASCII parent behavior (DISP_CHAR_VECTOR)
+ (list
+  (with-temp-buffer
+    (let ((dt (make-display-table)))
+      (set-char-table-range dt t [?D ?D])
+      (aset dt ?a [?x])
+      (setq-local buffer-display-table dt)
+      (insert "ab")
+      (buffer-text-pixel-size nil nil t)))
+  (with-temp-buffer
+    (let ((parent (make-display-table))
+          (child (make-display-table)))
+      (aset parent ?a [?p ?p ?p ?p])
+      (aset parent ?é [?E ?E ?E])
+      (set-char-table-parent child parent)
+      (setq-local buffer-display-table child)
+      (insert "aé")
+      (buffer-text-pixel-size nil nil t))))
+ ;; 11. mid-line FROM after a display-table-expanded character
+ (with-temp-buffer
+   (let ((dt (make-display-table)))
+     (aset dt ?a [?x ?x ?x ?x ?x])
+     (setq-local buffer-display-table dt)
+     (insert "a b")
+     (let ((win (selected-window)))
+       (set-window-buffer win (current-buffer))
+       (list (window-text-pixel-size win 2 4 t)
+             (window-text-pixel-size win 1 2 t))))))
+"#;
+
+    let expect = expect_test::expect![[
+        r#""OK ((7 . 1) (2 . 1) (0 . 0) ((4 . 1) (4 . 1)) ((6 . 1) (6 . 1)) (4 . 1) ((3 . 2) (6 . 1) (2 . 1)) ((4 . 1) (9 . 1)) ((6 . 1) (6 . 1)) ((3 . 1) (5 . 1) (6 . 1)) ((3 . 1) (4 . 1)) ((2 . 1) (5 . 1)))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}

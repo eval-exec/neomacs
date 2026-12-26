@@ -14,6 +14,7 @@ pub(crate) struct BorrowedLayoutBuffer<'a> {
     obarray: &'a Obarray,
     target: crate::display_property::DisplayPropertyTarget,
     vars: [Option<Value>; <LayoutVar as strum::EnumCount>::COUNT],
+    window_display_table: Option<Value>,
     spans: Vec<CharRange>,
     automatic_composition_capture_end: Option<CharPos0>,
     string_rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
@@ -60,10 +61,16 @@ impl<'a> BorrowedLayoutBuffer<'a> {
             obarray,
             target,
             vars,
+            window_display_table: None,
             spans,
             automatic_composition_capture_end,
             string_rules: capture_string_composition_rules(buffer, variables, symbol_mode),
         }
+    }
+
+    pub(crate) fn with_window_display_table(mut self, table: Value) -> Self {
+        self.window_display_table = (!table.is_nil()).then_some(table);
+        self
     }
 }
 
@@ -74,6 +81,10 @@ impl LayoutBufferView for BorrowedLayoutBuffer<'_> {
 
     fn layout_buffer_local_value(&self, var: LayoutVar) -> Option<Value> {
         self.vars[var as usize]
+    }
+
+    fn layout_window_display_table(&self) -> Option<Value> {
+        self.window_display_table
     }
 
     fn layout_point_min_emacs_byte_pos(&self) -> EmacsBytePos {

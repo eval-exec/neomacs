@@ -448,6 +448,10 @@ pub(crate) trait LayoutBufferView {
         crate::unicode::EmacsTextStorage::from_multibyte(self.layout_is_multibyte())
     }
     fn layout_buffer_local_value(&self, var: LayoutVar) -> Option<Value>;
+    /// Per-window display table (`window-display-table`), if any.
+    fn layout_window_display_table(&self) -> Option<Value> {
+        None
+    }
     fn layout_point_min_emacs_byte_pos(&self) -> EmacsBytePos;
     fn layout_point_max_emacs_byte_pos(&self) -> EmacsBytePos;
     fn layout_point_max_char_pos(&self) -> CharPos0;
@@ -1579,36 +1583,36 @@ pub(crate) struct BufferDisplayTableGlyphs {
 }
 
 /// `make-glyph-code` (`disp-table.el`) encodes a glyph as either a bare
-/// character fixnum, a fixnum packing the face id above the low 22 char bits,
-/// or a `(char . face-id)` cons when the face id needs more than 6 bits.
-fn glyph_code_parts(glyph: Value) -> Option<(char, Option<neovm_core::face::LispFaceId>)> {
-    let (code, face_id) = if glyph.is_cons() {
-        (glyph.cons_car().as_fixnum()?, glyph.cons_cdr().as_fixnum())
-    } else {
-        let code = glyph.as_fixnum()?;
-        (code, Some(code >> 22))
-    };
-    let ch = char::from_u32((code as u64 & 0x3F_FFFF) as u32)?;
-    Some((
-        ch,
-        face_id.and_then(neovm_core::face::LispFaceId::glyph_override),
-    ))
+/// non-negative character fixnum packing optional face id above the low 22
+/// char bits, or a `(char . face-id)` cons. Invalid entries fall back to `' '`
+/// with no face override (GNU `GLYPH_CODE_P`, `src/dispextern.h:2040-2050`,
+/// and `next_element_from_display_vector`, `src/xdisp.c:9271-9340`).
+fn glyph_code_parts(glyph: Value) -> (char, Option<neovm_core::face::LispFaceId>) {
+    let decoded = neovm_core::emacs_core::chartable::DecodedDisplayGlyph::from_lisp(glyph);
+    (
+        decoded.ch,
+        decoded
+            .face_id
+            .and_then(neovm_core::face::LispFaceId::glyph_override),
+    )
 }
 
-fn glyph_code_char(glyph: Value) -> Option<char> {
-    glyph_code_parts(glyph).map(|(ch, _)| ch)
+fn glyph_code_char(glyph: Value) -> char {
+    glyph_code_parts(glyph).0
 }
 
-/// The active display table for a buffer: `buffer-display-table`, else
-/// `standard-display-table` (GNU `disp_char_vector`'s `dp` argument selection).
-/// Per-window display tables are not yet wired into the layout buffer view.
+/// The active display table for a window/buffer, matching GNU
+/// `window_display_table` (`src/window.c:2470-2487`):
+/// `window-display-table` -> `buffer-display-table` -> `standard-display-table`,
+/// accepting only validated `DISP_TABLE_P` tables.
 pub(crate) fn active_buffer_display_table<B: LayoutBufferView + ?Sized>(
     buffer: &B,
-) -> Option<Value> {
-    buffer_local_value(buffer, LayoutVar::BufferDisplayTable)
-        .filter(|v| !v.is_nil())
-        .or_else(|| buffer_local_value(buffer, LayoutVar::StandardDisplayTable))
-        .filter(|v| !v.is_nil())
+) -> Option<neovm_core::emacs_core::chartable::DisplayTable> {
+    neovm_core::emacs_core::chartable::DisplayTable::select(
+        buffer.layout_window_display_table(),
+        buffer_local_value(buffer, LayoutVar::BufferDisplayTable),
+        buffer_local_value(buffer, LayoutVar::StandardDisplayTable),
+    )
 }
 
 /// Whether an active display table (buffer-local or standard) exists for
@@ -1950,11 +1954,8 @@ pub(crate) fn buffer_display_table_glyph_vector_p<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     character: neovm_core::emacs_core::emacs_char::EmacsChar,
 ) -> bool {
-    let Some(table) = active_buffer_display_table(buffer) else {
-        return false;
-    };
-    neovm_core::emacs_core::chartable::ct_ref(&table, i64::from(character.code()))
-        .as_vector_data()
+    active_buffer_display_table(buffer)
+        .and_then(|table| table.char_vector(i64::from(character.code())))
         .is_some()
 }
 
@@ -2065,7 +2066,7 @@ pub(crate) fn buffer_glyphless_char_display<B: LayoutBufferView + ?Sized>(
 pub(crate) fn buffer_invisible_ellipsis_text<B: LayoutBufferView + ?Sized>(
     buffer: &B,
 ) -> Option<String> {
-    invisible_ellipsis_text(active_buffer_display_table(buffer)?)
+    invisible_ellipsis_text(active_buffer_display_table(buffer)?.value())
 }
 
 pub(crate) fn invisible_ellipsis_text(table: Value) -> Option<String> {
@@ -2078,7 +2079,7 @@ pub(crate) fn invisible_ellipsis_text(table: Value) -> Option<String> {
     if glyphs.is_empty() {
         return None;
     }
-    let text: String = glyphs.iter().filter_map(glyph_code_char).collect();
+    let text: String = glyphs.iter().map(glyph_code_char).collect();
     (!text.is_empty()).then_some(text)
 }
 
@@ -2105,10 +2106,9 @@ pub(crate) fn buffer_display_table_glyphs<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     character: neovm_core::emacs_core::emacs_char::EmacsChar,
 ) -> Option<BufferDisplayTableGlyphs> {
-    let table = active_buffer_display_table(buffer)?;
-    let entry = neovm_core::emacs_core::chartable::ct_ref(&table, i64::from(character.code()));
+    let entry = active_buffer_display_table(buffer)?.char_vector(i64::from(character.code()))?;
     let glyphs = entry.as_vector_data()?;
-    let decoded: Vec<_> = glyphs.iter().filter_map(glyph_code_parts).collect();
+    let decoded: Vec<_> = glyphs.iter().map(glyph_code_parts).collect();
     let text = decoded.iter().map(|(ch, _)| *ch).collect();
     let mut face_runs: Vec<DisplaySourceMappedFaceRun> = Vec::new();
     for (_, lisp_face_id) in decoded {

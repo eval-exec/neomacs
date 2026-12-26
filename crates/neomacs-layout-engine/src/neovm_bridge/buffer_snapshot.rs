@@ -122,6 +122,8 @@ pub(crate) struct LayoutBufferSnapshot {
     // Answers attach after capture, so they need a separate registration point.
     root_retainer: Option<OwnedRootRetainer>,
     _display_when_roots: Option<OwnedRoots>,
+    window_display_table: Option<Value>,
+    _window_display_table_root: Option<OwnedRoots>,
     /// Character span of the window-range overlay view. `None` is a
     /// whole-buffer view. A walk that consumes at or past the end must be
     /// retried with the whole buffer, so a range view can never commit a
@@ -251,6 +253,8 @@ impl LayoutBufferSnapshot {
             _captured_roots: None,
             root_retainer: root_retainer.cloned(),
             _display_when_roots: None,
+            window_display_table: None,
+            _window_display_table_root: None,
             overlay_view_span,
             category_symbol_plists: FxHashMap::default(),
             category_capture_coverage: CategoryCaptureCoverage::Complete,
@@ -600,6 +604,21 @@ impl LayoutBufferSnapshot {
                 .expect("layout answers require their live evaluator root registry")
         });
         self.display_when = display_when;
+        self
+    }
+
+    pub fn with_window_display_table(mut self, table: Value) -> Self {
+        if table.is_nil() {
+            self.window_display_table = None;
+            self._window_display_table_root = None;
+        } else {
+            self._window_display_table_root = self.root_retainer.as_ref().map(|retainer| {
+                retainer
+                    .retain(std::iter::once(table))
+                    .expect("layout window-display-table requires its live evaluator root registry")
+            });
+            self.window_display_table = Some(table);
+        }
         self
     }
 
@@ -2118,6 +2137,10 @@ impl LayoutBufferView for LayoutBufferSnapshot {
 
     fn layout_buffer_local_value(&self, var: LayoutVar) -> Option<Value> {
         self.vars[var as usize]
+    }
+
+    fn layout_window_display_table(&self) -> Option<Value> {
+        self.window_display_table
     }
 
     fn layout_point_min_emacs_byte_pos(&self) -> EmacsBytePos {

@@ -1149,7 +1149,7 @@ fn classifier_rejects_active_display_table() {
         let table = neovm_core::emacs_core::Value::make_char_table(
             Value::symbol("display-table"),
             Value::NIL,
-            6,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
         );
         let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
         buf.set_buffer_local("buffer-display-table", table);
@@ -1211,7 +1211,7 @@ fn classifier_refuses_a_display_table_buffer_before_scanning_the_row() {
         let table = neovm_core::emacs_core::Value::make_char_table(
             Value::symbol("display-table"),
             Value::NIL,
-            6,
+            neovm_core::emacs_core::chartable::DISP_TABLE_EXTRA_SLOTS,
         );
         let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
         buf.set_buffer_local("buffer-display-table", table);

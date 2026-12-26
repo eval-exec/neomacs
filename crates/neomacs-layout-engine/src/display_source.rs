@@ -3601,7 +3601,8 @@ impl LispStringInvisibility {
                 ..Self::default()
             };
         }
-        let display_table = crate::neovm_bridge::active_buffer_display_table(buffer);
+        let display_table = crate::neovm_bridge::active_buffer_display_table(buffer)
+            .map(neovm_core::emacs_core::chartable::DisplayTable::value);
         Self {
             spec,
             display_table,

@@ -633,6 +633,145 @@ pub fn ct_ref_with_symbols(table: &Value, ch: i64, mode: SymbolMode) -> Value {
     }
     ct_lookup_with_symbols(table, ch, mode).unwrap_or(Value::NIL)
 }
+
+/// Number of extra slots in a GNU Emacs display table (`DISP_TABLE_EXTRA_SLOTS`,
+/// `src/disptab.h:52`).
+pub const DISP_TABLE_EXTRA_SLOTS: usize = 18;
+
+/// Validated GNU Emacs display table (`DISP_TABLE_P`, `src/disptab.h:26-29`):
+/// a char-table whose `purpose` is `display-table` and which has exactly
+/// [`DISP_TABLE_EXTRA_SLOTS`] extra slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayTable(Value);
+
+/// Result of decoding one entry of a display-table glyph vector, matching GNU
+/// `GLYPH_CODE_P` (`src/dispextern.h:2040-2050`) and
+/// `next_element_from_display_vector` (`src/xdisp.c:9271-9340`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecodedDisplayGlyph {
+    pub ch: char,
+    pub face_id: Option<i64>,
+}
+
+impl DecodedDisplayGlyph {
+    /// GNU `next_element_from_display_vector` (`src/xdisp.c:9338-9339`):
+    /// an invalid glyph entry in a display vector displays as a space with no
+    /// face override.
+    pub const INVALID_FALLBACK: Self = Self {
+        ch: ' ',
+        face_id: None,
+    };
+
+    /// Decode a Lisp glyph code from a display-table vector.
+    ///
+    /// Valid encodings (`GLYPH_CODE_P`, `src/dispextern.h:2040-2050`):
+    /// - A non-negative fixnum packing the character code in the low 22 bits
+    ///   and optional face id in `code >> 22`;
+    /// - A cons `(char . face-id)` where `char` is in `0..=MAX_CHAR` and
+    ///   `face-id` is a non-negative fixnum (`0..=i32::MAX`).
+    ///
+    /// Invalid entries yield [`Self::INVALID_FALLBACK`].
+    pub fn from_lisp(glyph: Value) -> Self {
+        let (char_code, face_id) = if glyph.is_cons() {
+            let Some(ch) = glyph.cons_car().as_fixnum() else {
+                return Self::INVALID_FALLBACK;
+            };
+            let Some(face) = glyph.cons_cdr().as_fixnum() else {
+                return Self::INVALID_FALLBACK;
+            };
+            if !(0..=MAX_CHAR).contains(&ch) || !(0..=i64::from(i32::MAX)).contains(&face) {
+                return Self::INVALID_FALLBACK;
+            }
+            (ch as u32, (face > 0).then_some(face))
+        } else {
+            let Some(code) = glyph.as_fixnum() else {
+                return Self::INVALID_FALLBACK;
+            };
+            if code < 0 {
+                return Self::INVALID_FALLBACK;
+            }
+            let face = code >> 22;
+            if face > i64::from(i32::MAX) {
+                return Self::INVALID_FALLBACK;
+            }
+            ((code as u64 & 0x3F_FFFF) as u32, (face > 0).then_some(face))
+        };
+        match char::from_u32(char_code) {
+            Some(ch) => Self { ch, face_id },
+            None => Self::INVALID_FALLBACK,
+        }
+    }
+}
+
+impl DisplayTable {
+    /// Validate `value` against GNU `DISP_TABLE_P` (`src/disptab.h:26-29`).
+    #[inline]
+    pub fn try_from_value(value: Value) -> Option<Self> {
+        let obj = value.as_char_table_obj()?;
+        (obj.purpose() == Value::symbol("display-table")
+            && obj.extras.len() == DISP_TABLE_EXTRA_SLOTS)
+            .then_some(Self(value))
+    }
+
+    /// Select the active display table using GNU `window_display_table`
+    /// precedence (`src/window.c:2470-2487`):
+    /// `window-display-table` -> `buffer-display-table` -> `standard-display-table`,
+    /// ignoring any candidate that fails `DISP_TABLE_P`.
+    #[inline]
+    pub fn select(
+        window_table: Option<Value>,
+        buffer_table: Option<Value>,
+        standard_table: Option<Value>,
+    ) -> Option<Self> {
+        [window_table, buffer_table, standard_table]
+            .into_iter()
+            .flatten()
+            .find_map(Self::try_from_value)
+    }
+
+    #[inline]
+    pub fn value(self) -> Value {
+        self.0
+    }
+
+    /// Look up the display glyph vector for `ch`, matching GNU
+    /// `DISP_CHAR_VECTOR` (`src/disptab.h:57-64` and `src/xdisp.c:18414-18434`):
+    ///
+    /// - For ASCII `0..128`: reads `dp->ascii` directly without parent
+    ///   traversal, falling back to `dp->defalt` when `nil`.
+    /// - For non-ASCII `128..=MAX_CHAR`: uses `char_table_ref` (which follows
+    ///   parents and defaults), falling back to `dp->defalt` when `nil`.
+    /// - Returns `Some(vector_value)` only when the resolved entry is a vector
+    ///   (`VECTORP (dv)`, `src/xdisp.c:8490`).
+    pub fn char_vector(self, ch: i64) -> Option<Value> {
+        if !(0..=MAX_CHAR).contains(&ch) {
+            return None;
+        }
+        let val = if (0..128).contains(&ch) {
+            let obj = self.0.as_char_table_obj()?;
+            let ascii = obj.ascii.get();
+            let entry = if ascii.is_nil() {
+                obj.defalt()
+            } else if let Some(sub) = ascii.as_sub_char_table_obj() {
+                sub.contents.get(ch as usize).copied().unwrap_or(Value::NIL)
+            } else {
+                ascii
+            };
+            if entry.is_nil() { obj.defalt() } else { entry }
+        } else {
+            let entry = ct_ref(&self.0, ch);
+            if entry.is_nil() {
+                self.0
+                    .as_char_table_obj()
+                    .map(|obj| obj.defalt())
+                    .unwrap_or(Value::NIL)
+            } else {
+                entry
+            }
+        };
+        val.is_vector().then_some(val)
+    }
+}
 /// Set a single character entry in a char-table Value (for bootstrap code).
 /// Panics if `table` is not a char-table Vector.
 #[doc(hidden)]
