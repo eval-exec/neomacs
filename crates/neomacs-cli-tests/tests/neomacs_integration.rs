@@ -1,10 +1,8 @@
-//! Every neomacs integration suite in one test binary.
+//! Every general CLI integration suite in one test binary.
 //!
 //! Each former per-file binary linked the crate dependency closure again;
 //! nextest runs every test in its own process, so one binary is equivalent
 //! at run time.
-
-mod common;
 
 #[path = "argv_parity.rs"]
 mod argv_parity;

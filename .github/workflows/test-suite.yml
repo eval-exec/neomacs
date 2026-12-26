@@ -121,6 +121,7 @@ jobs:
             --cargo-profile release-fast \
             --workspace \
             --exclude neomacs \
+            --exclude neomacs-cli-tests \
             --exclude neomacs-allocator \
             --exclude neomacs-diagnostics \
             --exclude neomacs-font-materializer \
@@ -175,10 +176,13 @@ jobs:
         run: |
           test -x /opt/gnu-emacs-oracle/bin/emacsclient
           /opt/gnu-emacs-oracle/bin/emacsclient --version
+      - name: Build matching debug editor and client binaries
+        run: cargo build --locked -p neomacs --bin neomacs --bin neomacsclient
       - name: Run all lifecycle cases (sized to runner CPUs)
         env:
+          NEOMACS_BIN: ${{ github.workspace }}/target/daemon-lifecycle/debug/neomacs
           NEOMACS_GNU_EMACSCLIENT: /opt/gnu-emacs-oracle/bin/emacsclient
-        run: cargo nextest run --locked -p neomacs --test daemon_lifecycle --test-threads num-cpus
+        run: cargo nextest run --locked -p neomacs-cli-tests --test daemon_lifecycle --test-threads num-cpus
 
   neomacs-melpa-direct-windows-tests:
     name: MELPA direct adapter Job Object contracts (windows x86_64)

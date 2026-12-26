@@ -188,7 +188,7 @@ mod linux {
             ("tier-slow-spec", &[("NEOVM_JIT_FORCE_SLOW_SPEC", "1")]),
         ];
         // The exact GNU depth is pinned by the CLI test
-        // (`crates/neomacs/tests/main_stack_overflow.rs`), whose bootstrap is
+        // (`crates/neomacs-cli-tests/tests/main_stack_overflow.rs`), whose bootstrap is
         // GNU's `--eval` environment. This in-process evaluator keeps a
         // different set of byte-compiled startup frames live, so the BAR here
         // is that every tier ends at the SAME depth -- and that the depth is

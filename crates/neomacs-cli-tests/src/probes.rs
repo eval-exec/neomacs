@@ -1,19 +1,9 @@
-//! Shared helpers for the integration tests in `crates/neomacs/tests/`.
+//! Canonical paired editor probes for out-of-process CLI/argv parity tests.
 //!
-//! These tests spawn the under-test `neomacs` binary and (optionally)
-//! GNU `emacs` as subprocesses, capturing exit code, stdout, and stderr
-//! so the harness can compare observable startup state side-by-side.
-//!
-//! The helpers here intentionally mirror the small slice of
-//! `crates/neovm-oracle-tests/src/common.rs` that we need: oracle binary
-//! discovery, a `GNU_EMACS_ORACLE_BIN` gate, and an RLIMIT_AS
-//! cap on the spawned process. We do not pull from `neovm-oracle-tests`
-//! as a crate dependency because that crate is layered for Lisp form
-//! parity (in-process NeoVM evaluator) — argv parity is a different
-//! shape (out-of-process binary invocation) and lives at a different
-//! layer.
-
-#![allow(dead_code)]
+//! These helpers spawn the under-test `neomacs` binary and (optionally) the
+//! pinned GNU Emacs 31.1 oracle as subprocesses inside one canonical test
+//! environment, capturing exit code, stdout, and stderr so tests can compare
+//! observable startup state side-by-side.
 
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
@@ -34,6 +24,12 @@ pub struct CanonicalProbes {
     environment: CanonicalEnvironment,
 }
 
+impl Default for CanonicalProbes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CanonicalProbes {
     pub fn new() -> Self {
         let home =
@@ -52,6 +48,47 @@ impl CanonicalProbes {
             _tmp: tmp,
             environment,
         }
+    }
+
+    /// Spawn the under-test `neomacs` binary with the given argv.
+    ///
+    /// Stdin is closed; stdout and stderr are captured. The subprocess is
+    /// memory-limited via RLIMIT_AS the same way oracle Emacs is.
+    pub fn run_neomacs(&self, argv: &[&str]) -> ProbeResult {
+        self.run_neomacs_with_stdin(argv, "")
+    }
+
+    /// Spawn the under-test `neomacs` binary with text supplied on stdin.
+    pub fn run_neomacs_with_stdin(&self, argv: &[&str], stdin: &str) -> ProbeResult {
+        let neomacs_bin = crate::neomacs_binary();
+        let mut cmd = self.environment.command(&neomacs_bin);
+        cmd.args(argv);
+        cmd.env_remove("NEOMACS_LOG_FILE");
+        cmd.env_remove("NEOMACS_LOG_TO_FILE");
+        run_with_stdin(
+            &mut cmd,
+            stdin,
+            &format!("neomacs at {}", neomacs_bin.display()),
+        )
+    }
+
+    /// Spawn GNU oracle Emacs with the given argv. The caller is
+    /// responsible for `--batch` (or equivalent) so the spawn cannot block
+    /// on a tty.
+    pub fn run_oracle_emacs(&self, argv: &[&str]) -> ProbeResult {
+        self.run_oracle_emacs_with_stdin(argv, "")
+    }
+
+    /// Spawn GNU oracle Emacs with text supplied on stdin.
+    pub fn run_oracle_emacs_with_stdin(&self, argv: &[&str], stdin: &str) -> ProbeResult {
+        let oracle = oracle_emacs_path();
+        let mut cmd = self.environment.command(&oracle);
+        cmd.args(argv);
+        run_with_stdin(
+            &mut cmd,
+            stdin,
+            &format!("oracle emacs at {}", oracle.display()),
+        )
     }
 }
 
@@ -78,19 +115,14 @@ impl From<Output> for ProbeResult {
 /// Resolution and identity attestation are centralized in
 /// `neomacs_test_oracle::gnu`: `GNU_EMACS_ORACLE_BIN` when set, otherwise
 /// `<workspace_root>/tmp/gnu-emacs-oracle/bin/emacs[.exe]` (PATH is never
-/// searched).  A missing or mismatched oracle PANICS in the helper below; a
-/// parity test must never skip or compare against an unpinned editor.
+/// searched). A missing or mismatched oracle panics; a parity test must never
+/// skip or compare against an unpinned editor.
 pub fn oracle_emacs_path() -> PathBuf {
     neomacs_test_oracle::gnu::gnu_oracle().executable_path()
 }
 
 /// Memory limit (bytes) imposed on each spawned subprocess to keep a
 /// runaway evaluation from triggering the system OOM killer.
-///
-/// The binary argv tests load the full final pdump, which maps more memory
-/// than the in-process oracle tests. Keep the limit high enough for normal
-/// startup while retaining an explicit runaway ceiling; callers can still
-/// override it with `NEOVM_ORACLE_MEM_LIMIT_MB`.
 fn oracle_mem_limit_bytes() -> u64 {
     let mb: u64 = std::env::var("NEOVM_ORACLE_MEM_LIMIT_MB")
         .ok()
@@ -110,47 +142,6 @@ fn apply_memory_limit(cmd: &mut PinnedCommand) {
 /// RLIMIT_AS is Unix-only; non-Unix hosts run spawned probes unlimited.
 #[cfg(not(unix))]
 fn apply_memory_limit(_cmd: &mut PinnedCommand) {}
-
-impl CanonicalProbes {
-    /// Spawn the under-test `neomacs` binary with the given argv (passed
-    /// after `argv[0]`, which Cargo provides via the `CARGO_BIN_EXE_neomacs`
-    /// env var).
-    ///
-    /// Stdin is closed; stdout and stderr are captured. The subprocess is
-    /// memory-limited via RLIMIT_AS the same way oracle Emacs is.
-    pub fn run_neomacs(&self, argv: &[&str]) -> ProbeResult {
-        self.run_neomacs_with_stdin(argv, "")
-    }
-
-    /// Spawn the under-test `neomacs` binary with text supplied on stdin.
-    pub fn run_neomacs_with_stdin(&self, argv: &[&str], stdin: &str) -> ProbeResult {
-        let neomacs_bin = env!("CARGO_BIN_EXE_neomacs");
-        let mut cmd = self.environment.command(neomacs_bin);
-        cmd.args(argv);
-        cmd.env_remove("NEOMACS_LOG_FILE");
-        cmd.env_remove("NEOMACS_LOG_TO_FILE");
-        run_with_stdin(&mut cmd, stdin, "neomacs")
-    }
-
-    /// Spawn GNU oracle Emacs with the given argv. The caller is
-    /// responsible for `--batch` (or equivalent) so the spawn cannot block
-    /// on a tty.
-    pub fn run_oracle_emacs(&self, argv: &[&str]) -> ProbeResult {
-        self.run_oracle_emacs_with_stdin(argv, "")
-    }
-
-    /// Spawn GNU oracle Emacs with text supplied on stdin.
-    pub fn run_oracle_emacs_with_stdin(&self, argv: &[&str], stdin: &str) -> ProbeResult {
-        let oracle = oracle_emacs_path();
-        let mut cmd = self.environment.command(&oracle);
-        cmd.args(argv);
-        run_with_stdin(
-            &mut cmd,
-            stdin,
-            &format!("oracle emacs at {}", oracle.display()),
-        )
-    }
-}
 
 fn run_with_stdin(cmd: &mut PinnedCommand, stdin: &str, label: &str) -> ProbeResult {
     apply_memory_limit(cmd);

@@ -20,8 +20,8 @@ fn subsystem(path: &std::path::Path) -> u16 {
 
 #[test]
 fn launcher_is_gui_and_editor_remains_console() {
-    assert_eq!(subsystem(env!("CARGO_BIN_EXE_runneomacs").as_ref()), 2);
-    assert_eq!(subsystem(env!("CARGO_BIN_EXE_neomacs").as_ref()), 3);
+    assert_eq!(subsystem(&neomacs_cli_tests::runneomacs_binary()), 2);
+    assert_eq!(subsystem(&neomacs_cli_tests::neomacs_binary()), 3);
 }
 
 // Reuse this test executable as a console-subsystem child. This observes the
@@ -60,7 +60,7 @@ fn launcher_preserves_arguments_and_hides_child_console() {
         .tempdir_in(root)
         .unwrap();
     let launcher = directory.path().join("runneomacs.exe");
-    fs::copy(env!("CARGO_BIN_EXE_runneomacs"), &launcher).unwrap();
+    fs::copy(neomacs_cli_tests::runneomacs_binary(), &launcher).unwrap();
     fs::copy(
         std::env::current_exe().unwrap(),
         directory.path().join("neomacs.exe"),
@@ -145,7 +145,7 @@ fn missing_editor_shows_an_error_dialog_and_returns_failure() {
         .tempdir_in(root)
         .unwrap();
     let launcher = directory.path().join("runneomacs.exe");
-    fs::copy(env!("CARGO_BIN_EXE_runneomacs"), &launcher).unwrap();
+    fs::copy(neomacs_cli_tests::runneomacs_binary(), &launcher).unwrap();
     let mut child = Command::new(launcher).spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -182,7 +182,7 @@ fn missing_editor_shows_an_error_dialog_and_returns_failure() {
 
 #[test]
 fn console_editor_preserves_batch_output_and_exit_status() {
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacs"))
+    let output = Command::new(neomacs_cli_tests::neomacs_binary())
         .args([
             "--batch",
             "-Q",

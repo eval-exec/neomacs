@@ -4,6 +4,7 @@ members = [
     "crates/neomacs-terminfo",
     "crates/neomacs-allocator",
     "crates/neomacs-atomic-publish",
+    "crates/neomacs-cli-tests",
     "crates/neomacs-diagnostics",
     "crates/neomacs-display-protocol",
     "crates/neomacs-display-runtime",

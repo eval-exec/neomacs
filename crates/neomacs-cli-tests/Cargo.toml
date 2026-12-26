@@ -1,0 +1,74 @@
+[package]
+name = "neomacs-cli-tests"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+# This crate exists only for out-of-process CLI, daemon, signal, and Windows
+# launcher integration tests. Keeping these `[[test]]` targets out of
+# `crates/neomacs` ensures `cargo nextest run --workspace` never triggers Cargo
+# to build `[[bin]] neomacs` for `CARGO_BIN_EXE_neomacs` (which would overwrite
+# the stamped, feature-configured `target/release/neomacs` produced by
+# `cargo xtask fresh-build`). Instead, every suite resolves `neomacs` and its
+# sibling binaries (`neomacsclient`, `runneomacs`) through `neomacs-test-env`
+# (`NEOMACS_BIN`, defaulting to `<workspace_root>/target/release/neomacs`).
+autotests = false
+
+[features]
+default = ["jit"]
+# Exercise JIT/AOT daemon lifecycle tests (matches `neomacs`'s default `jit`
+# capability; pass `--no-default-features` when testing an interpreter-only
+# `NEOMACS_BIN`).
+jit = []
+# End-to-end integration tests that spawn a release `neomacs` with its matching
+# pdump (batch startup, JIT observability reports, main-stack overflow,
+# secondary TTY hangup, TCP server lifecycle). The default suite compiles them
+# out; CI enables this feature in jobs that have run `cargo xtask fresh-build`,
+# and the tests fail loudly when the binary is missing.
+release-pdump-tests = []
+# Windows launcher tests (`runneomacs.exe`); enabled by Windows installer CI.
+windows-tools = []
+
+# Every general CLI integration file in tests/ is a module of this one binary.
+[[test]]
+name = "neomacs_integration"
+path = "tests/neomacs_integration.rs"
+
+# CI selects this target with --test, so it stays separate.
+[[test]]
+name = "daemon_lifecycle"
+path = "tests/daemon_lifecycle.rs"
+
+# CI selects this target with --test --features windows-tools, so it stays separate.
+[[test]]
+name = "windows_launcher"
+path = "tests/windows_launcher.rs"
+required-features = ["windows-tools"]
+
+[dependencies]
+neomacs-infra.workspace = true
+neomacs-test-env.workspace = true
+neomacs-test-oracle.workspace = true
+
+[dev-dependencies]
+neovm-core.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+rustix = { workspace = true, features = ["pty", "termios"] }
+signal-hook.workspace = true
+socket2.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+serde_json.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

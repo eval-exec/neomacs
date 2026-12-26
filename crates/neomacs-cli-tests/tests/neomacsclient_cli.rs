@@ -55,7 +55,7 @@ fn socket_tempdir(prefix: &str) -> (tempfile::TempDir, std::path::PathBuf) {
 
 #[test]
 fn neomacsclient_version_matches_emacs_version() {
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--version")
         .output()
         .expect("neomacsclient --version should run");
@@ -66,7 +66,7 @@ fn neomacsclient_version_matches_emacs_version() {
         "neomacsclient 31.1\n"
     );
 
-    let bundled = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let bundled = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("-nV")
         .output()
         .expect("neomacsclient -nV should run");
@@ -79,7 +79,7 @@ fn neomacsclient_version_matches_emacs_version() {
 
 #[test]
 fn neomacsclient_help_lists_frame_creation_options() {
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--help")
         .output()
         .expect("neomacsclient --help should run");
@@ -128,7 +128,7 @@ fn neomacsclient_bundled_nc_opens_graphical_frame_without_waiting() {
         String::from_utf8(request).expect("utf8 request")
     });
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("-nc")
         .arg("-s")
         .arg(&socket)
@@ -173,7 +173,7 @@ fn neomacsclient_sends_gnu_server_request_over_local_socket() {
         String::from_utf8(request).expect("utf8 request")
     });
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--socket-name")
         .arg(&socket)
         .arg("--no-wait")
@@ -219,7 +219,7 @@ fn neomacsclient_parent_id_implies_a_new_graphical_frame() {
         String::from_utf8(request).expect("utf8 request")
     });
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--socket-name")
         .arg(&socket)
         .arg("--parent-id")
@@ -289,7 +289,7 @@ fn neomacsclient_create_frame_requests_window_system_without_display_arg() {
     rustix::fs::fcntl_setfl(&master, master_flags | rustix::fs::OFlags::NONBLOCK)
         .expect("set the PTY master non-blocking");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--socket-name")
         .arg(&socket)
         .arg("--create-frame")
@@ -407,7 +407,8 @@ fn neomacsclient_fatal_tty_error_matches_gnu_when_stdout_is_not_a_terminal() {
     let listener = UnixListener::bind(&socket).expect("bind local socket");
     let server = spawn_tolerant_rejection_server(listener);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let client = neomacs_cli_tests::neomacsclient_binary();
+    let output = Command::new(&client)
         .arg("--socket-name")
         .arg(&socket)
         .arg("--create-frame")
@@ -427,10 +428,7 @@ fn neomacsclient_fatal_tty_error_matches_gnu_when_stdout_is_not_a_terminal() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        format!(
-            "{}: could not get terminal name\n",
-            env!("CARGO_BIN_EXE_neomacsclient")
-        )
+        format!("{}: could not get terminal name\n", client.display())
     );
     assert!(output.stdout.is_empty(), "{output:?}");
     assert!(
@@ -448,7 +446,8 @@ fn neomacsclient_fatal_tty_checks_the_terminal_name_before_term() {
     let listener = UnixListener::bind(&socket).expect("bind local socket");
     let server = spawn_tolerant_rejection_server(listener);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let client = neomacs_cli_tests::neomacsclient_binary();
+    let output = Command::new(&client)
         .arg("--socket-name")
         .arg(&socket)
         .arg("--create-frame")
@@ -467,10 +466,7 @@ fn neomacsclient_fatal_tty_checks_the_terminal_name_before_term() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        format!(
-            "{}: could not get terminal name\n",
-            env!("CARGO_BIN_EXE_neomacsclient")
-        )
+        format!("{}: could not get terminal name\n", client.display())
     );
     assert!(
         request.is_empty(),
@@ -505,7 +501,8 @@ fn neomacsclient_tty_requires_term_when_stdout_is_a_terminal() {
         .open(&slave_name)
         .expect("open PTY slave");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let client = neomacs_cli_tests::neomacsclient_binary();
+    let output = Command::new(&client)
         .arg("--socket-name")
         .arg(&socket)
         .arg("--create-frame")
@@ -527,7 +524,7 @@ fn neomacsclient_tty_requires_term_when_stdout_is_a_terminal() {
         String::from_utf8_lossy(&output.stderr),
         format!(
             "{}: please set the TERM variable to your terminal type\n",
-            env!("CARGO_BIN_EXE_neomacsclient")
+            client.display()
         )
     );
     assert!(
@@ -581,7 +578,7 @@ fn neomacsclient_tty_accepts_an_empty_term() {
         .open(&slave_name)
         .expect("open PTY slave");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--socket-name")
         .arg(&socket)
         .arg("--create-frame")
@@ -638,7 +635,8 @@ fn neomacsclient_term_buffer_tty_is_rejected_like_gnu() {
         .open(&slave_name)
         .expect("open PTY slave");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let client = neomacs_cli_tests::neomacsclient_binary();
+    let output = Command::new(&client)
         .arg("--socket-name")
         .arg(&socket)
         .arg("--create-frame")
@@ -659,7 +657,7 @@ fn neomacsclient_term_buffer_tty_is_rejected_like_gnu() {
         String::from_utf8_lossy(&output.stderr),
         format!(
             "{}: opening a frame in an Emacs term buffer is not supported\n",
-            env!("CARGO_BIN_EXE_neomacsclient")
+            client.display()
         )
     );
     assert!(
@@ -713,7 +711,7 @@ fn neomacsclient_tty_identifies_its_terminal_to_the_server() {
         String::from_utf8(request).expect("utf8 request")
     });
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--socket-name")
         .arg(&socket)
         .arg("-t")
@@ -781,7 +779,7 @@ fn neomacsclient_tty_forwards_resize_to_the_server_process() {
         .write(true)
         .open(&slave_name)
         .expect("open PTY slave");
-    let mut client = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let mut client = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--socket-name")
         .arg(&socket)
         .arg("-t")
@@ -847,7 +845,7 @@ fn neomacsclient_sends_gnu_auth_for_tcp_server_file() {
         String::from_utf8(request).expect("utf8 request")
     });
 
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--server-file")
         .arg(&auth_file)
         .arg("--eval")
@@ -925,7 +923,7 @@ fn assert_client_print_reply(reply: &'static [u8], expected: &[u8]) {
     )
     .expect("print config fixture");
     let receiver = spawn_tcp_reply_receiver(listener, reply);
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--server-file")
         .arg(config)
         .args(["--timeout", "2", "--eval", "42"])
@@ -975,7 +973,7 @@ fn neomacsclient_tcp_config_accepts_non_utf8_header_metadata() {
     let config = dir.path().join("server-auth");
     std::fs::write(&config, contents).expect("raw header fixture");
     let receiver = spawn_tcp_config_receiver(listener);
-    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+    let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--server-file")
         .arg(config)
         .args(["--timeout", "2", "--eval", "42"])
@@ -1015,7 +1013,7 @@ fn neomacsclient_windows_tcp_config_uses_appdata_for_default_and_relative_names(
         )
         .expect("APPDATA config");
         let receiver = spawn_tcp_config_receiver(listener);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_neomacsclient"));
+        let mut command = Command::new(neomacs_cli_tests::neomacsclient_binary());
         command
             .args(["--timeout", "2", "--eval", "42"])
             .env("HOME", dir.path().join("home"))
@@ -1058,8 +1056,9 @@ fn assert_tcp_config_fatal_without_alternate(contents: &[u8], message: &str) {
         .expect("alternate marker script");
         format!("cmd.exe /d /c \"{}\"", script.display())
     };
+    let client = neomacs_cli_tests::neomacsclient_binary();
     let run = |path: &std::path::Path| {
-        Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+        Command::new(&client)
             .arg("--server-file")
             .arg(path)
             .arg("--alternate-editor")
@@ -1082,7 +1081,7 @@ fn assert_tcp_config_fatal_without_alternate(contents: &[u8], message: &str) {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(
         output.stderr,
-        format!("{}: {message}\n", env!("CARGO_BIN_EXE_neomacsclient")).as_bytes()
+        format!("{}: {message}\n", client.display()).as_bytes()
     );
     assert!(output.stdout.is_empty(), "{output:?}");
     assert!(

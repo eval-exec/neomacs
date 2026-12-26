@@ -20,8 +20,7 @@
 //! sorted/forwarded `command-line-args`. When a parity gap is known, the
 //! specific test remains ignored with that gap stated on the test itself.
 
-use crate::common;
-use common::{CanonicalProbes, ProbeResult};
+use neomacs_cli_tests::probes::{CanonicalProbes, ProbeResult};
 
 fn assert_status_eq(neomacs: &ProbeResult, emacs: &ProbeResult, label: &str) {
     assert_eq!(

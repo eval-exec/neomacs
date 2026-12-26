@@ -3,15 +3,17 @@
     expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
 )]
 //! Real display-free editor/client lifecycle regressions. No mock server and
-//! no installed runtime: Cargo's matching binaries run on disposable HOME/XDG
-//! data, and the bootstrap runtime image they boot from is provisioned beside
-//! the editor binary on first use (see [`ensure_bootstrap_runtime_image`]).
+//! no installed runtime: the resolved `neomacs` and sibling `neomacsclient`
+//! binaries (`NEOMACS_BIN` or `target/release/neomacs`) run on disposable
+//! HOME/XDG data. If no fresh final runtime image sits beside the editor
+//! binary, the bootstrap runtime image is provisioned beside it on first use
+//! (see [`ensure_runtime_image`]).
 #![cfg(target_os = "linux")]
 
 use std::fs;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{
     Arc, OnceLock,
@@ -19,56 +21,83 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-/// Provision the bootstrap runtime image the daemon boots from, once per
-/// test process.
+#[derive(Debug)]
+enum RuntimeImageStatus {
+    /// A fresh final image (`neomacs.pdump` or fingerprinted twin) already
+    /// sits beside the editor binary (for example from `cargo xtask fresh-build`).
+    FreshFinal,
+    /// A final image beside the editor binary is older than the binary itself;
+    /// the daemon would load it in preference to any bootstrap image and test
+    /// stale code.
+    StaleFinal(PathBuf),
+    /// No final image is present (for example a plain `cargo build -p neomacs`
+    /// debug binary); provision the bootstrap image beside it.
+    NeedsBootstrap,
+}
+
+fn classify_runtime_image(editor: &Path) -> RuntimeImageStatus {
+    use neovm_core::emacs_core::load::{
+        RuntimeImageRole, fingerprinted_runtime_image_path_for_executable,
+        runtime_image_path_for_executable,
+    };
+
+    let candidates = [
+        runtime_image_path_for_executable(editor, RuntimeImageRole::Final),
+        fingerprinted_runtime_image_path_for_executable(editor, RuntimeImageRole::Final),
+    ];
+    for candidate in &candidates {
+        if candidate.is_file()
+            && neomacs_infra::runtime_image::image_is_older_than(candidate, editor)
+        {
+            return RuntimeImageStatus::StaleFinal(candidate.clone());
+        }
+    }
+    if candidates.iter().any(|candidate| candidate.is_file()) {
+        return RuntimeImageStatus::FreshFinal;
+    }
+    RuntimeImageStatus::NeedsBootstrap
+}
+
+/// Ensure a fresh runtime image sits beside the under-test editor binary, once
+/// per test process.
 ///
-/// The editor loads `RuntimeImageRole::Bootstrap` from beside its own binary
-/// and never builds that image itself.  Without it the daemon bootstraps from
-/// Lisp sources instead — minutes of loading, then a hard failure — which the
-/// fixture's readiness deadline reports as the unhelpful "daemon never became
-/// ready".  The image must land where the loader searches, so every name here
-/// comes from the editor's own loader API rather than a literal that could
-/// drift from the layout it looks in.
-fn ensure_bootstrap_runtime_image() {
+/// When a fresh final runtime image (`neomacs.pdump`) already exists beside
+/// `editor` (e.g. from `cargo xtask fresh-build`), the daemon loads it directly.
+/// Otherwise (e.g. a debug build without `fresh-build`), provision
+/// `RuntimeImageRole::Bootstrap` beside the binary so the daemon does not
+/// source-bootstrap from Lisp on every case.
+fn ensure_runtime_image() {
     use neovm_core::emacs_core::load::{
         RuntimeImageRole, TEMACS_ROLE_BINARY_NAME, fingerprinted_runtime_image_path_for_executable,
-        runtime_image_path_for_executable,
     };
 
     static PROVISIONED: OnceLock<Result<(), String>> = OnceLock::new();
     let provisioned = PROVISIONED.get_or_init(|| {
-        let editor = PathBuf::from(env!("CARGO_BIN_EXE_neomacs"));
-        // A final image beside the binaries wins over the bootstrap image at
-        // load time (the daemon prefers it), so a stale one would run old
-        // code against these tests.  Repairing it is a full build, not
-        // something a test may do -- but it must not be silent.
-        for stale_candidate in [
-            runtime_image_path_for_executable(&editor, RuntimeImageRole::Final),
-            fingerprinted_runtime_image_path_for_executable(&editor, RuntimeImageRole::Final),
-        ] {
-            if stale_candidate.is_file()
-                && neomacs_infra::runtime_image::image_is_older_than(&stale_candidate, &editor)
-            {
-                return Err(format!(
-                    "{} is older than {}; the daemon would load that final image in \
-                     preference to the bootstrap image and run stale code. Remove it or \
-                     point CARGO_TARGET_DIR at a clean directory",
-                    stale_candidate.display(),
-                    editor.display(),
-                ));
+        let editor = neomacs_cli_tests::neomacs_binary();
+        match classify_runtime_image(&editor) {
+            RuntimeImageStatus::FreshFinal => Ok(()),
+            RuntimeImageStatus::StaleFinal(stale_candidate) => Err(format!(
+                "{} is older than {}; the daemon would load that final image in \
+                 preference to the bootstrap image and run stale code. Remove it, \
+                 rebuild with `cargo xtask fresh-build`, or point CARGO_TARGET_DIR \
+                 at a clean directory",
+                stale_candidate.display(),
+                editor.display(),
+            )),
+            RuntimeImageStatus::NeedsBootstrap => {
+                let plan = neomacs_infra::runtime_image::BootstrapImagePlan {
+                    loader_image: fingerprinted_runtime_image_path_for_executable(
+                        &editor,
+                        RuntimeImageRole::Bootstrap,
+                    ),
+                    canonical_image_name: RuntimeImageRole::Bootstrap.image_file_name().to_string(),
+                    editor,
+                    runtime_root: neomacs_infra::workspace_root(),
+                    role_binary_name: TEMACS_ROLE_BINARY_NAME.to_string(),
+                };
+                neomacs_infra::runtime_image::provision_bootstrap_image(&plan).map(|_| ())
             }
         }
-        let plan = neomacs_infra::runtime_image::BootstrapImagePlan {
-            loader_image: fingerprinted_runtime_image_path_for_executable(
-                &editor,
-                RuntimeImageRole::Bootstrap,
-            ),
-            canonical_image_name: RuntimeImageRole::Bootstrap.image_file_name().to_string(),
-            editor,
-            runtime_root: neomacs_infra::workspace_root(),
-            role_binary_name: TEMACS_ROLE_BINARY_NAME.to_string(),
-        };
-        neomacs_infra::runtime_image::provision_bootstrap_image(&plan).map(|_| ())
     });
     if let Err(error) = provisioned {
         panic!("preparing the daemon test runtime image failed: {error}");
@@ -166,7 +195,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        ensure_bootstrap_runtime_image();
+        ensure_runtime_image();
         let root = tempfile::Builder::new()
             .prefix("neomacs-daemon-")
             .tempdir()
@@ -208,8 +237,8 @@ impl Fixture {
         assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
     }
 
-    fn command(&self, binary: &str) -> Command {
-        let mut command = Command::new(binary);
+    fn command(&self, binary: impl AsRef<Path>) -> Command {
+        let mut command = Command::new(binary.as_ref());
         command
             .env("HOME", self.path("home"))
             .env("XDG_RUNTIME_DIR", self.path("runtime"))
@@ -228,10 +257,10 @@ impl Fixture {
     }
 
     fn editor(&self) -> Command {
-        self.command(env!("CARGO_BIN_EXE_neomacs"))
+        self.command(neomacs_cli_tests::neomacs_binary())
     }
     fn client(&self, name: &str, expr: &str) -> Command {
-        let mut command = self.command(env!("CARGO_BIN_EXE_neomacsclient"));
+        let mut command = self.command(neomacs_cli_tests::neomacsclient_binary());
         command.args(["-s", name, "-w", "5", "-e", expr]);
         command
     }
@@ -1092,9 +1121,9 @@ fn daemon_shutdown_preserves_a_replacement_socket_path() {
 fn alternate_editor_runs_before_tty_validation_or_reading_stdin() {
     // The public native gate needs only the matching product binaries. An
     // explicitly selected GNU oracle exercises the same strict assertions.
-    let mut binaries = vec![env!("CARGO_BIN_EXE_neomacsclient").to_owned()];
+    let mut binaries = vec![neomacs_cli_tests::neomacsclient_binary()];
     if let Some(gnu) = std::env::var_os("NEOMACS_GNU_EMACSCLIENT") {
-        binaries.push(gnu.into_string().expect("GNU client path must be UTF-8"));
+        binaries.push(PathBuf::from(gnu));
     }
     for binary in binaries {
         for tty in [true, false] {
@@ -1136,7 +1165,8 @@ fn alternate_editor_runs_before_tty_validation_or_reading_stdin() {
                 let _stdin = child.0.stdin.take().unwrap();
                 assert!(
                     wait_child(&mut child.0, Duration::from_secs(3)).success(),
-                    "fallback failed: binary={binary}, tty={tty}, explicit={explicit}"
+                    "fallback failed: binary={}, tty={tty}, explicit={explicit}",
+                    binary.display()
                 );
                 assert_eq!(
                     fs::read_to_string(fixture.path("alternate-called")).unwrap(),
@@ -1149,9 +1179,9 @@ fn alternate_editor_runs_before_tty_validation_or_reading_stdin() {
 
 #[test]
 fn alternate_editor_preserves_filename_argv_and_literal_command_tokens() {
-    let mut binaries = vec![env!("CARGO_BIN_EXE_neomacsclient").to_owned()];
+    let mut binaries = vec![neomacs_cli_tests::neomacsclient_binary()];
     if let Some(gnu) = std::env::var_os("NEOMACS_GNU_EMACSCLIENT") {
-        binaries.push(gnu.into_string().expect("GNU client path must be UTF-8"));
+        binaries.push(PathBuf::from(gnu));
     }
     for binary in binaries {
         for explicit in [true, false] {
@@ -1185,7 +1215,8 @@ fn alternate_editor_preserves_filename_argv_and_literal_command_tokens() {
                 let output = bounded(command, Duration::from_secs(3));
                 assert!(
                     output.status.success(),
-                    "binary={binary}, explicit={explicit}: {output:?}"
+                    "binary={}, explicit={explicit}: {output:?}",
+                    binary.display()
                 );
                 let expected = if tokens {
                     "argc=8\narg=<fixed with space>\narg=<'literal'>\narg=<$HOME>\narg=<;>\narg=<two&x>\n"
@@ -1578,7 +1609,7 @@ fn automatic_startup_default_named_environment_and_concurrent_clients() {
     let output = {
         // No explicit selection: the daemon's identity must be t, not an
         // invented absolute socket name or the literal default name.
-        let mut command = fixture.command(env!("CARGO_BIN_EXE_neomacsclient"));
+        let mut command = fixture.command(neomacs_cli_tests::neomacsclient_binary());
         command.args([
             "-a",
             "",
@@ -1595,7 +1626,7 @@ fn automatic_startup_default_named_environment_and_concurrent_clients() {
 
     let mut handles = Vec::new();
     for _ in 0..4 {
-        let mut command = fixture.command(env!("CARGO_BIN_EXE_neomacsclient"));
+        let mut command = fixture.command(neomacs_cli_tests::neomacsclient_binary());
         command
             .env("EMACS_SOCKET_NAME", "concurrent")
             .env("ALTERNATE_EDITOR", "")

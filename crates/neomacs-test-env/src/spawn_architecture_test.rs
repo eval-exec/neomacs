@@ -30,7 +30,7 @@ const SCANNED_ROOTS: &[&str] = &[
     "crates/neomacs-tui-tests/tests",
     "crates/neomacs-test-oracle/src",
     "crates/neovm-core/src",
-    "crates/neomacs/tests/common",
+    "crates/neomacs-cli-tests/src",
     "crates/neomacs-infra/src/packages",
     "crates/neomacs-infra/src/config_env",
 ];
@@ -462,12 +462,13 @@ fn pinned_command_has_one_construction_site() {
 }
 
 #[test]
-fn the_three_named_harnesses_depend_on_the_environment_crate() {
+fn the_named_harnesses_depend_on_the_environment_crate() {
     let root = repo_root();
     for crate_dir in [
         "crates/neovm-oracle-tests",
         "crates/neomacs-melpa-test-support",
         "crates/neomacs-tui-tests",
+        "crates/neomacs-cli-tests",
     ] {
         let manifest = std::fs::read_to_string(root.join(crate_dir).join("Cargo.toml"))
             .unwrap_or_else(|error| panic!("read {crate_dir}/Cargo.toml: {error}"));

@@ -12,12 +12,6 @@ autotests = false
 [features]
 # Windows distribution helpers; enabled by xtask on Windows only.
 windows-tools = []
-# End-to-end integration tests that spawn a RELEASE neomacs with its matching
-# pdump (batch startup, JIT observability reports, main-stack overflow).  The
-# default suite compiles them out; CI enables this feature in the job that has
-# just run `cargo xtask fresh-build --profile release-fast` (linux.yml), and the tests fail
-# loudly when the binary is missing.
-release-pdump-tests = []
 # Linux production builds enable `video` through `cargo xtask fresh-build`.
 # Keep it out of Cargo defaults so this Linux packaging concern does not change
 # the established macOS/Windows feature surface. `webview` is enabled by default
@@ -93,11 +87,6 @@ name = "runneomacs"
 path = "src/bin/runneomacs/main.rs"
 required-features = ["windows-tools"]
 
-[[test]]
-name = "windows_launcher"
-path = "tests/windows_launcher.rs"
-required-features = ["windows-tools"]
-
 [dependencies]
 neomacs-terminfo.workspace = true
 neomacs-display-protocol.workspace = true
@@ -145,7 +134,6 @@ windows-sys = { workspace = true, features = ["Win32_System_Environment", "Win32
 
 [dev-dependencies]
 neomacs-test-fonts.workspace = true
-neomacs-test-oracle.workspace = true
 neomacs-test-env.workspace = true
 neomacs-layout-engine = { workspace = true, features = ["redisplay-test-policy"] }
 neovm-core = { workspace = true, features = ["redisplay-test-policy"] }
@@ -165,13 +153,3 @@ vergen-gitcl.workspace = true
 
 [lints]
 workspace = true
-
-# Every file in tests/ is a module of this one binary.
-[[test]]
-name = "neomacs_integration"
-path = "tests/neomacs_integration.rs"
-
-# CI selects this target with --test, so it stays separate.
-[[test]]
-name = "daemon_lifecycle"
-path = "tests/daemon_lifecycle.rs"

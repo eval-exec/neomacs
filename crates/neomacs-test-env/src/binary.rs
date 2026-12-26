@@ -3,10 +3,12 @@
 //!
 //! Every test harness in this workspace (`neovm-oracle-tests`,
 //! `neomacs-tui-tests`, `neomacs-gui-tests`, `neomacs-melpa-test-support`,
-//! `neomacs` integration tests, `neovm-core` soak tests) resolves:
+//! `neomacs-cli-tests`, `neovm-core` soak tests) resolves:
 //!
-//! - Neomacs through [`NEOMACS_BIN_ENV`] (`NEOMACS_BIN`), defaulting to
-//!   `<workspace_root>/target/release/neomacs` (`neomacs.exe` on Windows).
+//! - Neomacs (and sibling companion binaries such as `neomacsclient`,
+//!   `runneomacs`, and `cmdproxy`) through [`NEOMACS_BIN_ENV`] (`NEOMACS_BIN`),
+//!   defaulting to `<workspace_root>/target/release/neomacs` (`neomacs.exe` on
+//!   Windows).
 //! - The pinned GNU Emacs 31.1 oracle through [`GNU_EMACS_ORACLE_BIN_ENV`]
 //!   (`GNU_EMACS_ORACLE_BIN`), defaulting to
 //!   `<workspace_root>/tmp/gnu-emacs-oracle/bin/emacs` (`emacs.exe` on
@@ -18,6 +20,7 @@
 //! names across harnesses and CI workflows.
 
 use std::ffi::OsStr;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// The single canonical environment variable that overrides the Neomacs
@@ -36,6 +39,95 @@ pub const NEOMACS_EXE_NAME: &str = "neomacs.exe";
 /// Platform executable file name for the Neomacs binary.
 #[cfg(not(windows))]
 pub const NEOMACS_EXE_NAME: &str = "neomacs";
+
+/// Sibling executables built and shipped alongside `neomacs` in the same
+/// output directory (`<workspace_root>/target/release/` by default, or the
+/// parent directory of [`NEOMACS_BIN_ENV`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum CompanionBinary {
+    /// `neomacsclient` (`neomacsclient.exe` on Windows).
+    NeomacsClient,
+    /// `runneomacs` (`runneomacs.exe` on Windows).
+    RunNeomacs,
+    /// `cmdproxy` (`cmdproxy.exe` on Windows).
+    CmdProxy,
+}
+
+impl CompanionBinary {
+    /// Platform-independent Cargo binary target name.
+    pub const fn binary_name(self) -> &'static str {
+        match self {
+            Self::NeomacsClient => "neomacsclient",
+            Self::RunNeomacs => "runneomacs",
+            Self::CmdProxy => "cmdproxy",
+        }
+    }
+
+    /// Platform executable file name (including `.exe` on Windows).
+    pub const fn executable_name(self) -> &'static str {
+        #[cfg(windows)]
+        {
+            match self {
+                Self::NeomacsClient => "neomacsclient.exe",
+                Self::RunNeomacs => "runneomacs.exe",
+                Self::CmdProxy => "cmdproxy.exe",
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            self.binary_name()
+        }
+    }
+}
+
+impl fmt::Display for CompanionBinary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.executable_name())
+    }
+}
+
+/// A resolved sibling companion executable paired with a
+/// [`ResolvedNeomacsBinary`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResolvedCompanionBinary {
+    binary: CompanionBinary,
+    path: PathBuf,
+    source: NeomacsBinarySource,
+}
+
+impl ResolvedCompanionBinary {
+    /// Which companion executable was resolved.
+    pub const fn binary(&self) -> CompanionBinary {
+        self.binary
+    }
+
+    /// The resolved executable path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Consume the resolution and return the owned [`PathBuf`].
+    pub fn into_path_buf(self) -> PathBuf {
+        self.path
+    }
+
+    /// Provenance inherited from the paired [`ResolvedNeomacsBinary`].
+    pub const fn source(&self) -> NeomacsBinarySource {
+        self.source
+    }
+}
+
+impl AsRef<Path> for ResolvedCompanionBinary {
+    fn as_ref(&self) -> &Path {
+        self.path()
+    }
+}
+
+impl From<ResolvedCompanionBinary> for PathBuf {
+    fn from(resolved: ResolvedCompanionBinary) -> Self {
+        resolved.into_path_buf()
+    }
+}
 
 /// Platform executable file name for the GNU Emacs oracle binary.
 #[cfg(windows)]
@@ -76,6 +168,30 @@ impl ResolvedNeomacsBinary {
     /// default.
     pub const fn source(&self) -> NeomacsBinarySource {
         self.source
+    }
+
+    /// Resolve a sibling companion executable (`neomacsclient`, `runneomacs`,
+    /// `cmdproxy`) in the same directory as this `neomacs` binary.
+    pub fn companion(&self, binary: CompanionBinary) -> ResolvedCompanionBinary {
+        let path = self
+            .path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map_or_else(
+                || PathBuf::from(binary.executable_name()),
+                |dir| dir.join(binary.executable_name()),
+            );
+        ResolvedCompanionBinary {
+            binary,
+            path,
+            source: self.source,
+        }
+    }
+
+    /// Convenience helper returning the sibling companion executable's
+    /// [`PathBuf`].
+    pub fn companion_path(&self, binary: CompanionBinary) -> PathBuf {
+        self.companion(binary).into_path_buf()
     }
 }
 
@@ -135,6 +251,24 @@ pub fn resolve_neomacs_binary(workspace_root: impl AsRef<Path>) -> ResolvedNeoma
 /// [`resolve_neomacs_binary`].
 pub fn neomacs_binary_path(workspace_root: impl AsRef<Path>) -> PathBuf {
     resolve_neomacs_binary(workspace_root).into_path_buf()
+}
+
+/// Resolve a sibling companion executable (`neomacsclient`, `runneomacs`,
+/// `cmdproxy`) in the same directory as [`resolve_neomacs_binary`].
+pub fn resolve_neomacs_companion_binary(
+    workspace_root: impl AsRef<Path>,
+    binary: CompanionBinary,
+) -> ResolvedCompanionBinary {
+    resolve_neomacs_binary(workspace_root).companion(binary)
+}
+
+/// Convenience helper returning the resolved [`PathBuf`] from
+/// [`resolve_neomacs_companion_binary`].
+pub fn neomacs_companion_binary_path(
+    workspace_root: impl AsRef<Path>,
+    binary: CompanionBinary,
+) -> PathBuf {
+    resolve_neomacs_companion_binary(workspace_root, binary).into_path_buf()
 }
 
 /// How [`resolve_gnu_oracle_binary`] selected the GNU Emacs oracle executable
@@ -309,6 +443,49 @@ mod tests {
         assert_eq!(
             from_empty.source(),
             GnuOracleBinarySource::WorkspaceTmpDefault
+        );
+    }
+
+    #[test]
+    fn companion_binaries_resolve_as_siblings_of_neomacs() {
+        let workspace = Path::new("/workspace");
+
+        let from_default = resolve_neomacs_binary_from_override(None, workspace);
+        for companion in [
+            CompanionBinary::NeomacsClient,
+            CompanionBinary::RunNeomacs,
+            CompanionBinary::CmdProxy,
+        ] {
+            let resolved = from_default.companion(companion);
+            assert_eq!(resolved.binary(), companion);
+            assert_eq!(
+                resolved.source(),
+                NeomacsBinarySource::WorkspaceReleaseDefault
+            );
+            assert_eq!(
+                resolved.path(),
+                workspace
+                    .join("target")
+                    .join("release")
+                    .join(companion.executable_name())
+            );
+        }
+
+        let from_override = resolve_neomacs_binary_from_override(
+            Some(OsStr::new("/custom/bin/neomacs")),
+            workspace,
+        );
+        let client = from_override.companion(CompanionBinary::NeomacsClient);
+        assert_eq!(client.source(), NeomacsBinarySource::EnvOverride);
+        assert_eq!(
+            client.path(),
+            Path::new("/custom/bin").join(CompanionBinary::NeomacsClient.executable_name())
+        );
+
+        let bare = resolve_neomacs_binary_from_override(Some(OsStr::new("neomacs")), workspace);
+        assert_eq!(
+            bare.companion_path(CompanionBinary::NeomacsClient),
+            PathBuf::from(CompanionBinary::NeomacsClient.executable_name())
         );
     }
 }

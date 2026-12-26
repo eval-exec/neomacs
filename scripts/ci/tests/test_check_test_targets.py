@@ -157,9 +157,9 @@ class CheckTestTargetsTests(unittest.TestCase):
         payload = sample_metadata(
             [
                 {
-                    "name": "neomacs",
+                    "name": "neomacs-cli-tests",
                     "targets": [
-                        {"name": "main_tests", "kind": ["test"], "test": True},
+                        {"name": "neomacs_integration", "kind": ["test"], "test": True},
                         {"name": "daemon_lifecycle", "kind": ["test"], "test": True},
                     ],
                 }
@@ -231,6 +231,22 @@ class CheckTestTargetsTests(unittest.TestCase):
         }
         self.assertEqual(
             checker.check_metadata(metadata), [("neovm-core", ["core", "unrelated"])]
+        )
+
+    def test_neomacs_package_cannot_declare_integration_test_targets(self):
+        metadata = {
+            "packages": [
+                {
+                    "name": "neomacs",
+                    "targets": [
+                        {"name": "neomacs", "kind": ["lib"], "test": True},
+                        {"name": "neomacs_integration", "kind": ["test"], "test": True},
+                    ],
+                }
+            ]
+        }
+        self.assertEqual(
+            checker.check_metadata(metadata), [("neomacs", ["neomacs_integration"])]
         )
 
     def test_invalid_json_fails_with_usage(self):
