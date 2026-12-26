@@ -1,1 +1,0 @@
-(let (calls) (advice-add 'format-prompt :before (lambda (&rest a) (push a calls))) (setq buffer-name-history nil minibuffer-history nil) (global-set-key [f5] (lambda () (interactive) (read-buffer "B: " '("*scratch*" "x")))) (execute-kbd-macro [f5 return]) (print (list calls buffer-name-history)))

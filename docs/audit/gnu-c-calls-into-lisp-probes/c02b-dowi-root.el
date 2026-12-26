@@ -1,1 +1,0 @@
-(print (progn (split-window) (split-window nil nil t) (let ((n 0)) (advice-add 'window--resize-root-window :before (lambda (&rest _) (setq n (1+ n)))) (delete-other-windows-internal (window-parent (selected-window))) n)))

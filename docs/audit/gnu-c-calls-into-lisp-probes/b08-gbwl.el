@@ -1,1 +1,0 @@
-(let ((f (make-temp-file "ifc" nil nil "abc\n")) calls) (advice-add 'get-buffer-window-list :before (lambda (&rest a) (push a calls))) (with-temp-buffer (insert-file-contents f nil nil nil t)) (print (length calls)))

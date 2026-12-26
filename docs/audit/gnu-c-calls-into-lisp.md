@@ -38,14 +38,14 @@ Each site was read in GNU and matched to its Neomacs port, then classified:
 
 A divergence is **confirmed** when its probe printed different results on
 the attested oracle and on Neomacs.
-- Probe forms: `docs/audit/gnu-c-calls-into-lisp-probes/`, one file each.
-  The id in brackets after each entry below names its file.
-- Runner: `scripts/audit/run-lisp-call-probes.sh GNU NEOMACS DIR`.  It runs
-  each probe under `-Q --batch` with lexical-binding and stdin from
+- Probe forms: `docs/audit/gnu-c-calls-into-lisp-probes.el`, each under a
+  `;;; probe: ID` line.  The id in brackets after each entry below names
+  its probe.
+- Runner: `scripts/audit/run-lisp-call-probes.sh GNU NEOMACS PROBES.el [ID...]`.
+  It runs each probe under `-Q --batch` with lexical-binding and stdin from
   `/dev/null`.
-- Transcript: `docs/audit/gnu-c-calls-into-lisp-transcript.md`.  It holds
-  the oracle check's profile and feature lines and both printed results for
-  every probe.
+- Transcript: the appendix at the end.  It holds the oracle check's profile
+  and feature lines and both printed results for every probe.
 - Binaries: the oracle (`oracle profile: linux-gtk3`, with a feature line
   that includes SQLITE3) and a release build of b31a6c0afa (main after
   #1475).
@@ -294,3 +294,141 @@ or the network.  Its GNU result is UNATTESTED.
 | Malloc warnings | `display-warning` (alloc.c:582): needs SIGDANGER or a non-system malloc |
 | Windows build tree | `file-truename` (emacs.c:567) |
 | NS geometry | `ns-parse-geometry` (frame.c:6658) |
+
+## Appendix: probe transcript
+
+Output of `scripts/ci/check-gnu-oracle.sh` for the oracle, then
+`scripts/audit/run-lisp-call-probes.sh GNU NEOMACS docs/audit/gnu-c-calls-into-lisp-probes.el`
+on a Linux host, 2026-12-26.  NEOMACS is the release build of b31a6c0afa.
+
+```
+oracle profile: linux-gtk3
+oracle features: CAIRO DBUS FREETYPE GIF GLIB GMP GNUTLS GSETTINGS HARFBUZZ JPEG LCMS2 LIBXML2 MODULES NOTIFY INOTIFY PDUMPER PNG RSVG SECCOMP SQLITE3 THREADS TIFF TOOLKIT_SCROLL_BARS TREE_SITTER WEBP X11 XDBE XIM XINERAMA XINPUT2 XPM XRANDR GTK3 ZLIB
+GNU Emacs 31.1
+DIFF a01b-op141
+  GNU: (nil)
+  NEO: (err (invalid-function #<subr %%obsolete-mark>))
+DIFF a01-intp
+  GNU: cell
+  NEO: (err (invalid-function #<subr %%obsolete-forward-char>))
+DIFF a02b-autofill
+  GNU: nil
+  NEO: t
+DIFF a02-si0
+  GNU: (amalg post)
+  NEO: nil
+DIFF a03-oclo
+  GNU: (err (error "boom"))
+  NEO: nil
+DIFF a04b-docunb
+  GNU: (void-function function-documentation)
+  NEO: Error if LIST is not nil and not a cons cell.  See also `car-safe'. Lisp concepts such as car, cdr, cons cell and list. (fn LIST)"
+DIFF a04-doc
+  GNU: ((called nil))
+  NEO: nil
+DIFF a05-dvalias
+  GNU: (((defvaralias losing-value dw-a) "Overwriting value of ‘dw-a’ by aliasing to ‘dw-b’"))
+  NEO: nil
+DIFF a06-undoable
+  GNU: (void-function undo-auto--undoable-change)
+  NEO: ok
+DIFF a09b-nilcmd
+  GNU: (undefined)
+  NEO: (boundary undefined)
+DIFF a09-boundary
+  GNU: After 0 kbd macro iterations: boom Error: error ("boom")
+  NEO: Error: error ("boom") survived "a"
+DIFF a10-deact
+  GNU: After 0 kbd macro iterations: boom Error: error ("boom")
+  NEO: Error: error ("boom") survived
+DIFF a12-helpform
+  GNU: (97 (shown))
+  NEO: (8 nil)
+DIFF a13-readt
+  GNU: (cell (("Lisp expression: ")))
+  NEO: Lisp expression:  Error: end-of-file ("Error reading from stdin") End of file during parsing: Error reading from stdin
+DIFF a14-charname
+  GNU: (90 (("NOT A REAL NAME" t)))
+  NEO: Error: invalid-read-syntax ("\\N{NOT A REAL NAME}") Invalid read syntax: "\\N{NOT A REAL NAME}"
+DIFF a15-mapkm
+  GNU: (sorted)
+  NEO: nil
+DIFF a18-dbb
+  GNU: (6 t)
+  NEO: (5 nil)
+SAME a19-dale
+  GNU: (error "boom")
+  NEO: (error "boom")
+DIFF a20-readpos
+  GNU: (rebound "Lisp expression: ")
+  NEO: Lisp expression:  Error: end-of-file ("Error reading from stdin") End of file during parsing: Error reading from stdin
+DIFF a22-propz
+  GNU: (error "internal--syntax-propertize did not move syntax-propertize--done")
+  NEO: (error "boom")
+DIFF a23-ppss
+  GNU: 1
+  NEO: 0
+DIFF b01-ras
+  GNU: (ras)
+  NEO: nil
+DIFF b02-uniq
+  GNU: (("probe-u" nil))
+  NEO: nil
+DIFF b03-scratch
+  GNU: (t lisp-interaction-mode)
+  NEO: (nil fundamental-mode)
+SAME b05-delas
+  GNU: nil
+  NEO: nil
+DIFF b07-rename-exdev
+  GNU: (copy del)
+  NEO: nil
+DIFF b08-gbwl
+  GNU: 1
+  NEO: 0
+DIFF b09-lockname
+  GNU: void-function
+  NEO: nil
+DIFF b10-rwb
+  GNU: 1
+  NEO: 0
+DIFF b11-aim
+  GNU: ("probe-im")
+  NEO: nil
+DIFF b13-hist
+  GNU: ((probe-h t) t)
+  NEO: ((probe-h minibuffer-history) nil)
+DIFF b14-mb0
+  GNU: minibuffer-inactive-mode
+  NEO: fundamental-mode
+DIFF b15-fprompt
+  GNU: ((("B" "*scratch*")) ("*scratch*"))
+  NEO: (nil nil)
+DIFF b17-msgmode
+  GNU: x messages-buffer-mode
+  NEO: x fundamental-mode
+DIFF c02b-dowi-root
+  GNU: 2
+  NEO: 0
+DIFF c02-dowi
+  GNU: 2
+  NEO: 0
+DIFF c03-setsize
+  GNU: 2
+  NEO: 0
+DIFF c04-deletable
+  GNU: (1 1)
+  NEO: (0 2)
+DIFF c05b-rwb-ins
+  GNU: t
+  NEO: nil
+DIFF c05-rwb
+  GNU: 1
+  NEO: 0
+DIFF c06-owfs
+  GNU: (#<buffer osb> ((t nil)))
+  NEO: (#<buffer *scratch*> nil)
+DIFF c07-kbqw
+  GNU: 1
+  NEO: 0
+```

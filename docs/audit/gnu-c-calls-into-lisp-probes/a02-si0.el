@@ -1,1 +1,0 @@
-(with-temp-buffer (let (log) (fset 'undo-auto-amalgamate (lambda () (push 'amalg log))) (let ((post-self-insert-hook (list (lambda () (push 'post log))))) (self-insert-command 0 ?a)) (print (nreverse log))))

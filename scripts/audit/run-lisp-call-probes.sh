@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# Run each probe in PROBE_DIR on GNU Emacs and on Neomacs, and print both
-# results.  Usage: run-lisp-call-probes.sh GNU_EMACS NEOMACS PROBE_DIR
+# Run the probes of docs/audit/gnu-c-calls-into-lisp-probes.el on GNU Emacs and
+# on Neomacs, and print both results.
 #
-# A probe is one Elisp form file (docs/audit/gnu-c-calls-into-lisp-probes/).
-# Each runs under `-Q --batch` with lexical-binding, stdin from /dev/null,
-# and a 30 second kill timeout.  The last three output lines are kept,
-# minus backtraces and the missing lexical-binding cookie warning.
+# Usage: run-lisp-call-probes.sh GNU_EMACS NEOMACS PROBES.el [ID...]
+#
+# Each probe is the form under a `;;; probe: ID' line.  It runs under
+# `-Q --batch' with lexical-binding, stdin from /dev/null, and a 30 second
+# kill timeout.  The last three output lines are kept, minus backtraces and
+# the missing lexical-binding cookie warning.  With IDs, only those probes run.
 set -euo pipefail
-if [ $# -ne 3 ]; then
-  echo "usage: $0 GNU_EMACS NEOMACS PROBE_DIR" >&2
+if [ $# -lt 3 ]; then
+  echo "usage: $0 GNU_EMACS NEOMACS PROBES.el [ID...]" >&2
   exit 2
 fi
-gnu=$1 neo=$2 dir=$(cd "$3" && pwd)
+gnu=$1 neo=$2 probes=$3
+shift 3
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+awk -v dir="$dir" '/^;;; probe: / { out = dir "/" $3 ".el"; next } out { print > out }' "$probes"
 
 run() {
   local emacs=$1 file=$2
@@ -24,8 +30,10 @@ run() {
 }
 
 for file in "$dir"/*.el; do
+  id=$(basename "$file" .el)
+  if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$id"; then continue; fi
   g=$(run "$gnu" "$file")
   n=$(run "$neo" "$file")
   if [ "$g" = "$n" ]; then verdict=SAME; else verdict=DIFF; fi
-  printf '%s %s\n  GNU: %s\n  NEO: %s\n' "$verdict" "$(basename "$file")" "$g" "$n"
+  printf '%s %s\n  GNU: %s\n  NEO: %s\n' "$verdict" "$id" "$g" "$n"
 done

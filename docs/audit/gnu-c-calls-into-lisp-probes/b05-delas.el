@@ -1,1 +1,0 @@
-(let ((f (make-temp-file "kbas")) calls) (advice-add 'yes-or-no-p :override (lambda (&rest _) t)) (advice-add 'delete-auto-save-file-if-necessary :override (lambda (&rest _) (push 'del calls))) (setq kill-buffer-delete-auto-save-files t) (with-current-buffer (find-file-noselect f) (insert "x") (do-auto-save t) (kill-buffer)) (print calls))

@@ -1,1 +1,0 @@
-(print (with-temp-buffer (buffer-enable-undo) (let ((orig (symbol-function 'undo-auto--undoable-change))) (fmakunbound 'undo-auto--undoable-change) (prog1 (condition-case e (progn (insert "x") 'ok) (error e)) (fset 'undo-auto--undoable-change orig)))))

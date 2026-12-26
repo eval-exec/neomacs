@@ -1,1 +1,0 @@
-(let (calls) (advice-add 'get-scratch-buffer-create :around (lambda (f) (push 'g calls) (funcall f))) (set-buffer (get-buffer-create "probe")) (kill-buffer "*scratch*") (let ((message-log-max nil)) (kill-buffer "*Messages*")) (other-buffer (current-buffer)) (print (list (and calls t) (and (get-buffer "*scratch*") (with-current-buffer "*scratch*" major-mode)))))

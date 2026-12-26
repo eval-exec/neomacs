@@ -1,1 +1,0 @@
-(progn (fset 'deactivate-mark (lambda (&rest _) (error "boom"))) (global-set-key [f5] (lambda () (interactive) (set-mark (point)) (setq deactivate-mark t))) (execute-kbd-macro [f5]) (message "survived"))

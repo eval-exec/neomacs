@@ -1,1 +1,0 @@
-(let ((src (make-temp-file "rfsrc" t)) (dst (format "/dev/shm/rfdst-%d" (emacs-pid))) calls) (advice-add 'copy-directory :before (lambda (&rest _) (push 'copy calls))) (advice-add 'delete-directory :before (lambda (&rest _) (push 'del calls))) (rename-file src dst) (print (nreverse calls)) (delete-directory dst t))

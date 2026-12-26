@@ -1,1 +1,0 @@
-(with-temp-buffer (insert "(a b)") (setq-local parse-sexp-lookup-properties t) (setq-local syntax-propertize-function #'ignore) (fset 'internal--syntax-propertize (lambda (_p) (error "boom"))) (goto-char 1) (print (condition-case e (scan-lists 1 1 0) (error e))))

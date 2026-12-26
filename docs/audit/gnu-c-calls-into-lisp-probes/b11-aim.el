@@ -1,1 +1,0 @@
-(let (calls) (advice-add 'activate-input-method :override (lambda (im) (push im calls))) (global-set-key [f5] (lambda () (interactive) (with-temp-buffer (setq current-input-method "probe-im") (read-from-minibuffer "x: " nil nil nil nil nil t)))) (execute-kbd-macro [f5 ?a return]) (print calls))

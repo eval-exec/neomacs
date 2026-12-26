@@ -1,1 +1,0 @@
-(print (progn (split-window) (let* ((log nil) (other-window-scroll-buffer (get-buffer-create "osb"))) (advice-add 'display-buffer :before (lambda (&rest a) (push (cdr a) log))) (list (window-buffer (other-window-for-scrolling)) log))))
