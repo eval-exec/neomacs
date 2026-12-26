@@ -357,6 +357,16 @@ pub(crate) enum NavigationCommitKind {
     Reload,
 }
 
+/// Native back/forward boundary hints observed from the browser after a
+/// navigation commits, used to disambiguate repeated URLs on page-initiated
+/// history traversals when the platform has no native history-list API.
+#[cfg(any(test, target_os = "windows"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HistoryBounds {
+    pub(crate) can_go_back: Option<bool>,
+    pub(crate) can_go_forward: Option<bool>,
+}
+
 /// Track linear session history for backends (such as Windows WebView2) that
 /// expose navigation/title callbacks and `GoBack`/`GoForward`/`history.go`
 /// without a native back-forward list inspection API.
@@ -384,29 +394,25 @@ impl SessionHistoryTracker {
         self.pending_relative = valid.then_some(offset);
     }
 
+    /// Clear any unconsumed host-initiated relative traversal (called when a
+    /// navigation is stopped or superseded by an explicit new navigation).
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn clear_pending_relative(&mut self) {
+        self.pending_relative = None;
+    }
+
     /// Update the tracker when the view commits a navigation to `(uri, title)`.
     pub(crate) fn record_navigation_commit(
         &mut self,
         uri: String,
         title: String,
         kind: NavigationCommitKind,
+        bounds: HistoryBounds,
     ) {
         if uri.is_empty() {
             return;
         }
         let pending = self.pending_relative.take();
-        if let Some(delta) = pending
-            && let Some(cur) = self.cursor
-            && let Some(target) = cur.checked_add_signed(delta)
-            && target < self.entries.len()
-        {
-            self.cursor = Some(target);
-            self.entries[target].uri = uri;
-            if !title.is_empty() {
-                self.entries[target].title = title;
-            }
-            return;
-        }
         match kind {
             NavigationCommitKind::Reload => {
                 if let Some(cur) = self.cursor {
@@ -418,27 +424,48 @@ impl SessionHistoryTracker {
                 }
             }
             NavigationCommitKind::BackOrForward => {
+                if let Some(delta) = pending
+                    && let Some(cur) = self.cursor
+                    && let Some(target) = cur.checked_add_signed(delta)
+                    && target < self.entries.len()
+                {
+                    self.cursor = Some(target);
+                    self.entries[target].uri = uri;
+                    if !title.is_empty() {
+                        self.entries[target].title = title;
+                    }
+                    return;
+                }
                 if let Some(cur) = self.cursor {
-                    // Prefer the nearest matching entry in back or forward history
-                    // when the page or browser initiated `history.back()`/`forward()`.
-                    let back_match = self.entries[..cur].iter().rposition(|item| item.uri == uri);
-                    let forward_match = self.entries[cur + 1..]
-                        .iter()
-                        .position(|item| item.uri == uri)
-                        .map(|offset| cur + 1 + offset);
-                    let matched = match (back_match, forward_match) {
-                        (Some(b), Some(f)) => {
-                            if cur - b <= f - cur {
-                                Some(b)
-                            } else {
-                                Some(f)
+                    let target = if bounds.can_go_back == Some(false)
+                        && self.entries.first().is_some_and(|item| item.uri == uri)
+                    {
+                        Some(0)
+                    } else if bounds.can_go_forward == Some(false)
+                        && self.entries.last().is_some_and(|item| item.uri == uri)
+                    {
+                        Some(self.entries.len() - 1)
+                    } else {
+                        let back_match =
+                            self.entries[..cur].iter().rposition(|item| item.uri == uri);
+                        let forward_match = self.entries[cur + 1..]
+                            .iter()
+                            .position(|item| item.uri == uri)
+                            .map(|offset| cur + 1 + offset);
+                        match (back_match, forward_match) {
+                            (Some(b), Some(f)) => {
+                                if cur - b <= f - cur {
+                                    Some(b)
+                                } else {
+                                    Some(f)
+                                }
                             }
+                            (Some(b), None) => Some(b),
+                            (None, Some(f)) => Some(f),
+                            (None, None) => None,
                         }
-                        (Some(b), None) => Some(b),
-                        (None, Some(f)) => Some(f),
-                        (None, None) => None,
                     };
-                    if let Some(target) = matched {
+                    if let Some(target) = target {
                         self.cursor = Some(target);
                         if !title.is_empty() {
                             self.entries[target].title = title;
@@ -587,7 +614,8 @@ var ok=el.dispatchEvent(kd);\
 if(ok){{\
 var txt={text_json};\
 var isInput=(el.tagName==='INPUT'),isTA=(el.tagName==='TEXTAREA'),isText=(isInput||isTA);\
-var editable=(isText||el.isContentEditable);\
+var locked=!!(el.readOnly||el.disabled);\
+var editable=((isText&&!locked)||el.isContentEditable);\
 function prevChar(v,i){{if(i<=0)return 0;var c=v.charCodeAt(i-1);if(i>=2&&c>=0xDC00&&c<=0xDFFF&&v.charCodeAt(i-2)>=0xD800&&v.charCodeAt(i-2)<=0xDBFF)return i-2;return i-1;}}\
 function nextChar(v,i){{if(i>=v.length)return v.length;var c=v.charCodeAt(i);if(i+1<v.length&&c>=0xD800&&c<=0xDBFF&&v.charCodeAt(i+1)>=0xDC00&&v.charCodeAt(i+1)<=0xDFFF)return i+2;return i+1;}}\
 if(k==='Tab'&&!ct&&!al&&!mt){{\
@@ -597,7 +625,7 @@ var list=all.filter(function(n){{if(n.closest&&n.closest('[hidden]'))return fals
 if(list.length){{var idx=list.indexOf(el),step=sh?-1:1;if(idx<0)idx=sh?0:list.length-1;for(var tries=0;tries<list.length;tries++){{idx=(idx+step+list.length)%list.length;var cand=list[idx];cand.focus();if(document.activeElement===cand)break;}}}}\
 }}else if(k==='Enter'&&!ct&&!al&&!mt){{\
 if(isInput){{var it=(el.type||'text').toLowerCase();if(it==='button'||it==='reset'||it==='submit'||it==='checkbox'||it==='radio'||it==='file'||it==='image'){{el.click();}}else if(el.form){{if(el.form.requestSubmit)el.form.requestSubmit();else el.form.submit();}}}}\
-else if(isTA){{var s=el.selectionStart??el.value.length,e=el.selectionEnd??el.value.length;el.value=el.value.slice(0,s)+'\\n'+el.value.slice(e);el.selectionStart=el.selectionEnd=s+1;el.dispatchEvent(new Event('input',{{bubbles:true}}));}}\
+else if(isTA){{if(!locked){{var s=el.selectionStart??el.value.length,e=el.selectionEnd??el.value.length;el.value=el.value.slice(0,s)+'\\n'+el.value.slice(e);el.selectionStart=el.selectionEnd=s+1;el.dispatchEvent(new Event('input',{{bubbles:true}}));}}}}\
 else if(el.isContentEditable){{document.execCommand('insertLineBreak',false,null);}}\
 else if(typeof el.click==='function'){{el.click();}}\
 }}else if(editable&&txt!==null&&!ct&&!al&&!mt){{\

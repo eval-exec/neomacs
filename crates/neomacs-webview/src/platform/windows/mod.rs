@@ -28,9 +28,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
-    BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, NavigationCommitKind,
-    NavigationMilestone, Platform, PlatformCreateRequest, PlatformPresentation, PlatformUpdate,
-    SessionHistoryTracker, build_js_synthetic_key, build_js_window_find,
+    BackendEvent, CreateOutcome, HistoryBounds, HostRegistration, MissingPrerequisites,
+    NavigationCommitKind, NavigationMilestone, Platform, PlatformCreateRequest,
+    PlatformPresentation, PlatformUpdate, SessionHistoryTracker, build_js_synthetic_key,
+    build_js_window_find,
 };
 use crate::{
     BrowsingRelationship, ButtonState, FindAction, FocusIntent, HistoryAction, HostWindowId,
@@ -295,7 +296,8 @@ impl WindowsWebView {
         Ok(view)
     }
 
-    fn update_navigation(&self, target: &NavigationTarget) -> Result<(), String> {
+    fn update_navigation(&mut self, target: &NavigationTarget) -> Result<(), String> {
+        self.history.clear_pending_relative();
         match target {
             NavigationTarget::Uri(uri) => unsafe {
                 self.core.Navigate(&HSTRING::from(uri))
@@ -350,7 +352,8 @@ impl WindowsWebView {
         .map_err(|error| format!("WebView2 history operation failed: {error}"))
     }
 
-    fn stop_loading(&self) -> Result<(), String> {
+    fn stop_loading(&mut self) -> Result<(), String> {
+        self.history.clear_pending_relative();
         unsafe { self.core.Stop() }
             .map_err(|error| format!("WebView2 stop loading failed: {error}"))
     }
@@ -594,12 +597,27 @@ impl WindowsWebView {
                     uri: uri.clone(),
                 });
             }
-            if uri_changed || (finished_navigation && self.last_history.current.is_none()) {
+            if uri_changed || finished_navigation {
                 let commit_kind = self
                     .last_navigation_kind
                     .replace(NavigationCommitKind::NewDocument);
-                self.history
-                    .record_navigation_commit(uri, self.title.clone(), commit_kind);
+                let mut raw_back = windows::Win32::Foundation::BOOL(0);
+                let can_go_back = unsafe { self.core.CanGoBack(&mut raw_back) }
+                    .ok()
+                    .map(|()| raw_back.as_bool());
+                let mut raw_forward = windows::Win32::Foundation::BOOL(0);
+                let can_go_forward = unsafe { self.core.CanGoForward(&mut raw_forward) }
+                    .ok()
+                    .map(|()| raw_forward.as_bool());
+                self.history.record_navigation_commit(
+                    uri,
+                    self.title.clone(),
+                    commit_kind,
+                    HistoryBounds {
+                        can_go_back,
+                        can_go_forward,
+                    },
+                );
                 committed_navigation = true;
             }
         }

@@ -933,6 +933,8 @@ fn zoom_delta_history_snapshot_and_js_helpers_enforce_invariants() {
     assert!(enter_js.contains(r#"var k="Enter""#));
     assert!(enter_js.contains("requestSubmit"));
     assert!(enter_js.contains("it==='button'"));
+    assert!(enter_js.contains("el.readOnly||el.disabled"));
+    assert!(enter_js.contains("else if(isTA){if(!locked){"));
 }
 
 #[test]
@@ -973,12 +975,6 @@ fn early_stop_zoom_and_find_converge_when_view_becomes_ready() {
             },
         })
         .unwrap();
-    system
-        .command(WebViewCommand::Find {
-            id: waiting_id,
-            action: FindAction::Next,
-        })
-        .unwrap();
     let queued_key = SyntheticKeyPress {
         key_value: 0xff51,
         modifiers: WebViewModifiers::empty(),
@@ -987,6 +983,12 @@ fn early_stop_zoom_and_find_converge_when_view_becomes_ready() {
         .command(WebViewCommand::SyntheticKeyPress {
             id: waiting_id,
             key: queued_key,
+        })
+        .unwrap();
+    system
+        .command(WebViewCommand::Find {
+            id: waiting_id,
+            action: FindAction::Next,
         })
         .unwrap();
 
@@ -1002,8 +1004,8 @@ fn early_stop_zoom_and_find_converge_when_view_becomes_ready() {
                 query: "hello".to_owned(),
                 options: WebFindOptions::CASE_INSENSITIVE,
             }),
-            FakeUpdate::Find(FindAction::Next),
             FakeUpdate::SyntheticKeyPress(queued_key),
+            FakeUpdate::Find(FindAction::Next),
         ]
     );
 
@@ -1048,9 +1050,10 @@ fn early_stop_zoom_and_find_converge_when_view_becomes_ready() {
 
 #[test]
 fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
-    use crate::backend::{NavigationCommitKind, SessionHistoryTracker};
+    use crate::backend::{HistoryBounds, NavigationCommitKind, SessionHistoryTracker};
     use crate::{WebHistoryItem, WebHistorySnapshot};
 
+    let no_bounds = HistoryBounds::default();
     let mut tracker = SessionHistoryTracker::default();
     assert_eq!(tracker.snapshot(), WebHistorySnapshot::default());
 
@@ -1058,16 +1061,19 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://one.example/".to_owned(),
         "One".to_owned(),
         NavigationCommitKind::NewDocument,
+        no_bounds,
     );
     tracker.record_navigation_commit(
         "https://two.example/".to_owned(),
         "Two".to_owned(),
         NavigationCommitKind::NewDocument,
+        no_bounds,
     );
     tracker.record_navigation_commit(
         "https://three.example/".to_owned(),
         "".to_owned(),
         NavigationCommitKind::NewDocument,
+        no_bounds,
     );
     tracker.record_title_change("Three".to_owned());
     assert_eq!(
@@ -1097,6 +1103,7 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://one.example/".to_owned(),
         "One".to_owned(),
         NavigationCommitKind::BackOrForward,
+        no_bounds,
     );
     assert_eq!(
         tracker.snapshot(),
@@ -1124,6 +1131,7 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://four.example/".to_owned(),
         "Four".to_owned(),
         NavigationCommitKind::NewDocument,
+        no_bounds,
     );
     assert_eq!(
         tracker.snapshot(),
@@ -1146,6 +1154,7 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://one.example/".to_owned(),
         "One again".to_owned(),
         NavigationCommitKind::NewDocument,
+        no_bounds,
     );
     assert_eq!(
         tracker.snapshot(),
@@ -1168,53 +1177,49 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         }
     );
 
-    // Page-initiated `history.back()` (`NavigationCommitKind::BackOrForward`
-    // without a prior `record_relative_navigation`) moves backward and keeps
-    // forward history intact.
+    // A canceled relative traversal followed by a NewDocument must NOT consume
+    // the stale offset into an earlier slot.
+    tracker.record_relative_navigation(-1);
     tracker.record_navigation_commit(
-        "https://four.example/".to_owned(),
-        "Four".to_owned(),
-        NavigationCommitKind::BackOrForward,
+        "https://five.example/".to_owned(),
+        "Five".to_owned(),
+        NavigationCommitKind::NewDocument,
+        no_bounds,
     );
     assert_eq!(
-        tracker.snapshot(),
-        WebHistorySnapshot {
-            back: vec![WebHistoryItem {
-                title: "One".to_owned(),
-                uri: "https://one.example/".to_owned(),
-            }],
-            current: Some(WebHistoryItem {
-                title: "Four".to_owned(),
-                uri: "https://four.example/".to_owned(),
-            }),
-            forward: vec![WebHistoryItem {
-                title: "One again".to_owned(),
-                uri: "https://one.example/".to_owned(),
-            }],
-        }
+        tracker.snapshot().current.as_ref().unwrap().uri,
+        "https://five.example/"
     );
+    assert_eq!(tracker.snapshot().back.len(), 3);
+
+    // Page-initiated `history.go(-3)` to the first "One" with `can_go_back=false`
+    // lands on index 0 rather than the repeated second "One".
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One".to_owned(),
+        NavigationCommitKind::BackOrForward,
+        HistoryBounds {
+            can_go_back: Some(false),
+            can_go_forward: Some(true),
+        },
+    );
+    assert!(tracker.snapshot().back.is_empty());
+    assert_eq!(tracker.snapshot().forward.len(), 3);
 
     // Reloading updates the current entry without altering back/forward lists.
     tracker.record_navigation_commit(
-        "https://four.example/".to_owned(),
-        "Four reloaded".to_owned(),
+        "https://one.example/".to_owned(),
+        "One reloaded".to_owned(),
         NavigationCommitKind::Reload,
+        no_bounds,
     );
     assert_eq!(
-        tracker.snapshot(),
-        WebHistorySnapshot {
-            back: vec![WebHistoryItem {
-                title: "One".to_owned(),
-                uri: "https://one.example/".to_owned(),
-            }],
-            current: Some(WebHistoryItem {
-                title: "Four reloaded".to_owned(),
-                uri: "https://four.example/".to_owned(),
-            }),
-            forward: vec![WebHistoryItem {
-                title: "One again".to_owned(),
-                uri: "https://one.example/".to_owned(),
-            }],
-        }
+        tracker.snapshot().current,
+        Some(WebHistoryItem {
+            title: "One reloaded".to_owned(),
+            uri: "https://one.example/".to_owned(),
+        })
     );
+    assert!(tracker.snapshot().back.is_empty());
+    assert_eq!(tracker.snapshot().forward.len(), 3);
 }

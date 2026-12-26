@@ -19,45 +19,53 @@ use crate::{
     WebViewWake, ZoomDelta,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PendingReadyAction {
+    AdjustZoom(ZoomDelta),
+    Find(FindAction),
+    SyntheticKeyPress(SyntheticKeyPress),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct PendingReadyActions {
     /// Whether `StopLoading` was requested while native creation was in flight
     /// for a submitted initial navigation.
     stop_submitted_navigation: bool,
-    /// Ordered finite zoom deltas queued before the view reached `Ready`,
-    /// replayed individually so backend clamping matches ready-state calls.
-    zoom_deltas: Vec<ZoomDelta>,
-    /// Ordered find actions queued before the view reached `Ready`.
-    find_actions: Vec<FindAction>,
-    /// Ordered synthetic key presses queued before the view reached `Ready`.
-    synthetic_keys: Vec<SyntheticKeyPress>,
+    /// Ordered page actions (zoom, find, synthetic keys) queued before the
+    /// view reached `Ready`, replayed in exact issue order.
+    actions: Vec<PendingReadyAction>,
 }
 
 impl PendingReadyActions {
     fn clear(&mut self) {
         self.stop_submitted_navigation = false;
-        self.zoom_deltas.clear();
-        self.find_actions.clear();
-        self.synthetic_keys.clear();
+        self.actions.clear();
     }
 
     fn queue_zoom_delta(&mut self, delta: ZoomDelta) {
-        self.zoom_deltas.push(delta);
+        self.actions.push(PendingReadyAction::AdjustZoom(delta));
     }
 
     fn queue_find(&mut self, action: FindAction) {
         match action {
             FindAction::Search { .. } => {
-                self.find_actions.clear();
-                self.find_actions.push(action);
+                self.actions
+                    .retain(|queued| !matches!(queued, PendingReadyAction::Find(_)));
+                self.actions.push(PendingReadyAction::Find(action));
             }
             FindAction::Finish => {
-                self.find_actions.clear();
+                self.actions
+                    .retain(|queued| !matches!(queued, PendingReadyAction::Find(_)));
             }
             FindAction::Next | FindAction::Previous => {
-                self.find_actions.push(action);
+                self.actions.push(PendingReadyAction::Find(action));
             }
         }
+    }
+
+    fn queue_synthetic_key(&mut self, key: SyntheticKeyPress) {
+        self.actions
+            .push(PendingReadyAction::SyntheticKeyPress(key));
     }
 }
 
@@ -107,7 +115,7 @@ impl DesiredWebView {
     }
 
     fn queue_synthetic_key(&mut self, key: SyntheticKeyPress) {
-        self.pending.synthetic_keys.push(key);
+        self.pending.queue_synthetic_key(key);
     }
 
     fn clear_pending_ready_actions(&mut self) {
@@ -555,22 +563,32 @@ impl<P: Platform> WebViewSystemImpl<P> {
                 .update(view, PlatformUpdate::Navigation(target))
                 .map_err(|error| format!("failed to apply latest navigation to {id:?}: {error}"))?;
         }
-        for &delta in &desired.pending.zoom_deltas {
-            self.platform
-                .update(view, PlatformUpdate::AdjustZoom(delta))
-                .map_err(|error| format!("failed to apply pending zoom to {id:?}: {error}"))?;
-        }
-        for action in &desired.pending.find_actions {
-            self.platform
-                .update(view, PlatformUpdate::Find(action))
-                .map_err(|error| format!("failed to apply pending find to {id:?}: {error}"))?;
-        }
-        for &key in &desired.pending.synthetic_keys {
-            self.platform
-                .update(view, PlatformUpdate::SyntheticKeyPress(key))
-                .map_err(|error| {
-                    format!("failed to apply pending synthetic key press to {id:?}: {error}")
-                })?;
+        for action in &desired.pending.actions {
+            match action {
+                PendingReadyAction::AdjustZoom(delta) => {
+                    self.platform
+                        .update(view, PlatformUpdate::AdjustZoom(*delta))
+                        .map_err(|error| {
+                            format!("failed to apply pending zoom to {id:?}: {error}")
+                        })?;
+                }
+                PendingReadyAction::Find(find) => {
+                    self.platform
+                        .update(view, PlatformUpdate::Find(find))
+                        .map_err(|error| {
+                            format!("failed to apply pending find to {id:?}: {error}")
+                        })?;
+                }
+                PendingReadyAction::SyntheticKeyPress(key) => {
+                    self.platform
+                        .update(view, PlatformUpdate::SyntheticKeyPress(*key))
+                        .map_err(|error| {
+                            format!(
+                                "failed to apply pending synthetic key press to {id:?}: {error}"
+                            )
+                        })?;
+                }
+            }
         }
         Ok(())
     }
