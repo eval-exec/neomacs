@@ -835,15 +835,24 @@ SELECTION is a symbol like `CLIPBOARD', `PRIMARY', or a named selection."
   "Call the native Neomacs selection backend."
   (neo--gui-backend-set-selection selection value))
 
+(defun neo--normalize-query-selection (selection)
+  "Normalize SELECTION for `selection-owner-p' and `selection-exists-p'.
+Mirrors GNU `xselect.c', `pgtkselect.c', and `nsselect.m': nil stands for
+`PRIMARY' and t stands for `SECONDARY'."
+  (cond
+   ((null selection) 'PRIMARY)
+   ((eq selection t) 'SECONDARY)
+   (t selection)))
+
 (defun neo--gui-backend-selection-owner-p (selection)
   "Return non-nil if this Emacs owns SELECTION on the Neomacs display.
-nil means PRIMARY, as in GNU.  Local ownership follows GNU pgtk's local
-selection alist; the native backend supplies the authoritative answer when
-it can observe owners (Wayland PRIMARY, foreign takeovers)."
+nil means PRIMARY and t means SECONDARY, as in GNU.  Local ownership follows
+GNU pgtk's local selection alist; the native backend supplies the authoritative
+answer when it can observe owners (Wayland PRIMARY, foreign takeovers)."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-get-clipboard-data))
       (w32--selection-owner-p selection)
-    (let ((selection (or selection 'PRIMARY)))
+    (let ((selection (neo--normalize-query-selection selection)))
       (if (fboundp 'neomacs-selection-owner)
           (eq (neomacs-selection-owner selection) 'this-process)
         (and (assq selection neo--local-selection-alist) t)))))
@@ -961,11 +970,12 @@ non-text MIME data raw)."
   (neo--gui-backend-get-selection selection-symbol target-type _time-stamp _terminal))
 
 (defun neo--gui-backend-selection-exists-p (selection)
-  "Return non-nil if SELECTION has an owner or offer on the Neomacs display."
+  "Return non-nil if SELECTION has an owner or offer on the Neomacs display.
+nil means PRIMARY and t means SECONDARY, as in GNU."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-selection-exists-p))
       (w32-selection-exists-p selection)
-    (let* ((selection (or selection 'PRIMARY))
+    (let* ((selection (neo--normalize-query-selection selection))
            (owner-available (fboundp 'neomacs-selection-owner))
            (owner (and owner-available (neomacs-selection-owner selection))))
       (cond

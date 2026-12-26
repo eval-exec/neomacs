@@ -1422,11 +1422,12 @@ pub(super) struct RenderApp {
     pub(super) wayland_selections: crate::clipboard::wayland_selection::WaylandSelectionState<
         winit::platform::wayland::SelectionToken,
     >,
-    /// PRIMARY stand-in for compositors that advertise no primary-selection
-    /// protocol (for example Weston), matching GTK3 / GNU `pgtkselect.c` on
-    /// the same compositor.
+    /// Process-local selections on Wayland for slots the compositor does not
+    /// expose natively (`SECONDARY`, custom named selections, and `PRIMARY` on
+    /// compositors without `zwp_primary_selection_v1` such as Weston), matching
+    /// GTK3 / GNU `pgtkselect.c` on Wayland.
     #[cfg(target_os = "linux")]
-    pub(super) wayland_private_primary: crate::clipboard::PrivateSelection,
+    pub(super) wayland_private_selections: crate::clipboard::PrivateSelectionStore,
 
     pub(super) gpu: Option<RenderGpuContext>,
     pub(super) gpu_startup: Option<super::gpu_startup::PendingGpuAttempt>,
@@ -1710,7 +1711,7 @@ impl RenderApp {
             #[cfg(target_os = "linux")]
             wayland_selections: Default::default(),
             #[cfg(target_os = "linux")]
-            wayland_private_primary: Default::default(),
+            wayland_private_selections: Default::default(),
             gpu: None,
             gpu_startup: None,
             gpu_prelude: None,

@@ -5,11 +5,13 @@
 //!   worker, or `arboard` fallback.
 //! - macOS (`clipboard/platform/macos.rs`): native `NSPasteboard` backend and
 //!   cloneable `ClipboardSender` for AppKit's `menuNeedsUpdate:`.
-//! - Windows (`clipboard/platform/windows.rs`): `WindowsClipboard` (`PRIMARY`
-//!   in process-local state; `CLIPBOARD` owned exclusively by `w32select`,
-//!   with no `arboard` dependency).
+//! - Windows (`clipboard/platform/windows.rs`): `WindowsClipboard`
+//!   (`PRIMARY`, `SECONDARY`, and named selections in process-local state;
+//!   `CLIPBOARD` owned exclusively by `w32select`, with no `arboard`
+//!   dependency).
 //! - Other Unix (`clipboard/platform/unix_fallback.rs`): `arboard` for
-//!   `CLIPBOARD` and process-local `PrivateSelection` for `PRIMARY`.
+//!   `CLIPBOARD` and process-local `PrivateSelectionStore` for `PRIMARY`,
+//!   `SECONDARY`, and named selections.
 
 use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
 use crossbeam_channel::{Receiver, Sender};
@@ -24,8 +26,10 @@ use winit::event_loop::OwnedDisplayHandle;
 #[cfg(any(not(target_os = "macos"), test))]
 #[path = "clipboard/private_selection.rs"]
 mod private_selection;
+#[cfg(test)]
+pub(crate) use private_selection::PrivateSelection;
 #[cfg(any(target_os = "linux", test))]
-pub(crate) use private_selection::{PrivateSelection, local_value_from_entry};
+pub(crate) use private_selection::{PrivateSelectionStore, local_value_from_entry};
 
 #[cfg(all(unix, not(target_os = "macos")))]
 #[path = "clipboard/text_policy.rs"]

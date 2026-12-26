@@ -8774,6 +8774,40 @@ fn neomacs_selection_primitives_round_trip_text_and_binary_targets() {
 }
 
 #[test]
+fn neo_secondary_selection_round_trip_and_t_alias_match_gnu() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil))
+            (gui-set-selection 'SECONDARY "sec-hello")
+            (let* ((got (gui-get-selection 'SECONDARY))
+                   (owner-sec (gui-backend-selection-owner-p 'SECONDARY))
+                   (owner-t (gui-backend-selection-owner-p t))
+                   (exists-sec (gui-backend-selection-exists-p 'SECONDARY))
+                   (exists-t (gui-backend-selection-exists-p t))
+                   (_ (gui-set-selection 'SECONDARY nil))
+                   (after-got (gui-get-selection 'SECONDARY))
+                   (after-owner-t (gui-backend-selection-owner-p t))
+                   (after-exists-t (gui-backend-selection-exists-p t)))
+              (list got owner-sec owner-t exists-sec exists-t
+                    after-got after-owner-t after-exists-t))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(\"sec-hello\" t t t t nil nil nil)");
+}
+
+#[test]
 fn neo_selection_generation_rejects_stale_loss_and_refresh() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
