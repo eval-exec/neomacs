@@ -1965,6 +1965,140 @@ fn func_arity_autoload_object_signals_wrong_type_argument_symbolp() {
     }
 }
 
+#[test]
+fn func_arity_loads_autoloaded_function_macro_and_alias_symbols() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let dir = tempfile::tempdir().expect("tempdir for autoload test");
+    let el_path = dir.path().join("vm-func-arity-auto.el");
+    std::fs::write(
+        &el_path,
+        "(fset 'vm-func-arity-auto-fn '(lambda (a &optional b) (list a b)))\n\
+         (fset 'vm-func-arity-auto-mac '(macro lambda (x &rest xs) (cons x xs)))\n",
+    )
+    .expect("write autoload test elisp");
+
+    ctx.set_variable(
+        "load-path",
+        Value::list(vec![Value::string(dir.path().to_str().unwrap())]),
+    );
+
+    let fn_sym = Value::symbol("vm-func-arity-auto-fn");
+    let alias_sym = Value::symbol("vm-func-arity-auto-alias");
+    let mac_sym = Value::symbol("vm-func-arity-auto-mac");
+
+    crate::emacs_core::autoload::builtin_autoload(
+        &mut ctx,
+        &[fn_sym, Value::string("vm-func-arity-auto")],
+    )
+    .expect("register function autoload");
+    crate::emacs_core::builtins::symbols::builtin_fset(&mut ctx, &[alias_sym, fn_sym])
+        .expect("register alias to autoloaded function");
+    crate::emacs_core::autoload::builtin_autoload(
+        &mut ctx,
+        &[
+            mac_sym,
+            Value::string("vm-func-arity-auto"),
+            Value::NIL,
+            Value::NIL,
+            Value::symbol("macro"),
+        ],
+    )
+    .expect("register macro autoload");
+
+    let alias_arity =
+        crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, alias_sym)
+            .expect("alias to autoloaded function");
+    assert_eq!(alias_arity.cons_car(), Value::fixnum(1));
+    assert_eq!(alias_arity.cons_cdr(), Value::fixnum(2));
+
+    let mac_arity = crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, mac_sym)
+        .expect("autoloaded macro symbol");
+    assert_eq!(mac_arity.cons_car(), Value::fixnum(1));
+    assert_eq!(mac_arity.cons_cdr(), Value::symbol("many"));
+}
+
+#[test]
+fn func_arity_resolves_uninterned_symbols_and_preserves_original_error_targets() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+
+    let uninterned_fn = Value::from_sym_id(
+        neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(Value::string(
+            "vm-uninterned-arity-fn",
+        )),
+    );
+    let lambda = make_lambda(vec!["a"], vec!["b"], None);
+    crate::emacs_core::builtins::symbols::builtin_fset(&mut ctx, &[uninterned_fn, lambda])
+        .expect("bind uninterned function cell");
+
+    let arity = crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, uninterned_fn)
+        .expect("func-arity on uninterned symbol");
+    assert_eq!(arity.cons_car(), Value::fixnum(1));
+    assert_eq!(arity.cons_cdr(), Value::fixnum(2));
+    assert!(
+        crate::emacs_core::builtins::symbols::builtin_intern_soft_2(
+            &mut ctx,
+            Value::string("vm-uninterned-arity-fn"),
+            Value::NIL,
+        )
+        .expect("intern-soft")
+        .is_nil(),
+        "func-arity must not intern uninterned symbols into obarray"
+    );
+
+    let uninterned_void = Value::from_sym_id(
+        neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(Value::string(
+            "vm-uninterned-arity-void",
+        )),
+    );
+    let void_err =
+        crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, uninterned_void)
+            .expect_err("unbound uninterned symbol must signal void-function");
+    match void_err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "void-function");
+            assert_eq!(sig.data, vec![uninterned_void]);
+        }
+        other => panic!("unexpected flow: {other:?}"),
+    }
+    assert!(
+        crate::emacs_core::builtins::symbols::builtin_intern_soft_2(
+            &mut ctx,
+            Value::string("vm-uninterned-arity-void"),
+            Value::NIL,
+        )
+        .expect("intern-soft")
+        .is_nil(),
+        "void-function on uninterned symbol must keep error datum uninterned"
+    );
+
+    let bare_macro_nil = Value::list(vec![Value::symbol("macro")]);
+    let macro_nil_err =
+        crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, bare_macro_nil)
+            .expect_err("(macro) unwraps to nil -> void-function");
+    match macro_nil_err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "void-function");
+            assert_eq!(sig.data, vec![bare_macro_nil]);
+        }
+        other => panic!("unexpected flow: {other:?}"),
+    }
+
+    let bad_sym = Value::symbol("vm-func-arity-invalid-target");
+    crate::emacs_core::builtins::symbols::builtin_fset(&mut ctx, &[bad_sym, Value::fixnum(42)])
+        .expect("bind symbol to non-function");
+    let invalid_err = crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, bad_sym)
+        .expect_err("symbol bound to non-function must signal invalid-function on symbol");
+    match invalid_err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "invalid-function");
+            assert_eq!(sig.data, vec![bad_sym]);
+        }
+        other => panic!("unexpected flow: {other:?}"),
+    }
+}
+
 // -- wrong arg count --
 
 #[test]

@@ -75,6 +75,10 @@ fn arity_unevalled(min: usize) -> Value {
     Value::cons(Value::fixnum(min as i64), Value::symbol(&UNEVALLED_SYMBOL))
 }
 
+pub(crate) fn unwrap_macro_cons(function: Value, symbol_mode: SymbolMode) -> Value {
+    macro_wrapper_payload(function, symbol_mode).unwrap_or(function)
+}
+
 fn macro_wrapper_payload(function: Value, symbol_mode: SymbolMode) -> Option<Value> {
     if function.is_cons()
         && function.cons_car().as_symbol_id(symbol_mode) == Some(MACRO_SYMBOL.id())
@@ -129,18 +133,6 @@ fn lambda_arity_from_cons(function: Value, symbol_mode: SymbolMode) -> EvalResul
         return Err(signal(LispCondition::InvalidFunction, vec![function]));
     }
     lambda_arity_from_arglist(function, syms_left.cons_car(), symbol_mode)
-}
-
-pub(crate) fn dispatch_subr_arity_value(name: &str) -> Value {
-    let sym_id = intern(name);
-    let Some(entry) = super::eval::lookup_global_subr_entry(sym_id) else {
-        return arity_cons(0, None);
-    };
-    if entry.dispatch_kind == SubrDispatchKind::SpecialForm {
-        arity_unevalled(entry.min_args as usize)
-    } else {
-        arity_cons(entry.min_args as usize, entry.max_args.map(usize::from))
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -287,19 +279,20 @@ pub(crate) fn builtin_commandp(args: &[Value]) -> EvalResult {
 
 /// `(func-arity FUNCTION)` -- return (MIN . MAX) for any callable.
 ///
-/// Works for lambdas (reads `LambdaParams`), byte-code (reads `params`),
-/// and subrs (reads from the canonical static `SymId` registry entry).
+/// Works for symbols (including uninterned, aliased, and autoloaded symbols),
+/// lambdas (reads `LambdaParams`), byte-code (reads `params`), and subrs
+/// (reads from the canonical static `SymId` registry entry).
 pub(crate) fn builtin_func_arity_ctx(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    let symbol_mode = ctx.symbol_mode();
     expect_args("func-arity", &args, 1)?;
-    let original = args[0];
-    let function = macro_wrapper_payload(original, symbol_mode).unwrap_or(original);
-    if super::autoload::is_autoload_value(&function, symbol_mode) {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("symbolp"), function],
-        ));
-    }
+    super::builtins::symbols::builtin_func_arity_1(ctx, args[0])
+}
+
+pub(crate) fn func_arity_resolved(
+    ctx: &super::eval::Context,
+    original: Value,
+    function: Value,
+) -> EvalResult {
+    let symbol_mode = ctx.symbol_mode();
     match function.kind() {
         ValueKind::Veclike(VecLikeType::Lambda) => {
             // GNU lambda_arity reads the live formal list under SYMBOLP/EQ.

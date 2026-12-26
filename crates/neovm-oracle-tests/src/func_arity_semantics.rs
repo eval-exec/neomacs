@@ -1,11 +1,17 @@
 //! Oracle parity tests for GNU `func-arity` semantics.
 //!
 //! GNU implements `func-arity` in `src/eval.c`: it follows symbol function
-//! indirection, unwraps `(macro . FUNCTION)`, delegates subrs to `subr-arity`,
-//! parses lambda arglists directly, and signals before trying to load direct
-//! autoload conses whose FUNNAME would not be a symbol.
+//! indirection by symbol identity, unwraps `(macro . FUNCTION)`, delegates
+//! subrs to `subr-arity`, parses lambda arglists directly, and resolves
+//! autoloaded symbols via `autoload-do-load` (which rejects direct non-symbol
+//! autoload conses with `wrong-type-argument symbolp`).
 
 use crate::common::assert_oracle_parity;
+use std::path::PathBuf;
+
+fn autoload_fixture_root() -> PathBuf {
+    neomacs_infra::crate_root!().join("fixtures/autoload")
+}
 
 #[test]
 fn oracle_func_arity_lambda_and_macro_arglist_edges() {
@@ -86,4 +92,54 @@ fn oracle_func_arity_error_ordering_for_non_functions_and_autoloads() {
         r#""OK ((void-function (nil)) (invalid-function (42)) (invalid-function (\"not-a-function\")) (wrong-type-argument (symbolp (autoload \"missing-func-arity-file\" nil nil nil))))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_func_arity_autoload_uninterned_and_error_targets() {
+    let form = r#"
+(let ((u-fn (make-symbol "neomacs--oracle-fa-uninterned-fn"))
+      (u-void (make-symbol "neomacs--oracle-fa-uninterned-void")))
+  (unwind-protect
+      (progn
+        (autoload 'neovm--func-arity-autoload-fn "func-arity-autoload-probe")
+        (defalias 'neomacs--oracle-fa-autoload-alias 'neovm--func-arity-autoload-fn)
+        (autoload 'neovm--func-arity-autoload-mac
+                  "func-arity-autoload-probe" nil nil 'macro)
+        (fset u-fn (lambda (a &optional b) (list a b)))
+        (fset 'neomacs--oracle-fa-bad-cell 42)
+        (list
+         (func-arity 'neomacs--oracle-fa-autoload-alias)
+         (func-arity 'neovm--func-arity-autoload-mac)
+         (func-arity u-fn)
+         (null (intern-soft "neomacs--oracle-fa-uninterned-fn"))
+         (condition-case err
+             (func-arity u-void)
+           (void-function
+            (list 'void-eq
+                  (eq (cadr err) u-void)
+                  (null (intern-soft "neomacs--oracle-fa-uninterned-void")))))
+         (condition-case err
+             (func-arity '(macro))
+           (error (list (car err) (cdr err))))
+         (condition-case err
+             (func-arity 'neomacs--oracle-fa-bad-cell)
+           (error (list (car err) (cdr err))))))
+    (dolist (sym '(neovm--func-arity-autoload-fn
+                   neomacs--oracle-fa-autoload-alias
+                   neovm--func-arity-autoload-mac
+                   neomacs--oracle-fa-bad-cell))
+      (when (fboundp sym)
+        (fmakunbound sym)))
+    (setq features (delq 'func-arity-autoload-probe features))))
+"#;
+
+    let expect = expect_test::expect![[
+        r#""OK ((1 . 2) (1 . many) (1 . 2) t (void-eq t t) (void-function ((macro))) (invalid-function (neomacs--oracle-fa-bad-cell)))""#
+    ]];
+    crate::common::assert_oracle_parity_with_load_root_expect(
+        form,
+        &[],
+        &autoload_fixture_root(),
+        expect,
+    );
 }
