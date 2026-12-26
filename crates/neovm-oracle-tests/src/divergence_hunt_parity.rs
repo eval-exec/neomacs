@@ -1,4 +1,4 @@
-//! GNU Emacs 31.1 parity for eight valid-input divergences.
+//! GNU Emacs 31.1 parity for valid-input divergences.
 //!
 //! Each case is a deterministic `--batch -Q` form.  The checked-in
 //! expectations are GNU's printed results from the attested linux-gtk3
@@ -123,5 +123,127 @@ fn oracle_bytecode_opcode_0164_calls_interactive_p() {
   (fset 'interactive-p (lambda () 'cell))
   (funcall (make-byte-code nil "\164\207" [] 1)))"#;
     let expect = expect_test::expect![[r#""OK cell""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Frename_buffer` (`src/buffer.c:1723-1725`) calls
+/// `rename-auto-save-file` when the buffer has no visited file and an
+/// auto-save name.
+#[test]
+fn oracle_rename_buffer_calls_rename_auto_save_file() {
+    let form = r#"(let (calls)
+  (with-temp-buffer
+    (setq buffer-auto-save-file-name "/tmp/probe-ras#")
+    (advice-add 'rename-auto-save-file :override
+                (lambda () (push 'ras calls)))
+    (rename-buffer "probe-ras-2"))
+  calls)"#;
+    let expect = expect_test::expect![[r#""OK (ras)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Frename_buffer` (`src/buffer.c:1729`) calls
+/// `uniquify--rename-buffer-advice` with the requested name and UNIQUE.
+#[test]
+fn oracle_rename_buffer_calls_uniquify_advice() {
+    let form = r#"(let (calls)
+  (advice-add 'uniquify--rename-buffer-advice :before
+              (lambda (&rest a) (push a calls)))
+  (with-temp-buffer
+    (rename-buffer "probe-u"))
+  calls)"#;
+    let expect = expect_test::expect![[r#""OK ((\"probe-u\" nil))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `set_window_buffer` (`src/window.c:4475`) calls
+/// `record-window-buffer` after switching the window's buffer.
+#[test]
+fn oracle_set_window_buffer_calls_record_window_buffer() {
+    let form = r#"(let ((n 0))
+  (advice-add 'record-window-buffer :before
+              (lambda (&rest _) (setq n (1+ n))))
+  (set-window-buffer nil (get-buffer-create "rb"))
+  n)"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fkill_buffer` (`src/buffer.c:2031`) always calls
+/// `replace_buffer_in_windows`, which calls the Lisp function when it is
+/// bound (`src/window.c:3722-3727`).  `kill-buffer-quit-windows` does not
+/// skip that call.
+#[test]
+fn oracle_kill_buffer_quit_windows_still_replaces_buffer_in_windows() {
+    let form = r#"(let ((kill-buffer-quit-windows t)
+      (n 0))
+  (advice-add 'replace-buffer-in-windows :before
+              (lambda (&rest _) (setq n (1+ n))))
+  (kill-buffer (get-buffer-create "kq"))
+  n)"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdocumentation` (`src/doc.c:378-379`) calls
+/// `substitute-command-keys` even when the docstring is nil.
+#[test]
+fn oracle_documentation_nil_still_substitutes_command_keys() {
+    let form = r#"(progn
+  (defun my-nodoc () nil)
+  (let (log)
+    (fset 'substitute-command-keys
+          (lambda (s &rest _)
+            (push (list 'called s) log)
+            s))
+    (documentation 'my-nodoc)
+    log))"#;
+    let expect = expect_test::expect![[r#""OK ((called nil))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU obsolete opcode 0141 (`src/bytecode.c:940-942`, `170`) still runs
+/// `save-current-buffer`.
+#[test]
+fn oracle_bytecode_opcode_0141_saves_current_buffer() {
+    let form = r#"(with-temp-buffer
+  (let ((orig (current-buffer))
+        (other (get-buffer-create "neovm--bc-other")))
+    (eq orig
+        (funcall (make-byte-code nil "\141\300\161\210\051\160\207"
+                                 (vector other) 3)))))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `character_name_to_code` (`src/lread.c:2584-2587`) calls the
+/// current `char-from-name` cell for a `\N{NAME}` that is not `U+XXXX`.
+#[test]
+fn oracle_read_character_name_calls_char_from_name() {
+    let form = r#"(let (log)
+  (fset 'char-from-name
+        (lambda (&rest a)
+          (push a log)
+          ?Z))
+  (list (read "?\\N{NOT A REAL NAME}") log))"#;
+    let expect = expect_test::expect![[r#""OK (90 ((\"NOT A REAL NAME\" t)))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fother_buffer` (`src/buffer.c:1796-1799`) recreates `*scratch*`
+/// through `get-scratch-buffer-create`, which puts the buffer in
+/// `lisp-interaction-mode`.
+#[test]
+fn oracle_other_buffer_recreates_scratch_in_lisp_interaction_mode() {
+    let form = r#"(let ((keep (get-buffer-create "probe")))
+  (dolist (b (buffer-list))
+    (unless (or (eq b keep) (string-prefix-p " " (buffer-name b)))
+      (ignore-errors (kill-buffer b))))
+  (set-buffer keep)
+  (other-buffer keep)
+  (list (buffer-live-p (get-buffer "*scratch*"))
+        (and (get-buffer "*scratch*")
+             (buffer-local-value 'major-mode (get-buffer "*scratch*")))))"#;
+    let expect = expect_test::expect![[r#""OK (t lisp-interaction-mode)""#]];
     assert_oracle_parity_expect(form, expect);
 }
