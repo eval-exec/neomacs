@@ -29,7 +29,9 @@ macro_rules! eval_absent_layer_slots {
             use $crate::emacs_core::eval::call_interactively::CallInteractivelyPlan;
             use $crate::emacs_core::eval::data::process_state::{ChildOwnership, WaitNotifier};
             use $crate::emacs_core::eval::perf::PerfOp;
-            use $crate::emacs_core::eval::lifecycle::WindowConfigurationRestoreOptions;
+            use $crate::emacs_core::eval::lifecycle::{
+                NoelispTerminalDisconnect, WindowConfigurationRestoreOptions,
+            };
             use $crate::emacs_core::reader::{MinibufferBufferUnwind, MinibufferSessionUnwind};
             use $crate::emacs_core::eval::data::layout_input::BufferLayoutInputState;
             use neovm_edit::buffer::{BufferId, BufferManager};
@@ -408,7 +410,10 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::terminal.handle_value (no unit path: GUI MonitorsChanged input events only)");
             }
 
-            pub(crate) fn terminal_delete_noelisp(ctx: &mut Context, id: u64) -> EvalResult {
+            pub(crate) fn terminal_delete_noelisp(
+                ctx: &mut Context,
+                disconnect: NoelispTerminalDisconnect,
+            ) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER display::terminal.delete_noelisp");
             }
 

@@ -676,6 +676,7 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
         DisplayEvent::WindowClose { emacs_frame_id } => Some(KbInputEvent::WindowClose {
             emacs_frame_id: *emacs_frame_id,
         }),
+        DisplayEvent::DisplayDisconnected => Some(KbInputEvent::DisplayDisconnected),
         DisplayEvent::WindowFocus {
             focused,
             emacs_frame_id,

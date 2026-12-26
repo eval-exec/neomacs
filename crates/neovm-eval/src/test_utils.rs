@@ -418,18 +418,36 @@ mod unit_runtime {
     /// production.
     fn unit_terminal_delete_noelisp(
         ctx: &mut crate::emacs_core::eval::Context,
-        terminal_id: u64,
+        disconnect: crate::emacs_core::eval::lifecycle::NoelispTerminalDisconnect,
     ) -> neovm_value::error::EvalResult {
-        let present = ctx
-            .terminal_registry
-            .borrow()
-            .terminals
-            .contains_key(&terminal_id);
-        assert!(
-            !present,
-            "ABSENT layer: the eval unit runtime has terminal record {terminal_id}; run this test in core"
-        );
-        Ok(Value::NIL)
+        use crate::emacs_core::eval::lifecycle::NoelispTerminalDisconnect;
+        match disconnect {
+            NoelispTerminalDisconnect::Terminal {
+                terminal_id,
+                shutdown_if_last,
+            } => {
+                let present = ctx
+                    .terminal_registry
+                    .borrow()
+                    .terminals
+                    .contains_key(&terminal_id);
+                assert!(
+                    !present,
+                    "ABSENT layer: the eval unit runtime has terminal record {terminal_id}; run this test in core"
+                );
+                if unit_terminal_live_ids().len() <= 1 {
+                    let _ = ctx.shutdown_with_hooks(shutdown_if_last);
+                }
+                Ok(Value::NIL)
+            }
+            NoelispTerminalDisconnect::GraphicalDisplay { .. } => {
+                assert!(
+                    ctx.terminal_registry.borrow().terminals.is_empty(),
+                    "ABSENT layer: the eval unit runtime has terminal records; run this test in core"
+                );
+                Ok(Value::NIL)
+            }
+        }
     }
 
     /// The two exact terminal slots must REFUSE the fold the moment a terminal
@@ -454,7 +472,16 @@ mod unit_runtime {
             "unexpected live-ids panic message: {message}"
         );
         let delete = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            unit_terminal_delete_noelisp(&mut context, 7)
+            unit_terminal_delete_noelisp(
+                &mut context,
+                crate::emacs_core::eval::lifecycle::NoelispTerminalDisconnect::Terminal {
+                    terminal_id: 7,
+                    shutdown_if_last: crate::emacs_core::eval::ShutdownRequest {
+                        exit_code: 1,
+                        restart: false,
+                    },
+                },
+            )
         }));
         let payload = delete.expect_err("a terminal record must refuse the delete fold");
         let message = payload

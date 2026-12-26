@@ -5,6 +5,7 @@ use crate::emacs_core::eval::keyboard::{FatalSignal, FatalSignalShutdown};
 use crate::emacs_core::eval::{Context, ShutdownPhase, ShutdownRequest};
 use crate::emacs_core::hook_runtime::{hook_symbol_by_name, hook_value_by_id, run_hook_value};
 use crate::emacs_core::{SymId, Value};
+use neovm_display::window::DisplayFrameManagerExt;
 
 /// Lisp variable on the Context that ran the dispatch. Each Context has
 /// its own binding, so two Contexts do not share a log.
@@ -382,4 +383,277 @@ fn dying_retry_skips_the_hook_and_keeps_a_published_request() {
     assert_eq!(ctx.eval_str("n").expect("n"), Value::fixnum(0));
     assert_eq!(ctx.shutdown_phase, ShutdownPhase::Dying);
     assert_shutdown_dispatches(&ctx, 1);
+}
+
+fn daemon_context_with_graphical_terminal() -> (
+    Context,
+    crate::window::FrameId,
+    crate::window::FrameId,
+    crate::host_input::HostInputPublisher,
+) {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+
+    let mut ctx = crate::test_utils::new_context();
+    ctx.configure_daemon(Some("test-daemon".to_owned()), None);
+    let scratch = ctx.buffer_manager_mut().create_buffer("*scratch*");
+    ctx.buffer_manager_mut().set_current(scratch);
+    let initial_frame = ctx.frame_manager_mut().create_frame("F1", 80, 25, scratch);
+    if let Some(frame) = ctx.frame_manager_mut().get_mut(initial_frame) {
+        frame.initial = true;
+    }
+    crate::emacs_core::terminal::pure::ensure_terminal_runtime_owner(
+        1,
+        "initial_terminal",
+        crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
+    );
+    ctx.frame_manager_mut()
+        .move_frame_to_terminal(initial_frame, 1);
+    crate::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut ctx)
+        .expect("daemon startup retires unattached terminal 0");
+
+    let identity = GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-test")
+        .expect("valid Wayland display name");
+    ctx.initialize_graphical_terminal(identity);
+    let gui_frame = ctx.frame_manager_mut().create_frame_on_terminal(
+        "F2",
+        crate::emacs_core::terminal::pure::TERMINAL_ID,
+        80,
+        25,
+        scratch,
+    );
+    if let Some(frame) = ctx.frame_manager_mut().get_mut(gui_frame) {
+        frame.set_window_system(Some(Value::symbol("neo")));
+    }
+    ctx.frame_manager_mut().select_frame(gui_frame);
+    ctx.sync_keyboard_terminal_owner();
+
+    let publisher = crate::host_input::HostInputPublisher::install(&mut ctx);
+    (ctx, initial_frame, gui_frame, publisher)
+}
+
+#[test]
+fn display_disconnected_during_daemon_kill_emacs_hook_preserves_exit_status_and_initial_frame() {
+    // Issue #1439: daemon hook deletes graphical frames, compositor stops,
+    // DisplayDisconnected arrives during sleep-for inside kill-emacs-hook.
+    // Must NOT invoke handle-delete-frame on F1 or clobber exit status 15.
+    let (mut ctx, initial_frame, gui_frame, publisher) = daemon_context_with_graphical_terminal();
+    let _recorder = install_recording_shutdown_auto_save(&mut ctx);
+    ctx.set_variable("test-gui-frame", Value::make_frame(gui_frame.0));
+    ctx.eval_str(
+        r#"(progn
+  (setq hook-runs 0)
+  (setq delete-frame-events 0)
+  (define-key special-event-map [delete-frame]
+    (lambda (_ev) (setq delete-frame-events (1+ delete-frame-events)) (kill-emacs 0)))
+  (setq kill-emacs-hook
+        (list (lambda ()
+                (setq hook-runs (1+ hook-runs))
+                (sleep-for 0.02)))))"#,
+    )
+    .expect("install hooks");
+
+    // Delete graphical frame first (leaving empty graphical terminal + F1).
+    ctx.eval_str("(delete-frame test-gui-frame t)")
+        .expect("delete graphical frame");
+    assert_eq!(ctx.frame_manager().frame_list(), vec![initial_frame]);
+
+    publisher
+        .send(crate::keyboard::InputEvent::DisplayDisconnected)
+        .expect("publish DisplayDisconnected");
+
+    ctx.eval_str("(kill-emacs 15)")
+        .expect_err("kill-emacs unwinds with shutdown");
+    assert_eq!(
+        ctx.shutdown_request().expect("shutdown request").exit_code,
+        15,
+        "DisplayDisconnected during kill-emacs-hook must preserve outer exit code 15"
+    );
+    assert_eq!(
+        ctx.eval_str("hook-runs").expect("hook-runs"),
+        Value::fixnum(1),
+        "kill-emacs-hook must not re-enter"
+    );
+    assert_eq!(
+        ctx.eval_str("delete-frame-events")
+            .expect("delete-frame-events"),
+        Value::fixnum(0),
+        "DisplayDisconnected must not dispatch delete-frame onto F1"
+    );
+    assert!(
+        ctx.frame_manager().get(initial_frame).is_some(),
+        "daemon initial frame F1 must remain intact"
+    );
+}
+
+#[test]
+fn display_disconnected_during_daemon_kill_emacs_hook_retires_live_gui_frame_without_aborting_exit()
+{
+    // Issue #1440: daemon hook stops compositor while a graphical frame is
+    // still live. DisplayDisconnected must retire the graphical frame via
+    // noelisp, restore F1 as selected frame, and let (kill-emacs 15) finish.
+    let (mut ctx, initial_frame, gui_frame, publisher) = daemon_context_with_graphical_terminal();
+    let _recorder = install_recording_shutdown_auto_save(&mut ctx);
+    ctx.eval_str(
+        r#"(progn
+  (setq hook-runs 0)
+  (setq delete-frame-events 0)
+  (define-key special-event-map [delete-frame]
+    (lambda (_ev) (setq delete-frame-events (1+ delete-frame-events))))
+  (setq kill-emacs-hook
+        (list (lambda ()
+                (setq hook-runs (1+ hook-runs))
+                (sleep-for 0.02)))))"#,
+    )
+    .expect("install hooks");
+
+    publisher
+        .send(crate::keyboard::InputEvent::DisplayDisconnected)
+        .expect("publish DisplayDisconnected");
+
+    ctx.eval_str("(kill-emacs 15)")
+        .expect_err("kill-emacs unwinds with shutdown");
+    assert_eq!(
+        ctx.shutdown_request().expect("shutdown request").exit_code,
+        15
+    );
+    assert_eq!(
+        ctx.eval_str("hook-runs").expect("hook-runs"),
+        Value::fixnum(1)
+    );
+    assert_eq!(
+        ctx.eval_str("delete-frame-events")
+            .expect("delete-frame-events"),
+        Value::fixnum(0)
+    );
+    assert!(
+        ctx.frame_manager().get(gui_frame).is_none(),
+        "dead graphical frame must be retired via noelisp"
+    );
+    assert_eq!(
+        ctx.frame_manager().selected_frame().map(|f| f.id),
+        Some(initial_frame),
+        "selected frame must fall back to daemon initial frame F1"
+    );
+}
+
+#[test]
+fn display_disconnected_outside_kill_emacs_retires_gui_frame_and_keeps_daemon_alive() {
+    let (mut ctx, initial_frame, gui_frame, publisher) = daemon_context_with_graphical_terminal();
+    publisher
+        .send(crate::keyboard::InputEvent::DisplayDisconnected)
+        .expect("publish DisplayDisconnected");
+
+    ctx.eval_str("(sleep-for 0.02)")
+        .expect("daemon stays alive when graphical display disconnects");
+
+    assert!(
+        ctx.shutdown_request().is_none(),
+        "daemon with live initial terminal must not exit on graphical disconnect"
+    );
+    assert!(
+        ctx.frame_manager().get(gui_frame).is_none(),
+        "lost display's graphical frame must be retired"
+    );
+    assert_eq!(
+        ctx.frame_manager().frame_list(),
+        vec![initial_frame],
+        "only the daemon's initial frame should remain"
+    );
+    assert_eq!(
+        ctx.frame_manager().selected_frame().map(|f| f.id),
+        Some(initial_frame)
+    );
+}
+
+#[test]
+fn display_disconnected_on_sole_gui_terminal_exits_70_when_running_and_preserves_code_in_hook() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+
+    // 1. Standalone GUI Emacs outside kill-emacs: GNU x_connection_closed
+    //    (src/xterm.c:26981) exits with status 70 after running kill-emacs-hook.
+    let mut ctx = crate::test_utils::new_context();
+    let _recorder = install_recording_shutdown_auto_save(&mut ctx);
+    let scratch = ctx.buffer_manager_mut().create_buffer("*scratch*");
+    ctx.buffer_manager_mut().set_current(scratch);
+    let identity = GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-solo")
+        .expect("valid Wayland display name");
+    ctx.initialize_graphical_terminal(identity);
+    let gui_frame = ctx.frame_manager_mut().create_frame_on_terminal(
+        "F1",
+        crate::emacs_core::terminal::pure::TERMINAL_ID,
+        80,
+        25,
+        scratch,
+    );
+    if let Some(frame) = ctx.frame_manager_mut().get_mut(gui_frame) {
+        frame.set_window_system(Some(Value::symbol("neo")));
+    }
+    ctx.frame_manager_mut().select_frame(gui_frame);
+    ctx.sync_keyboard_terminal_owner();
+    ctx.eval_str("(progn (setq hook-runs 0) (setq kill-emacs-hook (list (lambda () (setq hook-runs (1+ hook-runs))))))")
+        .expect("install hook");
+    let publisher = crate::host_input::HostInputPublisher::install(&mut ctx);
+    publisher
+        .send(crate::keyboard::InputEvent::DisplayDisconnected)
+        .expect("publish DisplayDisconnected");
+
+    ctx.eval_str("(sleep-for 0.02)")
+        .expect_err("sole graphical disconnect must initiate shutdown");
+    assert_eq!(
+        ctx.shutdown_request().expect("shutdown request").exit_code,
+        70
+    );
+    assert_eq!(
+        ctx.eval_str("hook-runs").expect("hook-runs"),
+        Value::fixnum(1)
+    );
+    drop(_recorder);
+    drop(ctx);
+
+    // 2. Standalone GUI Emacs whose kill-emacs-hook stops its own compositor:
+    //    must NOT re-enter kill-emacs-hook or overwrite (kill-emacs 15) with 70.
+    let mut in_hook = crate::test_utils::new_context();
+    let _in_hook_recorder = install_recording_shutdown_auto_save(&mut in_hook);
+    let scratch = in_hook.buffer_manager_mut().create_buffer("*scratch*");
+    in_hook.buffer_manager_mut().set_current(scratch);
+    let identity = GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-solo-2")
+        .expect("valid Wayland display name");
+    in_hook.initialize_graphical_terminal(identity);
+    let gui_frame = in_hook.frame_manager_mut().create_frame_on_terminal(
+        "F1",
+        crate::emacs_core::terminal::pure::TERMINAL_ID,
+        80,
+        25,
+        scratch,
+    );
+    if let Some(frame) = in_hook.frame_manager_mut().get_mut(gui_frame) {
+        frame.set_window_system(Some(Value::symbol("neo")));
+    }
+    in_hook.frame_manager_mut().select_frame(gui_frame);
+    in_hook.sync_keyboard_terminal_owner();
+    in_hook
+        .eval_str(
+            "(progn (setq hook-runs 0) (setq kill-emacs-hook (list (lambda () (setq hook-runs (1+ hook-runs)) (sleep-for 0.02)))))",
+        )
+        .expect("install hook");
+    let publisher = crate::host_input::HostInputPublisher::install(&mut in_hook);
+    publisher
+        .send(crate::keyboard::InputEvent::DisplayDisconnected)
+        .expect("publish DisplayDisconnected");
+
+    in_hook
+        .eval_str("(kill-emacs 15)")
+        .expect_err("outer kill-emacs completes");
+    assert_eq!(
+        in_hook
+            .shutdown_request()
+            .expect("shutdown request")
+            .exit_code,
+        15,
+        "DisplayDisconnected during standalone kill-emacs-hook must preserve exit code 15"
+    );
+    assert_eq!(
+        in_hook.eval_str("hook-runs").expect("hook-runs"),
+        Value::fixnum(1)
+    );
 }

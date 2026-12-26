@@ -213,6 +213,14 @@ pub enum InputEvent {
         /// Emacs frame_id of the window being closed
         emacs_frame_id: u64,
     },
+    /// The native graphical display connection closed (render loop exited,
+    /// e.g. Wayland/X11 compositor disconnect).
+    ///
+    /// Distinct from [`InputEvent::WindowClose`]: GNU `x_connection_closed`
+    /// (`src/xterm.c:26745`) retires only the lost display's frames and
+    /// terminal via `noelisp` without dispatching `handle-delete-frame` onto
+    /// another terminal's frame.
+    DisplayDisconnected,
     WindowFocus {
         focused: bool,
         /// Emacs frame_id of the window that gained/lost focus
@@ -1627,6 +1635,7 @@ impl RenderComms {
                 | InputEvent::WindowFullscreenChanged { .. }
                 | InputEvent::WindowFrameInsetsChanged { .. }
                 | InputEvent::WindowClose { .. }
+                | InputEvent::DisplayDisconnected
                 | InputEvent::ApplicationQuit { .. }
                 | InputEvent::WindowFocus { .. }
                 | InputEvent::MonitorsChanged { .. }
@@ -1663,6 +1672,7 @@ impl RenderComms {
             InputEvent::WindowFullscreenChanged { .. } => "window-fullscreen-changed",
             InputEvent::WindowFrameInsetsChanged { .. } => "window-frame-insets-changed",
             InputEvent::WindowClose { .. } => "window-close",
+            InputEvent::DisplayDisconnected => "display-disconnected",
             InputEvent::WindowFocus { .. } => "window-focus",
             InputEvent::MonitorsChanged { .. } => "monitors-changed",
             InputEvent::DisplayReset => "display-reset",

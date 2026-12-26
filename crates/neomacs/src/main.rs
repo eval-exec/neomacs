@@ -1551,6 +1551,19 @@ impl FontEntityCatalog {
     }
 }
 
+/// How [`PrimaryWindowDisplayHost::send_render_command_with_policy`] handles a
+/// disconnected render-command channel (render loop already exited).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DisconnectedRenderPolicy {
+    /// Report an error when the renderer has exited (e.g., creating windows,
+    /// mutating live window geometry, or awaiting a renderer reply).
+    Error,
+    /// Treat a disconnected channel as a no-op (e.g., frame teardown, passive
+    /// focus-redirect/opacity refreshes, and tooltip/popup dismissal: once the
+    /// render loop has exited, its native surfaces are already gone).
+    Ignore,
+}
+
 struct PrimaryWindowDisplayHost {
     resources: neomacs_display_runtime::gui_resources::GuiResources,
     system_fonts: neovm_core::emacs_core::display_host::SystemFonts,
@@ -1961,13 +1974,37 @@ impl PrimaryWindowDisplayHost {
         command: RenderCommand,
         error_context: &str,
     ) -> Result<(), String> {
-        self.cmd_tx
-            .send(command)
-            .map_err(|err| format!("{error_context}: {err}"))?;
-        if let Some(waker) = &self.render_waker {
-            waker.wake();
+        self.send_render_command_with_policy(
+            command,
+            error_context,
+            DisconnectedRenderPolicy::Error,
+        )
+    }
+
+    fn send_render_command_with_policy(
+        &self,
+        command: RenderCommand,
+        error_context: &str,
+        disconnected_policy: DisconnectedRenderPolicy,
+    ) -> Result<(), String> {
+        match self.cmd_tx.send(command) {
+            Ok(()) => {
+                if let Some(waker) = &self.render_waker {
+                    waker.wake();
+                }
+                Ok(())
+            }
+            Err(err) => match disconnected_policy {
+                DisconnectedRenderPolicy::Error => Err(format!("{error_context}: {err}")),
+                DisconnectedRenderPolicy::Ignore => {
+                    tracing::debug!(
+                        context = error_context,
+                        "ignoring render command after display render loop disconnected"
+                    );
+                    Ok(())
+                }
+            },
         }
-        Ok(())
     }
 
     /// Block until the render thread publishes FRAME_ID's X11 window ids.
@@ -2730,11 +2767,12 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             frame_id = frame_id.0,
             "child_frame_lifecycle: host_send_remove"
         );
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Window(WindowCommand::RemoveChildFrame {
                 frame_id: frame_id.0,
             }),
             "failed to remove GUI child frame",
+            DisconnectedRenderPolicy::Ignore,
         )
     }
 
@@ -2786,9 +2824,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         } else {
             FrameRef::Frame(frame_id.0)
         };
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Window(WindowCommand::DestroyWindow { frame }),
             "failed to destroy GUI frame window",
+            DisconnectedRenderPolicy::Ignore,
         )
     }
 
@@ -2842,9 +2881,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some((ticket, visible)) = self.tooltip_client.dismiss() else {
             return Ok(false);
         };
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Ui(UiCommand::DismissTooltip { ticket }),
             "failed to hide tooltip",
+            DisconnectedRenderPolicy::Ignore,
         )?;
         Ok(visible)
     }
@@ -2857,9 +2897,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         token: neomacs_display_protocol::menu::MenuToken,
     ) -> Result<(), String> {
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Ui(UiCommand::HidePopupMenu { token }),
             "failed to hide popup menu",
+            DisconnectedRenderPolicy::Ignore,
         )
     }
 
@@ -3066,9 +3107,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     .map(|(frame, target)| (frame.0, target.map(|target| target.0)))
                     .collect(),
             );
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Window(WindowCommand::RefreshFrameOpacity),
             "failed to refresh frame highlight",
+            DisconnectedRenderPolicy::Ignore,
         )
     }
 
@@ -3077,9 +3119,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .lock()
             .map_err(|err| err.to_string())?
             .retire(frame.0);
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Window(WindowCommand::RefreshFrameOpacity),
             "failed to retire frame opacity",
+            DisconnectedRenderPolicy::Ignore,
         )
     }
 
@@ -3106,9 +3149,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         snapshot: neomacs_display_protocol::menu::NativeMenuBarSnapshot,
     ) -> Result<(), String> {
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Window(WindowCommand::UpdateNativeMenuBar { snapshot }),
             "failed to update native macOS menu bar",
+            DisconnectedRenderPolicy::Ignore,
         )
     }
 
@@ -3116,9 +3160,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
     ) -> Result<(), String> {
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Window(WindowCommand::UpdateNativeToolBar { snapshot }),
             "failed to update native macOS tool bar",
+            DisconnectedRenderPolicy::Ignore,
         )
     }
 
@@ -3184,9 +3229,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         visible: bool,
     ) -> Result<(), String> {
         let frame = self.frame_ref_for_gui_frame(frame_id);
-        self.send_render_command(
+        self.send_render_command_with_policy(
             RenderCommand::Window(WindowCommand::SetFramePointerVisible { frame, visible }),
             "failed to update GUI frame pointer visibility",
+            DisconnectedRenderPolicy::Ignore,
         )
     }
 

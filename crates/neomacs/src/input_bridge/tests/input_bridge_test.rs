@@ -462,6 +462,15 @@ fn window_close_preserves_frame_id_for_keyboard_owner() {
 }
 
 #[test]
+fn display_disconnected_maps_to_distinct_event_not_window_close() {
+    let event = convert_display_event(&DisplayEvent::DisplayDisconnected);
+    assert!(
+        matches!(event, Some(KbInputEvent::DisplayDisconnected)),
+        "display disconnect must not become WindowClose: {event:?}"
+    );
+}
+
+#[test]
 fn application_quit_preserves_native_nonkey_provenance_and_source_frame() {
     // GNU -[EmacsApp terminate:] posts NS_NONKEY_EVENT/KEY_NS_POWER_OFF,
     // with its source frame (nsterm.m:6588-6604). Menu Quit must not be

@@ -23,13 +23,26 @@ impl ApplicationHandler for RenderApp {
             if let WindowEvent::SurfaceResized(size) = &event {
                 self.observe_pending_content(*size);
             }
-            if matches!(event, WindowEvent::CloseRequested | WindowEvent::Destroyed) {
-                self.comms
-                    .send_input(crate::thread_comm::InputEvent::WindowClose { emacs_frame_id: 0 });
-                self.lifecycle_flags
-                    .request_shutdown(super::state::RenderShutdownReason::StartupCancelled);
-                self.exit_after_webview_shutdown(event_loop);
-                return;
+            match event {
+                WindowEvent::CloseRequested => {
+                    self.comms
+                        .send_input(crate::thread_comm::InputEvent::WindowClose {
+                            emacs_frame_id: 0,
+                        });
+                    self.lifecycle_flags
+                        .request_shutdown(super::state::RenderShutdownReason::StartupCancelled);
+                    self.exit_after_webview_shutdown(event_loop);
+                    return;
+                }
+                WindowEvent::Destroyed => {
+                    self.comms
+                        .send_input(crate::thread_comm::InputEvent::DisplayDisconnected);
+                    self.lifecycle_flags
+                        .request_shutdown(super::state::RenderShutdownReason::StartupCancelled);
+                    self.exit_after_webview_shutdown(event_loop);
+                    return;
+                }
+                _ => {}
             }
             // GPU initialization must not consume native input. Keep its
             // modifier, focus and IME ordering until this window has an owner.
