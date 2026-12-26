@@ -864,6 +864,9 @@ pub(crate) fn is_terminal_handle(value: &Value) -> bool {
 }
 
 pub(crate) fn terminal_handle_id(value: &Value) -> Option<u64> {
+    if !value.is_terminal() {
+        return None;
+    }
     ensure_current_terminal_registry();
     TERMINAL_LISP_STATE.with(|slot| {
         slot.borrow()

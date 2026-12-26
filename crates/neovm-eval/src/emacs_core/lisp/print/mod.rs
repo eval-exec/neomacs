@@ -53,13 +53,13 @@ use std::cell::{Cell, RefCell};
 pub use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use self::string_format::format_lisp_string_bytes_emacs;
+use self::string_format::{bytes_into_lossy_string, write_lisp_string_bytes_emacs};
 use neovm_edit::buffer::EmacsBytePos;
 use neovm_text::emacs_core::chartable::{bool_vector_length, char_table_external_slots};
 use neovm_value::intern::{SymId, intern, resolve_sym, symbol_name_confusing};
 use neovm_value::value::{
     HashTableTest, LispHashTable, StringTextPropertyRun, Value,
-    get_string_text_properties_for_value, list_to_vec,
+    get_string_text_properties_for_value, list_to_vec, string_has_text_properties_for_value,
 };
 use neovm_value::value::{ValueKind, VecLikeType};
 
@@ -77,20 +77,51 @@ struct StatefulPrintOutput {
 
 impl StatefulPrintOutput {
     #[doc(hidden)]
+    #[inline]
     pub fn push(&mut self, character: char) {
-        let mut encoded = [0; 4];
-        self.bytes
-            .extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
+        if character.is_ascii() {
+            self.bytes.push(character as u8);
+        } else {
+            let mut encoded = [0; 4];
+            self.bytes
+                .extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
+        }
     }
 
     #[doc(hidden)]
+    #[inline]
+    pub fn push_byte(&mut self, byte: u8) {
+        self.bytes.push(byte);
+    }
+
+    #[doc(hidden)]
+    #[inline]
     pub fn push_str(&mut self, value: &str) {
         self.bytes.extend_from_slice(value.as_bytes());
     }
 
     #[doc(hidden)]
+    #[inline]
+    pub fn push_i64(&mut self, value: i64) {
+        push_i64_decimal(&mut self.bytes, value);
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn push_usize(&mut self, value: usize) {
+        push_usize_decimal(&mut self.bytes, value);
+    }
+
+    #[doc(hidden)]
+    #[inline]
     pub fn extend_from_slice(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn bytes_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.bytes
     }
 
     #[doc(hidden)]
@@ -107,6 +138,64 @@ impl StatefulPrintOutput {
     pub(crate) fn bytes_from(&self, start: usize) -> &[u8] {
         &self.bytes[start..]
     }
+}
+
+/// Format an `i64` in base 10 directly into `out` via a stack buffer, avoiding
+/// `core::fmt::Formatter` dispatch and heap allocation.
+#[inline]
+pub(super) fn push_i64_decimal(out: &mut Vec<u8>, value: i64) {
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    let negative = value < 0;
+    let mut n = value.unsigned_abs();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if negative {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    out.extend_from_slice(&buf[pos..]);
+}
+
+/// Format a `usize` in base 10 directly into `out` via a stack buffer.
+#[inline]
+pub(super) fn push_usize_decimal(out: &mut Vec<u8>, mut value: usize) {
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&buf[pos..]);
+}
+
+/// Extract `(first, second)` when `value` is a proper 2-element list `(a b)`.
+///
+/// O(1) and allocation-free: checks exactly two cons cells and a trailing `nil`
+/// without walking arbitrarily long lists or allocating a `Vec`.
+#[inline]
+pub(super) fn two_element_proper_list(value: &Value) -> Option<(Value, Value)> {
+    if !value.is_cons() {
+        return None;
+    }
+    let second_cell = value.cons_cdr();
+    if !second_cell.is_cons() {
+        return None;
+    }
+    if !second_cell.cons_cdr().is_nil() {
+        return None;
+    }
+    Some((value.cons_car(), second_cell.cons_car()))
 }
 
 impl std::fmt::Write for StatefulPrintOutput {
@@ -511,6 +600,11 @@ pub(crate) struct PrintState<'a> {
     pub depth: i64,
     _mutator: std::marker::PhantomData<*const ()>,
     default_print_stack: Vec<Option<u64>>,
+    /// Number of enclosing propertized-string frames on `default_print_stack`.
+    /// When zero, no ancestor on `default_print_stack` is a `ValueKind::String`,
+    /// so an unpropertized string cannot match a back-reference and can take the
+    /// fast leaf path without scanning or pushing `default_print_stack`.
+    propertized_string_depth: u32,
     object_stack: Vec<u64>,
     /// How many bytes of the renderer's output were already appended to the
     /// World print accumulator. GNU `printchar` writes `print_buffer`
@@ -792,6 +886,146 @@ impl Drop for PrintValueRootsGuard<'_, '_> {
         }
     }
 }
+
+/// Scoped increment of `PrintState::propertized_string_depth` while recursing
+/// into a propertized string's text-property plists. Drop always restores the
+/// prior count even during Rust unwinding.
+#[must_use = "dropping the guard restores propertized_string_depth"]
+struct PrintPropertizedStringGuard<'s, 'a> {
+    state: &'s mut PrintState<'a>,
+    saved: u32,
+}
+impl<'s, 'a> PrintPropertizedStringGuard<'s, 'a> {
+    #[inline]
+    fn enter(state: &'s mut PrintState<'a>) -> Self {
+        let saved = state.propertized_string_depth;
+        state.propertized_string_depth = saved.saturating_add(1);
+        Self { state, saved }
+    }
+
+    #[inline]
+    fn state(&mut self) -> &mut PrintState<'a> {
+        self.state
+    }
+}
+impl Drop for PrintPropertizedStringGuard<'_, '_> {
+    fn drop(&mut self) {
+        self.state.propertized_string_depth = self.saved;
+    }
+}
+
+/// Hoists two reusable `SpecpdlRootSlot`s for `write_cons_stateful`'s moving
+/// `(cursor, tortoise)` pair so long lists do O(1) specpdl setup/teardown
+/// instead of pushing and popping two roots per cons cell.
+#[must_use = "dropping the guard releases cons cursor roots"]
+struct PrintConsCursorRootsGuard<'s, 'a> {
+    state: &'s mut PrintState<'a>,
+    slots: Option<(
+        crate::emacs_core::eval::SpecpdlRootScopeState,
+        crate::emacs_core::eval::SpecpdlRootSlot,
+        crate::emacs_core::eval::SpecpdlRootSlot,
+    )>,
+}
+impl<'s, 'a> PrintConsCursorRootsGuard<'s, 'a> {
+    #[inline]
+    fn new(state: &'s mut PrintState<'a>, cursor: Value, tortoise: Value) -> Self {
+        let slots = match &mut state.context {
+            PrinterContext::Standalone(_) => None,
+            PrinterContext::Evaluator(context) => {
+                let scope = context.save_specpdl_roots();
+                let cursor_slot = context.push_specpdl_root_slot(cursor);
+                let tortoise_slot = context.push_specpdl_root_slot(tortoise);
+                Some((scope, cursor_slot, tortoise_slot))
+            }
+        };
+        Self { state, slots }
+    }
+
+    #[inline]
+    fn set_cursor(&mut self, value: Value) {
+        if let Some((_, cursor_slot, _)) = &self.slots
+            && let PrinterContext::Evaluator(context) = &mut self.state.context
+        {
+            context.set_specpdl_root_slot(cursor_slot, value);
+        }
+    }
+
+    #[inline]
+    fn set_tortoise(&mut self, value: Value) {
+        if let Some((_, _, tortoise_slot)) = &self.slots
+            && let PrinterContext::Evaluator(context) = &mut self.state.context
+        {
+            context.set_specpdl_root_slot(tortoise_slot, value);
+        }
+    }
+
+    #[inline]
+    fn state(&mut self) -> &mut PrintState<'a> {
+        self.state
+    }
+}
+impl Drop for PrintConsCursorRootsGuard<'_, '_> {
+    fn drop(&mut self) {
+        if let Some((scope, _, _)) = self.slots.take()
+            && let PrinterContext::Evaluator(context) = &mut self.state.context
+        {
+            context.restore_specpdl_roots(scope);
+        }
+    }
+}
+
+/// Hoists one reusable `SpecpdlRootSlot` for iterative container printing
+/// (e.g. hash-table keys) so each entry updates the slot in place instead of
+/// pushing and popping `specpdl` every iteration.
+#[must_use = "dropping the guard releases the reusable root slot"]
+struct PrintSingleSlotRootGuard<'s, 'a> {
+    state: &'s mut PrintState<'a>,
+    slot: Option<(
+        crate::emacs_core::eval::SpecpdlRootScopeState,
+        crate::emacs_core::eval::SpecpdlRootSlot,
+    )>,
+}
+impl<'s, 'a> PrintSingleSlotRootGuard<'s, 'a> {
+    #[inline]
+    fn new(state: &'s mut PrintState<'a>) -> Self {
+        let slot = match &mut state.context {
+            PrinterContext::Standalone(_) => None,
+            PrinterContext::Evaluator(context) => {
+                let scope = context.save_specpdl_roots();
+                let slot = context.push_specpdl_root_slot(Value::NIL);
+                Some((scope, slot))
+            }
+        };
+        Self { state, slot }
+    }
+
+    #[inline]
+    fn set(&mut self, value: Value) {
+        if let Some((_, slot)) = &self.slot
+            && let PrinterContext::Evaluator(context) = &mut self.state.context
+        {
+            context.set_specpdl_root_slot(slot, value);
+        }
+    }
+
+    #[inline]
+    fn state(&mut self) -> &mut PrintState<'a> {
+        self.state
+    }
+}
+impl Drop for PrintSingleSlotRootGuard<'_, '_> {
+    fn drop(&mut self) {
+        if let Some((scope, _)) = self.slot.take()
+            && let PrinterContext::Evaluator(context) = &mut self.state.context
+        {
+            context.restore_specpdl_roots(scope);
+        }
+    }
+}
+
+static_assertions::assert_not_impl_any!(PrintPropertizedStringGuard<'static, 'static>: Send, Sync);
+static_assertions::assert_not_impl_any!(PrintConsCursorRootsGuard<'static, 'static>: Send, Sync);
+static_assertions::assert_not_impl_any!(PrintSingleSlotRootGuard<'static, 'static>: Send, Sync);
 
 static_assertions::assert_not_impl_any!(PrintEvaluationGuard<'static>: Send, Sync);
 static_assertions::assert_not_impl_any!(PrintValueRootsGuard<'static, 'static>: Send, Sync);
@@ -1164,6 +1398,7 @@ fn print_value_bytes_in_context_inner(
         depth: 0,
         _mutator: std::marker::PhantomData,
         default_print_stack: Vec::new(),
+        propertized_string_depth: 0,
         object_stack: Vec::new(),
         world_sink_flushed: active.is_some().then_some(0),
         world_sink_touched: world_sink_prefilled,
@@ -1751,13 +1986,12 @@ pub(crate) fn print_value_stateful_with_buffers_indexed(
     options: PrintOptions,
     number_index: Option<&std::sync::atomic::AtomicI64>,
 ) -> String {
-    String::from_utf8_lossy(&print_value_stateful_bytes_with_buffers_indexed(
+    bytes_into_lossy_string(print_value_stateful_bytes_with_buffers_indexed(
         value,
         buffers,
         options,
         number_index,
     ))
-    .into_owned()
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1813,6 +2047,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
                 depth: 0,
                 _mutator: std::marker::PhantomData,
                 default_print_stack: Vec::new(),
+                propertized_string_depth: 0,
                 object_stack: Vec::new(),
                 world_sink_flushed: None,
                 world_sink_touched: false,
@@ -1851,6 +2086,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
                 depth: 0,
                 _mutator: std::marker::PhantomData,
                 default_print_stack: Vec::new(),
+                propertized_string_depth: 0,
                 object_stack: Vec::new(),
                 world_sink_flushed: None,
                 world_sink_touched: false,
@@ -1870,6 +2106,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
             depth: 0,
             _mutator: std::marker::PhantomData,
             default_print_stack: Vec::new(),
+            propertized_string_depth: 0,
             object_stack: Vec::new(),
             world_sink_flushed: None,
             world_sink_touched: false,
@@ -1910,23 +2147,28 @@ pub(crate) fn begin_world_print_numbering(
     context.print_number_index_handle()
 }
 
+#[inline]
 pub(crate) fn default_cycle_candidate_key(value: &Value) -> Option<u64> {
     match value.kind() {
-        ValueKind::Cons => object_identity_key(value),
+        ValueKind::Cons
+        | ValueKind::Veclike(
+            VecLikeType::CharTable
+            | VecLikeType::SubCharTable
+            | VecLikeType::Record
+            | VecLikeType::HashTable
+            | VecLikeType::Lambda
+            | VecLikeType::Macro
+            | VecLikeType::ByteCode
+            | VecLikeType::Font,
+        ) => Some(value.bits() as u64),
         ValueKind::Veclike(VecLikeType::Vector) => value
             .as_vector_data()
             .is_some_and(|items| !items.is_empty())
-            .then(|| object_identity_key(value))
-            .flatten(),
-        ValueKind::Veclike(VecLikeType::CharTable)
-        | ValueKind::Veclike(VecLikeType::SubCharTable)
-        | ValueKind::Veclike(VecLikeType::Record)
-        | ValueKind::Veclike(VecLikeType::HashTable)
-        | ValueKind::Veclike(VecLikeType::Lambda)
-        | ValueKind::Veclike(VecLikeType::Macro)
-        | ValueKind::Veclike(VecLikeType::ByteCode)
-        | ValueKind::Veclike(VecLikeType::Font) => object_identity_key(value),
-        ValueKind::String if string_print_circle_candidate(value) => object_identity_key(value),
+            .then_some(value.bits() as u64),
+        ValueKind::String => value
+            .as_lisp_string()
+            .is_some_and(|s| !s.is_empty())
+            .then_some(value.bits() as u64),
         _ => None,
     }
 }
@@ -2011,9 +2253,83 @@ impl Drop for PrintTraversalStackGuard<'_, '_> {
     }
 }
 
+/// Fast path for non-unreadable leaf values (`nil`, `t`, fixnums, floats,
+/// symbols, and unpropertized strings) when circle printing is inactive,
+/// depth is below the circularity limit, and no evaluator quit/attention
+/// hook is pending.
+///
+/// These leaf values never allocate on the Lisp heap, never invoke Lisp
+/// callbacks, and have no children (so pushing onto `default_print_stack`
+/// would be unobservable; strings additionally require
+/// `propertized_string_depth == 0` so no enclosing string ancestor can be
+/// back-referenced). Returns `true` when `value` was fully printed.
+#[inline]
+fn try_write_fast_leaf_value(
+    value: &Value,
+    out: &mut StatefulPrintOutput,
+    state: &PrintState,
+) -> bool {
+    if state.failure.is_some()
+        || state.options.print_circle
+        || state.circle.is_some()
+        || state.depth >= 200
+    {
+        return false;
+    }
+    if let PrinterContext::Evaluator(context) = &state.context
+        && !context.maybe_quit_hot_ok()
+    {
+        return false;
+    }
+    match value.kind() {
+        ValueKind::Nil => {
+            out.push_str("nil");
+            true
+        }
+        ValueKind::T => {
+            out.push_byte(b't');
+            true
+        }
+        ValueKind::Fixnum(v) => {
+            if !(state.options.print_integers_as_characters
+                && try_format_integer_as_character(v, !state.options.print_noescape, &mut |c| {
+                    out.push(c)
+                }))
+            {
+                out.push_i64(v);
+            }
+            true
+        }
+        ValueKind::Float => {
+            out.push_str(&format_float_with_options(value.xfloat(), state.options));
+            true
+        }
+        ValueKind::Symbol(id) => {
+            append_symbol_bytes(id, out.bytes_mut(), state.options);
+            true
+        }
+        ValueKind::String if state.propertized_string_depth == 0 => {
+            let ls = value.as_lisp_string().unwrap();
+            if state.options.print_noescape {
+                out.extend_from_slice(&princ_string_bytes(ls, state.options.princ_string_output()));
+                true
+            } else if !string_has_text_properties_for_value(*value) {
+                write_lisp_string_bytes_emacs(out.bytes_mut(), ls, &state.options);
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
 /// Core stateful print routine. Writes the printed representation of `value`
 /// into `out`, respecting print-circle, print-level, and print-length.
 fn write_value_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mut PrintState) {
+    if try_write_fast_leaf_value(value, out, state) {
+        return;
+    }
     let roots = PrintValueRootsGuard::new(state, std::iter::once(*value));
     write_value_stateful_rooted(value, out, roots.state);
 }
@@ -2098,7 +2414,8 @@ fn write_value_stateful_rooted(
                 .iter()
                 .position(|entry| *entry == Some(key))
         {
-            write!(out, "#{index}").unwrap();
+            out.push_byte(b'#');
+            out.push_usize(index);
             return;
         }
 
@@ -2186,15 +2503,11 @@ fn write_value_stateful_inner(
             }
         }
     }
-    if !options_buffer_princ(state.options, *value)
-        && let Some(handle) = print_special_handle(value, state.context.buffers())
+    // Circle check: if circle tracking is active and this object is a circle
+    // candidate, handle #N= / #N#.
+    if (state.options.print_circle || state.circle.is_some())
+        && is_print_circle_candidate(value, state.options.print_gensym)
     {
-        out.push_str(&handle);
-        return;
-    }
-
-    // Circle check: if this object is a circle candidate, handle #N= / #N#
-    if is_print_circle_candidate(value, state.options.print_gensym) {
         let mut printed_number_table_prefix = false;
         match write_print_number_table_entry(
             value,
@@ -2220,11 +2533,15 @@ fn write_value_stateful_inner(
         {
             if *label < 0 {
                 // First occurrence: emit #N= prefix
-                write!(out, "#{}=", -(*label)).unwrap();
+                out.push_byte(b'#');
+                out.push_i64(-(*label));
+                out.push_byte(b'=');
                 *label = -(*label); // flip to positive
             } else if *label > 0 {
                 // Subsequent: emit #N# and return
-                write!(out, "#{}#", *label).unwrap();
+                out.push_byte(b'#');
+                out.push_i64(*label);
+                out.push_byte(b'#');
                 return;
             }
             // label == 0: not shared, fall through to normal print
@@ -2233,18 +2550,18 @@ fn write_value_stateful_inner(
 
     match value.kind() {
         ValueKind::Nil => out.push_str("nil"),
-        ValueKind::T => out.push('t'),
+        ValueKind::T => out.push_byte(b't'),
         ValueKind::Fixnum(v) => {
             if !(state.options.print_integers_as_characters
                 && try_format_integer_as_character(v, !state.options.print_noescape, &mut |c| {
                     out.push(c)
                 }))
             {
-                write!(out, "{}", v).unwrap();
+                out.push_i64(v);
             }
         }
         ValueKind::Float => out.push_str(&format_float_with_options(value.xfloat(), state.options)),
-        ValueKind::Symbol(id) => out.extend_from_slice(&symbol_bytes(id, state.options)),
+        ValueKind::Symbol(id) => append_symbol_bytes(id, out.bytes_mut(), state.options),
         ValueKind::String => {
             with_default_cycle_guard(value, out, state, |out, state| {
                 let ls = value.as_lisp_string().unwrap();
@@ -2259,16 +2576,16 @@ fn write_value_stateful_inner(
                         Some(runs) => {
                             let roots =
                                 PrintValueRootsGuard::new(state, runs.iter().map(|run| run.plist));
-                            let bytes = format_lisp_string_bytes_emacs(ls, &roots.state.options);
                             write_lisp_propertized_string_stateful(
-                                &bytes,
+                                ls,
                                 &runs,
                                 out,
                                 &mut *roots.state,
                             );
                         }
-                        None => out
-                            .extend_from_slice(&format_lisp_string_bytes_emacs(ls, &state.options)),
+                        None => {
+                            write_lisp_string_bytes_emacs(out.bytes_mut(), ls, &state.options);
+                        }
                     }
                 }
             });
@@ -2309,9 +2626,9 @@ fn write_value_stateful_inner(
             {
                 with_default_cycle_guard(value, out, state, |out, state| {
                     out.push_str("#^^[");
-                    out.push_str(&depth.to_string());
-                    out.push(' ');
-                    out.push_str(&min_char.to_string());
+                    out.push_i64(depth as i64);
+                    out.push_byte(b' ');
+                    out.push_i64(min_char as i64);
                     if let Some(slots) = LiteralSlots::new(value) {
                         write_vector_slots_stateful(slots, out, state);
                     }
@@ -3106,20 +3423,17 @@ fn write_list_shorthand_stateful(
     // destination is the World accumulator cursor (GNU printchar order):
     // a callback nested inside the abbreviated value must see the prefix
     // already written, exactly like GNU's print_buffer.
-    let Some(items) = list_to_vec(value) else {
+    let Some((first, second)) = two_element_proper_list(value) else {
         return false;
     };
-    if items.len() != 2 {
-        return false;
-    }
 
-    let head = match items[0].kind() {
+    let head = match first.kind() {
         ValueKind::Symbol(id) => id,
         _ => return false,
     };
 
     if symbol_id_is(head, "make-hash-table-from-literal") {
-        if let Some(payload) = quote_payload_stateful(&items[1]) {
+        if let Some(payload) = quote_payload_stateful(&second) {
             out.push_str("#s");
             write_value_stateful(&payload, out, state);
             return true;
@@ -3155,16 +3469,13 @@ fn write_list_shorthand_stateful(
 
     out.push_str(prefix);
     let mut scope = PrintShorthandGuard::enter(state, nested_options, shorthand);
-    write_value_stateful(&items[1], out, scope.state());
+    write_value_stateful(&second, out, scope.state());
     true
 }
 
 fn quote_payload_stateful(value: &Value) -> Option<Value> {
-    let items = list_to_vec(value)?;
-    if items.len() != 2 {
-        return None;
-    }
-    value_is_symbol_named(&items[0], "quote").then_some(items[1])
+    let (first, second) = two_element_proper_list(value)?;
+    value_is_symbol_named(&first, "quote").then_some(second)
 }
 
 /// Print a cons cell (list elements) with stateful print support.
@@ -3177,25 +3488,25 @@ fn write_cons_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mut
     let mut m: i64 = 2;
     let mut tortoise_idx: i64 = 0;
     let mut stack_guard = PrintTraversalStackGuard::new(state);
-    let state = stack_guard.state();
+    let mut cursor_roots = PrintConsCursorRootsGuard::new(stack_guard.state(), cursor, tortoise);
     loop {
         match cursor.kind() {
             ValueKind::Cons => {
-                let roots = PrintValueRootsGuard::new(state, [cursor, tortoise]);
-                let state = &mut *roots.state;
+                if !first {
+                    cursor_roots.set_cursor(cursor);
+                }
+                let state = cursor_roots.state();
                 if first {
                     if maxlen == 0 {
                         out.push_str("...");
-
                         return;
                     }
                 } else {
-                    out.push(' ');
+                    out.push_byte(b' ');
 
                     maxlen = maxlen.saturating_sub(1);
                     if maxlen <= 0 {
                         out.push_str("...");
-
                         return;
                     }
 
@@ -3206,13 +3517,15 @@ fn write_cons_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mut
                             m = m.saturating_mul(2);
                             n = m;
                             tortoise = cursor;
+                            cursor_roots.set_tortoise(tortoise);
                         } else if neovm_value::value::eq_value(&cursor, &tortoise) {
-                            write!(out, ". #{tortoise_idx}").unwrap();
-
+                            out.push_str(". #");
+                            out.push_i64(tortoise_idx);
                             return;
                         }
                     }
                 }
+                let state = cursor_roots.state();
                 let pair_car = cursor.cons_car();
 
                 // Circle check on the cdr (for detecting shared tails)
@@ -3225,10 +3538,9 @@ fn write_cons_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mut
                 first = false;
 
                 // Check if cdr is a cons that has a circle label
-                if cursor.is_cons() {
+                if (state.options.print_circle || state.circle.is_some()) && cursor.is_cons() {
                     if let Err(error) = validate_live_number_table(&cursor, state) {
                         state.failure = Some(error);
-
                         return;
                     }
                     if let Some(table_value) = active_print_number_table(&state.options) {
@@ -3263,8 +3575,7 @@ fn write_cons_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mut
                 if !first {
                     out.push_str(" . ");
                 }
-                write_value_stateful(&cursor, out, state);
-
+                write_value_stateful(&cursor, out, cursor_roots.state());
                 return;
             }
         }
@@ -3360,24 +3671,28 @@ fn write_hash_table_stateful(value: &Value, out: &mut StatefulPrintOutput, state
             .and_then(|length| usize::try_from(length).ok())
             .map_or(initial_count, |limit| initial_count.min(limit));
         let mut cursor = HashPrintCursor::default();
+        let mut key_root = PrintSingleSlotRootGuard::new(state);
         let mut printed = 0;
         for _ in 0..count {
             let Some((slot, key)) = cursor.next_key(value) else {
                 break;
             };
             if printed != 0 {
-                out.push(' ');
+                out.push_byte(b' ');
             }
             // The callback may remove the key from the table and collect it;
-            // the copied current key remains rooted for the whole pair.
-            let roots = PrintValueRootsGuard::new(state, std::iter::once(key));
-            let state = &mut *roots.state;
-            write_value_stateful(&key, out, state);
-            if state.failure.is_some() {
-                return;
+            // the reusable slot keeps the copied current key rooted for the
+            // whole pair without pushing/popping specpdl per entry.
+            if !try_write_fast_leaf_value(&key, out, key_root.state()) {
+                key_root.set(key);
+                write_value_stateful_rooted(&key, out, key_root.state());
+                if key_root.state().failure.is_some() {
+                    return;
+                }
             }
-            out.push(' ');
+            out.push_byte(b' ');
             let element = slot.value();
+            let state = key_root.state();
             write_value_stateful(&element, out, state);
             if state.failure.is_some() {
                 return;
@@ -3578,9 +3893,14 @@ fn print_special_handle(
     value: &Value,
     buffers: Option<&neovm_edit::buffer::BufferManager>,
 ) -> Option<String> {
-    crate::emacs_core::eval::lifecycle::print_terminal_handle(value)
-        .or_else(|| format_marker_handle(value, buffers))
-        .or_else(|| format_overlay_handle(value, buffers))
+    match value.kind() {
+        ValueKind::Veclike(VecLikeType::Terminal) => {
+            crate::emacs_core::eval::lifecycle::print_terminal_handle(value)
+        }
+        ValueKind::Veclike(VecLikeType::Marker) => format_marker_handle(value, buffers),
+        ValueKind::Veclike(VecLikeType::Overlay) => format_overlay_handle(value, buffers),
+        _ => None,
+    }
 }
 
 /// GNU `print.c:1912-1929` prints a frame as `#<frame NAME 0xADDR>` using
@@ -3605,27 +3925,28 @@ fn format_frame_handle(id: u64, name: Option<&str>) -> String {
 }
 
 fn write_lisp_propertized_string_stateful(
-    bytes: &[u8],
+    ls: &neovm_value::heap_types::LispString,
     runs: &[StringTextPropertyRun],
     out: &mut StatefulPrintOutput,
     state: &mut PrintState<'_>,
 ) {
-    let mut depth_guard = PrintDepthGuard::enter(state);
+    let mut prop_guard = PrintPropertizedStringGuard::enter(state);
+    let mut depth_guard = PrintDepthGuard::enter(prop_guard.state());
     let state = depth_guard.state();
     out.push_str("#(");
-    out.extend_from_slice(bytes);
+    write_lisp_string_bytes_emacs(out.bytes_mut(), ls, &state.options);
     for run in runs {
-        out.push(' ');
-        out.push_str(&run.start.to_string());
-        out.push(' ');
-        out.push_str(&run.end.to_string());
-        out.push(' ');
+        out.push_byte(b' ');
+        out.push_usize(run.start);
+        out.push_byte(b' ');
+        out.push_usize(run.end);
+        out.push_byte(b' ');
         write_value_stateful(&run.plist, out, state);
         if state.failure.is_some() {
             return;
         }
     }
-    out.push(')');
+    out.push_byte(b')');
 }
 
 /// Print a `Value` as a Lisp string, with buffer-manager awareness for
@@ -3683,7 +4004,7 @@ pub(crate) fn diagnostic_symbol_string(id: SymId) -> String {
         neovm_value::intern::NIL_SYM_ID => "nil".to_owned(),
         neovm_value::intern::T_SYM_ID => "t".to_owned(),
         neovm_value::intern::UNBOUND_SYM_ID => "#<unbound>".to_owned(),
-        _ => String::from_utf8_lossy(&symbol_bytes(id, options)).into_owned(),
+        _ => bytes_into_lossy_string(symbol_bytes(id, options)),
     }
 }
 
@@ -3749,13 +4070,9 @@ pub(crate) fn print_value_bytes_with_options(value: &Value, options: PrintOption
 }
 
 fn append_print_value_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) {
-    if let Some(handle) = print_special_handle(value, None) {
-        out.extend_from_slice(handle.as_bytes());
-        return;
-    }
     match value.kind() {
         ValueKind::Nil => out.extend_from_slice(b"nil"),
-        ValueKind::T => out.extend_from_slice(b"t"),
+        ValueKind::T => out.push(b't'),
         ValueKind::Fixnum(v) => {
             let mut buf = String::new();
             if options.print_integers_as_characters
@@ -3763,7 +4080,7 @@ fn append_print_value_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOpti
             {
                 out.extend_from_slice(buf.as_bytes());
             } else {
-                out.extend_from_slice(v.to_string().as_bytes());
+                push_i64_decimal(out, v);
             }
         }
         ValueKind::Float => {
@@ -3778,25 +4095,22 @@ fn append_print_value_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOpti
             let ls = value.as_lisp_string().unwrap();
             if options.print_noescape {
                 out.extend_from_slice(&princ_string_bytes(ls, options.princ_string_output()));
-            } else {
-                let str_bytes = format_lisp_string_bytes_emacs(ls, &options);
-                if let Some(runs) =
-                    printed_string_property_runs(*value, options.charset_text_property)
-                {
-                    out.extend_from_slice(b"#(");
-                    out.extend_from_slice(&str_bytes);
-                    for run in runs {
-                        out.push(b' ');
-                        out.extend_from_slice(run.start.to_string().as_bytes());
-                        out.push(b' ');
-                        out.extend_from_slice(run.end.to_string().as_bytes());
-                        out.push(b' ');
-                        append_print_value_bytes(&run.plist, out, options);
-                    }
-                    out.push(b')');
-                } else {
-                    out.extend_from_slice(&str_bytes);
+            } else if let Some(runs) =
+                printed_string_property_runs(*value, options.charset_text_property)
+            {
+                out.extend_from_slice(b"#(");
+                write_lisp_string_bytes_emacs(out, ls, &options);
+                for run in runs {
+                    out.push(b' ');
+                    push_usize_decimal(out, run.start);
+                    out.push(b' ');
+                    push_usize_decimal(out, run.end);
+                    out.push(b' ');
+                    append_print_value_bytes(&run.plist, out, options);
                 }
+                out.push(b')');
+            } else {
+                write_lisp_string_bytes_emacs(out, ls, &options);
             }
         }
         ValueKind::Cons => {
@@ -3804,8 +4118,7 @@ fn append_print_value_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOpti
                 return;
             }
             let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            if let Some(shorthand) = print_list_shorthand_bytes(value, options) {
-                out.extend_from_slice(&shorthand);
+            if print_list_shorthand_bytes(value, out, options) {
                 return;
             }
             out.push(b'(');
@@ -4044,7 +4357,21 @@ fn append_print_value_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOpti
 }
 
 fn append_symbol_bytes(id: neovm_value::intern::SymId, out: &mut Vec<u8>, options: PrintOptions) {
-    out.extend_from_slice(&symbol_bytes(id, options));
+    // Identity is decided on the name ATOM, the printed spelling on the name
+    // OBJECT: GNU prints the string the symbol was created from, which Lisp can
+    // have mutated in place since.
+    // GNU print.c:2492-2494 consults interned status only for a gensym prefix.
+    // Preserve atom identity when needed; visible mutable spelling stays below.
+    let needs_gensym_prefix = options.print_gensym && !neovm_value::intern::is_canonical_id(id);
+    let visible_name = neovm_value::intern::resolve_lisp_visible_symbol_name(id);
+    let name = visible_name.text();
+    if needs_gensym_prefix {
+        out.extend_from_slice(b"#:");
+        if name.is_empty() {
+            return;
+        }
+    }
+    append_symbol_name_bytes_with_escape(name, out, SymbolNameEscaping::from(options));
 }
 
 fn write_symbol_with_pos_stateful(
@@ -4110,22 +4437,8 @@ fn append_symbol_with_pos_bytes(value: &Value, out: &mut Vec<u8>, options: Print
 }
 
 fn symbol_bytes(id: neovm_value::intern::SymId, options: PrintOptions) -> Vec<u8> {
-    // Identity is decided on the name ATOM, the printed spelling on the name
-    // OBJECT: GNU prints the string the symbol was created from, which Lisp can
-    // have mutated in place since.
-    // GNU print.c:2492-2494 consults interned status only for a gensym prefix.
-    // Preserve atom identity when needed; visible mutable spelling stays below.
-    let needs_gensym_prefix = options.print_gensym && !neovm_value::intern::is_canonical_id(id);
-    let visible_name = neovm_value::intern::resolve_lisp_visible_symbol_name(id);
-    let name = visible_name.text();
     let mut out = Vec::new();
-    if needs_gensym_prefix {
-        out.extend_from_slice(b"#:");
-        if name.is_empty() {
-            return out;
-        }
-    }
-    append_symbol_name_bytes_with_escape(name, &mut out, SymbolNameEscaping::from(options));
+    append_symbol_bytes(id, &mut out, options);
     out
 }
 
@@ -4172,6 +4485,19 @@ fn append_symbol_name_bytes_with_escape(
     }
 
     let mut confusing = symbol_name_confusing(bytes);
+    if !confusing
+        && bytes.iter().all(|&b| {
+            b > 32
+                && b < 128
+                && !matches!(
+                    b,
+                    b'(' | b')' | b'[' | b']' | b'"' | b'\\' | b';' | b'#' | b'\'' | b'`' | b','
+                )
+        })
+    {
+        out.extend_from_slice(bytes);
+        return;
+    }
     let mut position = 0;
     let characters = std::iter::from_fn(|| {
         if position >= bytes.len() {
@@ -4271,28 +4597,30 @@ fn format_interpreted_closure_bytes(value: &Value, options: PrintOptions) -> Vec
     out
 }
 
-fn print_list_shorthand_bytes(value: &Value, options: PrintOptions) -> Option<Vec<u8>> {
-    let items = list_to_vec(value)?;
-    if items.len() != 2 {
-        return None;
-    }
+fn print_list_shorthand_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) -> bool {
+    let Some((first, second)) = two_element_proper_list(value) else {
+        return false;
+    };
 
-    let head = match items[0].kind() {
+    let head = match first.kind() {
         ValueKind::Symbol(id) => id,
-        _ => return None,
+        _ => return false,
     };
 
     if symbol_id_is(head, "make-hash-table-from-literal") {
-        let payload = quote_payload(&items[1])?;
-        let mut out = Vec::new();
+        let Some(payload) = quote_payload(&second) else {
+            return false;
+        };
         out.extend_from_slice(b"#s");
-        append_print_value_bytes(&payload, &mut out, options);
-        return Some(out);
+        append_print_value_bytes(&payload, out, options);
+        return true;
     }
 
-    let shorthand = symbol_shorthand(head)?;
+    let Some(shorthand) = symbol_shorthand(head) else {
+        return false;
+    };
     if !options.print_quoted {
-        return None;
+        return false;
     }
 
     let (prefix, nested_options): (&[u8], PrintOptions) = match shorthand {
@@ -4301,31 +4629,27 @@ fn print_list_shorthand_bytes(value: &Value, options: PrintOptions) -> Option<Ve
         SymbolShorthand::Backquote => (b"`", options.enter_backquote()),
         SymbolShorthand::Comma => {
             if !options.allow_unquote_shorthand() {
-                return None;
+                return false;
             }
             (b",", options.exit_backquote())
         }
         SymbolShorthand::CommaAt => {
             if !options.allow_unquote_shorthand() {
-                return None;
+                return false;
             }
             (b",@", options.exit_backquote())
         }
     };
 
-    let mut out = Vec::new();
     out.extend_from_slice(prefix);
-    append_print_value_bytes(&items[1], &mut out, nested_options);
-    Some(out)
+    append_print_value_bytes(&second, out, nested_options);
+    true
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn quote_payload(value: &Value) -> Option<Value> {
-    let items = list_to_vec(value)?;
-    if items.len() != 2 {
-        return None;
-    }
-    value_is_symbol_named(&items[0], "quote").then_some(items[1])
+    let (first, second) = two_element_proper_list(value)?;
+    value_is_symbol_named(&first, "quote").then_some(second)
 }
 
 fn print_cons_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) {
@@ -4417,14 +4741,14 @@ fn bool_vector_packed_bytes(value: &Value, nbits: usize) -> Vec<u8> {
 fn format_bool_vector(value: &Value, nbits: usize, options: PrintOptions) -> String {
     let mut out = Vec::new();
     append_bool_vector_bytes(value, nbits, &mut out, options);
-    String::from_utf8_lossy(&out).into_owned()
+    bytes_into_lossy_string(out)
 }
 
 /// Append bool-vector bytes as `#&N"..."`.
 fn append_bool_vector_bytes(value: &Value, nbits: usize, out: &mut Vec<u8>, options: PrintOptions) {
     let packed = bool_vector_packed_bytes(value, nbits);
     out.extend_from_slice(b"#&");
-    out.extend_from_slice(nbits.to_string().as_bytes());
+    push_usize_decimal(out, nbits);
     out.push(b'"');
 
     let printed_len = options
