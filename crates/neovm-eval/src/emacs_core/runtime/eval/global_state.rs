@@ -27,12 +27,15 @@ macro_rules! global_state {
             pub(crate) input_mode_interrupt: bool,
             /// print.c `external_debugging_output`'s stream.
             pub(crate) debugging_output_file: Option<std::fs::File>,
-            /// minibuf.c `last_minibuf_string`: the text the last accepted
-            /// minibuffer read took from the minibuffer (src/minibuf.c:937-944).
-            /// `read_minibuf_noninteractive`, the standard-input path, leaves it
-            /// alone, and it starts nil (src/minibuf.c:2280).  Accessor-owned so
-            /// it adds no inline Context slot.
-            pub(crate) last_minibuffer_string: Option<neovm_value::heap_types::LispString>,
+            /// minibuf.c `last_minibuf_string`: nil, or the string object the
+            /// last accepted minibuffer read took from the minibuffer and
+            /// returned (src/minibuf.c:937-944, 979).  Holding that object, not
+            /// a copy, keeps one identity: `clear-string` on a `read-passwd`
+            /// result also erases this reference.  `read_minibuf_noninteractive`,
+            /// the standard-input path, leaves it alone, and it starts nil
+            /// (src/minibuf.c:2280).  Accessor-owned so it adds no inline
+            /// Context slot.
+            pub(crate) last_minibuffer_string: Value,
             /// xdisp.c `mode_line_elt_no` and its active output scope. Accessor
             /// owned so adding formatter state does not move Context/JIT fields.
             pub(crate) mode_line_output: crate::emacs_core::eval::data::redisplay::ModeLineOutputOwner,
@@ -317,7 +320,7 @@ impl GlobalState {
             message_buf_print: false,
             input_mode_interrupt: true,
             debugging_output_file: None,
-            last_minibuffer_string: None,
+            last_minibuffer_string: Value::NIL,
             mode_line_output: Default::default(),
             gc_symbol_census: Default::default(),
         }
@@ -431,9 +434,7 @@ impl GlobalState {
             }
         }
         // Accessor-owned, so no Context slot traces it.
-        if let Some(text) = last_minibuffer_string {
-            text.trace_roots_with(visit);
-        }
+        visit(*last_minibuffer_string);
         group("gstring_shape_cache");
         super::font_shape::trace_gstring_shape_cache(gstring_shape_cache, visit);
         gstring_scratch.trace_roots_with(visit);
@@ -688,19 +689,21 @@ impl Context {
         self.global_state_mut().noninteractive_need_newline = value;
     }
 
-    /// minibuf.c `last_minibuf_string`; `None` is its initial nil.
+    /// minibuf.c `last_minibuf_string`: nil, or a string object.
     #[inline]
     #[doc(hidden)]
-    pub fn last_minibuffer_string(&self) -> Option<&neovm_value::heap_types::LispString> {
-        self.global_state().last_minibuffer_string.as_ref()
+    pub fn last_minibuffer_string(&self) -> Value {
+        self.global_state().last_minibuffer_string
     }
 
-    /// Record TEXT as the accepted contents of a minibuffer read, where GNU
-    /// `read_minibuf` sets `last_minibuf_string` (src/minibuf.c:944).
+    /// Record the string object TEXT as the accepted contents of a
+    /// minibuffer read, where GNU `read_minibuf` sets `last_minibuf_string`
+    /// (src/minibuf.c:944).  The caller returns the same object.
     #[inline]
     #[doc(hidden)]
-    pub fn record_accepted_minibuffer_string(&mut self, text: neovm_value::heap_types::LispString) {
-        self.global_state_mut().last_minibuffer_string = Some(text);
+    pub fn record_accepted_minibuffer_string(&mut self, text: Value) {
+        debug_assert!(text.as_lisp_string().is_some());
+        self.global_state_mut().last_minibuffer_string = text;
     }
 
     /// xdisp.c `message_buf_print`.

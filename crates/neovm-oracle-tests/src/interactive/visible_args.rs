@@ -82,8 +82,11 @@ fn oracle_interactive_visible_args_never_print_large_arguments() {
 /// The minibuffer letters show the text that was typed, which is GNU's
 /// `last_minibuf_string' (src/minibuf.c:944), and not a printed value:
 /// `x' shows `(1   2)' with its spacing, and `X' shows `(+ 1 2)' rather
-/// than 3.  A keyboard macro drives the reads, because in batch only a
-/// macro reaches `read_minibuf''s minibuffer instead of standard input.
+/// than 3.  `S' shows the string it read, not the interned symbol's name:
+/// the symbol already exists with a `face'd name, and the prompt that
+/// formats the plain read string carries no `face'.  A keyboard macro
+/// drives the reads, because in batch only a macro reaches `read_minibuf''s
+/// minibuffer instead of standard input.
 #[test]
 fn oracle_interactive_visible_args_show_minibuffer_text() {
     let form = r#"
@@ -91,23 +94,27 @@ fn oracle_interactive_visible_args_show_minibuffer_text() {
       (seen nil)
       (old (symbol-function 'read-number))
       (old-binding (keymap-lookup global-map "C-c z")))
+  (intern (propertize "neovm--visargs-wo" 'face 'bold))
   (fset 'neovm--visargs-command
         (lambda (expr value text sym n)
-          (interactive "xExpr: \nXEval: \nsText: \nSSym: \nnLast %S|%S|%S|%S: ")
+          (interactive "xExpr: \nXEval: \nsText: \nSSym: \nnLast %S|%S|%S|%s: ")
           (setq seen (list expr value text sym n))))
   (keymap-set global-map "C-c z" 'neovm--visargs-command)
   (unwind-protect
       (progn
         (fset 'read-number (lambda (prompt &rest _) (push prompt prompts) 5))
         (execute-kbd-macro
-         (vconcat (kbd "C-c z") "(1   2)\r" "(+ 1 2)\r" "hi\r" "wo\r"))
-        (list seen (nreverse prompts)))
+         (vconcat (kbd "C-c z") "(1   2)\r" "(+ 1 2)\r" "hi\r" "neovm--visargs-wo\r"))
+        (list seen
+              (mapcar (lambda (p) (list (substring-no-properties p)
+                                        (next-single-property-change 0 'face p)))
+                      (nreverse prompts))))
     (fset 'read-number old)
     (keymap-set global-map "C-c z" old-binding)
     (fmakunbound 'neovm--visargs-command)))
 "#;
     let expect = expect_test::expect![[
-        r#""OK (((1 2) 3 \"hi\" wo 5) (\"Last \\\"(1   2)\\\"|\\\"(+ 1 2)\\\"|\\\"hi\\\"|\\\"wo\\\": \"))""#
+        r#""OK (((1 2) 3 \"hi\" neovm--visargs-wo 5) ((\"Last \\\"(1   2)\\\"|\\\"(+ 1 2)\\\"|\\\"hi\\\"|neovm--visargs-wo: \" nil)))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }

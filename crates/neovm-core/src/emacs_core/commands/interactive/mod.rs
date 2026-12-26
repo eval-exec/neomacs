@@ -378,9 +378,11 @@ enum InteractiveVisibleArg {
     /// from the prefix argument (callint.c:640-659), and `Z` without one
     /// (callint.c:715-719).
     Unset,
-    /// `a`, `C`, `S`: the string the letter read and then interned
-    /// (callint.c:466-469, 500-503, 692-694), which is the symbol's name.
-    SymbolName,
+    /// `a`, `C`, `S`: the string object the letter read, before interning
+    /// it into the argument (callint.c:466-469, 500-503, 692-694).  It
+    /// keeps the read string's own text properties, which an existing
+    /// symbol's name need not share.
+    ReadString(Value),
     /// `c`: `char-to-string` (callint.c:496).
     CharToString,
     /// `k`, `K`, and `U` with an up event: `key-description`
@@ -403,9 +405,7 @@ impl InteractiveVisibleArg {
     fn visible_value(self, eval: &mut Context, arg: Value) -> EvalResult {
         let converted = match self {
             Self::Unset => Value::NIL,
-            Self::SymbolName => {
-                neovm_eval::emacs_core::builtins::misc_pure::builtin_symbol_name_1(eval, arg)?
-            }
+            Self::ReadString(text) => text,
             Self::CharToString => {
                 neovm_eval::emacs_core::builtins::collections::builtin_char_to_string_1(arg)?
             }
@@ -416,9 +416,7 @@ impl InteractiveVisibleArg {
             Self::NumberToString => {
                 neovm_eval::emacs_core::builtins::strings::builtin_number_to_string_1(eval, arg)?
             }
-            Self::LastMinibufferString => eval
-                .last_minibuffer_string()
-                .map_or(Value::NIL, |text| Value::heap_string(text.clone())),
+            Self::LastMinibufferString => eval.last_minibuffer_string(),
         };
         // callint.c:760-761: `if (NILP (visargs[i]) && STRINGP (args[i]))
         // visargs[i] = args[i];`
@@ -1026,7 +1024,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                 InteractiveControlLetter::FunctionName | InteractiveControlLetter::Command => {
                     let letter_args = [Value::heap_string(prompt.clone())];
                     super::minibuffer::builtin_read_command_in_runtime(shared, &letter_args)?;
-                    args.push(super::minibuffer::finish_read_command_with_minibuffer(
+                    let name = super::minibuffer::finish_read_command_name_with_minibuffer(
                         &letter_args,
                         |minibuffer_args| {
                             super::minibuffer::finish_read_from_minibuffer_in_vm_runtime(
@@ -1034,8 +1032,10 @@ fn interactive_args_from_string_code_in_vm_runtime(
                                 minibuffer_args,
                             )
                         },
-                    )?);
-                    InteractiveVisibleArg::SymbolName
+                    )?;
+                    shared.push_specpdl_root(name);
+                    args.push(super::minibuffer::intern_read_command_name(name));
+                    InteractiveVisibleArg::ReadString(name)
                 }
                 InteractiveControlLetter::ExistingBuffer => {
                     let default = interactive_current_buffer_default(&shared.edit.buffers);
@@ -1256,12 +1256,13 @@ fn interactive_args_from_string_code_in_vm_runtime(
                             )
                         },
                     )?;
+                    shared.push_specpdl_root(sym_name);
                     if let Some(name) = sym_name.as_utf8_str() {
                         args.push(Value::symbol(name));
                     } else {
                         return Ok(None);
                     }
-                    InteractiveVisibleArg::SymbolName
+                    InteractiveVisibleArg::ReadString(sym_name)
                 }
                 InteractiveControlLetter::Expression => {
                     args.push(interactive_read_expression_arg_in_vm_runtime(
@@ -1666,11 +1667,17 @@ fn interactive_args_from_string_code(
                 .ok_or_else(|| invalid_interactive_control_letter_error(eval, letter))?;
             let visible = match control {
                 InteractiveControlLetter::FunctionName | InteractiveControlLetter::Command => {
-                    args.push(super::minibuffer::builtin_read_command(
-                        eval,
-                        &[Value::heap_string(prompt)],
-                    )?);
-                    InteractiveVisibleArg::SymbolName
+                    let letter_args = [Value::heap_string(prompt)];
+                    super::minibuffer::builtin_read_command_in_runtime(eval, &letter_args)?;
+                    let name = super::minibuffer::finish_read_command_name_with_minibuffer(
+                        &letter_args,
+                        |minibuffer_args| {
+                            super::minibuffer::builtin_read_from_minibuffer(eval, minibuffer_args)
+                        },
+                    )?;
+                    eval.push_specpdl_root(name);
+                    args.push(super::minibuffer::intern_read_command_name(name));
+                    InteractiveVisibleArg::ReadString(name)
                 }
                 InteractiveControlLetter::ExistingBuffer => {
                     args.push(super::minibuffer::builtin_read_buffer(
@@ -1802,12 +1809,13 @@ fn interactive_args_from_string_code(
                         eval,
                         &[Value::heap_string(prompt)],
                     )?;
+                    eval.push_specpdl_root(sym_name);
                     if let Some(name) = sym_name.as_utf8_str() {
                         args.push(Value::symbol(name));
                     } else {
                         return Ok(None);
                     }
-                    InteractiveVisibleArg::SymbolName
+                    InteractiveVisibleArg::ReadString(sym_name)
                 }
                 InteractiveControlLetter::String => {
                     args.push(super::minibuffer::builtin_read_string(
