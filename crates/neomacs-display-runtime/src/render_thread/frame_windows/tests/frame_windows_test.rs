@@ -3590,6 +3590,29 @@ fn programmatic_move_gate_drops_stale_clamped_position_and_preserves_user_drags(
         mac.action_for_moved_event_at((500, 300), t0),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
+
+    // 6. A burst of more than 16 clamped programmatic moves drained in one
+    //    command batch must keep all in-flight entries until their queued
+    //    AppKit `Moved` events arrive (no premature front eviction).
+    for i in 0..24 {
+        let x = 100 + i * 10;
+        mac.on_programmatic_position_request_at((x, 0), Some((x, 31)), t0);
+    }
+    for i in 0..24 {
+        let x = 100 + i * 10;
+        assert_eq!(
+            mac.action_for_moved_event_at((x, 0), t0),
+            MovedEventAction::DropStaleIntermediate
+        );
+        assert_eq!(
+            mac.action_for_moved_event_at((x, 31), t0),
+            MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
+        );
+    }
+    assert_eq!(
+        mac.action_for_moved_event_at((640, 360), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
+    );
 }
 
 #[test]

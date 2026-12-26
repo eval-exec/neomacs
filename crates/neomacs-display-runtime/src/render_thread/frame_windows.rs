@@ -290,7 +290,6 @@ impl NativeMovePolicy {
 const PROGRAMMATIC_FULLSCREEN_SETTLE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(2);
 const PROGRAMMATIC_MOVE_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
-const MAX_PENDING_PROGRAMMATIC_MOVES: usize = 16;
 
 /// Where a native fullscreen state observation originates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -434,9 +433,6 @@ impl ProgrammaticMoveGate {
             return;
         }
         self.expire_pending_if_stale(now);
-        if self.pending_positions.len() >= MAX_PENDING_PROGRAMMATIC_MOVES {
-            self.pending_positions.pop_front();
-        }
         self.pending_positions.push_back(PendingProgrammaticMove {
             requested,
             settled,
