@@ -1970,13 +1970,18 @@ fn func_arity_loads_autoloaded_function_macro_and_alias_symbols() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let dir = tempfile::tempdir().expect("tempdir for autoload test");
-    let el_path = dir.path().join("vm-func-arity-auto.el");
+    let fn_el_path = dir.path().join("vm-func-arity-auto-fn.el");
+    let mac_el_path = dir.path().join("vm-func-arity-auto-mac.el");
     std::fs::write(
-        &el_path,
-        "(fset 'vm-func-arity-auto-fn '(lambda (a &optional b) (list a b)))\n\
-         (fset 'vm-func-arity-auto-mac '(macro lambda (x &rest xs) (cons x xs)))\n",
+        &fn_el_path,
+        "(fset 'vm-func-arity-auto-fn '(lambda (a &optional b) (list a b)))\n",
     )
-    .expect("write autoload test elisp");
+    .expect("write function autoload test elisp");
+    std::fs::write(
+        &mac_el_path,
+        "(fset 'vm-func-arity-auto-mac '(macro lambda (x &rest xs) (cons x xs)))\n",
+    )
+    .expect("write macro autoload test elisp");
 
     ctx.set_variable(
         "load-path",
@@ -1989,7 +1994,7 @@ fn func_arity_loads_autoloaded_function_macro_and_alias_symbols() {
 
     crate::emacs_core::autoload::builtin_autoload(
         &mut ctx,
-        &[fn_sym, Value::string("vm-func-arity-auto")],
+        &[fn_sym, Value::string("vm-func-arity-auto-fn")],
     )
     .expect("register function autoload");
     crate::emacs_core::builtins::symbols::builtin_fset(&mut ctx, &[alias_sym, fn_sym])
@@ -1998,7 +2003,7 @@ fn func_arity_loads_autoloaded_function_macro_and_alias_symbols() {
         &mut ctx,
         &[
             mac_sym,
-            Value::string("vm-func-arity-auto"),
+            Value::string("vm-func-arity-auto-mac"),
             Value::NIL,
             Value::NIL,
             Value::symbol("macro"),
@@ -2012,10 +2017,63 @@ fn func_arity_loads_autoloaded_function_macro_and_alias_symbols() {
     assert_eq!(alias_arity.cons_car(), Value::fixnum(1));
     assert_eq!(alias_arity.cons_cdr(), Value::fixnum(2));
 
+    // Confirm the macro symbol is still an unloaded autoload before querying it.
+    let mac_cell = ctx
+        .obarray()
+        .symbol_function("vm-func-arity-auto-mac")
+        .expect("macro autoload cell");
+    assert!(
+        crate::emacs_core::autoload::is_autoload_value(&mac_cell, ctx.symbol_mode()),
+        "macro fixture must still be unloaded before func-arity runs"
+    );
+
     let mac_arity = crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, mac_sym)
         .expect("autoloaded macro symbol");
     assert_eq!(mac_arity.cons_car(), Value::fixnum(1));
     assert_eq!(mac_arity.cons_cdr(), Value::symbol("many"));
+}
+
+#[test]
+fn func_arity_respects_compiler_function_overrides_without_infinite_retry() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let probe = Value::symbol("vm-func-arity-override-probe");
+    let target = Value::symbol("vm-func-arity-override-target");
+    crate::emacs_core::autoload::builtin_autoload(
+        &mut ctx,
+        &[probe, Value::string("nonexistent-override-probe")],
+    )
+    .expect("register autoload");
+    let lambda = make_lambda(vec!["a"], vec!["b"], None);
+    crate::emacs_core::builtins::symbols::builtin_fset(&mut ctx, &[target, lambda])
+        .expect("bind override target");
+
+    // Compiler override substitutes `target` without loading or mutating `probe`.
+    ctx.set_variable(
+        "internal--compiler-function-overrides",
+        Value::list(vec![Value::cons(probe, target)]),
+    );
+    let arity = crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, probe)
+        .expect("compiler override arity");
+    assert_eq!(arity.cons_car(), Value::fixnum(1));
+    assert_eq!(arity.cons_cdr(), Value::fixnum(2));
+
+    // A self-referential compiler override must terminate with invalid-function
+    // instead of looping forever.
+    ctx.set_variable(
+        "internal--compiler-function-overrides",
+        Value::list(vec![Value::cons(probe, probe)]),
+    );
+    let cycle_err = crate::emacs_core::builtins::symbols::builtin_func_arity_1(&mut ctx, probe)
+        .expect_err("self-override must signal invalid-function");
+    match cycle_err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "invalid-function");
+            assert_eq!(sig.data, vec![probe]);
+        }
+        other => panic!("unexpected flow: {other:?}"),
+    }
+    ctx.set_variable("internal--compiler-function-overrides", Value::NIL);
 }
 
 #[test]
