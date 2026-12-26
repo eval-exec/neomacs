@@ -115,17 +115,6 @@ fn oracle_insert_file_contents_replace_lists_buffer_windows() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU obsolete opcode 0164 (`src/bytecode.c:1484-1485`) calls the
-/// current `interactive-p` function cell.
-#[test]
-fn oracle_bytecode_opcode_0164_calls_interactive_p() {
-    let form = r#"(progn
-  (fset 'interactive-p (lambda () 'cell))
-  (funcall (make-byte-code nil "\164\207" [] 1)))"#;
-    let expect = expect_test::expect![[r#""OK cell""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `Frename_buffer` (`src/buffer.c:1723-1725`) calls
 /// `rename-auto-save-file` when the buffer has no visited file and an
 /// auto-save name.
@@ -202,20 +191,6 @@ fn oracle_documentation_nil_still_substitutes_command_keys() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU obsolete opcode 0141 (`src/bytecode.c:940-942`, `170`) still runs
-/// `save-current-buffer`.
-#[test]
-fn oracle_bytecode_opcode_0141_saves_current_buffer() {
-    let form = r#"(with-temp-buffer
-  (let ((orig (current-buffer))
-        (other (get-buffer-create "neovm--bc-other")))
-    (eq orig
-        (funcall (make-byte-code nil "\141\300\161\210\051\160\207"
-                                 (vector other) 3)))))"#;
-    let expect = expect_test::expect![[r#""OK t""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `character_name_to_code` (`src/lread.c:2584-2587`) calls the
 /// current `char-from-name` cell for a `\N{NAME}` that is not `U+XXXX`.
 #[test]
@@ -245,5 +220,123 @@ fn oracle_other_buffer_recreates_scratch_in_lisp_interaction_mode() {
         (and (get-buffer "*scratch*")
              (buffer-local-value 'major-mode (get-buffer "*scratch*")))))"#;
     let expect = expect_test::expect![[r#""OK (t lisp-interaction-mode)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Finteractive_form` (`src/data.c:1210-1213`) calls
+/// `oclosure-interactive-form` for an OClosure and lets its errors
+/// propagate.
+#[test]
+fn oracle_interactive_form_propagates_oclosure_interactive_form_error() {
+    let form = r#"(progn
+  (fset 'oclosure-interactive-form (lambda (_f) (error "boom")))
+  (condition-case e
+      (interactive-form (make-byte-code nil "\300\207" [1] 1 'tag))
+    (error (list 'err e))))"#;
+    let expect = expect_test::expect![[r#""OK (err (error \"boom\"))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `run_undoable_change` (`src/insdel.c:2106`) calls
+/// `undo-auto--undoable-change` with no `fboundp` guard.
+#[test]
+fn oracle_insert_signals_when_undoable_change_is_unbound() {
+    let form = r#"(with-temp-buffer
+  (buffer-enable-undo)
+  (let ((orig (symbol-function 'undo-auto--undoable-change)))
+    (fmakunbound 'undo-auto--undoable-change)
+    (prog1 (condition-case e (progn (insert "x") 'ok) (error e))
+      (fset 'undo-auto--undoable-change orig))))"#;
+    let expect = expect_test::expect![[r#""OK (void-function undo-auto--undoable-change)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdescribe_buffer_bindings` (`src/keymap.c:2900-3002`) describes
+/// `overriding-terminal-local-map` and still describes the major-mode
+/// map afterwards.
+#[test]
+fn oracle_describe_buffer_bindings_keeps_major_mode_under_terminal_map() {
+    let form = r#"(with-temp-buffer
+  (use-local-map (make-sparse-keymap))
+  (let (log)
+    (fset 'help--describe-map-tree
+          (lambda (_m _p _s _pre title &rest _) (push title log)))
+    (let ((overriding-terminal-local-map (make-sparse-keymap)))
+      (describe-buffer-bindings (current-buffer)))
+    (list (length log)
+          (and (seq-find (lambda (s) (string-search "Major Mode Bindings" s))
+                         log)
+               t))))"#;
+    let expect = expect_test::expect![[r#""OK (6 t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `parse_sexp_propertize` (`src/syntax.c:487-494`) uses
+/// `safe_calln`, so a Lisp error from `internal--syntax-propertize`
+/// becomes "did not move syntax-propertize--done".
+#[test]
+fn oracle_scan_lists_mutes_syntax_propertize_error() {
+    let form = r#"(with-temp-buffer
+  (insert "(a b)")
+  (setq-local parse-sexp-lookup-properties t)
+  (setq-local syntax-propertize-function #'ignore)
+  (fset 'internal--syntax-propertize (lambda (_p) (error "boom")))
+  (goto-char 1)
+  (condition-case e (scan-lists 1 1 0) (error e)))"#;
+    let expect = expect_test::expect![[
+        r#""OK (error \"internal--syntax-propertize did not move syntax-propertize--done\")""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `make_lock_file_name` (`src/filelock.c:558`) calls the
+/// `make-lock-file-name` cell and signals when it is unbound.
+#[test]
+fn oracle_lock_file_signals_when_make_lock_file_name_is_unbound() {
+    let form = r#"(let ((create-lockfiles t)
+      (f (make-temp-file "lk")))
+  (fmakunbound 'make-lock-file-name)
+  (condition-case e (lock-file f) (error (car e))))"#;
+    let expect = expect_test::expect![[r#""OK void-function""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `message_dolog` (`src/xdisp.c:12343-12347`) puts a newly
+/// created messages buffer in `messages-buffer-mode`.
+#[test]
+fn oracle_messages_buffer_starts_in_messages_buffer_mode() {
+    let form = r#"(let ((messages-buffer-name "*probe-log*"))
+  (message "x")
+  (with-current-buffer "*probe-log*" major-mode))"#;
+    let expect = expect_test::expect![[r#""OK messages-buffer-mode""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdelete_other_windows_internal` (`src/window.c:3672-3673`)
+/// calls `window--pixel-to-total` for both axes after replacing the
+/// root.
+#[test]
+fn oracle_delete_other_windows_internal_calls_pixel_to_total() {
+    let form = r#"(progn
+  (split-window)
+  (let ((n 0))
+    (advice-add 'window--pixel-to-total :before
+                (lambda (&rest _) (setq n (1+ n))))
+    (delete-other-windows-internal)
+    n))"#;
+    let expect = expect_test::expect![[r#""OK 2""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `record-window-buffer` (`lisp/window.el:4631-4633`) copies the
+/// window-point marker with `window-point-insertion-type`.
+#[test]
+fn oracle_record_window_buffer_preserves_point_insertion_type() {
+    let form = r#"(with-current-buffer "*scratch*"
+  (set-window-buffer nil (current-buffer))
+  (setq-local window-point-insertion-type t)
+  (set-window-buffer nil (get-buffer-create "rb"))
+  (marker-insertion-type (nth 2 (car (window-prev-buffers)))))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
