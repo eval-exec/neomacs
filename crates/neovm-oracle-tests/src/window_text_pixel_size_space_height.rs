@@ -195,3 +195,89 @@ fn oracle_text_pixel_size_display_tables() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_window_text_pixel_size_unibyte_display_table_and_overlay_when() {
+    let form = r#"
+(list
+ ;; 1. Unibyte buffer byte #xe5 promotes via BYTE8_TO_CHAR (#x3fffe5)
+ (with-temp-buffer
+   (set-buffer-multibyte nil)
+   (insert (unibyte-string #xe5))
+   (let ((dt (make-display-table)))
+     (aset dt #x3fffe5 [?A ?B ?C ?D ?E])
+     (setq-local buffer-display-table dt)
+     (buffer-text-pixel-size nil nil t)))
+ ;; 2. Unibyte display string and overlay before-string promote #xe5 -> #x3fffe5
+ (with-temp-buffer
+   (let ((dt (make-display-table)))
+     (aset dt #x3fffe5 [?A ?B ?C ?D ?E])
+     (setq-local buffer-display-table dt)
+     (insert (propertize "z" 'display (unibyte-string #xe5)))
+     (buffer-text-pixel-size nil nil t)))
+ (with-temp-buffer
+   (let ((dt (make-display-table)))
+     (aset dt #x3fffe5 [?A ?B ?C ?D ?E])
+     (setq-local buffer-display-table dt)
+     (insert "z")
+     (let ((ov (make-overlay 1 2)))
+       (overlay-put ov 'before-string (unibyte-string #xe5)))
+     (buffer-text-pixel-size nil nil t)))
+ ;; 3. GNU init_iterator captures `it->dp` once: rebinding `buffer-display-table`
+ ;;    inside a `when` clause takes effect on the NEXT scan, not mid-scan.
+ (with-temp-buffer
+   (insert "x")
+   (let ((ov (make-overlay 1 2)))
+     (overlay-put
+      ov 'before-string
+      (propertize
+       "p" 'display
+       '((when (progn
+                 (let ((d (make-display-table)))
+                   (aset d ?x [?1 ?2 ?3 ?4 ?5 ?6])
+                   (setq buffer-display-table d))
+                 t)
+           "P")))))
+   (set-window-buffer (selected-window) (current-buffer))
+   (list (window-text-pixel-size (selected-window) (point-min) (point-max) t)
+         (window-text-pixel-size (selected-window) (point-min) (point-max) t)))
+ ;; 4. In-place `aset` mutation of the active display-table IS visible mid-scan,
+ ;;    and clearing `buffer-display-table` + GC keeps the captured table alive.
+ (with-temp-buffer
+   (let ((d (make-display-table)))
+     (setq buffer-display-table d)
+     (insert (propertize
+              "p" 'display
+              `((when (progn
+                        (aset ,d ?x [?1 ?2 ?3 ?4 ?5 ?6])
+                        (setq buffer-display-table nil)
+                        (garbage-collect)
+                        t)
+                  "P")))
+             "x")
+     (set-window-buffer (selected-window) (current-buffer))
+     (list (window-text-pixel-size (selected-window) (point-min) (point-max) t)
+           (window-text-pixel-size (selected-window) (point-min) (point-max) t)))))
+"#;
+
+    let expect = expect_test::expect![[
+        r#""OK ((5 . 1) (5 . 1) (6 . 1) ((2 . 1) (7 . 1)) ((7 . 1) (2 . 1)))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_uninterned_face_named_default_accepts_relative_height() {
+    let form = r#"
+(let ((f (make-symbol "default")))
+  (make-face f)
+  (set-face-attribute f nil :height 1.5 :foreground "red")
+  (list (face-attribute f :height)
+        (face-attribute f :foreground)
+        (numberp (face-attribute 'default :height))
+        (not (equal (face-attribute 'default :foreground) "red"))))
+"#;
+
+    let expect = expect_test::expect![[r#""OK (1.5 \"red\" t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}

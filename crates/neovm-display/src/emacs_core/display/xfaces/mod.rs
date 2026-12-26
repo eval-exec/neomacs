@@ -2085,7 +2085,7 @@ fn runtime_unspecified_lisp_face_attr(attr: LFaceAttr, value: Value) -> bool {
 fn frame_lisp_face_table_entries(
     eval: &neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
-) -> Vec<(String, Option<crate::face::LispFaceId>, Value)> {
+) -> Vec<(SymId, Option<crate::face::LispFaceId>, Value)> {
     let Some(table) = eval
         .frame_manager()
         .get(frame_id)
@@ -2112,7 +2112,7 @@ fn frame_lisp_face_table_entries(
                             .and_then(|value| value.as_fixnum())
                     })
                     .and_then(crate::face::LispFaceId::new);
-                (resolve_sym(symbol).to_string(), lisp_face_id, vector)
+                (symbol, lisp_face_id, vector)
             }),
             _ => None,
         })
@@ -2679,16 +2679,18 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_resolved(
         crate::face::FaceTable::new()
     };
     table.set_platform_colors(eval.platform_colors_arc());
-    for (face_name, lisp_face_id, vector) in frame_lisp_face_table_entries(eval, frame_id) {
-        if preserve_default_baseline && face_name == "default" {
+    let default_sym = intern("default");
+    for (symbol, lisp_face_id, vector) in frame_lisp_face_table_entries(eval, frame_id) {
+        if preserve_default_baseline && symbol == default_sym {
             continue;
         }
-        let runtime_face =
-            runtime_face_from_lisp_face_vector_resolved(&face_name, vector, resolver);
+        let face_name = resolve_sym(symbol);
+        let runtime_face = runtime_face_from_lisp_face_vector_resolved(face_name, vector, resolver);
+        let sym_val = Value::from_sym_id(symbol);
         if let Some(lisp_face_id) = lisp_face_id {
-            table.define_lisp_face(lisp_face_id, &face_name, runtime_face);
+            table.define_lisp_face_symbol(lisp_face_id, sym_val, runtime_face);
         } else {
-            table.define(&face_name, runtime_face);
+            table.define_symbol(sym_val, runtime_face);
         }
     }
     table
@@ -2730,7 +2732,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
         };
         let face_name = resolve_sym(symbol);
         let sym_val = Value::from_sym_id(symbol);
-        if face_name != "default"
+        if symbol != intern("default")
             && !dirty.contains(face_name)
             && previous.faces.map.contains_key(&sym_val)
         {
@@ -2752,9 +2754,9 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
             FaceColorResolver::for_gui(eval),
         );
         if let Some(lisp_face_id) = lisp_face_id {
-            table.define_lisp_face(lisp_face_id, face_name, runtime_face);
+            table.define_lisp_face_symbol(lisp_face_id, sym_val, runtime_face);
         } else {
-            table.define(face_name, runtime_face);
+            table.define_symbol(sym_val, runtime_face);
         }
     }
     table
@@ -3863,7 +3865,7 @@ fn normalize_face_attr_for_set(
     attr: SetFaceAttr,
     value: Value,
 ) -> Result<(LFaceAttr, Value), Flow> {
-    normalize_face_attr_for_set_with_eval(None, face_name, attr, value)
+    normalize_face_attr_for_set_with_eval(None, face_name == "default", attr, value)
 }
 
 fn merge_face_height_value(
@@ -3900,7 +3902,7 @@ fn merge_face_height_value(
 
 fn normalize_face_attr_for_set_with_eval(
     eval: Option<&mut neovm_eval::emacs_core::eval::Context>,
-    face_name: &str,
+    is_default_face: bool,
     attr: SetFaceAttr,
     value: Value,
 ) -> Result<(LFaceAttr, Value), Flow> {
@@ -3951,9 +3953,9 @@ fn normalize_face_attr_for_set_with_eval(
             if !is_reset_like {
                 let valid = match height::NumericFaceHeight::try_from(normalized) {
                     Ok(height::NumericFaceHeight::Absolute(_)) => true,
-                    Ok(height::NumericFaceHeight::Relative(_)) => face_name != "default",
+                    Ok(height::NumericFaceHeight::Relative(_)) => !is_default_face,
                     Err(height::FaceHeightError::InvalidNumericHeight)
-                        if face_name == "default" || normalized.is_number() =>
+                        if is_default_face || normalized.is_number() =>
                     {
                         false
                     }
@@ -3969,7 +3971,7 @@ fn normalize_face_attr_for_set_with_eval(
                     Err(height::FaceHeightError::BackendRange) => false,
                 };
                 if !valid {
-                    let message = if face_name == "default" {
+                    let message = if is_default_face {
                         "Default face height not absolute and positive"
                     } else {
                         "Face height does not produce a positive integer"
@@ -4434,8 +4436,12 @@ pub fn builtin_internal_set_lisp_face_attribute(
                     check_face_inheritance_cycle(eval, domain, face_symbol, value)?;
                 }
             }
-            let (canonical_attr, mut canonical_value) =
-                normalize_face_attr_for_set_with_eval(Some(eval), &face_name, attr_name, value)?;
+            let (canonical_attr, mut canonical_value) = normalize_face_attr_for_set_with_eval(
+                Some(eval),
+                resolved_face.is_canonical_named("default"),
+                attr_name,
+                value,
+            )?;
             // GNU Emacs: when updating face--new-frame-defaults, convert
             // `unspecified' to `:ignore-defface' so the defface spec
             // doesn't override the explicitly unspecified value
@@ -4685,8 +4691,12 @@ pub fn builtin_internal_set_lisp_face_attribute(
         let value = args[2];
 
         if let Ok(attr_name) = normalize_set_face_attribute_name(&args[1], symbol_mode) {
-            let (canonical_attr, canonical_value) =
-                normalize_face_attr_for_set_with_eval(Some(eval), &face_name, attr_name, value)?;
+            let (canonical_attr, canonical_value) = normalize_face_attr_for_set_with_eval(
+                Some(eval),
+                resolved_face.is_canonical_named("default"),
+                attr_name,
+                value,
+            )?;
             let mut public_effective_value = canonical_value;
             if canonical_attr == LFaceAttr::Font {
                 let mut published_live_override = false;
@@ -5303,18 +5313,27 @@ pub fn builtin_internal_merge_in_global_face(
             FrameFaceInitial::Empty,
         ),
     ) {
-        let mut global_names_font = false;
+        let mut global_explicit_font: Option<Value> = None;
+        let mut global_derived_font_attr = false;
         for attr in LFACE_ATTRS {
             let Some(global_value) = lisp_face_vector_attr(global_vector, attr) else {
                 continue;
             };
             // GNU xfaces.c:4339-4343. `IGNORE_DEFFACE_P` / `UNSPECIFIEDP` are
-            // `EQ` against the boot-time seeds, not names.
+            // `EQ` against the boot-time seeds, not names. An `:ignore-defface`
+            // slot resets the local attribute to `unspecified` without naming a
+            // new frame font.
             let sentinel = classify_face_sentinel(global_value, symbol_mode);
-            if sentinel != Some(FaceSentinel::Unspecified)
-                && default_face_font_attr_affects_frame_font(attr)
+            if !matches!(
+                sentinel,
+                Some(FaceSentinel::Unspecified | FaceSentinel::IgnoreDefface)
+            ) && default_face_font_attr_affects_frame_font(attr)
             {
-                global_names_font = true;
+                if attr == LFaceAttr::Font {
+                    global_explicit_font = Some(global_value);
+                } else {
+                    global_derived_font_attr = true;
+                }
             }
             match sentinel {
                 Some(FaceSentinel::IgnoreDefface) => {
@@ -5326,7 +5345,28 @@ pub fn builtin_internal_merge_in_global_face(
                 }
             }
         }
+        let global_font_source = if global_derived_font_attr {
+            Some(super::font::GlobalMergeFontSource::DerivedAttributes)
+        } else {
+            global_explicit_font.map(super::font::GlobalMergeFontSource::ExplicitFont)
+        };
         sync_face_overrides_from_lisp_face_vector_id(face.id(), local_vector, false, symbol_mode);
+        let affected = [frame_id];
+        let scope = if crate::face::realization::enabled()
+            && local_existed
+            && !face.is_canonical_named("default")
+        {
+            // GNU xfaces.c:4336-4351 merges existing nondefault definitions without
+            // freeing realizations. New demands must still read the new lface.
+            realization::FaceChangeScope::DefinitionsOnly(&affected)
+        } else {
+            realization::FaceChangeScope::Frames(&affected)
+        };
+        // Invalidate face realizations BEFORE running Lisp callbacks inside
+        // font synchronization / `frame-set-background-mode` so any re-entrant
+        // `redisplay` observes the merged face definition rather than stale
+        // cached faces.
+        realization::record_face_symbol_change(eval, face, scope);
         if face.is_canonical_named("default") {
             match eval.frame_face_class(frame_id) {
                 Some(FrameFaceClass::Termcap) => {
@@ -5341,35 +5381,24 @@ pub fn builtin_internal_merge_in_global_face(
                     }
                 }
                 Some(FrameFaceClass::WindowSystem) => {
-                    // GNU xfaces.c:4347-4395. On a frame whose default face is
-                    // already realized, `realize_face` loads the font the
-                    // merged face asks for, and a global face that specifies
-                    // any font attribute makes that font the frame's `font`.
-                    // Realization takes family and height from the frame's
-                    // font, so the frame's font has to change here too.
-                    // GNU first drops the replaced properties from the face's
-                    // `:font` (`font_clear_prop` in `merge_face_vectors`) so
-                    // the old font object cannot answer the load. The request
-                    // here is built from the other attributes and never reads
-                    // `:font`, and the opened font then replaces that slot.
                     let default_face_done = eval
                         .frame_manager()
                         .get(frame_id)
                         .is_some_and(|frame| frame.default_face_done);
-                    if default_face_done && global_names_font {
+                    if default_face_done && let Some(font_source) = global_font_source {
                         super::font::sync_live_default_face_font_after_global_merge(
-                            eval, frame_id,
+                            eval,
+                            frame_id,
+                            font_source,
                         )?;
                     }
-                    // GNU xfaces.c publishes the global default face's string
-                    // colors to every window-system frame here, even without a
-                    // termcap realization cache to refresh. The parameter
-                    // handler derives background-mode from the new color.
                     realization::publish_default_face_colors(eval, frame_id, global_vector)?;
+                    realization::record_face_symbol_change(eval, face, scope);
                 }
                 Some(FrameFaceClass::Initial) | None => {}
             }
         }
+        return Ok(Value::NIL);
     }
 
     let affected = [frame_id];
@@ -5377,8 +5406,6 @@ pub fn builtin_internal_merge_in_global_face(
         && local_existed
         && !face.is_canonical_named("default")
     {
-        // GNU xfaces.c:4336-4351 merges existing nondefault definitions without
-        // freeing realizations. New demands must still read the new lface.
         realization::FaceChangeScope::DefinitionsOnly(&affected)
     } else {
         realization::FaceChangeScope::Frames(&affected)

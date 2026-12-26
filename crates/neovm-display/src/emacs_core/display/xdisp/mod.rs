@@ -1504,102 +1504,72 @@ pub(crate) fn region_text_metrics_with_display(
             .and_then(|buf| buf.buffer_local_value("line-spacing"))
             .unwrap_or(Value::NIL);
         let display_table = active_window_display_table(eval, window, buffer_id);
-        let mut state = ScanState::new(
-            cell,
-            display_table,
-            edge,
-            rewind_edge,
-            explicit_x_limit,
-            y_limit,
-            range.from,
-            origin_is_newline,
-            extra_line_spacing_px(&spacing_value, spacing_base),
-        );
-
-        // GNU rewinds to the beginning of FROM's display line and walks forward to
-        // FROM, so the prefix is walked even when the measured range is empty:
-        // FROM == TO still reports the row FROM sits on.
-        let mut scan = range.line_start.get().min(range.from.get());
-        let end = scan_end.get().max(range.from.get());
-        // Byte horizon up to which an overlay-free buffer has no `display` /
-        // `invisible` (nor `category` / alias / default fallback), turning
-        // plain or font-lock-only spans into O(1) / O(intervals) scans instead
-        // of per-character property lookups.
-        let mut next_prop_check_byte = eval
-            .edit
-            .buffers
-            .get(buffer_id)
-            .filter(|buf| prop_env.buffer_has_no_display_or_invis(buf))
-            .map_or(0usize, |_| end);
-        let mut from_rewind = FromRewindState::None;
-        // Set when a non-string replacing display spec followed by a TTY fringe
-        // (`((space ...) (left-fringe ...))`) already processed overlay strings
-        // anchored at `run_end` before delivering its stretch, so the loop's
-        // next iteration at `run_end` (or trailing `end`) skips re-processing
-        // those same overlay strings.
-        let mut skip_overlay_strings_at_byte: Option<usize> = None;
-        while scan < end {
-            if from_rewind == FromRewindState::None && state.y_limit_reached() {
-                break;
+        // Mirror GNU `init_iterator` (`src/xdisp.c`): `it->dp` is resolved once
+        // from `window_display_table(w)` at iterator setup and never re-queried
+        // mid-scan when `display` `when` forms run (though in-place `aset`
+        // mutations to the active table remain visible).  Root the captured
+        // char-table on `specpdl` so a `when` form that clears
+        // `buffer-display-table` and triggers GC cannot collect it under us.
+        let display_table_root_scope = display_table.map(|dt| {
+            let scope = eval.save_specpdl_roots();
+            let val = dt.value();
+            if val.is_heap_object() {
+                eval.push_specpdl_root(val);
             }
+            scope
+        });
+        let scan_outcome = (|| -> Result<RegionTextMetrics, Flow> {
+            let mut state = ScanState::new(
+                cell,
+                display_table,
+                edge,
+                rewind_edge,
+                explicit_x_limit,
+                y_limit,
+                range.from,
+                origin_is_newline,
+                extra_line_spacing_px(&spacing_value, spacing_base),
+            );
 
-            if scan > range.from.get() {
-                if from_rewind != FromRewindState::None {
-                    state.reset_after_from_rewind(true);
-                    from_rewind = FromRewindState::None;
-                } else if state.before_origin() {
-                    state.reach_origin();
-                }
-            }
-
-            // Fast path when `scan` lies inside a verified propertyless /
-            // non-display / non-invisible interval of an overlay-free buffer.
-            if from_rewind == FromRewindState::None && scan < next_prop_check_byte {
-                if state.before_origin() && scan >= range.from.get() {
-                    state.reach_origin();
-                }
-                if state.has_active_min_width() {
-                    state.flush_min_width(eval, frame);
-                }
-                let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+            // GNU rewinds to the beginning of FROM's display line and walks forward to
+            // FROM, so the prefix is walked even when the measured range is empty:
+            // FROM == TO still reports the row FROM sits on.
+            let mut scan = range.line_start.get().min(range.from.get());
+            let end = scan_end.get().max(range.from.get());
+            // Byte horizon up to which an overlay-free buffer has no `display` /
+            // `invisible` (nor `category` / alias / default fallback), turning
+            // plain or font-lock-only spans into O(1) / O(intervals) scans instead
+            // of per-character property lookups.
+            let mut next_prop_check_byte = eval
+                .edit
+                .buffers
+                .get(buffer_id)
+                .filter(|buf| prop_env.buffer_has_no_display_or_invis(buf))
+                .map_or(0usize, |_| end);
+            let mut from_rewind = FromRewindState::None;
+            // Set when a non-string replacing display spec followed by a TTY fringe
+            // (`((space ...) (left-fringe ...))`) already processed overlay strings
+            // anchored at `run_end` before delivering its stretch, so the loop's
+            // next iteration at `run_end` (or trailing `end`) skips re-processing
+            // those same overlay strings.
+            let mut skip_overlay_strings_at_byte: Option<usize> = None;
+            while scan < end {
+                if from_rewind == FromRewindState::None && state.y_limit_reached() {
                     break;
-                };
-                let scan_pos = EmacsBytePos::new(scan);
-                let Some(code) = buf.char_code_after_emacs_byte_pos(scan_pos) else {
-                    break;
-                };
-                let char_len = buf
-                    .char_after_emacs_byte_len(scan_pos)
-                    .map(|len| len.get().max(1))
-                    .unwrap_or(1);
-                state.push_char(code);
-                scan += char_len;
-                continue;
-            }
+                }
 
-            // Advance `next_prop_check_byte` across the whole buffer or current
-            // interval when the buffer is overlay-free and `textget` is proven
-            // plain for `display` and active `invisible`.
-            if from_rewind == FromRewindState::None
-                && let Some(buf) = eval.edit.buffers.get(buffer_id)
-                && buf.overlays().is_empty()
-            {
-                let run_end_byte = if prop_env.buffer_has_no_display_or_invis(buf) {
-                    end
-                } else {
-                    let charpos0 = buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(scan));
-                    let plain_end =
-                        buf.with_interval_plist_run_at_char_pos(charpos0, |plist, _, end| {
-                            prop_env.plist_has_no_display_or_invis(plist).then_some(end)
-                        });
-                    if let Some(end) = plain_end {
-                        buf.char_pos_to_emacs_byte_pos_clamped(end).get()
-                    } else {
-                        0
+                if scan > range.from.get() {
+                    if from_rewind != FromRewindState::None {
+                        state.reset_after_from_rewind(true);
+                        from_rewind = FromRewindState::None;
+                    } else if state.before_origin() {
+                        state.reach_origin();
                     }
-                };
-                if run_end_byte > scan {
-                    next_prop_check_byte = run_end_byte;
+                }
+
+                // Fast path when `scan` lies inside a verified propertyless /
+                // non-display / non-invisible interval of an overlay-free buffer.
+                if from_rewind == FromRewindState::None && scan < next_prop_check_byte {
                     if state.before_origin() && scan >= range.from.get() {
                         state.reach_origin();
                     }
@@ -1610,6 +1580,7 @@ pub(crate) fn region_text_metrics_with_display(
                         break;
                     };
                     let scan_pos = EmacsBytePos::new(scan);
+                    let multibyte = buf.get_multibyte();
                     let Some(code) = buf.char_code_after_emacs_byte_pos(scan_pos) else {
                         break;
                     };
@@ -1617,313 +1588,366 @@ pub(crate) fn region_text_metrics_with_display(
                         .char_after_emacs_byte_len(scan_pos)
                         .map(|len| len.get().max(1))
                         .unwrap_or(1);
-                    state.push_char(code);
+                    state.push_char(code, multibyte);
                     scan += char_len;
                     continue;
                 }
-            }
 
-            let at_origin_rewind = scan == range.from.get() && origin_not_after_buffer_newline;
-            let midline_prefix = range.from > range.line_start;
+                // Advance `next_prop_check_byte` across the whole buffer or current
+                // interval when the buffer is overlay-free and `textget` is proven
+                // plain for `display` and active `invisible`.
+                if from_rewind == FromRewindState::None
+                    && let Some(buf) = eval.edit.buffers.get(buffer_id)
+                    && buf.overlays().is_empty()
+                {
+                    let run_end_byte = if prop_env.buffer_has_no_display_or_invis(buf) {
+                        end
+                    } else {
+                        let charpos0 =
+                            buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(scan));
+                        let plain_end =
+                            buf.with_interval_plist_run_at_char_pos(charpos0, |plist, _, end| {
+                                prop_env.plist_has_no_display_or_invis(plist).then_some(end)
+                            });
+                        if let Some(end) = plain_end {
+                            buf.char_pos_to_emacs_byte_pos_clamped(end).get()
+                        } else {
+                            0
+                        }
+                    };
+                    if run_end_byte > scan {
+                        next_prop_check_byte = run_end_byte;
+                        if state.before_origin() && scan >= range.from.get() {
+                            state.reach_origin();
+                        }
+                        if state.has_active_min_width() {
+                            state.flush_min_width(eval, frame);
+                        }
+                        let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+                            break;
+                        };
+                        let scan_pos = EmacsBytePos::new(scan);
+                        let multibyte = buf.get_multibyte();
+                        let Some(code) = buf.char_code_after_emacs_byte_pos(scan_pos) else {
+                            break;
+                        };
+                        let char_len = buf
+                            .char_after_emacs_byte_len(scan_pos)
+                            .map(|len| len.get().max(1))
+                            .unwrap_or(1);
+                        state.push_char(code, multibyte);
+                        scan += char_len;
+                        continue;
+                    }
+                }
 
-            // When `FROM` is at `line_start` (or immediately after a buffer `\n`),
-            // `origin_x` is 0 so single-line overlay strings and `:align-to` specs
-            // at `FROM` see their real column from 0.  When `FROM > line_start`
-            // (mid-line), keep `before_origin` active across single-line overlay
-            // strings at `FROM` so GNU's `move_it_to(&it, start)` folds them into
-            // `start_x`.
-            if state.before_origin()
-                && scan == range.from.get()
-                && (!at_origin_rewind || !midline_prefix)
-            {
-                state.reach_origin();
-            }
+                let at_origin_rewind = scan == range.from.get() && origin_not_after_buffer_newline;
+                let midline_prefix = range.from > range.line_start;
 
-            // GNU `handle_stop` (`src/xdisp.c:4250-4293`) runs `it_props[]`
-            // (`handle_display_prop` BEFORE `handle_invisible_prop`) before
-            // loading overlay strings (`get_overlay_strings_1`):
-            // - A TTY `(left-fringe ...)` / `(right-fringe ...)` spec advances
-            //   `*position` directly to `run_end` without `push_it`
-            //   (`src/xdisp.c:6387-6402`), so overlay strings anchored at
-            //   `scan` are skipped.  If an earlier non-string spec in the same
-            //   list/vector (such as `(space ...)` or `((margin ...) (space ...))`)
-            //   already pushed a stretch, `get_overlay_strings_1` loads overlay
-            //   strings at `run_end` before the stretch is delivered.
-            // - Any other replacing `display` spec pushes its element and
-            //   resets `*position = scan`, so overlay strings at `scan` still
-            //   run first; if those overlay strings evaluate Lisp `when`, GNU
-            //   recomputes `it_props[]` (`HANDLED_RECOMPUTE_PROPS`,
-            //   `src/xdisp.c:4291`).
-            // - A non-replacing or `(when nil ...)` spec falls through to
-            //   `invisible` at the same position (observing any
-            //   `default-text-properties` / `buffer-invisibility-spec`
-            //   mutations made by its `when` form).
-            let (mut display_run, display_ran_lisp) =
-                display_element_run(eval, frame, buffer_id, scan, &mut prop_env, end)?;
-            if display_ran_lisp {
-                next_prop_check_byte = 0;
-                state.set_display_table(active_window_display_table(eval, window, buffer_id));
-            }
+                // When `FROM` is at `line_start` (or immediately after a buffer `\n`),
+                // `origin_x` is 0 so single-line overlay strings and `:align-to` specs
+                // at `FROM` see their real column from 0.  When `FROM > line_start`
+                // (mid-line), keep `before_origin` active across single-line overlay
+                // strings at `FROM` so GNU's `move_it_to(&it, start)` folds them into
+                // `start_x`.
+                if state.before_origin()
+                    && scan == range.from.get()
+                    && (!at_origin_rewind || !midline_prefix)
+                {
+                    state.reach_origin();
+                }
 
-            if let DisplayRunResolution::Replaced(resolved, run_end) = display_run
-                && run_end > scan
-                && resolved.tty_fringe_direct_advance
-            {
-                state.flush_min_width(eval, frame);
-                let run_end = run_end.min(end);
-                if resolved.element == DisplayElement::Consumed {
-                    state.last_code = None;
+                // GNU `handle_stop` (`src/xdisp.c:4250-4293`) runs `it_props[]`
+                // (`handle_display_prop` BEFORE `handle_invisible_prop`) before
+                // loading overlay strings (`get_overlay_strings_1`):
+                // - A TTY `(left-fringe ...)` / `(right-fringe ...)` spec advances
+                //   `*position` directly to `run_end` without `push_it`
+                //   (`src/xdisp.c:6387-6402`), so overlay strings anchored at
+                //   `scan` are skipped.  If an earlier non-string spec in the same
+                //   list/vector (such as `(space ...)` or `((margin ...) (space ...))`)
+                //   already pushed a stretch, `get_overlay_strings_1` loads overlay
+                //   strings at `run_end` before the stretch is delivered.
+                // - Any other replacing `display` spec pushes its element and
+                //   resets `*position = scan`, so overlay strings at `scan` still
+                //   run first; if those overlay strings evaluate Lisp `when`, GNU
+                //   recomputes `it_props[]` (`HANDLED_RECOMPUTE_PROPS`,
+                //   `src/xdisp.c:4291`).
+                // - A non-replacing or `(when nil ...)` spec falls through to
+                //   `invisible` at the same position (observing any
+                //   `default-text-properties` / `buffer-invisibility-spec`
+                //   mutations made by its `when` form).
+                let (mut display_run, display_ran_lisp) =
+                    display_element_run(eval, frame, buffer_id, scan, &mut prop_env, end)?;
+                if display_ran_lisp {
+                    next_prop_check_byte = 0;
+                }
+
+                if let DisplayRunResolution::Replaced(resolved, run_end) = display_run
+                    && run_end > scan
+                    && resolved.tty_fringe_direct_advance
+                {
+                    state.flush_min_width(eval, frame);
+                    let run_end = run_end.min(end);
+                    if resolved.element == DisplayElement::Consumed {
+                        state.last_code = None;
+                        scan = run_end;
+                        continue;
+                    }
+                    if state.before_origin() && scan >= range.from.get() {
+                        state.reach_origin();
+                    }
+                    if skip_overlay_strings_at_byte != Some(run_end) {
+                        if process_overlay_strings_at(
+                            eval,
+                            frame,
+                            buffer_id,
+                            run_end,
+                            &mut prop_env,
+                            at_origin_rewind,
+                            &mut from_rewind,
+                            &mut state,
+                        )? {
+                            next_prop_check_byte = 0;
+                        }
+                        skip_overlay_strings_at_byte = Some(run_end);
+                        if from_rewind == FromRewindState::None && state.y_limit_reached() {
+                            break;
+                        }
+                    }
+                    state.push_display_element(eval, frame, buffer_id, resolved.element, &prop_env);
                     scan = run_end;
                     continue;
                 }
-                if state.before_origin() && scan >= range.from.get() {
-                    state.reach_origin();
-                }
-                if skip_overlay_strings_at_byte != Some(run_end) {
-                    if process_overlay_strings_at(
+
+                // GNU's display iterator processes overlay strings anchored at a
+                // position *before* the buffer character (or pushed display
+                // element) there (see `load_overlay_strings`/`get_overlay_strings`
+                // in xdisp.c).  Root any resolved `DisplayElement::Text` across the
+                // overlay walk in case an overlay string evaluates Lisp.
+                let ov_ran_lisp = if skip_overlay_strings_at_byte == Some(scan) {
+                    false
+                } else {
+                    let text_root_scope = if let DisplayRunResolution::Replaced(
+                        ResolvedDisplay {
+                            element: DisplayElement::Text(text_val),
+                            ..
+                        },
+                        _,
+                    ) = display_run
+                        && text_val.is_heap_object()
+                        && eval
+                            .edit
+                            .buffers
+                            .get(buffer_id)
+                            .is_some_and(|b| !b.overlays().is_empty())
+                    {
+                        let scope = eval.save_specpdl_roots();
+                        eval.push_specpdl_root(text_val);
+                        Some(scope)
+                    } else {
+                        None
+                    };
+                    let ov_res = process_overlay_strings_at(
                         eval,
                         frame,
                         buffer_id,
-                        run_end,
+                        scan,
                         &mut prop_env,
                         at_origin_rewind,
                         &mut from_rewind,
                         &mut state,
-                    )? {
+                    );
+                    if let Some(scope) = text_root_scope {
+                        eval.restore_specpdl_roots(scope);
+                    }
+                    ov_res?
+                };
+                if ov_ran_lisp {
+                    next_prop_check_byte = 0;
+                }
+                if from_rewind == FromRewindState::None && state.y_limit_reached() {
+                    break;
+                }
+
+                if state.before_origin()
+                    && scan == range.from.get()
+                    && from_rewind == FromRewindState::None
+                {
+                    state.reach_origin();
+                }
+
+                // Mirror GNU `HANDLED_RECOMPUTE_PROPS` (`src/xdisp.c:4291`): if an
+                // overlay string at `scan` evaluated Lisp, re-resolve `display` at
+                // `scan` in case the overlay's `when` mutated buffer properties.
+                if ov_ran_lisp {
+                    let (recomputed, recomputed_ran_lisp) =
+                        display_element_run(eval, frame, buffer_id, scan, &mut prop_env, end)?;
+                    if recomputed_ran_lisp {
                         next_prop_check_byte = 0;
                     }
-                    skip_overlay_strings_at_byte = Some(run_end);
-                    if from_rewind == FromRewindState::None && state.y_limit_reached() {
-                        break;
-                    }
+                    display_run = recomputed;
                 }
-                state.push_display_element(eval, frame, buffer_id, resolved.element, &prop_env);
-                scan = run_end;
-                continue;
+
+                let incoming_min_width = match display_run {
+                    DisplayRunResolution::Replaced(resolved, run_end) if run_end > scan => {
+                        state.flush_min_width(eval, frame);
+                        if at_origin_rewind {
+                            let is_text = matches!(resolved.element, DisplayElement::Text(_));
+                            if is_text {
+                                state.start_rewind_probe();
+                            }
+                            let breaks_before = state.rewind_break_count();
+                            state.push_display_element(
+                                eval,
+                                frame,
+                                buffer_id,
+                                resolved.element,
+                                &prop_env,
+                            );
+                            let broke = is_text && state.rewind_break_count() > breaks_before;
+                            let glyphs_after = state.rewind_glyphs_after_last_break();
+                            state.stop_rewind_probe();
+                            if broke {
+                                if !glyphs_after {
+                                    state.reset_after_from_rewind(false);
+                                    from_rewind = FromRewindState::None;
+                                } else {
+                                    from_rewind = FromRewindState::MidDisplayString;
+                                }
+                            }
+                        } else {
+                            state.push_display_element(
+                                eval,
+                                frame,
+                                buffer_id,
+                                resolved.element,
+                                &prop_env,
+                            );
+                        }
+                        scan = run_end.min(end);
+                        continue;
+                    }
+                    DisplayRunResolution::MinWidth(spec) => Some(spec),
+                    DisplayRunResolution::None | DisplayRunResolution::Replaced(..) => None,
+                };
+
+                // GNU's display iterator elides an `invisible` run
+                // (`handle_invisible_prop`, xdisp.c): the covered characters take no
+                // columns, and a spec element `(PROP . t)` shows one ellipsis glyph
+                // instead.  `org-string-width` depends on this -- a bracketed link's
+                // destination is hidden, so a clocktable cell measures the visible
+                // description rather than the raw markup -- and so do outlines and
+                // folded blocks.
+                let invisible_run = if !prop_env.invis_active() {
+                    None
+                } else {
+                    eval.edit.buffers.get(buffer_id).and_then(|buf| {
+                        invisible_measure_run(
+                            eval,
+                            buf,
+                            scan,
+                            &prop_env.invisible_sym,
+                            prop_env.invis_spec,
+                            end,
+                        )
+                    })
+                };
+                if let Some((invisibility, run_end)) = invisible_run
+                    && run_end > scan
+                {
+                    if from_rewind == FromRewindState::None {
+                        if state.before_origin() && scan >= range.from.get() {
+                            state.reach_origin();
+                        }
+                        if invisibility.shows_ellipsis() {
+                            state.push_ellipsis();
+                        }
+                    }
+                    state.last_code = None;
+                    scan = run_end;
+                    continue;
+                }
+
+                if from_rewind == FromRewindState::MidOverlayString {
+                    // GNU `move_it_by_lines` -> `move_it_to(FROM + 0)` exits
+                    // overlay strings and stops at `GET_FROM_BUFFER` at `FROM`,
+                    // resetting `it.current_x = 0` (`src/xdisp.c:11526, 11868`).
+                    state.reset_after_from_rewind(true);
+                    from_rewind = FromRewindState::None;
+                }
+
+                state.transition_min_width(eval, frame, incoming_min_width);
+                let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+                    break;
+                };
+                let scan_pos = EmacsBytePos::new(scan);
+                let multibyte = buf.get_multibyte();
+                let Some(code) = buf.char_code_after_emacs_byte_pos(scan_pos) else {
+                    break;
+                };
+                let char_len = buf
+                    .char_after_emacs_byte_len(scan_pos)
+                    .map(|len| len.get().max(1))
+                    .unwrap_or(1);
+
+                state.push_char(code, multibyte);
+                scan += char_len;
             }
 
-            // GNU's display iterator processes overlay strings anchored at a
-            // position *before* the buffer character (or pushed display
-            // element) there (see `load_overlay_strings`/`get_overlay_strings`
-            // in xdisp.c).  Root any resolved `DisplayElement::Text` across the
-            // overlay walk in case an overlay string evaluates Lisp.
-            let ov_ran_lisp = if skip_overlay_strings_at_byte == Some(scan) {
-                false
-            } else {
-                let text_root_scope = if let DisplayRunResolution::Replaced(
-                    ResolvedDisplay {
-                        element: DisplayElement::Text(text_val),
-                        ..
-                    },
-                    _,
-                ) = display_run
-                    && text_val.is_heap_object()
-                    && eval
-                        .edit
-                        .buffers
-                        .get(buffer_id)
-                        .is_some_and(|b| !b.overlays().is_empty())
-                {
-                    let scope = eval.save_specpdl_roots();
-                    eval.push_specpdl_root(text_val);
-                    Some(scope)
-                } else {
-                    None
-                };
-                let ov_res = process_overlay_strings_at(
+            // The overlay strings anchored at the scan end (`point-max`) are appended
+            // after the last buffer char: the *before-string* of an overlay STARTING at
+            // `end` (e.g. the zero-length `vertico--candidates-ov` whose before-string
+            // holds the whole candidate list — see vertico.el
+            // `(make-overlay (point-max) (point-max) ...)` + `'before-string`), and the
+            // *after-string* of an overlay ENDING at `end`.  GNU's display iterator
+            // reaches `point-max` and runs `handle_stop` -> `get_overlay_strings` there,
+            // laying out both kinds before stopping, so we must too.  The main loop only
+            // visits positions `scan < end`, so `end` itself is processed exactly once
+            // here with the same full `before = true` collection used in the loop body.
+            if !state.y_limit_reached() && skip_overlay_strings_at_byte != Some(end) {
+                let at_end_origin_rewind =
+                    end == range.from.get() && origin_not_after_buffer_newline;
+                if at_end_origin_rewind && state.before_origin() && range.from == range.line_start {
+                    state.reach_origin();
+                }
+                process_overlay_strings_at(
                     eval,
                     frame,
                     buffer_id,
-                    scan,
+                    end,
                     &mut prop_env,
-                    at_origin_rewind,
+                    at_end_origin_rewind,
                     &mut from_rewind,
                     &mut state,
-                );
-                if let Some(scope) = text_root_scope {
-                    eval.restore_specpdl_roots(scope);
-                }
-                ov_res?
-            };
-            if ov_ran_lisp {
-                next_prop_check_byte = 0;
-            }
-            if from_rewind == FromRewindState::None && state.y_limit_reached() {
-                break;
+                )?;
             }
 
-            if state.before_origin()
-                && scan == range.from.get()
-                && from_rewind == FromRewindState::None
-            {
-                state.reach_origin();
-            }
-
-            // Mirror GNU `HANDLED_RECOMPUTE_PROPS` (`src/xdisp.c:4291`): if an
-            // overlay string at `scan` evaluated Lisp, re-resolve `display` at
-            // `scan` in case the overlay's `when` mutated buffer properties.
-            if ov_ran_lisp {
-                let (recomputed, recomputed_ran_lisp) =
-                    display_element_run(eval, frame, buffer_id, scan, &mut prop_env, end)?;
-                if recomputed_ran_lisp {
-                    next_prop_check_byte = 0;
-                }
-                display_run = recomputed;
-            }
-
-            let incoming_min_width = match display_run {
-                DisplayRunResolution::Replaced(resolved, run_end) if run_end > scan => {
-                    state.flush_min_width(eval, frame);
-                    if at_origin_rewind {
-                        let is_text = matches!(resolved.element, DisplayElement::Text(_));
-                        if is_text {
-                            state.start_rewind_probe();
-                        }
-                        let breaks_before = state.rewind_break_count();
-                        state.push_display_element(
-                            eval,
-                            frame,
-                            buffer_id,
-                            resolved.element,
-                            &prop_env,
-                        );
-                        let broke = is_text && state.rewind_break_count() > breaks_before;
-                        let glyphs_after = state.rewind_glyphs_after_last_break();
-                        state.stop_rewind_probe();
-                        if broke {
-                            if !glyphs_after {
-                                state.reset_after_from_rewind(false);
-                                from_rewind = FromRewindState::None;
-                            } else {
-                                from_rewind = FromRewindState::MidDisplayString;
-                            }
-                        }
-                    } else {
-                        state.push_display_element(
-                            eval,
-                            frame,
-                            buffer_id,
-                            resolved.element,
-                            &prop_env,
-                        );
-                    }
-                    scan = run_end.min(end);
-                    continue;
-                }
-                DisplayRunResolution::MinWidth(spec) => Some(spec),
-                DisplayRunResolution::None | DisplayRunResolution::Replaced(..) => None,
-            };
-
-            // GNU's display iterator elides an `invisible` run
-            // (`handle_invisible_prop`, xdisp.c): the covered characters take no
-            // columns, and a spec element `(PROP . t)` shows one ellipsis glyph
-            // instead.  `org-string-width` depends on this -- a bracketed link's
-            // destination is hidden, so a clocktable cell measures the visible
-            // description rather than the raw markup -- and so do outlines and
-            // folded blocks.
-            let invisible_run = if !prop_env.invis_active() {
-                None
-            } else {
-                eval.edit.buffers.get(buffer_id).and_then(|buf| {
-                    invisible_measure_run(
-                        eval,
-                        buf,
-                        scan,
-                        &prop_env.invisible_sym,
-                        prop_env.invis_spec,
-                        end,
-                    )
-                })
-            };
-            if let Some((invisibility, run_end)) = invisible_run
-                && run_end > scan
-            {
-                if from_rewind == FromRewindState::None {
-                    if state.before_origin() && scan >= range.from.get() {
-                        state.reach_origin();
-                    }
-                    if invisibility.shows_ellipsis() {
-                        state.push_ellipsis();
-                    }
-                }
-                state.last_code = None;
-                scan = run_end;
-                continue;
-            }
-
-            if from_rewind == FromRewindState::MidOverlayString {
-                // GNU `move_it_by_lines` -> `move_it_to(FROM + 0)` exits
-                // overlay strings and stops at `GET_FROM_BUFFER` at `FROM`,
-                // resetting `it.current_x = 0` (`src/xdisp.c:11526, 11868`).
+            // A range that ends where it starts never entered the loop, and one whose
+            // last byte is the origin's own character left the origin unreached; both
+            // still measure FROM's display line, one of GNU's rewound positions.
+            if from_rewind != FromRewindState::None {
                 state.reset_after_from_rewind(true);
-                from_rewind = FromRewindState::None;
-            }
-
-            state.transition_min_width(eval, frame, incoming_min_width);
-            let Some(buf) = eval.edit.buffers.get(buffer_id) else {
-                break;
-            };
-            let scan_pos = EmacsBytePos::new(scan);
-            let Some(code) = buf.char_code_after_emacs_byte_pos(scan_pos) else {
-                break;
-            };
-            let char_len = buf
-                .char_after_emacs_byte_len(scan_pos)
-                .map(|len| len.get().max(1))
-                .unwrap_or(1);
-
-            state.push_char(code);
-            scan += char_len;
-        }
-
-        // The overlay strings anchored at the scan end (`point-max`) are appended
-        // after the last buffer char: the *before-string* of an overlay STARTING at
-        // `end` (e.g. the zero-length `vertico--candidates-ov` whose before-string
-        // holds the whole candidate list — see vertico.el
-        // `(make-overlay (point-max) (point-max) ...)` + `'before-string`), and the
-        // *after-string* of an overlay ENDING at `end`.  GNU's display iterator
-        // reaches `point-max` and runs `handle_stop` -> `get_overlay_strings` there,
-        // laying out both kinds before stopping, so we must too.  The main loop only
-        // visits positions `scan < end`, so `end` itself is processed exactly once
-        // here with the same full `before = true` collection used in the loop body.
-        if !state.y_limit_reached() && skip_overlay_strings_at_byte != Some(end) {
-            let at_end_origin_rewind = end == range.from.get() && origin_not_after_buffer_newline;
-            if at_end_origin_rewind && state.before_origin() && range.from == range.line_start {
+            } else if state.before_origin() {
                 state.reach_origin();
+                // GNU `move_it_to` (`src/xdisp.c:11936`) on a non-truncating window
+                // wraps past `last_visible_x` before stopping at `end == start`,
+                // clearing `start_x = 0` (`(4 . 1)` on `"abcdefghij" FROM=5..6 TO=FROM X-LIMIT=4`),
+                // while `truncate-lines = t` stays on row 0 (`(0 . 1)` / `(-1 . 1)`).
+                if !origin_is_newline
+                    && state
+                        .wrapping_edge()
+                        .is_some_and(|edge| state.line_width() >= edge)
+                {
+                    state.crossed_display_line = true;
+                }
             }
-            process_overlay_strings_at(
-                eval,
-                frame,
-                buffer_id,
-                end,
-                &mut prop_env,
-                at_end_origin_rewind,
-                &mut from_rewind,
-                &mut state,
-            )?;
-        }
 
-        // A range that ends where it starts never entered the loop, and one whose
-        // last byte is the origin's own character left the origin unreached; both
-        // still measure FROM's display line, one of GNU's rewound positions.
-        if from_rewind != FromRewindState::None {
-            state.reset_after_from_rewind(true);
-        } else if state.before_origin() {
-            state.reach_origin();
-            // GNU `move_it_to` (`src/xdisp.c:11936`) on a non-truncating window
-            // wraps past `last_visible_x` before stopping at `end == start`,
-            // clearing `start_x = 0` (`(4 . 1)` on `"abcdefghij" FROM=5..6 TO=FROM X-LIMIT=4`),
-            // while `truncate-lines = t` stays on row 0 (`(0 . 1)` / `(-1 . 1)`).
-            if !origin_is_newline
-                && state
-                    .wrapping_edge()
-                    .is_some_and(|edge| state.line_width() >= edge)
-            {
-                state.crossed_display_line = true;
-            }
+            Ok(state.finish())
+        })();
+        if let Some(scope) = display_table_root_scope {
+            eval.restore_specpdl_roots(scope);
         }
-
-        Ok(state.finish())
+        scan_outcome
     })?
 }
 
@@ -2209,10 +2233,6 @@ impl ScanState {
             glyphs_after_last_break: false,
             active_min_width: None,
         }
-    }
-
-    fn set_display_table(&mut self, display_table: Option<neovm_value::chartab::DisplayTable>) {
-        self.display_table = display_table;
     }
 
     fn has_active_min_width(&self) -> bool {
@@ -2644,7 +2664,7 @@ impl ScanState {
             } else {
                 (bytes[byte_off] as u32, 1)
             };
-            self.push_char(code);
+            self.push_char(code, multibyte);
             byte_off += len;
             char_index += 1;
         }
@@ -3001,10 +3021,19 @@ impl ScanState {
     /// Account for one source character `code`, expanding any active display
     /// table glyph vector non-recursively (GNU `DISP_CHAR_VECTOR` /
     /// `next_element_from_display_vector`, `src/xdisp.c:8488-8513, 9258-9345`).
-    fn push_char(&mut self, code: u32) {
+    ///
+    /// For unibyte text (`!multibyte`), raw bytes `0x80..=0xff` are promoted
+    /// via `BYTE8_TO_CHAR` (`0x3fff80..=0x3fffff`) before display-table lookup
+    /// so batch measurement agrees with live layout.
+    fn push_char(&mut self, code: u32, multibyte: bool) {
+        let lookup_code = if !multibyte && (0x80..=0xff).contains(&code) {
+            neovm_value::emacs_char::byte8_to_char(code as u8)
+        } else {
+            code
+        };
         if let Some(vec) = self
             .display_table
-            .and_then(|dt| dt.char_vector(i64::from(code)))
+            .and_then(|dt| dt.char_vector(i64::from(lookup_code)))
             && let Some(items) = vec.as_vector_data()
         {
             for elem in items.iter() {
@@ -4308,7 +4337,7 @@ fn walk_overlay_string(
             (bytes[byte_off] as u32, 1)
         };
         let b_before = state.rewind_break_count();
-        state.push_char(code);
+        state.push_char(code, multibyte);
         if state.rewind_break_count() > b_before {
             mid_display_break = false;
         }

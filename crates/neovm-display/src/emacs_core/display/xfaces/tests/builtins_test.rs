@@ -3557,3 +3557,82 @@ fn color_distance_accepts_the_terminal_default_sentinels() {
         other => panic!("unexpected flow: {other:?}"),
     }
 }
+
+#[test]
+fn uninterned_face_named_default_accepts_relative_height_and_preserves_cache_identity() {
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F1", 800, 600, buf_id);
+    let frame_val = Value::make_frame(frame_id.0);
+
+    let _ = builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":foreground"),
+            Value::string("blue"),
+            frame_val,
+        ],
+    )
+    .expect("setting interned default face foreground succeeds");
+
+    let uninterned_default = uninterned_symbol("default");
+    assert_ne!(uninterned_default.bits(), Value::symbol("default").bits());
+
+    builtin_internal_make_lisp_face(&mut eval, &[uninterned_default, frame_val])
+        .expect("making uninterned face named default succeeds");
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        &[
+            uninterned_default,
+            Value::keyword(":height"),
+            Value::make_float(1.5),
+            frame_val,
+        ],
+    )
+    .expect("uninterned face named default accepts relative :height");
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        &[
+            uninterned_default,
+            Value::keyword(":foreground"),
+            Value::string("red"),
+            frame_val,
+        ],
+    )
+    .expect("uninterned face named default accepts :foreground");
+
+    let table = runtime_face_table_from_frame_lisp_faces_resolved(
+        &eval,
+        frame_id,
+        false,
+        FaceColorResolver::for_gui(&eval),
+    );
+    assert!(
+        table.faces.map.contains_key(&uninterned_default),
+        "runtime face table must preserve uninterned face symbol identity"
+    );
+    assert!(
+        table.faces.map.contains_key(&Value::symbol("default")),
+        "runtime face table must preserve interned default face"
+    );
+    assert_ne!(
+        table
+            .faces
+            .map
+            .get(&uninterned_default)
+            .and_then(|f| f.foreground),
+        table
+            .faces
+            .map
+            .get(&Value::symbol("default"))
+            .and_then(|f| f.foreground),
+        "uninterned face named default must not overwrite interned default face"
+    );
+}

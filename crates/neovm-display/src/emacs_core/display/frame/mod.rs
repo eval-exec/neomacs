@@ -1149,7 +1149,7 @@ pub fn builtin_set_frame_height(
                 frame_total_cols(frame)
             };
             let desired_total_lines = ((text_height_px as f32) / char_height.max(1.0))
-                .floor()
+                .ceil()
                 .max(1.0) as i64;
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             let sent_deadline = sent_resize_deadline(ctx)?;
@@ -1512,10 +1512,10 @@ pub fn builtin_set_frame_size(
     );
     if uses_window_system_pixels {
         let desired_cols = ((text_width_px as f32) / char_width.max(1.0))
-            .floor()
+            .ceil()
             .max(1.0) as i64;
         let desired_total_lines = ((text_height_px as f32) / char_height.max(1.0))
-            .floor()
+            .ceil()
             .max(1.0) as i64;
         if ctx.has_frame_host_route() {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;

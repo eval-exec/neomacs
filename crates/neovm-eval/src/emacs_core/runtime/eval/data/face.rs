@@ -2273,14 +2273,25 @@ impl FaceTable {
 
     /// Define or update a face.
     pub fn define(&mut self, name: &str, face: Face) {
+        self.define_symbol(face_symbol_value(name), face);
+    }
+
+    /// Define or update a face keyed by its exact symbol identity (preserving
+    /// uninterned face symbols without interning into `obarray`).
+    pub fn define_symbol(&mut self, face_ref: Value, face: Face) {
         self.update_faces(|faces| {
-            faces.insert(face_symbol_value(name), face);
+            faces.insert(face_ref, face);
         });
     }
 
     /// Define a runtime face together with its frame-local GNU Lisp face id.
     pub fn define_lisp_face(&mut self, id: LispFaceId, name: &str, face: Face) {
-        let face_ref = face_symbol_value(name);
+        self.define_lisp_face_symbol(id, face_symbol_value(name), face);
+    }
+
+    /// Define a runtime face together with its frame-local GNU Lisp face id,
+    /// preserving exact symbol identity (including uninterned face symbols).
+    pub fn define_lisp_face_symbol(&mut self, id: LispFaceId, face_ref: Value, face: Face) {
         self.update_faces(|faces| {
             faces.insert(face_ref, face);
         });
