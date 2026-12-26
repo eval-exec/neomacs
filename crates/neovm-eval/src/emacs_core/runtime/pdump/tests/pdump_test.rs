@@ -824,6 +824,46 @@ fn test_dump_buffers_use_symbol_ids_for_buffer_local_bindings() {
     );
 }
 
+/// Dumping a list must not use one native stack frame per cons. A preloaded
+/// Lisp file can leave a list of any length in the image.
+#[test]
+fn pdump_round_trip_handles_a_list_longer_than_the_native_stack() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.eval_str(
+        "(progn
+           (setq pdump-long-list (make-list 1000000 7))
+           (setcar pdump-long-list (list 'nested))
+           ;; A tail shared with another variable, and a list that ends in itself.
+           (setq pdump-shared-tail (nthcdr 999990 pdump-long-list))
+           (setq pdump-circular (list 1 2 3))
+           (setcdr (cdr (cdr pdump-circular)) (cdr pdump-circular))
+           (setq pdump-dotted '(a b . c)))",
+    )
+    .expect("build the lists");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("long-list.pdump");
+    dump_to_file(&eval, &path).expect("dump a long list");
+    let _proof = eval.hooks_installed();
+    drop(eval);
+
+    let mut restored = load_from_dump_with_proof(&path, crate::test_utils::unit_runtime())
+        .expect("load a long list");
+    let result = restored.eval_str(
+        "(list (length pdump-long-list)
+               (car pdump-long-list)
+               (apply #'+ (nthcdr 999997 pdump-long-list))
+               (eq pdump-shared-tail (nthcdr 999990 pdump-long-list))
+               (eq (cdr pdump-circular) (nthcdr 3 pdump-circular))
+               pdump-dotted)",
+    );
+    assert_eq!(
+        format_eval_result(&result),
+        "OK (1000000 (nested) 21 t t (a b . c))"
+    );
+}
+
 #[test]
 fn pdump_round_trip_preserves_last_window_start_lisp_position() {
     crate::test_utils::init_test_tracing();
