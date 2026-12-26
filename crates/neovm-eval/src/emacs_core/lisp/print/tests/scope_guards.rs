@@ -39,6 +39,7 @@ fn depth_and_traversal_guards_restore_prefix_after_rust_unwind() {
         depth: 7,
         _mutator: std::marker::PhantomData,
         default_print_stack: vec![Some(11)],
+        propertized_string_depth: 0,
         object_stack: vec![13],
         world_sink_flushed: None,
         world_sink_touched: false,

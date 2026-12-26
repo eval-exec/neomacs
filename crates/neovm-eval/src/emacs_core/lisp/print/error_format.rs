@@ -553,12 +553,9 @@ impl PrintShorthandSymbol {
 /// path predates that helper and resolves the shorthand by symbol NAME; seam
 /// 2 moves it without changing its output.
 fn quote_payload(value: &Value) -> Option<Value> {
-    let items = neovm_value::value::list_to_vec(value)?;
-    if items.len() != 2 {
-        return None;
-    }
-    if PrintShorthandSymbol::from_lisp_value(&items[0]) == Some(PrintShorthandSymbol::Quote) {
-        Some(items[1])
+    let (head, arg) = super::two_element_proper_list(value)?;
+    if PrintShorthandSymbol::from_lisp_value(&head) == Some(PrintShorthandSymbol::Quote) {
+        Some(arg)
     } else {
         None
     }
@@ -572,25 +569,22 @@ fn format_list_shorthand_in_state(
     value: &Value,
     options: PrintOptions,
 ) -> Option<String> {
-    let items = neovm_value::value::list_to_vec(value)?;
-    if items.len() != 2 {
-        return None;
-    }
+    let (head, arg) = super::two_element_proper_list(value)?;
 
-    if items[0].as_bare_symbol_name() == Some("make-hash-table-from-literal") {
-        let payload = quote_payload(&items[1])?;
+    if head.as_bare_symbol_name() == Some("make-hash-table-from-literal") {
+        let payload = quote_payload(&arg)?;
         return Some(format!(
             "#s{}",
             format_value_in_state(obarray, buffers, frames, threads, &payload, options)
         ));
     }
 
-    let shorthand = PrintShorthandSymbol::from_lisp_value(&items[0])?;
+    let shorthand = PrintShorthandSymbol::from_lisp_value(&head)?;
     if !options.print_quoted {
         return None;
     }
 
-    let (prefix, quoted, nested_options) = shorthand.string_form(&items[1], options)?;
+    let (prefix, quoted, nested_options) = shorthand.string_form(&arg, options)?;
 
     Some(format!(
         "{prefix}{}",

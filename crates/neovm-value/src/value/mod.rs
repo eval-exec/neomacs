@@ -4130,6 +4130,12 @@ impl TaggedValue {
         self.veclike_type() == Some(VecLikeType::Overlay)
     }
 
+    /// Check if this is a terminal handle.
+    #[inline]
+    pub fn is_terminal(self) -> bool {
+        self.veclike_type() == Some(VecLikeType::Terminal)
+    }
+
     /// Check if this is an xwidget.
     #[inline]
     pub fn is_xwidget(self) -> bool {
