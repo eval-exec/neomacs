@@ -3383,8 +3383,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
     );
     // Idle external / user drag fires move-frame-functions.
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((200, 120), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
     assert_eq!(
         mac.notify_for_surface_resize_at(false, t0),
@@ -3404,8 +3404,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     );
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::PositionOnly
+        mac.action_for_moved_event_at((0, 31), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert_eq!(
         mac.notify_for_surface_resize_at(false, t0),
@@ -3418,8 +3418,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::PositionOnly
+        mac.action_for_moved_event_at((0, 31), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert!(mac.on_observed_fullscreen_at(
         WindowFullscreenMode::Maximized,
@@ -3427,8 +3427,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // Programmatic Fullscreen normalizes to observed Fullboth so it clears cleanly,
@@ -3439,8 +3439,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     );
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::PositionOnly
+        mac.action_for_moved_event_at((0, 0), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert!(!mac.on_observed_fullscreen_at(
         WindowFullscreenMode::None,
@@ -3448,8 +3448,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::PositionOnly
+        mac.action_for_moved_event_at((0, 0), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert!(mac.on_observed_fullscreen_at(
         WindowFullscreenMode::Fullboth,
@@ -3457,8 +3457,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // Programmatic unmaximize (None) suppresses until observed None.
@@ -3468,8 +3468,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     );
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::PositionOnly
+        mac.action_for_moved_event_at((180, 31), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     assert!(mac.on_observed_fullscreen_at(
         WindowFullscreenMode::None,
@@ -3477,8 +3477,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     ));
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // No-op request (already in target state) does not suppress subsequent user drags.
@@ -3488,8 +3488,8 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         t0,
     );
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // X11 / non-AppKit policy always dispatches move-frame-functions.
@@ -3507,13 +3507,111 @@ fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user
         WindowFullscreenMode::None,
         t0,
     );
+    x11.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
     assert_eq!(
-        x11.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        x11.action_for_moved_event_at((180, 0), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
     assert_eq!(
         x11.notify_for_surface_resize_at(true, t0),
         WindowMoveNotify::DispatchMoveFrame
+    );
+}
+
+#[test]
+fn programmatic_move_gate_drops_stale_clamped_position_and_preserves_user_drags() {
+    use crate::thread_comm::WindowMoveNotify;
+
+    let t0 = std::time::Instant::now();
+    let mut mac = ProgrammaticMoveGate::new(NativeMovePolicy::SuppressProgrammatic);
+
+    // 1. Clamped macOS move (`set-frame-position nil 180 0` -> AppKit clamps
+    //    to `(180, 31)` while queueing both `Moved(180, 0)` and `Moved(180, 31)`).
+    mac.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 0), t0),
+        MovedEventAction::DropStaleIntermediate
+    );
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 31), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
+    );
+    // Gate cleared after settled position -> subsequent user drag dispatches.
+    assert_eq!(
+        mac.action_for_moved_event_at((300, 200), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
+    );
+
+    // 2. Unclamped programmatic move suppresses its own echo, then clears.
+    mac.on_programmatic_position_request_at((180, 140), Some((180, 140)), t0);
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
+    );
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
+    );
+
+    // 3. Immediate external user drag to a different coordinate clears the gate
+    //    and dispatches immediately without waiting for timeout.
+    mac.on_programmatic_position_request_at((180, 140), Some((180, 140)), t0);
+    assert_eq!(
+        mac.action_for_moved_event_at((420, 260), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
+    );
+
+    // 4. Stale pending position expires after the settle budget.
+    mac.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 0), t0 + PROGRAMMATIC_MOVE_SETTLE_TIMEOUT),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
+    );
+
+    // 5. Back-to-back programmatic moves queued before AppKit drains events
+    //    consume in FIFO order, including clamped moves and skipped no-ops.
+    mac.on_programmatic_position_request_at((120, 120), Some((120, 120)), t0); // skipped no-op
+    mac.on_programmatic_position_request_at((180, 140), Some((180, 140)), t0);
+    mac.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
+    );
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 0), t0),
+        MovedEventAction::DropStaleIntermediate
+    );
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 31), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
+    );
+    // Queue is now empty -> subsequent user drag dispatches.
+    assert_eq!(
+        mac.action_for_moved_event_at((500, 300), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
+    );
+
+    // 6. A burst of more than 16 clamped programmatic moves drained in one
+    //    command batch must keep all in-flight entries until their queued
+    //    AppKit `Moved` events arrive (no premature front eviction).
+    for i in 0..24 {
+        let x = 100 + i * 10;
+        mac.on_programmatic_position_request_at((x, 0), Some((x, 31)), t0);
+    }
+    for i in 0..24 {
+        let x = 100 + i * 10;
+        assert_eq!(
+            mac.action_for_moved_event_at((x, 0), t0),
+            MovedEventAction::DropStaleIntermediate
+        );
+        assert_eq!(
+            mac.action_for_moved_event_at((x, 31), t0),
+            MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
+        );
+    }
+    assert_eq!(
+        mac.action_for_moved_event_at((640, 360), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 }
 
@@ -3537,8 +3635,8 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     ));
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 2. Refused maximize with a native resize that remains in None -> gate clears
@@ -3554,8 +3652,8 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     ));
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 3. Silently refused maximize/fullscreen (AppKit emits zero events) -> gate
@@ -3566,13 +3664,13 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     );
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::PositionOnly
+        mac.action_for_moved_event_at((0, 31), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
     );
     let after_timeout = t0 + PROGRAMMATIC_FULLSCREEN_SETTLE_TIMEOUT;
     assert_eq!(
-        mac.notify_for_moved_event_at(after_timeout),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((0, 31), after_timeout),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 4. Superseded request back to the current observed state before the first
@@ -3588,8 +3686,8 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     );
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 5. Superseded request to a different target (Maximized -> Fullboth while
@@ -3610,8 +3708,8 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     ));
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 
     // 6. Unsupported partial fullscreen request never leaves a prior transition armed.
@@ -3626,8 +3724,8 @@ fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen
         t0,
     );
     assert_eq!(
-        mac.notify_for_moved_event_at(t0),
-        WindowMoveNotify::DispatchMoveFrame
+        mac.action_for_moved_event_at((240, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
 }
 

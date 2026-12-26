@@ -289,6 +289,7 @@ impl NativeMovePolicy {
 /// drags still dispatch `move-frame-functions`.
 const PROGRAMMATIC_FULLSCREEN_SETTLE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(2);
+const PROGRAMMATIC_MOVE_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Where a native fullscreen state observation originates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,6 +308,28 @@ struct PendingFullscreenTransition {
     armed_at: std::time::Instant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingProgrammaticMove {
+    /// Logical Emacs outer position requested by `SetWindowPosition`.
+    requested: (i32, i32),
+    /// Logical Emacs outer position observed on the native window immediately
+    /// after issuing `set_outer_position` (e.g. `(180, 31)` after AppKit
+    /// clamps `(180, 0)` below the macOS menu bar), if readable.
+    settled: Option<(i32, i32)>,
+    armed_at: std::time::Instant,
+}
+
+/// Disposition for an incoming native `WindowEvent::Moved(x, y)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MovedEventAction {
+    /// Ignore a stale pre-clamp intermediate coordinate queued during an
+    /// already-settled programmatic move (e.g. AppKit emitting `(180, 0)`
+    /// before constraining the frame to `(180, 31)` inside `setFrameOrigin:`).
+    DropStaleIntermediate,
+    /// Publish the observed outer position using this notification mode.
+    Publish(crate::thread_comm::WindowMoveNotify),
+}
+
 /// Tracks in-flight programmatic geometry transitions on a native window so
 /// macOS AppKit programmatic moves/maximizes/fullscreens sync `(left_pos,
 /// top_pos)` via [`WindowMoveNotify::PositionOnly`] without firing
@@ -316,6 +339,10 @@ struct PendingFullscreenTransition {
 pub(super) struct ProgrammaticMoveGate {
     policy: NativeMovePolicy,
     pending_fullscreen: Option<PendingFullscreenTransition>,
+    /// FIFO queue of in-flight programmatic `SetWindowPosition` requests,
+    /// mirroring AppKit's FIFO `WindowEvent::Moved` queue so back-to-back
+    /// programmatic moves in one command drain do not overwrite each other.
+    pending_positions: std::collections::VecDeque<PendingProgrammaticMove>,
 }
 
 impl ProgrammaticMoveGate {
@@ -323,6 +350,7 @@ impl ProgrammaticMoveGate {
         Self {
             policy,
             pending_fullscreen: None,
+            pending_positions: std::collections::VecDeque::new(),
         }
     }
 
@@ -376,6 +404,40 @@ impl ProgrammaticMoveGate {
         {
             self.pending_fullscreen = None;
         }
+        while let Some(front) = self.pending_positions.front()
+            && now.saturating_duration_since(front.armed_at) >= PROGRAMMATIC_MOVE_SETTLE_TIMEOUT
+        {
+            self.pending_positions.pop_front();
+        }
+    }
+
+    pub(super) fn on_programmatic_position_request(
+        &mut self,
+        requested: (i32, i32),
+        settled: Option<(i32, i32)>,
+    ) {
+        self.on_programmatic_position_request_at(
+            requested,
+            settled,
+            neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+        );
+    }
+
+    pub(super) fn on_programmatic_position_request_at(
+        &mut self,
+        requested: (i32, i32),
+        settled: Option<(i32, i32)>,
+        now: std::time::Instant,
+    ) {
+        if !self.suppresses_programmatic() {
+            return;
+        }
+        self.expire_pending_if_stale(now);
+        self.pending_positions.push_back(PendingProgrammaticMove {
+            requested,
+            settled,
+            armed_at: now,
+        });
     }
 
     pub(super) fn on_programmatic_fullscreen_request(
@@ -455,27 +517,59 @@ impl ProgrammaticMoveGate {
         false
     }
 
-    pub(super) fn notify_for_moved_event(&mut self) -> crate::thread_comm::WindowMoveNotify {
-        self.notify_for_moved_event_at(
+    pub(super) fn action_for_moved_event(&mut self, position: (i32, i32)) -> MovedEventAction {
+        self.action_for_moved_event_at(
+            position,
             neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
         )
     }
 
-    pub(super) fn notify_for_moved_event_at(
+    pub(super) fn action_for_moved_event_at(
         &mut self,
+        position: (i32, i32),
         now: std::time::Instant,
-    ) -> crate::thread_comm::WindowMoveNotify {
+    ) -> MovedEventAction {
         match self.policy {
             NativeMovePolicy::AlwaysDispatch => {
-                crate::thread_comm::WindowMoveNotify::DispatchMoveFrame
+                MovedEventAction::Publish(crate::thread_comm::WindowMoveNotify::DispatchMoveFrame)
             }
             NativeMovePolicy::SuppressProgrammatic => {
                 self.expire_pending_if_stale(now);
                 if self.pending_fullscreen.is_some() {
-                    crate::thread_comm::WindowMoveNotify::PositionOnly
-                } else {
-                    crate::thread_comm::WindowMoveNotify::DispatchMoveFrame
+                    return MovedEventAction::Publish(
+                        crate::thread_comm::WindowMoveNotify::PositionOnly,
+                    );
                 }
+                if let Some((idx, pending)) = self
+                    .pending_positions
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .find(|(_, pending)| {
+                        position == pending.requested || pending.settled == Some(position)
+                    })
+                {
+                    if position == pending.requested
+                        && pending
+                            .settled
+                            .is_some_and(|settled| settled != pending.requested)
+                    {
+                        // Discard any earlier no-op moves that never emitted an
+                        // event, drop this stale pre-clamp echo, and keep `pending`
+                        // armed at the front for its settled echo behind it.
+                        self.pending_positions.drain(..idx);
+                        return MovedEventAction::DropStaleIntermediate;
+                    }
+                    // Consume this matched move and any skipped no-op moves before it.
+                    self.pending_positions.drain(..=idx);
+                    return MovedEventAction::Publish(
+                        crate::thread_comm::WindowMoveNotify::PositionOnly,
+                    );
+                }
+                // Any unrecognized coordinate is a real external/user move; clear
+                // stale pending requests and dispatch `move-frame-functions`.
+                self.pending_positions.clear();
+                MovedEventAction::Publish(crate::thread_comm::WindowMoveNotify::DispatchMoveFrame)
             }
         }
     }
@@ -655,14 +749,23 @@ impl GuiFrameNativeWindowState {
         physical_x: i32,
         physical_y: i32,
     ) {
-        let notify = self.move_gate.notify_for_moved_event();
-        self.publish_moved_position_with_notify(
-            comms,
-            emacs_frame_id,
+        let (x, y) = super::state::emacs_pixels_from_window_position(
             physical_x,
             physical_y,
-            notify,
+            self.scale_factor,
         );
+        match self.move_gate.action_for_moved_event((x, y)) {
+            MovedEventAction::DropStaleIntermediate => {}
+            MovedEventAction::Publish(notify) => {
+                self.publish_moved_position_with_notify(
+                    comms,
+                    emacs_frame_id,
+                    physical_x,
+                    physical_y,
+                    notify,
+                );
+            }
+        }
     }
 
     pub(super) fn observe_and_publish_outer_position_with_notify(
@@ -3520,6 +3623,16 @@ impl GuiFrameWindowState {
                 native
                     .window
                     .set_outer_position(window_position_from_emacs_pixels(x, y));
+                let settled = native.window.outer_position().ok().map(|pos| {
+                    super::state::emacs_pixels_from_window_position(
+                        pos.x,
+                        pos.y,
+                        native.scale_factor,
+                    )
+                });
+                native
+                    .move_gate
+                    .on_programmatic_position_request((x, y), settled);
             }
             FrameLifecycle::Pending {
                 pending_position, ..
