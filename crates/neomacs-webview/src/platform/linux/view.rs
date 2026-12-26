@@ -361,8 +361,8 @@ pub(super) enum FrameDropReason {
 }
 
 /// Deduplicates per-view frame import failure notices so persistent failures
-/// (e.g. missing GBM device) warn and emit `WebViewEvent::Failed` once until a
-/// subsequent frame succeeds or the failure reason changes.
+/// (e.g. missing GBM device) warn and emit `WebViewEvent::FrameDropped` once
+/// until a subsequent frame succeeds or the failure reason changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum FrameFailureNotice {
     #[default]
@@ -497,7 +497,7 @@ struct BufferCallbackData {
     /// Whether `WPEBufferDMABuf` software pixel import via GBM is safe on the
     /// owning display (issue #1414).
     dmabuf_pixel_import: Rc<RefCell<DmaBufPixelImportCapability>>,
-    /// Deduplicates `WebViewEvent::Failed` notifications for dropped frames.
+    /// Deduplicates `WebViewEvent::FrameDropped` notifications for dropped frames.
     failure_notice: RefCell<FrameFailureNotice>,
     frame_transport: WpeFrameTransport,
     generation: WebViewGeneration,
@@ -1595,7 +1595,7 @@ unsafe fn accept_and_drop_unimportable_frame(
             "dropping unimportable WPE webview frame"
         );
         if let Ok(mut events) = callback_data.events.try_borrow_mut() {
-            events.push(WebViewEvent::Failed {
+            events.push(WebViewEvent::FrameDropped {
                 id: WebViewId::new(callback_data.view_id),
                 generation: callback_data.generation,
                 error,

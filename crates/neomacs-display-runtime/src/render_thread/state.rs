@@ -831,6 +831,7 @@ pub(super) fn emacs_pixels_from_window_size(
 #[cfg(feature = "webview")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct WebViewPointerCapture {
+    pub(super) window_id: winit::window::WindowId,
     pub(super) target: neomacs_webview::WebViewInputTarget,
     /// WebView content origin in the native window's logical coordinates.
     pub(super) surface_origin_x: f32,

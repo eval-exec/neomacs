@@ -130,6 +130,13 @@ pub enum FrontendWebViewEvent {
         generation: u64,
         error: String,
     },
+    /// Non-fatal single-frame import failure diagnostic; the view stays live
+    /// and pending script callbacks remain intact.
+    FrameDropped {
+        id: neomacs_display_protocol::WebViewId,
+        generation: u64,
+        error: String,
+    },
     Closed {
         id: neomacs_display_protocol::WebViewId,
         generation: u64,

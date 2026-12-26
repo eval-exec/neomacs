@@ -414,6 +414,14 @@ pub enum WebViewEvent {
         generation: WebViewGeneration,
         error: String,
     },
+    /// One render frame could not be imported (e.g. missing GBM device or
+    /// oversize buffer), while the browser instance itself remains alive and
+    /// able to execute scripts and deliver future frames.
+    FrameDropped {
+        id: WebViewId,
+        generation: WebViewGeneration,
+        error: String,
+    },
     Closed {
         id: WebViewId,
         generation: WebViewGeneration,
@@ -474,6 +482,7 @@ impl WebViewEvent {
         match self {
             Self::Ready { id, generation }
             | Self::Failed { id, generation, .. }
+            | Self::FrameDropped { id, generation, .. }
             | Self::Closed { id, generation }
             | Self::TitleChanged { id, generation, .. }
             | Self::UriChanged { id, generation, .. }

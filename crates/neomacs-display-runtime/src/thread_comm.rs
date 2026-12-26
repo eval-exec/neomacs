@@ -1694,6 +1694,7 @@ impl RenderComms {
             InputEvent::WebView(event) => match event {
                 neomacs_webview::WebViewEvent::Ready { .. } => "webview-ready",
                 neomacs_webview::WebViewEvent::Failed { .. } => "webview-failed",
+                neomacs_webview::WebViewEvent::FrameDropped { .. } => "webview-frame-dropped",
                 neomacs_webview::WebViewEvent::Closed { .. } => "webview-closed",
                 neomacs_webview::WebViewEvent::TitleChanged { .. } => "webview-title-changed",
                 neomacs_webview::WebViewEvent::UriChanged { .. } => "webview-uri-changed",

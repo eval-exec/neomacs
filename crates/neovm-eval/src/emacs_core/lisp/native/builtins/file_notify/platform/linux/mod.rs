@@ -307,7 +307,12 @@ impl InotifyBackend {
             .iter()
             .map(|watch| InotifyEvent {
                 watch_id: watch.common.id.clone(),
-                aspects: vec!["q-overflow"],
+                // Emit `q-overflow` for direct `inotify-add-watch` callers and
+                // `modify` so `file-notify--callback-inotify` (which drops
+                // `q-overflow`) still delivers a conservative `'changed`
+                // recovery notification matching macOS (`write`) and Windows
+                // (`modified`).
+                aspects: vec!["q-overflow", "modify"],
                 name: InotifyEventName::RegisteredWatch,
                 cookie: 0,
             })

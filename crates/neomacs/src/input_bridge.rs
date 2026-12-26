@@ -110,6 +110,15 @@ fn convert_webview_event(event: &neomacs_webview::WebViewEvent) -> FrontendWebVi
             generation: generation.get(),
             error: error.clone(),
         },
+        WebViewEvent::FrameDropped {
+            id,
+            generation,
+            error,
+        } => FrontendWebViewEvent::FrameDropped {
+            id: *id,
+            generation: generation.get(),
+            error: error.clone(),
+        },
         WebViewEvent::Closed { id, generation } => FrontendWebViewEvent::Closed {
             id: *id,
             generation: generation.get(),

@@ -770,10 +770,11 @@ mod native {
         }
 
         fn drain_events(&mut self) -> Result<DrainBatch<Self::Event>, Flow> {
-            let mut raw_events = Vec::new();
             let mut overflowed = false;
             let mut failures = Vec::new();
             let mut terminated = Vec::new();
+            let mut failure: Option<Flow> = None;
+            let mut translated = Vec::new();
             if let Some(worker) = self.worker.as_ref() {
                 let delivery = worker.events.drain_consistent();
                 overflowed = delivery.overflowed;
@@ -781,20 +782,50 @@ mod native {
                 for record in delivery.records {
                     match record {
                         DeliveryRecord::Event(event) => {
-                            if overflowed {
-                                if overflow_data_events
+                            if overflowed
+                                && overflow_data_events
                                     >= super::super::super::delivery::OVERFLOW_DATA_EVENT_CAP
-                                {
-                                    continue;
-                                }
-                                overflow_data_events += 1;
+                            {
+                                continue;
                             }
-                            raw_events.push(event);
+                            let Some(index) = self
+                                .watches
+                                .iter()
+                                .position(|watch| watch.common.id == event.watch_id)
+                            else {
+                                continue;
+                            };
+                            match self.watches[index].translate(event.actions) {
+                                Ok(events) => {
+                                    if overflowed {
+                                        let remaining =
+                                            super::super::super::delivery::OVERFLOW_DATA_EVENT_CAP
+                                                - overflow_data_events;
+                                        let take = events.len().min(remaining);
+                                        overflow_data_events += take;
+                                        translated.extend(events.into_iter().take(take));
+                                    } else {
+                                        translated.extend(events);
+                                    }
+                                }
+                                Err(error) if failure.is_none() => failure = Some(error),
+                                Err(_) => {}
+                            }
                         }
                         DeliveryRecord::Control(control) => match control {
                             WorkerControl::Terminal(event) => {
                                 terminated.push(event.watch_id.clone());
-                                raw_events.push(event);
+                                if let Some(index) = self
+                                    .watches
+                                    .iter()
+                                    .position(|watch| watch.common.id == event.watch_id)
+                                {
+                                    match self.watches[index].translate(event.actions) {
+                                        Ok(events) => translated.extend(events),
+                                        Err(error) if failure.is_none() => failure = Some(error),
+                                        Err(_) => {}
+                                    }
+                                }
                             }
                             WorkerControl::Failed(error) => {
                                 failures.push(error);
@@ -807,27 +838,12 @@ mod native {
                 }
             }
 
-            let mut failure = (!failures.is_empty()).then(|| {
-                file_notify_error(
+            if !failures.is_empty() {
+                failure = Some(file_notify_error(
                     "Error while retrieving file system events",
                     Some(ErrorDetail::Lines(failures)),
                     None,
-                )
-            });
-            let mut translated = Vec::new();
-            for event in raw_events {
-                let Some(index) = self
-                    .watches
-                    .iter()
-                    .position(|watch| watch.common.id == event.watch_id)
-                else {
-                    continue;
-                };
-                match self.watches[index].translate(event.actions) {
-                    Ok(events) => translated.extend(events),
-                    Err(error) if failure.is_none() => failure = Some(error),
-                    Err(_) => {}
-                }
+                ));
             }
             terminated.sort_by_key(WatchId::slot);
             terminated.dedup();
