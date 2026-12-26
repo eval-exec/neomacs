@@ -6688,6 +6688,47 @@ fn configure_gnu_startup_state_defers_current_window_system_until_gui_creation()
 }
 
 #[test]
+fn bootstrap_gui_startup_terminal_reuses_existing_scratch_buffer() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let existing_scratch = eval
+        .buffer_manager()
+        .find_buffer_by_name("*scratch*")
+        .expect("new context already contains *scratch*");
+    assert!(
+        eval.frame_manager().selected_frame().is_none(),
+        "pdump-like startup begins without a selected frame"
+    );
+
+    let terminal_frame = super::super::bootstrap_gui_startup_terminal(&mut eval);
+
+    let scratch_ids: Vec<_> = eval
+        .buffer_manager()
+        .buffer_list()
+        .into_iter()
+        .filter(|id| {
+            eval.buffer_manager()
+                .get(*id)
+                .is_some_and(|buf| buf.name_runtime_string_owned() == "*scratch*")
+        })
+        .collect();
+    assert_eq!(
+        scratch_ids,
+        vec![existing_scratch],
+        "GUI startup terminal bootstrap must reuse the existing *scratch* buffer instead of duplicating it"
+    );
+    let frame = eval
+        .frame_manager()
+        .get(terminal_frame)
+        .expect("initial terminal frame");
+    assert_eq!(
+        frame
+            .find_window(frame.selected_window)
+            .and_then(|win| win.buffer_id()),
+        Some(existing_scratch)
+    );
+}
+
+#[test]
 fn gui_startup_terminal_frame_uses_separate_terminal_owner() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buffer_id = eval.buffer_manager_view_mut().create_buffer("*scratch*");

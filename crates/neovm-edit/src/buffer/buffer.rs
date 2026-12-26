@@ -7531,10 +7531,36 @@ pub enum BufferStorageOwnershipError {
     DetachedFromWorld,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum BufferCreationHooks {
+/// Hook policy for newly created buffers (GNU `Fget_buffer_create`'s
+/// `INHIBIT-BUFFER-HOOKS` argument, `src/buffer.c:568-595`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BufferCreationHooks {
     Enabled,
     Inhibited,
+}
+
+/// Outcome of looking up or creating a live buffer by name (GNU
+/// `Fget_buffer_create`, `src/buffer.c:568-595`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BufferAcquisition {
+    /// A live buffer with this name already existed and was reused.
+    Reused(BufferId),
+    /// No live buffer had this name, so a new buffer was allocated.
+    Created(BufferId),
+}
+
+impl BufferAcquisition {
+    #[inline]
+    pub const fn id(self) -> BufferId {
+        match self {
+            Self::Reused(id) | Self::Created(id) => id,
+        }
+    }
+
+    #[inline]
+    pub const fn was_created(self) -> bool {
+        matches!(self, Self::Created(_))
+    }
 }
 
 impl OwnedBufferStorageParts {
@@ -8107,6 +8133,30 @@ impl BufferManager {
         self.create_buffer_with_hook_inhibition(name, false)
     }
 
+    /// GNU `Fget_buffer_create (NAME, Qnil)` (`src/buffer.c:568-595`): return
+    /// the existing live buffer with `name`, or allocate a new one. Preserves
+    /// Emacs's unique-live-buffer-name invariant.
+    pub fn get_or_create_buffer(&mut self, name: &str) -> BufferId {
+        self.get_or_create_buffer_with_hooks(name, BufferCreationHooks::Enabled)
+            .id()
+    }
+
+    /// GNU `Fget_buffer_create (NAME, INHIBIT-BUFFER-HOOKS)`: return the
+    /// existing live buffer with `name`, or allocate a new one with the
+    /// requested hook policy, distinguishing reuse from creation.
+    pub fn get_or_create_buffer_with_hooks(
+        &mut self,
+        name: &str,
+        hooks: BufferCreationHooks,
+    ) -> BufferAcquisition {
+        if let Some(id) = self.find_buffer_by_name(name) {
+            return BufferAcquisition::Reused(id);
+        }
+        let current = self.current_id_opt();
+        let id = self.storage_mut().create_buffer(current, name, hooks);
+        BufferAcquisition::Created(id)
+    }
+
     /// GNU `get_minibuffer (DEPTH)` (`src/minibuf.c:1031-1066`): the buffer
     /// serving DEPTH. A live buffer already in the slot is reused; otherwise
     /// the buffer named ` *Minibuf-DEPTH*` is looked up or created
@@ -8120,9 +8170,7 @@ impl BufferManager {
             return MinibufferAcquisition::Reused(PooledMinibuffer::new(depth, buffer));
         }
         let name = depth.buffer_name();
-        let buffer = self
-            .find_buffer_by_name(&name)
-            .unwrap_or_else(|| self.create_buffer(&name));
+        let buffer = self.get_or_create_buffer(&name);
         MinibufferAcquisition::Installed(self.storage_mut().minibuffer_pool.install(depth, buffer))
     }
 

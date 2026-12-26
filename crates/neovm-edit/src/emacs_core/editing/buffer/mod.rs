@@ -246,22 +246,19 @@ pub fn builtin_get_buffer_create<H: EditHost>(host: &mut H, args: &[Value]) -> E
         ValueKind::Veclike(VecLikeType::Buffer) => Ok(args[0]),
         _ => {
             let name = expect_string_lossy(&args[0])?;
-            let inhibit_buffer_hooks = args.get(1).is_some_and(|value| !value.is_nil());
-            let (id, created) = {
-                let (edit, _) = host.edit_and_vars();
-                if let Some(id) = edit.buffers.find_buffer_by_name(&name) {
-                    (id, false)
-                } else {
-                    let id = edit
-                        .buffers
-                        .create_buffer_with_hook_inhibition(&name, inhibit_buffer_hooks);
-                    (id, true)
-                }
+            let hooks = if args.get(1).is_some_and(|value| !value.is_nil()) {
+                crate::buffer::BufferCreationHooks::Inhibited
+            } else {
+                crate::buffer::BufferCreationHooks::Enabled
             };
-            if created && !inhibit_buffer_hooks {
+            let acquisition = {
+                let (edit, _) = host.edit_and_vars();
+                edit.buffers.get_or_create_buffer_with_hooks(&name, hooks)
+            };
+            if acquisition.was_created() && hooks == crate::buffer::BufferCreationHooks::Enabled {
                 run_buffer_list_update_hook(host)?;
             }
-            Ok(Value::make_buffer(id))
+            Ok(Value::make_buffer(acquisition.id()))
         }
     }
 }
@@ -580,11 +577,8 @@ pub fn other_buffer_safely_in_state(
     buffers: &mut crate::buffer::BufferManager,
     avoid_id: Option<crate::buffer::BufferId>,
 ) -> crate::buffer::BufferId {
-    other_candidate_buffer(buffers, avoid_id).unwrap_or_else(|| {
-        buffers
-            .find_buffer_by_name("*scratch*")
-            .unwrap_or_else(|| buffers.create_buffer("*scratch*"))
-    })
+    other_candidate_buffer(buffers, avoid_id)
+        .unwrap_or_else(|| buffers.get_or_create_buffer("*scratch*"))
 }
 
 /// GNU `other_buffer_safely`'s search (buffer.c:1811-1813): the first live

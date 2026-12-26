@@ -7939,15 +7939,11 @@ fn bootstrap_buffers_with_font(
     font: startup_font::BootstrapFont,
 ) -> BootstrapResult {
     let frame_metrics = font.metrics();
-    let find_or_create_buffer = |eval: &mut Context, name: &str| {
-        eval.buffer_manager()
-            .find_buffer_by_name(name)
-            .unwrap_or_else(|| eval.buffer_manager_view_mut().create_buffer(name))
-    };
-
     // Reuse GNU startup buffers instead of creating duplicate names on top of
     // cached bootstrap state.
-    let scratch_id = find_or_create_buffer(eval, "*scratch*");
+    let scratch_id = eval
+        .buffer_manager_view_mut()
+        .get_or_create_buffer("*scratch*");
     let _ = eval
         .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(scratch_id);
@@ -7984,7 +7980,9 @@ fn bootstrap_buffers_with_font(
         .buffer_manager_view_mut()
         .goto_buffer_emacs_byte_pos(mini_id, EmacsBytePos::new(0));
 
-    let msg_id = find_or_create_buffer(eval, "*Messages*");
+    let msg_id = eval
+        .buffer_manager_view_mut()
+        .get_or_create_buffer("*Messages*");
     let _ = eval
         .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(msg_id);
@@ -8350,7 +8348,12 @@ fn bootstrap_gui_startup_terminal(eval: &mut Context) -> FrameId {
     let frame_id = if let Some(frame) = eval.frame_manager().selected_frame() {
         frame.id
     } else {
-        let buffer = eval.buffer_manager_view_mut().create_buffer("*scratch*");
+        // GNU `init_buffer_once` / `init_buffer` (`src/buffer.c:4928,4939`)
+        // always look up or create `*scratch*` via `Fget_buffer_create`, so a
+        // pdump-restored `*scratch*` is reused rather than duplicated.
+        let buffer = eval
+            .buffer_manager_view_mut()
+            .get_or_create_buffer("*scratch*");
         eval.frame_manager_mut()
             .create_frame_on_terminal("F1", INITIAL_TERMINAL, 80, 25, buffer)
     };
@@ -8648,10 +8651,9 @@ fn ensure_gnu_startup_terminal_frame(eval: &mut Context, opening_frame_id: Frame
 
     let seed_buffer_id = if let Some(id) = eval.buffer_manager().current_buffer_id() {
         id
-    } else if let Some(id) = eval.buffer_manager().find_buffer_by_name("*scratch*") {
-        id
     } else {
-        eval.buffer_manager_view_mut().create_buffer("*scratch*")
+        eval.buffer_manager_view_mut()
+            .get_or_create_buffer("*scratch*")
     };
     let (width, height, environment) = eval
         .frame_manager()
