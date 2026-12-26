@@ -130,6 +130,22 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.create_buffer(name)
     }
 
+    /// [`BufferManager::get_or_create_buffer`]: GNU `Fget_buffer_create (NAME, Qnil)`.
+    #[inline]
+    pub fn get_or_create_buffer(&mut self, name: &str) -> BufferId {
+        self.manager.get_or_create_buffer(name)
+    }
+
+    /// [`BufferManager::get_or_create_buffer_with_hooks`]: GNU `Fget_buffer_create`.
+    #[inline]
+    pub fn get_or_create_buffer_with_hooks(
+        &mut self,
+        name: &str,
+        hooks: super::BufferCreationHooks,
+    ) -> super::BufferAcquisition {
+        self.manager.get_or_create_buffer_with_hooks(name, hooks)
+    }
+
     /// [`BufferManager::acquire_minibuffer`]: GNU `get_minibuffer`.
     #[inline]
     pub fn acquire_minibuffer(

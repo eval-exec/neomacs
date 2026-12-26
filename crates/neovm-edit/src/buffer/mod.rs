@@ -43,9 +43,10 @@ pub mod undo;
 pub mod visited_file_modtime;
 
 pub use buffer::{
-    Buffer, BufferId, BufferManager, BufferRecording, BufferSwitch, BufferTextSnapshot,
-    FastPointMoveResult, InsertionType, LineIndexBuild, MarkerRef, RawUnibyteCodingProbeGuard,
-    RawUnibyteProbeHost, SavedRestrictionState, TextPropertyRoots,
+    Buffer, BufferAcquisition, BufferCreationHooks, BufferId, BufferManager, BufferRecording,
+    BufferSwitch, BufferTextSnapshot, FastPointMoveResult, InsertionType, LineIndexBuild,
+    MarkerRef, RawUnibyteCodingProbeGuard, RawUnibyteProbeHost, SavedRestrictionState,
+    TextPropertyRoots,
 };
 #[cfg(feature = "test-support")]
 pub use buffer::{LabeledRestriction, SavedLabeledRestrictions};
