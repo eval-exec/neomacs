@@ -13,9 +13,9 @@ permissions:
 
 jobs:
   shards:
-    # Zero-padded shard label (01/20 .. 20/20) so the job list sorts in shard order;
-    # matrix.partition stays an integer for nextest's --partition slice:N/20.
-    name: ${{ inputs.suite }} tests shard ${{ matrix.partition < 10 && format('0{0}', matrix.partition) || matrix.partition }}/20 (linux x86_64)
+    # Zero-padded shard label (01/10 .. 10/10) so the job list sorts in shard order;
+    # matrix.partition stays an integer for nextest's --partition slice:N/10.
+    name: ${{ inputs.suite }} tests shard ${{ matrix.partition < 10 && format('0{0}', matrix.partition) || matrix.partition }}/10 (linux x86_64)
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.suite == 'oracle' && 120 || 60 }}
     env:
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        partition: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -159,7 +159,7 @@ jobs:
             --extract-to "$TMPDIR/nextest" \
             -E "$NEXTEST_FILTER" \
             --workspace-remap "$GITHUB_WORKSPACE" \
-            --partition slice:${{ matrix.partition }}/20 \
+            --partition slice:${{ matrix.partition }}/10 \
             "${threads[@]}" \
             --no-fail-fast
 
