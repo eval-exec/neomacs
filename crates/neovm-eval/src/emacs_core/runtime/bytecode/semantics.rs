@@ -146,6 +146,8 @@ enum OpKeyTag {
     CallBuiltin,
     CallBuiltinSym,
     TrapOutOfRangeConstant,
+    Obsolete,
+    InvalidOpcode,
 }
 
 /// Lossless per-instruction key word: tag in bits 0..8, first operand in
@@ -243,6 +245,11 @@ fn op_key_word(op: &Op) -> u64 {
         Op::CallBuiltin(n, m) => (OpKeyTag::CallBuiltin, u32::from(*n), *m),
         Op::CallBuiltinSym(sym, m) => (OpKeyTag::CallBuiltinSym, sym.to_raw(), *m),
         Op::TrapOutOfRangeConstant(n) => (OpKeyTag::TrapOutOfRangeConstant, u32::from(*n), 0),
+        Op::Obsolete(op) => (OpKeyTag::Obsolete, u32::from(*op as u8), 0),
+        Op::InvalidOpcode {
+            opcode,
+            byte_offset,
+        } => (OpKeyTag::InvalidOpcode, *byte_offset, *opcode),
     };
     u64::from(tag as u8) | (u64::from(a) << 8) | (u64::from(b) << 40)
 }

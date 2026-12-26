@@ -120,7 +120,7 @@ fn vm_invalid_stack_ref_signals_instead_of_panicking() {
     crate::test_utils::init_test_tracing();
     let rendered = vm_eval_str(
         "(condition-case err
-             (funcall (make-byte-code 0 \"\\000\\207\" [] 1))
+             (funcall (make-byte-code 0 \"\\001\\207\" [] 1))
            (error (list 'caught (car err) (car (cdr err)))))",
     );
     assert_eq!(rendered, "OK (caught error \"Invalid byte-code\")");
@@ -317,7 +317,7 @@ fn vm_fused_dup_stackref_does_not_read_caller_slots() {
 }
 
 /// A lazy clone whose parameter shape changed after the proof was published
-/// must not run that proof. `stack-ref` 0 was verified at entry depth 1.
+/// must not run that proof. `dup` was verified at entry depth 1.
 /// Dropping the arity to zero leaves the frame empty, and the verified
 /// driver would return the caller's 4242. The checked driver signals.
 /// `set_env` on the untouched clone still shares the cell.
@@ -326,7 +326,7 @@ fn vm_lazy_stackref_after_set_params_does_not_read_caller_slots() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
     let value = eval
-        .eval_str(r#"(make-byte-code 257 "\000\207" [] 2)"#)
+        .eval_str(r#"(make-byte-code 257 "\211\207" [] 2)"#)
         .expect("make-byte-code");
     let original = value.get_bytecode_data().expect("bytecode");
     assert_eq!(original.verifier_entry_depth(), Some(1));
@@ -755,10 +755,10 @@ fn entry_frame_underflow_backstop_keeps_outer_condition_case() {
 fn resumed_matching_depth_enters_the_verified_driver() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    // constant, stack-ref 0, return. The stack-ref is entered at depth 1.
-    // Return alone accepts an empty stack, so the short row has to be the ref.
+    // constant, dup, return. The dup is entered at depth 1.
+    // Return alone accepts an empty stack, so the short row has to be the dup.
     let value = eval
-        .eval_str(r#"(make-byte-code 0 "\300\000\207" [42] 2)"#)
+        .eval_str(r#"(make-byte-code 0 "\300\211\207" [42] 2)"#)
         .expect("make-byte-code");
     let func = value.get_bytecode_data().expect("bytecode");
     assert!(
@@ -801,7 +801,7 @@ fn resumed_depth_past_the_proof_stays_checked() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
     let value = eval
-        .eval_str(r#"(make-byte-code 0 "\300\000\207" [42] 2)"#)
+        .eval_str(r#"(make-byte-code 0 "\300\211\207" [42] 2)"#)
         .expect("make-byte-code");
     let func = value.get_bytecode_data().expect("bytecode");
     assert!(func.executes_verified_ops());
@@ -847,7 +847,7 @@ fn resumed_max_stack_mismatch_stays_checked() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
     let value = eval
-        .eval_str(r#"(make-byte-code 0 "\300\000\207" [42] 2)"#)
+        .eval_str(r#"(make-byte-code 0 "\300\211\207" [42] 2)"#)
         .expect("make-byte-code");
     let original = value.get_bytecode_data().expect("bytecode");
     assert!(
@@ -932,14 +932,14 @@ fn resumed_short_stack_does_not_read_below_frame_base() {
 }
 
 /// The eager short-stack row has no proof. This lazy body is rejected
-/// because an empty stack is not the proven depth at the `stack-ref`,
+/// because an empty stack is not the proven depth at the `dup`,
 /// and the caller slot must survive.
 #[test]
 fn resumed_lazy_short_stack_does_not_read_below_frame_base() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
     let value = eval
-        .eval_str(r#"(make-byte-code 0 "\300\000\207" [42] 2)"#)
+        .eval_str(r#"(make-byte-code 0 "\300\211\207" [42] 2)"#)
         .expect("make-byte-code");
     let func = value.get_bytecode_data().expect("bytecode");
     assert!(func.executes_verified_ops());

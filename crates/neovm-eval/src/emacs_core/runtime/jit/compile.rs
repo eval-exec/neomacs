@@ -228,7 +228,9 @@ pub(in crate::emacs_core::jit::compile) const fn classify_op_purity(op: &Op) -> 
         | Op::MakeClosure(..)
         | Op::CallBuiltin(..)
         | Op::CallBuiltinSym(..)
-        | Op::TrapOutOfRangeConstant(..) => OpPurity::Impure,
+        | Op::TrapOutOfRangeConstant(..)
+        | Op::Obsolete(..)
+        | Op::InvalidOpcode { .. } => OpPurity::Impure,
     }
 }
 
@@ -247,6 +249,9 @@ fn op_category(op: &Op) -> &'static str {
         | Op::GotoIfNotNilElsePop(_)
         | Op::Switch => "control-flow",
         Op::StackSet(_) | Op::DiscardN(_) => "stack-mutate",
+        // GNU's obsolete opcodes and bytes with no opcode run interpreted.
+        Op::Obsolete(_) => "obsolete",
+        Op::InvalidOpcode { .. } => "invalid-opcode",
         _ => "other",
     }
 }

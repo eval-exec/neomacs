@@ -16,7 +16,7 @@ use crate::emacs_core::subr::effect_schema::{
     CatalogKind, ParallelArm, SealedAuthority, WorldSplit,
 };
 use neovm_value::intern::{SymId, intern};
-use neovm_value::tagged::bytecode::opcode::Op;
+use neovm_value::tagged::bytecode::opcode::{ObsoleteOp, Op};
 use neovm_value::value::Value;
 use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
@@ -59,7 +59,10 @@ pub(crate) fn classify_opcode_escape(op: &Op, constants: &[Value]) -> TicketEsca
         Op::SaveCurrentBuffer
         | Op::SaveExcursion
         | Op::SaveRestriction
-        | Op::SaveWindowExcursion => TicketEscapeClass::Buffer,
+        | Op::SaveWindowExcursion
+        | Op::Obsolete(ObsoleteOp::TempOutputBufferSetup | ObsoleteOp::TempOutputBufferShow) => {
+            TicketEscapeClass::Buffer
+        }
 
         Op::Cons | Op::List(_) => TicketEscapeClass::ConsAlloc,
 
@@ -143,7 +146,9 @@ pub(crate) fn classify_opcode_escape(op: &Op, constants: &[Value]) -> TicketEsca
         | Op::UnwindProtectPop
         | Op::Throw
         | Op::MakeClosure(_)
-        | Op::TrapOutOfRangeConstant(_) => TicketEscapeClass::OtherWorld,
+        | Op::TrapOutOfRangeConstant(_)
+        | Op::Obsolete(ObsoleteOp::Catch | ObsoleteOp::ConditionCase)
+        | Op::InvalidOpcode { .. } => TicketEscapeClass::OtherWorld,
     }
 }
 

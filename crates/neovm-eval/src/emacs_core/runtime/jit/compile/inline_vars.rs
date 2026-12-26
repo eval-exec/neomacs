@@ -713,7 +713,9 @@ pub(crate) fn op_reads_heap_window(op: &Op) -> bool {
         | Op::MakeClosure(..)
         | Op::CallBuiltin(..)
         | Op::CallBuiltinSym(..)
-        | Op::TrapOutOfRangeConstant(..) => false,
+        | Op::TrapOutOfRangeConstant(..)
+        | Op::Obsolete(..)
+        | Op::InvalidOpcode { .. } => false,
     }
 }
 

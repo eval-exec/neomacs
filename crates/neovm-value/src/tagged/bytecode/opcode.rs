@@ -201,4 +201,96 @@ pub enum Op {
     /// runtime error the checked arm used to raise. GNU reads its constant
     /// vector unchecked here, so this shape only exists in malformed input.
     TrapOutOfRangeConstant(u16),
+    /// An opcode the byte compiler no longer emits but GNU's
+    /// `exec_byte_code` still runs (src/bytecode.c).
+    Obsolete(ObsoleteOp),
+    /// A byte that has no `CASE` in GNU's `exec_byte_code`, so GNU runs its
+    /// `insn_default` arm: executing it signals
+    /// `(error "Invalid byte opcode: op=OPCODE, ptr=BYTE_OFFSET")`
+    /// (src/bytecode.c:1692).  Decoding it does not, so a function whose
+    /// invalid byte is never reached still runs, as it does in GNU.
+    ///
+    /// The fields sit in the variant, not in a struct of their own, so the
+    /// compiler packs them beside the tag and `Op` stays 8 bytes.
+    InvalidOpcode {
+        /// The byte itself (GNU's `op`).
+        opcode: u8,
+        /// Its offset in the byte string (GNU's `ptr`).
+        byte_offset: u32,
+    },
+}
+
+// The interpreter fetches one `Op` per instruction, so its size is the
+// dispatch stride.  A payload nested in a struct with a `u32` field cannot
+// share the tag's word: one such variant took `Op` from 8 to 12 bytes and
+// cost a plain bytecode loop 5.4% more instructions under callgrind.
+// Measure before growing it.
+const _: () = assert!(std::mem::size_of::<Op>() == 8);
+
+/// The obsolete GNU opcodes [`Op::Obsolete`] runs.
+///
+/// Each serializes to its name in `byte-code-vector` (lisp/emacs-lisp/
+/// bytecomp.el:868-881), minus the `byte-` prefix, which is how `disassemble`
+/// prints it.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+    strum::FromRepr,
+)]
+#[repr(u8)]
+pub enum ObsoleteOp {
+    /// 0215 `Bcatch`: pop BODY, then `TOP = internal_catch (TOP, eval_sub,
+    /// BODY)` (bytecode.c:960).
+    #[strum(serialize = "catch-OBSOLETE")]
+    Catch,
+    /// 0217 `Bcondition_case`: pop HANDLERS and BODY, then
+    /// `TOP = internal_lisp_condition_case (TOP, BODY, HANDLERS)`
+    /// (bytecode.c:1022).
+    #[strum(serialize = "condition-case-OBSOLETE")]
+    ConditionCase,
+    /// 0220 `Btemp_output_buffer_setup`: `temp_output_buffer_setup (TOP)`,
+    /// which binds `standard-output`, then `TOP = standard-output`
+    /// (bytecode.c:1029).
+    #[strum(serialize = "temp-output-buffer-setup-OBSOLETE")]
+    TempOutputBufferSetup,
+    /// 0221 `Btemp_output_buffer_show`: pop V1, `temp_output_buffer_show
+    /// (TOP)`, `TOP = V1`, then unbind the most recent binding
+    /// (bytecode.c:1035).
+    #[strum(serialize = "temp-output-buffer-show-OBSOLETE")]
+    TempOutputBufferShow,
+}
+
+impl ObsoleteOp {
+    /// The operands the opcode reads from the stack.
+    pub const fn operands(self) -> usize {
+        match self {
+            Self::Catch | Self::TempOutputBufferShow => 2,
+            Self::ConditionCase => 3,
+            Self::TempOutputBufferSetup => 1,
+        }
+    }
+
+    /// The opcode's stack effect: it pops [`Self::operands`] values and
+    /// pushes one (bytecomp.el's `byte-defop` delta is `1 - operands`).
+    pub const fn stack_delta(self) -> isize {
+        1 - self.operands() as isize
+    }
+
+    /// The GNU byte this opcode decodes from.
+    pub const fn gnu_byte(self) -> u8 {
+        match self {
+            Self::Catch => 0o215,
+            Self::ConditionCase => 0o217,
+            Self::TempOutputBufferSetup => 0o220,
+            Self::TempOutputBufferShow => 0o221,
+        }
+    }
 }

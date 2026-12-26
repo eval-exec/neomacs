@@ -349,7 +349,9 @@ fn safe_lowering(fused: &FusedBody, pc: usize) -> bool {
         | Op::MakeClosure(..)
         | Op::CallBuiltin(..)
         | Op::CallBuiltinSym(..)
-        | Op::TrapOutOfRangeConstant(..) => false,
+        | Op::TrapOutOfRangeConstant(..)
+        | Op::Obsolete(..)
+        | Op::InvalidOpcode { .. } => false,
     }
 }
 

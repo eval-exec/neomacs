@@ -29,6 +29,7 @@ use crate::emacs_core::eval::{
 };
 use neovm_value::error::*;
 use neovm_value::intern::{SymId, intern, lookup_interned, resolve_sym};
+use neovm_value::tagged::bytecode::opcode::ObsoleteOp;
 // storage_char_len and storage_substring no longer needed here — using emacs_char + LispString
 use crate::emacs_core::eval::subr_abi::{SubrFn, SubrObj};
 use neovm_value::display_vocab::FrameId;
@@ -598,6 +599,19 @@ use crate::emacs_core::eval::SpecBinding;
 #[inline(never)]
 pub(crate) fn invalid_bytecode_flow() -> Flow {
     signal("error", vec![Value::string("Invalid byte-code")])
+}
+
+/// GNU `exec_byte_code`'s `insn_default` (src/bytecode.c:1687-1693): a byte
+/// with no `CASE` signals when it runs, never when the function is made.
+#[cold]
+#[inline(never)]
+fn invalid_opcode_flow(opcode: u8, byte_offset: u32) -> Flow {
+    signal(
+        "error",
+        vec![Value::string(format!(
+            "Invalid byte opcode: op={opcode}, ptr={byte_offset}"
+        ))],
+    )
 }
 
 /// GNU bytecode.c:538-541 signals the raw descriptor pair (mandatory .
@@ -4295,6 +4309,73 @@ impl<'a> Vm<'a> {
         self.ctx.push_vm_frame_root(value);
     }
 
+    /// Run an op GNU's `exec_byte_code` keeps only for old or malformed
+    /// bytecode, on the published stack of the frame at FRAME_BASE: an
+    /// obsolete opcode (src/bytecode.c:960-1042) or a byte with no opcode
+    /// (`insn_default`, bytecode.c:1687-1693).
+    ///
+    /// An obsolete opcode's operands stay on the stack while its C body
+    /// runs, so they stay rooted; its result then replaces them, which never
+    /// grows the stack.  BINDS is the frame's binding marks: 0220 leaves the
+    /// `standard-output` binding to the frame and 0221 unbinds it.
+    #[cold]
+    #[inline(never)]
+    fn exec_retired_op(&mut self, op: Op, frame_base: usize, binds: &mut BindStack) -> EvalResult {
+        let op = match op {
+            Op::Obsolete(op) => op,
+            Op::InvalidOpcode {
+                opcode,
+                byte_offset,
+            } => return Err(invalid_opcode_flow(opcode, byte_offset)),
+            // `run_loop` sends only the two ops above here.
+            _ => return Err(invalid_bytecode_flow()),
+        };
+        let count = op.operands();
+        let Some(start) = self
+            .ctx
+            .bc_buf
+            .len()
+            .checked_sub(count)
+            .filter(|start| *start >= frame_base)
+        else {
+            return Err(invalid_bytecode_flow());
+        };
+        let mut operands = [Value::NIL; 3];
+        operands[..count].copy_from_slice(&self.ctx.bc_buf[start..]);
+        let result = match op {
+            // TOP = internal_catch (TOP, eval_sub, v1)
+            ObsoleteOp::Catch => {
+                let [tag, body, _] = operands;
+                self.ctx.internal_catch(tag, |ctx| ctx.eval_sub(body))?
+            }
+            // TOP = internal_lisp_condition_case (TOP, body, handlers)
+            ObsoleteOp::ConditionCase => {
+                let [var, body, handlers] = operands;
+                self.ctx.internal_lisp_condition_case(var, body, handlers)?
+            }
+            // temp_output_buffer_setup (SSDATA (TOP)); TOP = Vstandard_output.
+            // The one binding it leaves is the frame's.
+            ObsoleteOp::TempOutputBufferSetup => {
+                let bind_depth = self.ctx.specpdl.len();
+                let buffer = self.ctx.temp_output_buffer_setup(operands[0])?;
+                binds.push(bind_depth);
+                buffer
+            }
+            // temp_output_buffer_show (TOP); TOP = v1;
+            // unbind_to (SPECPDL_INDEX () - 1, Qnil): the binding 0220 left,
+            // through the frame's checked mark as Bunbind does.
+            ObsoleteOp::TempOutputBufferShow => {
+                self.ctx.temp_output_buffer_show(operands[0])?;
+                let target = binds.consume(1, self.ctx.specpdl.len());
+                self.unbind_frame_target(target)?;
+                operands[1]
+            }
+        };
+        self.ctx.bc_buf.truncate(start);
+        self.ctx.bc_buf.push(result);
+        Ok(Value::NIL)
+    }
+
     /// Bunbind's tail (GNU bytecode.c:843-851): unwind to the frame-owned
     /// mark `BindStack::consume` selected. Bunbind0 unwinds nothing, and a
     /// count the frame does not own signals Invalid byte-code instead of
@@ -7502,6 +7583,19 @@ impl<'a> Vm<'a> {
                     }
                     Op::TrapOutOfRangeConstant(_) => {
                         invalid_bytecode!("constant-index-out-of-range");
+                    }
+                    &op @ (Op::Obsolete(_) | Op::InvalidOpcode { .. }) => {
+                        // One out-of-line call behind one `vm_try!`. Their
+                        // first, inline form cost a plain arithmetic loop
+                        // 5.8% more instructions (callgrind, 1M iterations)
+                        // through register allocation in this function; see
+                        // the dead ends at `resume_flow!`.
+                        release_bytecode_frame(self.ctx, bc_position);
+                        let _ = vm_try!(self.exec_retired_op(
+                            op,
+                            frame_base,
+                            &mut aux_stack.current_mut().bind_stack,
+                        ));
                     }
                     Op::Nil => stk_push!(Value::NIL),
                     Op::True => stk_push!(Value::T),

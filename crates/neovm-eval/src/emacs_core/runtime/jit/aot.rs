@@ -588,6 +588,8 @@ fn op_debug_is_canonical(op: &Op) -> bool {
         // explicitly (no `_`) so a new variant forces a decision here.
         Op::Constant(..)
         | Op::TrapOutOfRangeConstant(..)
+        | Op::Obsolete(..)
+        | Op::InvalidOpcode { .. }
         | Op::Nil
         | Op::True
         | Op::Pop

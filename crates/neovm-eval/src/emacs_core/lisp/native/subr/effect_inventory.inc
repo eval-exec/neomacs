@@ -1689,6 +1689,8 @@ pub(super) static INVENTORY: &[InventoryEntry] = &[
     InventoryEntry { kind: CatalogKind::Opcode, name: "CallBuiltin", source: "crates/neovm-value/src/tagged/bytecode/opcode.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Opcode, name: "CallBuiltinSym", source: "crates/neovm-value/src/tagged/bytecode/opcode.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Opcode, name: "TrapOutOfRangeConstant", source: "crates/neovm-value/src/tagged/bytecode/opcode.rs", authority: Authority::World, class: ParallelClass::Scalar, variant: None, target: None },
+    InventoryEntry { kind: CatalogKind::Opcode, name: "Obsolete", source: "crates/neovm-value/src/tagged/bytecode/opcode.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
+    InventoryEntry { kind: CatalogKind::Opcode, name: "InvalidOpcode", source: "crates/neovm-value/src/tagged/bytecode/opcode.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Leaf, name: "Gethash", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::Sealed(SealedAuthority::HashRead), variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Leaf, name: "PlistGet", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Leaf, name: "GetCharProperty", source: "src/emacs_core/lisp/native/subr/leaf.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
@@ -3447,6 +3449,8 @@ pub(crate) static PARALLEL_CLASSES: &[ParallelClass] = &[
     ParallelClass::World,
     ParallelClass::World,
     ParallelClass::Scalar,
+    ParallelClass::World,
+    ParallelClass::World,
     ParallelClass::Sealed(SealedAuthority::HashRead),
     ParallelClass::World,
     ParallelClass::World,
@@ -5270,6 +5274,8 @@ pub(crate) static PARALLEL_VARIANTS: &[Option<ParallelVariant>] = &[
     None,
     None,
     None,
+    None,
+    None,
 ];
 /// Dense cold E4 dispatch rows indexed by the E1 registration index:
 /// the executor arm plus the folded FastPathReentry axis.
@@ -6964,6 +6970,8 @@ pub(crate) static PARALLEL_DISPATCH: &[DispatchSlot] = &[
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::Scalar, reentry: FastPathReentry::MayReenter },
+    DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
+    DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::Sealed(SealedAuthority::HashRead), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
@@ -7139,6 +7147,8 @@ pub(super) static OPCODES: &[(&str, ParallelClass)] = &[
     ("CallBuiltin", ParallelClass::World),
     ("CallBuiltinSym", ParallelClass::World),
     ("TrapOutOfRangeConstant", ParallelClass::Scalar),
+    ("Obsolete", ParallelClass::World),
+    ("InvalidOpcode", ParallelClass::World),
 ];
 #[allow(dead_code)] // E1 exhaustive projection is not installed in dispatch.
 pub(super) fn opcode_class(entry: &crate::emacs_core::bytecode::Op) -> ParallelClass {
@@ -7232,6 +7242,8 @@ pub(super) fn opcode_class(entry: &crate::emacs_core::bytecode::Op) -> ParallelC
         crate::emacs_core::bytecode::Op::CallBuiltin(..) => ParallelClass::World,
         crate::emacs_core::bytecode::Op::CallBuiltinSym(..) => ParallelClass::World,
         crate::emacs_core::bytecode::Op::TrapOutOfRangeConstant(..) => ParallelClass::Scalar,
+        crate::emacs_core::bytecode::Op::Obsolete(..) => ParallelClass::World,
+        crate::emacs_core::bytecode::Op::InvalidOpcode { .. } => ParallelClass::World,
     }
 }
 #[allow(dead_code)] // E1 exhaustive dispatch projection; E4 consumes it cold.
@@ -7326,6 +7338,8 @@ pub(super) fn opcode_dispatch(entry: &crate::emacs_core::bytecode::Op) -> Dispat
         crate::emacs_core::bytecode::Op::CallBuiltin(..) => DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
         crate::emacs_core::bytecode::Op::CallBuiltinSym(..) => DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
         crate::emacs_core::bytecode::Op::TrapOutOfRangeConstant(..) => DispatchSlot { arm: ParallelArm::Scalar, reentry: FastPathReentry::MayReenter },
+        crate::emacs_core::bytecode::Op::Obsolete(..) => DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
+        crate::emacs_core::bytecode::Op::InvalidOpcode { .. } => DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     }
 }
 #[allow(dead_code)] // E1 cold registry has no production consumer.

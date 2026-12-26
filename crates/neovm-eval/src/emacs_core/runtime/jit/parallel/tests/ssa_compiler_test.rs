@@ -4439,12 +4439,12 @@ fn nmjit_ssa_open_era_bcall_caches_non_candidates_with_zero_heat_bumps() {
     eval_printed(
         &mut ctx,
         r#"(progn
-             ;; GNU bytecode: (lambda (x) (1+ x)) -> bytes [0 (stack-ref 0), 84 (add1), 135 (return)]
-             (fset 's32b-poly-a (make-byte-code 257 "\000\124\207" [] 2))
-             ;; GNU bytecode: (lambda (x) (1- x)) -> bytes [0 (stack-ref 0), 83 (sub1), 135 (return)]
-             (fset 's32b-poly-b (make-byte-code 257 "\000\123\207" [] 2))
+             ;; GNU bytecode: (lambda (x) (1+ x)) -> bytes [137 (dup), 84 (add1), 135 (return)]
+             (fset 's32b-poly-a (make-byte-code 257 "\211\124\207" [] 2))
+             ;; GNU bytecode: (lambda (x) (1- x)) -> bytes [137 (dup), 83 (sub1), 135 (return)]
+             (fset 's32b-poly-b (make-byte-code 257 "\211\123\207" [] 2))
              ;; GNU bytecode: (lambda (x) (1+ x)) -> distinct template
-             (fset 's32b-poly-c (make-byte-code 257 "\000\124\207" [] 2)))"#,
+             (fset 's32b-poly-c (make-byte-code 257 "\211\124\207" [] 2)))"#,
     );
     // Drive the three GNU helpers through alternating polymorphic Bcalls from
     // an eager bytecode caller so every call misses the 1-entry cache:
@@ -4517,7 +4517,7 @@ fn nmjit_ssa_open_era_bcall_caches_non_candidates_with_zero_heat_bumps() {
     assert_eq!(registry.dispatch_epoch(), 0);
     eval_printed(
         &mut ctx,
-        r#"(fset 's32b-poly-ep0 (make-byte-code 257 "\000\124\207" [] 2))"#,
+        r#"(fset 's32b-poly-ep0 (make-byte-code 257 "\211\124\207" [] 2))"#,
     );
     let ep0_val = ctx
         .obarray
