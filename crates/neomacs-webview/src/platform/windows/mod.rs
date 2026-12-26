@@ -29,8 +29,8 @@ use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
     BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, NavigationMilestone,
-    Platform, PlatformCreateRequest, PlatformPresentation, PlatformUpdate, build_js_synthetic_key,
-    build_js_window_find,
+    Platform, PlatformCreateRequest, PlatformPresentation, PlatformUpdate, SessionHistoryTracker,
+    build_js_synthetic_key, build_js_window_find,
 };
 use crate::{
     BrowsingRelationship, ButtonState, FindAction, FocusIntent, HistoryAction, HostWindowId,
@@ -215,6 +215,8 @@ pub(crate) struct WindowsWebView {
     wake: WebViewWake,
     title: String,
     uri: String,
+    history: SessionHistoryTracker,
+    last_history: crate::WebHistorySnapshot,
     active_find: Option<(String, WebFindOptions)>,
     navigation_starting_token: i64,
     navigation_completed_token: i64,
@@ -274,6 +276,8 @@ impl WindowsWebView {
             wake,
             title: String::new(),
             uri: String::new(),
+            history: SessionHistoryTracker::default(),
+            last_history: crate::WebHistorySnapshot::default(),
             active_find: None,
             navigation_starting_token: 0,
             navigation_completed_token: 0,
@@ -312,20 +316,33 @@ impl WindowsWebView {
         .map_err(|error| format!("WebView2 navigation failed: {error}"))
     }
 
-    fn history(&self, action: HistoryAction) -> Result<(), String> {
+    fn history(&mut self, action: HistoryAction) -> Result<(), String> {
         unsafe {
             match action {
-                HistoryAction::Back => self.core.GoBack(),
-                HistoryAction::Forward => self.core.GoForward(),
+                HistoryAction::Back => {
+                    self.history.record_relative_navigation(-1);
+                    self.core.GoBack()
+                }
+                HistoryAction::Forward => {
+                    self.history.record_relative_navigation(1);
+                    self.core.GoForward()
+                }
                 HistoryAction::Reload => self.core.Reload(),
-                HistoryAction::GoToRelative(rel_pos) => match rel_pos.get() {
-                    -1 => self.core.GoBack(),
-                    1 => self.core.GoForward(),
-                    offset => {
-                        let script = format!("window.history.go({offset});");
-                        return self.eval_fire_and_forget_js(&script);
+                HistoryAction::GoToRelative(rel_pos) => {
+                    if !self.last_history.contains_relative(rel_pos) {
+                        return Err("There is no item at this index".to_owned());
                     }
-                },
+                    self.history
+                        .record_relative_navigation(rel_pos.get() as isize);
+                    match rel_pos.get() {
+                        -1 => self.core.GoBack(),
+                        1 => self.core.GoForward(),
+                        offset => {
+                            let script = format!("window.history.go({offset});");
+                            return self.eval_fire_and_forget_js(&script);
+                        }
+                    }
+                }
             }
         }
         .map_err(|error| format!("WebView2 history operation failed: {error}"))
@@ -526,25 +543,50 @@ impl WindowsWebView {
 
     fn service_events(&mut self) -> Vec<WebViewEvent> {
         let mut events = std::mem::take(&mut *self.events.borrow_mut());
+        let finished_navigation = events
+            .iter()
+            .any(|event| matches!(event, WebViewEvent::LoadFinished { .. }));
         if let Ok(title) = webview2_string(|value| unsafe { self.core.DocumentTitle(value) })
             && title != self.title
         {
             self.title = title.clone();
+            self.history.record_title_change(title.clone());
             events.push(WebViewEvent::TitleChanged {
                 id: self.id,
                 generation: self.generation,
                 title,
             });
         }
-        if let Ok(uri) = webview2_string(|value| unsafe { self.core.Source(value) })
-            && uri != self.uri
-        {
-            self.uri = uri.clone();
-            events.push(WebViewEvent::UriChanged {
-                id: self.id,
-                generation: self.generation,
-                uri,
-            });
+        if let Ok(uri) = webview2_string(|value| unsafe { self.core.Source(value) }) {
+            let uri_changed = uri != self.uri;
+            if uri_changed {
+                self.uri = uri.clone();
+                events.push(WebViewEvent::UriChanged {
+                    id: self.id,
+                    generation: self.generation,
+                    uri: uri.clone(),
+                });
+            }
+            if uri_changed || (finished_navigation && self.last_history.current.is_none()) {
+                self.history
+                    .record_navigation_commit(uri, self.title.clone());
+            }
+        }
+        let snapshot = self.history.snapshot();
+        if snapshot != self.last_history {
+            self.last_history = snapshot.clone();
+            let insert_at = events
+                .iter()
+                .position(|event| matches!(event, WebViewEvent::LoadFinished { .. }))
+                .unwrap_or(events.len());
+            events.insert(
+                insert_at,
+                WebViewEvent::HistoryChanged {
+                    id: self.id,
+                    generation: self.generation,
+                    history: snapshot,
+                },
+            );
         }
         events
     }

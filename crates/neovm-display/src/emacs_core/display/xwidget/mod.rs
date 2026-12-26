@@ -1217,11 +1217,11 @@ mod subr_impls {
 
     pub(super) fn back_forward_list(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-webkit-back-forward-list", &args, 1, 2)?;
+        let value = expect_live_webkit_xwidget(args[0])?;
         let limit: usize = match args.get(1).copied().filter(|arg| !arg.is_nil()) {
             None => 50,
             Some(arg) => expect_wholenump(&arg)? as usize,
         };
-        let value = expect_live_webkit_xwidget(args[0])?;
         let id = value.as_xwidget().unwrap().webview_id;
         let Some(history) = eval.xwidgets().webkit_history(id) else {
             return Ok(Value::list(vec![Value::NIL, Value::NIL, Value::NIL]));
@@ -1270,7 +1270,10 @@ mod subr_impls {
     pub(super) fn set_cookie_storage_file(eval: &mut Context, args: &[Value]) -> EvalResult {
         expect_args_range("xwidget-webkit-set-cookie-storage-file", &args, 2, 2)?;
         let value = expect_live_webkit_xwidget(args[0])?;
-        let file = expect_string(args[1])?;
+        let _ = expect_string(args[1])?;
+        let expanded =
+            neovm_eval::emacs_core::eval::lifecycle::expand_file_name_entry(eval, &[args[1]])?;
+        let file = expect_string(expanded)?;
         let id = value.as_xwidget().unwrap().webview_id;
         eval.xwidget_host(XwidgetHostRequest::SetWebkitCookieStorageFile {
             id: id.get(),

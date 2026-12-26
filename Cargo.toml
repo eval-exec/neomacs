@@ -301,7 +301,7 @@ raw-window-handle = "0.6"
 objc2 = "0.6"
 winreg = "0.56"
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSEvent", "NSView", "NSResponder", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["NSEvent", "NSGraphicsContext", "NSView", "NSResponder", "NSWindow"] }
 objc2-foundation = { version = "0.3", features = [
     "NSData",
     "NSError",

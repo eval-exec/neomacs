@@ -17,7 +17,7 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
 };
-use objc2_app_kit::{NSEvent, NSResponder, NSView};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSView};
 use objc2_core_foundation::{CFBoolean, CFType};
 use objc2_foundation::{
     NSError, NSJSONSerialization, NSJSONWritingOptions, NSKeyValueObservingOptions, NSNumber,
@@ -34,13 +34,14 @@ use super::focus::{
     FOCUS_PROBE, FocusProbe, GNU_XW_SCRIPT, HostEpoch, KEY_DOWN_MESSAGE_HANDLER, KeyDownMessage,
     KeyRoute, focus_transition, key_down_message, route_key,
 };
-use crate::backend::{NavigationMilestone, build_js_synthetic_key, build_js_window_find};
+use crate::backend::{NavigationMilestone, build_js_window_find};
 use crate::load_state::{NativeNavigation, PageLoadState};
 use crate::{
     FindAction, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
     ResolvedWebViewPlacement, ScriptError, ScriptRequest, ScriptWorld, SyntheticKeyPress,
     WebContentSize, WebFindOptions, WebHistoryItem, WebHistorySnapshot, WebProcessFailure,
-    WebValue, WebViewEvent, WebViewGeneration, WebViewId, WebViewPolicy, WebViewWake, ZoomDelta,
+    WebValue, WebViewEvent, WebViewGeneration, WebViewId, WebViewModifiers, WebViewPolicy,
+    WebViewWake, ZoomDelta,
 };
 
 /// Run a void-returning Objective-C callback without allowing a Rust panic to
@@ -446,6 +447,22 @@ define_class!(
     }
 );
 
+impl EmacsWebView {
+    /// Deliver a synthesized AppKit key event directly to `WKWebView`'s
+    /// superclass `keyDown:` / `keyUp:`, bypassing `EmacsWebView`'s focus-probe
+    /// bounce-back loop so Emacs-forwarded events (`xwidget-perform-lispy-event`)
+    /// reach the page directly as native keyboard input.
+    pub(crate) fn deliver_synthetic_key_event(&self, event: &NSEvent, is_down: bool) {
+        unsafe {
+            if is_down {
+                let _: () = msg_send![super(self), keyDown: event];
+            } else {
+                let _: () = msg_send![super(self), keyUp: event];
+            }
+        }
+    }
+}
+
 /// Classify what `evaluateJavaScript:completionHandler:` handed back for
 /// `xwHasFocus()` without trusting its class: page JavaScript can redefine
 /// the function and return anything.  WebKit bridges JavaScript Booleans to
@@ -820,8 +837,56 @@ impl MacWebView {
     }
 
     pub(crate) fn send_synthetic_key_press(&self, key: SyntheticKeyPress) {
-        let js = build_js_synthetic_key(key);
-        self.eval_fire_and_forget_js(&js);
+        let Some((chars, unmod_chars, key_code, extra_flags)) = map_synthetic_key_to_macos(key)
+        else {
+            return;
+        };
+        let mut flags = extra_flags;
+        if key.modifiers.contains(WebViewModifiers::SHIFT) {
+            flags |= NSEventModifierFlags::Shift;
+        }
+        if key.modifiers.contains(WebViewModifiers::CONTROL) {
+            flags |= NSEventModifierFlags::Control;
+        }
+        if key.modifiers.contains(WebViewModifiers::ALT) {
+            flags |= NSEventModifierFlags::Option;
+        }
+        if key.modifiers.contains(WebViewModifiers::META)
+            || key.modifiers.contains(WebViewModifiers::SUPER)
+        {
+            flags |= NSEventModifierFlags::Command;
+        }
+        let window_number = self.web.window().map_or(0, |window| window.windowNumber());
+        let ns_chars = NSString::from_str(&chars);
+        let ns_unmod = NSString::from_str(&unmod_chars);
+        if let Some(down) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown,
+            NSPoint::new(0.0, 0.0),
+            flags,
+            0.0,
+            window_number,
+            None,
+            &ns_chars,
+            &ns_unmod,
+            false,
+            key_code,
+        ) {
+            self.web.deliver_synthetic_key_event(&down, true);
+        }
+        if let Some(up) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyUp,
+            NSPoint::new(0.0, 0.0),
+            flags,
+            0.0,
+            window_number,
+            None,
+            &ns_chars,
+            &ns_unmod,
+            false,
+            key_code,
+        ) {
+            self.web.deliver_synthetic_key_event(&up, false);
+        }
     }
 
     pub(crate) fn evaluate_script(&self, request: &ScriptRequest) {
@@ -915,6 +980,22 @@ impl MacWebView {
     pub(crate) fn service_events(&mut self) -> Vec<WebViewEvent> {
         let mut events = std::mem::take(&mut *self.events.borrow_mut());
         let (title, uri, progress) = sample_web_view(&self.web);
+        let history = snapshot_mac_history(&self.web);
+        if history != self.last_history {
+            self.last_history = history.clone();
+            let insert_at = events
+                .iter()
+                .position(|event| matches!(event, WebViewEvent::LoadFinished { .. }))
+                .unwrap_or(events.len());
+            events.insert(
+                insert_at,
+                WebViewEvent::HistoryChanged {
+                    id: self.id,
+                    generation: self.generation,
+                    history,
+                },
+            );
+        }
         events.extend(self.load_state.borrow_mut().observe(
             self.id,
             self.generation,
@@ -922,15 +1003,6 @@ impl MacWebView {
             uri,
             progress,
         ));
-        let history = snapshot_mac_history(&self.web);
-        if history != self.last_history {
-            self.last_history = history.clone();
-            events.push(WebViewEvent::HistoryChanged {
-                id: self.id,
-                generation: self.generation,
-                history,
-            });
-        }
         events
     }
 
@@ -1030,4 +1102,160 @@ unsafe fn mac_web_value(value: *mut AnyObject) -> Result<WebValue, ScriptError> 
     serde_json::from_str(&json.to_string())
         .map(WebValue::from_json)
         .map_err(|error| ScriptError::Rejected(error.to_string()))
+}
+
+/// Map an X11/GDK-encoded [`SyntheticKeyPress`] (`xwidget-perform-lispy-event`)
+/// into AppKit `(characters, charactersIgnoringModifiers, keyCode, extraFlags)`
+/// for native `NSEvent::keyEventWithType_...` dispatch to `WKWebView`.
+fn map_synthetic_key_to_macos(
+    key: SyntheticKeyPress,
+) -> Option<(String, String, u16, NSEventModifierFlags)> {
+    const NS_UP_ARROW_FUNCTION_KEY: char = '\u{F700}';
+    const NS_DOWN_ARROW_FUNCTION_KEY: char = '\u{F701}';
+    const NS_LEFT_ARROW_FUNCTION_KEY: char = '\u{F702}';
+    const NS_RIGHT_ARROW_FUNCTION_KEY: char = '\u{F703}';
+    const NS_DELETE_FUNCTION_KEY: char = '\u{F728}';
+    const NS_HOME_FUNCTION_KEY: char = '\u{F729}';
+    const NS_END_FUNCTION_KEY: char = '\u{F72B}';
+    const NS_PAGE_UP_FUNCTION_KEY: char = '\u{F72C}';
+    const NS_PAGE_DOWN_FUNCTION_KEY: char = '\u{F72D}';
+
+    let fn_flags = NSEventModifierFlags::NumericPad | NSEventModifierFlags::Function;
+    match key.key_value {
+        0xff08 => Some((
+            "\u{7F}".to_owned(),
+            "\u{7F}".to_owned(),
+            51,
+            NSEventModifierFlags::empty(),
+        )),
+        0xff09 => Some((
+            "\t".to_owned(),
+            "\t".to_owned(),
+            48,
+            NSEventModifierFlags::empty(),
+        )),
+        0xff0d | 0xff8d => Some((
+            "\r".to_owned(),
+            "\r".to_owned(),
+            36,
+            NSEventModifierFlags::empty(),
+        )),
+        0xff1b => Some((
+            "\u{1B}".to_owned(),
+            "\u{1B}".to_owned(),
+            53,
+            NSEventModifierFlags::empty(),
+        )),
+        0xff50 => {
+            let s = NS_HOME_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 115, NSEventModifierFlags::Function))
+        }
+        0xff51 => {
+            let s = NS_LEFT_ARROW_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 123, fn_flags))
+        }
+        0xff52 => {
+            let s = NS_UP_ARROW_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 126, fn_flags))
+        }
+        0xff53 => {
+            let s = NS_RIGHT_ARROW_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 124, fn_flags))
+        }
+        0xff54 => {
+            let s = NS_DOWN_ARROW_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 125, fn_flags))
+        }
+        0xff55 => {
+            let s = NS_PAGE_UP_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 116, NSEventModifierFlags::Function))
+        }
+        0xff56 => {
+            let s = NS_PAGE_DOWN_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 121, NSEventModifierFlags::Function))
+        }
+        0xff57 => {
+            let s = NS_END_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 119, NSEventModifierFlags::Function))
+        }
+        0xffff | 0xff9f => {
+            let s = NS_DELETE_FUNCTION_KEY.to_string();
+            Some((s.clone(), s, 117, NSEventModifierFlags::Function))
+        }
+        0xffbe..=0xffe0 => {
+            // X11 XK_F1..XK_F35 -> AppKit NSF1FunctionKey..NSF35FunctionKey (0xF704..=0xF726).
+            let ch = char::from_u32(0xF704 + (key.key_value - 0xffbe))?;
+            let s = ch.to_string();
+            Some((s.clone(), s, 0, NSEventModifierFlags::Function))
+        }
+        0xff80 => Some((
+            " ".to_owned(),
+            " ".to_owned(),
+            49,
+            NSEventModifierFlags::NumericPad,
+        )),
+        0xffaa => Some((
+            "*".to_owned(),
+            "*".to_owned(),
+            67,
+            NSEventModifierFlags::NumericPad,
+        )),
+        0xffab => Some((
+            "+".to_owned(),
+            "+".to_owned(),
+            69,
+            NSEventModifierFlags::NumericPad,
+        )),
+        0xffad => Some((
+            "-".to_owned(),
+            "-".to_owned(),
+            78,
+            NSEventModifierFlags::NumericPad,
+        )),
+        0xffae => Some((
+            ".".to_owned(),
+            ".".to_owned(),
+            65,
+            NSEventModifierFlags::NumericPad,
+        )),
+        0xffaf => Some((
+            "/".to_owned(),
+            "/".to_owned(),
+            75,
+            NSEventModifierFlags::NumericPad,
+        )),
+        0xffb0..=0xffb9 => {
+            let ch = ((key.key_value - 0xffb0) as u8 + b'0') as char;
+            let s = ch.to_string();
+            Some((s.clone(), s, 0, NSEventModifierFlags::NumericPad))
+        }
+        0xffbd => Some((
+            "=".to_owned(),
+            "=".to_owned(),
+            81,
+            NSEventModifierFlags::NumericPad,
+        )),
+        // Ignore any other non-character X11 special keysym (0xff00..=0xffff)
+        // rather than mapping it onto a Unicode Private/Halfwidth character.
+        0xff00..=0xffff => None,
+        code => {
+            let scalar = if (code & 0x0100_0000) != 0 {
+                char::from_u32(code & 0x00ff_ffff)?
+            } else if code <= 0x00ff {
+                char::from_u32(code)?
+            } else {
+                return None;
+            };
+            let unmod = scalar.to_string();
+            let chars = if key.modifiers.contains(WebViewModifiers::CONTROL)
+                && scalar.is_ascii_alphabetic()
+            {
+                let ctrl_byte = (scalar.to_ascii_lowercase() as u8) - b'a' + 1;
+                (ctrl_byte as char).to_string()
+            } else {
+                unmod.clone()
+            };
+            Some((chars, unmod, 0, NSEventModifierFlags::empty()))
+        }
+    }
 }

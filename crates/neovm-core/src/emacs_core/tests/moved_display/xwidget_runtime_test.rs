@@ -944,10 +944,17 @@ fn xwidget_webkit_history_zoom_stop_html_search_cookies_and_lispy_events_match_g
     assert!(
         eval(
             &mut ctx,
-            r#"(null (xwidget-webkit-set-cookie-storage-file xw "/tmp/cookies.txt"))"#
+            r#"(let ((default-directory "/tmp/neomacs-cookie-dir/"))
+                 (null (xwidget-webkit-set-cookie-storage-file xw "cookies.txt")))"#
         )
         .is_t()
     );
+    // GNU validates XWIDGET before LIMIT in xwidget-webkit-back-forward-list.
+    let bad_xw_before_limit = eval(
+        &mut ctx,
+        r#"(condition-case err (xwidget-webkit-back-forward-list 'not-a-widget -5) (wrong-type-argument (car (cdr err))))"#,
+    );
+    assert_eq!(bad_xw_before_limit, Value::symbol("xwidget-live-p"));
 
     // 5. Incremental search lifecycle + GNU "Widget has no ongoing search operation" guard.
     for fn_name in [
@@ -1052,7 +1059,7 @@ fn xwidget_webkit_history_zoom_stop_html_search_cookies_and_lispy_events_match_g
     }));
     assert!(recorded.contains(&XwidgetHostEvent::SetCookieStorageFile {
         id: 1,
-        file: "/tmp/cookies.txt".to_owned(),
+        file: "/tmp/neomacs-cookie-dir/cookies.txt".to_owned(),
     }));
     assert!(recorded.contains(&XwidgetHostEvent::Find {
         id: 1,

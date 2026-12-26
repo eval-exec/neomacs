@@ -1190,21 +1190,21 @@ impl WpeRuntime {
                     }));
                 published = true;
             }
-            if old_state == WpeViewState::Loading && view.state == WpeViewState::Ready {
-                self.mailbox
-                    .publish_event(ReactorEvent::View(WebViewEvent::LoadFinished {
-                        id,
-                        generation,
-                        navigation: None,
-                    }));
-                published = true;
-            }
             if view.history != old_history {
                 self.mailbox
                     .publish_event(ReactorEvent::View(WebViewEvent::HistoryChanged {
                         id,
                         generation,
                         history: view.history.clone(),
+                    }));
+                published = true;
+            }
+            if old_state == WpeViewState::Loading && view.state == WpeViewState::Ready {
+                self.mailbox
+                    .publish_event(ReactorEvent::View(WebViewEvent::LoadFinished {
+                        id,
+                        generation,
+                        navigation: None,
                     }));
                 published = true;
             }

@@ -35,6 +35,10 @@ enum FakeUpdate {
     ModelSize(WebContentSize),
     Navigation(NavigationTarget),
     CookieStorageFile(std::path::PathBuf),
+    StopLoading,
+    AdjustZoom(crate::ZoomDelta),
+    Find(crate::FindAction),
+    SyntheticKeyPress(crate::SyntheticKeyPress),
 }
 
 #[derive(Debug)]
@@ -130,11 +134,19 @@ impl Platform for FakePlatform {
                 self.updates
                     .push(FakeUpdate::CookieStorageFile(path.to_path_buf()));
             }
+            crate::backend::PlatformUpdate::StopLoading => {
+                self.updates.push(FakeUpdate::StopLoading);
+            }
+            crate::backend::PlatformUpdate::AdjustZoom(delta) => {
+                self.updates.push(FakeUpdate::AdjustZoom(delta));
+            }
+            crate::backend::PlatformUpdate::Find(action) => {
+                self.updates.push(FakeUpdate::Find(action.clone()));
+            }
+            crate::backend::PlatformUpdate::SyntheticKeyPress(key) => {
+                self.updates.push(FakeUpdate::SyntheticKeyPress(key));
+            }
             crate::backend::PlatformUpdate::History(_)
-            | crate::backend::PlatformUpdate::StopLoading
-            | crate::backend::PlatformUpdate::AdjustZoom(_)
-            | crate::backend::PlatformUpdate::Find(_)
-            | crate::backend::PlatformUpdate::SyntheticKeyPress(_)
             | crate::backend::PlatformUpdate::EvaluateScript(_)
             | crate::backend::PlatformUpdate::Focus(_) => {}
         }
@@ -880,6 +892,229 @@ fn zoom_delta_history_snapshot_and_js_helpers_enforce_invariants() {
         key_value: b'a' as u32,
         modifiers: WebViewModifiers::CONTROL,
     });
-    assert!(key_js.contains(r#"key:"a""#));
-    assert!(key_js.contains("ctrlKey:true"));
+    assert!(key_js.contains(r#"var k="a""#));
+    assert!(key_js.contains("ct=true"));
+
+    let arrow_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xff51,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(arrow_js.contains(r#"var k="ArrowLeft""#));
+    assert!(arrow_js.contains("setSelectionRange"));
+    assert!(arrow_js.contains("sel.modify"));
+    assert!(arrow_js.contains("prevChar("));
+
+    let f1_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xffbe,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(f1_js.contains(r#"var k="F1""#));
+    assert!(f1_js.contains("var txt=null;"));
+
+    let f12_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xffc9,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(f12_js.contains(r#"var k="F12""#));
+    assert!(f12_js.contains("var txt=null;"));
+
+    let tab_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xff09,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(tab_js.contains(r#"var k="Tab""#));
+    assert!(tab_js.contains("var txt=null;"));
+    assert!(tab_js.contains("list[nxt].focus()"));
+
+    let enter_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xff0d,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(enter_js.contains(r#"var k="Enter""#));
+    assert!(enter_js.contains("requestSubmit"));
+}
+
+#[test]
+fn early_stop_zoom_and_find_converge_when_view_becomes_ready() {
+    use crate::{FindAction, SyntheticKeyPress, WebFindOptions, ZoomDelta};
+
+    // Case 1: StopLoading while Waiting cancels the saved initial navigation before creation begins.
+    let waiting_id = WebViewId::new(41);
+    let mut system = WebViewSystemImpl::new(FakePlatform::default());
+    let mut spec = create(waiting_id);
+    spec.initial_navigation = Some(NavigationTarget::Uri(
+        "https://cancelled.example/".to_owned(),
+    ));
+    system.command(WebViewCommand::Create(spec)).unwrap();
+    assert_eq!(system.state(waiting_id), Some(WebViewState::Waiting));
+
+    system
+        .command(WebViewCommand::StopLoading { id: waiting_id })
+        .expect("stop while waiting cancels pending navigation");
+    system
+        .command(WebViewCommand::AdjustZoom {
+            id: waiting_id,
+            delta: ZoomDelta::new(0.25).unwrap(),
+        })
+        .unwrap();
+    system
+        .command(WebViewCommand::AdjustZoom {
+            id: waiting_id,
+            delta: ZoomDelta::new(0.25).unwrap(),
+        })
+        .unwrap();
+    system
+        .command(WebViewCommand::Find {
+            id: waiting_id,
+            action: FindAction::Search {
+                query: "hello".to_owned(),
+                options: WebFindOptions::CASE_INSENSITIVE,
+            },
+        })
+        .unwrap();
+    system
+        .command(WebViewCommand::Find {
+            id: waiting_id,
+            action: FindAction::Next,
+        })
+        .unwrap();
+    let queued_key = SyntheticKeyPress {
+        key_value: 0xff51,
+        modifiers: WebViewModifiers::empty(),
+    };
+    system
+        .command(WebViewCommand::SyntheticKeyPress {
+            id: waiting_id,
+            key: queued_key,
+        })
+        .unwrap();
+
+    system.register_host(HostWindowId::new(1), 1);
+    assert_eq!(system.state(waiting_id), Some(WebViewState::Ready));
+    assert_eq!(system.platform().creates[0].navigation(), None);
+    assert_eq!(
+        system.platform().updates,
+        vec![
+            FakeUpdate::AdjustZoom(ZoomDelta::new(0.5).unwrap()),
+            FakeUpdate::Find(FindAction::Search {
+                query: "hello".to_owned(),
+                options: WebFindOptions::CASE_INSENSITIVE,
+            }),
+            FakeUpdate::Find(FindAction::Next),
+            FakeUpdate::SyntheticKeyPress(queued_key),
+        ]
+    );
+
+    // Case 2: StopLoading while Creating stops the submitted navigation once Ready.
+    let creating_id = WebViewId::new(42);
+    let mut async_platform = FakePlatform {
+        asynchronous: true,
+        ..FakePlatform::default()
+    };
+    async_platform.hosts.insert(HostWindowId::new(1));
+    let mut async_system = WebViewSystemImpl::new(async_platform);
+    let mut spec2 = create(creating_id);
+    spec2.initial_navigation = Some(NavigationTarget::Uri("https://slow.example/".to_owned()));
+    async_system.command(WebViewCommand::Create(spec2)).unwrap();
+    assert_eq!(
+        async_system.state(creating_id),
+        Some(WebViewState::Creating)
+    );
+
+    async_system
+        .command(WebViewCommand::StopLoading { id: creating_id })
+        .expect("stop while creating queues stop_loading for ready convergence");
+    async_system
+        .command(WebViewCommand::AdjustZoom {
+            id: creating_id,
+            delta: ZoomDelta::new(-0.1).unwrap(),
+        })
+        .unwrap();
+    async_system
+        .platform_mut()
+        .complete(creating_id, WebViewGeneration::new(1));
+    async_system.service();
+    assert_eq!(async_system.state(creating_id), Some(WebViewState::Ready));
+    assert_eq!(
+        async_system.platform().updates,
+        vec![
+            FakeUpdate::StopLoading,
+            FakeUpdate::AdjustZoom(ZoomDelta::new(-0.1).unwrap()),
+        ]
+    );
+}
+
+#[test]
+fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
+    use crate::backend::SessionHistoryTracker;
+    use crate::{WebHistoryItem, WebHistorySnapshot};
+
+    let mut tracker = SessionHistoryTracker::default();
+    assert_eq!(tracker.snapshot(), WebHistorySnapshot::default());
+
+    tracker.record_navigation_commit("https://one.example/".to_owned(), "One".to_owned());
+    tracker.record_navigation_commit("https://two.example/".to_owned(), "Two".to_owned());
+    tracker.record_navigation_commit("https://three.example/".to_owned(), "".to_owned());
+    tracker.record_title_change("Three".to_owned());
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: vec![
+                WebHistoryItem {
+                    title: "Two".to_owned(),
+                    uri: "https://two.example/".to_owned(),
+                },
+                WebHistoryItem {
+                    title: "One".to_owned(),
+                    uri: "https://one.example/".to_owned(),
+                },
+            ],
+            current: Some(WebHistoryItem {
+                title: "Three".to_owned(),
+                uri: "https://three.example/".to_owned(),
+            }),
+            forward: Vec::new(),
+        }
+    );
+
+    // Jump back by -2 to "One".
+    tracker.record_relative_navigation(-2);
+    tracker.record_navigation_commit("https://one.example/".to_owned(), "One".to_owned());
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: Vec::new(),
+            current: Some(WebHistoryItem {
+                title: "One".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }),
+            forward: vec![
+                WebHistoryItem {
+                    title: "Two".to_owned(),
+                    uri: "https://two.example/".to_owned(),
+                },
+                WebHistoryItem {
+                    title: "Three".to_owned(),
+                    uri: "https://three.example/".to_owned(),
+                },
+            ],
+        }
+    );
+
+    // Navigating to a fresh page truncates forward history.
+    tracker.record_navigation_commit("https://four.example/".to_owned(), "Four".to_owned());
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: vec![WebHistoryItem {
+                title: "One".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }],
+            current: Some(WebHistoryItem {
+                title: "Four".to_owned(),
+                uri: "https://four.example/".to_owned(),
+            }),
+            forward: Vec::new(),
+        }
+    );
 }
