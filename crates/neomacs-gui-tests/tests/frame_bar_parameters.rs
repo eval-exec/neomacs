@@ -10,10 +10,10 @@
 //!
 //! The Lisp state is GNU's, measured: on a backend with an attested oracle
 //! (X11 with linux-gtk3, macOS with macos-ns) the same fixture runs on GNU in
-//! verify or live mode and Neomacs must match it per step. The checked-in
-//! table is GNU linux-gtk3's answer (issue #519) and serves snapshot mode and
-//! the backends without an oracle (Wayland, Windows). Only what Neomacs
-//! renders itself is hard-coded: where the menu bar lives.
+//! verify or live mode and Neomacs must match it per step. Checked-in tables
+//! capture GNU linux-gtk3 (issue #519) and GNU macos-ns (`ns-win.el:857`) for
+//! snapshot mode and the backends without an oracle (Wayland, Windows). Only
+//! what Neomacs renders itself is hard-coded: where the menu bar lives.
 //!
 //! On macOS the default differs from the table because GNU's NS port turns
 //! Menu Bar mode on during window-system initialization, after early-init
@@ -79,7 +79,8 @@ struct FrameBarState {
 enum LispStateSource {
     /// The same fixture ran on the attested GNU oracle for this backend.
     Oracle,
-    /// The checked-in GNU linux-gtk3 table (issue #519).
+    /// The checked-in GNU table for this backend (`CHECKED_IN_GNU_GTK` or
+    /// `CHECKED_IN_GNU_MACOS_NS`).
     CheckedIn,
 }
 
@@ -315,7 +316,7 @@ fn fixture_run(
 }
 
 /// GNU's Lisp state for this backend and run: the attested oracle's answer
-/// when the mode runs GNU, otherwise the checked-in GNU linux-gtk3 table.
+/// when the mode runs GNU, otherwise the checked-in GNU table for this backend.
 fn gnu_states(backend: GuiBackend) -> (LispStateSource, Vec<FrameBarState>) {
     let mode = OracleMode::from_env().unwrap_or_else(|error| panic!("GUI oracle mode: {error}"));
     let oracle = neomacs_test_oracle::gnu::try_gnu_oracle_for_mode(mode)

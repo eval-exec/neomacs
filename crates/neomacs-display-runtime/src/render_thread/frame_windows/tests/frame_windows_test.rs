@@ -3567,6 +3567,29 @@ fn programmatic_move_gate_drops_stale_clamped_position_and_preserves_user_drags(
         mac.action_for_moved_event_at((180, 0), t0 + PROGRAMMATIC_MOVE_SETTLE_TIMEOUT),
         MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
     );
+
+    // 5. Back-to-back programmatic moves queued before AppKit drains events
+    //    consume in FIFO order, including clamped moves and skipped no-ops.
+    mac.on_programmatic_position_request_at((120, 120), Some((120, 120)), t0); // skipped no-op
+    mac.on_programmatic_position_request_at((180, 140), Some((180, 140)), t0);
+    mac.on_programmatic_position_request_at((180, 0), Some((180, 31)), t0);
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 140), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
+    );
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 0), t0),
+        MovedEventAction::DropStaleIntermediate
+    );
+    assert_eq!(
+        mac.action_for_moved_event_at((180, 31), t0),
+        MovedEventAction::Publish(WindowMoveNotify::PositionOnly)
+    );
+    // Queue is now empty -> subsequent user drag dispatches.
+    assert_eq!(
+        mac.action_for_moved_event_at((500, 300), t0),
+        MovedEventAction::Publish(WindowMoveNotify::DispatchMoveFrame)
+    );
 }
 
 #[test]

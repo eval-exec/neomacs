@@ -290,6 +290,7 @@ impl NativeMovePolicy {
 const PROGRAMMATIC_FULLSCREEN_SETTLE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(2);
 const PROGRAMMATIC_MOVE_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+const MAX_PENDING_PROGRAMMATIC_MOVES: usize = 16;
 
 /// Where a native fullscreen state observation originates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,7 +340,10 @@ pub(super) enum MovedEventAction {
 pub(super) struct ProgrammaticMoveGate {
     policy: NativeMovePolicy,
     pending_fullscreen: Option<PendingFullscreenTransition>,
-    pending_position: Option<PendingProgrammaticMove>,
+    /// FIFO queue of in-flight programmatic `SetWindowPosition` requests,
+    /// mirroring AppKit's FIFO `WindowEvent::Moved` queue so back-to-back
+    /// programmatic moves in one command drain do not overwrite each other.
+    pending_positions: std::collections::VecDeque<PendingProgrammaticMove>,
 }
 
 impl ProgrammaticMoveGate {
@@ -347,7 +351,7 @@ impl ProgrammaticMoveGate {
         Self {
             policy,
             pending_fullscreen: None,
-            pending_position: None,
+            pending_positions: std::collections::VecDeque::new(),
         }
     }
 
@@ -401,10 +405,10 @@ impl ProgrammaticMoveGate {
         {
             self.pending_fullscreen = None;
         }
-        if let Some(pending) = self.pending_position
-            && now.saturating_duration_since(pending.armed_at) >= PROGRAMMATIC_MOVE_SETTLE_TIMEOUT
+        while let Some(front) = self.pending_positions.front()
+            && now.saturating_duration_since(front.armed_at) >= PROGRAMMATIC_MOVE_SETTLE_TIMEOUT
         {
-            self.pending_position = None;
+            self.pending_positions.pop_front();
         }
     }
 
@@ -429,7 +433,11 @@ impl ProgrammaticMoveGate {
         if !self.suppresses_programmatic() {
             return;
         }
-        self.pending_position = Some(PendingProgrammaticMove {
+        self.expire_pending_if_stale(now);
+        if self.pending_positions.len() >= MAX_PENDING_PROGRAMMATIC_MOVES {
+            self.pending_positions.pop_front();
+        }
+        self.pending_positions.push_back(PendingProgrammaticMove {
             requested,
             settled,
             armed_at: now,
@@ -536,25 +544,35 @@ impl ProgrammaticMoveGate {
                         crate::thread_comm::WindowMoveNotify::PositionOnly,
                     );
                 }
-                if let Some(pending) = self.pending_position {
+                if let Some((idx, pending)) = self
+                    .pending_positions
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .find(|(_, pending)| {
+                        position == pending.requested || pending.settled == Some(position)
+                    })
+                {
                     if position == pending.requested
                         && pending
                             .settled
                             .is_some_and(|settled| settled != pending.requested)
                     {
-                        // AppKit queued the pre-clamp requested origin before
-                        // constraining below the menu bar. Drop the stale
-                        // intermediate echo and keep the gate armed for the
-                        // settled position echo immediately behind it.
+                        // Discard any earlier no-op moves that never emitted an
+                        // event, drop this stale pre-clamp echo, and keep `pending`
+                        // armed at the front for its settled echo behind it.
+                        self.pending_positions.drain(..idx);
                         return MovedEventAction::DropStaleIntermediate;
                     }
-                    self.pending_position = None;
-                    if pending.settled == Some(position) || position == pending.requested {
-                        return MovedEventAction::Publish(
-                            crate::thread_comm::WindowMoveNotify::PositionOnly,
-                        );
-                    }
+                    // Consume this matched move and any skipped no-op moves before it.
+                    self.pending_positions.drain(..=idx);
+                    return MovedEventAction::Publish(
+                        crate::thread_comm::WindowMoveNotify::PositionOnly,
+                    );
                 }
+                // Any unrecognized coordinate is a real external/user move; clear
+                // stale pending requests and dispatch `move-frame-functions`.
+                self.pending_positions.clear();
                 MovedEventAction::Publish(crate::thread_comm::WindowMoveNotify::DispatchMoveFrame)
             }
         }
