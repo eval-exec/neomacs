@@ -6,33 +6,12 @@ pub use crate::emacs_core::subr::{FixedMin4, SubrSpec};
 use neovm_value::error::EvalResult;
 
 #[test]
-fn closure_cycle_stack_guard_restores_prefix_after_rust_unwind() {
-    crate::test_utils::init_test_tracing();
-    let outer = PrintObjectStackGuard::enter(PrintObjectRef::Lambda(usize::MAX))
-        .expect("outer test identity");
-    let saved = PRINT_OBJECT_STACK.with(|stack| stack.borrow().clone());
-    let result = std::panic::catch_unwind(|| {
-        with_print_object_guard(
-            PrintObjectRef::Lambda(usize::MAX - 1),
-            |_| panic!("unexpected cycle"),
-            || panic!("render unwind"),
-        );
-    });
-    assert!(result.is_err());
-    assert_eq!(
-        PRINT_OBJECT_STACK.with(|stack| stack.borrow().clone()),
-        saved
-    );
-    drop(outer);
-}
-
-#[test]
 fn depth_and_traversal_guards_restore_prefix_after_rust_unwind() {
     crate::test_utils::init_test_tracing();
     let mut state = PrintState {
         options: PrintOptions::default(),
         circle: None,
-        context: PrinterContext::Standalone(None),
+        context: PrinterContext::Standalone(StandalonePrintEnv::default()),
         failure: None,
         settings_source: PrintSettingsSource::Globals,
         callback_number_table: CallbackNumberTable::Captured,

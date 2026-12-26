@@ -151,9 +151,12 @@ fn canonical_non_byte8_utf8_len(bytes: &[u8]) -> Option<usize> {
     }
 }
 
-/// Fast path for pure-ASCII payloads when only `"` and `\` require escaping.
+/// Fast path for valid UTF-8 (including pure ASCII) payloads when only `"` and
+/// `\` require escaping. Valid UTF-8 guarantees no raw `byte8` (`0xC0`/`0xC1`),
+/// overlong, 5-byte `0xF8`, or surrogate sequences, and `"` / `\` never appear
+/// as multi-byte UTF-8 continuation bytes.
 #[inline]
-fn write_ascii_quotes_and_backslashes(out: &mut Vec<u8>, data: &[u8]) {
+fn write_utf8_quotes_and_backslashes(out: &mut Vec<u8>, data: &[u8]) {
     let mut pos = 0;
     while let Some(offset) = memchr::memchr2(b'"', b'\\', &data[pos..]) {
         let hit = pos + offset;
@@ -191,6 +194,32 @@ fn write_escaped_ascii_byte(
     }
 }
 
+#[inline]
+fn write_multibyte_ascii_byte(
+    out: &mut Vec<u8>,
+    b: u8,
+    rest: &[u8],
+    need_nonhex: &mut bool,
+    options: &PrintOptions,
+) {
+    if is_hex_digit(b) && *need_nonhex {
+        out.extend_from_slice(b"\\ ");
+        out.push(b);
+        *need_nonhex = false;
+        return;
+    }
+    *need_nonhex = false;
+    let next_code = if options.print_escape_control_characters
+        && (b < 0x20 || b == 0x7f)
+        && !(options.print_escape_newlines && (b == b'\n' || b == 0x0c))
+    {
+        peek_next_multibyte_code(rest)
+    } else {
+        None
+    };
+    write_escaped_ascii_byte(out, b, next_code, options);
+}
+
 /// Stream Emacs-encoded bytes as a Lisp string literal directly into `out`.
 ///
 /// This is the canonical string printer.  It accepts `&[u8]` in Emacs internal
@@ -208,11 +237,22 @@ pub(crate) fn write_lisp_string_bytes_inner_emacs(
     out.reserve(data.len().saturating_add(2));
     out.push(b'"');
 
-    // Pure-ASCII fast path: SIMD `memchr2` scan when only `"` and `\` need
-    // escaping. Valid identically for multibyte and unibyte strings.
-    if !options.print_escape_newlines && !options.print_escape_control_characters && data.is_ascii()
-    {
-        write_ascii_quotes_and_backslashes(out, data);
+    // SIMD `memchr2` fast path when only `"` and `\` need escaping:
+    // - For multibyte strings with `!print_escape_multibyte`, `str::from_utf8`
+    //   (SIMD-validated) proves every non-ASCII sequence is canonical 2..4-byte
+    //   UTF-8 (no raw `byte8` C0/C1, no 5-byte F8, no surrogates), so `memchr2`
+    //   applies to all valid Unicode text (ASCII, Latin, CJK, emoji).
+    // - For unibyte strings, high bytes 0x80..=0xFF require octal or byte8
+    //   encoding, so only pure ASCII qualifies.
+    let simd_fast_eligible = !options.print_escape_newlines
+        && !options.print_escape_control_characters
+        && if is_multibyte {
+            !options.print_escape_multibyte && std::str::from_utf8(data).is_ok()
+        } else {
+            data.is_ascii()
+        };
+    if simd_fast_eligible {
+        write_utf8_quotes_and_backslashes(out, data);
         out.push(b'"');
         return;
     }
@@ -259,22 +299,7 @@ pub(crate) fn write_lisp_string_bytes_inner_emacs(
                 let b0 = data[pos];
                 if b0 < 0x80 {
                     pos += 1;
-                    if is_hex_digit(b0) && need_nonhex {
-                        out.extend_from_slice(b"\\ ");
-                        out.push(b0);
-                        need_nonhex = false;
-                        continue;
-                    }
-                    need_nonhex = false;
-                    let next_code = if options.print_escape_control_characters
-                        && (b0 < 0x20 || b0 == 0x7f)
-                        && !(options.print_escape_newlines && (b0 == b'\n' || b0 == 0x0c))
-                    {
-                        peek_next_multibyte_code(&data[pos..])
-                    } else {
-                        None
-                    };
-                    write_escaped_ascii_byte(out, b0, next_code, options);
+                    write_multibyte_ascii_byte(out, b0, &data[pos..], &mut need_nonhex, options);
                     continue;
                 }
 
@@ -294,6 +319,18 @@ pub(crate) fn write_lisp_string_bytes_inner_emacs(
                 if options.print_escape_multibyte && code.code() > 0x7F {
                     push_hex_escape_4min(out, code.code());
                     need_nonhex = true;
+                    continue;
+                }
+
+                // Overlong non-canonical sequence decoding to ASCII (0x00..=0x7F)
+                if code.code() <= 0x7F {
+                    write_multibyte_ascii_byte(
+                        out,
+                        code.code() as u8,
+                        &data[pos..],
+                        &mut need_nonhex,
+                        options,
+                    );
                     continue;
                 }
 
@@ -389,15 +426,6 @@ pub(crate) fn format_lisp_string_bytes_inner(s: &str, options: &PrintOptions) ->
     format_lisp_string_bytes_inner_emacs(s.as_bytes(), true, options)
 }
 
-/// Format a `LispString` as an Emacs Lisp string literal (UTF-8 `String` output).
-pub(crate) fn format_lisp_string_emacs(
-    ls: &neovm_value::heap_types::LispString,
-    options: &PrintOptions,
-) -> String {
-    let bytes = format_lisp_string_bytes_inner_emacs(ls.as_bytes(), ls.is_multibyte(), options);
-    bytes_into_lossy_string(bytes)
-}
-
 /// Stream a `LispString` as an Emacs Lisp string literal directly into `out`.
 pub(crate) fn write_lisp_string_bytes_emacs(
     out: &mut Vec<u8>,
@@ -405,14 +433,6 @@ pub(crate) fn write_lisp_string_bytes_emacs(
     options: &PrintOptions,
 ) {
     write_lisp_string_bytes_inner_emacs(out, ls.as_bytes(), ls.is_multibyte(), options);
-}
-
-/// Format a `LispString` as an Emacs Lisp string literal byte sequence.
-pub(crate) fn format_lisp_string_bytes_emacs(
-    ls: &neovm_value::heap_types::LispString,
-    options: &PrintOptions,
-) -> Vec<u8> {
-    format_lisp_string_bytes_inner_emacs(ls.as_bytes(), ls.is_multibyte(), options)
 }
 
 fn is_hex_digit(b: u8) -> bool {

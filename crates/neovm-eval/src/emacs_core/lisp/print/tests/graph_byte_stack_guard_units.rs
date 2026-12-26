@@ -1,30 +1,19 @@
-//! Existing byte-printer traversal prefixes survive Rust unwinding.
+//! Byte-printer cycle detection runs through the stack-local `PrintState`
+//! traversal guard with no thread-local object stack.
 use super::super::*;
-static_assertions::assert_not_impl_any!(BytePrintObjectStackGuard: Send, Sync);
 
 #[test]
-fn byte_printer_stack_guard_restores_existing_prefix_after_rust_unwind() {
-    crate::test_utils::init_test_tracing();
-    let outer = Value::vector(vec![Value::NIL]);
-    let child = Value::vector(vec![Value::T]);
-    let initial = PRINT_BYTES_OBJECT_STACK.with(|stack| stack.borrow().clone());
-    let outer_guard = BytePrintObjectStackGuard::enter(&outer).expect("outer identity");
-    let prefix = PRINT_BYTES_OBJECT_STACK.with(|stack| stack.borrow().clone());
-    let result = std::panic::catch_unwind(|| {
-        let _child_guard = BytePrintObjectStackGuard::enter(&child).expect("child identity");
-        // Constructor must release its RefCell borrow before descent.
-        let mut output = Vec::new();
-        assert!(append_bytes_cycle_ref_if_any(&outer, &mut output));
-        panic!("byte-render unwind");
-    });
-    assert!(result.is_err());
-    assert_eq!(
-        PRINT_BYTES_OBJECT_STACK.with(|stack| stack.borrow().clone()),
-        prefix
-    );
-    drop(outer_guard);
-    assert_eq!(
-        PRINT_BYTES_OBJECT_STACK.with(|stack| stack.borrow().clone()),
-        initial
-    );
+fn byte_printer_cycles_use_stateful_traversal_without_tls() {
+    let _harness = crate::test_utils::unit_harness();
+    let vec = Value::vector(vec![Value::NIL]);
+    vec.set_vector_slot(0, vec);
+    assert_eq!(print_value_bytes(&vec), b"[#0]");
+
+    let cell = Value::cons(Value::NIL, Value::NIL);
+    cell.set_cdr(cell);
+    assert_eq!(print_value_bytes(&cell), b"(nil . #0)");
+
+    let record = Value::make_record(vec![Value::symbol("foo"), Value::NIL]);
+    record.set_record_slot(1, record);
+    assert_eq!(print_value_bytes(&record), b"#s(foo #0)");
 }

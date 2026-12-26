@@ -155,7 +155,7 @@ fn propertized_string_depth_guard_restores_on_unwind() {
     let mut state = PrintState {
         options: PrintOptions::default(),
         circle: None,
-        context: PrinterContext::Standalone(None),
+        context: PrinterContext::Standalone(StandalonePrintEnv::default()),
         failure: None,
         settings_source: PrintSettingsSource::Globals,
         callback_number_table: CallbackNumberTable::Captured,
@@ -194,4 +194,146 @@ fn self_referential_propertized_string_still_detects_cycle() {
     // Without print-circle, the back-reference inside the string's own property
     // plist must still print as `#0` even with the leaf-string fast path.
     assert_eq!(print_value(&s), "#(\"hi\" 0 2 (self #0))");
+}
+
+#[test]
+fn streaming_float_formatter_matches_gnu_special_and_formatted_cases() {
+    let _harness = crate::test_utils::unit_harness();
+    for (val, expected) in [
+        (0.0_f64, "0.0"),
+        (-0.0_f64, "-0.0"),
+        (1.0_f64, "1.0"),
+        (3.125_f64, "3.125"),
+        (1e-5_f64, "1e-05"),
+        (1e20_f64, "1e+20"),
+        (f64::INFINITY, "1.0e+INF"),
+        (f64::NEG_INFINITY, "-1.0e+INF"),
+        (f64::from_bits(0x7ff8_0000_0000_0000), "0.0e+NaN"),
+        (f64::from_bits(0xfff8_0000_0000_0000), "-0.0e+NaN"),
+        (f64::MIN_POSITIVE / 2.0, "1.1125369292536007e-308"),
+    ] {
+        let mut out = Vec::new();
+        write_float_with_output_format(val, None, &mut out);
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
+        assert_eq!(neovm_value::strings_core::format_float(val), expected);
+    }
+
+    for (fmt, val, expected) in [
+        ("%.2f", 3.5_f64, "3.50"),
+        ("%.0f", 3.0_f64, "3"),
+        ("%.2e", 12.5_f64, "1.25e+01"),
+        ("%.4g", 100.0_f64, "100.0"),
+    ] {
+        let fmt_val = Value::string(fmt);
+        let mut out = Vec::new();
+        write_float_with_output_format(val, Some(fmt_val), &mut out);
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
+    }
+}
+
+#[test]
+fn simd_utf8_string_fast_path_preserves_multibyte_and_rejects_raw_byte8() {
+    let default = PrintOptions::default();
+    // Valid UTF-8 takes the SIMD memchr2 path; quotes and backslashes still escape.
+    let utf8 = "αβγ 日本語 🚀 \"q\" \\s end";
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(utf8.as_bytes(), true, &default),
+        "\"αβγ 日本語 🚀 \\\"q\\\" \\\\s end\"".as_bytes()
+    );
+    // Raw byte8 (C0 80) fails UTF-8 validation and falls back to octal escaping.
+    let mut mixed = b"abc".to_vec();
+    mixed.extend_from_slice(&[0xC0, 0x80]);
+    mixed.extend_from_slice(b"def");
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&mixed, true, &default),
+        br#""abc\200def""#
+    );
+}
+
+#[test]
+fn string_format_extended_emacs_chars_and_noncanonical_boundaries() {
+    let default = PrintOptions::default();
+    let escape_mb = PrintOptions {
+        print_escape_multibyte: true,
+        ..default
+    };
+
+    // Surrogate-range Emacs char U+D800 (ED A0 80) -> canonical_non_byte8_utf8_len copy path.
+    let surrogate = [0xED, 0xA0, 0x80];
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&surrogate, true, &default),
+        vec![b'"', 0xED, 0xA0, 0x80, b'"']
+    );
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&surrogate, true, &escape_mb),
+        br#""\xd800""#
+    );
+
+    // 4-byte Emacs characters above Unicode: 0x110000 (F4 90 80 80) and 0x1FFFFF (F7 BF BF BF).
+    let above_unicode = [0xF4, 0x90, 0x80, 0x80, 0xF7, 0xBF, 0xBF, 0xBF];
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&above_unicode, true, &default),
+        vec![b'"', 0xF4, 0x90, 0x80, 0x80, 0xF7, 0xBF, 0xBF, 0xBF, b'"']
+    );
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&above_unicode, true, &escape_mb),
+        br#""\x110000\x1fffff""#
+    );
+
+    // 5-byte extended Emacs characters: 0x200000 (F8 88 80 80 80) and MAX_5_BYTE_CHAR 0x3FFF7F.
+    let mut five_byte = Vec::new();
+    let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
+    let n1 = neovm_value::emacs_char::char_string(0x20_0000, &mut buf);
+    five_byte.extend_from_slice(&buf[..n1]);
+    let n2 =
+        neovm_value::emacs_char::char_string(neovm_value::emacs_char::MAX_5_BYTE_CHAR, &mut buf);
+    five_byte.extend_from_slice(&buf[..n2]);
+    let mut expected_five = vec![b'"'];
+    expected_five.extend_from_slice(&five_byte);
+    expected_five.push(b'"');
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&five_byte, true, &default),
+        expected_five
+    );
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&five_byte, true, &escape_mb),
+        br#""\x200000\x3fff7f""#
+    );
+
+    // Overlong 3-byte sequence [E0 80 80] decodes via fallback as U+0000 (NUL)
+    // and re-encodes canonically as a single 0x00 byte; truncated [E2 82] and
+    // stray continuation [80] decode as raw byte8 octal escapes.
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&[0xE0, 0x80, 0x80], true, &default),
+        vec![b'"', 0x00, b'"']
+    );
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&[0xE0, 0x80, 0x80], true, &escape_mb),
+        vec![b'"', 0x00, b'"']
+    );
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&[0xE2, 0x82, b'a'], true, &default),
+        br#""\342\202a""#
+    );
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&[0x80, b'0'], true, &escape_mb),
+        br#""\2000""#
+    );
+}
+
+#[test]
+fn weak_key_hash_table_fast_leaf_key_stays_rooted_across_value_gc() {
+    let form = r##"
+(let ((ht (make-hash-table :test 'equal :weakness 'key)))
+  (puthash (concat "ephemeral" "-key") (current-buffer) ht)
+  (let ((print-unreadable-function
+         (lambda (_obj _noescape)
+           (garbage-collect)
+           "CALLBACK")))
+    (list (prin1-to-string ht) (hash-table-count ht))))
+"##;
+    assert_eq!(
+        super::print_eval_one(form),
+        "OK (\"#s(hash-table test equal weakness key data (\\\"ephemeral-key\\\" CALLBACK))\" 1)",
+    );
 }
