@@ -14,8 +14,8 @@ use std::thread::JoinHandle;
 use super::engine::WpeBackend;
 use super::sys::{self, GMainContext};
 use super::view::{
-    CapturedFrame, DmaBufData, RenderedWpeBuffer, WpeFrameTransport, WpeViewCreation, WpeViewState,
-    WpeWebView,
+    CapturedFrame, DmaBufData, NativeWpeBufferLease, RenderedWpeBuffer, WpeFrameTransport,
+    WpeViewCreation, WpeViewState, WpeWebView,
 };
 use super::{LinuxProfileKey, NetworkSession, file_navigation_uri};
 use crate::backend::{PlatformCreateRequest, PlatformUpdate};
@@ -379,9 +379,40 @@ impl Drop for WpeReactorHandle {
 
 type ViewGeneration = (WebViewId, WebViewGeneration);
 
+/// Maximum number of DMA-BUF leases acknowledged to WPE concurrently per live
+/// view before backpressure holds `wpe_view_buffer_rendered` on newer leases.
+///
+/// Bounding active leases per view prevents a stalled GPU consumer from letting
+/// WebKit allocate unbounded DMA-BUF buffers without ever releasing a buffer
+/// still held by the renderer.
+const MAX_OUTSTANDING_LEASES_PER_VIEW: usize = 8;
+
+/// Lifecycle state of one leased DMA-BUF buffer on the reactor thread.
+enum LeasedBufferState {
+    /// `wpe_view_buffer_rendered` has been sent to WPE; awaiting GPU release.
+    Rendered(RenderedWpeBuffer),
+    /// Backpressure active (`>= MAX_OUTSTANDING_LEASES_PER_VIEW` already
+    /// in-flight for this view): `wpe_view_buffer_rendered` is withheld until
+    /// an older lease retires.
+    Backpressured(NativeWpeBufferLease),
+}
+
+impl LeasedBufferState {
+    fn into_rendered(self) -> RenderedWpeBuffer {
+        match self {
+            Self::Rendered(buffer) => buffer,
+            Self::Backpressured(lease) => lease.into_rendered(),
+        }
+    }
+
+    fn is_backpressured(&self) -> bool {
+        matches!(self, Self::Backpressured(_))
+    }
+}
+
 struct LeasedFrame {
     owner: ViewGeneration,
-    buffer: RenderedWpeBuffer,
+    state: LeasedBufferState,
 }
 
 enum RecoveryFrame {
@@ -862,35 +893,40 @@ impl WpeRuntime {
                 self.wake.notify();
             }
             WpeCommand::ReleaseFrame(id) => {
-                if let Some(frame) = self.frame_leases.remove(&id)
-                    && self
+                if let Some(frame) = self.frame_leases.remove(&id) {
+                    let owner = frame.owner;
+                    if self
                         .views
-                        .get(&frame.owner.0)
-                        .is_some_and(|view| view.generation() == frame.owner.1)
-                {
-                    self.recovery_frames.remember(
-                        frame.owner,
-                        id,
-                        RecoveryFrame::Native(frame.buffer),
-                    );
+                        .get(&owner.0)
+                        .is_some_and(|view| view.generation() == owner.1)
+                    {
+                        self.recovery_frames.remember(
+                            owner,
+                            id,
+                            RecoveryFrame::Native(frame.state.into_rendered()),
+                        );
+                        self.acknowledge_backpressured_leases(owner);
+                    }
                 }
             }
             WpeCommand::RequestPixels(id) => {
-                if let Some(frame) = self.frame_leases.remove(&id)
-                    && let Some(view) = self.views.get_mut(&frame.owner.0)
-                    && view.generation() == frame.owner.1
-                {
-                    view.set_frame_transport(WpeFrameTransport::SoftwarePixels);
-                    let buffer = frame.buffer;
-                    let pixels = buffer.copy_pixels();
-                    if self
-                        .recovery_frames
-                        .remember(frame.owner, id, RecoveryFrame::Native(buffer))
-                        && let Some(pixels) = pixels
+                if let Some(frame) = self.frame_leases.remove(&id) {
+                    let owner = frame.owner;
+                    if let Some(view) = self.views.get_mut(&owner.0)
+                        && view.generation() == owner.1
                     {
-                        self.mailbox
-                            .publish_recovery(frame.owner.0, frame.owner.1, pixels);
-                        self.wake.notify();
+                        view.set_frame_transport(WpeFrameTransport::SoftwarePixels);
+                        let buffer = frame.state.into_rendered();
+                        let pixels = buffer.copy_pixels();
+                        if self
+                            .recovery_frames
+                            .remember(owner, id, RecoveryFrame::Native(buffer))
+                            && let Some(pixels) = pixels
+                        {
+                            self.mailbox.publish_recovery(owner.0, owner.1, pixels);
+                            self.wake.notify();
+                        }
+                        self.acknowledge_backpressured_leases(owner);
                     }
                 }
             }
@@ -1001,24 +1037,61 @@ impl WpeRuntime {
         }
     }
 
-    /// Exports a DMA-BUF frame to the renderer while acknowledging render
-    /// completion to WPE immediately.
+    fn rendered_leases_for_view(&self, owner: ViewGeneration) -> usize {
+        self.frame_leases
+            .values()
+            .filter(|frame| frame.owner == owner && !frame.state.is_backpressured())
+            .count()
+    }
+
+    /// Release backpressure for `owner` once retired frames bring active
+    /// acknowledged leases below [`MAX_OUTSTANDING_LEASES_PER_VIEW`].
+    fn acknowledge_backpressured_leases(&mut self, owner: ViewGeneration) {
+        while self.rendered_leases_for_view(owner) < MAX_OUTSTANDING_LEASES_PER_VIEW {
+            let Some(next_id) = self
+                .frame_leases
+                .iter()
+                .filter(|(_, frame)| frame.owner == owner && frame.state.is_backpressured())
+                .map(|(id, _)| *id)
+                .min()
+            else {
+                break;
+            };
+            if let Some(frame) = self.frame_leases.remove(&next_id) {
+                let rendered = frame.state.into_rendered();
+                self.frame_leases.insert(
+                    next_id,
+                    LeasedFrame {
+                        owner,
+                        state: LeasedBufferState::Rendered(rendered),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Exports a DMA-BUF frame to the renderer while bounding acknowledged
+    /// in-flight leases per view via [`MAX_OUTSTANDING_LEASES_PER_VIEW`].
     ///
-    /// Outstanding `frame_leases` entries remain bounded per view:
-    /// `PendingFrames::publish` overwrites any unconsumed mailbox frame
-    /// (dropping its `RemoteWpeBufferLease` and queueing `ReleaseFrame`), and
-    /// GPU retirement drops the displayed lease so `ReleaseFrame` removes the
-    /// entry and retains at most one `RecoveryFrame` per active view.
+    /// While fewer than [`MAX_OUTSTANDING_LEASES_PER_VIEW`] leases are active
+    /// for `owner`, render completion is acknowledged to WPE immediately;
+    /// beyond that cap, `wpe_view_buffer_rendered` is withheld until older
+    /// leases retire so a stalled consumer cannot accumulate unbounded GPU
+    /// buffers.
     fn export_dmabuf(&mut self, owner: ViewGeneration, frame: DmaBufData) -> WebViewFrame {
         let lease = FrameLeaseId(self.next_frame_lease.fetch_add(1, Ordering::Relaxed));
-        self.frame_leases.insert(
-            lease,
-            LeasedFrame {
-                owner,
-                // Allow WebKit to submit another frame. Only release waits for GPU retirement.
-                buffer: frame.lease.into_rendered(),
-            },
-        );
+        let state = if self.rendered_leases_for_view(owner) < MAX_OUTSTANDING_LEASES_PER_VIEW {
+            LeasedBufferState::Rendered(frame.lease.into_rendered())
+        } else {
+            tracing::debug!(
+                view_id = owner.0.get(),
+                cap = MAX_OUTSTANDING_LEASES_PER_VIEW,
+                "applying DMA-BUF lease backpressure until consumer releases older frames"
+            );
+            LeasedBufferState::Backpressured(frame.lease)
+        };
+        self.frame_leases
+            .insert(lease, LeasedFrame { owner, state });
         let planes = frame
             .planes
             .into_iter()

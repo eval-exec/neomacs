@@ -397,6 +397,34 @@ impl RenderApp {
         webview_glyph_hit_test(glyphs, point)
     }
 
+    /// Return the active WebView button capture for `window_id` only if its
+    /// target still matches the current presented scene revision.
+    ///
+    /// If the scene has moved on (e.g. layout changed, buffer switched, or the
+    /// WebView closed) since the press was captured, release the stale capture
+    /// so pointer-move and mouse-wheel events fall back to fresh hit-testing
+    /// instead of being swallowed by a `StaleSceneRevision` rejection.
+    #[cfg(feature = "webview")]
+    fn live_webview_pointer_capture(
+        &mut self,
+        window_id: WindowId,
+    ) -> Option<WebViewPointerCapture> {
+        let capture = self.webview_pointer_capture?;
+        if capture.window_id != window_id {
+            return None;
+        }
+        let still_current = self
+            .webview_system
+            .as_ref()
+            .and_then(|system| system.presented_target(capture.target.view()))
+            .is_some_and(|current| current == capture.target);
+        if !still_current {
+            self.webview_pointer_capture = None;
+            return None;
+        }
+        Some(capture)
+    }
+
     #[cfg(feature = "webview")]
     fn resolve_webview_pointer(
         render: &super::frame_windows::GuiFrameRenderState,
@@ -1305,6 +1333,7 @@ impl RenderApp {
                                 .as_ref()
                                 .and_then(|system| system.presented_target(view))
                                 .map(|target| WebViewPointerCapture {
+                                    window_id,
                                     target,
                                     surface_origin_x,
                                     surface_origin_y,
@@ -1358,7 +1387,7 @@ impl RenderApp {
         self.record_idle_dim_activity(window_id);
         let modifiers = self.modifiers;
         #[cfg(feature = "webview")]
-        let pointer_capture = self.webview_pointer_capture;
+        let pointer_capture = self.live_webview_pointer_capture(window_id);
         #[cfg(feature = "webview")]
         let mut webview_delivery = None;
         if let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) {
@@ -1609,7 +1638,7 @@ impl RenderApp {
         source: winit::event::ScrollSource,
     ) {
         #[cfg(feature = "webview")]
-        let pointer_capture = self.webview_pointer_capture;
+        let pointer_capture = self.live_webview_pointer_capture(window_id);
         let modifiers = self.modifiers;
         let Some(route) = self
             .frame_windows

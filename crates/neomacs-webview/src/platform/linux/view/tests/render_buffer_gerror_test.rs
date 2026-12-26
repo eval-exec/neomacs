@@ -461,11 +461,11 @@ fn unimportable_dmabuf_without_gbm_does_not_sigsegv_on_dispose() {
     assert_eq!(
         events.len(),
         1,
-        "repeated identical drop reasons must emit exactly one WebViewEvent::Failed, got: {events:?}"
+        "repeated identical drop reasons must emit exactly one WebViewEvent::FrameDropped, got: {events:?}"
     );
     assert!(
-        matches!(&events[0], WebViewEvent::Failed { error, .. } if error.contains("failed to create GBM device")),
-        "expected GBM diagnostic in WebViewEvent::Failed, got: {events:?}"
+        matches!(&events[0], WebViewEvent::FrameDropped { error, .. } if error.contains("failed to create GBM device")),
+        "expected GBM diagnostic in WebViewEvent::FrameDropped, got: {events:?}"
     );
 }
 
@@ -547,7 +547,7 @@ fn shm_buffer_succeeds_without_gbm_and_oversize_buffer_drops_gracefully() {
     let events = view.take_events();
     assert_eq!(events.len(), 1);
     assert!(
-        matches!(&events[0], WebViewEvent::Failed { error, .. } if error.contains("8193x1")),
+        matches!(&events[0], WebViewEvent::FrameDropped { error, .. } if error.contains("8193x1")),
         "expected dimension diagnostic, got: {events:?}"
     );
 }

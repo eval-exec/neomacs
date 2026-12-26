@@ -247,11 +247,9 @@ fn xwidget_webkit_wheel_scrolls_page_without_scrolling_emacs_window() {
                 .as_i64()
                 .ok_or_else(|| format!("missing desktop_y in {ready}"))?;
             let run_xdotool = |args: &[String]| -> Result<(), String> {
-                let output = std::process::Command::new("xdotool")
-                    .args(args)
-                    .envs(session_env.iter().map(|(k, v)| (k, v)))
-                    .output()
-                    .map_err(|err| format!("spawn xdotool {args:?}: {err}"))?;
+                let mut cmd = std::process::Command::new("xdotool");
+                cmd.args(args).envs(session_env.iter().map(|(k, v)| (k, v)));
+                let output = neomacs_gui_tests::run_input_tool(cmd, Duration::from_secs(5));
                 if !output.status.success() {
                     return Err(format!(
                         "xdotool {args:?} failed ({}): {}",

@@ -152,3 +152,57 @@ fn repeated_overflows_latch_once_until_drained() {
     );
     assert!(!receiver.overflowed.load(Ordering::Acquire));
 }
+
+#[test]
+fn publish_control_and_first_overflow_invoke_notifier_while_repeated_overflows_coalesce() {
+    use crate::host_effect::wake::NotificationLatch;
+    use std::sync::Arc;
+
+    let poller = Arc::new(polling::Poller::new().expect("create poller"));
+    let latch = Arc::new(NotificationLatch::new());
+    let notifier = WaitNotifier::new(poller, Arc::clone(&latch));
+    let (sender, receiver) = channel_with_capacity::<_, &str>(2, Some(notifier));
+
+    assert_eq!(sender.publish(1), PublishOutcome::Published);
+    assert!(
+        latch.swap(false, Ordering::AcqRel),
+        "publishing into an open queue must wake the evaluator"
+    );
+    assert_eq!(sender.publish(2), PublishOutcome::Published);
+    assert!(latch.swap(false, Ordering::AcqRel));
+
+    // First overflow edge-triggers one wakeup; subsequent overflows before
+    // drain coalesce without waking again.
+    assert_eq!(sender.publish(3), PublishOutcome::Overflowed);
+    assert!(
+        latch.swap(false, Ordering::AcqRel),
+        "first overflow must edge-trigger an evaluator wakeup"
+    );
+    assert_eq!(sender.publish(4), PublishOutcome::Overflowed);
+    assert_eq!(sender.publish(5), PublishOutcome::Overflowed);
+    assert!(
+        !latch.swap(false, Ordering::AcqRel),
+        "repeated overflows before drain must coalesce wakeups"
+    );
+
+    // Control records always deliver and wake the evaluator even when full.
+    assert_eq!(
+        sender.publish_control("terminal", || {}),
+        PublishOutcome::Published
+    );
+    assert!(
+        latch.swap(false, Ordering::AcqRel),
+        "control records must always wake the evaluator"
+    );
+
+    let batch = receiver.drain_consistent();
+    assert!(batch.overflowed);
+    assert_eq!(
+        batch.records,
+        [
+            DeliveryRecord::Event(1),
+            DeliveryRecord::Event(2),
+            DeliveryRecord::Control("terminal"),
+        ]
+    );
+}

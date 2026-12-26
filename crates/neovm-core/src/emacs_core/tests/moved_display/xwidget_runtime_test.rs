@@ -625,3 +625,54 @@ fn web_process_failure_discards_pending_script_callbacks() {
     ));
     eval(&mut ctx, "(kill-xwidget xw-script-test)");
 }
+
+#[test]
+fn xwidget_webkit_frame_dropped_preserves_pending_script_callbacks() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = xwidget_context();
+    ctx.set_display_host(Box::new(RecordingXwidgetDisplayHost::default()));
+    eval(
+        &mut ctx,
+        r##"
+(setq xw-script-result 'pending
+      xw-script-test (make-xwidget 'webkit "Title" 10 20))
+"##,
+    );
+    ctx.apply_xwidget_frontend_event(&FrontendWebViewEvent::Ready {
+        id: WebViewId::new(1),
+        generation: 1,
+    })
+    .unwrap();
+    eval(
+        &mut ctx,
+        r##"
+(xwidget-webkit-execute-script
+ xw-script-test
+ "document.title"
+ (lambda (value) (setq xw-script-result value)))
+"##,
+    );
+
+    assert!(
+        !ctx.apply_xwidget_frontend_event(&FrontendWebViewEvent::FrameDropped {
+            id: WebViewId::new(1),
+            generation: 1,
+            error: "software pixel import unavailable".to_owned(),
+        })
+        .unwrap()
+    );
+    assert!(
+        ctx.apply_xwidget_frontend_event(&FrontendWebViewEvent::ScriptFinished {
+            view: WebViewId::new(1),
+            generation: 1,
+            request: 1,
+            result: Ok(FrontendWebValue::String("still alive".to_owned())),
+        })
+        .unwrap()
+    );
+    assert_eq!(
+        eval(&mut ctx, "xw-script-result").as_utf8_str(),
+        Some("still alive")
+    );
+    eval(&mut ctx, "(kill-xwidget xw-script-test)");
+}

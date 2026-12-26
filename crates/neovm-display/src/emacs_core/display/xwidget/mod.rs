@@ -224,6 +224,7 @@ impl XwidgetStateHost for XwidgetState {
                 XwidgetFrontendEffect::None
             }
             FrontendWebViewEvent::Failed { .. }
+            | FrontendWebViewEvent::FrameDropped { .. }
             | FrontendWebViewEvent::Closed { .. }
             | FrontendWebViewEvent::ProcessFailed { .. }
             | FrontendWebViewEvent::TitleChanged { .. }
