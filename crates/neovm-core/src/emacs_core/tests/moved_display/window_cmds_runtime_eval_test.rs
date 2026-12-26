@@ -1199,13 +1199,19 @@ fn deleting_a_frame_drops_its_displayed_menu_bar_dispatch() {
 fn set_frame_size_and_position_pixelwise_updates_top_level_tty_native_totals() {
     crate::test_utils::init_test_tracing();
     let mut ev = runtime_startup_context();
-    let frame = Value::make_frame(
-        ev.frame_manager()
-            .selected_frame()
-            .expect("selected frame")
-            .id
-            .0,
-    );
+    let fid = ev
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id;
+    // Match the shipped batch initial frame's `menu-bar-lines = 1` margin
+    // (GNU `src/frame.c:919-922, 1094-1101`: `FRAME_TOTAL_LINES` adds
+    // `FRAME_MARGIN_HEIGHT`, not an extra minibuffer row; see line 505).
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("selected frame")
+        .set_parameter(Value::symbol("menu-bar-lines"), Value::fixnum(1));
+    let frame = Value::make_frame(fid.0);
 
     crate::emacs_core::frame::builtin_set_frame_size_and_position_pixelwise(
         &mut ev,

@@ -25,3 +25,47 @@ fn oracle_set_frame_height_and_width_resize_the_windows_like_set_frame_size() {
         expect,
     );
 }
+
+#[test]
+fn oracle_set_frame_size_clamps_zero_and_negative_dimensions_and_checks_int32_overflow() {
+    let expect = expect_test::expect![[
+        r#""OK (:zero (80 . 25) :neg (80 . 6) :minus1 (10 . 6) :w0 (10 . 6) :h0 (10 . 6) :spos-zero (10 . 6) :overflow (args-out-of-range 2147483648 -2147483648 2147483647) :neg-overflow (args-out-of-range -2147483649 -2147483648 2147483647) :bignum (args-out-of-range 2305843009213693952 -2147483648 2147483647))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(list
+  :zero (condition-case e
+            (progn (set-frame-size nil 0 0)
+                   (cons (frame-width) (frame-height)))
+          (error e))
+  :neg (condition-case e
+           (progn (set-frame-size nil 80 -16 t)
+                  (cons (frame-pixel-width) (frame-pixel-height)))
+         (error e))
+  :minus1 (condition-case e
+              (progn (set-frame-size nil -1 -1 t)
+                     (cons (frame-pixel-width) (frame-pixel-height)))
+            (error e))
+  :w0 (condition-case e
+          (progn (set-frame-width nil 0)
+                 (cons (frame-pixel-width) (frame-pixel-height)))
+        (error e))
+  :h0 (condition-case e
+          (progn (set-frame-height nil 0)
+                 (cons (frame-pixel-width) (frame-pixel-height)))
+        (error e))
+  :spos-zero (condition-case e
+                 (progn (set-frame-size-and-position-pixelwise nil 0 0 5 5)
+                        (cons (frame-pixel-width) (frame-pixel-height)))
+               (error e))
+  :overflow (condition-case e
+                (set-frame-size nil 2147483648 10 t)
+              (error e))
+  :neg-overflow (condition-case e
+                    (set-frame-size nil -2147483649 10 t)
+                  (error e))
+  :bignum (condition-case e
+              (set-frame-size nil (1+ most-positive-fixnum) 10 t)
+            (error e)))"#,
+        expect,
+    );
+}
