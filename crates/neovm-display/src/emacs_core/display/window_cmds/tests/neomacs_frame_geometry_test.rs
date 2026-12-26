@@ -815,7 +815,10 @@ fn child_frame_border_width_modify_frame_parameters_resizes_outer_size_and_valid
         child.set_parameter(Value::symbol("child-frame-border-width"), Value::fixnum(6));
         child.set_parameter(Value::symbol("left-fringe"), Value::fixnum(8));
         child.set_parameter(Value::symbol("right-fringe"), Value::fixnum(8));
-        child.set_parameter(Value::symbol("vertical-scroll-bars"), Value::symbol("right"));
+        child.set_parameter(
+            Value::symbol("vertical-scroll-bars"),
+            Value::symbol("right"),
+        );
         child.set_parameter(Value::symbol("scroll-bar-width"), Value::fixnum(16));
         child.set_parameter(Value::symbol("menu-bar-lines"), Value::fixnum(0));
         child.set_parameter(Value::symbol("tool-bar-lines"), Value::fixnum(0));
@@ -857,7 +860,10 @@ fn child_frame_border_width_modify_frame_parameters_resizes_outer_size_and_valid
     .expect("grow child-frame-border-width");
     assert_eq!(outer_size(&mut ctx), (212, 163));
     assert_eq!(
-        ctx.frame_manager().get(child_id).unwrap().internal_border_width(),
+        ctx.frame_manager()
+            .get(child_id)
+            .unwrap()
+            .internal_border_width(),
         10
     );
 
@@ -894,7 +900,10 @@ fn child_frame_border_width_modify_frame_parameters_resizes_outer_size_and_valid
     .expect("clear child-frame-border-width");
     assert_eq!(outer_size(&mut ctx), (188, 139));
     assert_eq!(
-        ctx.frame_manager().get(child_id).unwrap().internal_border_width(),
+        ctx.frame_manager()
+            .get(child_id)
+            .unwrap()
+            .internal_border_width(),
         2
     );
 
