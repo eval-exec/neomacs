@@ -970,6 +970,14 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         TlsClass::CarrierIntrinsic,
     ),
     (BINARY_CENSUS, "PROFILER", TlsClass::CarrierIntrinsic),
+    // CarrierIntrinsic: value-free stack pointer installed only on OS Thread 0
+    // for the dynamic extent of a cooperative main-thread dynamic-module call;
+    // always lexically scoped and restored via `TlsScope::new` (including unwind).
+    (
+        "neovm-system/src/emacs_core/system/dynamic_module/main_thread.rs",
+        "PROXY_SESSION",
+        TlsClass::CarrierIntrinsic,
+    ),
     // CarrierIntrinsic: a Cell<u32> generation count. Nested pure-span
     // resumes snapshot it around their own resume. It holds no Lisp Value,
     // the hot poll does not read it, and a between-job reset would not
