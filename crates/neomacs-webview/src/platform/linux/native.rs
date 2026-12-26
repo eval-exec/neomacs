@@ -841,7 +841,10 @@ pub(super) unsafe fn with_borrowed_render_buffer_sink<R>(
     assert!(is_custom_view(view), "expected NeomacsWpeView");
     let state = borrow_qdata::<ViewState>(view.cast(), view_state_quark())
         .expect("NeomacsWpeView must carry ViewState qdata");
-    let _guard = state.borrow();
+    // Hold a mutable borrow so both `try_borrow()` (inside `render_buffer`,
+    // exercising `ReentrantViewStateBorrow`) and `try_borrow_mut()` (inside
+    // `clear_render_buffer_callback`) conflict.
+    let _guard = state.borrow_mut();
     body()
 }
 

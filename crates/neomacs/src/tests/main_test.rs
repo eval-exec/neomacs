@@ -14246,3 +14246,76 @@ fn late_gui_connection_handle_propagates_cancelled_gpu_startup_to_process_exit()
         super::super::ProcessExitDisposition::BypassForeignFinalizers
     );
 }
+
+#[test]
+fn late_gui_connection_handle_worker_shutdown_waits_for_result_and_times_out_to_bypass() {
+    use neomacs_display_runtime::render_thread::RenderLoopExit;
+    use neomacs_display_runtime::thread_comm::{LifecycleCommand, RenderCommand};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    // 1. Live worker receives Shutdown + wake, records GpuStartupCancelled, and exits cleanly.
+    let handle = super::super::LateGuiConnectionHandle::default();
+    let handle_worker = handle.clone();
+    let (cmd_tx, cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let render_state = Arc::new(ImageRenderState::default());
+    let render_state_worker = render_state.clone();
+    let woke = Arc::new(AtomicBool::new(false));
+    let woke_cb = Arc::clone(&woke);
+    let render_waker = super::super::GuiEventLoopWaker::from_test_callback(Arc::new(move || {
+        woke_cb.store(true, Ordering::Release);
+    }));
+    let render_thread = super::super::BoundedWorkerHandle::spawn("test-late-gui-ok", move || {
+        let cmd = cmd_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker must receive Shutdown command");
+        assert!(matches!(
+            cmd,
+            RenderCommand::Lifecycle(LifecycleCommand::Shutdown)
+        ));
+        assert!(
+            render_state_worker.shutdown_requested(),
+            "atomic shutdown flag must be set before waking worker"
+        );
+        handle_worker.record_render_loop_result(&Ok(RenderLoopExit::GpuStartupCancelled));
+    })
+    .expect("spawn worker");
+    handle.install(super::super::ActiveLateGuiConnection {
+        cmd_tx,
+        render_waker,
+        render_state,
+        render_thread,
+    });
+    assert_eq!(
+        handle.shutdown_and_join_with_timeout(Duration::from_secs(2)),
+        super::super::ProcessExitDisposition::BypassForeignFinalizers
+    );
+    assert!(
+        woke.load(Ordering::Acquire),
+        "shutdown must wake render loop"
+    );
+
+    // 2. Stalled worker exceeds bounded join timeout -> latches BypassForeignFinalizers.
+    let stalled = super::super::LateGuiConnectionHandle::default();
+    let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let render_state = Arc::new(ImageRenderState::default());
+    let render_waker = super::super::GuiEventLoopWaker::from_test_callback(Arc::new(|| {}));
+    let (unblock_tx, unblock_rx) = std::sync::mpsc::channel::<()>();
+    let render_thread =
+        super::super::BoundedWorkerHandle::spawn("test-late-gui-stalled", move || {
+            let _ = unblock_rx.recv_timeout(Duration::from_secs(5));
+        })
+        .expect("spawn stalled worker");
+    stalled.install(super::super::ActiveLateGuiConnection {
+        cmd_tx,
+        render_waker,
+        render_state,
+        render_thread,
+    });
+    assert_eq!(
+        stalled.shutdown_and_join_with_timeout(Duration::from_millis(30)),
+        super::super::ProcessExitDisposition::BypassForeignFinalizers
+    );
+    let _ = unblock_tx.send(());
+}
