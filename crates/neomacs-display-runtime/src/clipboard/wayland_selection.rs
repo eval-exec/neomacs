@@ -22,8 +22,6 @@
 //!    protocol traffic) and arm one trailing-edge re-announcement once the
 //!    burst settles so clipboard managers and XWayland receive the final value.
 
-#[cfg(target_os = "linux")]
-use neomacs_display_protocol::SelectionError;
 use neomacs_display_protocol::{SelectionGeneration, SelectionOfferData};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -44,15 +42,13 @@ impl WaylandSlot {
     #[cfg(target_os = "linux")]
     pub(crate) fn from_selection(
         selection: &neomacs_display_protocol::SelectionName,
-    ) -> Result<Self, SelectionError> {
+    ) -> Option<Self> {
         if selection.is_clipboard() {
-            Ok(Self::Clipboard)
+            Some(Self::Clipboard)
         } else if selection.is_primary() {
-            Ok(Self::Primary)
+            Some(Self::Primary)
         } else {
-            Err(SelectionError::Unsupported(
-                neomacs_display_protocol::SelectionCapability::NamedSelections,
-            ))
+            None
         }
     }
 }

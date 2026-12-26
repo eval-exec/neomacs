@@ -1,7 +1,8 @@
 //! Non-Linux, non-macOS Unix clipboard PAL (e.g. BSDs): uses `arboard` for
-//! `CLIPBOARD` and process-local [`PrivateSelection`] for `PRIMARY`.
+//! `CLIPBOARD` and process-local [`PrivateSelectionStore`] for `PRIMARY`,
+//! `SECONDARY`, and custom named selections.
 
-use super::private_selection::{PrivateSelection, is_text_target, selection_unsupported};
+use super::private_selection::{PrivateSelectionStore, is_text_target};
 use super::text_policy::{self, TextRead};
 use super::{BackendWorker, ClipboardBackend, SelectionRefreshClient, transport_error};
 use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
@@ -40,9 +41,14 @@ impl PlatformClipboard {
     }
 }
 
+enum UnixFallbackRoute {
+    NativeClipboard,
+    Private,
+}
+
 struct ArboardFallbackClipboard {
     clipboard: Clipboard,
-    primary: PrivateSelection,
+    private: PrivateSelectionStore,
 }
 
 impl ArboardFallbackClipboard {
@@ -50,9 +56,17 @@ impl ArboardFallbackClipboard {
         Clipboard::new()
             .map(|clipboard| Self {
                 clipboard,
-                primary: PrivateSelection::default(),
+                private: PrivateSelectionStore::default(),
             })
             .map_err(|err| format!("failed to initialize the system clipboard: {err}"))
+    }
+
+    fn route(selection: &ClipboardSelection) -> UnixFallbackRoute {
+        if selection.is_clipboard() {
+            UnixFallbackRoute::NativeClipboard
+        } else {
+            UnixFallbackRoute::Private
+        }
     }
 
     fn text_result<T>(
@@ -80,34 +94,35 @@ impl ClipboardBackend for ArboardFallbackClipboard {
         selection: &ClipboardSelection,
         offer: &SelectionOfferData,
     ) -> Result<(), SelectionError> {
-        if selection.is_primary() {
-            self.primary.store(Some(Arc::new(offer.clone())));
-            return Ok(());
+        match Self::route(selection) {
+            UnixFallbackRoute::NativeClipboard => {
+                let Some(text) = offer.text_payload() else {
+                    return Err(SelectionError::Unsupported(
+                        SelectionCapability::BinaryTargets,
+                    ));
+                };
+                self.clipboard
+                    .set_text(text)
+                    .map_err(|err| transport_error(SelectionOperation::Set, err))
+            }
+            UnixFallbackRoute::Private => {
+                self.private.store(selection, Some(Arc::new(offer.clone())));
+                Ok(())
+            }
         }
-        if !selection.is_clipboard() {
-            return Err(selection_unsupported());
-        }
-        let Some(text) = offer.text_payload() else {
-            return Err(SelectionError::Unsupported(
-                SelectionCapability::BinaryTargets,
-            ));
-        };
-        self.clipboard
-            .set_text(text)
-            .map_err(|err| transport_error(SelectionOperation::Set, err))
     }
 
     fn clear(&mut self, selection: &ClipboardSelection) -> Result<(), SelectionError> {
-        if selection.is_primary() {
-            self.primary.store(None);
-            return Ok(());
+        match Self::route(selection) {
+            UnixFallbackRoute::NativeClipboard => self
+                .clipboard
+                .clear()
+                .map_err(|err| transport_error(SelectionOperation::Clear, err)),
+            UnixFallbackRoute::Private => {
+                self.private.store(selection, None);
+                Ok(())
+            }
         }
-        if !selection.is_clipboard() {
-            return Err(selection_unsupported());
-        }
-        self.clipboard
-            .clear()
-            .map_err(|err| transport_error(SelectionOperation::Clear, err))
     }
 
     fn get(
@@ -115,22 +130,19 @@ impl ClipboardBackend for ArboardFallbackClipboard {
         selection: &ClipboardSelection,
         request: &SelectionRequest,
     ) -> Result<SelectionReply, SelectionError> {
-        if selection.is_primary() {
-            return Ok(self.primary.reply(request));
-        }
-        if !selection.is_clipboard() {
-            return Err(selection_unsupported());
-        }
-        match request {
-            SelectionRequest::Targets | SelectionRequest::Timestamp => {
-                Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable))
-            }
-            SelectionRequest::Target(target) => {
-                if !is_text_target(target) {
-                    return Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable));
+        match Self::route(selection) {
+            UnixFallbackRoute::NativeClipboard => match request {
+                SelectionRequest::Targets | SelectionRequest::Timestamp => {
+                    Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable))
                 }
-                self.clipboard_text().map(TextRead::into_reply)
-            }
+                SelectionRequest::Target(target) => {
+                    if !is_text_target(target) {
+                        return Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable));
+                    }
+                    self.clipboard_text().map(TextRead::into_reply)
+                }
+            },
+            UnixFallbackRoute::Private => Ok(self.private.reply(selection, request)),
         }
     }
 
@@ -138,21 +150,17 @@ impl ClipboardBackend for ArboardFallbackClipboard {
         &mut self,
         selection: &ClipboardSelection,
     ) -> Result<SelectionExistence, SelectionError> {
-        if selection.is_primary() {
-            return Ok(self.primary.existence());
+        match Self::route(selection) {
+            UnixFallbackRoute::NativeClipboard => Ok(self.clipboard_text()?.existence()),
+            UnixFallbackRoute::Private => Ok(self.private.existence(selection)),
         }
-        if !selection.is_clipboard() {
-            return Err(selection_unsupported());
-        }
-        Ok(self.clipboard_text()?.existence())
     }
 
     fn owner(&mut self, selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
-        Ok(match selection {
-            s if s.is_clipboard() => SelectionOwner::Unknown,
-            s if s.is_primary() => self.primary.owner(),
-            _ => SelectionOwner::Unknown,
-        })
+        match Self::route(selection) {
+            UnixFallbackRoute::NativeClipboard => Ok(SelectionOwner::Unknown),
+            UnixFallbackRoute::Private => Ok(self.private.owner(selection)),
+        }
     }
 }
 

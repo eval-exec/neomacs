@@ -626,21 +626,117 @@ fn windows_backend_keeps_primary_local_and_rejects_clipboard_for_w32select() {
         Ok(SelectionOwner::Unknown)
     );
 
-    // Named selections other than CLIPBOARD/PRIMARY are unsupported.
-    let named = ClipboardSelection::secondary();
-    let unsupported =
-        SelectionError::Unsupported(neomacs_display_protocol::SelectionCapability::NamedSelections);
+    // SECONDARY and custom named selections stay process-local alongside PRIMARY.
+    let secondary = ClipboardSelection::secondary();
+    let custom = ClipboardSelection::from_symbol_name("CUSTOM_SELECTION").unwrap();
+    backend
+        .set(&secondary, &text_offer("sec"))
+        .expect("SECONDARY store must stay process-local on Windows");
+    backend
+        .set(&custom, &text_offer("custom"))
+        .expect("custom named selection store must stay process-local on Windows");
     assert_eq!(
-        backend.set(&named, &text_offer("sec")),
-        Err(unsupported.clone())
+        backend.get(&secondary, &get_text_request()),
+        Ok(SelectionReply::Data(SelectionValue::decoded("sec")))
     );
-    assert_eq!(backend.clear(&named), Err(unsupported.clone()));
     assert_eq!(
-        backend.get(&named, &get_text_request()),
-        Err(unsupported.clone())
+        backend.get(&custom, &get_text_request()),
+        Ok(SelectionReply::Data(SelectionValue::decoded("custom")))
     );
-    assert_eq!(backend.existence(&named), Err(unsupported));
-    assert_eq!(backend.owner(&named), Ok(SelectionOwner::Unknown));
+    assert_eq!(
+        backend.existence(&secondary),
+        Ok(SelectionExistence::Present)
+    );
+    assert_eq!(backend.owner(&secondary), Ok(SelectionOwner::ThisProcess));
+    assert_eq!(backend.existence(&custom), Ok(SelectionExistence::Present));
+    assert_eq!(backend.owner(&custom), Ok(SelectionOwner::ThisProcess));
+
+    backend
+        .clear(&secondary)
+        .expect("SECONDARY clear must succeed on Windows");
+    assert_eq!(
+        backend.get(&secondary, &get_text_request()),
+        Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
+    );
+    assert_eq!(
+        backend.existence(&secondary),
+        Ok(SelectionExistence::Absent)
+    );
+    assert_eq!(backend.owner(&secondary), Ok(SelectionOwner::None));
+    // Clearing SECONDARY must not affect other named selections.
+    assert_eq!(
+        backend.get(&custom, &get_text_request()),
+        Ok(SelectionReply::Data(SelectionValue::decoded("custom")))
+    );
+}
+
+#[test]
+fn private_selection_store_isolates_secondary_primary_and_named_selections() {
+    let mut store = PrivateSelectionStore::default();
+    let primary = ClipboardSelection::primary();
+    let secondary = ClipboardSelection::secondary();
+    let custom = ClipboardSelection::from_symbol_name("MY_CUSTOM_SEL").unwrap();
+
+    assert_eq!(store.owner(&secondary), SelectionOwner::None);
+    assert_eq!(store.existence(&secondary), SelectionExistence::Absent);
+    assert_eq!(
+        store.reply(&secondary, &get_text_request()),
+        SelectionReply::Absent(SelectionAbsence::NoSelection)
+    );
+
+    store.store(&primary, Some(text_offer("primary-val")));
+    store.store(&secondary, Some(text_offer("secondary-val")));
+    store.store(&custom, Some(text_offer("custom-val")));
+
+    assert_eq!(
+        store.reply(&primary, &get_text_request()),
+        SelectionReply::Data(SelectionValue::decoded("primary-val"))
+    );
+    assert_eq!(
+        store.reply(&secondary, &get_text_request()),
+        SelectionReply::Data(SelectionValue::decoded("secondary-val"))
+    );
+    assert_eq!(
+        store.reply(&custom, &get_text_request()),
+        SelectionReply::Data(SelectionValue::decoded("custom-val"))
+    );
+    assert_eq!(store.owner(&secondary), SelectionOwner::ThisProcess);
+    assert_eq!(store.existence(&secondary), SelectionExistence::Present);
+
+    store.store(&secondary, None);
+    assert_eq!(store.owner(&secondary), SelectionOwner::None);
+    assert_eq!(store.existence(&secondary), SelectionExistence::Absent);
+    assert_eq!(
+        store.reply(&primary, &get_text_request()),
+        SelectionReply::Data(SelectionValue::decoded("primary-val"))
+    );
+    assert_eq!(
+        store.reply(&custom, &get_text_request()),
+        SelectionReply::Data(SelectionValue::decoded("custom-val"))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_slot_classifies_native_and_private_selections() {
+    use super::wayland_selection::WaylandSlot;
+
+    assert_eq!(
+        WaylandSlot::from_selection(&ClipboardSelection::clipboard()),
+        Some(WaylandSlot::Clipboard)
+    );
+    assert_eq!(
+        WaylandSlot::from_selection(&ClipboardSelection::primary()),
+        Some(WaylandSlot::Primary)
+    );
+    assert_eq!(
+        WaylandSlot::from_selection(&ClipboardSelection::secondary()),
+        None
+    );
+    assert_eq!(
+        WaylandSlot::from_selection(&ClipboardSelection::from_symbol_name("CUSTOM_SEL").unwrap()),
+        None
+    );
 }
 
 #[test]

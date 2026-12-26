@@ -2,10 +2,11 @@
 //!
 //! On Windows, `w32select` is the sole owner of the Win32 desktop `CLIPBOARD`.
 //! The display runtime never opens or mutates the OS clipboard (and does not
-//! depend on `arboard` on Windows); it stores `PRIMARY` in process-local
-//! [`PrivateSelection`] state and rejects `CLIPBOARD` operations explicitly.
+//! depend on `arboard` on Windows); it stores `PRIMARY`, `SECONDARY`, and
+//! custom named selections in process-local [`PrivateSelectionStore`] state
+//! and rejects `CLIPBOARD` operations explicitly.
 
-use super::private_selection::{PrivateSelection, selection_unsupported};
+use super::private_selection::PrivateSelectionStore;
 use super::{ClipboardBackend, transport_error};
 use crate::thread_comm::ClipboardSelection;
 use neomacs_display_protocol::{
@@ -14,14 +15,27 @@ use neomacs_display_protocol::{
 };
 use std::sync::Arc;
 
+enum WindowsSelectionRoute {
+    DesktopClipboard,
+    Private,
+}
+
 #[derive(Default)]
 pub(super) struct WindowsClipboard {
-    primary: PrivateSelection,
+    private: PrivateSelectionStore,
 }
 
 impl WindowsClipboard {
     pub(super) fn new() -> Self {
         Self::default()
+    }
+
+    fn route(selection: &ClipboardSelection) -> WindowsSelectionRoute {
+        if selection.is_clipboard() {
+            WindowsSelectionRoute::DesktopClipboard
+        } else {
+            WindowsSelectionRoute::Private
+        }
     }
 }
 
@@ -35,28 +49,26 @@ impl ClipboardBackend for WindowsClipboard {
         selection: &ClipboardSelection,
         offer: &SelectionOfferData,
     ) -> Result<(), SelectionError> {
-        match selection {
-            s if s.is_clipboard() => Err(windows_clipboard_owned_by_w32select(
+        match Self::route(selection) {
+            WindowsSelectionRoute::DesktopClipboard => Err(windows_clipboard_owned_by_w32select(
                 SelectionOperation::Set,
             )),
-            s if s.is_primary() => {
-                self.primary.store(Some(Arc::new(offer.clone())));
+            WindowsSelectionRoute::Private => {
+                self.private.store(selection, Some(Arc::new(offer.clone())));
                 Ok(())
             }
-            _ => Err(selection_unsupported()),
         }
     }
 
     fn clear(&mut self, selection: &ClipboardSelection) -> Result<(), SelectionError> {
-        match selection {
-            s if s.is_clipboard() => Err(windows_clipboard_owned_by_w32select(
+        match Self::route(selection) {
+            WindowsSelectionRoute::DesktopClipboard => Err(windows_clipboard_owned_by_w32select(
                 SelectionOperation::Clear,
             )),
-            s if s.is_primary() => {
-                self.primary.store(None);
+            WindowsSelectionRoute::Private => {
+                self.private.store(selection, None);
                 Ok(())
             }
-            _ => Err(selection_unsupported()),
         }
     }
 
@@ -65,12 +77,11 @@ impl ClipboardBackend for WindowsClipboard {
         selection: &ClipboardSelection,
         request: &SelectionRequest,
     ) -> Result<SelectionReply, SelectionError> {
-        match selection {
-            s if s.is_clipboard() => Err(windows_clipboard_owned_by_w32select(
+        match Self::route(selection) {
+            WindowsSelectionRoute::DesktopClipboard => Err(windows_clipboard_owned_by_w32select(
                 SelectionOperation::Get,
             )),
-            s if s.is_primary() => Ok(self.primary.reply(request)),
-            _ => Err(selection_unsupported()),
+            WindowsSelectionRoute::Private => Ok(self.private.reply(selection, request)),
         }
     }
 
@@ -78,20 +89,18 @@ impl ClipboardBackend for WindowsClipboard {
         &mut self,
         selection: &ClipboardSelection,
     ) -> Result<SelectionExistence, SelectionError> {
-        match selection {
-            s if s.is_clipboard() => Err(windows_clipboard_owned_by_w32select(
+        match Self::route(selection) {
+            WindowsSelectionRoute::DesktopClipboard => Err(windows_clipboard_owned_by_w32select(
                 SelectionOperation::Get,
             )),
-            s if s.is_primary() => Ok(self.primary.existence()),
-            _ => Err(selection_unsupported()),
+            WindowsSelectionRoute::Private => Ok(self.private.existence(selection)),
         }
     }
 
     fn owner(&mut self, selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
-        Ok(match selection {
-            s if s.is_clipboard() => SelectionOwner::Unknown,
-            s if s.is_primary() => self.primary.owner(),
-            _ => SelectionOwner::Unknown,
-        })
+        match Self::route(selection) {
+            WindowsSelectionRoute::DesktopClipboard => Ok(SelectionOwner::Unknown),
+            WindowsSelectionRoute::Private => Ok(self.private.owner(selection)),
+        }
     }
 }

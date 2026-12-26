@@ -1,7 +1,7 @@
 //! Linux clipboard PAL: Winit Wayland selection reader, native X11 worker,
 //! or `arboard` fallback when no native display handle matches.
 
-use super::private_selection::{is_text_target, selection_unsupported};
+use super::private_selection::{PrivateSelectionStore, is_text_target};
 use super::text_policy::{self, TextRead};
 use super::wayland_clipboard::WinitWaylandClient;
 use super::x11_clipboard::X11ClipboardWorker;
@@ -122,22 +122,33 @@ impl PlatformClipboard {
     }
 }
 
+enum ArboardLinuxRoute {
+    Native(LinuxClipboardKind),
+    Private,
+}
+
 struct ArboardLinuxClipboard {
     clipboard: Clipboard,
+    private: PrivateSelectionStore,
 }
 
 impl ArboardLinuxClipboard {
     fn new() -> Result<Self, String> {
         Clipboard::new()
-            .map(|clipboard| Self { clipboard })
+            .map(|clipboard| Self {
+                clipboard,
+                private: PrivateSelectionStore::default(),
+            })
             .map_err(|err| format!("failed to initialize the system clipboard: {err}"))
     }
 
-    fn linux_kind(selection: &ClipboardSelection) -> Result<LinuxClipboardKind, SelectionError> {
-        match selection {
-            s if s.is_clipboard() => Ok(LinuxClipboardKind::Clipboard),
-            s if s.is_primary() => Ok(LinuxClipboardKind::Primary),
-            _ => Err(selection_unsupported()),
+    fn route(selection: &ClipboardSelection) -> ArboardLinuxRoute {
+        if selection.is_clipboard() {
+            ArboardLinuxRoute::Native(LinuxClipboardKind::Clipboard)
+        } else if selection.is_primary() {
+            ArboardLinuxRoute::Native(LinuxClipboardKind::Primary)
+        } else {
+            ArboardLinuxRoute::Private
         }
     }
 
@@ -154,13 +165,12 @@ impl ArboardLinuxClipboard {
         }
     }
 
-    fn set_text(
+    fn set_native_text(
         &mut self,
-        selection: &ClipboardSelection,
+        kind: LinuxClipboardKind,
         text: Option<&str>,
         operation: SelectionOperation,
     ) -> Result<(), SelectionError> {
-        let kind = Self::linux_kind(selection)?;
         match text {
             Some(text) => self.clipboard.set().clipboard(kind).text(text.to_owned()),
             None => self.clipboard.clear_with().clipboard(kind),
@@ -168,8 +178,7 @@ impl ArboardLinuxClipboard {
         .map_err(|err| transport_error(operation, err))
     }
 
-    fn text(&mut self, selection: &ClipboardSelection) -> Result<TextRead, SelectionError> {
-        let kind = Self::linux_kind(selection)?;
+    fn native_text(&mut self, kind: LinuxClipboardKind) -> Result<TextRead, SelectionError> {
         Self::text_result(
             self.clipboard.get().clipboard(kind).text_with_ownership(),
             |(text, served_locally)| {
@@ -190,16 +199,32 @@ impl ClipboardBackend for ArboardLinuxClipboard {
         selection: &ClipboardSelection,
         offer: &SelectionOfferData,
     ) -> Result<(), SelectionError> {
-        let Some(text) = offer.text_payload() else {
-            return Err(SelectionError::Unsupported(
-                SelectionCapability::BinaryTargets,
-            ));
-        };
-        self.set_text(selection, Some(&text), SelectionOperation::Set)
+        match Self::route(selection) {
+            ArboardLinuxRoute::Native(kind) => {
+                let Some(text) = offer.text_payload() else {
+                    return Err(SelectionError::Unsupported(
+                        SelectionCapability::BinaryTargets,
+                    ));
+                };
+                self.set_native_text(kind, Some(&text), SelectionOperation::Set)
+            }
+            ArboardLinuxRoute::Private => {
+                self.private.store(selection, Some(Arc::new(offer.clone())));
+                Ok(())
+            }
+        }
     }
 
     fn clear(&mut self, selection: &ClipboardSelection) -> Result<(), SelectionError> {
-        self.set_text(selection, None, SelectionOperation::Clear)
+        match Self::route(selection) {
+            ArboardLinuxRoute::Native(kind) => {
+                self.set_native_text(kind, None, SelectionOperation::Clear)
+            }
+            ArboardLinuxRoute::Private => {
+                self.private.store(selection, None);
+                Ok(())
+            }
+        }
     }
 
     fn get(
@@ -207,16 +232,19 @@ impl ClipboardBackend for ArboardLinuxClipboard {
         selection: &ClipboardSelection,
         request: &SelectionRequest,
     ) -> Result<SelectionReply, SelectionError> {
-        match request {
-            SelectionRequest::Targets | SelectionRequest::Timestamp => {
-                Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable))
-            }
-            SelectionRequest::Target(target) => {
-                if !is_text_target(target) {
-                    return Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable));
+        match Self::route(selection) {
+            ArboardLinuxRoute::Native(kind) => match request {
+                SelectionRequest::Targets | SelectionRequest::Timestamp => {
+                    Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable))
                 }
-                self.text(selection).map(TextRead::into_reply)
-            }
+                SelectionRequest::Target(target) => {
+                    if !is_text_target(target) {
+                        return Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable));
+                    }
+                    self.native_text(kind).map(TextRead::into_reply)
+                }
+            },
+            ArboardLinuxRoute::Private => Ok(self.private.reply(selection, request)),
         }
     }
 
@@ -224,12 +252,17 @@ impl ClipboardBackend for ArboardLinuxClipboard {
         &mut self,
         selection: &ClipboardSelection,
     ) -> Result<SelectionExistence, SelectionError> {
-        let read = self.text(selection)?;
-        Ok(read.existence())
+        match Self::route(selection) {
+            ArboardLinuxRoute::Native(kind) => Ok(self.native_text(kind)?.existence()),
+            ArboardLinuxRoute::Private => Ok(self.private.existence(selection)),
+        }
     }
 
-    fn owner(&mut self, _selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
-        Ok(SelectionOwner::Unknown)
+    fn owner(&mut self, selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
+        match Self::route(selection) {
+            ArboardLinuxRoute::Native(_) => Ok(SelectionOwner::Unknown),
+            ArboardLinuxRoute::Private => Ok(self.private.owner(selection)),
+        }
     }
 }
 

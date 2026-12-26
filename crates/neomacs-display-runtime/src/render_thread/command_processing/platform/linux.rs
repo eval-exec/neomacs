@@ -159,11 +159,13 @@ fn wayland_store_selection(
         ActiveEventLoopExtWayland, SelectionError as WinitSelectionError,
     };
 
-    let (kind, slot) = wayland_selection(&selection)?;
-    if uses_private_primary(event_loop, &selection) {
-        app.wayland_private_primary.store(offer);
-        return Ok(());
-    }
+    let (kind, slot) = match classify_wayland_selection(event_loop, &selection) {
+        WaylandSelectionRoute::Native { kind, slot } => (kind, slot),
+        WaylandSelectionRoute::Private => {
+            app.wayland_private_selections.store(&selection, offer);
+            return Ok(());
+        }
+    };
     let refresh = selection_refresh_client(app);
     match offer {
         Some(offer) => {
@@ -236,10 +238,9 @@ fn retry_pending_wayland_selections(
 
     let refresh = selection_refresh_client(app);
     for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
-        if uses_private_primary(event_loop, &selection) {
-            continue;
-        }
-        let Ok((kind, slot)) = wayland_selection(&selection) else {
+        let WaylandSelectionRoute::Native { kind, slot } =
+            classify_wayland_selection(event_loop, &selection)
+        else {
             continue;
         };
         let ownership = live_wayland_ownership(event_loop, kind);
@@ -290,10 +291,9 @@ fn report_wayland_selection_loss(app: &mut RenderApp, event_loop: &dyn ActiveEve
         return;
     }
     for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
-        if uses_private_primary(event_loop, &selection) {
-            continue;
-        }
-        let Ok((kind, slot)) = wayland_selection(&selection) else {
+        let WaylandSelectionRoute::Native { kind, slot } =
+            classify_wayland_selection(event_loop, &selection)
+        else {
             continue;
         };
         let ownership = live_wayland_ownership(event_loop, kind);
@@ -326,10 +326,9 @@ fn flush_pending_wayland_selections(
     }
     let refresh = selection_refresh_client(app);
     for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
-        if uses_private_primary(event_loop, &selection) {
-            continue;
-        }
-        let Ok((kind, slot)) = wayland_selection(&selection) else {
+        let WaylandSelectionRoute::Native { kind, slot } =
+            classify_wayland_selection(event_loop, &selection)
+        else {
             continue;
         };
         let ownership = live_wayland_ownership(event_loop, kind);
@@ -382,16 +381,15 @@ fn wayland_read_selection(
     };
     use winit::platform::wayland::ActiveEventLoopExtWayland;
 
-    let Ok((kind, slot)) = wayland_selection(&selection) else {
-        let _ = reply.send(Err(neomacs_display_protocol::SelectionError::Unsupported(
-            neomacs_display_protocol::SelectionCapability::NamedSelections,
-        )));
-        return;
+    let (kind, slot) = match classify_wayland_selection(event_loop, &selection) {
+        WaylandSelectionRoute::Native { kind, slot } => (kind, slot),
+        WaylandSelectionRoute::Private => {
+            let _ = reply.send(Ok(app
+                .wayland_private_selections
+                .reply(&selection, &request)));
+            return;
+        }
     };
-    if uses_private_primary(event_loop, &selection) {
-        let _ = reply.send(Ok(app.wayland_private_primary.reply(&request)));
-        return;
-    }
     let ownership = live_wayland_ownership(event_loop, kind);
     if let Some(offer) = app.wayland_selections.local_offer(slot, ownership) {
         match &request {
@@ -437,12 +435,12 @@ fn wayland_existence(
     use neomacs_display_protocol::SelectionExistence;
     use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
 
-    let Ok((kind, slot)) = wayland_selection(&selection) else {
-        return SelectionExistence::Absent;
+    let (kind, slot) = match classify_wayland_selection(event_loop, &selection) {
+        WaylandSelectionRoute::Native { kind, slot } => (kind, slot),
+        WaylandSelectionRoute::Private => {
+            return app.wayland_private_selections.existence(&selection);
+        }
     };
-    if uses_private_primary(event_loop, &selection) {
-        return app.wayland_private_primary.existence();
-    }
     match event_loop.selection_ownership(kind) {
         SelectionOwnership::Owned(_) | SelectionOwnership::Foreign => {
             return SelectionExistence::Present;
@@ -476,12 +474,12 @@ fn wayland_owner(
     use neomacs_display_protocol::SelectionOwner;
     use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
 
-    let Ok((kind, slot)) = wayland_selection(&selection) else {
-        return SelectionOwner::Unknown;
+    let (kind, slot) = match classify_wayland_selection(event_loop, &selection) {
+        WaylandSelectionRoute::Native { kind, slot } => (kind, slot),
+        WaylandSelectionRoute::Private => {
+            return app.wayland_private_selections.owner(&selection);
+        }
     };
-    if uses_private_primary(event_loop, &selection) {
-        return app.wayland_private_primary.owner();
-    }
     match event_loop.selection_ownership(kind) {
         SelectionOwnership::Owned(_) => SelectionOwner::ThisProcess,
         SelectionOwnership::Foreign => SelectionOwner::OtherProcess,
@@ -502,32 +500,40 @@ fn wayland_owner(
     }
 }
 
-/// True when the compositor advertises no PRIMARY protocol, so PRIMARY is
-/// process-local as in GTK3 / GNU `pgtkselect.c` on the same compositor.
-fn uses_private_primary(event_loop: &dyn ActiveEventLoop, selection: &ClipboardSelection) -> bool {
-    use winit::platform::wayland::{ActiveEventLoopExtWayland, Selection};
-
-    selection.is_primary() && !event_loop.selection_supported(Selection::Primary)
+/// Exhaustive routing of a Wayland selection request into either Winit's native
+/// seat protocol or Neomacs's process-local selection store.
+enum WaylandSelectionRoute {
+    Native {
+        kind: winit::platform::wayland::Selection,
+        slot: crate::clipboard::wayland_selection::WaylandSlot,
+    },
+    Private,
 }
 
-fn wayland_selection(
+/// Classify `selection` on Wayland: `CLIPBOARD` and compositor-supported
+/// `PRIMARY` use Winit's native seat devices; `SECONDARY`, custom named
+/// selections, and `PRIMARY` on compositors without `zwp_primary_selection_v1`
+/// stay process-local, matching GTK3 / GNU `pgtkselect.c` on Wayland.
+fn classify_wayland_selection(
+    event_loop: &dyn ActiveEventLoop,
     selection: &ClipboardSelection,
-) -> Result<
-    (
-        winit::platform::wayland::Selection,
-        crate::clipboard::wayland_selection::WaylandSlot,
-    ),
-    neomacs_display_protocol::SelectionError,
-> {
+) -> WaylandSelectionRoute {
     use crate::clipboard::wayland_selection::WaylandSlot;
-    use winit::platform::wayland::Selection;
+    use winit::platform::wayland::{ActiveEventLoopExtWayland, Selection};
 
-    let slot = WaylandSlot::from_selection(selection)?;
+    let Some(slot) = WaylandSlot::from_selection(selection) else {
+        return WaylandSelectionRoute::Private;
+    };
     let kind = match slot {
         WaylandSlot::Clipboard => Selection::Clipboard,
-        WaylandSlot::Primary => Selection::Primary,
+        WaylandSlot::Primary => {
+            if !event_loop.selection_supported(Selection::Primary) {
+                return WaylandSelectionRoute::Private;
+            }
+            Selection::Primary
+        }
     };
-    Ok((kind, slot))
+    WaylandSelectionRoute::Native { kind, slot }
 }
 
 fn live_wayland_ownership(
