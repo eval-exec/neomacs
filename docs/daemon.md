@@ -82,7 +82,7 @@ the repository root:
 
 ```sh
 cargo build -p neomacs --bin neomacs --bin neomacsclient
-NEOMACS_BIN=target/debug/neomacs \
+NEOMACS_BIN="$PWD/target/debug/neomacs" \
   cargo nextest run -p neomacs-cli-tests --test daemon_lifecycle
 ```
 
@@ -111,7 +111,7 @@ The native gate does not require a GNU installation. To additionally exercise a
 GNU client, explicitly select it:
 
 ```sh
-NEOMACS_BIN=target/debug/neomacs \
+NEOMACS_BIN="$PWD/target/debug/neomacs" \
 NEOMACS_GNU_EMACSCLIENT=/path/to/emacsclient \
   cargo nextest run -p neomacs-cli-tests --test daemon_lifecycle
 ```
@@ -138,10 +138,10 @@ build and runtime state, use a fresh checkout and an empty target directory, for
 example:
 
 ```sh
-CARGO_TARGET_DIR=target/daemon-lifecycle \
+CARGO_TARGET_DIR="$PWD/target/daemon-lifecycle" \
   cargo build -p neomacs --bin neomacs --bin neomacsclient
-CARGO_TARGET_DIR=target/daemon-lifecycle \
-NEOMACS_BIN=target/daemon-lifecycle/debug/neomacs \
+CARGO_TARGET_DIR="$PWD/target/daemon-lifecycle" \
+NEOMACS_BIN="$PWD/target/daemon-lifecycle/debug/neomacs" \
   cargo nextest run -p neomacs-cli-tests --test daemon_lifecycle
 ```
 
