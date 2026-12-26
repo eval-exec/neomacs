@@ -695,61 +695,49 @@ pub fn builtin_func_arity(eval: &mut super::eval::Context, args: &[Value]) -> Ev
 
 #[doc(hidden)]
 pub fn builtin_func_arity_1(eval: &mut super::eval::Context, arg0_raw: Value) -> EvalResult {
-    let symbol_mode = eval.symbol_mode();
-    let obarray = eval.obarray();
+    loop {
+        let symbols_with_pos_enabled = eval.symbols_with_pos_enabled;
+        let symbol_mode = eval.symbol_mode();
 
-    // Unwrap symbol-with-pos transparently for symbol name extraction.
-    let arg0 = eval.unwrap_symbol(arg0_raw);
-    if let Some(name) = arg0.as_symbol_name(symbol_mode) {
-        if let Some(function) =
-            resolve_indirect_symbol_by_id_in_obarray(obarray, intern(name)).map(|(_, value)| value)
+        // GNU `Ffunc_arity` (`src/eval.c:3498-3504`): follow symbol function
+        // indirection by symbol identity (`XSYMBOL (function)->u.s.function`
+        // and `indirect_function`) when `SYMBOLP (function) && !NILP (function)`.
+        let resolved = if let Some(sym_id) = symbol_id_checked(&arg0_raw, symbols_with_pos_enabled)
         {
-            if function.is_nil() {
-                return Err(signal(
-                    LispCondition::VoidFunction,
-                    vec![Value::symbol(name)],
-                ));
+            if sym_id == NIL_SYM_ID {
+                Value::NIL
+            } else {
+                resolve_indirect_symbol_by_id_in_obarray_checked(
+                    eval.obarray(),
+                    sym_id,
+                    symbols_with_pos_enabled,
+                )
+                .map(|(_, value)| value)
+                .unwrap_or(Value::NIL)
             }
-            if super::subr_info::subr_dispatch_kind_from_value(&function).is_some_and(|kind| {
-                kind == neovm_value::tagged::header::SubrDispatchKind::SpecialForm
-            }) {
-                return super::subr_info::builtin_func_arity_ctx(eval, &[function]);
-            }
-            if let Some(arity) = dispatch_symbol_func_arity_override_in_obarray(
-                obarray,
-                name,
-                &function,
-                eval.symbol_mode(),
-            ) {
-                return Ok(arity);
-            }
-            return super::subr_info::builtin_func_arity_ctx(eval, &[function]);
+        } else {
+            arg0_raw
+        };
+
+        // GNU `Ffunc_arity` (`src/eval.c:3506-3507`): unwrap `(macro . FUNCTION)`
+        // before testing `NILP`, callable tags, or `(autoload ...)`.
+        let unwrapped = super::subr_info::unwrap_macro_cons(resolved, symbol_mode);
+        if unwrapped.is_nil() {
+            return Err(signal(LispCondition::VoidFunction, vec![arg0_raw]));
         }
-        return Err(signal(
-            LispCondition::VoidFunction,
-            vec![Value::symbol(name)],
-        ));
+
+        if super::autoload::is_autoload_value(&unwrapped, symbol_mode) {
+            let roots = eval.save_specpdl_roots();
+            eval.push_specpdl_root(arg0_raw);
+            let load_res =
+                super::autoload::builtin_autoload_do_load_3(eval, unwrapped, arg0_raw, Value::NIL);
+            eval.restore_specpdl_roots(roots);
+            load_res?;
+            continue;
+        }
+
+        return super::subr_info::func_arity_resolved(eval, arg0_raw, unwrapped);
     }
-
-    super::subr_info::builtin_func_arity_ctx(eval, &[arg0_raw])
-}
-
-fn dispatch_symbol_func_arity_override_in_obarray(
-    obarray: &Obarray,
-    name: &str,
-    function: &Value,
-    symbol_mode: SymbolMode,
-) -> Option<Value> {
-    // Only applies to builtin functions (those with Subr function cells).
-    if !obarray.symbol_function(name).is_some_and(|v| v.is_subr()) {
-        return None;
-    }
-
-    if super::autoload::is_autoload_value(function, symbol_mode) {
-        return Some(super::subr_info::dispatch_subr_arity_value(name));
-    }
-
-    None
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
