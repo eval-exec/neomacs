@@ -70,6 +70,7 @@ impl ChromeChange {
             "menu-bar-lines" if cfg!(target_os = "linux") => ImpliedResizeReason::MenuBarLines,
             "tab-bar-lines" => ImpliedResizeReason::TabBarLines,
             "internal-border-width" => ImpliedResizeReason::InternalBorderWidth,
+            "child-frame-border-width" => ImpliedResizeReason::ChildFrameBorderWidth,
             "vertical-scroll-bars" => ImpliedResizeReason::VerticalScrollBars,
             "horizontal-scroll-bars" => ImpliedResizeReason::HorizontalScrollBars,
             "scroll-bar-width" => ImpliedResizeReason::ScrollBarWidth,

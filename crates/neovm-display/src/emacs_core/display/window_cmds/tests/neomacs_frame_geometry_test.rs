@@ -782,3 +782,150 @@ fn macos_minibuffer_only_frame_never_enables_external_tool_bar() {
     );
     assert_eq!(frame.tool_bar_height, 0);
 }
+
+#[test]
+fn child_frame_border_width_modify_frame_parameters_resizes_outer_size_and_validates() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let parent_buf = ctx.edit.buffers.create_buffer("*parent-border-resize*");
+    ctx.edit.buffers.set_current(parent_buf);
+    let parent_id = ctx
+        .frame_manager_mut()
+        .create_frame("parent", 800, 600, parent_buf);
+    {
+        let parent = ctx.frame_manager_mut().get_mut(parent_id).expect("parent");
+        parent.set_window_system(Some(Value::symbol("neo")));
+        parent.displays_chrome = true;
+    }
+
+    let child_buf = ctx.edit.buffers.create_buffer("*child-border-resize*");
+    let child_id = ctx
+        .frame_manager_mut()
+        .create_frame("child", 204, 155, child_buf);
+    {
+        let child = ctx.frame_manager_mut().get_mut(child_id).expect("child");
+        child.set_window_system(Some(Value::symbol("neo")));
+        child.displays_chrome = true;
+        child.parent_frame = Value::make_frame(parent_id.0);
+        child.minibuffer_leaf = None;
+        child.minibuffer_window = None;
+        child.char_width = 8.0;
+        child.char_height = 17.0;
+        child.set_parameter(Value::symbol("internal-border-width"), Value::fixnum(2));
+        child.set_parameter(Value::symbol("child-frame-border-width"), Value::fixnum(6));
+        child.set_parameter(Value::symbol("left-fringe"), Value::fixnum(8));
+        child.set_parameter(Value::symbol("right-fringe"), Value::fixnum(8));
+        child.set_parameter(
+            Value::symbol("vertical-scroll-bars"),
+            Value::symbol("right"),
+        );
+        child.set_parameter(Value::symbol("scroll-bar-width"), Value::fixnum(16));
+        child.set_parameter(Value::symbol("menu-bar-lines"), Value::fixnum(0));
+        child.set_parameter(Value::symbol("tool-bar-lines"), Value::fixnum(0));
+        child.set_parameter(Value::symbol("tab-bar-lines"), Value::fixnum(0));
+        child.sync_bar_heights_from_parameters();
+        child.sync_tab_bar_height_from_parameters();
+    }
+    let child_val = Value::make_frame(child_id.0);
+
+    let outer_size = |ctx: &mut Context| -> (i64, i64) {
+        let geom = builtin_neomacs_frame_geometry(ctx, &[child_val]).expect("frame-geometry");
+        let items = neovm_value::value::list_to_vec(&geom).expect("alist");
+        for entry in items {
+            if entry.cons_car() == Value::symbol("outer-size") {
+                let sz = entry.cons_cdr();
+                return (
+                    sz.cons_car().as_int().expect("outer-size width"),
+                    sz.cons_cdr().as_int().expect("outer-size height"),
+                );
+            }
+        }
+        panic!("outer-size missing from frame-geometry");
+    };
+
+    assert_eq!(outer_size(&mut ctx), (204, 155));
+
+    // Growing child-frame-border-width from 6 to 10 adds +8px to both outer axes
+    // while keeping text size constant (GNU x_set_child_frame_border_width).
+    crate::emacs_core::frame::builtin_modify_frame_parameters(
+        &mut ctx,
+        &[
+            child_val,
+            Value::list(vec![Value::cons(
+                Value::symbol("child-frame-border-width"),
+                Value::fixnum(10),
+            )]),
+        ],
+    )
+    .expect("grow child-frame-border-width");
+    assert_eq!(outer_size(&mut ctx), (212, 163));
+    assert_eq!(
+        ctx.frame_manager()
+            .get(child_id)
+            .unwrap()
+            .internal_border_width(),
+        10
+    );
+
+    // Inhibiting via `(child-frame-border-width)` preserves outer-size.
+    ctx.set_variable(
+        "frame-inhibit-implied-resize",
+        Value::list(vec![Value::symbol("child-frame-border-width")]),
+    );
+    crate::emacs_core::frame::builtin_modify_frame_parameters(
+        &mut ctx,
+        &[
+            child_val,
+            Value::list(vec![Value::cons(
+                Value::symbol("child-frame-border-width"),
+                Value::fixnum(14),
+            )]),
+        ],
+    )
+    .expect("inhibited grow child-frame-border-width");
+    assert_eq!(outer_size(&mut ctx), (212, 163));
+    ctx.set_variable("frame-inhibit-implied-resize", Value::NIL);
+
+    // Clearing to nil falls back to internal-border-width (2), shrinking by 24px each axis.
+    crate::emacs_core::frame::builtin_modify_frame_parameters(
+        &mut ctx,
+        &[
+            child_val,
+            Value::list(vec![Value::cons(
+                Value::symbol("child-frame-border-width"),
+                Value::NIL,
+            )]),
+        ],
+    )
+    .expect("clear child-frame-border-width");
+    assert_eq!(outer_size(&mut ctx), (188, 139));
+    assert_eq!(
+        ctx.frame_manager()
+            .get(child_id)
+            .unwrap()
+            .internal_border_width(),
+        2
+    );
+
+    // Invalid GUI values signal `"Invalid child frame border width"` without mutating.
+    for invalid in [Value::fixnum(-1), Value::symbol("foo")] {
+        let err = crate::emacs_core::frame::builtin_modify_frame_parameters(
+            &mut ctx,
+            &[
+                child_val,
+                Value::list(vec![Value::cons(
+                    Value::symbol("child-frame-border-width"),
+                    invalid,
+                )]),
+            ],
+        )
+        .expect_err("invalid child-frame-border-width must signal");
+        let sig = err.as_signal().expect("signal error");
+        assert_eq!(sig.symbol_name(), "error");
+        assert_eq!(
+            sig.data,
+            vec![Value::string("Invalid child frame border width"), invalid]
+        );
+    }
+    assert_eq!(outer_size(&mut ctx), (188, 139));
+}
