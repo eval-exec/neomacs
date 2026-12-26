@@ -2198,11 +2198,11 @@ pub fn delete_terminal_noelisp_for_disconnect(
             if graphical_ids.is_empty() {
                 return Ok(Value::NIL);
             }
-            if !has_other_live && eval.shutdown_phase == ShutdownPhase::Running {
-                let _ = eval.shutdown_with_hooks(shutdown_if_last);
-            }
             for terminal_id in graphical_ids {
                 let _ = delete_terminal_owned(eval, terminal_id, DeleteTerminalMode::Noelisp)?;
+            }
+            if !has_other_live && eval.shutdown_phase == ShutdownPhase::Running {
+                return eval.shutdown_with_hooks(shutdown_if_last);
             }
             Ok(Value::NIL)
         }
