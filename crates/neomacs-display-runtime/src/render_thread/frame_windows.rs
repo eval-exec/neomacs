@@ -1327,7 +1327,7 @@ pub(super) enum FocusWindowOutcome {
 }
 
 pub(super) use super::native_visibility::{
-    NativeVisibilityEffects, NativeVisibilityObservation, NativeWindowVisibility,
+    NativeVisibilityEffects, NativeVisibilityObservation, NativeWindowVisibility, RestoreRefresh,
     SetVisibilityOutcome,
 };
 
@@ -2910,13 +2910,18 @@ impl GuiFrameWindowState {
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
         fullscreen_context: FullscreenObservationContext,
+        refresh: RestoreRefresh,
     ) {
+        if !refresh.needs_surface_refresh() {
+            return;
+        }
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
             native.mark_surface_needs_configure();
             native.observe_and_publish_fullscreen(comms, emacs_frame_id, fullscreen_context);
-            if self
-                .visibility
-                .allows_position_publication(native.window.is_minimized())
+            if refresh.publishes_position()
+                && self
+                    .visibility
+                    .allows_position_publication(native.window.is_minimized())
             {
                 native.observe_and_publish_outer_position_with_notify(
                     comms,
@@ -3398,7 +3403,7 @@ impl GuiFrameWindowState {
             NativeVisibilityEffects {
                 iconify_transition: None,
                 scheduler_visible: Some(self.visibility.is_scheduler_visible()),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             }
         }
     }

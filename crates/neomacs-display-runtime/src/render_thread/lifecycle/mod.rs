@@ -440,14 +440,12 @@ impl RenderApp {
                         presentation_policy.post_configure_reveal(visibility),
                     );
                     let primary_sched_id = self.frame_windows.primary_event_frame_id();
-                    let primary_sched_visible = self
-                        .frame_windows
-                        .primary_window()
-                        .is_none_or(|ws| ws.visibility.is_scheduler_visible());
-                    let _ = self.frame_coordinator.set_visible(
-                        super::frame_sched::NativeWindowId(primary_sched_id),
-                        primary_sched_visible,
-                    );
+                    if let Some(ws) = self.frame_windows.primary_window() {
+                        let _ = self.frame_coordinator.set_visible(
+                            super::frame_sched::NativeWindowId(primary_sched_id),
+                            ws.visibility.is_scheduler_visible(),
+                        );
+                    }
                     neomacs_display_protocol::startup_timeline::record(
                         neomacs_display_protocol::startup_timeline::StartupMilestone::NativeWindowCreated,
                     );

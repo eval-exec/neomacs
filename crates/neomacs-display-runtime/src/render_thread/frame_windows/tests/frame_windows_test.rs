@@ -2107,7 +2107,7 @@ fn primary_visibility_survives_pending_identity_adoption_and_detachment() {
             effects: NativeVisibilityEffects {
                 iconify_transition: None,
                 scheduler_visible: Some(false),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             },
         }
     );

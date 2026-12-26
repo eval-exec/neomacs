@@ -52,7 +52,7 @@ fn reconcile_observation_restores_iconified_window_across_platforms() {
         NativeVisibilityEffects {
             iconify_transition: Some(WindowIconifyTransition::Iconified),
             scheduler_visible: Some(false),
-            refresh_surface_and_geometry: false,
+            restore_refresh: RestoreRefresh::None,
         }
     );
 
@@ -80,7 +80,7 @@ fn reconcile_observation_restores_iconified_window_across_platforms() {
         NativeVisibilityEffects {
             iconify_transition: Some(WindowIconifyTransition::Deiconified),
             scheduler_visible: Some(true),
-            refresh_surface_and_geometry: true,
+            restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
         }
     );
 
@@ -108,7 +108,10 @@ fn reconcile_observation_handles_non_activating_restore_wayland_and_win32_moved(
         Some(WindowIconifyTransition::Deiconified)
     );
     assert_eq!(effects.scheduler_visible, Some(true));
-    assert!(effects.refresh_surface_and_geometry);
+    assert_eq!(
+        effects.restore_refresh,
+        RestoreRefresh::SurfaceFullscreenAndPosition
+    );
 
     // macOS / X11 un-occluded restore without focus.
     let (vis, effects) =
@@ -148,7 +151,10 @@ fn reconcile_observation_handles_non_activating_restore_wayland_and_win32_moved(
         Some(WindowIconifyTransition::Deiconified)
     );
     assert_eq!(effects.scheduler_visible, Some(true));
-    assert!(effects.refresh_surface_and_geometry);
+    assert_eq!(
+        effects.restore_refresh,
+        RestoreRefresh::SurfaceFullscreenAndPosition
+    );
 
     // Wayland / tiling WM that ignores set_minimized(true): user input recovers.
     let pending = NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck);
@@ -176,14 +182,16 @@ fn reconcile_observation_handles_non_activating_restore_wayland_and_win32_moved(
         NativeVisibilityEffects {
             iconify_transition: Some(WindowIconifyTransition::Iconified),
             scheduler_visible: Some(false),
-            refresh_surface_and_geometry: false,
+            restore_refresh: RestoreRefresh::None,
         }
     );
 
     // Unfocused Win32 programmatic minimize (`PendingMinimizeAck` with no
     // FocusChanged(false)): WM_WINDOWPOSCHANGED -> Moved(-32000, -32000) with
     // `is_minimized == Some(true)` confirms minimize, then passive restore
-    // Moved(x, y) with `is_minimized == Some(false)` restores visibility.
+    // Moved(x, y) with `is_minimized == Some(false)` restores visibility while
+    // leaving outer-position publication to `WindowEvent::Moved` so a restore
+    // to a changed coordinate still fires `move-frame-functions`.
     let pending = NativeWindowVisibility::from_requested(WindowVisibility::Iconified);
     let (vis, effects) =
         pending.reconcile_observation(NativeVisibilityObservation::PositionChanged {
@@ -210,9 +218,15 @@ fn reconcile_observation_handles_non_activating_restore_wayland_and_win32_moved(
     });
     assert_eq!(vis, NativeWindowVisibility::Visible);
     assert_eq!(
-        effects.iconify_transition,
-        Some(WindowIconifyTransition::Deiconified)
+        effects,
+        NativeVisibilityEffects {
+            iconify_transition: Some(WindowIconifyTransition::Deiconified),
+            scheduler_visible: Some(true),
+            restore_refresh: RestoreRefresh::SurfaceAndFullscreenOnly,
+        }
     );
+    assert!(effects.restore_refresh.needs_surface_refresh());
+    assert!(!effects.restore_refresh.publishes_position());
 
     // Explicitly invisible (`make-frame-invisible`) frames never transition.
     for obs in [
@@ -249,7 +263,7 @@ fn programmatic_requests_preserve_confirmed_iconify_and_drive_scheduler_and_rest
         NativeVisibilityEffects {
             iconify_transition: None,
             scheduler_visible: Some(false),
-            refresh_surface_and_geometry: false,
+            restore_refresh: RestoreRefresh::None,
         }
     );
 
@@ -274,7 +288,7 @@ fn programmatic_requests_preserve_confirmed_iconify_and_drive_scheduler_and_rest
             NativeVisibilityEffects {
                 iconify_transition: None,
                 scheduler_visible: Some(true),
-                refresh_surface_and_geometry: true,
+                restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
             }
         );
     }
@@ -297,7 +311,7 @@ fn reconcile_adoption_seeds_scheduler_and_republishes_pre_adoption_minimize_once
             NativeVisibilityEffects {
                 iconify_transition: Some(WindowIconifyTransition::Iconified),
                 scheduler_visible: Some(false),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             },
         )
     );
@@ -308,7 +322,7 @@ fn reconcile_adoption_seeds_scheduler_and_republishes_pre_adoption_minimize_once
             NativeVisibilityEffects {
                 iconify_transition: Some(WindowIconifyTransition::Iconified),
                 scheduler_visible: Some(false),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             },
         )
     );
@@ -320,7 +334,7 @@ fn reconcile_adoption_seeds_scheduler_and_republishes_pre_adoption_minimize_once
             NativeVisibilityEffects {
                 iconify_transition: Some(WindowIconifyTransition::Iconified),
                 scheduler_visible: Some(false),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             },
         )
     );
@@ -332,7 +346,7 @@ fn reconcile_adoption_seeds_scheduler_and_republishes_pre_adoption_minimize_once
             NativeVisibilityEffects {
                 iconify_transition: None,
                 scheduler_visible: Some(false),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             },
         )
     );
@@ -343,7 +357,7 @@ fn reconcile_adoption_seeds_scheduler_and_republishes_pre_adoption_minimize_once
             NativeVisibilityEffects {
                 iconify_transition: None,
                 scheduler_visible: Some(true),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             },
         )
     );
@@ -354,7 +368,7 @@ fn reconcile_adoption_seeds_scheduler_and_republishes_pre_adoption_minimize_once
             NativeVisibilityEffects {
                 iconify_transition: None,
                 scheduler_visible: Some(false),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             },
         )
     );

@@ -73,6 +73,33 @@ impl NativeVisibilityObservation {
     }
 }
 
+/// Surface and geometry refresh required when a frame becomes visible again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum RestoreRefresh {
+    /// No surface reconfiguration or geometry refresh needed.
+    #[default]
+    None,
+    /// Reconfigure swapchain, mark dirty, and re-observe fullscreen, but leave
+    /// outer-position publication to the caller (e.g. `WindowEvent::Moved`,
+    /// which immediately publishes the move with its own `WindowMoveNotify` so
+    /// `move-frame-functions` is not shadowed by a prior `PositionOnly` sync).
+    SurfaceAndFullscreenOnly,
+    /// Reconfigure swapchain, mark dirty, re-observe fullscreen, and publish
+    /// the real outer position (`PositionOnly`) for restores that do not carry
+    /// a `WindowEvent::Moved` payload.
+    SurfaceFullscreenAndPosition,
+}
+
+impl RestoreRefresh {
+    pub(super) const fn needs_surface_refresh(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub(super) const fn publishes_position(self) -> bool {
+        matches!(self, Self::SurfaceFullscreenAndPosition)
+    }
+}
+
 /// Side effects that the render thread must apply atomically after a
 /// [`NativeWindowVisibility`] state transition.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,22 +108,21 @@ pub(super) struct NativeVisibilityEffects {
     pub iconify_transition: Option<WindowIconifyTransition>,
     /// Update `FrameCoordinator::set_visible` to this eligibility when `Some`.
     pub scheduler_visible: Option<bool>,
-    /// Reconfigure the wgpu surface, mark the frame dirty, and re-synchronize
-    /// real outer position / fullscreen state (when returning to visible).
-    pub refresh_surface_and_geometry: bool,
+    /// Swapchain reconfiguration and post-restore geometry synchronization.
+    pub restore_refresh: RestoreRefresh,
 }
 
 impl NativeVisibilityEffects {
     pub(super) const NONE: Self = Self {
         iconify_transition: None,
         scheduler_visible: None,
-        refresh_surface_and_geometry: false,
+        restore_refresh: RestoreRefresh::None,
     };
 
     pub(super) const fn is_empty(self) -> bool {
         self.iconify_transition.is_none()
             && self.scheduler_visible.is_none()
-            && !self.refresh_surface_and_geometry
+            && !self.restore_refresh.needs_surface_refresh()
     }
 }
 
@@ -173,7 +199,7 @@ impl NativeWindowVisibility {
                 NativeVisibilityEffects {
                     iconify_transition: None,
                     scheduler_visible: Some(false),
-                    refresh_surface_and_geometry: false,
+                    restore_refresh: RestoreRefresh::None,
                 },
             ),
             (Self::Invisible, WindowVisibility::Iconified) => (
@@ -185,7 +211,7 @@ impl NativeWindowVisibility {
                 NativeVisibilityEffects {
                     iconify_transition: None,
                     scheduler_visible: Some(false),
-                    refresh_surface_and_geometry: false,
+                    restore_refresh: RestoreRefresh::None,
                 },
             ),
             (Self::Iconified(_), WindowVisibility::Invisible) => {
@@ -196,7 +222,7 @@ impl NativeWindowVisibility {
                 NativeVisibilityEffects {
                     iconify_transition: None,
                     scheduler_visible: Some(true),
-                    refresh_surface_and_geometry: true,
+                    restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
                 },
             ),
         }
@@ -249,7 +275,7 @@ impl NativeWindowVisibility {
             NativeVisibilityEffects {
                 iconify_transition: transition,
                 scheduler_visible: Some(next.is_scheduler_visible()),
-                refresh_surface_and_geometry: false,
+                restore_refresh: RestoreRefresh::None,
             },
         )
     }
@@ -275,7 +301,7 @@ impl NativeWindowVisibility {
                         NativeVisibilityEffects {
                             iconify_transition: Some(WindowIconifyTransition::Iconified),
                             scheduler_visible: Some(false),
-                            refresh_surface_and_geometry: false,
+                            restore_refresh: RestoreRefresh::None,
                         },
                     )
                 } else {
@@ -289,7 +315,7 @@ impl NativeWindowVisibility {
                         NativeVisibilityEffects {
                             iconify_transition: Some(WindowIconifyTransition::Iconified),
                             scheduler_visible: Some(false),
-                            refresh_surface_and_geometry: false,
+                            restore_refresh: RestoreRefresh::None,
                         },
                     );
                 }
@@ -300,7 +326,7 @@ impl NativeWindowVisibility {
                         NativeVisibilityEffects {
                             iconify_transition: Some(WindowIconifyTransition::Iconified),
                             scheduler_visible: Some(false),
-                            refresh_surface_and_geometry: false,
+                            restore_refresh: RestoreRefresh::None,
                         },
                     ),
                     NativeVisibilityObservation::FocusChanged { focused: true, .. }
@@ -309,7 +335,7 @@ impl NativeWindowVisibility {
                         NativeVisibilityEffects {
                             iconify_transition: Some(WindowIconifyTransition::Deiconified),
                             scheduler_visible: Some(true),
-                            refresh_surface_and_geometry: true,
+                            restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
                         },
                     ),
                     NativeVisibilityObservation::OccludedChanged {
@@ -331,6 +357,20 @@ impl NativeWindowVisibility {
                     );
                 }
                 match observation {
+                    NativeVisibilityObservation::PositionChanged {
+                        is_minimized: Some(false),
+                    } => (
+                        Self::Visible,
+                        NativeVisibilityEffects {
+                            iconify_transition: Some(WindowIconifyTransition::Deiconified),
+                            scheduler_visible: Some(true),
+                            // Leave outer-position publication to the caller
+                            // (`WindowEvent::Moved`) so a restore to a changed
+                            // coordinate still fires `move-frame-functions`
+                            // instead of being shadowed by `PositionOnly`.
+                            restore_refresh: RestoreRefresh::SurfaceAndFullscreenOnly,
+                        },
+                    ),
                     NativeVisibilityObservation::FocusChanged { focused: true, .. }
                     | NativeVisibilityObservation::UserInput { .. }
                     | NativeVisibilityObservation::OccludedChanged {
@@ -340,9 +380,6 @@ impl NativeWindowVisibility {
                         non_empty: true,
                         is_minimized: Some(false),
                     }
-                    | NativeVisibilityObservation::PositionChanged {
-                        is_minimized: Some(false),
-                    }
                     | NativeVisibilityObservation::RedrawRequested {
                         is_minimized: Some(false),
                     } => (
@@ -350,7 +387,7 @@ impl NativeWindowVisibility {
                         NativeVisibilityEffects {
                             iconify_transition: Some(WindowIconifyTransition::Deiconified),
                             scheduler_visible: Some(true),
-                            refresh_surface_and_geometry: true,
+                            restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
                         },
                     ),
                     NativeVisibilityObservation::FocusChanged { focused: false, .. }

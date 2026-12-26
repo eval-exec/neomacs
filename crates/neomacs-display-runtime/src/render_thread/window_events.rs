@@ -174,16 +174,17 @@ impl RenderApp {
         if effects.is_empty() {
             return;
         }
-        if effects.refresh_surface_and_geometry
+        if effects.restore_refresh.needs_surface_refresh()
             && let Some(ws) = self.frame_windows.get_mut(emacs_frame_id)
         {
             ws.refresh_surface_and_geometry_after_restore(
                 &self.comms,
                 emacs_frame_id,
                 fullscreen_context,
+                effects.restore_refresh,
             );
         }
-        let mut request_redraw = effects.refresh_surface_and_geometry;
+        let mut request_redraw = effects.restore_refresh.needs_surface_refresh();
         if let Some(visible) = effects.scheduler_visible {
             let action = self
                 .frame_coordinator
