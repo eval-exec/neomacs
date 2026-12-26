@@ -5,7 +5,7 @@
 ;; `emacs -Q --batch' and prints what it printed.
 
 ;;; probe: a01b-op141
-(print (condition-case e (with-temp-buffer (let ((b (current-buffer))) (list (eq b (funcall (make-byte-code '() "\141\300\207" [nil] 1 ))) ))) (error (list 'err e))))
+(print (condition-case e (with-temp-buffer (let ((orig (current-buffer)) (other (get-buffer-create "neovm--bc-other"))) (eq orig (funcall (make-byte-code '() "\141\300\161\210\051\160\207" (vector other) 3))))) (error (list 'err e))))
 
 ;;; probe: a01-intp
 (progn (fset 'interactive-p (lambda () 'cell)) (print (condition-case e (funcall (make-byte-code '() "\164\207" [] 1)) (error (list 'err e)))))
