@@ -4622,6 +4622,8 @@ dependencies = [
  "neovm-value",
  "network-interface",
  "num_enum",
+ "objc2",
+ "objc2-foundation",
  "os_pipe",
  "pkg-config",
  "polling",

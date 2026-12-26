@@ -1415,6 +1415,7 @@ Primitive	syntax-class-to-char	World	World	None	None
 Primitive	syntax-table	World	World	None	None
 Primitive	syntax-table-p	World	World	None	None
 Primitive	system-groups	World	World	None	None
+Primitive	system-move-file-to-trash	World	World	None	None
 Primitive	system-name	World	World	None	None
 Primitive	system-users	World	World	None	None
 Primitive	tab-bar-height	World	World	None	None

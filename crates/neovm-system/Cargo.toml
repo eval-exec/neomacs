@@ -57,6 +57,11 @@ x509-parser.workspace = true
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 network-interface.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# `system-move-file-to-trash` (GNU src/nsfns.m:2574).
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["NSDictionary", "NSFileManager"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 

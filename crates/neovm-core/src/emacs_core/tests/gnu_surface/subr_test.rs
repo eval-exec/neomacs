@@ -821,6 +821,16 @@ const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[
                               a GNU/Linux build, where with_ns=no)",
         },
     },
+    DeclaredHere {
+        name: "system-move-file-to-trash",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:2574",
+            gnu_defsubr: "src/nsfns.m:4323",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
 ];
 #[cfg(not(target_os = "macos"))]
 const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[];

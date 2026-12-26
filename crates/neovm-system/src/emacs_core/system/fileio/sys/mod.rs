@@ -24,6 +24,14 @@ std::cfg_select! {
 }
 
 std::cfg_select! {
+    target_os = "macos" => {
+        mod apple_trash;
+        pub(super) use apple_trash::move_to_trash;
+    }
+    _ => {}
+}
+
+std::cfg_select! {
     windows => {
         use neovm_value::system_vocab::file_names::dostounix_filename_bytes;
 
