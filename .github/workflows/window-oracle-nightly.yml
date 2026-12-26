@@ -3,7 +3,7 @@ name: window-oracle-nightly
 # Deep generative window-tree parity run against a LIVE GNU Emacs.
 #
 # `test-suite.yml` runs the oracle corpus in snapshot mode (expect vs neomacs, GNU never
-# invoked) and shards it 20 ways to stay fast. That is the right trade for a
+# invoked) and shards it 10 ways to stay fast. That is the right trade for a
 # per-commit gate, but it means the generative property
 # (`oracle_prop_window_tree_survives_random_operation_sequences`) only ever runs
 # at ORACLE_PROP_CASES depth, which catches gross regressions and little else.

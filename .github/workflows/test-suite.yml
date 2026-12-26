@@ -228,7 +228,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all') && ((needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success')) }}
     # The core shards spawn GNU directly in their parity tests, so they need
     # the pinned oracle. Depending on the warming job also means they restore
-    # its cached build instead of compiling Emacs twenty times in parallel.
+    # its cached build instead of compiling Emacs ten times in parallel.
     needs: [neomacs-test-runtime, neomacs-workspace-test-archive, gnu-emacs-oracle]
     uses: ./.github/workflows/nextest-shards.yml
     with:
