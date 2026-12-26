@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::num::NonZeroU32;
+use std::num::{NonZeroI32, NonZeroU32};
 use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
@@ -97,6 +97,103 @@ pub enum HistoryAction {
     Back,
     Forward,
     Reload,
+    /// Navigate to a non-zero offset relative to the current back-forward
+    /// list entry (`-1` = back, `+1` = forward, `-2` = two steps back, etc.).
+    /// Zero is unrepresentable here because offset 0 is [`Self::Reload`].
+    GoToRelative(NonZeroI32),
+}
+
+/// One entry in a WebView's back-forward navigation history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebHistoryItem {
+    pub title: String,
+    pub uri: String,
+}
+
+/// Snapshot of a WebView's back-forward navigation history matching GNU
+/// `xwidget-webkit-back-forward-list`:
+/// - `back[0]` is relative index `-1`, `back[1]` is `-2`, ...
+/// - `current` is relative index `0`
+/// - `forward[0]` is relative index `+1`, `forward[1]` is `+2`, ...
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebHistorySnapshot {
+    pub back: Vec<WebHistoryItem>,
+    pub current: Option<WebHistoryItem>,
+    pub forward: Vec<WebHistoryItem>,
+}
+
+impl WebHistorySnapshot {
+    /// Whether `rel_pos` refers to an existing entry in this snapshot.
+    #[must_use]
+    pub fn contains_relative(&self, rel_pos: NonZeroI32) -> bool {
+        let raw = rel_pos.get();
+        if raw < 0 {
+            let index = raw.unsigned_abs().saturating_sub(1) as usize;
+            index < self.back.len()
+        } else {
+            let index = (raw as usize).saturating_sub(1);
+            index < self.forward.len()
+        }
+    }
+}
+
+/// Finite additive zoom delta (e.g. `+0.1` or `-0.1`).
+///
+/// Non-finite (`NaN`/`inf`) values are unrepresentable; `-0.0` is normalized
+/// to `+0.0` so `Eq` over bit representation is sound.
+#[derive(Clone, Copy, Debug)]
+pub struct ZoomDelta(f64);
+
+impl ZoomDelta {
+    #[must_use]
+    pub fn new(delta: f64) -> Option<Self> {
+        if !delta.is_finite() {
+            return None;
+        }
+        Some(Self(if delta == 0.0 { 0.0 } else { delta }))
+    }
+
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl PartialEq for ZoomDelta {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+}
+
+impl Eq for ZoomDelta {}
+
+bitflags::bitflags! {
+    /// Backend-neutral incremental-search options for `xwidget-webkit-search`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct WebFindOptions: u8 {
+        const CASE_INSENSITIVE = 1 << 0;
+        const BACKWARDS = 1 << 1;
+        const WRAP_AROUND = 1 << 2;
+    }
+}
+
+/// One incremental-search operation on a WebView.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FindAction {
+    Search {
+        query: String,
+        options: WebFindOptions,
+    },
+    Next,
+    Previous,
+    Finish,
+}
+
+/// One programmatic key press+release dispatched via `xwidget-perform-lispy-event`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SyntheticKeyPress {
+    pub key_value: u32,
+    pub modifiers: WebViewModifiers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,6 +438,25 @@ pub enum WebViewCommand {
         id: WebViewId,
         action: HistoryAction,
     },
+    StopLoading {
+        id: WebViewId,
+    },
+    AdjustZoom {
+        id: WebViewId,
+        delta: ZoomDelta,
+    },
+    Find {
+        id: WebViewId,
+        action: FindAction,
+    },
+    SetCookieStorageFile {
+        id: WebViewId,
+        path: PathBuf,
+    },
+    SyntheticKeyPress {
+        id: WebViewId,
+        key: SyntheticKeyPress,
+    },
     EvaluateScript(ScriptRequest),
     Focus {
         id: WebViewId,
@@ -357,6 +473,11 @@ impl WebViewCommand {
             | Self::SetModelSize { id, .. }
             | Self::Navigate { id, .. }
             | Self::History { id, .. }
+            | Self::StopLoading { id }
+            | Self::AdjustZoom { id, .. }
+            | Self::Find { id, .. }
+            | Self::SetCookieStorageFile { id, .. }
+            | Self::SyntheticKeyPress { id, .. }
             | Self::Focus { id, .. } => *id,
             Self::EvaluateScript(request) => request.view,
         }
@@ -468,6 +589,11 @@ pub enum WebViewEvent {
         generation: WebViewGeneration,
         focused: bool,
     },
+    HistoryChanged {
+        id: WebViewId,
+        generation: WebViewGeneration,
+        history: WebHistorySnapshot,
+    },
 }
 
 impl WebViewEvent {
@@ -490,7 +616,8 @@ impl WebViewEvent {
             | Self::LoadChanged { id, generation, .. }
             | Self::LoadFinished { id, generation, .. }
             | Self::ProcessFailed { id, generation, .. }
-            | Self::FocusChanged { id, generation, .. } => (*id, *generation),
+            | Self::FocusChanged { id, generation, .. }
+            | Self::HistoryChanged { id, generation, .. } => (*id, *generation),
             Self::ScriptFinished {
                 view, generation, ..
             } => (*view, *generation),

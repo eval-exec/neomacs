@@ -34,6 +34,7 @@ struct FakePlatform {
 enum FakeUpdate {
     ModelSize(WebContentSize),
     Navigation(NavigationTarget),
+    CookieStorageFile(std::path::PathBuf),
 }
 
 #[derive(Debug)]
@@ -125,7 +126,15 @@ impl Platform for FakePlatform {
             crate::backend::PlatformUpdate::Navigation(target) => {
                 self.updates.push(FakeUpdate::Navigation(target.clone()));
             }
+            crate::backend::PlatformUpdate::SetCookieStorageFile(path) => {
+                self.updates
+                    .push(FakeUpdate::CookieStorageFile(path.to_path_buf()));
+            }
             crate::backend::PlatformUpdate::History(_)
+            | crate::backend::PlatformUpdate::StopLoading
+            | crate::backend::PlatformUpdate::AdjustZoom(_)
+            | crate::backend::PlatformUpdate::Find(_)
+            | crate::backend::PlatformUpdate::SyntheticKeyPress(_)
             | crate::backend::PlatformUpdate::EvaluateScript(_)
             | crate::backend::PlatformUpdate::Focus(_) => {}
         }
@@ -785,4 +794,92 @@ fn related_view_waits_for_its_parent_generation_to_be_ready() {
     assert_eq!(system.state(parent), Some(WebViewState::Ready));
     assert_eq!(system.state(child), Some(WebViewState::Creating));
     assert_eq!(system.platform().creates.len(), 2);
+}
+
+#[test]
+fn cookie_storage_file_converges_when_queued_before_ready() {
+    let id = WebViewId::new(40);
+    let mut platform = FakePlatform {
+        asynchronous: true,
+        ..FakePlatform::default()
+    };
+    platform.hosts.insert(HostWindowId::new(1));
+    let mut system = WebViewSystemImpl::new(platform);
+    system.command(WebViewCommand::Create(create(id))).unwrap();
+    assert_eq!(system.state(id), Some(WebViewState::Creating));
+
+    let cookie_file = std::path::PathBuf::from("/tmp/neomacs-cookies.txt");
+    system
+        .command(WebViewCommand::SetCookieStorageFile {
+            id,
+            path: cookie_file.clone(),
+        })
+        .expect("cookie storage file may be set before view reaches Ready");
+    assert!(system.platform().updates.is_empty());
+
+    system
+        .platform_mut()
+        .complete(id, WebViewGeneration::new(1));
+    system.service();
+    assert_eq!(system.state(id), Some(WebViewState::Ready));
+    assert_eq!(
+        system.platform().updates,
+        vec![FakeUpdate::CookieStorageFile(cookie_file)]
+    );
+}
+
+#[test]
+fn zoom_delta_history_snapshot_and_js_helpers_enforce_invariants() {
+    use std::num::NonZeroI32;
+
+    use crate::backend::{build_js_synthetic_key, build_js_window_find};
+    use crate::{SyntheticKeyPress, WebFindOptions, WebHistoryItem, WebHistorySnapshot, ZoomDelta};
+
+    assert_eq!(ZoomDelta::new(f64::NAN), None);
+    assert_eq!(ZoomDelta::new(f64::INFINITY), None);
+    assert_eq!(ZoomDelta::new(f64::NEG_INFINITY), None);
+    assert_eq!(ZoomDelta::new(-0.0), ZoomDelta::new(0.0));
+    assert_eq!(ZoomDelta::new(0.1).unwrap().get(), 0.1);
+
+    let history = WebHistorySnapshot {
+        back: vec![WebHistoryItem {
+            title: "Prev".to_owned(),
+            uri: "https://prev.example".to_owned(),
+        }],
+        current: Some(WebHistoryItem {
+            title: "Now".to_owned(),
+            uri: "https://now.example".to_owned(),
+        }),
+        forward: vec![
+            WebHistoryItem {
+                title: "Next1".to_owned(),
+                uri: "https://next1.example".to_owned(),
+            },
+            WebHistoryItem {
+                title: "Next2".to_owned(),
+                uri: "https://next2.example".to_owned(),
+            },
+        ],
+    };
+    assert!(history.contains_relative(NonZeroI32::new(-1).unwrap()));
+    assert!(!history.contains_relative(NonZeroI32::new(-2).unwrap()));
+    assert!(history.contains_relative(NonZeroI32::new(1).unwrap()));
+    assert!(history.contains_relative(NonZeroI32::new(2).unwrap()));
+    assert!(!history.contains_relative(NonZeroI32::new(3).unwrap()));
+
+    let find_js = build_js_window_find(
+        "he\"llo",
+        WebFindOptions::CASE_INSENSITIVE | WebFindOptions::WRAP_AROUND,
+        None,
+    );
+    assert_eq!(find_js, r#"window.find("he\"llo", false, false, true);"#);
+    let rev_js = build_js_window_find("needle", WebFindOptions::WRAP_AROUND, Some(true));
+    assert_eq!(rev_js, r#"window.find("needle", true, true, true);"#);
+
+    let key_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: b'a' as u32,
+        modifiers: WebViewModifiers::CONTROL,
+    });
+    assert!(key_js.contains(r#"key:"a""#));
+    assert!(key_js.contains("ctrlKey:true"));
 }

@@ -25,21 +25,22 @@ use objc2_foundation::{
     NSString, NSURL, NSURLRequest, NSUTF8StringEncoding, ns_string,
 };
 use objc2_web_kit::{
-    WKContentWorld, WKNavigation, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
-    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKBackForwardListItem, WKContentWorld, WKNavigation, WKNavigationDelegate, WKScriptMessage,
+    WKScriptMessageHandler, WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
+    WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 use super::focus::{
     FOCUS_PROBE, FocusProbe, GNU_XW_SCRIPT, HostEpoch, KEY_DOWN_MESSAGE_HANDLER, KeyDownMessage,
     KeyRoute, focus_transition, key_down_message, route_key,
 };
-use crate::backend::NavigationMilestone;
+use crate::backend::{NavigationMilestone, build_js_synthetic_key, build_js_window_find};
 use crate::load_state::{NativeNavigation, PageLoadState};
 use crate::{
-    FocusIntent, HistoryAction, HostWindowId, NavigationTarget, ResolvedWebViewPlacement,
-    ScriptError, ScriptRequest, ScriptWorld, WebContentSize, WebProcessFailure, WebValue,
-    WebViewEvent, WebViewGeneration, WebViewId, WebViewPolicy, WebViewWake,
+    FindAction, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
+    ResolvedWebViewPlacement, ScriptError, ScriptRequest, ScriptWorld, SyntheticKeyPress,
+    WebContentSize, WebFindOptions, WebHistoryItem, WebHistorySnapshot, WebProcessFailure,
+    WebValue, WebViewEvent, WebViewGeneration, WebViewId, WebViewPolicy, WebViewWake, ZoomDelta,
 };
 
 /// Run a void-returning Objective-C callback without allowing a Rust panic to
@@ -337,6 +338,43 @@ fn sample_web_view(web: &WKWebView) -> (Option<String>, Option<String>, f64) {
     (title, uri, progress)
 }
 
+fn history_item_from_wk(item: &WKBackForwardListItem) -> WebHistoryItem {
+    let title = unsafe { item.title() }
+        .map(|value| value.to_string())
+        .unwrap_or_default();
+    let uri = unsafe { item.URL().absoluteString() }
+        .map(|value| value.to_string())
+        .unwrap_or_default();
+    WebHistoryItem { title, uri }
+}
+
+/// Snapshot `WKWebView.backForwardList` in GNU's relative-offset order:
+/// `back[0]` is `-1` (most recent back item, so `WKBackForwardList.backList`
+/// is reversed), `current` is `0`, `forward[0]` is `+1`.
+fn snapshot_mac_history(web: &WKWebView) -> WebHistorySnapshot {
+    unsafe {
+        let list = web.backForwardList();
+        let current = list.currentItem().map(|item| history_item_from_wk(&item));
+        let back_array = list.backList();
+        let mut back = Vec::with_capacity(back_array.count());
+        for idx in (0..back_array.count()).rev() {
+            let item = back_array.objectAtIndex(idx);
+            back.push(history_item_from_wk(&item));
+        }
+        let forward_array = list.forwardList();
+        let mut forward = Vec::with_capacity(forward_array.count());
+        for idx in 0..forward_array.count() {
+            let item = forward_array.objectAtIndex(idx);
+            forward.push(history_item_from_wk(&item));
+        }
+        WebHistorySnapshot {
+            back,
+            current,
+            forward,
+        }
+    }
+}
+
 pub(crate) struct EmacsWebViewIvars {
     /// The host view Emacs draws in and winit listens on; key events the
     /// page does not keep are delivered to its `keyDown:`, exactly as GNU
@@ -559,6 +597,8 @@ pub(crate) struct MacWebView {
     attached: Option<HostWindowId>,
     hidden: bool,
     load_state: Rc<RefCell<PageLoadState>>,
+    last_history: WebHistorySnapshot,
+    active_find: Option<(String, WebFindOptions)>,
     focused: bool,
     events: Rc<RefCell<Vec<WebViewEvent>>>,
     wake: WebViewWake,
@@ -649,6 +689,8 @@ impl MacWebView {
             attached: None,
             hidden: true,
             load_state,
+            last_history: WebHistorySnapshot::default(),
+            active_find: None,
             focused: false,
             events,
             wake,
@@ -698,7 +740,7 @@ impl MacWebView {
         Ok(())
     }
 
-    pub(crate) fn history(&self, action: HistoryAction) {
+    pub(crate) fn history(&self, action: HistoryAction) -> Result<(), String> {
         unsafe {
             match action {
                 HistoryAction::Back => {
@@ -710,8 +752,76 @@ impl MacWebView {
                 HistoryAction::Reload => {
                     let _ = self.web.reload();
                 }
+                HistoryAction::GoToRelative(rel_pos) => {
+                    let list = self.web.backForwardList();
+                    let Some(item) = list.itemAtIndex(rel_pos.get() as isize) else {
+                        return Err("There is no item at this index".to_owned());
+                    };
+                    let _ = self.web.goToBackForwardListItem(&item);
+                }
             }
         }
+        Ok(())
+    }
+
+    pub(crate) fn stop_loading(&self) {
+        unsafe {
+            self.web.stopLoading();
+        }
+    }
+
+    pub(crate) fn adjust_zoom(&self, delta: ZoomDelta) {
+        unsafe {
+            let current = self.web.magnification();
+            let next = (current + delta.get()).clamp(0.1, 10.0);
+            self.web.setMagnification(next);
+        }
+    }
+
+    fn eval_fire_and_forget_js(&self, source: &str) {
+        unsafe {
+            let world = WKContentWorld::pageWorld(self.mtm);
+            self.web
+                .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                    &NSString::from_str(source),
+                    None,
+                    &world,
+                    None,
+                );
+        }
+    }
+
+    pub(crate) fn find(&mut self, action: &FindAction) {
+        match action {
+            FindAction::Search { query, options } => {
+                self.active_find = Some((query.clone(), *options));
+                let js = build_js_window_find(query, *options, None);
+                self.eval_fire_and_forget_js(&js);
+            }
+            FindAction::Next => {
+                if let Some((query, options)) = self.active_find.as_ref() {
+                    let js = build_js_window_find(query, *options, Some(false));
+                    self.eval_fire_and_forget_js(&js);
+                }
+            }
+            FindAction::Previous => {
+                if let Some((query, options)) = self.active_find.as_ref() {
+                    let js = build_js_window_find(query, *options, Some(true));
+                    self.eval_fire_and_forget_js(&js);
+                }
+            }
+            FindAction::Finish => {
+                self.active_find = None;
+                self.eval_fire_and_forget_js(
+                    "if (window.getSelection) { window.getSelection().removeAllRanges(); }",
+                );
+            }
+        }
+    }
+
+    pub(crate) fn send_synthetic_key_press(&self, key: SyntheticKeyPress) {
+        let js = build_js_synthetic_key(key);
+        self.eval_fire_and_forget_js(&js);
     }
 
     pub(crate) fn evaluate_script(&self, request: &ScriptRequest) {
@@ -812,6 +922,15 @@ impl MacWebView {
             uri,
             progress,
         ));
+        let history = snapshot_mac_history(&self.web);
+        if history != self.last_history {
+            self.last_history = history.clone();
+            events.push(WebViewEvent::HistoryChanged {
+                id: self.id,
+                generation: self.generation,
+                history,
+            });
+        }
         events
     }
 

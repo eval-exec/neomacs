@@ -1,12 +1,16 @@
+use std::path::Path;
+
 use neomacs_display_protocol::WebViewId;
 
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
 use crate::LoadPhase;
 use crate::{
-    BrowsingRelationship, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
-    ResolvedWebViewPlacement, ScriptRequest, StoragePartition, WebContentSize, WebViewEvent,
-    WebViewFrame, WebViewGeneration, WebViewInput, WebViewPolicy,
+    BrowsingRelationship, FindAction, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
+    ResolvedWebViewPlacement, ScriptRequest, StoragePartition, SyntheticKeyPress, WebContentSize,
+    WebViewEvent, WebViewFrame, WebViewGeneration, WebViewInput, WebViewPolicy, ZoomDelta,
 };
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+use crate::{WebFindOptions, WebViewModifiers};
 
 bitflags::bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +112,11 @@ pub(crate) enum PlatformUpdate<'a> {
     ModelSize(WebContentSize),
     Navigation(&'a NavigationTarget),
     History(HistoryAction),
+    StopLoading,
+    AdjustZoom(ZoomDelta),
+    Find(&'a FindAction),
+    SetCookieStorageFile(&'a Path),
+    SyntheticKeyPress(SyntheticKeyPress),
     EvaluateScript(&'a ScriptRequest),
     Focus(FocusIntent),
 }
@@ -314,4 +323,100 @@ pub(crate) trait Platform {
     fn shutdown_deadline(&self) -> Option<std::time::Instant> {
         None
     }
+}
+
+/// Build a safe JS snippet invoking `window.find(...)` for native-overlay
+/// backends (macOS WKWebView and Windows WebView2) that do not expose
+/// WebKitGTK/WPE's `WebKitFindController`.
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+pub(crate) fn build_js_window_find(
+    query: &str,
+    options: WebFindOptions,
+    override_backwards: Option<bool>,
+) -> String {
+    let encoded_query = serde_json::to_string(query).expect("JSON string encoding cannot fail");
+    let case_sensitive = !options.contains(WebFindOptions::CASE_INSENSITIVE);
+    let backwards =
+        override_backwards.unwrap_or_else(|| options.contains(WebFindOptions::BACKWARDS));
+    let wrap_around = options.contains(WebFindOptions::WRAP_AROUND);
+    format!("window.find({encoded_query}, {case_sensitive}, {backwards}, {wrap_around});")
+}
+
+/// Build a safe JS snippet synthesizing a key event and text/editing action
+/// on the active DOM element for backends without a direct offscreen key
+/// injection API.
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+pub(crate) fn build_js_synthetic_key(key: SyntheticKeyPress) -> String {
+    let (dom_key, insert_text) = match key.key_value {
+        0xff08 => ("Backspace".to_owned(), None),
+        0xff09 => ("Tab".to_owned(), Some("\t".to_owned())),
+        0xff0d | 0xff8d => ("Enter".to_owned(), Some("\n".to_owned())),
+        0xff1b => ("Escape".to_owned(), None),
+        0xff50 => ("Home".to_owned(), None),
+        0xff51 => ("ArrowLeft".to_owned(), None),
+        0xff52 => ("ArrowUp".to_owned(), None),
+        0xff53 => ("ArrowRight".to_owned(), None),
+        0xff54 => ("ArrowDown".to_owned(), None),
+        0xff55 => ("PageUp".to_owned(), None),
+        0xff56 => ("PageDown".to_owned(), None),
+        0xff57 => ("End".to_owned(), None),
+        0xffff => ("Delete".to_owned(), None),
+        code => {
+            let scalar = if (code & 0x0100_0000) != 0 {
+                char::from_u32(code & 0x00ff_ffff)
+            } else {
+                char::from_u32(code)
+            };
+            match scalar {
+                Some(ch) => {
+                    let s = ch.to_string();
+                    let text = (key.modifiers.is_empty()
+                        || key.modifiers == WebViewModifiers::SHIFT)
+                        .then(|| s.clone());
+                    (s, text)
+                }
+                None => ("Unidentified".to_owned(), None),
+            }
+        }
+    };
+    let key_json = serde_json::to_string(&dom_key).expect("JSON string encoding cannot fail");
+    let text_json = match insert_text {
+        Some(text) => serde_json::to_string(&text).expect("JSON string encoding cannot fail"),
+        None => "null".to_owned(),
+    };
+    let ctrl = key.modifiers.contains(WebViewModifiers::CONTROL);
+    let shift = key.modifiers.contains(WebViewModifiers::SHIFT);
+    let alt = key.modifiers.contains(WebViewModifiers::ALT);
+    let meta = key.modifiers.contains(WebViewModifiers::META)
+        || key.modifiers.contains(WebViewModifiers::SUPER);
+    format!(
+        "(function(){{\
+var el=document.activeElement||document.body;\
+if(!el)return;\
+var init={{key:{key_json},ctrlKey:{ctrl},shiftKey:{shift},altKey:{alt},metaKey:{meta},bubbles:true,cancelable:true}};\
+var kd=new KeyboardEvent('keydown',init);\
+var ok=el.dispatchEvent(kd);\
+if(ok){{\
+var txt={text_json};\
+var editable=(el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.isContentEditable);\
+if(editable&&txt!==null&&!{ctrl}&&!{alt}&&!{meta}){{\
+if(el.tagName==='INPUT'||el.tagName==='TEXTAREA'){{\
+var s=el.selectionStart??el.value.length,e=el.selectionEnd??el.value.length;\
+el.value=el.value.slice(0,s)+txt+el.value.slice(e);\
+el.selectionStart=el.selectionEnd=s+txt.length;\
+el.dispatchEvent(new Event('input',{{bubbles:true}}));\
+}}else{{document.execCommand('insertText',false,txt);}}\
+}}else if(editable&&{key_json}==='Backspace'){{\
+if(el.tagName==='INPUT'||el.tagName==='TEXTAREA'){{\
+var s=el.selectionStart??0,e=el.selectionEnd??0;\
+if(s===e&&s>0)s--;\
+el.value=el.value.slice(0,s)+el.value.slice(e);\
+el.selectionStart=el.selectionEnd=s;\
+el.dispatchEvent(new Event('input',{{bubbles:true}}));\
+}}else{{document.execCommand('delete',false,null);}}\
+}}\
+}}\
+el.dispatchEvent(new KeyboardEvent('keyup',init));\
+}})();"
+    )
 }

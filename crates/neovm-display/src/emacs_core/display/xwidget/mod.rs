@@ -26,6 +26,10 @@ use neovm_eval::emacs_core::eval::VariableStore;
 use neovm_eval::emacs_core::eval::keyboard::{
     FrontendLoadPhase, FrontendWebValue, FrontendWebViewEvent,
 };
+#[cfg(feature = "xwidgets")]
+use neovm_eval::emacs_core::eval::xwidget_host::{
+    WebkitHistoryNav, XwidgetFindAction, XwidgetHostRequest, XwidgetSyntheticKey, XwidgetZoomDelta,
+};
 use neovm_value::error::Flow;
 #[cfg(feature = "xwidgets")]
 use neovm_value::error::LispCondition;
@@ -223,6 +227,18 @@ impl XwidgetStateHost for XwidgetState {
                     .retain(|_, callback| callback.view != *id);
                 XwidgetFrontendEffect::None
             }
+            FrontendWebViewEvent::HistoryChanged {
+                id,
+                generation,
+                history,
+            } if self
+                .webkit_state
+                .get(id)
+                .is_some_and(|state| state.generation == *generation) =>
+            {
+                self.set_webkit_history(*id, history.clone());
+                XwidgetFrontendEffect::None
+            }
             FrontendWebViewEvent::Failed { .. }
             | FrontendWebViewEvent::FrameDropped { .. }
             | FrontendWebViewEvent::Closed { .. }
@@ -233,7 +249,8 @@ impl XwidgetStateHost for XwidgetState {
             | FrontendWebViewEvent::LoadChanged { .. }
             | FrontendWebViewEvent::LoadFinished { .. }
             | FrontendWebViewEvent::ScriptFinished { .. }
-            | FrontendWebViewEvent::FocusChanged { .. } => XwidgetFrontendEffect::None,
+            | FrontendWebViewEvent::FocusChanged { .. }
+            | FrontendWebViewEvent::HistoryChanged { .. } => XwidgetFrontendEffect::None,
         }
     }
 }
@@ -781,5 +798,493 @@ mod subr_impls {
             Value::fixnum(xwidget.width as i64),
             Value::fixnum(xwidget.height as i64),
         ]))
+    }
+
+    fn expect_fixnum_i32(value: Value) -> Result<i32, Flow> {
+        let Some(n) = value.as_fixnum() else {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("fixnump"), value],
+            ));
+        };
+        i32::try_from(n).map_err(|_| {
+            signal(
+                LispCondition::ArgsOutOfRange,
+                vec![
+                    value,
+                    Value::fixnum(i32::MIN as i64),
+                    Value::fixnum(i32::MAX as i64),
+                ],
+            )
+        })
+    }
+
+    fn check_optional_window_system_frame(eval: &Context, frame: Value) -> Result<(), Flow> {
+        if frame.is_nil() {
+            return Ok(());
+        }
+        let Some(frame_id) = frame.as_frame_id() else {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("frame-live-p"), frame],
+            ));
+        };
+        let Some(live_frame) = eval.frame_manager().get(crate::window::FrameId(frame_id)) else {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("frame-live-p"), frame],
+            ));
+        };
+        if !live_frame
+            .effective_window_system()
+            .is_some_and(crate::emacs_core::display::gui_window_system_active_value)
+        {
+            return Err(signal(
+                "error",
+                vec![Value::string("Window system frame should be used")],
+            ));
+        }
+        Ok(())
+    }
+
+    /// Look up a GNU `lispy_function_keys` symbol name (`src/keyboard.c:5510`)
+    /// to its X11/WPE keysym value (`0xff00 + offset`, plus `iso-lefttab`).
+    fn lispy_function_keysym(name: &str) -> Option<u32> {
+        const TABLE: &[(&str, u32)] = &[
+            ("backspace", 0xff08),
+            ("tab", 0xff09),
+            ("linefeed", 0xff0a),
+            ("clear", 0xff0b),
+            ("return", 0xff0d),
+            ("pause", 0xff13),
+            ("escape", 0xff1b),
+            ("kanji", 0xff21),
+            ("muhenkan", 0xff22),
+            ("henkan", 0xff23),
+            ("romaji", 0xff24),
+            ("hiragana", 0xff25),
+            ("katakana", 0xff26),
+            ("hiragana-katakana", 0xff27),
+            ("zenkaku", 0xff28),
+            ("hankaku", 0xff29),
+            ("zenkaku-hankaku", 0xff2a),
+            ("touroku", 0xff2b),
+            ("massyo", 0xff2c),
+            ("kana-lock", 0xff2d),
+            ("kana-shift", 0xff2e),
+            ("eisu-shift", 0xff2f),
+            ("eisu-toggle", 0xff30),
+            ("home", 0xff50),
+            ("left", 0xff51),
+            ("up", 0xff52),
+            ("right", 0xff53),
+            ("down", 0xff54),
+            ("prior", 0xff55),
+            ("next", 0xff56),
+            ("end", 0xff57),
+            ("begin", 0xff58),
+            ("select", 0xff60),
+            ("print", 0xff61),
+            ("execute", 0xff62),
+            ("insert", 0xff63),
+            ("undo", 0xff65),
+            ("redo", 0xff66),
+            ("menu", 0xff67),
+            ("find", 0xff68),
+            ("cancel", 0xff69),
+            ("help", 0xff6a),
+            ("break", 0xff6b),
+            ("backtab", 0xff74),
+            ("kp-numlock", 0xff7f),
+            ("kp-space", 0xff80),
+            ("kp-tab", 0xff89),
+            ("kp-enter", 0xff8d),
+            ("kp-f1", 0xff91),
+            ("kp-f2", 0xff92),
+            ("kp-f3", 0xff93),
+            ("kp-f4", 0xff94),
+            ("kp-home", 0xff95),
+            ("kp-left", 0xff96),
+            ("kp-up", 0xff97),
+            ("kp-right", 0xff98),
+            ("kp-down", 0xff99),
+            ("kp-prior", 0xff9a),
+            ("kp-next", 0xff9b),
+            ("kp-end", 0xff9c),
+            ("kp-begin", 0xff9d),
+            ("kp-insert", 0xff9e),
+            ("kp-delete", 0xff9f),
+            ("kp-multiply", 0xffaa),
+            ("kp-add", 0xffab),
+            ("kp-separator", 0xffac),
+            ("kp-subtract", 0xffad),
+            ("kp-decimal", 0xffae),
+            ("kp-divide", 0xffaf),
+            ("kp-0", 0xffb0),
+            ("kp-1", 0xffb1),
+            ("kp-2", 0xffb2),
+            ("kp-3", 0xffb3),
+            ("kp-4", 0xffb4),
+            ("kp-5", 0xffb5),
+            ("kp-6", 0xffb6),
+            ("kp-7", 0xffb7),
+            ("kp-8", 0xffb8),
+            ("kp-9", 0xffb9),
+            ("kp-equal", 0xffbd),
+            ("f1", 0xffbe),
+            ("f2", 0xffbf),
+            ("f3", 0xffc0),
+            ("f4", 0xffc1),
+            ("f5", 0xffc2),
+            ("f6", 0xffc3),
+            ("f7", 0xffc4),
+            ("f8", 0xffc5),
+            ("f9", 0xffc6),
+            ("f10", 0xffc7),
+            ("f11", 0xffc8),
+            ("f12", 0xffc9),
+            ("f13", 0xffca),
+            ("f14", 0xffcb),
+            ("f15", 0xffcc),
+            ("f16", 0xffcd),
+            ("f17", 0xffce),
+            ("f18", 0xffcf),
+            ("f19", 0xffd0),
+            ("f20", 0xffd1),
+            ("f21", 0xffd2),
+            ("f22", 0xffd3),
+            ("f23", 0xffd4),
+            ("f24", 0xffd5),
+            ("f25", 0xffd6),
+            ("f26", 0xffd7),
+            ("f27", 0xffd8),
+            ("f28", 0xffd9),
+            ("f29", 0xffda),
+            ("f30", 0xffdb),
+            ("f31", 0xffdc),
+            ("f32", 0xffdd),
+            ("f33", 0xffde),
+            ("f34", 0xffdf),
+            ("f35", 0xffe0),
+            ("delete", 0xffff),
+            ("iso-lefttab", 0xfe20),
+        ];
+        TABLE
+            .iter()
+            .find_map(|(entry, keysym)| (*entry == name).then_some(*keysym))
+    }
+
+    fn decode_lispy_event(event: Value) -> Option<XwidgetSyntheticKey> {
+        use neovm_value::keyboard_pure::{
+            KEY_CHAR_ALT, KEY_CHAR_CODE_MASK, KEY_CHAR_CTRL, KEY_CHAR_HYPER, KEY_CHAR_META,
+            KEY_CHAR_SHIFT, KEY_CHAR_SUPER,
+        };
+
+        if let Some(code) = event.as_fixnum()
+            && (0..=i32::MAX as i64).contains(&code)
+        {
+            let mut shift = (code & KEY_CHAR_SHIFT) != 0;
+            let mut control = (code & KEY_CHAR_CTRL) != 0;
+            let alt = (code & KEY_CHAR_ALT) != 0;
+            let meta = (code & KEY_CHAR_META) != 0;
+            let super_key = (code & KEY_CHAR_SUPER) != 0 || (code & KEY_CHAR_HYPER) != 0;
+            let base = (code & KEY_CHAR_CODE_MASK) as u32;
+            let key_value = match base {
+                0x09 => 0xff09, // Tab
+                0x0a => 0xff0a, // Linefeed
+                0x0d => 0xff0d, // Return
+                0x1b => 0xff1b, // Escape
+                0x7f => 0xff08, // DEL -> Backspace
+                1..=26 => {
+                    control = true;
+                    base + 0x60
+                }
+                0..=31 => {
+                    control = true;
+                    base + b'@' as u32
+                }
+                32..=126 => {
+                    if (b'A' as u32..=b'Z' as u32).contains(&base) {
+                        shift = true;
+                    }
+                    base
+                }
+                scalar if char::from_u32(scalar).is_some() => 0x0100_0000 | scalar,
+                _ => return None,
+            };
+            return Some(XwidgetSyntheticKey {
+                key_value,
+                shift,
+                control,
+                alt,
+                meta,
+                super_key,
+            });
+        }
+
+        if let Some(mut name) = event.as_symbol_name(neovm_value::tagged::SymbolMode::Bare) {
+            let mut shift = false;
+            let mut control = false;
+            let mut alt = false;
+            let mut meta = false;
+            let mut super_key = false;
+            loop {
+                if let Some(rest) = name.strip_prefix("C-") {
+                    control = true;
+                    name = rest;
+                } else if let Some(rest) = name.strip_prefix("M-") {
+                    meta = true;
+                    name = rest;
+                } else if let Some(rest) = name.strip_prefix("S-") {
+                    shift = true;
+                    name = rest;
+                } else if let Some(rest) = name.strip_prefix("A-") {
+                    alt = true;
+                    name = rest;
+                } else if let Some(rest) = name.strip_prefix("s-") {
+                    super_key = true;
+                    name = rest;
+                } else if let Some(rest) = name.strip_prefix("H-") {
+                    super_key = true;
+                    name = rest;
+                } else {
+                    break;
+                }
+            }
+            let key_value = lispy_function_keysym(name)?;
+            return Some(XwidgetSyntheticKey {
+                key_value,
+                shift,
+                control,
+                alt,
+                meta,
+                super_key,
+            });
+        }
+
+        None
+    }
+
+    pub(super) fn perform_lispy_event(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-perform-lispy-event", &args, 2, 3)?;
+        let value = expect_live_xwidget(args[0])?;
+        let frame = args.get(2).copied().unwrap_or(Value::NIL);
+        check_optional_window_system_frame(eval, frame)?;
+        let Some(key) = decode_lispy_event(args[1]) else {
+            return Ok(Value::NIL);
+        };
+        let id = value.as_xwidget().unwrap().webview_id;
+        eval.xwidget_host(XwidgetHostRequest::PerformLispyEvent { id: id.get(), key })?;
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn goto_history(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-goto-history", &args, 2, 2)?;
+        let value = expect_live_webkit_xwidget(args[0])?;
+        let rel_pos = expect_fixnum_i32(args[1])?;
+        let id = value.as_xwidget().unwrap().webview_id;
+        let nav = match std::num::NonZeroI32::new(rel_pos) {
+            None => WebkitHistoryNav::Reload,
+            Some(offset) => {
+                let exists = eval
+                    .xwidgets()
+                    .webkit_history(id)
+                    .is_some_and(|history| history.contains_relative(offset));
+                if !exists {
+                    return Err(signal(
+                        "error",
+                        vec![Value::string("There is no item at this index")],
+                    ));
+                }
+                WebkitHistoryNav::Relative(offset)
+            }
+        };
+        eval.xwidget_host(XwidgetHostRequest::GotoWebkitHistory { id: id.get(), nav })?;
+        eval.xwidgets_mut().set_webkit_load_progress(id, 0.0);
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn zoom(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-zoom", &args, 2, 2)?;
+        let value = expect_live_webkit_xwidget(args[0])?;
+        if let Some(factor) = args[1].as_float()
+            && let Some(delta) = XwidgetZoomDelta::new(factor)
+        {
+            let id = value.as_xwidget().unwrap().webview_id;
+            eval.xwidget_host(XwidgetHostRequest::ZoomWebkit {
+                id: id.get(),
+                delta,
+            })?;
+        }
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn search(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-search", &args, 2, 5)?;
+        let query = expect_string(args[0])?;
+        let value = expect_live_webkit_xwidget(args[1])?;
+        let case_insensitive = !args.get(2).copied().unwrap_or(Value::NIL).is_nil();
+        let backwards = !args.get(3).copied().unwrap_or(Value::NIL).is_nil();
+        let wrap_around = !args.get(4).copied().unwrap_or(Value::NIL).is_nil();
+        let query_text = String::from_utf8_lossy(query.as_bytes()).into_owned();
+        let id = value.as_xwidget().unwrap().webview_id;
+        eval.xwidgets_mut()
+            .set_webkit_active_search(id, Some(query_text.clone()));
+        eval.xwidget_host(XwidgetHostRequest::FindWebkit {
+            id: id.get(),
+            action: XwidgetFindAction::Search {
+                query: query_text,
+                case_insensitive,
+                backwards,
+                wrap_around,
+            },
+        })?;
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn next_result(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-next-result", &args, 1, 1)?;
+        let value = expect_live_webkit_xwidget(args[0])?;
+        let id = value.as_xwidget().unwrap().webview_id;
+        if !eval.xwidgets().webkit_has_active_search(id) {
+            return Err(signal(
+                "error",
+                vec![Value::string("Widget has no ongoing search operation")],
+            ));
+        }
+        eval.xwidget_host(XwidgetHostRequest::FindWebkit {
+            id: id.get(),
+            action: XwidgetFindAction::Next,
+        })?;
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn previous_result(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-previous-result", &args, 1, 1)?;
+        let value = expect_live_webkit_xwidget(args[0])?;
+        let id = value.as_xwidget().unwrap().webview_id;
+        if !eval.xwidgets().webkit_has_active_search(id) {
+            return Err(signal(
+                "error",
+                vec![Value::string("Widget has no ongoing search operation")],
+            ));
+        }
+        eval.xwidget_host(XwidgetHostRequest::FindWebkit {
+            id: id.get(),
+            action: XwidgetFindAction::Previous,
+        })?;
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn finish_search(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-finish-search", &args, 1, 1)?;
+        let value = expect_live_webkit_xwidget(args[0])?;
+        let id = value.as_xwidget().unwrap().webview_id;
+        if !eval.xwidgets().webkit_has_active_search(id) {
+            return Err(signal(
+                "error",
+                vec![Value::string("Widget has no ongoing search operation")],
+            ));
+        }
+        eval.xwidgets_mut().set_webkit_active_search(id, None);
+        eval.xwidget_host(XwidgetHostRequest::FindWebkit {
+            id: id.get(),
+            action: XwidgetFindAction::Finish,
+        })?;
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn load_html(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-load-html", &args, 2, 3)?;
+        let value = expect_live_xwidget(args[0])?;
+        let text = expect_string(args[1])?;
+        let base_uri = match args.get(2).copied().filter(|arg| !arg.is_nil()) {
+            None => LispString::from_utf8("about:blank"),
+            Some(arg) => expect_string(arg)?,
+        };
+        let value = expect_live_webkit_xwidget(value)?;
+        let id = value.as_xwidget().unwrap().webview_id;
+        eval.xwidget_host(XwidgetHostRequest::LoadWebkitHtml {
+            id: id.get(),
+            html: text.as_bytes().to_vec(),
+            html_multibyte: text.is_multibyte(),
+            base_uri: base_uri.as_bytes().to_vec(),
+            base_uri_multibyte: base_uri.is_multibyte(),
+        })?;
+        eval.xwidgets_mut().set_webkit_load_progress(id, 0.0);
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn back_forward_list(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-back-forward-list", &args, 1, 2)?;
+        let limit: usize = match args.get(1).copied().filter(|arg| !arg.is_nil()) {
+            None => 50,
+            Some(arg) => expect_wholenump(&arg)? as usize,
+        };
+        let value = expect_live_webkit_xwidget(args[0])?;
+        let id = value.as_xwidget().unwrap().webview_id;
+        let Some(history) = eval.xwidgets().webkit_history(id) else {
+            return Ok(Value::list(vec![Value::NIL, Value::NIL, Value::NIL]));
+        };
+        let back = Value::list(
+            history
+                .back
+                .iter()
+                .take(limit)
+                .enumerate()
+                .map(|(idx, item)| {
+                    Value::list(vec![
+                        Value::fixnum(-((idx + 1) as i64)),
+                        Value::string(&item.title),
+                        Value::string(&item.uri),
+                    ])
+                })
+                .collect(),
+        );
+        let here = match &history.current {
+            Some(item) => Value::list(vec![
+                Value::fixnum(0),
+                Value::string(&item.title),
+                Value::string(&item.uri),
+            ]),
+            None => Value::NIL,
+        };
+        let forward = Value::list(
+            history
+                .forward
+                .iter()
+                .take(limit)
+                .enumerate()
+                .map(|(idx, item)| {
+                    Value::list(vec![
+                        Value::fixnum((idx + 1) as i64),
+                        Value::string(&item.title),
+                        Value::string(&item.uri),
+                    ])
+                })
+                .collect(),
+        );
+        Ok(Value::list(vec![back, here, forward]))
+    }
+
+    pub(super) fn set_cookie_storage_file(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-set-cookie-storage-file", &args, 2, 2)?;
+        let value = expect_live_webkit_xwidget(args[0])?;
+        let file = expect_string(args[1])?;
+        let id = value.as_xwidget().unwrap().webview_id;
+        eval.xwidget_host(XwidgetHostRequest::SetWebkitCookieStorageFile {
+            id: id.get(),
+            file: file.as_bytes().to_vec(),
+            file_multibyte: file.is_multibyte(),
+        })?;
+        Ok(Value::NIL)
+    }
+
+    pub(super) fn stop_loading(eval: &mut Context, args: &[Value]) -> EvalResult {
+        expect_args_range("xwidget-webkit-stop-loading", &args, 1, 1)?;
+        let value = expect_live_webkit_xwidget(args[0])?;
+        let id = value.as_xwidget().unwrap().webview_id;
+        eval.xwidget_host(XwidgetHostRequest::StopWebkitLoading { id: id.get() })?;
+        Ok(Value::NIL)
     }
 }

@@ -203,8 +203,10 @@ use neomacs_layout_engine::font_backend::{DriverChosenOpen, QueryOpening};
 use neomacs_layout_engine::gui_chrome::compact_bar_mode_enabled;
 use neomacs_video_model::{PlaybackAction, VideoOpenRequest};
 use neomacs_webview::{
-    BrowsingRelationship, NavigationTarget, ScriptRequest, ScriptRequestId, ScriptWorld,
-    StoragePartition, WebContentSize, WebProfileId, WebViewCommand, WebViewCreate, WebViewPolicy,
+    BrowsingRelationship, FindAction, HistoryAction, NavigationTarget, ScriptRequest,
+    ScriptRequestId, ScriptWorld, StoragePartition, SyntheticKeyPress, WebContentSize,
+    WebFindOptions, WebProfileId, WebViewCommand, WebViewCreate, WebViewModifiers, WebViewPolicy,
+    ZoomDelta,
 };
 use neovm_core::emacs_core::eval::{GraphicalConnectionEstablisher, OpenedGraphicalConnection};
 
@@ -4272,6 +4274,157 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 target: NavigationTarget::Uri(url),
             })),
             "failed to queue WebView xwidget navigation",
+        )
+    }
+
+    fn load_webkit_xwidget_html(
+        &self,
+        id: WebViewId,
+        html: LispString,
+        base_uri: LispString,
+    ) -> Result<(), String> {
+        let contents = String::from_utf8_lossy(html.as_bytes()).into_owned();
+        let base_uri = String::from_utf8_lossy(base_uri.as_bytes()).into_owned();
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::WebView(WebViewCommand::Navigate {
+                id,
+                target: NavigationTarget::Html {
+                    contents,
+                    base_uri: Some(base_uri),
+                },
+            })),
+            "failed to queue WebView xwidget HTML load",
+        )
+    }
+
+    fn goto_webkit_xwidget_history(
+        &self,
+        id: WebViewId,
+        nav: neovm_core::emacs_core::eval::xwidget_host::WebkitHistoryNav,
+    ) -> Result<(), String> {
+        let action = match nav {
+            neovm_core::emacs_core::eval::xwidget_host::WebkitHistoryNav::Reload => {
+                HistoryAction::Reload
+            }
+            neovm_core::emacs_core::eval::xwidget_host::WebkitHistoryNav::Relative(rel_pos) => {
+                HistoryAction::GoToRelative(rel_pos)
+            }
+        };
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::WebView(WebViewCommand::History {
+                id,
+                action,
+            })),
+            "failed to queue WebView xwidget history navigation",
+        )
+    }
+
+    fn zoom_webkit_xwidget(
+        &self,
+        id: WebViewId,
+        delta: neovm_core::emacs_core::eval::xwidget_host::XwidgetZoomDelta,
+    ) -> Result<(), String> {
+        let Some(delta) = ZoomDelta::new(delta.get()) else {
+            return Ok(());
+        };
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::WebView(WebViewCommand::AdjustZoom {
+                id,
+                delta,
+            })),
+            "failed to queue WebView xwidget zoom",
+        )
+    }
+
+    fn stop_webkit_xwidget_loading(&self, id: WebViewId) -> Result<(), String> {
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::WebView(WebViewCommand::StopLoading { id })),
+            "failed to queue WebView xwidget stop loading",
+        )
+    }
+
+    fn find_webkit_xwidget(
+        &self,
+        id: WebViewId,
+        action: neovm_core::emacs_core::eval::xwidget_host::XwidgetFindAction,
+    ) -> Result<(), String> {
+        let action = match action {
+            neovm_core::emacs_core::eval::xwidget_host::XwidgetFindAction::Search {
+                query,
+                case_insensitive,
+                backwards,
+                wrap_around,
+            } => {
+                let mut options = WebFindOptions::empty();
+                if case_insensitive {
+                    options |= WebFindOptions::CASE_INSENSITIVE;
+                }
+                if backwards {
+                    options |= WebFindOptions::BACKWARDS;
+                }
+                if wrap_around {
+                    options |= WebFindOptions::WRAP_AROUND;
+                }
+                FindAction::Search { query, options }
+            }
+            neovm_core::emacs_core::eval::xwidget_host::XwidgetFindAction::Next => FindAction::Next,
+            neovm_core::emacs_core::eval::xwidget_host::XwidgetFindAction::Previous => {
+                FindAction::Previous
+            }
+            neovm_core::emacs_core::eval::xwidget_host::XwidgetFindAction::Finish => {
+                FindAction::Finish
+            }
+        };
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::WebView(WebViewCommand::Find { id, action })),
+            "failed to queue WebView xwidget search",
+        )
+    }
+
+    fn set_webkit_xwidget_cookie_storage_file(
+        &self,
+        id: WebViewId,
+        file: LispString,
+    ) -> Result<(), String> {
+        let path = std::path::PathBuf::from(String::from_utf8_lossy(file.as_bytes()).into_owned());
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::WebView(
+                WebViewCommand::SetCookieStorageFile { id, path },
+            )),
+            "failed to queue WebView xwidget cookie storage file",
+        )
+    }
+
+    fn perform_xwidget_lispy_event(
+        &self,
+        id: WebViewId,
+        key: neovm_core::emacs_core::eval::xwidget_host::XwidgetSyntheticKey,
+    ) -> Result<(), String> {
+        let mut modifiers = WebViewModifiers::empty();
+        if key.shift {
+            modifiers |= WebViewModifiers::SHIFT;
+        }
+        if key.control {
+            modifiers |= WebViewModifiers::CONTROL;
+        }
+        if key.alt {
+            modifiers |= WebViewModifiers::ALT;
+        }
+        if key.meta {
+            modifiers |= WebViewModifiers::META;
+        }
+        if key.super_key {
+            modifiers |= WebViewModifiers::SUPER;
+        }
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::WebView(WebViewCommand::SyntheticKeyPress {
+                id,
+                key: SyntheticKeyPress {
+                    key_value: key.key_value,
+                    modifiers,
+                },
+            })),
+            "failed to queue WebView xwidget lispy event",
         )
     }
 

@@ -523,6 +523,13 @@ const DECLARED_HERE_AND_NOT_BY_THE_REFERENCE_GNU: &[DeclaredHere] = &[
         },
     },
     DeclaredHere {
+        name: "xwidget-perform-lispy-event",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3961",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
         name: "xwidget-plist",
         why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
             gnu_defsubr: "src/xwidget.c:3958",
@@ -586,6 +593,13 @@ const DECLARED_HERE_AND_NOT_BY_THE_REFERENCE_GNU: &[DeclaredHere] = &[
         },
     },
     DeclaredHere {
+        name: "xwidget-webkit-back-forward-list",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3971",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
         name: "xwidget-webkit-execute-script",
         why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
             gnu_defsubr: "src/xwidget.c:3952",
@@ -600,9 +614,65 @@ const DECLARED_HERE_AND_NOT_BY_THE_REFERENCE_GNU: &[DeclaredHere] = &[
         },
     },
     DeclaredHere {
+        name: "xwidget-webkit-finish-search",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3963",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
+        name: "xwidget-webkit-goto-history",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3950",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
         name: "xwidget-webkit-goto-uri",
         why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
             gnu_defsubr: "src/xwidget.c:3949",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
+        name: "xwidget-webkit-load-html",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3970",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
+        name: "xwidget-webkit-next-result",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3964",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
+        name: "xwidget-webkit-previous-result",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3965",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
+        name: "xwidget-webkit-search",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3962",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
+        name: "xwidget-webkit-set-cookie-storage-file",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3967",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
+        name: "xwidget-webkit-stop-loading",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3968",
             gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
         },
     },
@@ -617,6 +687,13 @@ const DECLARED_HERE_AND_NOT_BY_THE_REFERENCE_GNU: &[DeclaredHere] = &[
         name: "xwidget-webkit-uri",
         why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
             gnu_defsubr: "src/xwidget.c:3947",
+            gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
+        },
+    },
+    DeclaredHere {
+        name: "xwidget-webkit-zoom",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/xwidget.c:3951",
             gnu_build_guard: "configure.ac:4455-4507 HAVE_XWIDGETS -- the whole file is XWIDGETS_OBJ",
         },
     },
@@ -962,6 +1039,7 @@ fn every_subr_gnus_c_has_no_defun_for_is_accounted_for() {
         "xwidget-buffer",
         "xwidget-info",
         "xwidget-live-p",
+        "xwidget-perform-lispy-event",
         "xwidget-plist",
         "xwidget-query-on-exit-flag",
         "xwidget-resize",
@@ -971,11 +1049,21 @@ fn every_subr_gnus_c_has_no_defun_for_is_accounted_for() {
         "xwidget-view-model",
         "xwidget-view-p",
         "xwidget-view-window",
+        "xwidget-webkit-back-forward-list",
         "xwidget-webkit-execute-script",
         "xwidget-webkit-estimated-load-progress",
+        "xwidget-webkit-finish-search",
+        "xwidget-webkit-goto-history",
         "xwidget-webkit-goto-uri",
+        "xwidget-webkit-load-html",
+        "xwidget-webkit-next-result",
+        "xwidget-webkit-previous-result",
+        "xwidget-webkit-search",
+        "xwidget-webkit-set-cookie-storage-file",
+        "xwidget-webkit-stop-loading",
         "xwidget-webkit-title",
         "xwidget-webkit-uri",
+        "xwidget-webkit-zoom",
         "xwidgetp",
     ];
     let mut stale = Vec::new();

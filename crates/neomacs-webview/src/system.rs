@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use neomacs_display_protocol::WebViewId;
@@ -10,16 +11,18 @@ use crate::backend::{
 };
 use crate::platform::CurrentPlatform;
 use crate::{
-    BrowsingRelationship, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
-    ResolvedWebViewPlacement, ResolvedWebViewScene, ScriptRequest, WebContentSize, WebViewCommand,
-    WebViewCommandError, WebViewCreate, WebViewEvent, WebViewGeneration, WebViewHost,
-    WebViewInitError, WebViewInput, WebViewInputTarget, WebViewPresentationEffects,
-    WebViewPresentationError, WebViewState, WebViewSystemConfig, WebViewWake,
+    BrowsingRelationship, FindAction, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
+    ResolvedWebViewPlacement, ResolvedWebViewScene, ScriptRequest, SyntheticKeyPress,
+    WebContentSize, WebViewCommand, WebViewCommandError, WebViewCreate, WebViewEvent,
+    WebViewGeneration, WebViewHost, WebViewInitError, WebViewInput, WebViewInputTarget,
+    WebViewPresentationEffects, WebViewPresentationError, WebViewState, WebViewSystemConfig,
+    WebViewWake, ZoomDelta,
 };
 
 #[derive(Clone, Debug)]
 struct DesiredWebView {
     create: WebViewCreate,
+    cookie_storage_file: Option<PathBuf>,
 }
 
 impl DesiredWebView {
@@ -43,10 +46,15 @@ impl DesiredWebView {
         self.create.initial_navigation = Some(navigation);
     }
 
+    fn set_cookie_storage_file(&mut self, path: PathBuf) {
+        self.cookie_storage_file = Some(path);
+    }
+
     fn mutable_state(&self) -> MutableWebViewState {
         MutableWebViewState {
             model_size: self.create.initial_size,
             navigation: self.create.initial_navigation.clone(),
+            cookie_storage_file: self.cookie_storage_file.clone(),
         }
     }
 }
@@ -60,6 +68,7 @@ impl DesiredWebView {
 struct MutableWebViewState {
     model_size: WebContentSize,
     navigation: Option<NavigationTarget>,
+    cookie_storage_file: Option<PathBuf>,
 }
 
 impl MutableWebViewState {
@@ -67,6 +76,7 @@ impl MutableWebViewState {
         Self {
             model_size: request.size(),
             navigation: request.navigation().cloned(),
+            cookie_storage_file: None,
         }
     }
 }
@@ -256,6 +266,13 @@ impl<P: Platform> WebViewSystemImpl<P> {
             WebViewCommand::SetModelSize { id, size } => self.set_size(id, size),
             WebViewCommand::Navigate { id, target } => self.navigate(id, target),
             WebViewCommand::History { id, action } => self.history(id, action),
+            WebViewCommand::StopLoading { id } => self.stop_loading(id),
+            WebViewCommand::AdjustZoom { id, delta } => self.adjust_zoom(id, delta),
+            WebViewCommand::Find { id, action } => self.find(id, action),
+            WebViewCommand::SetCookieStorageFile { id, path } => {
+                self.set_cookie_storage_file(id, path)
+            }
+            WebViewCommand::SyntheticKeyPress { id, key } => self.synthetic_key_press(id, key),
             WebViewCommand::EvaluateScript(request) => self.evaluate_script(request),
             WebViewCommand::Focus { id, intent } => self.focus(id, intent),
         }
@@ -275,7 +292,10 @@ impl<P: Platform> WebViewSystemImpl<P> {
             .saturating_add(1);
         self.generations.insert(id, next);
         let generation = WebViewGeneration::new(next);
-        let desired = DesiredWebView { create };
+        let desired = DesiredWebView {
+            create,
+            cookie_storage_file: None,
+        };
         let request = desired.request(generation);
         let missing = self.missing_prerequisites(&request);
         let lifecycle = if missing.is_empty() {
@@ -434,6 +454,15 @@ impl<P: Platform> WebViewSystemImpl<P> {
                 .update(view, PlatformUpdate::ModelSize(desired.model_size))
                 .map_err(|error| format!("failed to apply latest model size to {id:?}: {error}"))?;
         }
+        if desired.cookie_storage_file != submitted.cookie_storage_file
+            && let Some(path) = desired.cookie_storage_file.as_deref()
+        {
+            self.platform
+                .update(view, PlatformUpdate::SetCookieStorageFile(path))
+                .map_err(|error| {
+                    format!("failed to apply cookie storage file to {id:?}: {error}")
+                })?;
+        }
         if desired.navigation != submitted.navigation
             && let Some(target) = desired.navigation.as_ref()
         {
@@ -509,6 +538,44 @@ impl<P: Platform> WebViewSystemImpl<P> {
 
     fn history(&mut self, id: WebViewId, action: HistoryAction) -> Result<(), WebViewCommandError> {
         self.update_ready(id, PlatformUpdate::History(action))
+    }
+
+    fn stop_loading(&mut self, id: WebViewId) -> Result<(), WebViewCommandError> {
+        self.update_ready(id, PlatformUpdate::StopLoading)
+    }
+
+    fn adjust_zoom(&mut self, id: WebViewId, delta: ZoomDelta) -> Result<(), WebViewCommandError> {
+        self.update_ready(id, PlatformUpdate::AdjustZoom(delta))
+    }
+
+    fn find(&mut self, id: WebViewId, action: FindAction) -> Result<(), WebViewCommandError> {
+        self.update_ready(id, PlatformUpdate::Find(&action))
+    }
+
+    fn set_cookie_storage_file(
+        &mut self,
+        id: WebViewId,
+        path: PathBuf,
+    ) -> Result<(), WebViewCommandError> {
+        let record = self
+            .views
+            .get_mut(&id)
+            .ok_or(WebViewCommandError::UnknownView(id))?;
+        record.desired.set_cookie_storage_file(path.clone());
+        if let Lifecycle::Ready(view) = &mut record.lifecycle {
+            self.platform
+                .update(view, PlatformUpdate::SetCookieStorageFile(&path))
+                .map_err(|error| WebViewCommandError::Backend { id, error })?;
+        }
+        Ok(())
+    }
+
+    fn synthetic_key_press(
+        &mut self,
+        id: WebViewId,
+        key: SyntheticKeyPress,
+    ) -> Result<(), WebViewCommandError> {
+        self.update_ready(id, PlatformUpdate::SyntheticKeyPress(key))
     }
 
     fn evaluate_script(&mut self, request: ScriptRequest) -> Result<(), WebViewCommandError> {

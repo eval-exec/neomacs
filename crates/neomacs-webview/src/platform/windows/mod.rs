@@ -29,13 +29,15 @@ use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
     BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, NavigationMilestone,
-    Platform, PlatformCreateRequest, PlatformPresentation, PlatformUpdate,
+    Platform, PlatformCreateRequest, PlatformPresentation, PlatformUpdate, build_js_synthetic_key,
+    build_js_window_find,
 };
 use crate::{
-    BrowsingRelationship, ButtonState, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
-    PointerButton, ScriptError, ScriptWorld, StoragePartition, WebContentPoint, WebProcessFailure,
-    WebValue, WebViewEvent, WebViewGeneration, WebViewHost, WebViewId, WebViewInput,
-    WebViewModifiers, WebViewScrollDelta, WebViewSystemConfig, WebViewWake,
+    BrowsingRelationship, ButtonState, FindAction, FocusIntent, HistoryAction, HostWindowId,
+    NavigationTarget, PointerButton, ScriptError, ScriptWorld, StoragePartition, SyntheticKeyPress,
+    WebContentPoint, WebFindOptions, WebProcessFailure, WebValue, WebViewEvent, WebViewGeneration,
+    WebViewHost, WebViewId, WebViewInput, WebViewModifiers, WebViewScrollDelta,
+    WebViewSystemConfig, WebViewWake, ZoomDelta,
 };
 
 mod geometry;
@@ -213,6 +215,7 @@ pub(crate) struct WindowsWebView {
     wake: WebViewWake,
     title: String,
     uri: String,
+    active_find: Option<(String, WebFindOptions)>,
     navigation_starting_token: i64,
     navigation_completed_token: i64,
     process_failed_token: i64,
@@ -271,6 +274,7 @@ impl WindowsWebView {
             wake,
             title: String::new(),
             uri: String::new(),
+            active_find: None,
             navigation_starting_token: 0,
             navigation_completed_token: 0,
             process_failed_token: 0,
@@ -291,9 +295,9 @@ impl WindowsWebView {
                 self.core.Navigate(&HSTRING::from(uri))
             },
             NavigationTarget::Html { contents, base_uri } => {
-                if base_uri.is_some() {
+                if base_uri.as_deref().is_some_and(|uri| uri != "about:blank") {
                     return Err(
-                        "WebView2 NavigateToString cannot assign an HTML base URI; use a URI or file target"
+                        "WebView2 NavigateToString cannot assign a custom HTML base URI; use a URI or file target"
                             .to_owned(),
                     );
                 }
@@ -314,9 +318,72 @@ impl WindowsWebView {
                 HistoryAction::Back => self.core.GoBack(),
                 HistoryAction::Forward => self.core.GoForward(),
                 HistoryAction::Reload => self.core.Reload(),
+                HistoryAction::GoToRelative(rel_pos) => match rel_pos.get() {
+                    -1 => self.core.GoBack(),
+                    1 => self.core.GoForward(),
+                    offset => {
+                        let script = format!("window.history.go({offset});");
+                        return self.eval_fire_and_forget_js(&script);
+                    }
+                },
             }
         }
         .map_err(|error| format!("WebView2 history operation failed: {error}"))
+    }
+
+    fn stop_loading(&self) -> Result<(), String> {
+        unsafe { self.core.Stop() }
+            .map_err(|error| format!("WebView2 stop loading failed: {error}"))
+    }
+
+    fn adjust_zoom(&self, delta: ZoomDelta) -> Result<(), String> {
+        let mut current = 1.0_f64;
+        unsafe { self.controller.ZoomFactor(&mut current) }
+            .map_err(|error| format!("WebView2 query zoom factor failed: {error}"))?;
+        let next = (current + delta.get()).clamp(0.1, 10.0);
+        unsafe { self.controller.SetZoomFactor(next) }
+            .map_err(|error| format!("WebView2 set zoom factor failed: {error}"))
+    }
+
+    fn eval_fire_and_forget_js(&self, source: &str) -> Result<(), String> {
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        unsafe { self.core.ExecuteScript(&HSTRING::from(source), &handler) }
+            .map_err(|error| format!("WebView2 script execution failed: {error}"))
+    }
+
+    fn find(&mut self, action: &FindAction) -> Result<(), String> {
+        match action {
+            FindAction::Search { query, options } => {
+                self.active_find = Some((query.clone(), *options));
+                let js = build_js_window_find(query, *options, None);
+                self.eval_fire_and_forget_js(&js)
+            }
+            FindAction::Next => {
+                if let Some((query, options)) = self.active_find.as_ref() {
+                    let js = build_js_window_find(query, *options, Some(false));
+                    return self.eval_fire_and_forget_js(&js);
+                }
+                Ok(())
+            }
+            FindAction::Previous => {
+                if let Some((query, options)) = self.active_find.as_ref() {
+                    let js = build_js_window_find(query, *options, Some(true));
+                    return self.eval_fire_and_forget_js(&js);
+                }
+                Ok(())
+            }
+            FindAction::Finish => {
+                self.active_find = None;
+                self.eval_fire_and_forget_js(
+                    "if (window.getSelection) { window.getSelection().removeAllRanges(); }",
+                )
+            }
+        }
+    }
+
+    fn send_synthetic_key_press(&self, key: SyntheticKeyPress) -> Result<(), String> {
+        let js = build_js_synthetic_key(key);
+        self.eval_fire_and_forget_js(&js)
     }
 
     fn evaluate_script(&self, request: &crate::ScriptRequest) -> Result<(), String> {
@@ -2828,6 +2895,18 @@ impl Platform for WindowsPlatform {
             PlatformUpdate::ModelSize(size) => view.set_model_size(size),
             PlatformUpdate::Navigation(target) => view.update_navigation(target),
             PlatformUpdate::History(action) => view.history(action),
+            PlatformUpdate::StopLoading => view.stop_loading(),
+            PlatformUpdate::AdjustZoom(delta) => view.adjust_zoom(delta),
+            PlatformUpdate::Find(action) => view.find(action),
+            PlatformUpdate::SetCookieStorageFile(path) => {
+                // WebView2 manages cookies inside the profile user data directory.
+                tracing::debug!(
+                    path = %path.display(),
+                    "ignoring custom cookie storage file on Windows WebView2"
+                );
+                Ok(())
+            }
+            PlatformUpdate::SyntheticKeyPress(key) => view.send_synthetic_key_press(key),
             PlatformUpdate::EvaluateScript(request) => view.evaluate_script(request),
             PlatformUpdate::Focus(FocusIntent::Focus) => view.focus(),
             PlatformUpdate::Focus(FocusIntent::Blur) => {
