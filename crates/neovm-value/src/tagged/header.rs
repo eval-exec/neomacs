@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 mod atomic_value;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use atomic_value::AtomicTaggedValue;
+pub(crate) mod module_finalizer;
 #[cfg(feature = "sqlite")]
 pub(crate) mod sqlite_finalizer;
 #[cfg(all(feature = "test-support", feature = "sqlite"))]
@@ -2774,6 +2775,8 @@ pub struct UserPtrObj {
     pub ptr: *mut std::ffi::c_void,
     /// Optional finalizer invoked when the user-ptr is garbage-collected.
     pub finalizer: EmacsFinalizer,
+    /// Execution thread affinity for invoking `finalizer`.
+    pub thread_affinity: ModuleThreadAffinity,
 }
 
 /// Heap-allocated module function for dynamic module API.

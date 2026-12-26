@@ -70,6 +70,10 @@ pub use symbol::function_cell_observer::{
 };
 // B3 root PC2 pub use line (peer 01:3xZ): hidden like install_eval_hooks.
 // The module exists only with the sqlite feature (no-jit graph check).
+pub use tagged::header::module_finalizer::{
+    MainThreadFinalizerDispatcher, MainThreadFinalizerGuard,
+    install_main_thread_finalizer_dispatcher,
+};
 #[doc(hidden)]
 #[cfg(feature = "sqlite")]
 pub use tagged::header::sqlite_finalizer::{SqliteObjFinalizer, install_sqlite_obj_finalizer};

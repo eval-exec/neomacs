@@ -1106,4 +1106,167 @@ mod main_thread_trampoline_tests {
             sig.data
         );
     }
+
+    #[test]
+    fn neomacs_main_thread_modules_is_special_under_lexical_binding() {
+        let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+        assert_eq!(
+            ctx.eval_str("(special-variable-p 'neomacs-main-thread-modules)")
+                .unwrap(),
+            Value::T
+        );
+        assert_eq!(
+            ctx.eval_str("neomacs-main-thread-modules").unwrap(),
+            Value::NIL
+        );
+        // Under lexical-binding: t, `let` must still dynamically bind the
+        // special variable so `symbol-value` and `classify_module_affinity`
+        // observe the scoped override.
+        let scoped = ctx
+            .eval_str(
+                "(eval '(let ((neomacs-main-thread-modules '(\"webkit\"))) (symbol-value 'neomacs-main-thread-modules)) t)",
+            )
+            .unwrap();
+        assert_eq!(scoped, Value::list(vec![Value::string("webkit")]));
+        // Restored after the dynamic `let` exits.
+        assert_eq!(
+            ctx.eval_str("neomacs-main-thread-modules").unwrap(),
+            Value::NIL
+        );
+    }
+
+    #[test]
+    fn main_thread_module_finalizers_dispatch_onto_main_thread_on_gc() {
+        use neovm_value::tagged::header::ModuleFunctionObj;
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::mpsc;
+
+        struct RecordingDispatcher {
+            main_tx: mpsc::Sender<Box<dyn FnOnce() + Send>>,
+            dispatched: Arc<AtomicUsize>,
+        }
+
+        impl neovm_value::MainThreadFinalizerDispatcher for RecordingDispatcher {
+            unsafe fn dispatch_finalizer(
+                &self,
+                finalizer: unsafe extern "C" fn(*mut c_void),
+                data: *mut c_void,
+            ) -> bool {
+                self.dispatched.fetch_add(1, Ordering::SeqCst);
+                let data_addr = data as usize;
+                let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
+                let _ = self.main_tx.send(Box::new(move || {
+                    unsafe { finalizer(data_addr as *mut c_void) };
+                    let _ = done_tx.send(());
+                }));
+                let _ = done_rx.recv();
+                true
+            }
+        }
+
+        let (main_tx, main_rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let (id_tx, id_rx) = mpsc::sync_channel::<ThreadId>(1);
+        let worker = std::thread::spawn(move || {
+            let _ = id_tx.send(std::thread::current().id());
+            while let Ok(job) = main_rx.recv() {
+                job();
+            }
+        });
+        let main_id = id_rx.recv().unwrap();
+        let eval_id = std::thread::current().id();
+        assert_ne!(main_id, eval_id);
+
+        let dispatched = Arc::new(AtomicUsize::new(0));
+        let _guard =
+            neovm_value::install_main_thread_finalizer_dispatcher(Arc::new(RecordingDispatcher {
+                main_tx: main_tx.clone(),
+                dispatched: Arc::clone(&dispatched),
+            }));
+
+        struct FinalizerProbe {
+            expected_thread: ThreadId,
+            ran_on_expected: AtomicBool,
+        }
+
+        unsafe extern "C" fn record_thread_finalizer(data: *mut c_void) {
+            let probe = unsafe { &*(data as *const FinalizerProbe) };
+            probe.ran_on_expected.store(
+                std::thread::current().id() == probe.expected_thread,
+                Ordering::SeqCst,
+            );
+        }
+
+        unsafe extern "C-unwind" fn dummy_subr(
+            _env: *mut emacs_env,
+            _nargs: isize,
+            _args: *mut emacs_value,
+            _data: *mut c_void,
+        ) -> emacs_value {
+            std::ptr::null_mut()
+        }
+
+        let main_uptr_probe = Box::into_raw(Box::new(FinalizerProbe {
+            expected_thread: main_id,
+            ran_on_expected: AtomicBool::new(false),
+        }));
+        let eval_uptr_probe = Box::into_raw(Box::new(FinalizerProbe {
+            expected_thread: eval_id,
+            ran_on_expected: AtomicBool::new(false),
+        }));
+        let main_fn_probe = Box::into_raw(Box::new(FinalizerProbe {
+            expected_thread: main_id,
+            ran_on_expected: AtomicBool::new(false),
+        }));
+
+        let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+        unsafe {
+            neovm_value::tagged::gc::with_tagged_heap(|h| {
+                let _ = h.alloc_user_ptr_with_affinity(
+                    main_uptr_probe as *mut c_void,
+                    Some(record_thread_finalizer),
+                    ModuleThreadAffinity::MainThreadCooperative,
+                );
+                let _ = h.alloc_user_ptr_with_affinity(
+                    eval_uptr_probe as *mut c_void,
+                    Some(record_thread_finalizer),
+                    ModuleThreadAffinity::EvaluatorThread,
+                );
+                let mf = h.alloc_module_function_with_affinity(
+                    0,
+                    0,
+                    dummy_subr as *const c_void,
+                    main_fn_probe as *mut c_void,
+                    Value::NIL,
+                    Value::NIL,
+                    ModuleThreadAffinity::MainThreadCooperative,
+                );
+                let mf_ptr = mf.as_veclike_ptr().unwrap() as *mut ModuleFunctionObj;
+                (*mf_ptr).finalizer = Some(record_thread_finalizer);
+            });
+        }
+
+        ctx.eval_str("(garbage-collect)").expect("gc succeeds");
+
+        let main_uptr_probe = unsafe { Box::from_raw(main_uptr_probe) };
+        let eval_uptr_probe = unsafe { Box::from_raw(eval_uptr_probe) };
+        let main_fn_probe = unsafe { Box::from_raw(main_fn_probe) };
+
+        assert!(
+            main_uptr_probe.ran_on_expected.load(Ordering::SeqCst),
+            "MainThreadCooperative UserPtr finalizer must run on main thread"
+        );
+        assert!(
+            eval_uptr_probe.ran_on_expected.load(Ordering::SeqCst),
+            "EvaluatorThread UserPtr finalizer must run on evaluator thread"
+        );
+        assert!(
+            main_fn_probe.ran_on_expected.load(Ordering::SeqCst),
+            "MainThreadCooperative ModuleFunction finalizer must run on main thread"
+        );
+        assert_eq!(dispatched.load(Ordering::SeqCst), 2);
+
+        drop(_guard);
+        drop(main_tx);
+        worker.join().unwrap();
+    }
 }

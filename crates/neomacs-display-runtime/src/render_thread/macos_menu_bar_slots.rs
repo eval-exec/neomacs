@@ -475,6 +475,8 @@ pub(super) fn wait_for_deep_fill(
     deferred: &mut VecDeque<RenderCommand>,
     backstop: Duration,
 ) -> DeepReply {
+    #[cfg(target_os = "macos")]
+    let _cmd_rx_hold = super::macos_main_thread::CmdRxHoldGuard::enter();
     let deadline = Instant::now() + backstop;
     loop {
         // Commands already queued are classified before the reply is looked

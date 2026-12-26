@@ -35,6 +35,10 @@ pub use neovm_value::logging;
 pub mod symbol;
 #[cfg(not(test))]
 pub use neovm_value::tagged;
+pub use neovm_value::{
+    MainThreadFinalizerDispatcher, MainThreadFinalizerGuard,
+    install_main_thread_finalizer_dispatcher,
+};
 #[cfg(test)]
 #[path = "../core_test_facades/keyboard_pure.rs"]
 pub mod keyboard_pure;
