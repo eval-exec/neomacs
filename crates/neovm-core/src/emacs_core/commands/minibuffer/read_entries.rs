@@ -1292,13 +1292,15 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
                     &shared.edit.buffers,
                     Some(minibuf_id),
                 );
-            Ok(Value::heap_string(
-                super::minibuffer_contents_lisp_string_in_state(
-                    shared.variables(),
-                    &shared.edit.buffers,
-                    preserve_text_properties,
-                )?,
-            ))
+            let contents = super::minibuffer_contents_lisp_string_in_state(
+                shared.variables(),
+                &shared.edit.buffers,
+                preserve_text_properties,
+            )?;
+            // GNU sets `last_minibuf_string` here, before the read's
+            // unwind runs the exit hooks (src/minibuf.c:937-944).
+            shared.record_accepted_minibuffer_string(contents.clone());
+            Ok(Value::heap_string(contents))
         }
         MinibufferCommandOutcome::Aborted(flow) => Err(flow),
     }

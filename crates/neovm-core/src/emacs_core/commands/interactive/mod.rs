@@ -363,6 +363,73 @@ impl InteractiveFileNameKind {
     }
 }
 
+/// How a control letter fills GNU's `visargs[i]`, the value that a `%s` in
+/// a later prompt formats (`Fformat_message (i - 1, visargs + 1)`,
+/// src/callint.c:458-461).
+///
+/// `Fcall_interactively` fills the slot only with one of these conversions
+/// of what the letter just read.  No variant prints its argument.  A letter
+/// without a conversion leaves the slot nil, and the callint.c:760-761
+/// fallback then shows an argument that is already a string.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InteractiveVisibleArg {
+    /// No conversion: `b`, `B`, `d`, `D`, `e`, `f`, `F`, `G`, `i`, `m`,
+    /// `M`, `p`, `P`, `r`, `R`, `s`, `U` without a pending up event, `N`
+    /// from the prefix argument (callint.c:640-659), and `Z` without one
+    /// (callint.c:715-719).
+    Unset,
+    /// `a`, `C`, `S`: the string the letter read and then interned
+    /// (callint.c:466-469, 500-503, 692-694), which is the symbol's name.
+    SymbolName,
+    /// `c`: `char-to-string` (callint.c:496).
+    CharToString,
+    /// `k`, `K`, and `U` with an up event: `key-description`
+    /// (callint.c:547, 577, 602).
+    KeyDescription,
+    /// `n`, and `N` without a prefix argument: `number-to-string`
+    /// (callint.c:646).
+    NumberToString,
+    /// `v`, `x`, `X`, `z`, and `Z` with a prefix argument:
+    /// `last_minibuf_string` (callint.c:700-730), the text the last
+    /// minibuffer read accepted.
+    LastMinibufferString,
+}
+
+impl InteractiveVisibleArg {
+    /// GNU's `visargs[i]` for ARG, computed when the letter has read it,
+    /// as callint.c does.  The conversions signal as their GNU functions
+    /// do: an `n` reader that returns a non-number makes `number-to-string`
+    /// signal.
+    fn visible_value(self, eval: &mut Context, arg: Value) -> EvalResult {
+        let converted = match self {
+            Self::Unset => Value::NIL,
+            Self::SymbolName => {
+                neovm_eval::emacs_core::builtins::misc_pure::builtin_symbol_name_1(eval, arg)?
+            }
+            Self::CharToString => {
+                neovm_eval::emacs_core::builtins::collections::builtin_char_to_string_1(arg)?
+            }
+            Self::KeyDescription => crate::emacs_core::builtins::keymaps::builtin_key_description(
+                &[arg],
+                eval.symbol_mode(),
+            )?,
+            Self::NumberToString => {
+                neovm_eval::emacs_core::builtins::strings::builtin_number_to_string_1(eval, arg)?
+            }
+            Self::LastMinibufferString => eval
+                .last_minibuffer_string()
+                .map_or(Value::NIL, |text| Value::heap_string(text.clone())),
+        };
+        // callint.c:760-761: `if (NILP (visargs[i]) && STRINGP (args[i]))
+        // visargs[i] = args[i];`
+        Ok(if converted.is_nil() && arg.as_lisp_string().is_some() {
+            arg
+        } else {
+            converted
+        })
+    }
+}
+
 impl InteractiveControlLetter {
     fn from_char(letter: char) -> Option<Self> {
         Some(match letter {
@@ -605,11 +672,23 @@ fn interactive_capture_up_event_in_vm_batch_runtime(
     Ok(())
 }
 
-fn interactive_u_arg(context: &mut InteractiveInvocationContext) -> Value {
-    context
-        .take_pending_up_event()
-        .map(|event| Value::vector(vec![event]))
-        .unwrap_or(Value::NIL)
+/// `U`: the up event that a `k` or `K` letter left pending, as a one-event
+/// vector, or nil when there is none (callint.c:597-604).  GNU fills
+/// `visargs` only when there is an event.
+fn interactive_push_u_arg(
+    args: &mut Vec<Value>,
+    context: &mut InteractiveInvocationContext,
+) -> InteractiveVisibleArg {
+    match context.take_pending_up_event() {
+        Some(event) => {
+            args.push(Value::vector(vec![event]));
+            InteractiveVisibleArg::KeyDescription
+        }
+        None => {
+            args.push(Value::NIL);
+            InteractiveVisibleArg::Unset
+        }
+    }
 }
 
 /// Route symbol-value reads through the full GNU lookup path so
@@ -943,7 +1022,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
             let Some(control) = InteractiveControlLetter::from_char(letter) else {
                 return Ok(None);
             };
-            match control {
+            let visible = match control {
                 InteractiveControlLetter::FunctionName | InteractiveControlLetter::Command => {
                     let letter_args = [Value::heap_string(prompt.clone())];
                     super::minibuffer::builtin_read_command_in_runtime(shared, &letter_args)?;
@@ -956,6 +1035,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                             )
                         },
                     )?);
+                    InteractiveVisibleArg::SymbolName
                 }
                 InteractiveControlLetter::ExistingBuffer => {
                     let default = interactive_current_buffer_default(&shared.edit.buffers);
@@ -964,6 +1044,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         shared,
                         &letter_args,
                     )?);
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Buffer => {
                     let default =
@@ -973,6 +1054,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         shared,
                         &letter_args,
                     )?);
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Character => {
                     let letter_args = [Value::heap_string(prompt.clone())];
@@ -989,18 +1071,23 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         )?
                     };
                     args.push(arg);
+                    InteractiveVisibleArg::CharToString
                 }
                 InteractiveControlLetter::Point => {
-                    args.push(interactive_point_arg_in_buffers(&shared.edit.buffers)?)
+                    args.push(interactive_point_arg_in_buffers(&shared.edit.buffers)?);
+                    InteractiveVisibleArg::Unset
                 }
                 control @ (InteractiveControlLetter::DirectoryName
                 | InteractiveControlLetter::ExistingFile
                 | InteractiveControlLetter::File
-                | InteractiveControlLetter::FileWithDirectoryDefault) => args.push(
-                    InteractiveFileNameKind::from_control_letter(control)
-                        .expect("file-name control letter must have a typed reader policy")
-                        .read(shared, Value::heap_string(prompt.clone()))?,
-                ),
+                | InteractiveControlLetter::FileWithDirectoryDefault) => {
+                    args.push(
+                        InteractiveFileNameKind::from_control_letter(control)
+                            .expect("file-name control letter must have a typed reader policy")
+                            .read(shared, Value::heap_string(prompt.clone()))?,
+                    );
+                    InteractiveVisibleArg::Unset
+                }
                 InteractiveControlLetter::InvokingEvent => {
                     if let Some(event) = interactive_next_event_with_parameters_in_state(
                         shared.variables(),
@@ -1009,6 +1096,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         context,
                     ) {
                         args.push(event);
+                        InteractiveVisibleArg::Unset
                     } else {
                         return Err(signal(
                             "error",
@@ -1018,7 +1106,10 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         ));
                     }
                 }
-                InteractiveControlLetter::Ignore => args.push(Value::NIL),
+                InteractiveControlLetter::Ignore => {
+                    args.push(Value::NIL);
+                    InteractiveVisibleArg::Unset
+                }
                 InteractiveControlLetter::KeySequence => {
                     let letter_args = [Value::heap_string(prompt.clone())];
                     let arg = if let Some(arg) =
@@ -1033,6 +1124,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     };
                     interactive_capture_up_event_in_vm_batch_runtime(shared, &arg, context)?;
                     args.push(arg);
+                    InteractiveVisibleArg::KeyDescription
                 }
                 InteractiveControlLetter::KeySequenceVector => {
                     let letter_args = [Value::heap_string(prompt.clone())];
@@ -1050,6 +1142,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     };
                     interactive_capture_up_event_in_vm_batch_runtime(shared, &arg, context)?;
                     args.push(arg);
+                    InteractiveVisibleArg::KeyDescription
                 }
                 InteractiveControlLetter::StringWithInputMethod => {
                     let letter_args = [
@@ -1069,9 +1162,11 @@ fn interactive_args_from_string_code_in_vm_runtime(
                             )
                         },
                     )?);
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Mark => {
-                    args.push(interactive_mark_arg_in_buffers(&shared.edit.buffers)?)
+                    args.push(interactive_mark_arg_in_buffers(&shared.edit.buffers)?);
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::NumberOrPrefix => {
                     let raw = interactive_prefix_raw_arg_in_state(
@@ -1085,8 +1180,10 @@ fn interactive_args_from_string_code_in_vm_runtime(
                             shared,
                             Value::heap_string(prompt.clone()),
                         )?);
+                        InteractiveVisibleArg::NumberToString
                     } else {
                         args.push(Value::fixnum(prefix_numeric_value(&raw)));
+                        InteractiveVisibleArg::Unset
                     }
                 }
                 InteractiveControlLetter::NumericPrefix => {
@@ -1095,7 +1192,8 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         shared.edit.buffers.current_buffer(),
                         &[],
                         kind,
-                    ))
+                    ));
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::RawPrefix => {
                     args.push(interactive_prefix_raw_arg_in_state(
@@ -1103,11 +1201,16 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         shared.edit.buffers.current_buffer(),
                         &[],
                         kind,
-                    ))
+                    ));
+                    InteractiveVisibleArg::Unset
                 }
-                InteractiveControlLetter::Region => args.extend(
-                    interactive_region_args_in_buffers(&shared.edit.buffers, "error")?,
-                ),
+                InteractiveControlLetter::Region => {
+                    args.extend(interactive_region_args_in_buffers(
+                        &shared.edit.buffers,
+                        "error",
+                    )?);
+                    InteractiveVisibleArg::Unset
+                }
                 InteractiveControlLetter::ActiveRegion => {
                     if interactive_use_region_p_in_vm_runtime(shared)? {
                         args.extend(interactive_region_args_in_buffers(
@@ -1118,12 +1221,14 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         args.push(Value::NIL);
                         args.push(Value::NIL);
                     }
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Number => {
                     args.push(read_number_through_the_function_cell(
                         shared,
                         Value::heap_string(prompt.clone()),
                     )?);
+                    InteractiveVisibleArg::NumberToString
                 }
                 InteractiveControlLetter::String => {
                     let letter_args = [Value::heap_string(prompt.clone())];
@@ -1137,6 +1242,7 @@ fn interactive_args_from_string_code_in_vm_runtime(
                             )
                         },
                     )?);
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Symbol => {
                     let letter_args = [Value::heap_string(prompt.clone())];
@@ -1155,14 +1261,21 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     } else {
                         return Ok(None);
                     }
+                    InteractiveVisibleArg::SymbolName
                 }
-                InteractiveControlLetter::Expression => args.push(
-                    interactive_read_expression_arg_in_vm_runtime(shared, prompt)?,
-                ),
-                InteractiveControlLetter::EvalExpression => args.push(
-                    interactive_eval_expression_arg_in_vm_runtime(shared, prompt)?,
-                ),
-                InteractiveControlLetter::UpEvent => args.push(interactive_u_arg(context)),
+                InteractiveControlLetter::Expression => {
+                    args.push(interactive_read_expression_arg_in_vm_runtime(
+                        shared, prompt,
+                    )?);
+                    InteractiveVisibleArg::LastMinibufferString
+                }
+                InteractiveControlLetter::EvalExpression => {
+                    args.push(interactive_eval_expression_arg_in_vm_runtime(
+                        shared, prompt,
+                    )?);
+                    InteractiveVisibleArg::LastMinibufferString
+                }
+                InteractiveControlLetter::UpEvent => interactive_push_u_arg(&mut args, context),
                 InteractiveControlLetter::Variable => {
                     let letter_args = [Value::heap_string(prompt.clone())];
                     super::minibuffer::builtin_read_variable_in_runtime(shared, &letter_args)?;
@@ -1175,12 +1288,14 @@ fn interactive_args_from_string_code_in_vm_runtime(
                             )
                         },
                     )?);
+                    InteractiveVisibleArg::LastMinibufferString
                 }
                 InteractiveControlLetter::CodingSystem => {
                     args.push(super::minibuffer::builtin_read_coding_system(
                         shared,
                         &[Value::heap_string(prompt.clone())],
-                    )?)
+                    )?);
+                    InteractiveVisibleArg::LastMinibufferString
                 }
                 InteractiveControlLetter::CodingSystemWithPrefix => {
                     let raw = interactive_prefix_raw_arg_in_state(
@@ -1191,12 +1306,14 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     );
                     if raw.is_nil() {
                         args.push(Value::NIL);
+                        InteractiveVisibleArg::Unset
                     } else {
                         args.push(interactive_read_coding_system_optional_arg(shared, prompt)?);
+                        InteractiveVisibleArg::LastMinibufferString
                     }
                 }
-            }
-            root_new_interactive_args(shared, &args, &mut visible_args, args_before);
+            };
+            root_new_interactive_args(shared, &args, &mut visible_args, args_before, visible)?;
         }
 
         Ok(Some(args))
@@ -1474,33 +1591,26 @@ fn interactive_prompt_with_visible_args(
     })
 }
 
-fn interactive_visible_arg(value: Value, symbol_mode: SymbolMode) -> Value {
-    if let Some(string) = value.as_lisp_string() {
-        Value::heap_string(string.clone())
-    } else if let Some(name) = value.as_symbol_name(symbol_mode) {
-        Value::string(name)
-    } else if let Some(number) = value.as_fixnum() {
-        Value::string(number.to_string())
-    } else {
-        Value::string(format!("{value}"))
-    }
-}
-
+/// Root the arguments one control letter appended, and append their
+/// `visargs` slots so that `visible_args` stays index-aligned with `args`.
+/// `r` and `R` append two arguments, and GNU leaves both slots nil.
 fn root_new_interactive_args(
     eval: &mut Context,
     args: &[Value],
     visible_args: &mut Vec<Value>,
     args_before: usize,
-) {
-    let symbol_mode = eval.symbol_mode();
+    visible: InteractiveVisibleArg,
+) -> Result<(), Flow> {
     for value in &args[args_before..] {
         eval.push_specpdl_root(*value);
     }
     for value in &args[args_before..] {
-        let visible = interactive_visible_arg(*value, symbol_mode);
-        eval.push_specpdl_root(visible);
-        visible_args.push(visible);
+        let shown = visible.visible_value(eval, *value)?;
+        eval.push_specpdl_root(shown);
+        visible_args.push(shown);
     }
+    debug_assert_eq!(visible_args.len(), args.len());
+    Ok(())
 }
 
 /// GNU `Fcall_interactively` (src/callint.c) signals this with `error`, whose format string goes
@@ -1554,10 +1664,14 @@ fn interactive_args_from_string_code(
             let args_before = args.len();
             let control = InteractiveControlLetter::from_char(letter)
                 .ok_or_else(|| invalid_interactive_control_letter_error(eval, letter))?;
-            match control {
-                InteractiveControlLetter::FunctionName => args.push(
-                    super::minibuffer::builtin_read_command(eval, &[Value::heap_string(prompt)])?,
-                ),
+            let visible = match control {
+                InteractiveControlLetter::FunctionName | InteractiveControlLetter::Command => {
+                    args.push(super::minibuffer::builtin_read_command(
+                        eval,
+                        &[Value::heap_string(prompt)],
+                    )?);
+                    InteractiveVisibleArg::SymbolName
+                }
                 InteractiveControlLetter::ExistingBuffer => {
                     args.push(super::minibuffer::builtin_read_buffer(
                         eval,
@@ -1566,7 +1680,8 @@ fn interactive_args_from_string_code(
                             interactive_current_buffer_default(&eval.edit.buffers),
                             Value::T,
                         ],
-                    )?)
+                    )?);
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Buffer => {
                     let default =
@@ -1574,26 +1689,35 @@ fn interactive_args_from_string_code(
                     args.push(super::minibuffer::builtin_read_buffer(
                         eval,
                         &[Value::heap_string(prompt), default, Value::NIL],
-                    )?)
+                    )?);
+                    InteractiveVisibleArg::Unset
                 }
-                InteractiveControlLetter::Character => args.push(
-                    super::keyboard::builtin_read_char(eval, &[Value::heap_string(prompt)])?,
-                ),
-                InteractiveControlLetter::Command => args.push(
-                    super::minibuffer::builtin_read_command(eval, &[Value::heap_string(prompt)])?,
-                ),
-                InteractiveControlLetter::Point => args.push(interactive_point_arg(eval)?),
+                InteractiveControlLetter::Character => {
+                    args.push(super::keyboard::builtin_read_char(
+                        eval,
+                        &[Value::heap_string(prompt)],
+                    )?);
+                    InteractiveVisibleArg::CharToString
+                }
+                InteractiveControlLetter::Point => {
+                    args.push(interactive_point_arg(eval)?);
+                    InteractiveVisibleArg::Unset
+                }
                 control @ (InteractiveControlLetter::DirectoryName
                 | InteractiveControlLetter::ExistingFile
                 | InteractiveControlLetter::File
-                | InteractiveControlLetter::FileWithDirectoryDefault) => args.push(
-                    InteractiveFileNameKind::from_control_letter(control)
-                        .expect("file-name control letter must have a typed reader policy")
-                        .read(eval, Value::heap_string(prompt))?,
-                ),
+                | InteractiveControlLetter::FileWithDirectoryDefault) => {
+                    args.push(
+                        InteractiveFileNameKind::from_control_letter(control)
+                            .expect("file-name control letter must have a typed reader policy")
+                            .read(eval, Value::heap_string(prompt))?,
+                    );
+                    InteractiveVisibleArg::Unset
+                }
                 InteractiveControlLetter::InvokingEvent => {
                     if let Some(event) = interactive_next_event_with_parameters(eval, context) {
                         args.push(event);
+                        InteractiveVisibleArg::Unset
                     } else {
                         return Err(signal(
                             "error",
@@ -1603,7 +1727,10 @@ fn interactive_args_from_string_code(
                         ));
                     }
                 }
-                InteractiveControlLetter::Ignore => args.push(Value::NIL),
+                InteractiveControlLetter::Ignore => {
+                    args.push(Value::NIL);
+                    InteractiveVisibleArg::Unset
+                }
                 InteractiveControlLetter::KeySequence => {
                     let arg = super::keyboard::builtin_read_key_sequence(
                         eval,
@@ -1611,6 +1738,7 @@ fn interactive_args_from_string_code(
                     )?;
                     interactive_capture_up_event_in_eval(eval, &arg, context)?;
                     args.push(arg);
+                    InteractiveVisibleArg::KeyDescription
                 }
                 InteractiveControlLetter::KeySequenceVector => {
                     let arg = super::keyboard::builtin_read_key_sequence_vector(
@@ -1619,11 +1747,19 @@ fn interactive_args_from_string_code(
                     )?;
                     interactive_capture_up_event_in_eval(eval, &arg, context)?;
                     args.push(arg);
+                    InteractiveVisibleArg::KeyDescription
                 }
-                InteractiveControlLetter::StringWithInputMethod => args.push(
-                    super::minibuffer::builtin_read_string(eval, &[Value::heap_string(prompt)])?,
-                ),
-                InteractiveControlLetter::Mark => args.push(interactive_mark_arg(eval)?),
+                InteractiveControlLetter::StringWithInputMethod => {
+                    args.push(super::minibuffer::builtin_read_string(
+                        eval,
+                        &[Value::heap_string(prompt)],
+                    )?);
+                    InteractiveVisibleArg::Unset
+                }
+                InteractiveControlLetter::Mark => {
+                    args.push(interactive_mark_arg(eval)?);
+                    InteractiveVisibleArg::Unset
+                }
                 InteractiveControlLetter::NumberOrPrefix => {
                     let raw = interactive_prefix_raw_arg(eval, kind);
                     if raw.is_nil() {
@@ -1631,18 +1767,23 @@ fn interactive_args_from_string_code(
                             eval,
                             Value::heap_string(prompt),
                         )?);
+                        InteractiveVisibleArg::NumberToString
                     } else {
                         args.push(Value::fixnum(prefix_numeric_value(&raw)));
+                        InteractiveVisibleArg::Unset
                     }
                 }
                 InteractiveControlLetter::NumericPrefix => {
-                    args.push(interactive_prefix_numeric_arg(eval, kind))
+                    args.push(interactive_prefix_numeric_arg(eval, kind));
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::RawPrefix => {
-                    args.push(interactive_prefix_raw_arg(eval, kind))
+                    args.push(interactive_prefix_raw_arg(eval, kind));
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Region => {
-                    args.extend(interactive_region_args(eval, "error")?)
+                    args.extend(interactive_region_args(eval, "error")?);
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::ActiveRegion => {
                     let use_region = eval
@@ -1654,6 +1795,7 @@ fn interactive_args_from_string_code(
                         args.push(Value::NIL);
                         args.push(Value::NIL);
                     }
+                    InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Symbol => {
                     let sym_name = super::minibuffer::builtin_read_string(
@@ -1665,40 +1807,58 @@ fn interactive_args_from_string_code(
                     } else {
                         return Ok(None);
                     }
+                    InteractiveVisibleArg::SymbolName
                 }
-                InteractiveControlLetter::String => args.push(
-                    super::minibuffer::builtin_read_string(eval, &[Value::heap_string(prompt)])?,
-                ),
-                InteractiveControlLetter::Number => args.push(
-                    read_number_through_the_function_cell(eval, Value::heap_string(prompt))?,
-                ),
+                InteractiveControlLetter::String => {
+                    args.push(super::minibuffer::builtin_read_string(
+                        eval,
+                        &[Value::heap_string(prompt)],
+                    )?);
+                    InteractiveVisibleArg::Unset
+                }
+                InteractiveControlLetter::Number => {
+                    args.push(read_number_through_the_function_cell(
+                        eval,
+                        Value::heap_string(prompt),
+                    )?);
+                    InteractiveVisibleArg::NumberToString
+                }
                 InteractiveControlLetter::Expression => {
-                    args.push(interactive_read_expression_arg(eval, prompt)?)
+                    args.push(interactive_read_expression_arg(eval, prompt)?);
+                    InteractiveVisibleArg::LastMinibufferString
                 }
                 InteractiveControlLetter::EvalExpression => {
                     let expr_value = interactive_read_expression_arg(eval, prompt)?;
                     args.push(eval.eval_value(&expr_value)?);
+                    InteractiveVisibleArg::LastMinibufferString
                 }
-                InteractiveControlLetter::UpEvent => args.push(interactive_u_arg(context)),
-                InteractiveControlLetter::Variable => args.push(
-                    super::minibuffer::builtin_read_variable(eval, &[Value::heap_string(prompt)])?,
-                ),
+                InteractiveControlLetter::UpEvent => interactive_push_u_arg(&mut args, context),
+                InteractiveControlLetter::Variable => {
+                    args.push(super::minibuffer::builtin_read_variable(
+                        eval,
+                        &[Value::heap_string(prompt)],
+                    )?);
+                    InteractiveVisibleArg::LastMinibufferString
+                }
                 InteractiveControlLetter::CodingSystem => {
                     args.push(super::minibuffer::builtin_read_coding_system(
                         eval,
                         &[Value::heap_string(prompt)],
-                    )?)
+                    )?);
+                    InteractiveVisibleArg::LastMinibufferString
                 }
                 InteractiveControlLetter::CodingSystemWithPrefix => {
                     let raw = interactive_prefix_raw_arg(eval, kind);
                     if raw.is_nil() {
                         args.push(Value::NIL);
+                        InteractiveVisibleArg::Unset
                     } else {
                         args.push(interactive_read_coding_system_optional_arg(eval, prompt)?);
+                        InteractiveVisibleArg::LastMinibufferString
                     }
                 }
-            }
-            root_new_interactive_args(eval, &args, &mut visible_args, args_before);
+            };
+            root_new_interactive_args(eval, &args, &mut visible_args, args_before, visible)?;
         }
 
         Ok(Some(args))
