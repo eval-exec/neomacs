@@ -144,6 +144,46 @@ fn oracle_bytecode_obsolete_temp_output_buffer_edges_under_jit() {
     assert_oracle_parity_with_env_expect(TEMP_OUTPUT_BUFFER_EDGE_FORM, JIT_ENV, expect);
 }
 
+/// A hook that signals or throws out of 0220 or 0221 still leaves
+/// `standard-output`, the current buffer and the selected window as they
+/// were: setup's `record_unwind_current_buffer`, and show's
+/// `restore_buffer` and `select_window_norecord` unwinds
+/// (window.c:4578-4579), run on the way out.  Each hook first moves the
+/// state it should not keep: it switches buffer, or selects a new window.
+const TEMP_OUTPUT_BUFFER_HOOK_EXIT_FORM: &str = r#"(let* ((before-output standard-output)
+       (before-buffer (current-buffer))
+       (before-window (selected-window))
+       temp-buffer-show-function
+       (state (lambda () (list (eq standard-output before-output)
+                               (eq (current-buffer) before-buffer)
+                               (eq (selected-window) before-window)))))
+  (list
+   (let ((temp-buffer-setup-hook (list (lambda () (set-buffer (get-buffer-create "*neovm-tobx*")) (error "setup-boom")))))
+     (cons (condition-case e (funcall (make-byte-code 0 "\300\220\301\221\207" ["*neovm-tobf1*" 42] 2)) (error e))
+           (funcall state)))
+   (let ((temp-buffer-show-hook (list (lambda () (set-buffer (get-buffer-create "*neovm-tobx*")) (throw 'neovm-out 'thrown)))))
+     (cons (catch 'neovm-out (funcall (make-byte-code 0 "\300\220\301\221\207" ["*neovm-tobf2*" 42] 2)))
+           (funcall state)))
+   (let ((temp-buffer-show-hook (list (lambda () (select-window (split-window)) (error "show-boom")))))
+     (cons (condition-case e (funcall (make-byte-code 0 "\300\220\301\221\207" ["*neovm-tobf3*" 42] 2)) (error e))
+           (funcall state)))))"#;
+
+#[test]
+fn oracle_bytecode_obsolete_temp_output_buffer_hook_exits_restore_state() {
+    let expect = expect_test::expect![[
+        r#""OK (((error \"setup-boom\") t t t) (thrown t t t) ((error \"show-boom\") t t t))""#
+    ]];
+    assert_oracle_parity_expect(TEMP_OUTPUT_BUFFER_HOOK_EXIT_FORM, expect);
+}
+
+#[test]
+fn oracle_bytecode_obsolete_temp_output_buffer_hook_exits_restore_state_under_jit() {
+    let expect = expect_test::expect![[
+        r#""OK (((error \"setup-boom\") t t t) (thrown t t t) ((error \"show-boom\") t t t))""#
+    ]];
+    assert_oracle_parity_with_env_expect(TEMP_OUTPUT_BUFFER_HOOK_EXIT_FORM, JIT_ENV, expect);
+}
+
 /// Bytes with no opcode: 0153 (a retired buffer opcode), 0 (GNU dispatches
 /// `Bstack_ref` to `insn_default`) and 0200 signal with their byte offset
 /// when they run; one after the `return` never runs; making a function of
