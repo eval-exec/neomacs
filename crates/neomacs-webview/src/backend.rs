@@ -4,13 +4,15 @@ use neomacs_display_protocol::WebViewId;
 
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
 use crate::LoadPhase;
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+use crate::WebFindOptions;
+#[cfg(any(test, target_os = "windows"))]
+use crate::WebViewModifiers;
 use crate::{
     BrowsingRelationship, FindAction, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
     ResolvedWebViewPlacement, ScriptRequest, StoragePartition, SyntheticKeyPress, WebContentSize,
     WebViewEvent, WebViewFrame, WebViewGeneration, WebViewInput, WebViewPolicy, ZoomDelta,
 };
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
-use crate::{WebFindOptions, WebViewModifiers};
 
 bitflags::bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
