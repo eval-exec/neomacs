@@ -461,6 +461,12 @@ pub enum LifecycleCommand {
     SuspendTty,
     /// Resume the active TTY frontend.
     ResumeTty,
+    /// Execute a cooperative main-thread task (e.g. a macOS AppKit/WebKit
+    /// dynamic module entry point that must run on OS Thread 0).
+    RunMainThreadTask(neomacs_display_protocol::MainThreadTask),
+    /// Wake a main-thread pump blocked in [`MainThreadPump::pump_until_ready`]
+    /// after the evaluator thread finishes an `emacs_env` RPC callback.
+    WakeMainThreadPump,
 }
 
 /// What GNU `icon-type` asks one native window to show.
@@ -1133,6 +1139,11 @@ pub enum HeldCommandClass {
     /// evaluator blocks on its reply while `gui-backend-selection-exists-p`
     /// runs.
     Serviced(ClipboardCommand),
+    /// A cooperative main-thread task (e.g. a macOS AppKit/WebKit dynamic
+    /// module call). It needs no GPU resources and the evaluator blocks on it.
+    MainThreadTask(neomacs_display_protocol::MainThreadTask),
+    /// A pump-wakeup sentinel for an active [`MainThreadPump`]; no-op outside a wait.
+    WakePump,
     /// Held until the hold ends, payload intact. `RenderApp::process_commands`
     /// drains the held commands in arrival order before it reads new ones.
     Deferred(RenderCommand),
@@ -1144,6 +1155,10 @@ impl RenderCommand {
     pub fn classify_while_held(self) -> HeldCommandClass {
         match self {
             Self::Clipboard(cmd) => HeldCommandClass::Serviced(cmd),
+            Self::Lifecycle(LifecycleCommand::RunMainThreadTask(task)) => {
+                HeldCommandClass::MainThreadTask(task)
+            }
+            Self::Lifecycle(LifecycleCommand::WakeMainThreadPump) => HeldCommandClass::WakePump,
             Self::Lifecycle(cmd) => HeldCommandClass::Deferred(Self::Lifecycle(cmd)),
             Self::Window(cmd) => HeldCommandClass::Deferred(Self::Window(cmd)),
             Self::Asset(cmd) => HeldCommandClass::Deferred(Self::Asset(cmd)),

@@ -28,6 +28,7 @@ use neomacs_display_protocol::{
     SelectionError, SelectionExistence, SelectionName, SelectionOfferData, SelectionOwner,
     SelectionReply, SelectionRequest, SelectionValue,
 };
+pub use neomacs_display_protocol::{MainThreadExecutor, MainThreadPump, MainThreadTask};
 use neomacs_display_protocol::{VideoId, WebViewId};
 use neomacs_video_model::{PlaybackAction, VideoDiagnostics, VideoOpenRequest};
 use neovm_edit::emacs_core::display_metrics::GuiFrameGeometryHints;
@@ -758,6 +759,17 @@ pub trait DisplayHost {
     /// claiming rendering support.  Real graphical hosts must opt in.
     fn supports_graphical_face_attribute(&self, _attribute: GraphicalFaceAttribute) -> bool {
         false
+    }
+
+    /// Optional cloneable executor for running main-thread-affine dynamic
+    /// module entry points on the OS GUI main thread (Thread 0 on macOS).
+    ///
+    /// Returning `None` (the default for TTY/batch/test hosts) executes module
+    /// functions directly on the evaluator thread.
+    fn main_thread_executor(
+        &self,
+    ) -> Option<std::sync::Arc<dyn neomacs_display_protocol::MainThreadExecutor>> {
+        None
     }
     fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Err("clipboard is unsupported by this display host".to_owned())

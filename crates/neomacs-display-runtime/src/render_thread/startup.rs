@@ -250,23 +250,90 @@ pub(super) enum InitialWindow {
 struct PreparingCommands(VecDeque<RenderCommand>);
 
 impl PreparingCommands {
+    fn handle_one(
+        &mut self,
+        command: RenderCommand,
+        receiver: &Receiver<RenderCommand>,
+    ) -> CommandFlow<()> {
+        match command {
+            RenderCommand::Lifecycle(LifecycleCommand::Shutdown) => CommandFlow::Break(()),
+            RenderCommand::Lifecycle(LifecycleCommand::WakeMainThreadPump) => {
+                CommandFlow::Continue(())
+            }
+            RenderCommand::Lifecycle(LifecycleCommand::RunMainThreadTask(task)) => {
+                let mut shutdown = false;
+                let mut pump = PreparingMainThreadPump {
+                    commands: self,
+                    receiver,
+                    shutdown: &mut shutdown,
+                };
+                task.run(&mut pump);
+                if shutdown {
+                    CommandFlow::Break(())
+                } else {
+                    CommandFlow::Continue(())
+                }
+            }
+            RenderCommand::Window(WindowCommand::RefreshFrameOpacity)
+                if matches!(
+                    self.0.back(),
+                    Some(RenderCommand::Window(WindowCommand::RefreshFrameOpacity))
+                ) =>
+            {
+                CommandFlow::Continue(())
+            }
+            command => {
+                self.0.push_back(command);
+                CommandFlow::Continue(())
+            }
+        }
+    }
+
     fn drain(&mut self, receiver: &Receiver<RenderCommand>) -> CommandFlow<()> {
         // Bound each dispatch so command traffic cannot starve readiness or
         // native events. A remaining batch schedules another wake below.
         for command in receiver.try_iter().take(COMMAND_CHANNEL_CAPACITY) {
-            match command {
-                RenderCommand::Lifecycle(LifecycleCommand::Shutdown) => {
-                    return CommandFlow::Break(());
-                }
-                RenderCommand::Window(WindowCommand::RefreshFrameOpacity)
-                    if matches!(
-                        self.0.back(),
-                        Some(RenderCommand::Window(WindowCommand::RefreshFrameOpacity))
-                    ) => {}
-                command => self.0.push_back(command),
+            if matches!(self.handle_one(command, receiver), CommandFlow::Break(())) {
+                return CommandFlow::Break(());
             }
         }
         CommandFlow::Continue(())
+    }
+}
+
+struct PreparingMainThreadPump<'a> {
+    commands: &'a mut PreparingCommands,
+    receiver: &'a Receiver<RenderCommand>,
+    shutdown: &'a mut bool,
+}
+
+impl neomacs_display_protocol::MainThreadPump for PreparingMainThreadPump<'_> {
+    fn pump_until_ready(&mut self, is_ready: &dyn Fn() -> bool) {
+        while !is_ready() {
+            if let Ok(command) = self.receiver.try_recv() {
+                if matches!(
+                    self.commands.handle_one(command, self.receiver),
+                    CommandFlow::Break(())
+                ) {
+                    *self.shutdown = true;
+                }
+                continue;
+            }
+            if is_ready() {
+                break;
+            }
+            match self.receiver.recv() {
+                Ok(command) => {
+                    if matches!(
+                        self.commands.handle_one(command, self.receiver),
+                        CommandFlow::Break(())
+                    ) {
+                        *self.shutdown = true;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
     }
 }
 

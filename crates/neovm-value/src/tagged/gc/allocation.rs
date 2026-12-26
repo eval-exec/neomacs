@@ -1178,6 +1178,36 @@ impl TaggedHeap {
         documentation: TaggedValue,
         interactive_form: TaggedValue,
     ) -> TaggedValue {
+        // SAFETY: delegated directly to `alloc_module_function_with_affinity`
+        // with the exact same caller contract on `subr` and `data`.
+        unsafe {
+            self.alloc_module_function_with_affinity(
+                min_arity,
+                max_arity,
+                subr,
+                data,
+                documentation,
+                interactive_form,
+                crate::tagged::header::ModuleThreadAffinity::EvaluatorThread,
+            )
+        }
+    }
+
+    /// Allocate a [`ModuleFunctionObj`] with an explicit [`ModuleThreadAffinity`].
+    ///
+    /// # Safety
+    /// Same requirements as [`Self::alloc_module_function`].
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn alloc_module_function_with_affinity(
+        &mut self,
+        min_arity: isize,
+        max_arity: isize,
+        subr: *const std::ffi::c_void,
+        data: *mut std::ffi::c_void,
+        documentation: TaggedValue,
+        interactive_form: TaggedValue,
+        thread_affinity: crate::tagged::header::ModuleThreadAffinity,
+    ) -> TaggedValue {
         let obj = Box::new(ModuleFunctionObj {
             header: VecLikeHeader::new(VecLikeType::ModuleFunction),
             min_arity,
@@ -1187,6 +1217,7 @@ impl TaggedHeap {
             finalizer: None,
             documentation,
             interactive_form,
+            thread_affinity,
         });
         let raw = Box::into_raw(obj);
         // SAFETY: newly boxed object has an initialized `VecLikeHeader` and has not been linked yet.
