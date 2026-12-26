@@ -31,7 +31,7 @@ pub use neomacs_display_protocol::{
 use neomacs_video_model::{PlaybackAction, VideoDiagnostics, VideoOpenRequest};
 use neovm_core::window::GuiFrameGeometryHints;
 use neovm_core::window::GuiResizeRequestId;
-pub use neovm_core::window::WindowMoveNotify;
+pub use neovm_core::window::{WindowIconifyTransition, WindowMoveNotify};
 
 /// Selection addressed by a clipboard request.
 ///
@@ -196,6 +196,11 @@ pub enum InputEvent {
     /// Native window fullscreen/maximized state changed externally or via WM.
     WindowFullscreenChanged {
         mode: WindowFullscreenMode,
+        emacs_frame_id: u64,
+    },
+    /// Native OS iconification state changed (minimized or restored from taskbar/WM).
+    WindowIconifyChanged {
+        transition: WindowIconifyTransition,
         emacs_frame_id: u64,
     },
     /// Native OS window decoration insets changed (in logical Emacs pixels:
@@ -1648,6 +1653,7 @@ impl RenderComms {
                 | InputEvent::WindowResizeRequestCompleted { .. }
                 | InputEvent::WindowMoved { .. }
                 | InputEvent::WindowFullscreenChanged { .. }
+                | InputEvent::WindowIconifyChanged { .. }
                 | InputEvent::WindowFrameInsetsChanged { .. }
                 | InputEvent::WindowClose { .. }
                 | InputEvent::DisplayDisconnected
@@ -1685,6 +1691,7 @@ impl RenderComms {
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",
             InputEvent::WindowMoved { .. } => "window-moved",
             InputEvent::WindowFullscreenChanged { .. } => "window-fullscreen-changed",
+            InputEvent::WindowIconifyChanged { .. } => "window-iconify-changed",
             InputEvent::WindowFrameInsetsChanged { .. } => "window-frame-insets-changed",
             InputEvent::WindowClose { .. } => "window-close",
             InputEvent::DisplayDisconnected => "display-disconnected",

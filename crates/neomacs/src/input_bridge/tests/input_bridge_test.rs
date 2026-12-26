@@ -862,6 +862,23 @@ fn window_moved_and_fullscreen_changed_preserve_payload_and_frame_id() {
         })
     ));
 
+    for transition in [
+        neovm_core::window::WindowIconifyTransition::Iconified,
+        neovm_core::window::WindowIconifyTransition::Deiconified,
+    ] {
+        let converted = convert_display_event(&DisplayEvent::WindowIconifyChanged {
+            transition,
+            emacs_frame_id: 42,
+        });
+        assert!(matches!(
+            converted,
+            Some(KbInputEvent::WindowIconifyChanged {
+                transition: got,
+                emacs_frame_id: 42,
+            }) if got == transition
+        ));
+    }
+
     let insets = convert_display_event(&DisplayEvent::WindowFrameInsetsChanged {
         left: 0,
         top: 52,

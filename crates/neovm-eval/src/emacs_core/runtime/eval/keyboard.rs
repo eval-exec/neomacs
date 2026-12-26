@@ -1717,6 +1717,12 @@ pub enum InputEvent {
         fullscreen: neovm_value::display_vocab::FrameFullscreen,
         emacs_frame_id: u64,
     },
+    /// Native OS iconification state changed (GNU `ICONIFY_EVENT` /
+    /// `DEICONIFY_EVENT`).
+    WindowIconifyChanged {
+        transition: neovm_value::display_vocab::WindowIconifyTransition,
+        emacs_frame_id: u64,
+    },
     /// Native OS window-manager decoration insets changed (e.g. macOS 32 px
     /// overlay title bar on decorated frames vs 0 on undecorated/fullscreen).
     WindowFrameInsetsChanged {
@@ -2372,6 +2378,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
             | Self::WindowFullscreenChanged { .. }
+            | Self::WindowIconifyChanged { .. }
             | Self::WindowFrameInsetsChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
@@ -2503,6 +2510,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
             | Self::WindowFullscreenChanged { .. }
+            | Self::WindowIconifyChanged { .. }
             | Self::WindowFrameInsetsChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
@@ -2609,6 +2617,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
             | Self::WindowFullscreenChanged { .. }
+            | Self::WindowIconifyChanged { .. }
             | Self::WindowFrameInsetsChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
@@ -2660,6 +2669,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { emacs_frame_id, .. }
             | Self::WindowMoved { emacs_frame_id, .. }
             | Self::WindowFullscreenChanged { emacs_frame_id, .. }
+            | Self::WindowIconifyChanged { emacs_frame_id, .. }
             | Self::WindowFrameInsetsChanged { emacs_frame_id, .. }
             | Self::Focus { emacs_frame_id, .. }
             | Self::WindowClose { emacs_frame_id, .. } => {
@@ -2838,6 +2848,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
             | Self::WindowFullscreenChanged { .. }
+            | Self::WindowIconifyChanged { .. }
             | Self::WindowFrameInsetsChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
@@ -3765,6 +3776,60 @@ impl crate::emacs_core::eval::Context {
             }
             self.invalidate_redisplay();
         }
+    }
+
+    /// Apply an OS-observed iconification/deiconification transition to a live
+    /// GUI frame, mirroring GNU Emacs 31.1 `src/w32term.c:5822-5905`,
+    /// `src/xterm.c:18786-18810`, `src/nsterm.m:8758-8804`, and
+    /// `src/pgtkterm.c:5598-5677`.
+    ///
+    /// Returns the transitioned [`FrameId`] when visibility actually changed,
+    /// so the caller dispatches `(iconify-frame (FRAME))` or
+    /// `(make-frame-visible (FRAME))`. Explicitly invisible frames
+    /// (`FrameVisibility::Invisible`) are never exposed by a deiconify event.
+    pub(crate) fn apply_window_iconify_input_event(
+        &mut self,
+        transition: neovm_value::display_vocab::WindowIconifyTransition,
+        emacs_frame_id: u64,
+    ) -> Option<neovm_value::display_vocab::FrameId> {
+        use neovm_value::display_vocab::{FrameId, FrameVisibility, WindowIconifyTransition};
+
+        let target = if emacs_frame_id == 0 {
+            self.frames.selected_frame().map(|frame| frame.id)
+        } else {
+            Some(FrameId(emacs_frame_id))
+        };
+        let fid = target.filter(|fid| self.frames.get(*fid).is_some())?;
+        let windows = {
+            let frame = self.frames.get_mut(fid)?;
+            let should_change = match (frame.visibility, transition) {
+                (FrameVisibility::Visible, WindowIconifyTransition::Iconified)
+                | (FrameVisibility::Iconified, WindowIconifyTransition::Deiconified) => true,
+                (FrameVisibility::Invisible, _)
+                | (FrameVisibility::Iconified, WindowIconifyTransition::Iconified)
+                | (FrameVisibility::Visible, WindowIconifyTransition::Deiconified) => false,
+            };
+            if !should_change {
+                return None;
+            }
+            frame.visibility = transition.target_visibility();
+            frame.window_list()
+        };
+        if transition == WindowIconifyTransition::Deiconified {
+            // Mirror GNU `SET_FRAME_GARBAGED(f)` on deiconify so the restored
+            // window is immediately redisplayed and presented.
+            self.gnu_mark_frame_redisplay(fid);
+            for window in windows {
+                self.force_body_redisplay(
+                    crate::emacs_core::eval::data::window_state::ForcedBodyRedisplay::Window(
+                        window,
+                    ),
+                );
+                self.gnu_mark_window_redisplay(window);
+            }
+        }
+        self.invalidate_redisplay();
+        Some(fid)
     }
 
     pub fn make_lispy_focus_event(&self, focused: bool, emacs_frame_id: u64) -> Option<Value> {
@@ -5347,6 +5412,34 @@ impl crate::emacs_core::eval::Context {
                         emacs_frame_id,
                     );
                     idle_policy.resume_idle(self);
+                }
+                InputEvent::WindowIconifyChanged {
+                    transition,
+                    emacs_frame_id,
+                } => {
+                    let changed_fid =
+                        self.apply_window_iconify_input_event(transition, emacs_frame_id);
+                    idle_policy.resume_idle(self);
+                    if let Some(fid) = changed_fid {
+                        if transition
+                            == neovm_value::display_vocab::WindowIconifyTransition::Deiconified
+                        {
+                            outcome =
+                                outcome.merge(SpecialInputServiceOutcome::resize_with_redisplay());
+                        }
+                        let event = Value::list(vec![
+                            Value::symbol(transition.lisp_event_symbol()),
+                            Value::list(vec![Value::make_frame(fid.0)]),
+                        ]);
+                        if self.execute_special_event_if_bound(event)? {
+                            outcome = outcome
+                                .merge(SpecialInputServiceOutcome::any_activity().after_callback());
+                        } else {
+                            outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                        }
+                    } else {
+                        outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                    }
                 }
                 InputEvent::WindowFrameInsetsChanged {
                     insets,
@@ -7235,6 +7328,34 @@ impl crate::emacs_core::eval::Context {
                     emacs_frame_id,
                 );
                 idle_policy.resume_idle(self);
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::WindowIconifyChanged {
+                transition,
+                emacs_frame_id,
+            } => {
+                let changed_fid = self.apply_window_iconify_input_event(transition, emacs_frame_id);
+                idle_policy.resume_idle(self);
+                if let Some(fid) = changed_fid {
+                    // GNU `src/keyboard.c:6238-6244`: `(iconify-frame (FRAME))`
+                    // or `(make-frame-visible (FRAME))`, dispatched via
+                    // `special-event-map` if bound (e.g. `dframe.el`), or
+                    // surfaced to Lisp where `global-map` binds both to
+                    // `ignore` (`lisp/bindings.el:1092-1093`).
+                    let event = Value::list(vec![
+                        Value::symbol(transition.lisp_event_symbol()),
+                        Value::list(vec![Value::make_frame(fid.0)]),
+                    ]);
+                    if self.execute_special_event_if_bound(event)? {
+                        if transition
+                            == neovm_value::display_vocab::WindowIconifyTransition::Deiconified
+                        {
+                            self.redisplay()?;
+                        }
+                        return Ok(ReadCharInputOutcome::Consumed);
+                    }
+                    return Ok(ReadCharInputOutcome::Event(event));
+                }
                 Ok(ReadCharInputOutcome::Consumed)
             }
             InputEvent::WindowFrameInsetsChanged {

@@ -670,6 +670,13 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             },
             emacs_frame_id: *emacs_frame_id,
         }),
+        DisplayEvent::WindowIconifyChanged {
+            transition,
+            emacs_frame_id,
+        } => Some(KbInputEvent::WindowIconifyChanged {
+            transition: *transition,
+            emacs_frame_id: *emacs_frame_id,
+        }),
         DisplayEvent::WindowFrameInsetsChanged {
             left,
             top,

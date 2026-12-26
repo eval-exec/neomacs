@@ -571,6 +571,11 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
             ),
             neovm_value::display_vocab::WindowMoveNotify::PositionOnly => ServiceDuringWait,
         },
+        InputEvent::WindowIconifyChanged { transition, .. } => special_input(
+            PendingInputPolicy::Filterable(transition.lisp_event_symbol()),
+            false,
+            true,
+        ),
         InputEvent::MonitorsChanged { .. } => special_input(
             PendingInputPolicy::Filterable("monitors-changed"),
             false,

@@ -183,6 +183,38 @@ pub enum WindowMoveNotify {
     PositionOnly,
 }
 
+/// Native OS iconification transition observed on a top-level GUI window.
+///
+/// Mirrors GNU Emacs 31.1 `ICONIFY_EVENT` (`src/w32term.c:5822-5828`,
+/// `src/xterm.c:18797-18810`, `src/nsterm.m:8790-8804`) and `DEICONIFY_EVENT`
+/// (`src/w32term.c:5835-5857,5885-5904`, `src/xterm.c:18786-18796`,
+/// `src/nsterm.m:8758-8773`, `src/pgtkterm.c:5598-5606,5671-5677`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+pub enum WindowIconifyTransition {
+    /// The OS minimized / iconified the window (`ICONIFY_EVENT`).
+    #[strum(serialize = "iconify-frame")]
+    Iconified,
+    /// The OS restored / deiconified the window (`DEICONIFY_EVENT`).
+    #[strum(serialize = "make-frame-visible")]
+    Deiconified,
+}
+
+impl WindowIconifyTransition {
+    /// Lisp event head symbol per GNU `src/keyboard.c:6238-6244` and
+    /// `src/keyboard.c:13358-13363`.
+    pub fn lisp_event_symbol(self) -> &'static str {
+        self.into()
+    }
+
+    /// Target [`FrameVisibility`] after applying this OS transition.
+    pub const fn target_visibility(self) -> FrameVisibility {
+        match self {
+            Self::Iconified => FrameVisibility::Iconified,
+            Self::Deiconified => FrameVisibility::Visible,
+        }
+    }
+}
+
 /// A frame's display output method, as GNU's `framep` vocabulary spells it.
 ///
 /// This is the frame's INTERNAL output method: the backend installs it when

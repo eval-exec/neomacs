@@ -50,7 +50,7 @@ fn native_titlebar_is_not_a_menu_hit_and_popup_anchor_stays_frame_local() {
         surface.with_content_insets(ContentInsets::new(0, 56, 0, 0)),
     ));
     let window = GuiFrameWindowState {
-        visibility: crate::thread_comm::WindowVisibility::Visible,
+        visibility: crate::render_thread::frame_windows::NativeWindowVisibility::Visible,
         pending_scale_factor: None,
         input_focus: crate::render_thread::frame_windows::WindowInputFocus::RootFrame,
         os_focused: false,
