@@ -695,6 +695,8 @@ pub fn builtin_func_arity(eval: &mut super::eval::Context, args: &[Value]) -> Ev
 
 #[doc(hidden)]
 pub fn builtin_func_arity_1(eval: &mut super::eval::Context, arg0_raw: Value) -> EvalResult {
+    let mut current = arg0_raw;
+    let mut visited_override_syms: Vec<SymId> = Vec::new();
     loop {
         let symbols_with_pos_enabled = eval.symbols_with_pos_enabled;
         let symbol_mode = eval.symbol_mode();
@@ -702,8 +704,8 @@ pub fn builtin_func_arity_1(eval: &mut super::eval::Context, arg0_raw: Value) ->
         // GNU `Ffunc_arity` (`src/eval.c:3498-3504`): follow symbol function
         // indirection by symbol identity (`XSYMBOL (function)->u.s.function`
         // and `indirect_function`) when `SYMBOLP (function) && !NILP (function)`.
-        let resolved = if let Some(sym_id) = symbol_id_checked(&arg0_raw, symbols_with_pos_enabled)
-        {
+        let current_sym_id = symbol_id_checked(&current, symbols_with_pos_enabled);
+        let resolved = if let Some(sym_id) = current_sym_id {
             if sym_id == NIL_SYM_ID {
                 Value::NIL
             } else {
@@ -716,7 +718,7 @@ pub fn builtin_func_arity_1(eval: &mut super::eval::Context, arg0_raw: Value) ->
                 .unwrap_or(Value::NIL)
             }
         } else {
-            arg0_raw
+            current
         };
 
         // GNU `Ffunc_arity` (`src/eval.c:3506-3507`): unwrap `(macro . FUNCTION)`
@@ -729,11 +731,34 @@ pub fn builtin_func_arity_1(eval: &mut super::eval::Context, arg0_raw: Value) ->
         if super::autoload::is_autoload_value(&unwrapped, symbol_mode) {
             let roots = eval.save_specpdl_roots();
             eval.push_specpdl_root(arg0_raw);
+            eval.push_specpdl_root(current);
             let load_res =
-                super::autoload::builtin_autoload_do_load_3(eval, unwrapped, arg0_raw, Value::NIL);
+                super::autoload::autoload_do_load_outcome(eval, unwrapped, current, Value::NIL);
             eval.restore_specpdl_roots(roots);
-            load_res?;
-            continue;
+            match load_res? {
+                super::autoload::AutoloadDoLoadOutcome::Loaded(_) => {
+                    // GNU `Ffunc_arity` (`src/eval.c:3530-3531`): retry from the
+                    // loaded symbol so its updated function cell is re-read.
+                    continue;
+                }
+                super::autoload::AutoloadDoLoadOutcome::ReturnedWithoutLoad(replacement) => {
+                    // `internal--compiler-function-overrides` can return a
+                    // substitute without updating the function cell. Resolve
+                    // the substitute directly and guard against cyclic
+                    // overrides so `func-arity` never spins forever.
+                    if replacement.eq(&unwrapped) {
+                        return Err(signal(LispCondition::InvalidFunction, vec![arg0_raw]));
+                    }
+                    if let Some(sym_id) = current_sym_id {
+                        if visited_override_syms.contains(&sym_id) {
+                            return Err(signal(LispCondition::InvalidFunction, vec![arg0_raw]));
+                        }
+                        visited_override_syms.push(sym_id);
+                    }
+                    current = replacement;
+                    continue;
+                }
+            }
         }
 
         return super::subr_info::func_arity_resolved(eval, arg0_raw, unwrapped);

@@ -282,6 +282,7 @@ pub(crate) fn builtin_commandp(args: &[Value]) -> EvalResult {
 /// Works for symbols (including uninterned, aliased, and autoloaded symbols),
 /// lambdas (reads `LambdaParams`), byte-code (reads `params`), and subrs
 /// (reads from the canonical static `SymId` registry entry).
+#[cfg(test)]
 pub(crate) fn builtin_func_arity_ctx(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("func-arity", &args, 1)?;
     super::builtins::symbols::builtin_func_arity_1(ctx, args[0])

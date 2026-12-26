@@ -637,6 +637,41 @@ pub(crate) fn builtin_autoload_do_load(
     }
 }
 
+/// Outcome of `autoload-do-load`, distinguishing a real file load (which
+/// updates the symbol's function cell) from an immediate return (non-autoload,
+/// macro-only skip, or `internal--compiler-function-overrides` substitution
+/// that leaves the function cell unchanged).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AutoloadDoLoadOutcome {
+    Loaded(Value),
+    ReturnedWithoutLoad(Value),
+}
+
+impl AutoloadDoLoadOutcome {
+    #[inline]
+    pub(crate) fn into_value(self) -> Value {
+        match self {
+            Self::Loaded(value) | Self::ReturnedWithoutLoad(value) => value,
+        }
+    }
+}
+
+pub(crate) fn autoload_do_load_outcome(
+    eval: &mut super::eval::Context,
+    fundef: Value,
+    funname: Value,
+    macro_only: Value,
+) -> Result<AutoloadDoLoadOutcome, Flow> {
+    let args = [fundef, funname, macro_only];
+    match plan_autoload_do_load_in_state(eval.variables(), &args, eval.symbol_mode())? {
+        AutoloadDoLoadPlan::Return(value) => Ok(AutoloadDoLoadOutcome::ReturnedWithoutLoad(value)),
+        AutoloadDoLoadPlan::Load { file, funname } => {
+            execute_autoload_load(eval, &file, funname, Some(fundef))
+                .map(AutoloadDoLoadOutcome::Loaded)
+        }
+    }
+}
+
 #[doc(hidden)]
 pub fn builtin_autoload_do_load_3(
     eval: &mut super::eval::Context,
@@ -644,13 +679,8 @@ pub fn builtin_autoload_do_load_3(
     funname: Value,
     macro_only: Value,
 ) -> EvalResult {
-    let args = [fundef, funname, macro_only];
-    match plan_autoload_do_load_in_state(eval.variables(), &args, eval.symbol_mode())? {
-        AutoloadDoLoadPlan::Return(value) => Ok(value),
-        AutoloadDoLoadPlan::Load { file, funname } => {
-            execute_autoload_load(eval, &file, funname, Some(fundef))
-        }
-    }
+    autoload_do_load_outcome(eval, fundef, funname, macro_only)
+        .map(AutoloadDoLoadOutcome::into_value)
 }
 
 pub(crate) fn builtin_autoload_do_load_in_vm_runtime(
