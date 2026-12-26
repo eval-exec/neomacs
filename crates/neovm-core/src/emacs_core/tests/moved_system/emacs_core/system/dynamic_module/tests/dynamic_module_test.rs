@@ -515,3 +515,145 @@ fn panic_in_module_invoked_elisp_is_contained_at_module_funcall() {
     ev.eval_str("(garbage-collect)")
         .expect("a full GC must still run after a contained panic");
 }
+
+#[test]
+fn module_open_failed_reports_os_loader_diagnostic() {
+    let mut ev = crate::emacs_core::eval_hook_installers::new_context();
+    let missing = "/nonexistent/neomacs-issue-1441-missing-module.so";
+    let err = load_module(&mut ev, std::path::PathBuf::from(missing))
+        .expect_err("nonexistent module path must fail");
+    let neovm_value::error::FlowRef::Signal(sig) = err.kind() else {
+        panic!("expected module-open-failed signal, got {err:?}");
+    };
+    assert_eq!(sig.symbol_name(), "module-open-failed");
+    assert_eq!(sig.data.len(), 2);
+    assert_eq!(string_of(sig.data[0]), missing);
+    let detail = string_of(sig.data[1]);
+    assert_ne!(
+        detail, "dlopen failed",
+        "module-open-failed must report the underlying OS loader diagnostic, not bare 'dlopen failed'"
+    );
+    assert!(
+        detail.contains("No such file")
+            || detail.contains("cannot open")
+            || detail.contains("not found")
+            || detail.contains(missing),
+        "unexpected loader diagnostic: {detail:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn module_load_exposes_symbols_globally_to_subsequent_modules() {
+    // Issue #1441 / GNU src/dynlib.c:279 (`dlopen (path, RTLD_LAZY | RTLD_GLOBAL)`):
+    // preloading a shared library (like `libswipl.so`, which is not itself a
+    // GPL Emacs module) via `module-load` must keep its symbols globally
+    // visible so a subsequent dynamic module (`sweep-module.so`) resolves them.
+    let scratch = neomacs_test_env::TestScratchDir::new("module-rtld-global").expect("scratch");
+    let provider_c = scratch.path().join("provider.c");
+    let provider_so = scratch.path().join("libneomacs_issue_1441_provider.so");
+    let consumer_c = scratch.path().join("consumer.c");
+    let consumer_so = scratch.path().join("neomacs_issue_1441_consumer.so");
+
+    std::fs::write(
+        &provider_c,
+        "int neomacs_issue_1441_provider_value(void) { return 1441; }\n",
+    )
+    .expect("write provider.c");
+    std::fs::write(
+        &consumer_c,
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+extern int neomacs_issue_1441_provider_value(void);
+int plugin_is_GPL_compatible;
+
+typedef struct emacs_value_tag *emacs_value;
+typedef struct emacs_env_25 emacs_env;
+typedef emacs_value (*emacs_function)(emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data);
+
+struct emacs_env_25 {
+    ptrdiff_t size;
+    void *private_members;
+    emacs_value (*make_global_ref)(emacs_env *, emacs_value);
+    void (*free_global_ref)(emacs_env *, emacs_value);
+    int (*non_local_exit_check)(emacs_env *);
+    void (*non_local_exit_clear)(emacs_env *);
+    int (*non_local_exit_get)(emacs_env *, emacs_value *, emacs_value *);
+    void (*non_local_exit_signal)(emacs_env *, emacs_value, emacs_value);
+    void (*non_local_exit_throw)(emacs_env *, emacs_value, emacs_value);
+    emacs_value (*make_function)(emacs_env *, ptrdiff_t, ptrdiff_t, emacs_function, const char *, void *);
+    emacs_value (*funcall)(emacs_env *, emacs_value, ptrdiff_t, emacs_value *);
+    emacs_value (*intern)(emacs_env *, const char *);
+    emacs_value (*type_of)(emacs_env *, emacs_value);
+    bool (*is_not_nil)(emacs_env *, emacs_value);
+    bool (*eq)(emacs_env *, emacs_value, emacs_value);
+    intmax_t (*extract_integer)(emacs_env *, emacs_value);
+    emacs_value (*make_integer)(emacs_env *, intmax_t);
+};
+
+struct emacs_runtime {
+    ptrdiff_t size;
+    void *private_members;
+    emacs_env *(*get_environment)(struct emacs_runtime *);
+};
+
+static emacs_value f_check(emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data) {
+    (void)nargs;
+    (void)args;
+    (void)data;
+    return env->make_integer(env, neomacs_issue_1441_provider_value());
+}
+
+int emacs_module_init(struct emacs_runtime *ert) {
+    emacs_env *env = ert->get_environment(ert);
+    emacs_value fn = env->make_function(env, 0, 0, f_check, "Return provider value.", NULL);
+    emacs_value sym = env->intern(env, "neomacs-issue-1441-check");
+    emacs_value fset = env->intern(env, "fset");
+    emacs_value fargs[2] = { sym, fn };
+    env->funcall(env, fset, 2, fargs);
+    return 0;
+}
+"#,
+    )
+    .expect("write consumer.c");
+
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_owned());
+    let build_provider = std::process::Command::new(&cc)
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&provider_so)
+        .arg(&provider_c)
+        .status()
+        .expect("invoke C compiler for provider");
+    assert!(build_provider.success(), "provider compilation failed");
+
+    let build_consumer = std::process::Command::new(&cc)
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&consumer_so)
+        .arg(&consumer_c)
+        .status()
+        .expect("invoke C compiler for consumer");
+    assert!(build_consumer.success(), "consumer compilation failed");
+
+    let mut ev = crate::emacs_core::eval_hook_installers::new_context();
+    // Like `libswipl.so`, provider is a plain C shared library without
+    // `plugin_is_GPL_compatible`: `module-load` signals `module-not-gpl-compatible`
+    // while leaving the library mapped globally.
+    let provider_err = load_module(&mut ev, provider_so.clone())
+        .expect_err("plain C provider has no plugin_is_GPL_compatible");
+    assert!(
+        matches!(provider_err.kind(), neovm_value::error::FlowRef::Signal(sig) if sig.symbol_name() == "module-not-gpl-compatible"),
+        "expected module-not-gpl-compatible, got {provider_err:?}"
+    );
+
+    // Subsequent module must resolve `neomacs_issue_1441_provider_value` from
+    // the globally mapped provider library.
+    load_module(&mut ev, consumer_so.clone())
+        .expect("consumer module must resolve symbol from previously loaded library");
+    let value = ev
+        .eval_str("(neomacs-issue-1441-check)")
+        .expect("call consumer module function");
+    assert_eq!(value, Value::fixnum(1441));
+}

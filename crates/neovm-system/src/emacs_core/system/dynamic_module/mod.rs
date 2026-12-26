@@ -327,6 +327,22 @@ enum ModuleOpenError {
     Loader(#[from] libloading::Error),
 }
 
+impl ModuleOpenError {
+    /// Extract the underlying OS loader diagnostic (mirroring GNU
+    /// `dynlib_error ()`, `src/dynlib.c:313-316`).
+    ///
+    /// `libloading 0.9`'s `Display` for `Error::DlOpen` prints only
+    /// `"dlopen failed"`; the real `dlerror()` / Win32 message is carried on
+    /// `std::error::Error::source()`.
+    fn loader_detail(&self) -> String {
+        match self {
+            Self::Loader(err) => std::error::Error::source(err)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| err.to_string()),
+        }
+    }
+}
+
 impl ModuleLibrary {
     #[cold]
     #[inline(never)]
@@ -334,6 +350,17 @@ impl ModuleLibrary {
         // SAFETY: native modules follow GNU's module-load contract: their
         // constructors and exported entry points implement the Emacs module
         // ABI. The handle is retained before any exported code is called.
+        //
+        // On Unix, GNU `dynlib_open` (`src/dynlib.c:276-280`) passes
+        // `RTLD_LAZY | RTLD_GLOBAL` so libraries preloaded via `module-load`
+        // (e.g. `libswipl.so` before `sweep-module.so`, issue #1441) expose
+        // their symbols to subsequently loaded modules.
+        #[cfg(unix)]
+        let library = unsafe {
+            libloading::os::unix::Library::open(Some(path), libc::RTLD_LAZY | libc::RTLD_GLOBAL)
+        }
+        .map(Library::from)?;
+        #[cfg(not(unix))]
         let library = unsafe { Library::new(path) }?;
         Ok(Box::leak(Box::new(Self { library })))
     }
@@ -2626,10 +2653,10 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
     // Unix); `path_str` is a display form used only for error text and the
     // already-loaded registry key (module paths are ASCII in practice).
     let path_str = path.display().to_string();
-    let lib = ModuleLibrary::open(&path).map_err(|ModuleOpenError::Loader(e)| {
+    let lib = ModuleLibrary::open(&path).map_err(|err| {
         signal(
             LispCondition::ModuleOpenFailed,
-            vec![Value::string(&path_str), Value::string(e.to_string())],
+            vec![Value::string(&path_str), Value::string(err.loader_detail())],
         )
     })?;
 
