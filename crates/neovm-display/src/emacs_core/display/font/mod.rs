@@ -1472,11 +1472,28 @@ pub(crate) fn default_face_font_attr_affects_frame_font(attr: LFaceAttr) -> bool
     )
 }
 
+/// How a global `default` face merge requests a new live frame font.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum GlobalMergeFontSource {
+    /// The global face explicitly named `:font` without separate derived
+    /// font-attribute overrides; resolve that `:font` value directly.
+    ExplicitFont(Value),
+    /// The global face changed one or more derived font attributes (`:family`,
+    /// `:foundry`, `:height`, `:weight`, `:slant`, `:width`); open from the
+    /// merged face attributes.
+    DerivedAttributes,
+}
+
 pub(crate) fn sync_live_default_face_font_state(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
 ) -> Result<(), Flow> {
-    reopen_default_face_frame_font(eval, frame_id, DefaultFaceFont::of_lisp_face_vector)
+    reopen_default_face_frame_font(
+        eval,
+        frame_id,
+        GlobalMergeFontSource::DerivedAttributes,
+        DefaultFaceFont::of_lisp_face_vector,
+    )
 }
 
 /// GNU `Finternal_merge_in_global_face`'s tail for the `default` face
@@ -1488,8 +1505,9 @@ pub(crate) fn sync_live_default_face_font_state(
 pub(crate) fn sync_live_default_face_font_after_global_merge(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
+    source: GlobalMergeFontSource,
 ) -> Result<(), Flow> {
-    reopen_default_face_frame_font(eval, frame_id, |_| DefaultFaceFont::Unspecified)
+    reopen_default_face_frame_font(eval, frame_id, source, |_| DefaultFaceFont::Unspecified)
 }
 
 /// Open the font FRAME's `default` Lisp face asks for and install it as the
@@ -1498,6 +1516,7 @@ pub(crate) fn sync_live_default_face_font_after_global_merge(
 fn reopen_default_face_frame_font(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
+    source: GlobalMergeFontSource,
     face_font: impl FnOnce(Value) -> DefaultFaceFont,
 ) -> Result<(), Flow> {
     if eval
@@ -1513,22 +1532,34 @@ fn reopen_default_face_frame_font(
     };
     let requested_face = runtime_face_from_lisp_face_vector("default", vector);
     let face_font = face_font(vector);
-    let realized = frame_font_for_request(
-        eval,
-        frame_id,
-        FrameFontRequest::from_face(requested_face.clone()),
-    )?
-    .ok()
-    .flatten();
-    let Some(realized) = realized else {
-        tracing::warn!(
-            frame_id = frame_id.0,
-            "default-face font change did not produce an opened font; preserving live frame state"
-        );
-        return Ok(());
+    let resolution = match source {
+        GlobalMergeFontSource::ExplicitFont(explicit_font)
+            if is_font_object(&explicit_font)
+                || is_font_spec(&explicit_font)
+                || explicit_font.is_string() =>
+        {
+            resolve_live_frame_font_request(eval, frame_id, &explicit_font)?
+        }
+        GlobalMergeFontSource::ExplicitFont(_) | GlobalMergeFontSource::DerivedAttributes => {
+            let realized = frame_font_for_request(
+                eval,
+                frame_id,
+                FrameFontRequest::from_face(requested_face.clone()),
+            )?
+            .ok()
+            .flatten();
+            let Some(realized) = realized else {
+                tracing::warn!(
+                    frame_id = frame_id.0,
+                    "default-face font change did not produce an opened font; preserving live frame state"
+                );
+                return Ok(());
+            };
+            let font_value =
+                build_frame_font_object_from_resolution(&requested_face, &realized, None);
+            LiveFrameFontResolution { font_value }
+        }
     };
-    let font_value = build_frame_font_object_from_resolution(&requested_face, &realized, None);
-    let resolution = LiveFrameFontResolution { font_value };
 
     install_default_face_frame_font(eval, frame_id, &resolution, face_font)?;
     // GNU `set_font_frame_param` -> `gui_set_font` -> `recompute_basic_faces`
