@@ -135,8 +135,10 @@ pub(super) enum SetVisibilityOutcome {
     /// Target frame is still in `pending_creates`; its initial visibility was
     /// updated and will take effect when materialized.
     PendingCreateUpdated,
-    /// Target frame window was updated; apply `effects` on `sched_id`.
+    /// Target frame window was updated; apply `effects` using the window's
+    /// resolved Emacs frame ID (`target_fid`) and scheduler identity (`sched_id`).
     Applied {
+        target_fid: u64,
         sched_id: u64,
         effects: NativeVisibilityEffects,
     },
@@ -195,18 +197,21 @@ impl NativeWindowVisibility {
                 (Self::Iconified(confirmation), NativeVisibilityEffects::NONE)
             }
             (Self::Visible, WindowVisibility::Iconified) => (
+                // Preserve scheduler eligibility until the OS confirms the
+                // minimize (`PendingMinimizeAck -> Confirmed`): if a tiling WM
+                // ignores `set_minimized(true)`, the still-visible window must
+                // keep repainting instead of freezing in `FrameCoordinator`.
                 Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
-                NativeVisibilityEffects {
-                    iconify_transition: None,
-                    scheduler_visible: Some(false),
-                    restore_refresh: RestoreRefresh::None,
-                },
+                NativeVisibilityEffects::NONE,
             ),
             (Self::Invisible, WindowVisibility::Iconified) => (
                 Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
                 NativeVisibilityEffects::NONE,
             ),
-            (Self::Visible, WindowVisibility::Invisible) => (
+            (
+                Self::Visible | Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+                WindowVisibility::Invisible,
+            ) => (
                 Self::Invisible,
                 NativeVisibilityEffects {
                     iconify_transition: None,
@@ -214,7 +219,7 @@ impl NativeWindowVisibility {
                     restore_refresh: RestoreRefresh::None,
                 },
             ),
-            (Self::Iconified(_), WindowVisibility::Invisible) => {
+            (Self::Iconified(IconifyConfirmation::Confirmed), WindowVisibility::Invisible) => {
                 (Self::Invisible, NativeVisibilityEffects::NONE)
             }
             (Self::Iconified(_) | Self::Invisible, WindowVisibility::Visible) => (

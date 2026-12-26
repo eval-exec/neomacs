@@ -4300,8 +4300,13 @@ impl GuiFrameWindowManager {
             emacs_frame_id
         };
         if let Some(window) = self.get_mut(emacs_frame_id) {
+            let target_fid = window.render.emacs_frame_id;
             let effects = window.set_visibility(visibility);
-            return SetVisibilityOutcome::Applied { sched_id, effects };
+            return SetVisibilityOutcome::Applied {
+                target_fid,
+                sched_id,
+                effects,
+            };
         }
         let mut found = false;
         for pending in self

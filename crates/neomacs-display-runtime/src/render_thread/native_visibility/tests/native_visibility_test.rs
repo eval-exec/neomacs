@@ -251,21 +251,16 @@ fn reconcile_observation_handles_non_activating_restore_wayland_and_win32_moved(
 
 #[test]
 fn programmatic_requests_preserve_confirmed_iconify_and_drive_scheduler_and_restore_refresh() {
-    // Visible -> Iconified pauses scheduler without emitting an OS transition.
+    // Visible -> Iconified keeps scheduler eligibility until the OS confirms
+    // the minimize (so a tiling WM that ignores set_minimized(true) never
+    // freezes repainting).
     let (vis, effects) =
         NativeWindowVisibility::Visible.apply_programmatic_request(WindowVisibility::Iconified);
     assert_eq!(
         vis,
         NativeWindowVisibility::Iconified(IconifyConfirmation::PendingMinimizeAck)
     );
-    assert_eq!(
-        effects,
-        NativeVisibilityEffects {
-            iconify_transition: None,
-            scheduler_visible: Some(false),
-            restore_refresh: RestoreRefresh::None,
-        }
-    );
+    assert_eq!(effects, NativeVisibilityEffects::NONE);
 
     // Redundant programmatic Iconified on an already-Confirmed frame MUST keep
     // Confirmed (never downgrade back to PendingMinimizeAck and double-emit).
@@ -380,12 +375,21 @@ fn native_visibility_effects_drive_frame_coordinator_eligibility_and_recovery_re
     let win = NativeWindowId(0x1000);
     let now = observe_platform_now();
 
-    // Programmatic C-z iconify suspends presentation eligibility in FrameCoordinator.
-    let (vis, effects) =
+    // Programmatic C-z iconify stays eligible until the OS confirms minimize
+    // (protects tiling WMs that ignore set_minimized(true)).
+    let (vis, pending_effects) =
         NativeWindowVisibility::Visible.apply_programmatic_request(WindowVisibility::Iconified);
-    assert_eq!(effects.scheduler_visible, Some(false));
+    assert_eq!(pending_effects, NativeVisibilityEffects::NONE);
+    assert!(coordinator.is_eligible(win));
+
+    // Once the OS confirms minimize, FrameCoordinator suspends eligibility.
+    let (vis, ack) = vis.reconcile_observation(NativeVisibilityObservation::FocusChanged {
+        focused: false,
+        is_minimized: Some(true),
+    });
+    assert_eq!(ack.scheduler_visible, Some(false));
     assert_eq!(
-        coordinator.set_visible(win, effects.scheduler_visible.unwrap()),
+        coordinator.set_visible(win, ack.scheduler_visible.unwrap()),
         PacingAction::Sleep
     );
     assert!(!coordinator.is_eligible(win));
@@ -403,12 +407,7 @@ fn native_visibility_effects_drive_frame_coordinator_eligibility_and_recovery_re
         PacingAction::Sleep
     );
 
-    // OS confirms minimize, then restores the window -> FrameCoordinator
-    // regains eligibility and issues exactly one recovery redraw.
-    let (vis, _ack) = vis.reconcile_observation(NativeVisibilityObservation::FocusChanged {
-        focused: false,
-        is_minimized: Some(true),
-    });
+    // Restoring the window regains eligibility and issues one recovery redraw.
     let (vis, restore) = vis.reconcile_observation(NativeVisibilityObservation::FocusChanged {
         focused: true,
         is_minimized: Some(false),

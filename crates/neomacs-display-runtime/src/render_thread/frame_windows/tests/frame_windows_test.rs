@@ -2103,6 +2103,33 @@ fn primary_visibility_survives_pending_identity_adoption_and_detachment() {
     assert_eq!(
         mgr.set_visibility(42, WindowVisibility::Invisible),
         SetVisibilityOutcome::Applied {
+            target_fid: 42,
+            sched_id: 42,
+            effects: NativeVisibilityEffects {
+                iconify_transition: None,
+                scheduler_visible: Some(false),
+                restore_refresh: RestoreRefresh::None,
+            },
+        }
+    );
+    // A `FrameRef::Primary` (`0`) visibility command resolves to the adopted
+    // primary frame's `target_fid` and `sched_id` rather than leaking raw `0`.
+    assert_eq!(
+        mgr.set_visibility(0, WindowVisibility::Visible),
+        SetVisibilityOutcome::Applied {
+            target_fid: 42,
+            sched_id: 42,
+            effects: NativeVisibilityEffects {
+                iconify_transition: None,
+                scheduler_visible: Some(true),
+                restore_refresh: RestoreRefresh::SurfaceFullscreenAndPosition,
+            },
+        }
+    );
+    assert_eq!(
+        mgr.set_visibility(42, WindowVisibility::Invisible),
+        SetVisibilityOutcome::Applied {
+            target_fid: 42,
             sched_id: 42,
             effects: NativeVisibilityEffects {
                 iconify_transition: None,

@@ -227,9 +227,13 @@ impl RenderApp {
                     .frame_windows
                     .set_visibility(emacs_frame_id, visibility)
                 {
-                    super::frame_windows::SetVisibilityOutcome::Applied { sched_id, effects } => {
+                    super::frame_windows::SetVisibilityOutcome::Applied {
+                        target_fid,
+                        sched_id,
+                        effects,
+                    } => {
                         self.apply_native_visibility_effects(
-                            emacs_frame_id,
+                            target_fid,
                             sched_id,
                             effects,
                             super::frame_windows::FullscreenObservationContext::AfterCommand,
