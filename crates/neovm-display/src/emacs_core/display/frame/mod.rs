@@ -2998,6 +2998,34 @@ impl ToolBarPositionPolicy {
     }
 }
 
+/// Validated GUI `child-frame-border-width` parameter value matching GNU
+/// `x_set_child_frame_border_width` (`src/xfns.c:1972-1977`) and
+/// `ns_set_child_frame_border_width` (`src/nsfns.m:786-791`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ChildFrameBorderWidthSpec {
+    InheritInternalBorder,
+    Pixels(i32),
+}
+
+impl ChildFrameBorderWidthSpec {
+    fn parse(value: Value) -> Result<Self, Flow> {
+        if value.is_nil() {
+            return Ok(Self::InheritInternalBorder);
+        }
+        if let Some(px) = value
+            .as_int()
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|&n| n >= 0)
+        {
+            return Ok(Self::Pixels(px));
+        }
+        Err(signal_error_with_arg(
+            "Invalid child frame border width",
+            value,
+        ))
+    }
+}
+
 fn modify_frame_parameters_rooted(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
@@ -3042,6 +3070,14 @@ fn modify_frame_parameters_rooted(
                 {
                     ToolBarPositionPolicy::for_current_target().validate(eval, pair_cdr)?;
                 }
+                if key_name == "child-frame-border-width"
+                    && eval
+                        .frame_manager()
+                        .get(fid)
+                        .is_some_and(|frame| frame.effective_window_system().is_some())
+                {
+                    let _ = ChildFrameBorderWidthSpec::parse(pair_cdr)?;
+                }
                 let chrome_change = chrome_resize::ChromeChange::capture(
                     eval,
                     fid,
@@ -3061,6 +3097,7 @@ fn modify_frame_parameters_rooted(
                     && matches!(
                         key_name,
                         "internal-border-width"
+                            | "child-frame-border-width"
                             | "right-divider-width"
                             | "bottom-divider-width"
                             | "left-fringe"
