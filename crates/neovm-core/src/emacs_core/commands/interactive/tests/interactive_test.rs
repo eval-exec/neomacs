@@ -273,6 +273,28 @@ fn gnu_simple_command_execute_eval() -> Context {
         &subr_source,
         "(defun read-number (prompt &optional default hist)",
     );
+    // And `read-minibuffer' / `eval-minibuffer' (lisp/simple.el:1984, 1994),
+    // which the "x" and "X" code letters call by name (src/callint.c:704,
+    // 709).  `read--expression' (simple.el:2058) sets up an Emacs Lisp
+    // minibuffer this prelude lacks; its read is this `read-from-minibuffer'
+    // call, which in batch signals the same end-of-file.
+    ev.eval_str(
+        r#"
+        (defun read--expression (prompt &optional initial-contents)
+          (read-from-minibuffer prompt initial-contents nil t 'read-expression-history))
+        "#,
+    )
+    .expect("define read--expression stub");
+    eval_first_form_after_marker(
+        &mut ev,
+        &simple_source,
+        "(defun read-minibuffer (prompt &optional initial-contents)",
+    );
+    eval_first_form_after_marker(
+        &mut ev,
+        &simple_source,
+        "(defun eval-minibuffer (prompt &optional initial-contents)",
+    );
     ev.eval_str(
         r#"
         (use-global-map (make-sparse-keymap))

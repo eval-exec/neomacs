@@ -349,8 +349,8 @@ impl InteractiveFileNameKind {
                 Value::NIL,
             ),
         };
-        eval.apply(
-            Value::symbol("read-file-name"),
+        CallintLispFunction::ReadFileName.call(
+            eval,
             vec![
                 prompt,
                 Value::NIL,
@@ -360,6 +360,58 @@ impl InteractiveFileNameKind {
                 predicate,
             ],
         )
+    }
+}
+
+/// The Lisp functions GNU `Fcall_interactively` calls by name, through
+/// their function cells (`calln (Qname, ...)`, src/callint.c).
+///
+/// GNU 31 defines every one of them in Lisp, so going through the cell is the
+/// behavior: rebinding or advising one changes what an interactive call
+/// does, and its own Lisp supplies the keymap, history variable and `eval`
+/// binding mode.  Neomacs loads that Lisp unchanged, so its Rust port of
+/// callint.c must call these by name and never re-implement them inline.
+/// `interactive-form` (callint.c:311) is reached by name where the
+/// interactive form is resolved, outside this module.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CallintLispFunction {
+    /// `read_file_name` for `D`, `f`, `F` and `G` (callint.c:228-235);
+    /// lisp/minibuffer.el.
+    ReadFileName,
+    /// The `^` prefix (callint.c:414); lisp/simple.el.
+    HandleShiftSelection,
+    /// `command-history` recording for list and string specs
+    /// (callint.c:336, 783); lisp/subr.el.  Called unconditionally, so an
+    /// unbound one signals `void-function` as in GNU.
+    AddToHistory,
+    /// `n`, and `N` without a prefix argument (callint.c:645); lisp/subr.el.
+    ReadNumber,
+    /// `R` (callint.c:663); lisp/simple.el.
+    UseRegionP,
+    /// `x` (callint.c:704); lisp/simple.el:1984, `read-from-minibuffer` with
+    /// READ=t and `minibuffer-history`.
+    ReadMinibuffer,
+    /// `X` (callint.c:709); lisp/simple.el:1994, `read--expression` and a
+    /// dynamic-binding `eval`.
+    EvalMinibuffer,
+}
+
+impl CallintLispFunction {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::ReadFileName => "read-file-name",
+            Self::HandleShiftSelection => "handle-shift-selection",
+            Self::AddToHistory => "add-to-history",
+            Self::ReadNumber => "read-number",
+            Self::UseRegionP => "use-region-p",
+            Self::ReadMinibuffer => "read-minibuffer",
+            Self::EvalMinibuffer => "eval-minibuffer",
+        }
+    }
+
+    /// `calln (Qname, ARGS...)`: call the symbol's current function.
+    fn call(self, eval: &mut Context, args: Vec<Value>) -> EvalResult {
+        eval.apply(Value::symbol(self.name()), args)
     }
 }
 
@@ -1176,10 +1228,10 @@ fn interactive_args_from_string_code_in_vm_runtime(
                         kind,
                     );
                     if raw.is_nil() {
-                        args.push(read_number_through_the_function_cell(
-                            shared,
-                            Value::heap_string(prompt.clone()),
-                        )?);
+                        args.push(
+                            CallintLispFunction::ReadNumber
+                                .call(shared, vec![Value::heap_string(prompt.clone())])?,
+                        );
                         InteractiveVisibleArg::NumberToString
                     } else {
                         args.push(Value::fixnum(prefix_numeric_value(&raw)));
@@ -1212,7 +1264,10 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::ActiveRegion => {
-                    if interactive_use_region_p_in_vm_runtime(shared)? {
+                    if CallintLispFunction::UseRegionP
+                        .call(shared, vec![])?
+                        .is_truthy()
+                    {
                         args.extend(interactive_region_args_in_buffers(
                             &shared.edit.buffers,
                             "error",
@@ -1224,10 +1279,10 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Number => {
-                    args.push(read_number_through_the_function_cell(
-                        shared,
-                        Value::heap_string(prompt.clone()),
-                    )?);
+                    args.push(
+                        CallintLispFunction::ReadNumber
+                            .call(shared, vec![Value::heap_string(prompt.clone())])?,
+                    );
                     InteractiveVisibleArg::NumberToString
                 }
                 InteractiveControlLetter::String => {
@@ -1265,15 +1320,17 @@ fn interactive_args_from_string_code_in_vm_runtime(
                     InteractiveVisibleArg::ReadString(sym_name)
                 }
                 InteractiveControlLetter::Expression => {
-                    args.push(interactive_read_expression_arg_in_vm_runtime(
-                        shared, prompt,
-                    )?);
+                    args.push(
+                        CallintLispFunction::ReadMinibuffer
+                            .call(shared, vec![Value::heap_string(prompt)])?,
+                    );
                     InteractiveVisibleArg::LastMinibufferString
                 }
                 InteractiveControlLetter::EvalExpression => {
-                    args.push(interactive_eval_expression_arg_in_vm_runtime(
-                        shared, prompt,
-                    )?);
+                    args.push(
+                        CallintLispFunction::EvalMinibuffer
+                            .call(shared, vec![Value::heap_string(prompt)])?,
+                    );
                     InteractiveVisibleArg::LastMinibufferString
                 }
                 InteractiveControlLetter::UpEvent => interactive_push_u_arg(&mut args, context),
@@ -1323,34 +1380,6 @@ fn interactive_args_from_string_code_in_vm_runtime(
     result
 }
 
-fn interactive_read_expression_arg(
-    eval: &mut Context,
-    prompt: crate::heap_types::LispString,
-) -> Result<Value, Flow> {
-    let input =
-        super::minibuffer::builtin_read_from_minibuffer(eval, &[Value::heap_string(prompt)])?;
-    super::minibuffer::builtin_read(eval, &[input])
-}
-
-fn interactive_read_expression_arg_in_vm_runtime(
-    shared: &mut super::eval::Context,
-    prompt: crate::heap_types::LispString,
-) -> Result<Value, Flow> {
-    let input = super::minibuffer::finish_read_from_minibuffer_in_vm_runtime(
-        shared,
-        &[Value::heap_string(prompt)],
-    )?;
-    super::minibuffer::builtin_read(shared, &[input])
-}
-
-fn interactive_eval_expression_arg_in_vm_runtime(
-    shared: &mut super::eval::Context,
-    prompt: crate::heap_types::LispString,
-) -> Result<Value, Flow> {
-    let expr_value = interactive_read_expression_arg(shared, prompt)?;
-    shared.eval_value(&expr_value)
-}
-
 fn interactive_read_coding_system_optional_arg(
     eval: &mut super::eval::Context,
     prompt: crate::heap_types::LispString,
@@ -1362,29 +1391,6 @@ fn interactive_read_coding_system_optional_arg(
         Err(FlowKind::Signal(sig)) if sig.symbol == intern("end-of-file") => Ok(Value::NIL),
         Err(flow) => Err(Flow::from_kind(flow)),
     }
-}
-
-/// The `n` and `N` code letters, GNU's way: `calln (Qread_number,
-/// callint_message)` (src/callint.c:645).
-///
-/// This is the ONE control letter GNU dispatches through a Lisp function cell
-/// -- `s` is `Fread_string`, `S` is `Fintern` over `Fcompleting_read`, and so
-/// on -- and going through the cell is observable: rebinding `read-number`
-/// changes what `(interactive "n")` produces.  Measured on GNU 31.0.90,
-/// `(cl-letf (((symbol-function 'read-number) (lambda (&rest _) 42))) ...)`
-/// answers 42.  Calling a Rust `read-number` here instead answered the Rust
-/// one, and `read-number` is `lisp/subr.el:3725` -- DIVERGENCES.md 152.
-fn read_number_through_the_function_cell(
-    eval: &mut super::eval::Context,
-    prompt: Value,
-) -> EvalResult {
-    eval.apply(Value::symbol("read-number"), vec![prompt])
-}
-
-fn interactive_use_region_p_in_vm_runtime(shared: &mut super::eval::Context) -> Result<bool, Flow> {
-    shared
-        .apply(Value::symbol("use-region-p"), vec![])
-        .map(|value| value.is_truthy())
 }
 
 fn interactive_buffer_read_only_active_in_state(
@@ -1529,10 +1535,7 @@ fn interactive_apply_prefix_flags(
                 // GNU callint.c calls the Lisp policy before acquiring arguments.
                 // It owns temporary activation, anchor preservation, mark hooks,
                 // and restoration of buffer-local transient-mark-mode.
-                eval.apply(
-                    Value::symbol(crate::emacs_core::intern::WellKnown::HandleShiftSelection),
-                    vec![],
-                )?;
+                CallintLispFunction::HandleShiftSelection.call(eval, vec![])?;
             }
         }
     }
@@ -1770,10 +1773,10 @@ fn interactive_args_from_string_code(
                 InteractiveControlLetter::NumberOrPrefix => {
                     let raw = interactive_prefix_raw_arg(eval, kind);
                     if raw.is_nil() {
-                        args.push(read_number_through_the_function_cell(
-                            eval,
-                            Value::heap_string(prompt),
-                        )?);
+                        args.push(
+                            CallintLispFunction::ReadNumber
+                                .call(eval, vec![Value::heap_string(prompt)])?,
+                        );
                         InteractiveVisibleArg::NumberToString
                     } else {
                         args.push(Value::fixnum(prefix_numeric_value(&raw)));
@@ -1793,8 +1796,8 @@ fn interactive_args_from_string_code(
                     InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::ActiveRegion => {
-                    let use_region = eval
-                        .apply(Value::symbol("use-region-p"), vec![])?
+                    let use_region = CallintLispFunction::UseRegionP
+                        .call(eval, vec![])?
                         .is_truthy();
                     if use_region {
                         args.extend(interactive_region_args(eval, "error")?);
@@ -1825,19 +1828,24 @@ fn interactive_args_from_string_code(
                     InteractiveVisibleArg::Unset
                 }
                 InteractiveControlLetter::Number => {
-                    args.push(read_number_through_the_function_cell(
-                        eval,
-                        Value::heap_string(prompt),
-                    )?);
+                    args.push(
+                        CallintLispFunction::ReadNumber
+                            .call(eval, vec![Value::heap_string(prompt)])?,
+                    );
                     InteractiveVisibleArg::NumberToString
                 }
                 InteractiveControlLetter::Expression => {
-                    args.push(interactive_read_expression_arg(eval, prompt)?);
+                    args.push(
+                        CallintLispFunction::ReadMinibuffer
+                            .call(eval, vec![Value::heap_string(prompt)])?,
+                    );
                     InteractiveVisibleArg::LastMinibufferString
                 }
                 InteractiveControlLetter::EvalExpression => {
-                    let expr_value = interactive_read_expression_arg(eval, prompt)?;
-                    args.push(eval.eval_value(&expr_value)?);
+                    args.push(
+                        CallintLispFunction::EvalMinibuffer
+                            .call(eval, vec![Value::heap_string(prompt)])?,
+                    );
                     InteractiveVisibleArg::LastMinibufferString
                 }
                 InteractiveControlLetter::UpEvent => interactive_push_u_arg(&mut args, context),
@@ -1992,20 +2000,15 @@ fn record_call_interactively_command_history(
     command.append(&mut recorded);
     let command = Value::list(command);
 
-    if eval.obarray().fboundp("add-to-history") {
-        let _ = eval.apply(
-            Value::symbol("add-to-history"),
-            vec![
-                Value::symbol("command-history"),
-                command,
-                Value::NIL,
-                Value::T,
-            ],
-        )?;
-    } else {
-        let existing = eval.eval_symbol("command-history").unwrap_or(Value::NIL);
-        eval.assign("command-history", Value::cons(command, existing));
-    }
+    CallintLispFunction::AddToHistory.call(
+        eval,
+        vec![
+            Value::symbol("command-history"),
+            command,
+            Value::NIL,
+            Value::T,
+        ],
+    )?;
     Ok(())
 }
 
