@@ -1476,6 +1476,30 @@ pub(crate) fn sync_live_default_face_font_state(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
 ) -> Result<(), Flow> {
+    reopen_default_face_frame_font(eval, frame_id, DefaultFaceFont::of_lisp_face_vector)
+}
+
+/// GNU `Finternal_merge_in_global_face`'s tail for the `default` face
+/// (`src/xfaces.c:4347-4395`): realize the merged face, which loads its font,
+/// and make that font the frame's.  The `font` parameter is set through
+/// `gui_set_frame_parameters_1 (f, arg, true)`, which leaves the
+/// `font-parameter` request alone "as the frame parameter is not being
+/// changed by the user".
+pub(crate) fn sync_live_default_face_font_after_global_merge(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+) -> Result<(), Flow> {
+    reopen_default_face_frame_font(eval, frame_id, |_| DefaultFaceFont::Unspecified)
+}
+
+/// Open the font FRAME's `default` Lisp face asks for and install it as the
+/// frame font.  FACE-FONT decides from the face vector whether the open also
+/// forgets a frame-parameter font request.
+fn reopen_default_face_frame_font(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    face_font: impl FnOnce(Value) -> DefaultFaceFont,
+) -> Result<(), Flow> {
     if eval
         .frame_manager()
         .get(frame_id)
@@ -1488,7 +1512,7 @@ pub(crate) fn sync_live_default_face_font_state(
         return Ok(());
     };
     let requested_face = runtime_face_from_lisp_face_vector("default", vector);
-    let face_font = DefaultFaceFont::of_lisp_face_vector(vector);
+    let face_font = face_font(vector);
     let realized = frame_font_for_request(
         eval,
         frame_id,
