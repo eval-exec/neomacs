@@ -161,7 +161,7 @@ case $profile in
     linux-gtk3)
         for want in \
             X11 GTK3 TREE_SITTER PDUMPER DBUS GSETTINGS \
-            GNUTLS LIBXML2 GMP \
+            GNUTLS LIBXML2 GMP SQLITE3 \
             PNG JPEG GIF TIFF WEBP RSVG LCMS2 ZLIB XPM CAIRO HARFBUZZ FREETYPE; do
             case " $features " in
                 *" $want "*) ;;
@@ -192,13 +192,13 @@ window-system mouse bindings that keep describe-bindings aligned."
         # libwebp; the AppKit native image API covers png/jpeg/gif/tiff/heic
         # (image.c:13147-13186, 13226-13246) and HAVE_NS covers xpm, so the C
         # image libraries are deliberately absent.
-        for want in NS PDUMPER KQUEUE GNUTLS LIBXML2 MODULES THREADS RSVG WEBP TREE_SITTER LCMS2; do
+        for want in NS PDUMPER KQUEUE GNUTLS LIBXML2 MODULES THREADS RSVG WEBP TREE_SITTER LCMS2 SQLITE3; do
             case " $features " in
                 *" $want "*) ;;
                 *) missing="$missing $want" ;;
             esac
         done
-        for forbidden in NATIVE_COMP X11 GTK3 PGTK GCONF GSETTINGS SOUND LIBSYSTEMD IMAGEMAGICK SQLITE3; do
+        for forbidden in NATIVE_COMP X11 GTK3 PGTK GCONF GSETTINGS SOUND LIBSYSTEMD IMAGEMAGICK; do
             case " $features " in
                 *" $forbidden "*) missing="$missing -$forbidden" ;;
             esac
@@ -242,14 +242,14 @@ window-system-less (--without-x --without-ns), as characterized."
         # names (lucid--menu-grab-keyboard, motif-version-string) that the
         # toolkit-neutral Linux X11 surface does not have.
         for want in \
-            X11 TREE_SITTER PDUMPER KQUEUE GNUTLS LIBXML2 GMP GSETTINGS \
+            X11 TREE_SITTER PDUMPER KQUEUE GNUTLS LIBXML2 GMP GSETTINGS SQLITE3 \
             PNG JPEG GIF TIFF WEBP RSVG LCMS2 ZLIB XPM CAIRO HARFBUZZ FREETYPE; do
             case " $features " in
                 *" $want "*) ;;
                 *) missing="$missing $want" ;;
             esac
         done
-        for forbidden in NATIVE_COMP NS PGTK GCONF SOUND LIBSYSTEMD DBUS SQLITE3 LUCID MOTIF; do
+        for forbidden in NATIVE_COMP NS PGTK GCONF SOUND LIBSYSTEMD DBUS LUCID MOTIF; do
             case " $features " in
                 *" $forbidden "*) missing="$missing -$forbidden" ;;
             esac
@@ -265,17 +265,17 @@ differs from the Linux reference."
         # The Windows reference: GNU's w32 window system with the HarfBuzz
         # shaping driver (w32uniscribe.c) and the GDI driver (w32font.c),
         # w32notify for file notifications, and the image libraries GNU loads
-        # through dynamic-library-alist.  Native compilation, sound, SQLite
-        # and ACL are off as on the Linux reference.
+        # through dynamic-library-alist.  SQLite is on, and native
+        # compilation, sound and ACL are off, as on the Linux reference.
         for want in \
-            PDUMPER W32NOTIFY GNUTLS LIBXML2 GMP HARFBUZZ MODULES THREADS TREE_SITTER \
+            PDUMPER W32NOTIFY GNUTLS LIBXML2 GMP HARFBUZZ MODULES THREADS TREE_SITTER SQLITE3 \
             PNG JPEG GIF TIFF WEBP RSVG LCMS2 ZLIB XPM; do
             case " $features " in
                 *" $want "*) ;;
                 *) missing="$missing $want" ;;
             esac
         done
-        for forbidden in NATIVE_COMP SOUND SQLITE3 ACL X11 GTK3 PGTK NS DBUS; do
+        for forbidden in NATIVE_COMP SOUND ACL X11 GTK3 PGTK NS DBUS; do
             case " $features " in
                 *" $forbidden "*) missing="$missing -$forbidden" ;;
             esac
@@ -371,6 +371,18 @@ if [[ $profile == linux-gtk3 ]]; then
   (error "GNU oracle cannot load its bundled Tree-sitter runtime"))'
 fi
 
+# SQLITE3 in the feature line is what was compiled in; an in-memory query
+# proves the library the oracle resolves at run time answers.  The w32
+# profile is probed below with its bundle as the only search path.
+case $profile in
+    linux-gtk3|macos-ns|macos-x11)
+        "$emacs" --batch --quick --eval '(unless (and (sqlite-available-p)
+                  (equal (sqlite-select (sqlite-open) "select 1 + 1") (quote ((2)))))
+  (error "GNU oracle cannot run an SQLite query"))' ||
+            fail "the oracle was built with SQLITE3 but cannot run an SQLite query"
+        ;;
+esac
+
 # On w32, system-configuration-features records what was compiled in, but
 # GNU loads GnuTLS, libxml2, the image libraries, LittleCMS, zlib and the
 # Tree-sitter runtime by name through dynamic-library-alist at first use
@@ -391,6 +403,7 @@ if [[ $profile == windows-w32 ]]; then
                        (cons "libxml2" (libxml-available-p))
                        (cons "lcms2" (lcms2-available-p))
                        (cons "zlib" (zlib-available-p))
+                       (cons "sqlite3" (sqlite-available-p))
                        (cons "tree-sitter" (treesit-available-p))))
     (unless (cdr probe) (push (car probe) missing)))
   (dolist (type (quote (png jpeg gif tiff svg webp xpm)))

@@ -404,7 +404,7 @@ class RunCalibratedScrollGatesTests(unittest.TestCase):
             features = (
                 "CAIRO DBUS FREETYPE GIF GLIB GMP GNUTLS GSETTINGS HARFBUZZ "
                 "JPEG LCMS2 LIBXML2 MODULES NOTIFY INOTIFY PDUMPER PNG RSVG "
-                "SECCOMP THREADS TIFF TOOLKIT_SCROLL_BARS TREE_SITTER WEBP "
+                "SECCOMP SQLITE3 THREADS TIFF TOOLKIT_SCROLL_BARS TREE_SITTER WEBP "
                 "X11 XDBE XIM XINERAMA XINPUT2 XPM XRANDR GTK3 ZLIB"
             )
             write_executable(

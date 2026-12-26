@@ -23,5 +23,6 @@ mingw-w64-ucrt-x86_64-libtiff
 mingw-w64-ucrt-x86_64-libwebp
 mingw-w64-ucrt-x86_64-librsvg
 mingw-w64-ucrt-x86_64-lcms2
+mingw-w64-ucrt-x86_64-sqlite
 mingw-w64-ucrt-x86_64-xpm-nox
 mingw-w64-ucrt-x86_64-zlib

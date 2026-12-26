@@ -37,7 +37,7 @@ inputs:
       scripts. The cache key also hashes scripts/ci/build-gnu-oracle.sh and
       scripts/ci/check-gnu-oracle.sh, so a recipe edit rebuilds the oracle.
     required: false
-    default: "3"
+    default: "4"
 
 runs:
   using: 'composite'
@@ -105,7 +105,7 @@ runs:
           libgnutls28-dev libxml2-dev libgmp-dev libncurses-dev \
           libcairo2-dev libharfbuzz-dev libfreetype-dev libfontconfig-dev \
           libpng-dev libjpeg-dev libgif-dev libtiff-dev libwebp-dev \
-          librsvg2-dev liblcms2-dev zlib1g-dev
+          librsvg2-dev liblcms2-dev zlib1g-dev libsqlite3-dev
 
     - name: Install the oracle's build-only dependencies
       if: steps.cache.outputs.cache-hit != 'true'
