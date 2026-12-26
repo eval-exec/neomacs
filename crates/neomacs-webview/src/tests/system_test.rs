@@ -1048,15 +1048,27 @@ fn early_stop_zoom_and_find_converge_when_view_becomes_ready() {
 
 #[test]
 fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
-    use crate::backend::SessionHistoryTracker;
+    use crate::backend::{NavigationCommitKind, SessionHistoryTracker};
     use crate::{WebHistoryItem, WebHistorySnapshot};
 
     let mut tracker = SessionHistoryTracker::default();
     assert_eq!(tracker.snapshot(), WebHistorySnapshot::default());
 
-    tracker.record_navigation_commit("https://one.example/".to_owned(), "One".to_owned());
-    tracker.record_navigation_commit("https://two.example/".to_owned(), "Two".to_owned());
-    tracker.record_navigation_commit("https://three.example/".to_owned(), "".to_owned());
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One".to_owned(),
+        NavigationCommitKind::NewDocument,
+    );
+    tracker.record_navigation_commit(
+        "https://two.example/".to_owned(),
+        "Two".to_owned(),
+        NavigationCommitKind::NewDocument,
+    );
+    tracker.record_navigation_commit(
+        "https://three.example/".to_owned(),
+        "".to_owned(),
+        NavigationCommitKind::NewDocument,
+    );
     tracker.record_title_change("Three".to_owned());
     assert_eq!(
         tracker.snapshot(),
@@ -1081,7 +1093,11 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
 
     // Jump back by -2 to "One".
     tracker.record_relative_navigation(-2);
-    tracker.record_navigation_commit("https://one.example/".to_owned(), "One".to_owned());
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One".to_owned(),
+        NavigationCommitKind::BackOrForward,
+    );
     assert_eq!(
         tracker.snapshot(),
         WebHistorySnapshot {
@@ -1104,7 +1120,11 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
     );
 
     // Navigating to a fresh page truncates forward history.
-    tracker.record_navigation_commit("https://four.example/".to_owned(), "Four".to_owned());
+    tracker.record_navigation_commit(
+        "https://four.example/".to_owned(),
+        "Four".to_owned(),
+        NavigationCommitKind::NewDocument,
+    );
     assert_eq!(
         tracker.snapshot(),
         WebHistorySnapshot {
@@ -1122,7 +1142,11 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
 
     // Navigating via a normal link back to an earlier URL (A -> B -> A) records
     // a fresh visit rather than moving the cursor backward.
-    tracker.record_navigation_commit("https://one.example/".to_owned(), "One again".to_owned());
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One again".to_owned(),
+        NavigationCommitKind::NewDocument,
+    );
     assert_eq!(
         tracker.snapshot(),
         WebHistorySnapshot {
@@ -1141,6 +1165,32 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
                 uri: "https://one.example/".to_owned(),
             }),
             forward: Vec::new(),
+        }
+    );
+
+    // Page-initiated `history.back()` (`NavigationCommitKind::BackOrForward`
+    // without a prior `record_relative_navigation`) moves backward and keeps
+    // forward history intact.
+    tracker.record_navigation_commit(
+        "https://four.example/".to_owned(),
+        "Four".to_owned(),
+        NavigationCommitKind::BackOrForward,
+    );
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: vec![WebHistoryItem {
+                title: "One".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }],
+            current: Some(WebHistoryItem {
+                title: "Four".to_owned(),
+                uri: "https://four.example/".to_owned(),
+            }),
+            forward: vec![WebHistoryItem {
+                title: "One again".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }],
         }
     );
 }

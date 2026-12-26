@@ -4,7 +4,7 @@
 //! is inserted into a DirectComposition tree above the wgpu surface, while
 //! pointer input is forwarded explicitly through `SendMouseInput`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -28,9 +28,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
-    BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, NavigationMilestone,
-    Platform, PlatformCreateRequest, PlatformPresentation, PlatformUpdate, SessionHistoryTracker,
-    build_js_synthetic_key, build_js_window_find,
+    BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, NavigationCommitKind,
+    NavigationMilestone, Platform, PlatformCreateRequest, PlatformPresentation, PlatformUpdate,
+    SessionHistoryTracker, build_js_synthetic_key, build_js_window_find,
 };
 use crate::{
     BrowsingRelationship, ButtonState, FindAction, FocusIntent, HistoryAction, HostWindowId,
@@ -217,6 +217,7 @@ pub(crate) struct WindowsWebView {
     uri: String,
     history: SessionHistoryTracker,
     last_history: crate::WebHistorySnapshot,
+    last_navigation_kind: Rc<Cell<NavigationCommitKind>>,
     active_find: Option<(String, WebFindOptions)>,
     navigation_starting_token: i64,
     navigation_completed_token: i64,
@@ -278,6 +279,7 @@ impl WindowsWebView {
             uri: String::new(),
             history: SessionHistoryTracker::default(),
             last_history: crate::WebHistorySnapshot::default(),
+            last_navigation_kind: Rc::new(Cell::new(NavigationCommitKind::NewDocument)),
             active_find: None,
             navigation_starting_token: 0,
             navigation_completed_token: 0,
@@ -448,11 +450,31 @@ impl WindowsWebView {
     fn install_event_handlers(&mut self) -> Result<(), String> {
         let starting_events = self.events.clone();
         let starting_wake = self.wake.clone();
+        let starting_nav_kind = self.last_navigation_kind.clone();
         let id = self.id;
         let generation = self.generation;
         let navigation_starting =
-            NavigationStartingEventHandler::create(Box::new(move |_sender, _args| {
+            NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let kind = args
+                        .and_then(|args| {
+                            args.cast::<ICoreWebView2NavigationStartingEventArgs3>()
+                                .ok()
+                        })
+                        .and_then(|args3| {
+                            let mut raw = COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+                            unsafe { args3.NavigationKind(&mut raw) }.ok().map(|()| raw)
+                        })
+                        .map_or(NavigationCommitKind::NewDocument, |raw| {
+                            if raw == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD {
+                                NavigationCommitKind::BackOrForward
+                            } else if raw == COREWEBVIEW2_NAVIGATION_KIND_RELOAD {
+                                NavigationCommitKind::Reload
+                            } else {
+                                NavigationCommitKind::NewDocument
+                            }
+                        });
+                    starting_nav_kind.set(kind);
                     starting_events
                         .borrow_mut()
                         .extend(NavigationMilestone::Started.normalized_events(id, generation));
@@ -573,8 +595,11 @@ impl WindowsWebView {
                 });
             }
             if uri_changed || (finished_navigation && self.last_history.current.is_none()) {
+                let commit_kind = self
+                    .last_navigation_kind
+                    .replace(NavigationCommitKind::NewDocument);
                 self.history
-                    .record_navigation_commit(uri, self.title.clone());
+                    .record_navigation_commit(uri, self.title.clone(), commit_kind);
                 committed_navigation = true;
             }
         }

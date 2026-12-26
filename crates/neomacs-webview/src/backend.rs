@@ -344,6 +344,19 @@ pub(crate) fn build_js_window_find(
     format!("window.find({encoded_query}, {case_sensitive}, {backwards}, {wrap_around});")
 }
 
+/// Classification of a committed navigation observed by [`SessionHistoryTracker`].
+#[cfg(any(test, target_os = "windows"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NavigationCommitKind {
+    /// A brand-new navigation (link click, `goto-uri`, form submission).
+    NewDocument,
+    /// A back/forward history traversal (host `GoBack`/`GoForward`/`history.go`
+    /// or page-initiated `history.back()`/`history.forward()`).
+    BackOrForward,
+    /// A reload of the current history entry.
+    Reload,
+}
+
 /// Track linear session history for backends (such as Windows WebView2) that
 /// expose navigation/title callbacks and `GoBack`/`GoForward`/`history.go`
 /// without a native back-forward list inspection API.
@@ -372,11 +385,17 @@ impl SessionHistoryTracker {
     }
 
     /// Update the tracker when the view commits a navigation to `(uri, title)`.
-    pub(crate) fn record_navigation_commit(&mut self, uri: String, title: String) {
+    pub(crate) fn record_navigation_commit(
+        &mut self,
+        uri: String,
+        title: String,
+        kind: NavigationCommitKind,
+    ) {
         if uri.is_empty() {
             return;
         }
-        if let Some(delta) = self.pending_relative.take()
+        let pending = self.pending_relative.take();
+        if let Some(delta) = pending
             && let Some(cur) = self.cursor
             && let Some(target) = cur.checked_add_signed(delta)
             && target < self.entries.len()
@@ -387,6 +406,48 @@ impl SessionHistoryTracker {
                 self.entries[target].title = title;
             }
             return;
+        }
+        match kind {
+            NavigationCommitKind::Reload => {
+                if let Some(cur) = self.cursor {
+                    self.entries[cur].uri = uri;
+                    if !title.is_empty() {
+                        self.entries[cur].title = title;
+                    }
+                    return;
+                }
+            }
+            NavigationCommitKind::BackOrForward => {
+                if let Some(cur) = self.cursor {
+                    // Prefer the nearest matching entry in back or forward history
+                    // when the page or browser initiated `history.back()`/`forward()`.
+                    let back_match = self.entries[..cur].iter().rposition(|item| item.uri == uri);
+                    let forward_match = self.entries[cur + 1..]
+                        .iter()
+                        .position(|item| item.uri == uri)
+                        .map(|offset| cur + 1 + offset);
+                    let matched = match (back_match, forward_match) {
+                        (Some(b), Some(f)) => {
+                            if cur - b <= f - cur {
+                                Some(b)
+                            } else {
+                                Some(f)
+                            }
+                        }
+                        (Some(b), None) => Some(b),
+                        (None, Some(f)) => Some(f),
+                        (None, None) => None,
+                    };
+                    if let Some(target) = matched {
+                        self.cursor = Some(target);
+                        if !title.is_empty() {
+                            self.entries[target].title = title;
+                        }
+                        return;
+                    }
+                }
+            }
+            NavigationCommitKind::NewDocument => {}
         }
         if let Some(cur) = self.cursor {
             if self.entries[cur].uri == uri {
@@ -533,7 +594,7 @@ if(k==='Tab'&&!ct&&!al&&!mt){{\
 var q='a[href],button:not([disabled]),input:not([disabled]):not([type=\"hidden\"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex=\"-1\"])';\
 var all=Array.prototype.slice.call(document.querySelectorAll(q));\
 var list=all.filter(function(n){{if(n.closest&&n.closest('[hidden]'))return false;var cs=window.getComputedStyle?window.getComputedStyle(n):null;if(cs&&(cs.display==='none'||cs.visibility==='hidden'))return false;return n.getClientRects&&n.getClientRects().length>0;}});\
-if(list.length){{var idx=list.indexOf(el),step=sh?-1:1;for(var tries=0;tries<list.length;tries++){{idx=(idx+step+list.length)%list.length;var cand=list[idx];cand.focus();if(document.activeElement===cand)break;}}}}\
+if(list.length){{var idx=list.indexOf(el),step=sh?-1:1;if(idx<0)idx=sh?0:list.length-1;for(var tries=0;tries<list.length;tries++){{idx=(idx+step+list.length)%list.length;var cand=list[idx];cand.focus();if(document.activeElement===cand)break;}}}}\
 }}else if(k==='Enter'&&!ct&&!al&&!mt){{\
 if(isInput){{var it=(el.type||'text').toLowerCase();if(it==='button'||it==='reset'||it==='submit'||it==='checkbox'||it==='radio'||it==='file'||it==='image'){{el.click();}}else if(el.form){{if(el.form.requestSubmit)el.form.requestSubmit();else el.form.submit();}}}}\
 else if(isTA){{var s=el.selectionStart??el.value.length,e=el.selectionEnd??el.value.length;el.value=el.value.slice(0,s)+'\\n'+el.value.slice(e);el.selectionStart=el.selectionEnd=s+1;el.dispatchEvent(new Event('input',{{bubbles:true}}));}}\
