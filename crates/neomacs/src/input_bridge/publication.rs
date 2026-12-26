@@ -55,6 +55,7 @@ impl InputRoute {
                 | KbInputEvent::ResizeRequestCompleted { emacs_frame_id, .. }
                 | KbInputEvent::WindowMoved { emacs_frame_id, .. }
                 | KbInputEvent::WindowFullscreenChanged { emacs_frame_id, .. }
+                | KbInputEvent::WindowIconifyChanged { emacs_frame_id, .. }
                 | KbInputEvent::WindowFrameInsetsChanged { emacs_frame_id, .. } = &mut event
                     && *emacs_frame_id == 0
                 {

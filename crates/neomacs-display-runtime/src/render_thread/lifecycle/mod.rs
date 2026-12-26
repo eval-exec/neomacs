@@ -290,7 +290,7 @@ impl RenderApp {
                     initial_background,
                     effective_backdrop_blur,
                     pending_position,
-                    primary.visibility,
+                    primary.visibility.as_window_visibility(),
                 )
             };
             let presentation_policy =

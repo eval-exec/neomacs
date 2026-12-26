@@ -234,7 +234,7 @@ fn recreated_device_has_no_old_pane_bindings_and_keeps_cpu_scene() {
     let current = render.compositor.current_frame.clone();
     let mut manager = GuiFrameWindowManager::new();
     manager.set_primary_pending(GuiFrameWindowState {
-        visibility: crate::thread_comm::WindowVisibility::Visible,
+        visibility: crate::render_thread::frame_windows::NativeWindowVisibility::Visible,
         pending_scale_factor: None,
         input_focus: crate::render_thread::frame_windows::WindowInputFocus::RootFrame,
         os_focused: false,

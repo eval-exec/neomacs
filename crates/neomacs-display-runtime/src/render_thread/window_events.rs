@@ -164,6 +164,42 @@ impl RenderApp {
             .unwrap_or(0)
     }
 
+    fn reconcile_native_iconify_state(
+        &mut self,
+        window_id: WindowId,
+        observation: super::frame_windows::NativeVisibilityObservation,
+    ) {
+        let emacs_fid = self.emacs_frame_for_window_event(window_id);
+        let transition = self
+            .frame_windows
+            .get_by_winit_mut(window_id)
+            .and_then(|ws| ws.reconcile_native_visibility(observation));
+        if let Some(transition) = transition {
+            tracing::info!(
+                emacs_frame_id = format_args!("0x{:x}", emacs_fid),
+                ?transition,
+                ?observation,
+                "Observed native OS iconification state change"
+            );
+            self.comms.send_input(InputEvent::WindowIconifyChanged {
+                transition,
+                emacs_frame_id: emacs_fid,
+            });
+            if transition == crate::thread_comm::WindowIconifyTransition::Deiconified
+                && let Some(ws) = self.frame_windows.get_by_winit(window_id)
+            {
+                ws.request_redraw();
+            }
+        }
+    }
+
+    fn live_window_is_minimized(&self, window_id: WindowId) -> Option<bool> {
+        self.frame_windows
+            .get_by_winit(window_id)
+            .and_then(|ws| ws.window())
+            .and_then(|window| window.is_minimized())
+    }
+
     pub(super) fn apply_intra_window_focus_transition(
         &mut self,
         transition: super::frame_windows::IntraWindowFocusTransition,
@@ -334,6 +370,14 @@ impl RenderApp {
                     size.width,
                     size.height
                 );
+                let is_minimized = self.live_window_is_minimized(window_id);
+                self.reconcile_native_iconify_state(
+                    window_id,
+                    super::frame_windows::NativeVisibilityObservation::SurfaceResized {
+                        non_empty: size.width > 0 && size.height > 0,
+                        is_minimized,
+                    },
+                );
                 self.monitor_refresh_gate.mark_dirty();
                 self.reconcile_window_scale(
                     window_id,
@@ -344,18 +388,37 @@ impl RenderApp {
             }
 
             WindowEvent::Moved(position) => {
+                let is_minimized = self.live_window_is_minimized(window_id);
+                self.reconcile_native_iconify_state(
+                    window_id,
+                    super::frame_windows::NativeVisibilityObservation::PositionChanged {
+                        is_minimized,
+                    },
+                );
                 self.monitor_refresh_gate.mark_dirty();
                 self.reconcile_window_scale(
                     window_id,
                     super::surface_resize::ScaleReconciliationTrigger::WindowMoved,
                 );
                 let emacs_fid = self.emacs_frame_for_window_event(window_id);
-                if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
+                if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id)
+                    && !ws.visibility.is_iconified()
+                    && is_minimized != Some(true)
+                    && ws.visibility != super::frame_windows::NativeWindowVisibility::Invisible
+                {
                     ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
                 }
             }
 
             WindowEvent::Focused(focused) => {
+                let is_minimized = self.live_window_is_minimized(window_id);
+                self.reconcile_native_iconify_state(
+                    window_id,
+                    super::frame_windows::NativeVisibilityObservation::FocusChanged {
+                        focused,
+                        is_minimized,
+                    },
+                );
                 if focused {
                     self.reconcile_window_scale(
                         window_id,
@@ -374,11 +437,14 @@ impl RenderApp {
                         .set_focused(super::frame_sched::NativeWindowId(sched_id), focused);
                 }
                 if !focused {
-                    // Focus left: any modifier-side observation is stale
-                    // (the keys are tracked on this window's own key
-                    // events), so the next ModifiersChanged must fall back
-                    // to GNU's "use the left value" rule.
+                    // Focus left: any held modifier or modifier-side
+                    // observation is stale (if a key like Ctrl in C-z is
+                    // released while minimized or unfocused, this window will
+                    // not receive its key-up), so clear both aggregate and
+                    // per-side modifier state before focus returns.
                     self.modifier_sides.reset();
+                    self.modifier_state = winit::keyboard::ModifiersState::empty();
+                    self.modifiers = 0;
                 }
                 let retirements = if focused {
                     Vec::new()
@@ -430,6 +496,14 @@ impl RenderApp {
 
             WindowEvent::Occluded(occluded) => {
                 tracing::info!("WindowEvent::Occluded: {occluded}");
+                let is_minimized = self.live_window_is_minimized(window_id);
+                self.reconcile_native_iconify_state(
+                    window_id,
+                    super::frame_windows::NativeVisibilityObservation::OccludedChanged {
+                        occluded,
+                        is_minimized,
+                    },
+                );
                 // Occlusion is scheduling input: an occluded window presents
                 // nothing; exposure issues exactly one recovery frame. On
                 // Wayland this event also stands in for hidden/minimized,
@@ -460,6 +534,15 @@ impl RenderApp {
             }
 
             WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed {
+                    let is_minimized = self.live_window_is_minimized(window_id);
+                    self.reconcile_native_iconify_state(
+                        window_id,
+                        super::frame_windows::NativeVisibilityObservation::UserInput {
+                            is_minimized,
+                        },
+                    );
+                }
                 let native_key =
                     super::input::native_editor_keysym(&event).map(FrontendKey::Keysym);
                 let KeyEvent {
@@ -652,10 +735,32 @@ impl RenderApp {
             | WindowEvent::PointerLeft { .. }
             | WindowEvent::MouseWheel { .. }
             | WindowEvent::PinchGesture { .. }) => {
+                if matches!(
+                    &event,
+                    WindowEvent::PointerButton {
+                        state: ElementState::Pressed,
+                        ..
+                    }
+                ) {
+                    let is_minimized = self.live_window_is_minimized(window_id);
+                    self.reconcile_native_iconify_state(
+                        window_id,
+                        super::frame_windows::NativeVisibilityObservation::UserInput {
+                            is_minimized,
+                        },
+                    );
+                }
                 let _ = self.dispatch_pointer_window_event(window_id, event);
             }
 
             WindowEvent::RedrawRequested => {
+                let is_minimized = self.live_window_is_minimized(window_id);
+                self.reconcile_native_iconify_state(
+                    window_id,
+                    super::frame_windows::NativeVisibilityObservation::RedrawRequested {
+                        is_minimized,
+                    },
+                );
                 self.complete_pending_scale_change(window_id);
                 super::frame_stats::count(&super::frame_stats::REDRAW_EVENTS);
                 if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {

@@ -448,6 +448,26 @@ fn every_transport_variant_has_locked_down_semantics() {
         true,
     );
     assert_policy(
+        InputEvent::WindowIconifyChanged {
+            transition: neovm_value::display_vocab::WindowIconifyTransition::Iconified,
+            emacs_frame_id: 0,
+        },
+        FrontendEventClass::LispSpecial,
+        PendingPolicy::Filterable("iconify-frame"),
+        false,
+        true,
+    );
+    assert_policy(
+        InputEvent::WindowIconifyChanged {
+            transition: neovm_value::display_vocab::WindowIconifyTransition::Deiconified,
+            emacs_frame_id: 0,
+        },
+        FrontendEventClass::LispSpecial,
+        PendingPolicy::Filterable("make-frame-visible"),
+        false,
+        true,
+    );
+    assert_policy(
         InputEvent::SelectWindow {
             window_id: neovm_edit::emacs_core::display_metrics::WindowId(1),
         },

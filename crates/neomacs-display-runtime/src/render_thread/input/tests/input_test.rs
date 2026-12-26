@@ -2799,7 +2799,7 @@ fn set_frame_pointer_visible_updates_primary_and_secondary_frame_cursor_state() 
     use crate::render_thread::frame_windows::{
         FrameKey, FrameLifecycle, GuiFrameRenderState, GuiFrameWindowState,
     };
-    use crate::thread_comm::{FrameRef, WindowCommand, WindowVisibility};
+    use crate::thread_comm::{FrameRef, WindowCommand};
 
     let mut app = make_test_app(800, 600, 1.0);
     assert!(
@@ -2838,7 +2838,7 @@ fn set_frame_pointer_visible_updates_primary_and_secondary_frame_cursor_state() 
     // of the primary window.
     let secondary_id = 0x200u64;
     let secondary = GuiFrameWindowState {
-        visibility: WindowVisibility::Visible,
+        visibility: crate::render_thread::frame_windows::NativeWindowVisibility::Visible,
         pending_scale_factor: None,
         input_focus: crate::render_thread::frame_windows::WindowInputFocus::RootFrame,
         os_focused: false,
