@@ -45,7 +45,9 @@ the attested oracle and on Neomacs.
 - Runner: `scripts/audit/run-lisp-call-probes.sh GNU NEOMACS PROBES.el [ID...]`.
   It runs each probe under `-Q --batch` with lexical-binding, stdin from
   `/dev/null` and a 30 second kill timeout.  The verdict compares each
-  run's stdout, stderr and exit status.  It drops only empty lines, the
+  run's stdout, then a `stderr:` marker and its stderr, then its exit
+  status, so a line on one stream never matches the other.  It drops
+  only empty lines, the
   indented backtrace frames after an `Error: ` line, and the
   `debug-early-backtrace...done` line.  An unknown ID is an error.
 - Transcript: the appendix at the end.  It holds the oracle check's profile
@@ -342,150 +344,150 @@ oracle profile: linux-gtk3
 oracle features: CAIRO DBUS FREETYPE GIF GLIB GMP GNUTLS GSETTINGS HARFBUZZ JPEG LCMS2 LIBXML2 MODULES NOTIFY INOTIFY PDUMPER PNG RSVG SECCOMP SQLITE3 THREADS TIFF TOOLKIT_SCROLL_BARS TREE_SITTER WEBP X11 XDBE XIM XINERAMA XINPUT2 XPM XRANDR GTK3 ZLIB
 GNU Emacs 31.1
 DIFF a01b-op141
-  GNU: t exit=0
-  NEO: (err (invalid-function #<subr %%obsolete-mark>)) exit=0
+  GNU: t stderr: exit=0
+  NEO: (err (invalid-function #<subr %%obsolete-mark>)) stderr: exit=0
 DIFF a01-intp
-  GNU: cell exit=0
-  NEO: (err (invalid-function #<subr %%obsolete-forward-char>)) exit=0
+  GNU: cell stderr: exit=0
+  NEO: (err (invalid-function #<subr %%obsolete-forward-char>)) stderr: exit=0
 DIFF a02b-autofill
-  GNU: nil exit=0
-  NEO: t exit=0
+  GNU: nil stderr: exit=0
+  NEO: t stderr: exit=0
 DIFF a02-si0
-  GNU: (amalg post) exit=0
-  NEO: nil exit=0
+  GNU: (amalg post) stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF a03-oclo
-  GNU: (err (error "boom")) exit=0
-  NEO: nil exit=0
+  GNU: (err (error "boom")) stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF a04b-docunb
-  GNU: (void-function function-documentation) exit=0
-  NEO: See Info node `(elisp)Cons Cells' for a discussion of related basic Lisp concepts such as car, cdr, cons cell and list. (fn LIST)" exit=0
+  GNU: (void-function function-documentation) stderr: exit=0
+  NEO: Lisp concepts such as car, cdr, cons cell and list. (fn LIST)" stderr: exit=0
 DIFF a04-doc
-  GNU: ((called nil)) exit=0
-  NEO: nil exit=0
+  GNU: ((called nil)) stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF a05-dvalias
-  GNU: (((defvaralias losing-value dw-a) "Overwriting value of ‘dw-a’ by aliasing to ‘dw-b’")) exit=0
-  NEO: nil exit=0
+  GNU: (((defvaralias losing-value dw-a) "Overwriting value of ‘dw-a’ by aliasing to ‘dw-b’")) stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF a06-undoable
-  GNU: (void-function undo-auto--undoable-change) exit=0
-  NEO: ok exit=0
+  GNU: (void-function undo-auto--undoable-change) stderr: exit=0
+  NEO: ok stderr: exit=0
 DIFF a09b-nilcmd
-  GNU: (undefined) exit=0
-  NEO: (boundary undefined) exit=0
+  GNU: (undefined) stderr: exit=0
+  NEO: (boundary undefined) stderr: exit=0
 DIFF a09-boundary
-  GNU: Error: error ("boom") After 0 kbd macro iterations: boom exit=255
-  NEO: Error: error ("boom") survived "a" exit=0
+  GNU: Error: error ("boom") stderr: After 0 kbd macro iterations: boom exit=255
+  NEO: Error: error ("boom") stderr: survived "a" exit=0
 DIFF a10-deact
-  GNU: Error: error ("boom") After 0 kbd macro iterations: boom exit=255
-  NEO: Error: error ("boom") survived exit=0
+  GNU: Error: error ("boom") stderr: After 0 kbd macro iterations: boom exit=255
+  NEO: Error: error ("boom") stderr: survived exit=0
 DIFF a12-helpform
-  GNU: (97 (shown)) exit=0
-  NEO: (8 nil) exit=0
+  GNU: (97 (shown)) stderr: exit=0
+  NEO: (8 nil) stderr: exit=0
 DIFF a13-readt
-  GNU: (cell (("Lisp expression: "))) exit=0
-  NEO: Lisp expression:  Error: end-of-file ("Error reading from stdin") End of file during parsing: Error reading from stdin exit=255
+  GNU: (cell (("Lisp expression: "))) stderr: exit=0
+  NEO: Error: end-of-file ("Error reading from stdin") stderr: End of file during parsing: Error reading from stdin exit=255
 DIFF a14-charname
-  GNU: (90 (("NOT A REAL NAME" t))) exit=0
-  NEO: Error: invalid-read-syntax ("\\N{NOT A REAL NAME}") Invalid read syntax: "\\N{NOT A REAL NAME}" exit=255
+  GNU: (90 (("NOT A REAL NAME" t))) stderr: exit=0
+  NEO: Error: invalid-read-syntax ("\\N{NOT A REAL NAME}") stderr: Invalid read syntax: "\\N{NOT A REAL NAME}" exit=255
 DIFF a15-mapkm
-  GNU: (sorted) exit=0
-  NEO: nil exit=0
+  GNU: (sorted) stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF a18-dbb
-  GNU: (6 t) exit=0
-  NEO: (5 nil) exit=0
+  GNU: (6 t) stderr: exit=0
+  NEO: (5 nil) stderr: exit=0
 SAME a19-dale
-  GNU: (error "boom") exit=0
-  NEO: (error "boom") exit=0
+  GNU: (error "boom") stderr: exit=0
+  NEO: (error "boom") stderr: exit=0
 DIFF a20-readpos
-  GNU: (rebound "Lisp expression: ") exit=0
-  NEO: Lisp expression:  Error: end-of-file ("Error reading from stdin") End of file during parsing: Error reading from stdin exit=255
+  GNU: (rebound "Lisp expression: ") stderr: exit=0
+  NEO: Error: end-of-file ("Error reading from stdin") stderr: End of file during parsing: Error reading from stdin exit=255
 DIFF a22-propz
-  GNU: (error "internal--syntax-propertize did not move syntax-propertize--done") exit=0
-  NEO: (error "boom") exit=0
+  GNU: (error "internal--syntax-propertize did not move syntax-propertize--done") stderr: exit=0
+  NEO: (error "boom") stderr: exit=0
 DIFF a23-ppss
-  GNU: 1 exit=0
-  NEO: 0 exit=0
+  GNU: 1 stderr: exit=0
+  NEO: 0 stderr: exit=0
 DIFF b01-ras
-  GNU: (ras) exit=0
-  NEO: nil exit=0
+  GNU: (ras) stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF b02-uniq
-  GNU: (("probe-u" nil)) exit=0
-  NEO: nil exit=0
+  GNU: (("probe-u" nil)) stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF b03-scratch
-  GNU: (t lisp-interaction-mode) exit=0
-  NEO: (nil fundamental-mode) exit=0
+  GNU: (t lisp-interaction-mode) stderr: exit=0
+  NEO: (nil fundamental-mode) stderr: exit=0
 SAME b05-delas
-  GNU: nil exit=0
-  NEO: nil exit=0
+  GNU: nil stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF b07b-rename-file-exdev
-  GNU: ((del) t nil) exit=0
-  NEO: (nil t nil) exit=0
+  GNU: ((del) t nil) stderr: exit=0
+  NEO: (nil t nil) stderr: exit=0
 DIFF b07-rename-exdev
-  GNU: (copy del) exit=0
-  NEO: nil exit=0
+  GNU: (copy del) stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF b08-gbwl
-  GNU: 1 exit=0
-  NEO: 0 exit=0
+  GNU: 1 stderr: exit=0
+  NEO: 0 stderr: exit=0
 DIFF b09-lockname
-  GNU: void-function exit=0
-  NEO: nil exit=0
+  GNU: void-function stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF b10-rwb
-  GNU: 1 exit=0
-  NEO: 0 exit=0
+  GNU: 1 stderr: exit=0
+  NEO: 0 stderr: exit=0
 DIFF b11-aim
-  GNU: ("probe-im") exit=0
-  NEO: nil exit=0
+  GNU: ("probe-im") stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF b13-hist
-  GNU: ((probe-h t) t) exit=0
-  NEO: ((probe-h minibuffer-history) nil) exit=0
+  GNU: ((probe-h t) t) stderr: exit=0
+  NEO: ((probe-h minibuffer-history) nil) stderr: exit=0
 DIFF b14b-mb-inactive-read
-  GNU: ((1 " *Minibuf-0*") (0 " *Minibuf-1*")) exit=0
-  NEO: ((0 " *Minibuf-1*")) exit=0
+  GNU: ((1 " *Minibuf-0*") (0 " *Minibuf-1*")) stderr: exit=0
+  NEO: ((0 " *Minibuf-1*")) stderr: exit=0
 DIFF b14-mb0
-  GNU: minibuffer-inactive-mode exit=0
-  NEO: fundamental-mode exit=0
+  GNU: minibuffer-inactive-mode stderr: exit=0
+  NEO: fundamental-mode stderr: exit=0
 DIFF b15-fprompt
-  GNU: ((("B" "*scratch*")) ("*scratch*")) exit=0
-  NEO: (nil nil) exit=0
+  GNU: ((("B" "*scratch*")) ("*scratch*")) stderr: exit=0
+  NEO: (nil nil) stderr: exit=0
 DIFF b17-msgmode
-  GNU: messages-buffer-mode x exit=0
-  NEO: fundamental-mode x exit=0
+  GNU: messages-buffer-mode stderr: x exit=0
+  NEO: fundamental-mode stderr: x exit=0
 DIFF b18-autosave-warning
-  GNU: ((void-function display-warning) nil) exit=0
-  NEO: (done t) exit=0
+  GNU: ((void-function display-warning) nil) stderr: exit=0
+  NEO: (done t) stderr: exit=0
 DIFF c02b-dowi-root
-  GNU: 2 exit=0
-  NEO: 0 exit=0
+  GNU: 2 stderr: exit=0
+  NEO: 0 stderr: exit=0
 DIFF c02-dowi
-  GNU: 2 exit=0
-  NEO: 0 exit=0
+  GNU: 2 stderr: exit=0
+  NEO: 0 stderr: exit=0
 DIFF c03-setsize
-  GNU: 2 exit=0
-  NEO: 0 exit=0
+  GNU: 2 stderr: exit=0
+  NEO: 0 stderr: exit=0
 DIFF c04-deletable
-  GNU: (1 1) exit=0
-  NEO: (0 2) exit=0
+  GNU: (1 1) stderr: exit=0
+  NEO: (0 2) stderr: exit=0
 DIFF c05b-rwb-ins
-  GNU: t exit=0
-  NEO: nil exit=0
+  GNU: t stderr: exit=0
+  NEO: nil stderr: exit=0
 DIFF c05-rwb
-  GNU: 1 exit=0
-  NEO: 0 exit=0
+  GNU: 1 stderr: exit=0
+  NEO: 0 stderr: exit=0
 DIFF c06-owfs
-  GNU: (#<buffer osb> ((t nil))) exit=0
-  NEO: (#<buffer *scratch*> nil) exit=0
+  GNU: (#<buffer osb> ((t nil))) stderr: exit=0
+  NEO: (#<buffer *scratch*> nil) stderr: exit=0
 DIFF c07-kbqw
-  GNU: 1 exit=0
-  NEO: 0 exit=0
+  GNU: 1 stderr: exit=0
+  NEO: 0 stderr: exit=0
 DIFF c08-op215-catch
-  GNU: 5 exit=0
-  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x8D at byte offset 2") bytecode decode error: obsolete GNU opcode 0x8D at byte offset 2 exit=255
+  GNU: 5 stderr: exit=0
+  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x8D at byte offset 2") stderr: bytecode decode error: obsolete GNU opcode 0x8D at byte offset 2 exit=255
 DIFF c09-op217-condcase
-  GNU: caught exit=0
-  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x8F at byte offset 3") bytecode decode error: obsolete GNU opcode 0x8F at byte offset 3 exit=255
+  GNU: caught stderr: exit=0
+  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x8F at byte offset 3") stderr: bytecode decode error: obsolete GNU opcode 0x8F at byte offset 3 exit=255
 DIFF c10b-op221-tob-show
-  GNU: (42 ("*tob2*" "*tob2*") t) exit=0
-  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x91 at byte offset 4") bytecode decode error: obsolete GNU opcode 0x91 at byte offset 4 exit=255
+  GNU: (42 ("*tob2*" "*tob2*") t) stderr: exit=0
+  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x91 at byte offset 4") stderr: bytecode decode error: obsolete GNU opcode 0x91 at byte offset 4 exit=255
 DIFF c10-op220-221-tob
-  GNU: (42 ("*tob*" "*tob*") t) exit=0
-  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x90 at byte offset 1") bytecode decode error: obsolete GNU opcode 0x90 at byte offset 1 exit=255
+  GNU: (42 ("*tob*" "*tob*") t) stderr: exit=0
+  NEO: Error: error ("bytecode decode error: obsolete GNU opcode 0x90 at byte offset 1") stderr: bytecode decode error: obsolete GNU opcode 0x90 at byte offset 1 exit=255
 ```

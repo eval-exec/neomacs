@@ -64,8 +64,9 @@ else
   [ "$unknown" = 0 ] || exit 2
 fi
 
-# run EMACS FILE: print the filtered stdout, then the filtered stderr, then a
-# final "exit=N" line (137 is the timeout's SIGKILL).
+# run EMACS FILE: print the filtered stdout, a "stderr:" line, the filtered
+# stderr, then a final "exit=N" line (137 is the timeout's SIGKILL).  The
+# marker keeps a line printed to one stream from matching the other.
 run() {
   local emacs=$1 file=$2 status=0
   (cd /tmp && timeout -s KILL 30 "$emacs" -Q --batch \
@@ -73,6 +74,7 @@ run() {
      --eval "(eval (car (read-from-string (concat \"(progn \" (with-temp-buffer (insert-file-contents \"$file\") (buffer-string)) \")\"))) t)" \
      </dev/null >"$dir/out" 2>"$dir/err") || status=$?
   clean <"$dir/out"
+  echo 'stderr:'
   clean <"$dir/err"
   printf 'exit=%d\n' "$status"
 }
