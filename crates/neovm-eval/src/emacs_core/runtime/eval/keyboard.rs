@@ -367,6 +367,14 @@ impl SpecialInputServiceOutcome {
     }
 
     #[doc(hidden)]
+    pub fn any_activity_with_redisplay() -> Self {
+        Self {
+            redisplay_needed: true,
+            activity: SpecialInputServiceActivity::Any,
+        }
+    }
+
+    #[doc(hidden)]
     pub fn resize_with_redisplay() -> Self {
         Self {
             redisplay_needed: true,
@@ -3802,14 +3810,24 @@ impl crate::emacs_core::eval::Context {
         let fid = target.filter(|fid| self.frames.get(*fid).is_some())?;
         let windows = {
             let frame = self.frames.get_mut(fid)?;
-            let should_change = match (frame.visibility, transition) {
-                (FrameVisibility::Visible, WindowIconifyTransition::Iconified)
+            // GNU `src/xterm.c:20072-20081` (`if (visible || FRAME_ICONIFIED_P (f))`)
+            // and `src/w32term.c:5822-5828`: programmatic `iconify-frame` (C-z)
+            // sets `Iconified` synchronously before the OS confirms the minimize,
+            // and the OS confirmation must still dispatch `(iconify-frame (FRAME))`
+            // so `special-event-map` handlers such as `dframe-handle-iconify-frame`
+            // run. Conversely, `DEICONIFY_EVENT` only fires when leaving `Iconified`
+            // (`src/w32term.c:5842,5893`, `src/xterm.c:20187`), and explicitly
+            // withdrawn `Invisible` frames never emit either event.
+            let should_dispatch = match (frame.visibility, transition) {
+                (
+                    FrameVisibility::Visible | FrameVisibility::Iconified,
+                    WindowIconifyTransition::Iconified,
+                )
                 | (FrameVisibility::Iconified, WindowIconifyTransition::Deiconified) => true,
                 (FrameVisibility::Invisible, _)
-                | (FrameVisibility::Iconified, WindowIconifyTransition::Iconified)
                 | (FrameVisibility::Visible, WindowIconifyTransition::Deiconified) => false,
             };
-            if !should_change {
+            if !should_dispatch {
                 return None;
             }
             frame.visibility = transition.target_visibility();
@@ -5424,8 +5442,8 @@ impl crate::emacs_core::eval::Context {
                         if transition
                             == neovm_value::display_vocab::WindowIconifyTransition::Deiconified
                         {
-                            outcome =
-                                outcome.merge(SpecialInputServiceOutcome::resize_with_redisplay());
+                            outcome = outcome
+                                .merge(SpecialInputServiceOutcome::any_activity_with_redisplay());
                         }
                         let event = Value::list(vec![
                             Value::symbol(transition.lisp_event_symbol()),
@@ -5435,6 +5453,10 @@ impl crate::emacs_core::eval::Context {
                             outcome = outcome
                                 .merge(SpecialInputServiceOutcome::any_activity().after_callback());
                         } else {
+                            // Preserve the already-constructed Lisp event for a
+                            // blocked reader (e.g. `read-event`) without
+                            // re-applying the visibility mutation.
+                            self.command_loop.keyboard.unread_event(event);
                             outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
                         }
                     } else {

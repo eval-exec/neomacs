@@ -1366,6 +1366,9 @@ pub(super) enum NativeVisibilityObservation {
         non_empty: bool,
         is_minimized: Option<bool>,
     },
+    PositionChanged {
+        is_minimized: Option<bool>,
+    },
     RedrawRequested {
         is_minimized: Option<bool>,
     },
@@ -1380,6 +1383,7 @@ impl NativeVisibilityObservation {
             Self::FocusChanged { is_minimized, .. }
             | Self::OccludedChanged { is_minimized, .. }
             | Self::SurfaceResized { is_minimized, .. }
+            | Self::PositionChanged { is_minimized }
             | Self::RedrawRequested { is_minimized }
             | Self::UserInput { is_minimized } => is_minimized,
         }
@@ -1395,11 +1399,50 @@ impl NativeWindowVisibility {
         }
     }
 
+    pub(super) const fn is_iconified(self) -> bool {
+        matches!(self, Self::Iconified(_))
+    }
+
     pub(super) const fn as_window_visibility(self) -> WindowVisibility {
         match self {
             Self::Visible => WindowVisibility::Visible,
             Self::Iconified(_) => WindowVisibility::Iconified,
             Self::Invisible => WindowVisibility::Invisible,
+        }
+    }
+
+    /// Reconcile initial native visibility at primary-frame adoption.
+    ///
+    /// If a native minimize arrived while the primary window was still unkeyed
+    /// (`emacs_frame_id == 0`), `InputRoute::resolve` discarded the pre-adoption
+    /// `WindowIconifyChanged` event. Adopting a confirmed-iconified (or
+    /// currently OS-minimized) window republishes `Iconified` once for the real
+    /// frame ID, while `PendingMinimizeAck` waits for OS confirmation so no
+    /// duplicate notification is sent.
+    pub(super) const fn adoption_iconify_republish(
+        self,
+        live_is_minimized: Option<bool>,
+    ) -> (Self, Option<WindowIconifyTransition>) {
+        match self {
+            Self::Invisible => (Self::Invisible, None),
+            Self::Iconified(IconifyConfirmation::Confirmed) => (
+                Self::Iconified(IconifyConfirmation::Confirmed),
+                Some(WindowIconifyTransition::Iconified),
+            ),
+            Self::Iconified(IconifyConfirmation::PendingMinimizeAck) => (
+                Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
+                None,
+            ),
+            Self::Visible => {
+                if matches!(live_is_minimized, Some(true)) {
+                    (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        Some(WindowIconifyTransition::Iconified),
+                    )
+                } else {
+                    (Self::Visible, None)
+                }
+            }
         }
     }
 
@@ -1428,13 +1471,17 @@ impl NativeWindowVisibility {
             }
             Self::Iconified(IconifyConfirmation::PendingMinimizeAck) => {
                 if matches!(observation.is_minimized(), Some(true)) {
-                    return (Self::Iconified(IconifyConfirmation::Confirmed), None);
+                    return (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        Some(WindowIconifyTransition::Iconified),
+                    );
                 }
                 match observation {
                     NativeVisibilityObservation::FocusChanged { focused: false, .. }
-                    | NativeVisibilityObservation::OccludedChanged { occluded: true, .. } => {
-                        (Self::Iconified(IconifyConfirmation::Confirmed), None)
-                    }
+                    | NativeVisibilityObservation::OccludedChanged { occluded: true, .. } => (
+                        Self::Iconified(IconifyConfirmation::Confirmed),
+                        Some(WindowIconifyTransition::Iconified),
+                    ),
                     NativeVisibilityObservation::FocusChanged { focused: true, .. }
                     | NativeVisibilityObservation::UserInput { .. } => {
                         (Self::Visible, Some(WindowIconifyTransition::Deiconified))
@@ -1443,6 +1490,7 @@ impl NativeWindowVisibility {
                         occluded: false, ..
                     }
                     | NativeVisibilityObservation::SurfaceResized { .. }
+                    | NativeVisibilityObservation::PositionChanged { .. }
                     | NativeVisibilityObservation::RedrawRequested { .. } => (
                         Self::Iconified(IconifyConfirmation::PendingMinimizeAck),
                         None,
@@ -1457,11 +1505,13 @@ impl NativeWindowVisibility {
                     NativeVisibilityObservation::FocusChanged { focused: true, .. }
                     | NativeVisibilityObservation::UserInput { .. }
                     | NativeVisibilityObservation::OccludedChanged {
-                        occluded: false,
-                        is_minimized: Some(false),
+                        occluded: false, ..
                     }
                     | NativeVisibilityObservation::SurfaceResized {
                         non_empty: true,
+                        is_minimized: Some(false),
+                    }
+                    | NativeVisibilityObservation::PositionChanged {
                         is_minimized: Some(false),
                     }
                     | NativeVisibilityObservation::RedrawRequested {
@@ -1470,6 +1520,7 @@ impl NativeWindowVisibility {
                     NativeVisibilityObservation::FocusChanged { focused: false, .. }
                     | NativeVisibilityObservation::OccludedChanged { .. }
                     | NativeVisibilityObservation::SurfaceResized { .. }
+                    | NativeVisibilityObservation::PositionChanged { .. }
                     | NativeVisibilityObservation::RedrawRequested { .. } => {
                         (Self::Iconified(IconifyConfirmation::Confirmed), None)
                     }
@@ -3487,14 +3538,30 @@ impl GuiFrameWindowState {
         emacs_frame_id: u64,
     ) {
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            let live_is_minimized = native.window.is_minimized();
+            let (next_visibility, iconify_republish) = self
+                .visibility
+                .adoption_iconify_republish(live_is_minimized);
+            self.visibility = next_visibility;
             // Re-publish position and insets on adoption even if an earlier
             // pre-adoption observation ran while emacs_frame_id was still 0.
+            // Skip outer-position publication while minimized so Win32's
+            // off-screen (-32000, -32000) iconic position does not overwrite
+            // Emacs's real frame coordinates.
             native.last_reported_outer_position = None;
             native.last_reported_frame_insets = None;
             native.seed_published_content_size(emacs_frame_id);
-            native.observe_and_publish_initial_outer_position(comms, emacs_frame_id);
+            if !self.visibility.is_iconified() && live_is_minimized != Some(true) {
+                native.observe_and_publish_initial_outer_position(comms, emacs_frame_id);
+            }
             native.seed_or_publish_initial_fullscreen(comms, emacs_frame_id);
             native.observe_and_publish_frame_insets(comms, emacs_frame_id);
+            if let Some(transition) = iconify_republish {
+                comms.send_input(crate::thread_comm::InputEvent::WindowIconifyChanged {
+                    transition,
+                    emacs_frame_id,
+                });
+            }
         }
     }
 

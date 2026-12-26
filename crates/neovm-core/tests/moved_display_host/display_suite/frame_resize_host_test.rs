@@ -1028,7 +1028,9 @@ fn native_iconify_and_deiconify_events_sync_visibility_and_dispatch_gnu_events()
     let fid = fixture.frame_id;
 
     // 1. Programmatic `(iconify-frame)` (as invoked by C-z / suspend-frame)
-    //    sets frame visibility to Iconified.
+    //    sets frame visibility to Iconified synchronously, and the OS minimize
+    //    acknowledgment still dispatches `(iconify-frame (FRAME))` so
+    //    `special-event-map` handlers (e.g. `dframe-handle-iconify-frame`) run.
     fixture.eval.eval_str("(iconify-frame)").unwrap();
     assert_eq!(
         fixture.eval.frame_manager().get(fid).unwrap().visibility,
@@ -1040,6 +1042,25 @@ fn native_iconify_and_deiconify_events_sync_visibility_and_dispatch_gnu_events()
             .eval_str("(frame-visible-p (selected-frame))")
             .unwrap(),
         Value::symbol("icon")
+    );
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowIconifyChanged {
+            transition: WindowIconifyTransition::Iconified,
+            emacs_frame_id: fid.0,
+        },
+    )
+    .unwrap();
+    let ack_ev = fixture.eval.eval_str("(read-event)").unwrap();
+    assert_eq!(
+        ack_ev,
+        Value::list(vec![
+            Value::symbol("iconify-frame"),
+            Value::list(vec![Value::make_frame(fid.0)]),
+        ])
+    );
+    assert_eq!(
+        fixture.eval.frame_manager().get(fid).unwrap().visibility,
+        FrameVisibility::Iconified
     );
 
     // 2. OS deiconify restores visibility to Visible, marks redisplay dirty,
@@ -1089,6 +1110,44 @@ fn native_iconify_and_deiconify_events_sync_visibility_and_dispatch_gnu_events()
         ev,
         Value::list(vec![
             Value::symbol("iconify-frame"),
+            Value::list(vec![Value::make_frame(fid.0)]),
+        ])
+    );
+
+    // 3b. Wait-request servicing on deiconify marks redisplay needed WITHOUT
+    //     falsely reporting resize activity, and preserves the unbound Lisp
+    //     event in kboard unread_events for a subsequent `read-event`.
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowIconifyChanged {
+            transition: WindowIconifyTransition::Deiconified,
+            emacs_frame_id: fid.0,
+        },
+    )
+    .unwrap();
+    assert!(
+        fixture
+            .eval
+            .stage_next_host_input_event_if_available()
+            .unwrap()
+    );
+    let wait_outcome = fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .unwrap();
+    assert!(wait_outcome.has_any_activity());
+    assert!(
+        !wait_outcome.has_resize_activity(),
+        "deiconify must not falsely report a resize acknowledgment"
+    );
+    assert_eq!(
+        fixture.eval.frame_manager().get(fid).unwrap().visibility,
+        FrameVisibility::Visible
+    );
+    let preserved_ev = fixture.eval.eval_str("(read-event)").unwrap();
+    assert_eq!(
+        preserved_ev,
+        Value::list(vec![
+            Value::symbol("make-frame-visible"),
             Value::list(vec![Value::make_frame(fid.0)]),
         ])
     );

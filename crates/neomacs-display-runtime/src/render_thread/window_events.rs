@@ -388,13 +388,24 @@ impl RenderApp {
             }
 
             WindowEvent::Moved(position) => {
+                let is_minimized = self.live_window_is_minimized(window_id);
+                self.reconcile_native_iconify_state(
+                    window_id,
+                    super::frame_windows::NativeVisibilityObservation::PositionChanged {
+                        is_minimized,
+                    },
+                );
                 self.monitor_refresh_gate.mark_dirty();
                 self.reconcile_window_scale(
                     window_id,
                     super::surface_resize::ScaleReconciliationTrigger::WindowMoved,
                 );
                 let emacs_fid = self.emacs_frame_for_window_event(window_id);
-                if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
+                if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id)
+                    && !ws.visibility.is_iconified()
+                    && is_minimized != Some(true)
+                    && ws.visibility != super::frame_windows::NativeWindowVisibility::Invisible
+                {
                     ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
                 }
             }
