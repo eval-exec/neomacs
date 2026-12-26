@@ -42,7 +42,9 @@ fn oracle_call_interactively_calls_its_lisp_functions_by_name() {
            (reverse hits))))
     (dolist (s saved) (fset (car s) (cdr s)))))
 "#;
-    let expect = expect_test::expect![[r#""OK ((x-value X-value 7 \"/tmp/f\" nil nil) ((handle-shift-selection) (read-minibuffer \"X: \") (eval-minibuffer \"Y: \") (read-number \"N: \") (read-file-name \"F: \") (use-region-p) (add-to-history command-history)))""#]];
+    let expect = expect_test::expect![[
+        r#""OK ((x-value X-value 7 \"/tmp/f\" nil nil) ((handle-shift-selection) (read-minibuffer \"X: \") (eval-minibuffer \"Y: \") (read-number \"N: \") (read-file-name \"F: \") (use-region-p) (add-to-history command-history)))""#
+    ]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -76,7 +78,9 @@ fn oracle_interactive_x_and_capital_x_use_their_lisp_readers() {
     (keymap-set global-map "C-c z" old)
     (fmakunbound 'neovm--cell-probe)))
 "#;
-    let expect = expect_test::expect![[r#""OK (((invalid-read-syntax \"Trailing garbage following expression\") \"1 2\" nil) ((a b) \"(a b)\" nil) (3 nil \"(+ 1 2)\") (t nil \"(let ((y 2)) (boundp 'y))\"))""#]];
+    let expect = expect_test::expect![[
+        r#""OK (((invalid-read-syntax \"Trailing garbage following expression\") \"1 2\" nil) ((a b) \"(a b)\" nil) (3 nil \"(+ 1 2)\") (t nil \"(let ((y 2)) (boundp 'y))\"))""#
+    ]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -99,6 +103,8 @@ fn oracle_call_interactively_records_history_through_add_to_history() {
               (call-interactively (lambda (n) (interactive "p") n))))
     (fset 'add-to-history old)))
 "#;
-    let expect = expect_test::expect![[r#""OK ((void-function add-to-history) (void-function add-to-history) 1)""#]];
+    let expect = expect_test::expect![[
+        r#""OK ((void-function add-to-history) (void-function add-to-history) 1)""#
+    ]];
     assert_oracle_parity_expect(form, expect);
 }
