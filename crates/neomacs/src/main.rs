@@ -2249,8 +2249,10 @@ impl neovm_core::MainThreadFinalizerDispatcher for GuiMainThreadFinalizerDispatc
         {
             return false;
         }
-        let _ = done_rx.recv();
-        true
+        // Only report handled if the main-thread task actually executed and
+        // signaled completion; if the task was dropped (e.g. renderer teardown),
+        // returning `false` lets `invoke_module_finalizer` fall back cleanly.
+        done_rx.recv().is_ok()
     }
 }
 

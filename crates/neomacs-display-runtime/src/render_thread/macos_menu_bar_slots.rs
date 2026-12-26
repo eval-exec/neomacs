@@ -425,6 +425,42 @@ struct HeldMenuFillPump<'a> {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn dispatch_held_command(
+    command: RenderCommand,
+    cmd_rx: &Receiver<RenderCommand>,
+    service_clipboard: &mut dyn FnMut(ClipboardCommand),
+    deferred: &mut VecDeque<RenderCommand>,
+) {
+    match command.classify_while_held() {
+        HeldCommandClass::Serviced(clipboard) => service_clipboard(clipboard),
+        HeldCommandClass::MainThreadTask(task) => {
+            let mut pump = HeldMenuFillPump {
+                cmd_rx,
+                deferred,
+                service_clipboard,
+            };
+            task.run(&mut pump);
+        }
+        HeldCommandClass::WakePump => {}
+        HeldCommandClass::Deferred(command) => deferred.push_back(command),
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn wait_for_reply_after_cmd_disconnect(
+    reply_rx: &Receiver<NativeMenuBarSnapshot>,
+    deadline: Instant,
+) -> DeepReply {
+    // The render thread's command channel is gone (shutdown):
+    // only the reply can still end the wait.
+    match reply_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(snapshot) => DeepReply::Filled(snapshot),
+        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => DeepReply::Aborted,
+        Err(crossbeam_channel::RecvTimeoutError::Timeout) => DeepReply::TimedOut,
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl neomacs_display_protocol::MainThreadPump for HeldMenuFillPump<'_> {
     fn pump_until_ready(&mut self, is_ready: &dyn Fn() -> bool) {
         while !is_ready() {
@@ -441,32 +477,21 @@ impl neomacs_display_protocol::MainThreadPump for HeldMenuFillPump<'_> {
                 }
                 Err(TryRecvError::Disconnected) => break,
             };
-            match cmd.classify_while_held() {
-                HeldCommandClass::Serviced(clipboard) => (self.service_clipboard)(clipboard),
-                HeldCommandClass::MainThreadTask(task) => {
-                    let mut nested = HeldMenuFillPump {
-                        cmd_rx: self.cmd_rx,
-                        deferred: self.deferred,
-                        service_clipboard: self.service_clipboard,
-                    };
-                    task.run(&mut nested);
-                }
-                HeldCommandClass::WakePump => {}
-                HeldCommandClass::Deferred(command) => self.deferred.push_back(command),
-            }
+            dispatch_held_command(cmd, self.cmd_rx, self.service_clipboard, self.deferred);
         }
     }
 }
 
 /// Wait for the evaluator's deep fill while the evaluator may need the
-/// clipboard worker.
+/// clipboard worker or cooperative main-thread execution.
 ///
-/// Only a [`HeldCommandClass::Serviced`] command is handled here, through
-/// `service_clipboard`; every other command taken off `cmd_rx` is pushed on
-/// `deferred` in arrival order, for `RenderApp::process_commands` to run
-/// before it reads new channel items. Nothing is answered on the evaluator's
-/// behalf. `backstop` bounds a hang only: an answer or an abort ends the wait
-/// as soon as it happens.
+/// [`HeldCommandClass::Serviced`] clipboard commands and
+/// [`HeldCommandClass::MainThreadTask`]s are serviced immediately; every other
+/// command taken off `cmd_rx` is pushed on `deferred` in arrival order for
+/// `RenderApp::process_commands` to run before reading new channel items.
+/// Nothing is discarded or answered on the evaluator's behalf. `backstop`
+/// bounds a hang only: an answer or an abort ends the wait as soon as it
+/// happens.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn wait_for_deep_fill(
     reply_rx: &Receiver<NativeMenuBarSnapshot>,
@@ -484,32 +509,12 @@ pub(super) fn wait_for_deep_fill(
         // two channels is seen ready first.
         loop {
             match cmd_rx.try_recv() {
-                Ok(command) => match command.classify_while_held() {
-                    HeldCommandClass::Serviced(clipboard) => service_clipboard(clipboard),
-                    HeldCommandClass::MainThreadTask(task) => {
-                        let mut pump = HeldMenuFillPump {
-                            cmd_rx,
-                            deferred,
-                            service_clipboard,
-                        };
-                        task.run(&mut pump);
-                    }
-                    HeldCommandClass::WakePump => {}
-                    HeldCommandClass::Deferred(command) => deferred.push_back(command),
-                },
+                Ok(command) => {
+                    dispatch_held_command(command, cmd_rx, service_clipboard, deferred);
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    // The render thread's command channel is gone (shutdown):
-                    // only the reply can still end the wait.
-                    return match reply_rx
-                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    {
-                        Ok(snapshot) => DeepReply::Filled(snapshot),
-                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                            DeepReply::Aborted
-                        }
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => DeepReply::TimedOut,
-                    };
+                    return wait_for_reply_after_cmd_disconnect(reply_rx, deadline);
                 }
             }
         }
@@ -524,7 +529,14 @@ pub(super) fn wait_for_deep_fill(
                     Err(_) => DeepReply::Aborted,
                 };
             }
-            recv(cmd_rx) -> _ => {}
+            recv(cmd_rx) -> cmd_res => match cmd_res {
+                Ok(command) => {
+                    dispatch_held_command(command, cmd_rx, service_clipboard, deferred);
+                }
+                Err(_) => {
+                    return wait_for_reply_after_cmd_disconnect(reply_rx, deadline);
+                }
+            },
             default(remaining) => return DeepReply::TimedOut,
         }
     }
@@ -1205,5 +1217,69 @@ mod tests {
                 crate::thread_comm::ConfigCommand::SetCornerRadius { radius: 8.0 }
             ))
         ));
+    }
+
+    #[test]
+    fn wait_for_deep_fill_executes_main_thread_task_and_keeps_deferred_commands_arriving_during_select()
+     {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded::<NativeMenuBarSnapshot>(1);
+        let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<RenderCommand>();
+        let task_ran = Arc::new(AtomicBool::new(false));
+        let task_ran_worker = Arc::clone(&task_ran);
+
+        let sender = std::thread::spawn(move || {
+            // Give `wait_for_deep_fill` time to block inside `select!`.
+            std::thread::sleep(Duration::from_millis(20));
+            cmd_tx
+                .send(RenderCommand::Config(
+                    crate::thread_comm::ConfigCommand::SetCornerRadius { radius: 12.0 },
+                ))
+                .expect("send deferred command during select");
+            std::thread::sleep(Duration::from_millis(10));
+            cmd_tx
+                .send(RenderCommand::Lifecycle(
+                    LifecycleCommand::RunMainThreadTask(
+                        neomacs_display_protocol::MainThreadTask::new(move |_| {
+                            task_ran_worker.store(true, Ordering::Release);
+                        }),
+                    ),
+                ))
+                .expect("send main-thread task during select");
+            std::thread::sleep(Duration::from_millis(10));
+            reply_tx
+                .send(deep(3, 1, &[("file", "File", Vec::new())]))
+                .expect("send deep reply");
+        });
+
+        let mut deferred = VecDeque::new();
+        let outcome = wait_for_deep_fill(
+            &reply_rx,
+            &cmd_rx,
+            &mut |_| {},
+            &mut deferred,
+            Duration::from_secs(2),
+        );
+        sender.join().expect("sender thread");
+
+        assert!(
+            matches!(outcome, DeepReply::Filled(_)),
+            "expected Filled reply, got {outcome:?}"
+        );
+        assert!(
+            task_ran.load(Ordering::Acquire),
+            "RunMainThreadTask arriving during select! must be executed, not dropped"
+        );
+        assert!(
+            deferred.iter().any(|cmd| matches!(
+                cmd,
+                RenderCommand::Config(crate::thread_comm::ConfigCommand::SetCornerRadius {
+                    radius
+                }) if (*radius - 12.0).abs() < f32::EPSILON
+            )),
+            "deferred RenderCommand arriving during select! must be preserved, got: {deferred:?}"
+        );
     }
 }

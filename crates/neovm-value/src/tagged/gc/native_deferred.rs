@@ -197,7 +197,7 @@ impl TaggedHeap {
             (
                 (*object).data,
                 (*object).finalizer.take(),
-                (*object).thread_affinity,
+                (*object).finalizer_affinity,
             )
         };
         pending.push(DeferredNativeReclaim::ModuleFunction {
