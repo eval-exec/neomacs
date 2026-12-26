@@ -300,17 +300,50 @@ fn string_format_extended_emacs_chars_and_noncanonical_boundaries() {
         br#""\x200000\x3fff7f""#
     );
 
-    // Overlong 3-byte sequence [E0 80 80] decodes via fallback as U+0000 (NUL)
-    // and re-encodes canonically as a single 0x00 byte; truncated [E2 82] and
-    // stray continuation [80] decode as raw byte8 octal escapes.
+    // Overlong 3-byte sequences decoding to ASCII must still flow through
+    // `write_multibyte_ascii_byte` so quotes, backslashes, newlines, control
+    // characters, and hex-escape disambiguation escape identically to canonical ASCII.
+    let escape_nl = PrintOptions {
+        print_escape_newlines: true,
+        ..default
+    };
+    let escape_ctrl = PrintOptions {
+        print_escape_control_characters: true,
+        ..default
+    };
+    // Overlong 3-byte U+0000 ([E0 80 80]): literal NUL without control escaping,
+    // contextual octal \0000 before '0' with control escaping enabled.
     assert_eq!(
         format_lisp_string_bytes_inner_emacs(&[0xE0, 0x80, 0x80], true, &default),
         vec![b'"', 0x00, b'"']
     );
     assert_eq!(
-        format_lisp_string_bytes_inner_emacs(&[0xE0, 0x80, 0x80], true, &escape_mb),
-        vec![b'"', 0x00, b'"']
+        format_lisp_string_bytes_inner_emacs(&[0xE0, 0x80, 0x80, b'0'], true, &escape_ctrl),
+        br#""\0000""#
     );
+    // Overlong 3-byte '"' (0x22 = [E0 80 A2]) and '\' (0x5C = [E0 81 9C]).
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&[0xE0, 0x80, 0xA2, 0xE0, 0x81, 0x9C], true, &default),
+        br#""\"\\""#
+    );
+    // Overlong 3-byte '\n' (0x0A = [E0 80 8A]) and '\f' (0x0C = [E0 80 8C]).
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(
+            &[0xE0, 0x80, 0x8A, 0xE0, 0x80, 0x8C],
+            true,
+            &escape_nl
+        ),
+        br#""\n\f""#
+    );
+    // Overlong 3-byte 'a' (0x61 = [E0 81 A1]) following a \xNNNN escape must
+    // still insert `\ ` disambiguation.
+    let mut hex_then_overlong_a = "é".as_bytes().to_vec();
+    hex_then_overlong_a.extend_from_slice(&[0xE0, 0x81, 0xA1]);
+    assert_eq!(
+        format_lisp_string_bytes_inner_emacs(&hex_then_overlong_a, true, &escape_mb),
+        br#""\x00e9\ a""#
+    );
+    // Truncated [E2 82] and stray continuation [80] decode as raw byte8 octal escapes.
     assert_eq!(
         format_lisp_string_bytes_inner_emacs(&[0xE2, 0x82, b'a'], true, &default),
         br#""\342\202a""#

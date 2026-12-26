@@ -74,3 +74,20 @@ fn oracle_prop_print_unreadable_watcher_let_where() {
     let expect = expect_test::expect![[r#""OK (\"X\" ((set t nil) (let t t) (unlet t nil)))""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_print_unreadable_weak_key_hash_table_gc() {
+    let form = r#"
+(let ((ht (make-hash-table :test 'equal :weakness 'key)))
+  (puthash (concat "ephemeral" "-key") (current-buffer) ht)
+  (let ((print-unreadable-function
+         (lambda (_obj _noescape)
+           (garbage-collect)
+           "CALLBACK")))
+    (list (prin1-to-string ht) (hash-table-count ht))))
+"#;
+    let expect = expect_test::expect![[
+        r##""OK (\"#s(hash-table test equal weakness key data (\\\"ephemeral-key\\\" CALLBACK))\" 1)""##
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
