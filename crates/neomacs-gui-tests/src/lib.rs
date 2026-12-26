@@ -1328,12 +1328,23 @@ mod backend_resolver_tests {
         let mut offenders = Vec::new();
         for file in files {
             let source = fs::read_to_string(&file).expect("read test source");
-            for (index, line) in source.lines().enumerate() {
-                if line.contains("NEOMACS_GUI_TEST_BACKEND")
-                    && (line.contains("env::var(") || line.contains("env::var_os("))
-                {
+            // Collapse whitespace so multiline `env::var(\n "NEOMACS_GUI_TEST_BACKEND"\n)`
+            // and `env::var_os(\n GUI_TEST_BACKEND_ENV\n)` calls are caught too.
+            let compact: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
+            for pattern in [
+                "env::var(\"NEOMACS_GUI_TEST_BACKEND\"",
+                "env::var_os(\"NEOMACS_GUI_TEST_BACKEND\"",
+                "env::var(GUI_TEST_BACKEND_ENV",
+                "env::var_os(GUI_TEST_BACKEND_ENV",
+                "env::var(neomacs_gui_tests::GUI_TEST_BACKEND_ENV",
+                "env::var_os(neomacs_gui_tests::GUI_TEST_BACKEND_ENV",
+            ] {
+                if compact.contains(pattern) {
                     let rel = file.strip_prefix(&tests_dir).unwrap_or(&file);
-                    offenders.push(format!("{}:{}: {}", rel.display(), index + 1, line.trim()));
+                    offenders.push(format!(
+                        "{}: matched forbidden pattern `{pattern}`",
+                        rel.display()
+                    ));
                 }
             }
         }

@@ -124,7 +124,7 @@ fn render_buffer_sets_gerror_when_callback_is_detached_or_borrowed() {
     }
     let (_backend, _session, view) = make_test_view(102);
 
-    // 1. Borrowed sink RefCell.
+    // 1. Borrowed sink RefCell (must fail with ReentrantViewStateBorrow).
     let mut slot = GlibErrorSlot::new();
     let ok = unsafe {
         native::with_borrowed_render_buffer_sink(view.wpe_view, || {
@@ -142,7 +142,11 @@ fn render_buffer_sets_gerror_when_callback_is_detached_or_borrowed() {
         slot.is_set(),
         "issue #1408: borrowed ViewState sink must populate GError on rejection"
     );
-    assert!(!slot.into_message("").is_empty());
+    let borrowed_msg = slot.into_message("");
+    assert!(
+        borrowed_msg.contains("already borrowed"),
+        "expected ReentrantViewStateBorrow diagnostic, got: {borrowed_msg:?}"
+    );
 
     // 2. Detached callback.
     assert!(unsafe { native::clear_render_buffer_callback(view.wpe_view) });

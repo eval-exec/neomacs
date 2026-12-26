@@ -1227,16 +1227,36 @@ impl FrontendHandle {
 
 #[derive(Clone)]
 struct GuiEventLoopWaker {
-    proxy: RenderEventLoopProxy,
+    inner: GuiEventLoopWakerKind,
+}
+
+#[derive(Clone)]
+enum GuiEventLoopWakerKind {
+    Proxy(RenderEventLoopProxy),
+    #[cfg(test)]
+    TestCallback(Arc<dyn Fn() + Send + Sync>),
 }
 
 impl GuiEventLoopWaker {
     fn new(proxy: RenderEventLoopProxy) -> Self {
-        Self { proxy }
+        Self {
+            inner: GuiEventLoopWakerKind::Proxy(proxy),
+        }
+    }
+
+    #[cfg(test)]
+    fn from_test_callback(callback: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            inner: GuiEventLoopWakerKind::TestCallback(callback),
+        }
     }
 
     fn wake(&self) {
-        self.proxy.wake_up();
+        match &self.inner {
+            GuiEventLoopWakerKind::Proxy(proxy) => proxy.wake_up(),
+            #[cfg(test)]
+            GuiEventLoopWakerKind::TestCallback(callback) => callback(),
+        }
     }
 }
 
@@ -5648,13 +5668,17 @@ impl LateGuiConnectionHandle {
     }
 
     fn shutdown_and_join(&self) -> ProcessExitDisposition {
+        self.shutdown_and_join_with_timeout(Duration::from_secs(2))
+    }
+
+    fn shutdown_and_join_with_timeout(&self, timeout: Duration) -> ProcessExitDisposition {
         let active = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(active) = active
-            && active.stop_and_join_bounded(Duration::from_secs(2)) == BoundedJoinOutcome::TimedOut
+            && active.stop_and_join_bounded(timeout) == BoundedJoinOutcome::TimedOut
         {
             self.latch_finalizer_bypass();
         }

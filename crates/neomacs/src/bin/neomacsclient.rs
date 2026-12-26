@@ -344,40 +344,141 @@ fn apply_value(options: &mut Options, opt: ValueOption, value: String) -> Result
     Ok(())
 }
 
-fn apply_long_option(
-    prog: &str,
-    options: &mut Options,
-    prefix: &str,
-    name: &str,
-    attached: Option<&str>,
-    parsed: ParsedOption,
-    args: &[String],
-    index: &mut usize,
-) -> Result<Option<ClientAction>, String> {
-    match parsed {
-        ParsedOption::Flag(flag) => {
-            if attached.is_some() {
-                return Err(format!(
-                    "{prog}: option '{prefix}{name}' doesn't allow an argument\nTry '{prog} --help' for more information"
-                ));
-            }
-            Ok(apply_flag(options, flag))
+struct CliParser<'a> {
+    prog: &'a str,
+    args: Vec<String>,
+    index: usize,
+    options: Options,
+}
+
+impl<'a> CliParser<'a> {
+    fn new(prog: &'a str, args: impl IntoIterator<Item = OsString>) -> Self {
+        Self {
+            prog,
+            args: args
+                .into_iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect(),
+            index: 0,
+            options: Options::default(),
         }
-        ParsedOption::Value(opt) => {
-            let value = match attached {
-                Some(value) => value.to_string(),
-                None => {
-                    *index += 1;
-                    args.get(*index).cloned().ok_or_else(|| {
-                        format!(
-                            "{prog}: option '{prefix}{name}' requires an argument\nTry '{prog} --help' for more information"
-                        )
-                    })?
+    }
+
+    fn apply_long_option(
+        &mut self,
+        prefix: &str,
+        name: &str,
+        attached: Option<&str>,
+        parsed: ParsedOption,
+    ) -> Result<Option<ClientAction>, String> {
+        let prog = self.prog;
+        match parsed {
+            ParsedOption::Flag(flag) => {
+                if attached.is_some() {
+                    return Err(format!(
+                        "{prog}: option '{prefix}{name}' doesn't allow an argument\nTry '{prog} --help' for more information"
+                    ));
                 }
-            };
-            apply_value(options, opt, value)?;
-            Ok(None)
+                Ok(apply_flag(&mut self.options, flag))
+            }
+            ParsedOption::Value(opt) => {
+                let value = match attached {
+                    Some(value) => value.to_string(),
+                    None => {
+                        self.index += 1;
+                        self.args.get(self.index).cloned().ok_or_else(|| {
+                            format!(
+                                "{prog}: option '{prefix}{name}' requires an argument\nTry '{prog} --help' for more information"
+                            )
+                        })?
+                    }
+                };
+                apply_value(&mut self.options, opt, value)?;
+                Ok(None)
+            }
         }
+    }
+
+    fn parse(mut self) -> Result<ClientAction, String> {
+        let prog = self.prog;
+        while self.index < self.args.len() {
+            let arg = self.args[self.index].clone();
+            if arg == "--" {
+                self.options
+                    .args
+                    .extend(self.args[self.index + 1..].iter().cloned());
+                break;
+            }
+            if !arg.starts_with('-') || arg == "-" {
+                self.options.args.push(arg);
+                self.index += 1;
+                continue;
+            }
+
+            if let Some(long_body) = arg.strip_prefix("--") {
+                let (name, attached) = match long_body.split_once('=') {
+                    Some((name, value)) => (name, Some(value)),
+                    None => (long_body, None),
+                };
+                let Some(parsed) = ParsedOption::from_long(name) else {
+                    return Err(format!(
+                        "{prog}: unrecognized option '{arg}'\nTry '{prog} --help' for more information"
+                    ));
+                };
+                if let Some(action) = self.apply_long_option("--", name, attached, parsed)? {
+                    return Ok(action);
+                }
+            } else {
+                let rest = &arg[1..];
+                let (long_name, attached) = match rest.split_once('=') {
+                    Some((name, value)) => (name, Some(value)),
+                    None => (rest, None),
+                };
+                if let Some(parsed) = ParsedOption::from_long(long_name) {
+                    if let Some(action) =
+                        self.apply_long_option("-", long_name, attached, parsed)?
+                    {
+                        return Ok(action);
+                    }
+                } else {
+                    for (byte_idx, ch) in rest.char_indices() {
+                        match ParsedOption::from_short(ch) {
+                            Some(ParsedOption::Flag(flag)) => {
+                                if let Some(action) = apply_flag(&mut self.options, flag) {
+                                    return Ok(action);
+                                }
+                            }
+                            Some(ParsedOption::Value(opt)) => {
+                                let tail = &rest[byte_idx + ch.len_utf8()..];
+                                let value = if !tail.is_empty() {
+                                    tail.to_string()
+                                } else {
+                                    self.index += 1;
+                                    self.args.get(self.index).cloned().ok_or_else(|| {
+                                        format!(
+                                            "{prog}: option requires an argument -- '{ch}'\nTry '{prog} --help' for more information"
+                                        )
+                                    })?
+                                };
+                                apply_value(&mut self.options, opt, value)?;
+                                break;
+                            }
+                            None => {
+                                return Err(format!(
+                                    "{prog}: invalid option -- '{ch}'\nTry '{prog} --help' for more information"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            self.index += 1;
+        }
+
+        if self.options.alternate_editor.is_none() {
+            self.options.alternate_editor = env::var("ALTERNATE_EDITOR").ok();
+        }
+        Ok(ClientAction::Run(self.options))
     }
 }
 
@@ -389,105 +490,7 @@ fn apply_long_option(
 ///   `-create-frame`, `-socket-name=VALUE`, etc.), then falls back to POSIX
 ///   short-option clustering (`-nc`, `-ncs/path`, `-ncs /path`, `-nw5`).
 fn parse_cli(prog: &str, args: impl IntoIterator<Item = OsString>) -> Result<ClientAction, String> {
-    let mut options = Options::default();
-    let args: Vec<String> = args
-        .into_iter()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let mut i = 0usize;
-
-    while i < args.len() {
-        let arg = &args[i];
-        if arg == "--" {
-            options.args.extend(args[i + 1..].iter().cloned());
-            break;
-        }
-        if !arg.starts_with('-') || arg == "-" {
-            options.args.push(arg.clone());
-            i += 1;
-            continue;
-        }
-
-        if let Some(long_body) = arg.strip_prefix("--") {
-            let (name, attached) = match long_body.split_once('=') {
-                Some((name, value)) => (name, Some(value)),
-                None => (long_body, None),
-            };
-            let Some(parsed) = ParsedOption::from_long(name) else {
-                return Err(format!(
-                    "{prog}: unrecognized option '{arg}'\nTry '{prog} --help' for more information"
-                ));
-            };
-            if let Some(action) = apply_long_option(
-                prog,
-                &mut options,
-                "--",
-                name,
-                attached,
-                parsed,
-                &args,
-                &mut i,
-            )? {
-                return Ok(action);
-            }
-        } else {
-            let rest = &arg[1..];
-            let (long_name, attached) = match rest.split_once('=') {
-                Some((name, value)) => (name, Some(value)),
-                None => (rest, None),
-            };
-            if let Some(parsed) = ParsedOption::from_long(long_name) {
-                if let Some(action) = apply_long_option(
-                    prog,
-                    &mut options,
-                    "-",
-                    long_name,
-                    attached,
-                    parsed,
-                    &args,
-                    &mut i,
-                )? {
-                    return Ok(action);
-                }
-            } else {
-                for (byte_idx, ch) in rest.char_indices() {
-                    match ParsedOption::from_short(ch) {
-                        Some(ParsedOption::Flag(flag)) => {
-                            if let Some(action) = apply_flag(&mut options, flag) {
-                                return Ok(action);
-                            }
-                        }
-                        Some(ParsedOption::Value(opt)) => {
-                            let tail = &rest[byte_idx + ch.len_utf8()..];
-                            let value = if !tail.is_empty() {
-                                tail.to_string()
-                            } else {
-                                i += 1;
-                                args.get(i).cloned().ok_or_else(|| {
-                                    format!(
-                                        "{prog}: option requires an argument -- '{ch}'\nTry '{prog} --help' for more information"
-                                    )
-                                })?
-                            };
-                            apply_value(&mut options, opt, value)?;
-                            break;
-                        }
-                        None => {
-                            return Err(format!(
-                                "{prog}: invalid option -- '{ch}'\nTry '{prog} --help' for more information"
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-
-    if options.alternate_editor.is_none() {
-        options.alternate_editor = env::var("ALTERNATE_EDITOR").ok();
-    }
-    Ok(ClientAction::Run(options))
+    CliParser::new(prog, args).parse()
 }
 
 #[cfg(test)]
