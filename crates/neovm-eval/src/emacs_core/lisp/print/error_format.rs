@@ -6,12 +6,9 @@
 //! (which keeps only the typed payloads) so the bottom `neovm-value` layer
 //! never reaches up into the printer.
 
-use std::cell::RefCell;
-
 use strum::{EnumString, IntoStaticStr};
 
 use super::PrintOptions;
-use super::string_format::{format_lisp_string_bytes_emacs, format_lisp_string_emacs};
 use neovm_edit::buffer::EmacsBytePos;
 use neovm_edit::emacs_core::display_metrics::WindowId;
 #[doc(hidden)]
@@ -23,26 +20,6 @@ use neovm_value::intern::format_symbol_name_for_diagnostic;
 use neovm_value::intern::intern;
 use neovm_value::value::{Value, ValueKind, VecLikeType};
 use std::fmt::{self, Formatter};
-
-thread_local! {
-    static FORMAT_OBJECT_STACK: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Carrier reuse reset: drop the per-thread format object stack. The stack
-/// holds only `Copy` object keys; clearing never dereferences a heap object.
-#[doc(hidden)]
-pub fn reset_error_format_for_carrier() {
-    FORMAT_OBJECT_STACK.with(|stack| stack.borrow_mut().clear());
-}
-
-/// Debug-only carrier TLS fingerprint for this module's classified record.
-#[cfg(debug_assertions)]
-pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
-    neovm_value::tls_fingerprint::mix(
-        h,
-        FORMAT_OBJECT_STACK.with(|stack| stack.borrow().len() as u64),
-    );
-}
 
 /// Format an eval result for the compat test harness (TSV output).
 pub fn format_eval_result(result: &Result<Value, EvalError>) -> String {
@@ -90,71 +67,79 @@ pub fn format_opaque_handle_in_state(
     threads: &crate::emacs_core::threads::ThreadManager,
     value: &Value,
 ) -> Option<String> {
-    if let Some(handle) = crate::emacs_core::eval::lifecycle::print_terminal_handle(value) {
-        return Some(handle);
-    }
-    if neovm_edit::emacs_core::marker::is_marker(value)
-        && let Some(marker) = value.as_marker_data()
-    {
-        let mut out = String::from("#<marker ");
-        if marker.insertion_type() {
-            out.push_str("(moves after insertion) ");
+    match value.kind() {
+        ValueKind::Veclike(VecLikeType::Terminal) => {
+            crate::emacs_core::eval::lifecycle::print_terminal_handle(value)
         }
-        // T7: read authoritative charpos (1-based Lisp shape) directly
-        // from LispMarker, not the deleted stale `position` cache.
-        if let Some(buffer_id) = marker.buffer_id()
-            && let Some(buffer) = buffers.get(buffer_id)
-        {
-            out.push_str(&format!(
-                "at {} in {}",
-                marker.charpos.get() + 1,
-                buffer.name_runtime_string_owned()
-            ));
-        } else {
-            out.push_str("in no buffer");
+        ValueKind::Veclike(VecLikeType::Marker) => {
+            let marker = value.as_marker_data()?;
+            let mut out = String::from("#<marker ");
+            if marker.insertion_type() {
+                out.push_str("(moves after insertion) ");
+            }
+            // T7: read authoritative charpos (1-based Lisp shape) directly
+            // from LispMarker, not the deleted stale `position` cache.
+            if let Some(buffer_id) = marker.buffer_id()
+                && let Some(buffer) = buffers.get(buffer_id)
+            {
+                out.push_str(&format!(
+                    "at {} in {}",
+                    marker.charpos.get() + 1,
+                    buffer.name_runtime_string_owned()
+                ));
+            } else {
+                out.push_str("in no buffer");
+            }
+            out.push('>');
+            Some(out)
         }
-        out.push('>');
-        return Some(out);
-    }
-    if let Some(overlay) = value.as_overlay_data() {
-        if let Some(buffer_id) = overlay.buffer
-            && let Some(buffer) = buffers.get(buffer_id)
-        {
-            let (start, end) = overlay.current_range();
-            return Some(format!(
-                "#<overlay from {} to {} in {}>",
-                buffer
-                    .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(start))
-                    .as_i64(),
-                buffer
-                    .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(end))
-                    .as_i64(),
-                buffer.name_runtime_string_owned()
-            ));
+        ValueKind::Veclike(VecLikeType::Overlay) => {
+            let overlay = value.as_overlay_data()?;
+            if let Some(buffer_id) = overlay.buffer
+                && let Some(buffer) = buffers.get(buffer_id)
+            {
+                let (start, end) = overlay.current_range();
+                return Some(format!(
+                    "#<overlay from {} to {} in {}>",
+                    buffer
+                        .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(start))
+                        .as_i64(),
+                    buffer
+                        .emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(end))
+                        .as_i64(),
+                    buffer.name_runtime_string_owned()
+                ));
+            }
+            Some("#<overlay in no buffer>".to_string())
         }
-        return Some("#<overlay in no buffer>".to_string());
-    }
-    if let Some(id) = value.as_window_id() {
-        return Some(format_window_handle_in_state(buffers, frames, WindowId(id)));
-    }
-    if let Some(id) = threads.thread_id_from_handle(value) {
-        return Some(format!("#<thread {id}>"));
-    }
-    if let Some(id) = threads.mutex_id_from_handle(value) {
-        return Some(format!("#<mutex {}>", id.native_key()));
-    }
-    if let Some(id) = threads.condition_variable_id_from_handle(value) {
-        return Some(format!("#<condvar {}>", id.native_key()));
-    }
-    if let Some(buf_id) = value.as_buffer_id() {
-        if let Some(buf) = buffers.get(buf_id) {
-            return Some(format!("#<buffer {}>", buf.name_runtime_string_owned()));
+        ValueKind::Veclike(VecLikeType::Window) => {
+            let id = value.as_window_id()?;
+            Some(format_window_handle_in_state(buffers, frames, WindowId(id)))
         }
-        if buffers.dead_buffer_last_name_value(buf_id).is_some() {
-            return Some("#<killed buffer>".to_string());
+        ValueKind::Veclike(VecLikeType::Thread) => {
+            let id = threads.thread_id_from_handle(value)?;
+            Some(format!("#<thread {id}>"))
         }
+        ValueKind::Veclike(VecLikeType::Mutex) => {
+            let id = threads.mutex_id_from_handle(value)?;
+            Some(format!("#<mutex {}>", id.native_key()))
+        }
+        ValueKind::Veclike(VecLikeType::CondVar) => {
+            let id = threads.condition_variable_id_from_handle(value)?;
+            Some(format!("#<condvar {}>", id.native_key()))
+        }
+        ValueKind::Veclike(VecLikeType::Buffer) => {
+            let buf_id = value.as_buffer_id()?;
+            if let Some(buf) = buffers.get(buf_id) {
+                return Some(format!("#<buffer {}>", buf.name_runtime_string_owned()));
+            }
+            if buffers.dead_buffer_last_name_value(buf_id).is_some() {
+                return Some("#<killed buffer>".to_string());
+            }
+            None
+        }
+        _ => None,
     }
-    None
 }
 
 #[doc(hidden)]
@@ -299,53 +284,10 @@ pub fn print_value_in_state_with_options(
     )
 }
 
-fn format_cycle_stack_index(value: &Value) -> Option<usize> {
-    let key = super::default_cycle_candidate_key(value)?;
-    FORMAT_OBJECT_STACK.with(|stack| stack.borrow().iter().position(|entry| *entry == key))
-}
-
-fn push_format_cycle_object(value: &Value) -> bool {
-    let Some(key) = super::default_cycle_candidate_key(value) else {
-        return false;
-    };
-    FORMAT_OBJECT_STACK.with(|stack| stack.borrow_mut().push(key));
-    true
-}
-
-fn pop_format_cycle_object(pushed: bool) {
-    if pushed {
-        FORMAT_OBJECT_STACK.with(|stack| {
-            stack.borrow_mut().pop();
-        });
-    }
-}
-
-fn format_object_stack_len() -> usize {
-    FORMAT_OBJECT_STACK.with(|stack| stack.borrow().len())
-}
-
-fn truncate_format_object_stack(len: usize) {
-    FORMAT_OBJECT_STACK.with(|stack| stack.borrow_mut().truncate(len));
-}
-
-fn format_value_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    options: PrintOptions,
-) -> String {
-    format_value_in_state_indexed(obarray, buffers, frames, threads, value, options, None)
-}
-
-/// [`format_value_in_state`] with the World-owned `print_number_index` handle
-/// (design rev 2 A3). ONLY the stateful branch needs it: with `print-circle`
-/// active that branch prints the whole tree through `PrintState`, so the
-/// non-stateful recursion below (which happens only while `print-circle` is
-/// nil, where the index is never read) can keep the fallback.
+/// Format a value into a `String` using the canonical stateful printer with
+/// read-only access to the live buffer/frame/thread managers.
 fn format_value_in_state_indexed(
-    obarray: &neovm_value::symbol::Obarray,
+    _obarray: &neovm_value::symbol::Obarray,
     buffers: &neovm_edit::buffer::BufferManager,
     frames: &crate::emacs_core::eval::data::window_state::FrameManager,
     threads: &crate::emacs_core::threads::ThreadManager,
@@ -353,123 +295,15 @@ fn format_value_in_state_indexed(
     options: PrintOptions,
     number_index: Option<&std::sync::atomic::AtomicI64>,
 ) -> String {
-    let _print_guard = super::enter_print_call(&options);
-    if let Some(handle) = format_opaque_handle_in_state(buffers, frames, threads, value) {
-        return handle;
-    }
-    // Use the stateful printer when print-circle, print-level, or print-length
-    // are active. This ensures correct handling of shared structure, depth
-    // limiting, and length limiting throughout the entire value tree.
-    if options.print_circle || options.print_level.is_some() || options.print_length.is_some() {
-        return super::print_value_stateful_with_buffers_indexed(
-            value,
-            Some(buffers),
-            options,
-            number_index,
-        );
-    }
-    match value.kind() {
-        ValueKind::Cons
-        | ValueKind::String
-        | ValueKind::Veclike(VecLikeType::Vector)
-        | ValueKind::Veclike(VecLikeType::Record) => {
-            if let Some(index) = format_cycle_stack_index(value) {
-                return format!("#{index}");
-            }
-            let pushed = push_format_cycle_object(value);
-            let rendered =
-                format_value_in_state_slow(obarray, buffers, frames, threads, value, options);
-            pop_format_cycle_object(pushed);
-            rendered
-        }
-        _ => super::print_value_with_options(value, options),
-    }
-}
-
-fn format_value_in_state_slow(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    options: PrintOptions,
-) -> String {
-    match value.kind() {
-        ValueKind::String => {
-            let ls = value.as_lisp_string().expect("checked string");
-            if options.print_noescape {
-                neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())
-            } else if let Some(runs) =
-                super::printed_string_property_runs(*value, options.charset_text_property)
-            {
-                let mut out = String::from("#(");
-                out.push_str(&format_lisp_string_emacs(ls, &options));
-                for run in runs {
-                    out.push(' ');
-                    out.push_str(&run.start.to_string());
-                    out.push(' ');
-                    out.push_str(&run.end.to_string());
-                    out.push(' ');
-                    out.push_str(&format_value_in_state(
-                        obarray, buffers, frames, threads, &run.plist, options,
-                    ));
-                }
-                out.push(')');
-                out
-            } else {
-                format_lisp_string_emacs(ls, &options)
-            }
-        }
-        ValueKind::Cons => {
-            if let Some(shorthand) =
-                format_list_shorthand_in_state(obarray, buffers, frames, threads, value, options)
-            {
-                return shorthand;
-            }
-            let mut out = String::from("(");
-            format_cons_in_state(obarray, buffers, frames, threads, value, &mut out, options);
-            out.push(')');
-            out
-        }
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            let mut out = String::from("[");
-            let items = value.as_vector_data().unwrap().clone();
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push(' ');
-                }
-                out.push_str(&format_value_in_state(
-                    obarray, buffers, frames, threads, item, options,
-                ));
-            }
-            out.push(']');
-            out
-        }
-        ValueKind::Veclike(VecLikeType::Record) => {
-            let mut out = String::from("#s(");
-            let items = value.as_record_data().unwrap().clone();
-            for (idx, item) in items.iter().enumerate() {
-                if let Some(length) = options.print_length
-                    && idx as i64 >= length
-                {
-                    if idx > 0 {
-                        out.push(' ');
-                    }
-                    out.push_str("...");
-                    break;
-                }
-                if idx > 0 {
-                    out.push(' ');
-                }
-                out.push_str(&format_value_in_state(
-                    obarray, buffers, frames, threads, item, options,
-                ));
-            }
-            out.push(')');
-            out
-        }
-        _ => super::print_value_with_options(value, options),
-    }
+    super::string_format::bytes_into_lossy_string(format_value_bytes_in_state_with_options_indexed(
+        _obarray,
+        buffers,
+        frames,
+        threads,
+        value,
+        options,
+        number_index,
+    ))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, EnumString, IntoStaticStr)]
@@ -493,175 +327,10 @@ impl PrintShorthandSymbol {
         value.as_bare_symbol_name()?.parse().ok()
     }
 
-    #[doc(hidden)]
-    pub fn string_form(
-        self,
-        payload: &Value,
-        options: PrintOptions,
-    ) -> Option<(&'static str, &Value, PrintOptions)> {
-        match self {
-            Self::Quote => Some(("'", payload, options)),
-            Self::Function => Some(("#'", payload, options)),
-            Self::Backquote => Some(("`", payload, options.enter_backquote())),
-            Self::Comma => options.allow_unquote_shorthand().then_some((
-                ",",
-                payload,
-                options.exit_backquote(),
-            )),
-            Self::CommaAt => options.allow_unquote_shorthand().then_some((
-                ",@",
-                payload,
-                options.exit_backquote(),
-            )),
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn bytes_form(
-        self,
-        payload: &Value,
-        options: PrintOptions,
-    ) -> Option<(&'static [u8], &Value, PrintOptions)> {
-        match self {
-            Self::Quote => Some((b"'" as &[u8], payload, options)),
-            Self::Function => Some((b"#'" as &[u8], payload, options)),
-            Self::Backquote => Some((b"`" as &[u8], payload, options.enter_backquote())),
-            Self::Comma => options.allow_unquote_shorthand().then_some((
-                b"," as &[u8],
-                payload,
-                options.exit_backquote(),
-            )),
-            Self::CommaAt => options.allow_unquote_shorthand().then_some((
-                b",@" as &[u8],
-                payload,
-                options.exit_backquote(),
-            )),
-        }
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn name(self) -> &'static str {
         self.into()
-    }
-}
-
-/// Name-based quote-shorthand payload test, as this printer has always used.
-///
-/// [`super::quote_payload`] compares symbol identity, which is what GNU's
-/// `EQ (XCAR (obj), Qquote)` does for the ordinary printer. This stateful
-/// path predates that helper and resolves the shorthand by symbol NAME; seam
-/// 2 moves it without changing its output.
-fn quote_payload(value: &Value) -> Option<Value> {
-    let (head, arg) = super::two_element_proper_list(value)?;
-    if PrintShorthandSymbol::from_lisp_value(&head) == Some(PrintShorthandSymbol::Quote) {
-        Some(arg)
-    } else {
-        None
-    }
-}
-
-fn format_list_shorthand_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    options: PrintOptions,
-) -> Option<String> {
-    let (head, arg) = super::two_element_proper_list(value)?;
-
-    if head.as_bare_symbol_name() == Some("make-hash-table-from-literal") {
-        let payload = quote_payload(&arg)?;
-        return Some(format!(
-            "#s{}",
-            format_value_in_state(obarray, buffers, frames, threads, &payload, options)
-        ));
-    }
-
-    let shorthand = PrintShorthandSymbol::from_lisp_value(&head)?;
-    if !options.print_quoted {
-        return None;
-    }
-
-    let (prefix, quoted, nested_options) = shorthand.string_form(&arg, options)?;
-
-    Some(format!(
-        "{prefix}{}",
-        format_value_in_state(obarray, buffers, frames, threads, quoted, nested_options)
-    ))
-}
-
-fn format_cons_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    out: &mut String,
-    options: PrintOptions,
-) {
-    let mut cursor = *value;
-    let mut first = true;
-    let mut maxlen = options.print_length.unwrap_or(i64::MAX);
-    let mut tortoise = *value;
-    let mut n: i64 = 2;
-    let mut m: i64 = 2;
-    let mut tortoise_idx: i64 = 0;
-    let stack_len = format_object_stack_len();
-    loop {
-        match cursor.kind() {
-            ValueKind::Cons => {
-                if first {
-                    if maxlen == 0 {
-                        out.push_str("...");
-                        truncate_format_object_stack(stack_len);
-                        return;
-                    }
-                } else {
-                    out.push(' ');
-                    maxlen = maxlen.saturating_sub(1);
-                    if maxlen <= 0 {
-                        out.push_str("...");
-                        truncate_format_object_stack(stack_len);
-                        return;
-                    }
-
-                    n -= 1;
-                    if n == 0 {
-                        tortoise_idx = tortoise_idx.saturating_add(m);
-                        m = m.saturating_mul(2);
-                        n = m;
-                        tortoise = cursor;
-                    } else if neovm_value::value::eq_value(&cursor, &tortoise) {
-                        out.push_str(&format!(". #{tortoise_idx}"));
-                        truncate_format_object_stack(stack_len);
-                        return;
-                    }
-                }
-                let pair_car = cursor.cons_car();
-                let pair_cdr = cursor.cons_cdr();
-                out.push_str(&format_value_in_state(
-                    obarray, buffers, frames, threads, &pair_car, options,
-                ));
-                cursor = pair_cdr;
-                first = false;
-            }
-            ValueKind::Nil => {
-                truncate_format_object_stack(stack_len);
-                return;
-            }
-            _ => {
-                if !first {
-                    out.push_str(" . ");
-                }
-                out.push_str(&format_value_in_state(
-                    obarray, buffers, frames, threads, &cursor, options,
-                ));
-                truncate_format_object_stack(stack_len);
-                return;
-            }
-        }
     }
 }
 
@@ -687,9 +356,6 @@ fn print_value_bytes_in_state_indexed(
     number_index: Option<&std::sync::atomic::AtomicI64>,
 ) -> Vec<u8> {
     let obarray = vars.obarray();
-    if let Some(handle) = format_opaque_handle_in_state(buffers, frames, threads, value) {
-        return handle.into_bytes();
-    }
     format_value_bytes_in_state_with_options_indexed(
         obarray,
         buffers,
@@ -739,12 +405,11 @@ pub fn format_value_bytes_in_state_with_options(
 }
 
 /// [`format_value_bytes_in_state_with_options`] with the World-owned
-/// `print_number_index` handle (design rev 2 A3); see
-/// [`format_value_in_state_indexed`] for why only the top-level stateful
-/// branch needs it.
+/// `print_number_index` handle (design rev 2 A3), unified directly onto the
+/// canonical stateful byte printer.
 #[doc(hidden)]
 pub(crate) fn format_value_bytes_in_state_with_options_indexed(
-    obarray: &neovm_value::symbol::Obarray,
+    _obarray: &neovm_value::symbol::Obarray,
     buffers: &neovm_edit::buffer::BufferManager,
     frames: &crate::emacs_core::eval::data::window_state::FrameManager,
     threads: &crate::emacs_core::threads::ThreadManager,
@@ -752,302 +417,12 @@ pub(crate) fn format_value_bytes_in_state_with_options_indexed(
     options: PrintOptions,
     number_index: Option<&std::sync::atomic::AtomicI64>,
 ) -> Vec<u8> {
-    let _print_guard = super::enter_print_call(&options);
-    if options.print_noescape
-        && let Some(id) = value.as_buffer_id()
-        && let Some(buffer) = buffers.get(id)
-        && let Some(name) = buffer.name_value().as_lisp_string()
-    {
-        return super::princ_string_bytes(name, options.princ_string_output()).into_owned();
-    }
-    if let Some(handle) = format_opaque_handle_in_state(buffers, frames, threads, value) {
-        return handle.into_bytes();
-    }
-    // Use the stateful printer when print-circle, print-level, or print-length
-    // are active. Its canonical sink is byte-based so byte8/non-Unicode
-    // characters survive graph preprocessing and depth/length limiting.
-    if options.print_circle || options.print_level.is_some() || options.print_length.is_some() {
-        return super::print_value_stateful_bytes_with_buffers_indexed(
-            value,
-            Some(buffers),
-            options,
-            number_index,
-        );
-    }
-    match value.kind() {
-        ValueKind::Cons => {
-            if let Some(index) = format_cycle_stack_index(value) {
-                return format!("#{index}").into_bytes();
-            }
-            let pushed = push_format_cycle_object(value);
-            let rendered =
-                format_cons_bytes_in_state(obarray, buffers, frames, threads, value, options);
-            pop_format_cycle_object(pushed);
-            rendered
-        }
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            if let Some(index) = format_cycle_stack_index(value) {
-                return format!("#{index}").into_bytes();
-            }
-            let pushed = push_format_cycle_object(value);
-            let rendered =
-                format_vector_bytes_in_state(obarray, buffers, frames, threads, value, options);
-            pop_format_cycle_object(pushed);
-            rendered
-        }
-        ValueKind::String => {
-            if let Some(index) = format_cycle_stack_index(value) {
-                return format!("#{index}").into_bytes();
-            }
-            let pushed = push_format_cycle_object(value);
-            let rendered =
-                format_string_bytes_in_state(obarray, buffers, frames, threads, value, options);
-            pop_format_cycle_object(pushed);
-            rendered
-        }
-        ValueKind::Veclike(VecLikeType::Record) => {
-            if let Some(index) = format_cycle_stack_index(value) {
-                return format!("#{index}").into_bytes();
-            }
-            let pushed = push_format_cycle_object(value);
-            let rendered =
-                format_record_bytes_in_state(obarray, buffers, frames, threads, value, options);
-            pop_format_cycle_object(pushed);
-            rendered
-        }
-        _ => super::print_value_bytes_with_options(value, options),
-    }
-}
-
-fn format_string_bytes_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    options: PrintOptions,
-) -> Vec<u8> {
-    let ls = value.as_lisp_string().expect("checked string");
-    if options.print_noescape {
-        return super::princ_string_bytes(ls, options.princ_string_output()).into_owned();
-    }
-    let str_bytes = format_lisp_string_bytes_emacs(ls, &options);
-    let Some(runs) = super::printed_string_property_runs(*value, options.charset_text_property)
-    else {
-        return str_bytes;
-    };
-    let mut out = Vec::new();
-    out.extend_from_slice(b"#(");
-    out.extend_from_slice(&str_bytes);
-    for run in runs {
-        out.push(b' ');
-        out.extend_from_slice(run.start.to_string().as_bytes());
-        out.push(b' ');
-        out.extend_from_slice(run.end.to_string().as_bytes());
-        out.push(b' ');
-        out.extend(format_value_bytes_in_state_with_options(
-            obarray, buffers, frames, threads, &run.plist, options,
-        ));
-    }
-    out.push(b')');
-    out
-}
-
-fn format_cons_bytes_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    options: PrintOptions,
-) -> Vec<u8> {
-    if let Some(shorthand) =
-        format_list_shorthand_bytes_in_state(obarray, buffers, frames, threads, value, options)
-    {
-        return shorthand;
-    }
-    let mut out = Vec::new();
-    out.push(b'(');
-    append_cons_bytes_in_state(obarray, buffers, frames, threads, value, &mut out, options);
-    out.push(b')');
-    out
-}
-
-fn format_vector_bytes_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    options: PrintOptions,
-) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.push(b'[');
-    let Some(values) = value.as_vector_data() else {
-        out.push(b']');
-        return out;
-    };
-    for (idx, item) in values.iter().enumerate() {
-        if idx > 0 {
-            out.push(b' ');
-        }
-        out.extend(format_value_bytes_in_state_with_options(
-            obarray, buffers, frames, threads, &item, options,
-        ));
-    }
-    out.push(b']');
-    out
-}
-
-fn format_record_bytes_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    options: PrintOptions,
-) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"#s(");
-    let Some(values) = value.as_record_data() else {
-        out.push(b')');
-        return out;
-    };
-    for (idx, item) in values.iter().enumerate() {
-        if let Some(length) = options.print_length
-            && idx as i64 >= length
-        {
-            if idx > 0 {
-                out.push(b' ');
-            }
-            out.extend_from_slice(b"...");
-            break;
-        }
-        if idx > 0 {
-            out.push(b' ');
-        }
-        out.extend(format_value_bytes_in_state_with_options(
-            obarray, buffers, frames, threads, &item, options,
-        ));
-    }
-    out.push(b')');
-    out
-}
-
-fn format_list_shorthand_bytes_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    options: PrintOptions,
-) -> Option<Vec<u8>> {
-    let items = neovm_value::value::list_to_vec(value)?;
-    if items.len() != 2 {
-        return None;
-    }
-
-    if items[0].as_bare_symbol_name() == Some("make-hash-table-from-literal") {
-        let payload = quote_payload(&items[1])?;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"#s");
-        out.extend(format_value_bytes_in_state_with_options(
-            obarray, buffers, frames, threads, &payload, options,
-        ));
-        return Some(out);
-    }
-
-    let shorthand = PrintShorthandSymbol::from_lisp_value(&items[0])?;
-    if !options.print_quoted {
-        return None;
-    }
-
-    let (prefix, quoted, nested_options) = shorthand.bytes_form(&items[1], options)?;
-
-    let mut out = Vec::new();
-    out.extend_from_slice(prefix);
-    out.extend(format_value_bytes_in_state_with_options(
-        obarray,
-        buffers,
-        frames,
-        threads,
-        quoted,
-        nested_options,
-    ));
-    Some(out)
-}
-
-fn append_cons_bytes_in_state(
-    obarray: &neovm_value::symbol::Obarray,
-    buffers: &neovm_edit::buffer::BufferManager,
-    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
-    threads: &crate::emacs_core::threads::ThreadManager,
-    value: &Value,
-    out: &mut Vec<u8>,
-    options: PrintOptions,
-) {
-    let mut cursor = *value;
-    let mut first = true;
-    let mut maxlen = options.print_length.unwrap_or(i64::MAX);
-    let mut tortoise = *value;
-    let mut n: i64 = 2;
-    let mut m: i64 = 2;
-    let mut tortoise_idx: i64 = 0;
-    let stack_len = format_object_stack_len();
-    loop {
-        match cursor.kind() {
-            ValueKind::Cons => {
-                if first {
-                    if maxlen == 0 {
-                        out.extend_from_slice(b"...");
-                        truncate_format_object_stack(stack_len);
-                        return;
-                    }
-                } else {
-                    out.push(b' ');
-                    maxlen = maxlen.saturating_sub(1);
-                    if maxlen <= 0 {
-                        out.extend_from_slice(b"...");
-                        truncate_format_object_stack(stack_len);
-                        return;
-                    }
-
-                    n -= 1;
-                    if n == 0 {
-                        tortoise_idx = tortoise_idx.saturating_add(m);
-                        m = m.saturating_mul(2);
-                        n = m;
-                        tortoise = cursor;
-                    } else if neovm_value::value::eq_value(&cursor, &tortoise) {
-                        out.extend_from_slice(format!(". #{tortoise_idx}").as_bytes());
-                        truncate_format_object_stack(stack_len);
-                        return;
-                    }
-                }
-                let pair_car = cursor.cons_car();
-                let pair_cdr = cursor.cons_cdr();
-                out.extend(format_value_bytes_in_state_with_options(
-                    obarray, buffers, frames, threads, &pair_car, options,
-                ));
-                cursor = pair_cdr;
-                first = false;
-            }
-            ValueKind::Nil => {
-                truncate_format_object_stack(stack_len);
-                return;
-            }
-            _ => {
-                if !first {
-                    out.extend_from_slice(b" . ");
-                }
-                out.extend(format_value_bytes_in_state_with_options(
-                    obarray, buffers, frames, threads, &cursor, options,
-                ));
-                truncate_format_object_stack(stack_len);
-                return;
-            }
-        }
-    }
+    super::print_value_stateful_bytes_with_env(
+        value,
+        super::StandalonePrintEnv::new(buffers, frames, threads),
+        options,
+        number_index,
+    )
 }
 
 /// Render a value with evaluator-context-aware opaque handle formatting.

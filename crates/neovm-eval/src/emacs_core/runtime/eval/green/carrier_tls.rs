@@ -296,10 +296,6 @@ pub(super) fn reset_carrier_tls() -> ClearedNativeTables {
         "dynamic_module",
         crate::emacs_core::eval::lifecycle::reset_dynamic_module_carrier_tls()
     );
-    reset_step!(
-        "error_format",
-        crate::emacs_core::print::reset_error_format_for_carrier()
-    );
     reset_step!("eval", crate::emacs_core::eval::reset_carrier_tls());
     reset_step!("intern", neovm_value::intern::reset_carrier_tls());
     reset_step!("symbol", neovm_value::symbol::reset_carrier_tls());

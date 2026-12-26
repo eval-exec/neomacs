@@ -7,6 +7,7 @@ pub use preprocess_entry::builtin_print_preprocess;
 mod float_output;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use float_output::format_float_with_output_format;
+pub(crate) use float_output::write_float_with_output_format;
 #[cfg(feature = "test-support")]
 pub use float_output::{FloatNotation, FloatOutputFormat, FloatPrecision};
 
@@ -32,7 +33,7 @@ pub use error_format::{
     format_value_bytes_in_state_with_options, format_window_handle_in_state,
     install_eval_error_format_hook, print_options_from_state, print_value_bytes_in_state,
     print_value_bytes_in_state_with_options, print_value_in_state,
-    print_value_in_state_with_options, reset_error_format_for_carrier,
+    print_value_in_state_with_options,
 };
 pub use error_format::{
     format_eval_result, format_eval_result_bytes_with_eval, format_eval_result_with_eval, map_flow,
@@ -48,7 +49,7 @@ pub use string_format::format_lisp_string_bytes_inner;
 
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodePolicyExt;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 #[doc(hidden)]
 pub use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -348,13 +349,6 @@ pub(crate) fn printed_string_property_runs(
 fn hash_table_printed_test_name(table: &LispHashTable) -> Option<Value> {
     let id = table.test_name().unwrap_or_else(|| table.test.sym_id());
     (id != HashTableTest::Eql.sym_id()).then(|| Value::from_sym_id(id))
-}
-
-fn append_hash_table_test_bytes(table: &LispHashTable, out: &mut Vec<u8>, options: PrintOptions) {
-    if let Some(name) = hash_table_printed_test_name(table) {
-        out.extend_from_slice(b" test ");
-        append_print_value_bytes(&name, out, options);
-    }
 }
 
 /// Mirrors GNU `named_escape` (print.c): the single-letter escape used to
@@ -753,18 +747,58 @@ enum CallbackNumberTable {
     Live(Value),
 }
 
+/// Read-only runtime managers available during standalone (non-callback)
+/// printing. Passing all three managers lets diagnostic/error formatters reuse
+/// the canonical stateful printer with full opaque handle rendering (`#<window>`,
+/// `#<frame>`, `#<thread>`, `#<mutex>`, `#<condvar>`, `#<buffer>`) instead of
+/// maintaining parallel traversal loops.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StandalonePrintEnv<'a> {
+    pub buffers: Option<&'a neovm_edit::buffer::BufferManager>,
+    pub frames: Option<&'a crate::emacs_core::eval::data::window_state::FrameManager>,
+    pub threads: Option<&'a crate::emacs_core::threads::ThreadManager>,
+}
+
+impl<'a> StandalonePrintEnv<'a> {
+    #[inline]
+    pub(crate) const fn from_buffers(
+        buffers: Option<&'a neovm_edit::buffer::BufferManager>,
+    ) -> Self {
+        Self {
+            buffers,
+            frames: None,
+            threads: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn new(
+        buffers: &'a neovm_edit::buffer::BufferManager,
+        frames: &'a crate::emacs_core::eval::data::window_state::FrameManager,
+        threads: &'a crate::emacs_core::threads::ThreadManager,
+    ) -> Self {
+        Self {
+            buffers: Some(buffers),
+            frames: Some(frames),
+            threads: Some(threads),
+        }
+    }
+}
+
 /// Evaluator-backed printing holds the exclusive mutator borrow across callbacks.
 /// Standalone printing never evaluates Lisp. No per-thread Lisp state is cached.
 enum PrinterContext<'a> {
-    Standalone(Option<&'a neovm_edit::buffer::BufferManager>),
+    Standalone(StandalonePrintEnv<'a>),
     Evaluator(&'a mut crate::emacs_core::eval::Context),
 }
 impl std::fmt::Debug for PrinterContext<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Standalone(buffers) => f
+            Self::Standalone(env) => f
                 .debug_struct("StandalonePrinter")
-                .field("has_buffers", &buffers.is_some())
+                .field("has_buffers", &env.buffers.is_some())
+                .field("has_frames", &env.frames.is_some())
+                .field("has_threads", &env.threads.is_some())
                 .finish(),
             Self::Evaluator(_) => f.debug_struct("EvaluatorPrinter").finish_non_exhaustive(),
         }
@@ -772,10 +806,33 @@ impl std::fmt::Debug for PrinterContext<'_> {
 }
 impl PrinterContext<'_> {
     #[doc(hidden)]
+    #[inline]
     pub fn buffers(&self) -> Option<&neovm_edit::buffer::BufferManager> {
         match self {
-            Self::Standalone(buffers) => *buffers,
+            Self::Standalone(env) => env.buffers,
             Self::Evaluator(ctx) => Some(&ctx.edit.buffers),
+        }
+    }
+
+    #[inline]
+    pub fn frames(&self) -> Option<&crate::emacs_core::eval::data::window_state::FrameManager> {
+        match self {
+            Self::Standalone(env) => env.frames,
+            Self::Evaluator(ctx) => Some(ctx.frame_manager()),
+        }
+    }
+
+    #[inline]
+    pub fn opaque_managers(
+        &self,
+    ) -> Option<(
+        &neovm_edit::buffer::BufferManager,
+        &crate::emacs_core::eval::data::window_state::FrameManager,
+        &crate::emacs_core::threads::ThreadManager,
+    )> {
+        match self {
+            Self::Standalone(env) => Some((env.buffers?, env.frames?, env.threads?)),
+            Self::Evaluator(ctx) => Some((&ctx.edit.buffers, &ctx.frames, &ctx.threads)),
         }
     }
 }
@@ -917,6 +974,10 @@ impl Drop for PrintPropertizedStringGuard<'_, '_> {
 /// Hoists two reusable `SpecpdlRootSlot`s for `write_cons_stateful`'s moving
 /// `(cursor, tortoise)` pair so long lists do O(1) specpdl setup/teardown
 /// instead of pushing and popping two roots per cons cell.
+/// Lazily hoists two reusable `SpecpdlRootSlot`s for `write_cons_stateful`'s
+/// moving `(cursor, tortoise)` pair. Single-element lists never allocate slots
+/// (the head cell is already rooted by the caller); multi-element lists push
+/// two slots once on the 2nd cell and update them in place for O(1) specpdl work.
 #[must_use = "dropping the guard releases cons cursor roots"]
 struct PrintConsCursorRootsGuard<'s, 'a> {
     state: &'s mut PrintState<'a>,
@@ -928,25 +989,22 @@ struct PrintConsCursorRootsGuard<'s, 'a> {
 }
 impl<'s, 'a> PrintConsCursorRootsGuard<'s, 'a> {
     #[inline]
-    fn new(state: &'s mut PrintState<'a>, cursor: Value, tortoise: Value) -> Self {
-        let slots = match &mut state.context {
-            PrinterContext::Standalone(_) => None,
-            PrinterContext::Evaluator(context) => {
-                let scope = context.save_specpdl_roots();
-                let cursor_slot = context.push_specpdl_root_slot(cursor);
-                let tortoise_slot = context.push_specpdl_root_slot(tortoise);
-                Some((scope, cursor_slot, tortoise_slot))
-            }
-        };
-        Self { state, slots }
+    fn lazy(state: &'s mut PrintState<'a>) -> Self {
+        Self { state, slots: None }
     }
 
     #[inline]
-    fn set_cursor(&mut self, value: Value) {
-        if let Some((_, cursor_slot, _)) = &self.slots
-            && let PrinterContext::Evaluator(context) = &mut self.state.context
-        {
-            context.set_specpdl_root_slot(cursor_slot, value);
+    fn set_cursor(&mut self, cursor: Value, tortoise: Value) {
+        let PrinterContext::Evaluator(context) = &mut self.state.context else {
+            return;
+        };
+        if let Some((_, cursor_slot, _)) = &self.slots {
+            context.set_specpdl_root_slot(cursor_slot, cursor);
+        } else {
+            let scope = context.save_specpdl_roots();
+            let cursor_slot = context.push_specpdl_root_slot(cursor);
+            let tortoise_slot = context.push_specpdl_root_slot(tortoise);
+            self.slots = Some((scope, cursor_slot, tortoise_slot));
         }
     }
 
@@ -1316,24 +1374,11 @@ fn print_value_bytes_in_context_inner(
     active: Option<crate::emacs_core::eval::print_buffer::PrintActive>,
 ) -> Result<Vec<u8>, neovm_value::error::Flow> {
     prepare_print_number_table(context, value, &mut options, settings_source)?;
-    // Immediate values and property-free strings cannot invoke Lisp or reach
-    // the depth limit. Retain their existing direct printer path.
+    // Immediate scalars and property-free strings cannot invoke Lisp or reach
+    // the depth limit; stream them directly without PrintState/specpdl setup.
     if !options.print_circle
-        && match value.kind() {
-            ValueKind::Nil
-            | ValueKind::T
-            | ValueKind::Fixnum(_)
-            | ValueKind::Float
-            | ValueKind::Symbol(_) => true,
-            ValueKind::String => get_string_text_properties_for_value(*value).is_none(),
-            ValueKind::Subr(_)
-            | ValueKind::Cons
-            | ValueKind::Veclike(_)
-            | ValueKind::Unbound
-            | ValueKind::Unknown => false,
-        }
+        && let Some(bytes) = try_format_standalone_leaf_bytes(value, options)
     {
-        let bytes = print_value_bytes_with_options(value, options);
         if let Some(active) = active {
             if context.world_print().pending_len(active) == 0 {
                 // No Lisp ran and the caller left the cursor at 0: install the
@@ -1994,6 +2039,7 @@ pub(crate) fn print_value_stateful_with_buffers_indexed(
     ))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn print_value_stateful_bytes_with_buffers(
     value: &Value,
@@ -2009,10 +2055,31 @@ pub(crate) fn print_value_stateful_bytes_with_buffers(
 pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
     value: &Value,
     buffers: Option<&neovm_edit::buffer::BufferManager>,
+    options: PrintOptions,
+    number_index: Option<&std::sync::atomic::AtomicI64>,
+) -> Vec<u8> {
+    print_value_stateful_bytes_with_env(
+        value,
+        StandalonePrintEnv::from_buffers(buffers),
+        options,
+        number_index,
+    )
+}
+
+/// Canonical standalone byte printer supporting optional read-only runtime
+/// managers (`buffers`, `frames`, `threads`) and World-owned `number_index`.
+pub(crate) fn print_value_stateful_bytes_with_env(
+    value: &Value,
+    env: StandalonePrintEnv<'_>,
     mut options: PrintOptions,
     number_index: Option<&std::sync::atomic::AtomicI64>,
 ) -> Vec<u8> {
     let _print_guard = enter_print_call(&options);
+    if !options.print_circle
+        && let Some(bytes) = try_format_standalone_leaf_bytes(value, options)
+    {
+        return bytes;
+    }
     let mut out = StatefulPrintOutput::default();
     let number_table = active_print_number_table(&options);
     if options.print_circle {
@@ -2040,7 +2107,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
                 } else {
                     Some(&mut circle)
                 },
-                context: PrinterContext::Standalone(buffers),
+                context: PrinterContext::Standalone(env),
                 failure: None,
                 settings_source: PrintSettingsSource::Globals,
                 callback_number_table: CallbackNumberTable::Captured,
@@ -2079,7 +2146,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
             let mut fallback_state = PrintState {
                 options,
                 circle: Some(&mut circle),
-                context: PrinterContext::Standalone(buffers),
+                context: PrinterContext::Standalone(env),
                 failure: None,
                 settings_source: PrintSettingsSource::Globals,
                 callback_number_table: CallbackNumberTable::Captured,
@@ -2099,7 +2166,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
         let mut state = PrintState {
             options,
             circle: None,
-            context: PrinterContext::Standalone(buffers),
+            context: PrinterContext::Standalone(env),
             failure: None,
             settings_source: PrintSettingsSource::Globals,
             callback_number_table: CallbackNumberTable::Captured,
@@ -2253,6 +2320,75 @@ impl Drop for PrintTraversalStackGuard<'_, '_> {
     }
 }
 
+/// Non-unreadable scalar atoms that never allocate on the Lisp heap, never
+/// invoke Lisp callbacks, have no children, and never participate in
+/// `default_print_stack` cycles. Single source of truth shared by the fast
+/// leaf path and `write_value_stateful_inner`.
+#[derive(Clone, Copy, Debug)]
+enum PrintScalar {
+    Nil,
+    T,
+    Fixnum(i64),
+    Float(f64),
+    Symbol(SymId),
+}
+
+impl PrintScalar {
+    #[inline]
+    fn from_value(value: &Value) -> Option<Self> {
+        match value.kind() {
+            ValueKind::Nil => Some(Self::Nil),
+            ValueKind::T => Some(Self::T),
+            ValueKind::Fixnum(v) => Some(Self::Fixnum(v)),
+            ValueKind::Float => Some(Self::Float(value.xfloat())),
+            ValueKind::Symbol(id) => Some(Self::Symbol(id)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn write_to(self, out: &mut StatefulPrintOutput, options: PrintOptions) {
+        match self {
+            Self::Nil => out.push_str("nil"),
+            Self::T => out.push_byte(b't'),
+            Self::Fixnum(v) => {
+                if !(options.print_integers_as_characters
+                    && try_format_integer_as_character(v, !options.print_noescape, &mut |c| {
+                        out.push(c)
+                    }))
+                {
+                    out.push_i64(v);
+                }
+            }
+            Self::Float(f) => write_float_with_options(f, options, out.bytes_mut()),
+            Self::Symbol(id) => append_symbol_bytes(id, out.bytes_mut(), options),
+        }
+    }
+}
+
+/// Format a standalone scalar or property-free string directly without
+/// constructing a `PrintState` or touching `specpdl`.
+#[inline]
+fn try_format_standalone_leaf_bytes(value: &Value, options: PrintOptions) -> Option<Vec<u8>> {
+    if let Some(scalar) = PrintScalar::from_value(value) {
+        let mut out = StatefulPrintOutput::default();
+        scalar.write_to(&mut out, options);
+        return Some(out.into_bytes());
+    }
+    if value.is_string() {
+        let ls = value.as_lisp_string()?;
+        if options.print_noescape {
+            return Some(princ_string_bytes(ls, options.princ_string_output()).into_owned());
+        }
+        if !string_has_text_properties_for_value(*value) {
+            let mut out = Vec::with_capacity(ls.as_bytes().len().saturating_add(2));
+            write_lisp_string_bytes_emacs(&mut out, ls, &options);
+            return Some(out);
+        }
+    }
+    None
+}
+
 /// Fast path for non-unreadable leaf values (`nil`, `t`, fixnums, floats,
 /// symbols, and unpropertized strings) when circle printing is inactive,
 /// depth is below the circularity limit, and no evaluator quit/attention
@@ -2281,47 +2417,23 @@ fn try_write_fast_leaf_value(
     {
         return false;
     }
-    match value.kind() {
-        ValueKind::Nil => {
-            out.push_str("nil");
-            true
-        }
-        ValueKind::T => {
-            out.push_byte(b't');
-            true
-        }
-        ValueKind::Fixnum(v) => {
-            if !(state.options.print_integers_as_characters
-                && try_format_integer_as_character(v, !state.options.print_noescape, &mut |c| {
-                    out.push(c)
-                }))
-            {
-                out.push_i64(v);
-            }
-            true
-        }
-        ValueKind::Float => {
-            out.push_str(&format_float_with_options(value.xfloat(), state.options));
-            true
-        }
-        ValueKind::Symbol(id) => {
-            append_symbol_bytes(id, out.bytes_mut(), state.options);
-            true
-        }
-        ValueKind::String if state.propertized_string_depth == 0 => {
-            let ls = value.as_lisp_string().unwrap();
-            if state.options.print_noescape {
-                out.extend_from_slice(&princ_string_bytes(ls, state.options.princ_string_output()));
-                true
-            } else if !string_has_text_properties_for_value(*value) {
-                write_lisp_string_bytes_emacs(out.bytes_mut(), ls, &state.options);
-                true
-            } else {
-                false
-            }
-        }
-        _ => false,
+    if let Some(scalar) = PrintScalar::from_value(value) {
+        scalar.write_to(out, state.options);
+        return true;
     }
+    if state.propertized_string_depth == 0
+        && let Some(ls) = value.as_lisp_string()
+    {
+        if state.options.print_noescape {
+            out.extend_from_slice(&princ_string_bytes(ls, state.options.princ_string_output()));
+            return true;
+        }
+        if !string_has_text_properties_for_value(*value) {
+            write_lisp_string_bytes_emacs(out.bytes_mut(), ls, &state.options);
+            return true;
+        }
+    }
+    false
 }
 
 /// Core stateful print routine. Writes the printed representation of `value`
@@ -2489,18 +2601,12 @@ fn write_value_stateful_inner(
                 return;
             }
         }
-        if let PrinterContext::Evaluator(context) = &state.context {
-            if !options_buffer_princ(state.options, *value)
-                && let Some(handle) = format_opaque_handle_in_state(
-                    &context.edit.buffers,
-                    &context.frames,
-                    &context.threads,
-                    value,
-                )
-            {
-                out.push_str(&handle);
-                return;
-            }
+        if !options_buffer_princ(state.options, *value)
+            && let Some((buffers, frames, threads)) = state.context.opaque_managers()
+            && let Some(handle) = format_opaque_handle_in_state(buffers, frames, threads, value)
+        {
+            out.push_str(&handle);
+            return;
         }
     }
     // Circle check: if circle tracking is active and this object is a circle
@@ -2548,20 +2654,17 @@ fn write_value_stateful_inner(
         }
     }
 
+    if let Some(scalar) = PrintScalar::from_value(value) {
+        scalar.write_to(out, state.options);
+        return;
+    }
+
     match value.kind() {
-        ValueKind::Nil => out.push_str("nil"),
-        ValueKind::T => out.push_byte(b't'),
-        ValueKind::Fixnum(v) => {
-            if !(state.options.print_integers_as_characters
-                && try_format_integer_as_character(v, !state.options.print_noescape, &mut |c| {
-                    out.push(c)
-                }))
-            {
-                out.push_i64(v);
-            }
-        }
-        ValueKind::Float => out.push_str(&format_float_with_options(value.xfloat(), state.options)),
-        ValueKind::Symbol(id) => append_symbol_bytes(id, out.bytes_mut(), state.options),
+        ValueKind::Nil
+        | ValueKind::T
+        | ValueKind::Fixnum(_)
+        | ValueKind::Float
+        | ValueKind::Symbol(_) => unreachable!("handled by PrintScalar above"),
         ValueKind::String => {
             with_default_cycle_guard(value, out, state, |out, state| {
                 let ls = value.as_lisp_string().unwrap();
@@ -2638,7 +2741,7 @@ fn write_value_stateful_inner(
         }
         ValueKind::Veclike(VecLikeType::BoolVector) => {
             let nbits = bool_vector_length(value).unwrap_or(0);
-            out.push_str(&format_bool_vector(value, nbits as usize, state.options));
+            append_bool_vector_bytes(value, nbits as usize, out.bytes_mut(), state.options);
         }
         ValueKind::Veclike(VecLikeType::Vector) => {
             with_default_cycle_guard(value, out, state, |out, state| {
@@ -2766,17 +2869,15 @@ fn write_value_stateful_inner(
         }
         ValueKind::Veclike(VecLikeType::Frame) => {
             let fid = value.as_frame_id().unwrap();
-            // GNU prints the frame's name (print.c:1912-1929).  Only the
-            // evaluator printer has the live frame registry; the Context-less
-            // path below keeps the ordinal fallback.
-            let name = match &state.context {
-                PrinterContext::Evaluator(context) => context
-                    .frame_manager()
-                    .get(neovm_value::display_vocab::FrameId(fid))
-                    .map(|frame| frame.name_runtime_string_owned())
-                    .filter(|name| !name.is_empty()),
-                PrinterContext::Standalone(_) => None,
-            };
+            // GNU prints the frame's name (print.c:1912-1929). Use the live
+            // frame registry whenever available; fall back to the FrameId
+            // ordinal only when no frame manager is attached.
+            let name = state
+                .context
+                .frames()
+                .and_then(|frames| frames.get(neovm_value::display_vocab::FrameId(fid)))
+                .map(|frame| frame.name_runtime_string_owned())
+                .filter(|name| !name.is_empty());
             out.push_str(&format_frame_handle(fid, name.as_deref()));
         }
         ValueKind::Veclike(VecLikeType::Timer) => {
@@ -2850,10 +2951,11 @@ fn write_value_stateful_inner(
         }
         ValueKind::Veclike(VecLikeType::Font) => out.push_str("#<font-object>"),
         // backtrace--locals can expose GNU's actual noncanonical Qunbound.
-        ValueKind::Unbound => out.extend_from_slice(&symbol_bytes(
+        ValueKind::Unbound => append_symbol_bytes(
             neovm_value::intern::UNBOUND_SYM_ID,
+            out.bytes_mut(),
             state.options,
-        )),
+        ),
         ValueKind::Unknown => write!(out, "#<unknown {:#x}>", value.bits()).unwrap(),
     }
 }
@@ -3298,23 +3400,6 @@ fn write_macro_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mu
     });
 }
 
-fn append_bytecode_literal_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) {
-    if with_bytecode_literal_slots(value, |slots| {
-        out.extend_from_slice(b"#[");
-        for (idx, item) in slots.iter().enumerate() {
-            if idx > 0 {
-                out.push(b' ');
-            }
-            append_print_value_bytes(item, out, options);
-        }
-        out.push(b']');
-    })
-    .is_none()
-    {
-        out.extend_from_slice(b"#<bytecode>");
-    }
-}
-
 #[inline]
 fn symbol_id_is(id: SymId, name: &str) -> bool {
     id == intern(name)
@@ -3433,7 +3518,7 @@ fn write_list_shorthand_stateful(
     };
 
     if symbol_id_is(head, "make-hash-table-from-literal") {
-        if let Some(payload) = quote_payload_stateful(&second) {
+        if let Some(payload) = quote_payload(&second) {
             out.push_str("#s");
             write_value_stateful(&payload, out, state);
             return true;
@@ -3473,7 +3558,8 @@ fn write_list_shorthand_stateful(
     true
 }
 
-fn quote_payload_stateful(value: &Value) -> Option<Value> {
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn quote_payload(value: &Value) -> Option<Value> {
     let (first, second) = two_element_proper_list(value)?;
     value_is_symbol_named(&first, "quote").then_some(second)
 }
@@ -3487,13 +3573,12 @@ fn write_cons_stateful(value: &Value, out: &mut StatefulPrintOutput, state: &mut
     let mut n: i64 = 2;
     let mut m: i64 = 2;
     let mut tortoise_idx: i64 = 0;
-    let mut stack_guard = PrintTraversalStackGuard::new(state);
-    let mut cursor_roots = PrintConsCursorRootsGuard::new(stack_guard.state(), cursor, tortoise);
+    let mut cursor_roots = PrintConsCursorRootsGuard::lazy(state);
     loop {
         match cursor.kind() {
             ValueKind::Cons => {
                 if !first {
-                    cursor_roots.set_cursor(cursor);
+                    cursor_roots.set_cursor(cursor, tortoise);
                 }
                 let state = cursor_roots.state();
                 if first {
@@ -3680,11 +3765,12 @@ fn write_hash_table_stateful(value: &Value, out: &mut StatefulPrintOutput, state
             if printed != 0 {
                 out.push_byte(b' ');
             }
-            // The callback may remove the key from the table and collect it;
-            // the reusable slot keeps the copied current key rooted for the
-            // whole pair without pushing/popping specpdl per entry.
+            // The callback may remove the key from the table or trigger GC on
+            // a weak-key table while printing the value; always update the
+            // hoisted root slot before choosing either print path so `key`
+            // stays rooted for the entire pair without pushing/popping specpdl.
+            key_root.set(key);
             if !try_write_fast_leaf_value(&key, out, key_root.state()) {
-                key_root.set(key);
                 write_value_stateful_rooted(&key, out, key_root.state());
                 if key_root.state().failure.is_some() {
                     return;
@@ -3708,118 +3794,6 @@ fn write_hash_table_stateful(value: &Value, out: &mut StatefulPrintOutput, state
         out.push(')');
     }
     out.push(')');
-}
-
-thread_local! {
-    static PRINT_OBJECT_STACK: RefCell<Vec<PrintObjectRef>> = const { RefCell::new(Vec::new()) };
-    static PRINT_BYTES_OBJECT_STACK: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PrintObjectRef {
-    Lambda(usize),
-}
-
-/// Owns one prefix of the existing thread-local closure recursion stack.
-/// The private constructor releases its RefCell borrow before returning;
-/// rendering and guard Drop never overlap a borrow of that RefCell. Drop only
-/// truncates copyable identity entries, with no allocation or Lisp callbacks.
-#[derive(Debug)]
-#[must_use = "dropping the guard restores the closure recursion stack"]
-struct PrintObjectStackGuard {
-    saved: usize,
-    _mutator: std::marker::PhantomData<*const ()>,
-}
-static_assertions::assert_not_impl_any!(PrintObjectStackGuard: Send, Sync);
-impl PrintObjectStackGuard {
-    #[doc(hidden)]
-    pub fn enter(object: PrintObjectRef) -> Result<Self, usize> {
-        PRINT_OBJECT_STACK.with(|stack| {
-            let mut stack = stack.borrow_mut();
-            if let Some(index) = stack.iter().position(|entry| *entry == object) {
-                return Err(index);
-            }
-            let saved = stack.len();
-            stack.push(object);
-            Ok(Self {
-                saved,
-                _mutator: std::marker::PhantomData,
-            })
-        })
-    }
-}
-impl Drop for PrintObjectStackGuard {
-    fn drop(&mut self) {
-        let _ = PRINT_OBJECT_STACK.try_with(|stack| {
-            if let Ok(mut stack) = stack.try_borrow_mut() {
-                stack.truncate(self.saved);
-            }
-        });
-    }
-}
-
-fn with_print_object_guard<R>(
-    object: PrintObjectRef,
-    on_cycle: impl FnOnce(usize) -> R,
-    render: impl FnOnce() -> R,
-) -> R {
-    match PrintObjectStackGuard::enter(object) {
-        Ok(_guard) => render(),
-        Err(index) => on_cycle(index),
-    }
-}
-
-fn append_bytes_cycle_ref_if_any(value: &Value, out: &mut Vec<u8>) -> bool {
-    let Some(key) = default_cycle_candidate_key(value) else {
-        return false;
-    };
-    PRINT_BYTES_OBJECT_STACK.with(|stack| {
-        if let Some(index) = stack.borrow().iter().position(|entry| *entry == key) {
-            out.extend_from_slice(format!("#{index}").as_bytes());
-            true
-        } else {
-            false
-        }
-    })
-}
-
-/// Owns one traversal prefix of the existing synchronous byte-printer stack.
-/// Its constructor releases the RefCell borrow before rendering, and Drop only
-/// truncates copyable identities after all child borrows have ended. The guard
-/// is confined to its owning mutator thread and introduces no Lisp-state cache.
-#[derive(Debug)]
-#[must_use = "dropping the guard restores the byte-printer traversal prefix"]
-struct BytePrintObjectStackGuard {
-    saved: usize,
-    _mutator: std::marker::PhantomData<*const ()>,
-}
-static_assertions::assert_not_impl_any!(BytePrintObjectStackGuard: Send, Sync);
-
-impl BytePrintObjectStackGuard {
-    #[doc(hidden)]
-    pub fn enter(value: &Value) -> Option<Self> {
-        let key = default_cycle_candidate_key(value)?;
-        let saved = PRINT_BYTES_OBJECT_STACK.with(|stack| {
-            let mut stack = stack.borrow_mut();
-            let saved = stack.len();
-            stack.push(key);
-            saved
-        });
-        Some(Self {
-            saved,
-            _mutator: std::marker::PhantomData,
-        })
-    }
-}
-
-impl Drop for BytePrintObjectStackGuard {
-    fn drop(&mut self) {
-        let _ = PRINT_BYTES_OBJECT_STACK.try_with(|stack| {
-            if let Ok(mut stack) = stack.try_borrow_mut() {
-                stack.truncate(self.saved);
-            }
-        });
-    }
 }
 
 fn format_marker_handle(
@@ -4059,301 +4033,7 @@ pub fn print_value_bytes(value: &Value) -> Vec<u8> {
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn print_value_bytes_with_options(value: &Value, options: PrintOptions) -> Vec<u8> {
-    let _print_guard = enter_print_call(&options);
-    // Delegate to the stateful printer when circle/level/length are active.
-    if options.print_circle || options.print_level.is_some() || options.print_length.is_some() {
-        return print_value_stateful_bytes_with_buffers(value, None, options);
-    }
-    let mut out = Vec::new();
-    append_print_value_bytes(value, &mut out, options);
-    out
-}
-
-fn append_print_value_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) {
-    match value.kind() {
-        ValueKind::Nil => out.extend_from_slice(b"nil"),
-        ValueKind::T => out.push(b't'),
-        ValueKind::Fixnum(v) => {
-            let mut buf = String::new();
-            if options.print_integers_as_characters
-                && try_format_integer_as_character(v, !options.print_noescape, &mut |c| buf.push(c))
-            {
-                out.extend_from_slice(buf.as_bytes());
-            } else {
-                push_i64_decimal(out, v);
-            }
-        }
-        ValueKind::Float => {
-            out.extend_from_slice(format_float_with_options(value.xfloat(), options).as_bytes())
-        }
-        ValueKind::Symbol(id) => append_symbol_bytes(id, out, options),
-        ValueKind::String => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            let ls = value.as_lisp_string().unwrap();
-            if options.print_noescape {
-                out.extend_from_slice(&princ_string_bytes(ls, options.princ_string_output()));
-            } else if let Some(runs) =
-                printed_string_property_runs(*value, options.charset_text_property)
-            {
-                out.extend_from_slice(b"#(");
-                write_lisp_string_bytes_emacs(out, ls, &options);
-                for run in runs {
-                    out.push(b' ');
-                    push_usize_decimal(out, run.start);
-                    out.push(b' ');
-                    push_usize_decimal(out, run.end);
-                    out.push(b' ');
-                    append_print_value_bytes(&run.plist, out, options);
-                }
-                out.push(b')');
-            } else {
-                write_lisp_string_bytes_emacs(out, ls, &options);
-            }
-        }
-        ValueKind::Cons => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            if print_list_shorthand_bytes(value, out, options) {
-                return;
-            }
-            out.push(b'(');
-            print_cons_bytes(value, out, options);
-            out.push(b')');
-        }
-        ValueKind::Veclike(VecLikeType::CharTable) => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            if let Some(slots) = char_table_external_slots(value) {
-                out.extend_from_slice(b"#^[");
-                for (idx, item) in slots.iter().enumerate() {
-                    if idx > 0 {
-                        out.push(b' ');
-                    }
-                    append_print_value_bytes(item, out, options);
-                }
-                out.push(b']');
-            }
-        }
-        ValueKind::Veclike(VecLikeType::SubCharTable) => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            if let Some((depth, min_char, slots)) =
-                neovm_text::emacs_core::chartable::sub_char_table_external_slots(value)
-            {
-                out.extend_from_slice(b"#^^[");
-                out.extend_from_slice(depth.to_string().as_bytes());
-                out.push(b' ');
-                out.extend_from_slice(min_char.to_string().as_bytes());
-                for item in &slots {
-                    out.push(b' ');
-                    append_print_value_bytes(item, out, options);
-                }
-                out.push(b']');
-            }
-        }
-        ValueKind::Veclike(VecLikeType::BoolVector) => {
-            let nbits = bool_vector_length(value).unwrap_or(0);
-            append_bool_vector_bytes(value, nbits as usize, out, options);
-        }
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            out.push(b'[');
-            let items = value.as_vector_data().unwrap().clone();
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push(b' ');
-                }
-                append_print_value_bytes(item, out, options);
-            }
-            out.push(b']');
-        }
-        ValueKind::Veclike(VecLikeType::Record) => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            out.extend_from_slice(b"#s(");
-            let items = value.as_record_data().unwrap().clone();
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push(b' ');
-                }
-                append_print_value_bytes(item, out, options);
-            }
-            out.push(b')');
-        }
-        ValueKind::Veclike(VecLikeType::HashTable) => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            append_hash_table_bytes(value, out, options);
-        }
-        ValueKind::Veclike(VecLikeType::Obarray) => {
-            let count = value.as_obarray_obj().map_or(0, |obj| obj.count);
-            out.extend_from_slice(format!("#<obarray n={count}>").as_bytes());
-        }
-        ValueKind::Veclike(VecLikeType::Lambda) => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            let bytes = with_print_object_guard(
-                PrintObjectRef::Lambda(value.bits()),
-                |index| format!("#{index}").into_bytes(),
-                || format_interpreted_closure_bytes(value, options),
-            );
-            out.extend_from_slice(&bytes);
-        }
-        ValueKind::Veclike(VecLikeType::Macro) => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            let params = value.closure_params().map_or_else(
-                || "nil".to_string(),
-                |params| format_params(params, options),
-            );
-            let body = value
-                .closure_body_value()
-                .map(|body| format_closure_body_forms(body, options))
-                .unwrap_or_else(|| "nil".to_string());
-            out.extend_from_slice(format!("(macro {} {})", params, body).as_bytes());
-        }
-        ValueKind::Subr(id) => {
-            out.extend_from_slice(format!("#<subr {}>", resolve_sym(id)).as_bytes())
-        }
-        ValueKind::Veclike(VecLikeType::Subr) => {
-            let id = value.as_subr_id().unwrap();
-            out.extend_from_slice(format!("#<subr {}>", resolve_sym(id)).as_bytes())
-        }
-        ValueKind::Veclike(VecLikeType::ByteCode) => {
-            if append_bytes_cycle_ref_if_any(value, out) {
-                return;
-            }
-            let _byte_guard = BytePrintObjectStackGuard::enter(value);
-            append_bytecode_literal_bytes(value, out, options);
-        }
-        ValueKind::Veclike(VecLikeType::Marker) => out.extend_from_slice(
-            print_special_handle(value, None)
-                .unwrap_or_else(|| "#<marker>".to_string())
-                .as_bytes(),
-        ),
-        ValueKind::Veclike(VecLikeType::Overlay) => out.extend_from_slice(
-            print_special_handle(value, None)
-                .unwrap_or_else(|| "#<overlay>".to_string())
-                .as_bytes(),
-        ),
-        ValueKind::Veclike(VecLikeType::Buffer) => {
-            out.extend_from_slice(
-                format!("#<buffer {}>", value.as_buffer_id().unwrap().0).as_bytes(),
-            );
-        }
-        ValueKind::Veclike(VecLikeType::Window) => {
-            out.extend_from_slice(
-                format!("#<window {}>", value.as_window_id().unwrap()).as_bytes(),
-            );
-        }
-        ValueKind::Veclike(VecLikeType::TsNode) => {
-            out.extend_from_slice(b"#<treesit-node>");
-        }
-        ValueKind::Veclike(VecLikeType::WindowConfiguration) => {
-            out.extend_from_slice(b"#<window-configuration>");
-        }
-        ValueKind::Veclike(VecLikeType::Frame) => {
-            out.extend_from_slice(
-                format_frame_handle(value.as_frame_id().unwrap(), None).as_bytes(),
-            );
-        }
-        ValueKind::Veclike(VecLikeType::Timer) => {
-            out.extend_from_slice(format!("#<timer {}>", value.as_timer_id().unwrap()).as_bytes());
-        }
-        ValueKind::Veclike(VecLikeType::Process) => {
-            out.extend_from_slice(
-                crate::emacs_core::eval::process_hooks::print_process_handle(value)
-                    .unwrap_or_else(|| "#<process>".to_string())
-                    .as_bytes(),
-            );
-        }
-        ValueKind::Veclike(VecLikeType::Terminal) => {
-            out.extend_from_slice(
-                print_special_handle(value, None)
-                    .unwrap_or_else(|| "#<terminal>".to_string())
-                    .as_bytes(),
-            );
-        }
-        ValueKind::Veclike(VecLikeType::Xwidget) => {
-            let xw = value.as_xwidget().unwrap();
-            out.extend_from_slice(format!("#<xwidget {}>", xw.xwidget_id).as_bytes());
-        }
-        ValueKind::Veclike(VecLikeType::XwidgetView) => {
-            out.extend_from_slice(b"#<xwidget-view>");
-        }
-        ValueKind::Veclike(VecLikeType::SurfaceHandle) => {
-            let id = value.as_surface_handle().unwrap();
-            out.extend_from_slice(format!("#<neomacs-surface {id}>").as_bytes());
-        }
-        ValueKind::Veclike(VecLikeType::VideoHandle) => {
-            let id = value.as_video_handle().unwrap();
-            out.extend_from_slice(format!("#<neomacs-video {id}>").as_bytes());
-        }
-        ValueKind::Veclike(VecLikeType::Bignum) => {
-            out.extend_from_slice(value.as_bignum().unwrap().to_string().as_bytes());
-        }
-        ValueKind::Veclike(VecLikeType::SymbolWithPos) => {
-            append_symbol_with_pos_bytes(value, out, options);
-        }
-        ValueKind::Veclike(VecLikeType::Finalizer) => {
-            out.extend_from_slice(b"#<finalizer>");
-        }
-        ValueKind::Veclike(
-            kind @ (VecLikeType::Thread | VecLikeType::Mutex | VecLikeType::CondVar),
-        ) => {
-            out.extend_from_slice(
-                format!(
-                    "#<{} {}>",
-                    threading_handle_print_name(kind),
-                    value.threading_handle_id().unwrap_or(0)
-                )
-                .as_bytes(),
-            );
-        }
-        ValueKind::Veclike(VecLikeType::Sqlite) => {
-            let obj = value.as_sqlite().unwrap();
-            if obj.is_statement {
-                out.extend_from_slice(format!("#<sqlite statement {}>", obj.id).as_bytes());
-            } else {
-                out.extend_from_slice(format!("#<sqlite db {}>", obj.id).as_bytes());
-            }
-        }
-        ValueKind::Veclike(VecLikeType::UserPtr) => {
-            out.extend_from_slice(b"#<user-ptr>");
-        }
-        ValueKind::Veclike(VecLikeType::ModuleFunction) => {
-            out.extend_from_slice(b"#<module-function>");
-        }
-        ValueKind::Veclike(VecLikeType::Font) => {
-            out.extend_from_slice(b"#<font-object>");
-        }
-        ValueKind::Unbound => {
-            append_symbol_bytes(neovm_value::intern::UNBOUND_SYM_ID, out, options);
-        }
-        ValueKind::Unknown => {
-            out.extend_from_slice(format!("#<unknown {:#x}>", value.bits()).as_bytes());
-        }
-    }
+    print_value_stateful_bytes_with_env(value, StandalonePrintEnv::default(), options, None)
 }
 
 fn append_symbol_bytes(id: neovm_value::intern::SymId, out: &mut Vec<u8>, options: PrintOptions) {
@@ -4408,32 +4088,6 @@ fn write_symbol_with_pos_stateful(
         out.push_str(" NOT A POSITION!!");
     }
     out.push('>');
-}
-
-fn append_symbol_with_pos_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) {
-    let Some(swp) = value.as_symbol_with_pos() else {
-        out.extend_from_slice(b"#<symbol-with-pos>");
-        return;
-    };
-
-    let sym = swp.sym;
-    if options.print_symbols_bare {
-        append_print_value_bytes(&sym, out, options);
-        return;
-    }
-
-    out.extend_from_slice(b"#<symbol ");
-    if sym.is_bare_symbol() {
-        append_print_value_bytes(&sym, out, options);
-    } else {
-        out.extend_from_slice(b"NOT A SYMBOL!!");
-    }
-    if let Some(pos) = swp.pos.as_fixnum() {
-        out.extend_from_slice(format!(" at {pos}").as_bytes());
-    } else {
-        out.extend_from_slice(b" NOT A POSITION!!");
-    }
-    out.push(b'>');
 }
 
 fn symbol_bytes(id: neovm_value::intern::SymId, options: PrintOptions) -> Vec<u8> {
@@ -4536,10 +4190,12 @@ fn append_symbol_name_bytes_with_escape(
     }
 }
 
+#[cfg(test)]
 pub(crate) use neovm_value::strings_core::format_float;
 
-pub(crate) fn format_float_with_options(f: f64, options: PrintOptions) -> String {
-    format_float_with_output_format(f, options.float_output_format)
+#[inline]
+fn write_float_with_options(f: f64, options: PrintOptions, out: &mut Vec<u8>) {
+    write_float_with_output_format(f, options.float_output_format, out);
 }
 
 fn params_value(params: Option<&neovm_value::value::LambdaParams>) -> Value {
@@ -4557,155 +4213,6 @@ fn write_params_stateful(
     write_value_stateful(&value, out, state);
 }
 
-fn format_params(params: &neovm_value::value::LambdaParams, options: PrintOptions) -> String {
-    let value = crate::emacs_core::builtins::lambda_params_to_value(params);
-    print_value_with_options(&value, options)
-}
-
-fn format_closure_body_forms(body: Value, options: PrintOptions) -> String {
-    let Some(forms) = list_to_vec(&body) else {
-        return print_value_with_options(&body, options);
-    };
-    if forms.is_empty() {
-        "nil".to_string()
-    } else {
-        forms
-            .iter()
-            .map(|form| print_value_with_options(form, options))
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-}
-
-/// GNU print.c:2611-2613 traverses closure slots in the current PE_vector
-/// invocation, retaining the enclosing identities (print.c:2285-2300).
-/// This synchronous byte-only path descends with its existing mutator-owned
-/// traversal prefix; starting a new string invocation for each slot loses that
-/// prefix and also converts raw byte payloads through UTF-8.
-fn format_interpreted_closure_bytes(value: &Value, options: PrintOptions) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"#[");
-    if let Some(slots) = value.closure_slots() {
-        for (index, slot) in slots.iter().enumerate() {
-            if index != 0 {
-                out.push(b' ');
-            }
-            append_print_value_bytes(&slot, &mut out, options);
-        }
-    }
-    out.push(b']');
-    out
-}
-
-fn print_list_shorthand_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) -> bool {
-    let Some((first, second)) = two_element_proper_list(value) else {
-        return false;
-    };
-
-    let head = match first.kind() {
-        ValueKind::Symbol(id) => id,
-        _ => return false,
-    };
-
-    if symbol_id_is(head, "make-hash-table-from-literal") {
-        let Some(payload) = quote_payload(&second) else {
-            return false;
-        };
-        out.extend_from_slice(b"#s");
-        append_print_value_bytes(&payload, out, options);
-        return true;
-    }
-
-    let Some(shorthand) = symbol_shorthand(head) else {
-        return false;
-    };
-    if !options.print_quoted {
-        return false;
-    }
-
-    let (prefix, nested_options): (&[u8], PrintOptions) = match shorthand {
-        SymbolShorthand::Quote => (b"'", options),
-        SymbolShorthand::Function => (b"#'", options),
-        SymbolShorthand::Backquote => (b"`", options.enter_backquote()),
-        SymbolShorthand::Comma => {
-            if !options.allow_unquote_shorthand() {
-                return false;
-            }
-            (b",", options.exit_backquote())
-        }
-        SymbolShorthand::CommaAt => {
-            if !options.allow_unquote_shorthand() {
-                return false;
-            }
-            (b",@", options.exit_backquote())
-        }
-    };
-
-    out.extend_from_slice(prefix);
-    append_print_value_bytes(&second, out, nested_options);
-    true
-}
-
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn quote_payload(value: &Value) -> Option<Value> {
-    let (first, second) = two_element_proper_list(value)?;
-    value_is_symbol_named(&first, "quote").then_some(second)
-}
-
-fn print_cons_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) {
-    let mut cursor = *value;
-    let mut first = true;
-    let mut maxlen = options
-        .print_length
-        .filter(|length| *length >= 0)
-        .unwrap_or(i64::MAX);
-    let mut tortoise = *value;
-    let mut remaining = 2_i64;
-    let mut period = 2_i64;
-    let mut tortoise_index = 0_i64;
-    loop {
-        match cursor.kind() {
-            ValueKind::Cons => {
-                if first {
-                    if maxlen == 0 {
-                        out.extend_from_slice(b"...");
-                        return;
-                    }
-                } else {
-                    out.push(b' ');
-                    maxlen = maxlen.saturating_sub(1);
-                    if maxlen <= 0 {
-                        out.extend_from_slice(b"...");
-                        return;
-                    }
-                    // GNU print.c:2740-2763: Brent compares cons identities,
-                    // and advances the tortoise on exponentially spaced steps.
-                    remaining -= 1;
-                    if remaining == 0 {
-                        tortoise_index = tortoise_index.saturating_add(period);
-                        period = period.saturating_mul(2);
-                        remaining = period;
-                        tortoise = cursor;
-                    } else if neovm_value::value::eq_value(&cursor, &tortoise) {
-                        out.extend_from_slice(format!(". #{tortoise_index}").as_bytes());
-                        return;
-                    }
-                }
-                append_print_value_bytes(&cursor.cons_car(), out, options);
-                cursor = cursor.cons_cdr();
-                first = false;
-            }
-            ValueKind::Nil => return,
-            _ => {
-                if !first {
-                    out.extend_from_slice(b" . ");
-                }
-                append_print_value_bytes(&cursor, out, options);
-                return;
-            }
-        }
-    }
-}
 // -- Bool-vector printing ---------------------------------------------------
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -4736,12 +4243,6 @@ fn bool_vector_packed_bytes(value: &Value, nbits: usize) -> Vec<u8> {
     (0..nbits.div_ceil(8))
         .map(|index| view.byte(index))
         .collect()
-}
-
-fn format_bool_vector(value: &Value, nbits: usize, options: PrintOptions) -> String {
-    let mut out = Vec::new();
-    append_bool_vector_bytes(value, nbits, &mut out, options);
-    bytes_into_lossy_string(out)
 }
 
 /// Append bool-vector bytes as `#&N"..."`.
@@ -4784,37 +4285,6 @@ fn append_bool_vector_bytes(value: &Value, nbits: usize, out: &mut Vec<u8>, opti
     out.push(b'"');
 }
 
-// -- Hash-table printing ----------------------------------------------------
-
-fn append_hash_table_bytes(value: &Value, out: &mut Vec<u8>, options: PrintOptions) {
-    let table = value.as_hash_table().unwrap();
-    out.extend_from_slice(b"#s(hash-table");
-
-    append_hash_table_test_bytes(table, out, options);
-
-    if let Some(ref weakness) = table.weakness {
-        out.extend_from_slice(b" weakness ");
-        out.extend_from_slice(weakness.name().as_bytes());
-    }
-
-    if !table.data.is_empty() {
-        out.extend_from_slice(b" data (");
-        let mut first = true;
-        for entry in table.data.entries_in_slot_order() {
-            if !first {
-                out.push(b' ');
-            }
-            append_print_value_bytes(&entry.key, out, options);
-            out.push(b' ');
-            append_print_value_bytes(&entry.value, out, options);
-            first = false;
-        }
-        out.push(b')');
-    }
-
-    out.push(b')');
-}
-
 /// The name GNU prints a threading handle under.
 ///
 /// GNU's `print_vectorlike_unreadable` writes `#<thread ...>`, `#<mutex ...>`
@@ -4832,26 +4302,15 @@ fn threading_handle_print_name(kind: neovm_value::tagged::header::VecLikeType) -
 #[path = "tests/print_test.rs"]
 mod tests;
 
-/// Carrier park: drop print scratch stacks and counters.
+/// Carrier park: drop print scratch counters.
 pub(crate) fn reset_carrier_tls() {
     reset_print_number_index();
     PRINT_CALL_DEPTH.with(|slot| slot.set(0));
-    PRINT_OBJECT_STACK.with(|stack| stack.borrow_mut().clear());
-    PRINT_BYTES_OBJECT_STACK.with(|stack| stack.borrow_mut().clear());
 }
 
 /// Debug-only carrier TLS fingerprint for this module's classified records.
 #[cfg(debug_assertions)]
 pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
-    neovm_value::tls_fingerprint::mix(
-        h,
-        PRINT_BYTES_OBJECT_STACK.with(|slot| slot.borrow().len() as u64),
-    );
     neovm_value::tls_fingerprint::mix(h, PRINT_CALL_DEPTH.with(|slot| slot.get() as u64));
     neovm_value::tls_fingerprint::mix(h, PRINT_NUMBER_INDEX.with(|slot| slot.get() as u64));
-    neovm_value::tls_fingerprint::mix(
-        h,
-        PRINT_OBJECT_STACK.with(|slot| slot.borrow().len() as u64),
-    );
-    error_format::carrier_tls_fingerprint(h);
 }

@@ -553,11 +553,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         TlsClass::MustReset,
     ),
     (
-        "neovm-eval/src/emacs_core/lisp/print/error_format.rs",
-        "FORMAT_OBJECT_STACK",
-        TlsClass::MustReset,
-    ),
-    (
         "neovm-value/src/tagged/gc/mutator_registration/gate.rs",
         "GATE_THREAD",
         TlsClass::SourceOnly,
@@ -961,22 +956,12 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
     ),
     (
         "neovm-eval/src/emacs_core/lisp/print/mod.rs",
-        "PRINT_BYTES_OBJECT_STACK",
-        TlsClass::MustReset,
-    ),
-    (
-        "neovm-eval/src/emacs_core/lisp/print/mod.rs",
         "PRINT_CALL_DEPTH",
         TlsClass::MustReset,
     ),
     (
         "neovm-eval/src/emacs_core/lisp/print/mod.rs",
         "PRINT_NUMBER_INDEX",
-        TlsClass::MustReset,
-    ),
-    (
-        "neovm-eval/src/emacs_core/lisp/print/mod.rs",
-        "PRINT_OBJECT_STACK",
         TlsClass::MustReset,
     ),
     (

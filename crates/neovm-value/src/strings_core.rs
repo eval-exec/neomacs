@@ -911,7 +911,57 @@ pub fn base64_standard_decode(input: &[u8]) -> Option<Vec<u8>> {
 // GNU float_to_string semantics, f64 -> String, value-pure)
 // ---------------------------------------------------------------------------
 
-pub fn format_float(f: f64) -> String {
+/// Fixed-capacity stack ASCII buffer for zero-allocation float formatting.
+struct StackAsciiBuf<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StackAsciiBuf<N> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            buf: [0u8; N],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+
+    #[inline]
+    fn as_str(&self) -> &str {
+        // SAFETY: all writes come from `&str` via `fmt::Write::write_str`.
+        unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) }
+    }
+}
+
+impl<const N: usize> std::fmt::Write for StackAsciiBuf<N> {
+    #[inline]
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        let next = self.len.checked_add(bytes.len()).ok_or(std::fmt::Error)?;
+        if next > N {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..next].copy_from_slice(bytes);
+        self.len = next;
+        Ok(())
+    }
+}
+
+/// Stream a float in GNU Emacs `dtoastr` / `float_to_string` syntax directly
+/// into `out` without intermediate heap allocations.
+pub fn write_format_float(f: f64, out: &mut Vec<u8>) {
+    use std::fmt::Write as _;
+
     const NAN_QUIET_BIT: u64 = 1u64 << 51;
     const NAN_PAYLOAD_MASK: u64 = (1u64 << 51) - 1;
 
@@ -920,121 +970,120 @@ pub fn format_float(f: f64) -> String {
         let frac = bits & ((1u64 << 52) - 1);
         if (frac & NAN_QUIET_BIT) != 0 {
             let payload = frac & NAN_PAYLOAD_MASK;
-            return if f.is_sign_negative() {
-                format!("-{}.0e+NaN", payload)
+            let mut buf = StackAsciiBuf::<32>::new();
+            if f.is_sign_negative() {
+                let _ = write!(buf, "-{payload}.0e+NaN");
             } else {
-                format!("{}.0e+NaN", payload)
-            };
+                let _ = write!(buf, "{payload}.0e+NaN");
+            }
+            out.extend_from_slice(buf.as_bytes());
+            return;
         }
-        return if f.is_sign_negative() {
-            "-0.0e+NaN".to_string()
+        out.extend_from_slice(if f.is_sign_negative() {
+            b"-0.0e+NaN"
         } else {
-            "0.0e+NaN".to_string()
-        };
+            b"0.0e+NaN"
+        });
+        return;
     }
     if f.is_infinite() {
-        return if f > 0.0 {
-            "1.0e+INF".to_string()
-        } else {
-            "-1.0e+INF".to_string()
-        };
+        out.extend_from_slice(if f > 0.0 { b"1.0e+INF" } else { b"-1.0e+INF" });
+        return;
     }
-    format_float_dtoastr(f)
+    write_format_float_dtoastr(f, out);
+}
+
+pub fn format_float(f: f64) -> String {
+    let mut out = Vec::with_capacity(24);
+    write_format_float(f, &mut out);
+    // SAFETY: `write_format_float` only emits ASCII digits, sign, `.`, `e`, `+`, `-`, `INF`, `NaN`.
+    unsafe { String::from_utf8_unchecked(out) }
 }
 
 /// Format a finite float matching GNU Emacs's `dtoastr` / `float_to_string`:
 /// use `%g`-style formatting with the minimum precision (starting from DBL_DIG=15)
 /// that round-trips through strtod, then ensure a decimal point or exponent is present.
-fn format_float_dtoastr(f: f64) -> String {
+fn write_format_float_dtoastr(f: f64, out: &mut Vec<u8>) {
+    use std::fmt::Write as _;
+
     let abs_f = f.abs();
     let start_prec = if abs_f != 0.0 && abs_f < f64::MIN_POSITIVE {
         1
     } else {
         15 // DBL_DIG
     };
+    let mut sci = StackAsciiBuf::<64>::new();
     for prec in start_prec..=20 {
         // %g: uses %e if exponent < -4 or >= precision, otherwise %f.
         // %g also trims trailing zeros.
-        let s = format!("{:.prec$e}", f, prec = prec - 1);
+        sci.clear();
+        let _ = write!(sci, "{:.prec$e}", f, prec = prec - 1);
         // Parse back and check round-trip
-        if let Ok(parsed) = s.parse::<f64>()
+        if let Ok(parsed) = sci.as_str().parse::<f64>()
             && parsed.to_bits() == f.to_bits()
         {
-            // Convert from Rust's scientific notation to %g-style output
-            return rust_sci_to_emacs_g(f, &s, prec);
+            write_rust_sci_to_emacs_g(f, sci.as_str(), prec, out);
+            return;
         }
     }
     // Fallback: maximum precision
-    let s = format!("{:.20e}", f);
-    rust_sci_to_emacs_g(f, &s, 21)
+    sci.clear();
+    let _ = write!(sci, "{:.20e}", f);
+    write_rust_sci_to_emacs_g(f, sci.as_str(), 21, out);
 }
 
-/// Convert Rust scientific notation string to GNU Emacs %g-style output.
+/// Convert Rust scientific notation string to GNU Emacs %g-style output
+/// directly into `out`.
 /// %g rules: use fixed notation unless exponent >= precision or exponent < -4.
 /// %g trims trailing zeros (but keeps at least one digit after decimal point
 /// for Emacs's post-processing).
-fn rust_sci_to_emacs_g(f: f64, sci: &str, prec: usize) -> String {
+fn write_rust_sci_to_emacs_g(f: f64, sci: &str, prec: usize, out: &mut Vec<u8>) {
+    use std::fmt::Write as _;
+
     // Parse the exponent from Rust's scientific notation (e.g., "3.14e2")
     let (mantissa_str, exp_str) = sci.split_once('e').unwrap_or((sci, "0"));
     let exp: i32 = exp_str.parse().unwrap_or(0);
 
+    let start = out.len();
     // %g uses fixed notation when -4 <= exp < prec
-    let result = if exp >= -4 && exp < prec as i32 {
-        // Fixed notation
-        format_g_fixed(f, mantissa_str, exp, prec)
+    if exp >= -4 && exp < prec as i32 {
+        // Fixed notation: digits_after_dot = prec - exp - 1 (<= 24 for prec <= 21, exp >= -4)
+        let digits_after_dot = (prec as i32 - exp - 1).max(0) as usize;
+        let mut fixed = StackAsciiBuf::<64>::new();
+        let _ = write!(fixed, "{:.digits$}", f, digits = digits_after_dot);
+        let trimmed = trim_trailing_zeros_g_slice(fixed.as_str());
+        out.extend_from_slice(trimmed.as_bytes());
     } else {
         // Scientific notation with Emacs-style exponent formatting
-        format_g_scientific(mantissa_str, exp, prec)
-    };
+        let trimmed = trim_trailing_zeros_g_slice(mantissa_str);
+        out.extend_from_slice(trimmed.as_bytes());
+        let mut exp_buf = StackAsciiBuf::<16>::new();
+        if exp >= 0 {
+            let _ = write!(exp_buf, "e+{exp:02}");
+        } else {
+            let _ = write!(exp_buf, "e-{:02}", -exp);
+        }
+        out.extend_from_slice(exp_buf.as_bytes());
+    }
 
     // Emacs post-processing: ensure decimal point or exponent is present
-    ensure_decimal_point(result)
-}
-
-/// Format as fixed-point notation for %g, trimming trailing zeros.
-fn format_g_fixed(f: f64, _mantissa: &str, exp: i32, prec: usize) -> String {
-    // %g precision = total significant digits.
-    // digits_after_dot = prec - exp - 1 (works for both positive and negative exp)
-    let digits_after_dot = (prec as i32 - exp - 1).max(0) as usize;
-    let s = format!("{:.digits$}", f, digits = digits_after_dot);
-    trim_trailing_zeros_g(&s)
-}
-
-/// Format as scientific notation for %g, trimming trailing zeros.
-fn format_g_scientific(mantissa: &str, exp: i32, _prec: usize) -> String {
-    // Trim trailing zeros from mantissa
-    let trimmed = trim_trailing_zeros_g(mantissa);
-    // Emacs uses e+XX / e-XX with at least 2-digit exponent for |exp| < 100,
-    // but %g in glibc actually uses minimal digits. Let's match C's %g.
-    if exp >= 0 {
-        format!("{}e+{:02}", trimmed, exp)
-    } else {
-        format!("{}e-{:02}", trimmed, -exp)
-    }
-}
-
-/// Trim trailing zeros after decimal point (%g style).
-/// "3.1400" -> "3.14", "3.0000" -> "3", "100" -> "100"
-fn trim_trailing_zeros_g(s: &str) -> String {
-    if !s.contains('.') {
-        return s.to_string();
-    }
-    let trimmed = s.trim_end_matches('0');
-    let trimmed = trimmed.trim_end_matches('.');
-    trimmed.to_string()
-}
-
-/// Ensure the output has a decimal point with trailing digit (Emacs requirement).
-/// If no decimal point or exponent, append ".0".
-fn ensure_decimal_point(mut s: String) -> String {
-    // Check if there's already a decimal point or exponent
-    let has_dot_or_exp = s.bytes().any(|b| b == b'.' || b == b'e' || b == b'E');
+    let slice = &out[start..];
+    let has_dot_or_exp = slice.iter().any(|&b| b == b'.' || b == b'e' || b == b'E');
     if !has_dot_or_exp {
-        s.push_str(".0");
-    } else if s.ends_with('.') {
-        s.push('0');
+        out.extend_from_slice(b".0");
+    } else if slice.last() == Some(&b'.') {
+        out.push(b'0');
     }
-    s
+}
+
+/// Trim trailing zeros after decimal point (%g style) without allocating.
+/// "3.1400" -> "3.14", "3.0000" -> "3", "100" -> "100"
+#[inline]
+fn trim_trailing_zeros_g_slice(s: &str) -> &str {
+    if !s.as_bytes().contains(&b'.') {
+        return s;
+    }
+    s.trim_end_matches('0').trim_end_matches('.')
 }
 
 #[cfg(test)]
