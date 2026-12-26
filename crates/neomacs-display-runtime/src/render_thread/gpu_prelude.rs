@@ -63,7 +63,7 @@ impl<T, E> Drop for DetachGuard<T, E> {
         if let Some(cancelled) = self.cancelled.take()
             && matches!(self.probe.try_recv(), Err(TryRecvError::Empty))
         {
-            cancelled.store(true, Ordering::Relaxed);
+            cancelled.store(true, Ordering::Release);
         }
     }
 }

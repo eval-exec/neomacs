@@ -5256,20 +5256,18 @@ fn run_gui_main_thread(
                     }
                 }
             }
-            RenderLoopError::Preparation(_) | RenderLoopError::EventLoop(_) => {
+            RenderLoopError::Preparation { .. } | RenderLoopError::EventLoop(_) => {
                 tracing::error!("GUI event loop exited with error: {err}");
                 eprintln!("neomacs: {err}");
             }
         }
     }
+    let exit_disposition = render_loop_exit_disposition(&render_result);
 
     let evaluator_exit = match evaluator_handle.join() {
         Ok(exit) => exit,
         Err(payload) => {
-            if matches!(
-                render_result,
-                Ok(neomacs_display_runtime::render_thread::RenderLoopExit::GpuStartupCancelled)
-            ) {
+            if exit_disposition == ProcessExitDisposition::BypassForeignFinalizers {
                 // The panic hook already reported the failure. Unwinding the
                 // process would enter the same blocked foreign finalizers.
                 exit_cancelled_gui_startup(101);
@@ -5284,18 +5282,14 @@ fn run_gui_main_thread(
         }
         tracing::warn!("restart requested via kill-emacs, but restart is not implemented yet");
     }
-    if matches!(
-        render_result,
-        Ok(neomacs_display_runtime::render_thread::RenderLoopExit::GpuStartupCancelled)
-    ) {
-        exit_cancelled_gui_startup(evaluator_exit.exit_code);
-    }
-    if evaluator_exit.exit_code != 0 {
-        std::process::exit(evaluator_exit.exit_code);
-    }
-    if render_result.is_err() {
-        std::process::exit(1);
-    }
+    let exit_code = if evaluator_exit.exit_code != 0 {
+        evaluator_exit.exit_code
+    } else if render_result.is_err() {
+        1
+    } else {
+        0
+    };
+    finish_process_exit(exit_code, exit_disposition);
 }
 
 /// Give the evaluator its own stack while the OS main thread hosts Winit;
@@ -5451,12 +5445,52 @@ impl BoundedWorkerHandle {
     }
 }
 
+/// Whether normal process exit (`return` / `std::process::exit`) is safe, or a
+/// detached GPU/driver startup worker may still be inside foreign loader code
+/// (`dlopen` / Vulkan / LLVM static initializers) so libc's `_dl_fini` must be
+/// bypassed via `_exit` / `TerminateProcess` (#1453).
+#[must_use = "process exit must honor the finalizer-bypass disposition"]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProcessExitDisposition {
+    Normal,
+    BypassForeignFinalizers,
+}
+
+fn render_loop_exit_disposition(
+    result: &Result<neomacs_display_runtime::render_thread::RenderLoopExit, RenderLoopError>,
+) -> ProcessExitDisposition {
+    let bypass = match result {
+        Ok(exit) => exit.requires_finalizer_bypass(),
+        Err(err) => err.requires_finalizer_bypass(),
+    };
+    if bypass {
+        ProcessExitDisposition::BypassForeignFinalizers
+    } else {
+        ProcessExitDisposition::Normal
+    }
+}
+
+fn finish_process_exit(exit_code: i32, disposition: ProcessExitDisposition) {
+    match disposition {
+        ProcessExitDisposition::BypassForeignFinalizers => {
+            exit_cancelled_gui_startup(exit_code);
+        }
+        ProcessExitDisposition::Normal => {
+            if exit_code != 0 {
+                std::process::exit(exit_code);
+            }
+        }
+    }
+}
+
 /// Owned shutdown handle for a late graphical connection opened by an unhosted
 /// daemon. Held on `run()`'s stack so daemon shutdown cleanly stops and joins
-/// the off-main-thread render loop instead of leaving it detached.
+/// the off-main-thread render loop instead of leaving it detached, and
+/// propagates any cancelled GPU startup worker to process exit (#1453).
 #[derive(Clone, Default)]
 struct LateGuiConnectionHandle {
     inner: Arc<Mutex<Option<ActiveLateGuiConnection>>>,
+    bypass_foreign_finalizers: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct ActiveLateGuiConnection {
@@ -5467,19 +5501,21 @@ struct ActiveLateGuiConnection {
 }
 
 impl ActiveLateGuiConnection {
-    fn stop_and_join_bounded(self, timeout: Duration) {
+    fn stop_and_join_bounded(self, timeout: Duration) -> BoundedJoinOutcome {
         // Out-of-band atomic shutdown cannot be dropped by a full command queue.
         self.render_state.request_shutdown();
         let _ = self
             .cmd_tx
             .try_send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown));
         self.render_waker.wake();
-        if self.render_thread.join_bounded(timeout) == BoundedJoinOutcome::TimedOut {
+        let outcome = self.render_thread.join_bounded(timeout);
+        if outcome == BoundedJoinOutcome::TimedOut {
             tracing::warn!(
                 ?timeout,
                 "late graphical render thread did not finish teardown within bound; continuing shutdown"
             );
         }
+        outcome
     }
 }
 
@@ -5492,14 +5528,38 @@ impl LateGuiConnectionHandle {
         *slot = Some(active);
     }
 
-    fn shutdown_and_join(&self) {
+    fn latch_finalizer_bypass(&self) {
+        self.bypass_foreign_finalizers
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn record_render_loop_result(
+        &self,
+        result: &Result<neomacs_display_runtime::render_thread::RenderLoopExit, RenderLoopError>,
+    ) {
+        if render_loop_exit_disposition(result) == ProcessExitDisposition::BypassForeignFinalizers {
+            self.latch_finalizer_bypass();
+        }
+    }
+
+    fn shutdown_and_join(&self) -> ProcessExitDisposition {
         let active = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
-        if let Some(active) = active {
-            active.stop_and_join_bounded(Duration::from_secs(2));
+        if let Some(active) = active
+            && active.stop_and_join_bounded(Duration::from_secs(2)) == BoundedJoinOutcome::TimedOut
+        {
+            self.latch_finalizer_bypass();
+        }
+        if self
+            .bypass_foreign_finalizers
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            ProcessExitDisposition::BypassForeignFinalizers
+        } else {
+            ProcessExitDisposition::Normal
         }
     }
 }
@@ -5617,6 +5677,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
             Mutex<Option<neomacs_display_runtime::font_defaults::FontDefaultsObserver>>,
         > = Arc::default();
         let render_font_observer_owner = Arc::clone(&font_observer_owner);
+        let connection_handle_for_thread = self.connection_handle.clone();
         let (handoff_tx, handoff_rx) = crossbeam_channel::bounded(1);
         let render_thread = BoundedWorkerHandle::spawn("gui-connection", move || {
             let (handoff, render_side) = match open_late_gui_connection(
@@ -5660,6 +5721,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                 // A daemon opens its display after its startup has run.
                 None,
             );
+            connection_handle_for_thread.record_render_loop_result(&result);
             drop(_mark_exited);
             drop(render_font_observer_owner);
             if let Err(error) = result {
@@ -5690,7 +5752,9 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                 // Dropping `handoff_rx` causes any late send from the stalled
                 // constructor to fail without installing; winit's one-shot
                 // event loop stays consumed so recovery requires restarting
-                // the daemon.
+                // the daemon. The constructor thread stays detached, so bypass
+                // foreign finalizers on exit.
+                self.connection_handle.latch_finalizer_bypass();
                 drop(handoff_rx);
                 tracing::warn!(
                     timeout = ?LATE_HANDOFF_TIMEOUT,
@@ -5752,10 +5816,13 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                         render_state: gui_image_metadata,
                         render_thread,
                     };
-                    eval.with_reclaim_suspended_for_os_wait(
+                    let rollback_outcome = eval.with_reclaim_suspended_for_os_wait(
                         "main::late_gui_rollback_shutdown",
                         |_| active.stop_and_join_bounded(Duration::from_secs(2)),
                     );
+                    if rollback_outcome == BoundedJoinOutcome::TimedOut {
+                        connection_handle.latch_finalizer_bypass();
+                    }
                     return Err(error);
                 }
                 // The daemon's own terminals hold the same publisher, so this
@@ -7303,7 +7370,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // Drop any installed late GUI host (disconnecting InitialWindowOwner) and
     // cleanly stop/join the late render loop before process exit.
     evaluator.clear_display_host();
-    late_gui_connection.shutdown_and_join();
+    let late_gui_exit = late_gui_connection.shutdown_and_join();
     let _ = emacs_comms.cmd_tx.try_send(
         neomacs_display_runtime::thread_comm::RenderCommand::Lifecycle(LifecycleCommand::Shutdown),
     );
@@ -7341,9 +7408,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     }
 
     leak_evaluator_for_process_exit(evaluator);
-    if exit_code != 0 {
-        std::process::exit(exit_code);
-    }
+    finish_process_exit(exit_code, late_gui_exit);
 }
 
 fn parse_write_doc_file_args(

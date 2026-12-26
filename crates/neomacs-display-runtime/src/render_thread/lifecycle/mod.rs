@@ -1460,7 +1460,7 @@ impl RenderApp {
             // A later successful attempt cannot prove this detached worker
             // finished. Keep the process-finalizer bypass for the whole run.
             self.gpu_startup_cancelled
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+                .store(true, std::sync::atomic::Ordering::Release);
             drop(pending);
         }
     }

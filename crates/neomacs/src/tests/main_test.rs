@@ -14170,3 +14170,45 @@ fn disconnected_render_channel_ignores_teardown_and_highlight_refreshes() {
         "expected disconnected channel error, got: {err}"
     );
 }
+
+#[test]
+fn late_gui_connection_handle_propagates_cancelled_gpu_startup_to_process_exit() {
+    use neomacs_display_runtime::render_thread::{
+        RenderLoopError, RenderLoopExit, StartupInterrupt,
+    };
+
+    let clean = super::super::LateGuiConnectionHandle::default();
+    clean.record_render_loop_result(&Ok(RenderLoopExit::Finished));
+    assert_eq!(
+        clean.shutdown_and_join(),
+        super::super::ProcessExitDisposition::Normal
+    );
+
+    let cancelled = super::super::LateGuiConnectionHandle::default();
+    cancelled.record_render_loop_result(&Ok(RenderLoopExit::GpuStartupCancelled));
+    assert_eq!(
+        cancelled.shutdown_and_join(),
+        super::super::ProcessExitDisposition::BypassForeignFinalizers
+    );
+
+    let prep_cancelled = super::super::LateGuiConnectionHandle::default();
+    prep_cancelled.record_render_loop_result(&Err(RenderLoopError::Preparation {
+        detail: "init failed".to_owned(),
+        gpu_cancelled: true,
+    }));
+    assert_eq!(
+        prep_cancelled.shutdown_and_join(),
+        super::super::ProcessExitDisposition::BypassForeignFinalizers
+    );
+
+    let interrupted = super::super::LateGuiConnectionHandle::default();
+    interrupted.record_render_loop_result(&Err(RenderLoopError::StartupInterrupted(
+        StartupInterrupt::Closed {
+            detail: "display closed".to_owned(),
+        },
+    )));
+    assert_eq!(
+        interrupted.shutdown_and_join(),
+        super::super::ProcessExitDisposition::BypassForeignFinalizers
+    );
+}
