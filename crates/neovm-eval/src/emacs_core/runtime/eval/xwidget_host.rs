@@ -20,7 +20,10 @@
 
 use super::Context;
 use super::protocol::DisplayHost;
-pub use crate::host_effect::xwidget_host::{XwidgetHostReply, XwidgetHostRequest};
+pub use crate::host_effect::xwidget_host::{
+    WebkitHistoryNav, XwidgetFindAction, XwidgetHostReply, XwidgetHostRequest, XwidgetSyntheticKey,
+    XwidgetZoomDelta,
+};
 use neomacs_display_protocol::WebViewId;
 use neovm_value::display_vocab::XwidgetScriptRequestId;
 use neovm_value::error::{Flow, signal};
@@ -56,6 +59,40 @@ pub(crate) fn perform_xwidget_host(
             WebViewId::new(id),
             lisp_string_from_wire(uri, uri_multibyte),
         ),
+        XwidgetHostRequest::LoadWebkitHtml {
+            id,
+            html,
+            html_multibyte,
+            base_uri,
+            base_uri_multibyte,
+        } => host.load_webkit_xwidget_html(
+            WebViewId::new(id),
+            lisp_string_from_wire(html, html_multibyte),
+            lisp_string_from_wire(base_uri, base_uri_multibyte),
+        ),
+        XwidgetHostRequest::GotoWebkitHistory { id, nav } => {
+            host.goto_webkit_xwidget_history(WebViewId::new(id), nav)
+        }
+        XwidgetHostRequest::ZoomWebkit { id, delta } => {
+            host.zoom_webkit_xwidget(WebViewId::new(id), delta)
+        }
+        XwidgetHostRequest::StopWebkitLoading { id } => {
+            host.stop_webkit_xwidget_loading(WebViewId::new(id))
+        }
+        XwidgetHostRequest::FindWebkit { id, action } => {
+            host.find_webkit_xwidget(WebViewId::new(id), action)
+        }
+        XwidgetHostRequest::SetWebkitCookieStorageFile {
+            id,
+            file,
+            file_multibyte,
+        } => host.set_webkit_xwidget_cookie_storage_file(
+            WebViewId::new(id),
+            lisp_string_from_wire(file, file_multibyte),
+        ),
+        XwidgetHostRequest::PerformLispyEvent { id, key } => {
+            host.perform_xwidget_lispy_event(WebViewId::new(id), key)
+        }
         XwidgetHostRequest::ExecuteWebkitScript {
             id,
             request,

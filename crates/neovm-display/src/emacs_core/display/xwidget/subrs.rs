@@ -1,7 +1,9 @@
 //! Native Lisp declarations for the xwidget runtime.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, FixedMin7, SubrSpec};
+use neovm_eval::emacs_core::subr::{
+    FixedMin1, FixedMin2, FixedMin3, FixedMin5, FixedMin7, SubrSpec,
+};
 
 // GNU declares every xwidget subr only inside `#ifdef HAVE_XWIDGETS`
 // (src/xwidget.c:4-10, `syms_of_xwidget` at :3598). With the feature off the
@@ -157,6 +159,89 @@ neovm_eval::emacs_core::subr::define_subrs! {
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-webkit-estimated-load-progress",
         |ctx, fixed_arg_0| estimated_load_progress(ctx, &[fixed_arg_0]),
+        FixedMin1::One,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
+        "xwidget-perform-lispy-event",
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
+            perform_lispy_event(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+        },
+        FixedMin3::Two,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
+        "xwidget-webkit-goto-history",
+        |ctx, fixed_arg_0, fixed_arg_1| goto_history(ctx, &[fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
+        "xwidget-webkit-zoom",
+        |ctx, fixed_arg_0, fixed_arg_1| zoom(ctx, &[fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed5(
+        "xwidget-webkit-search",
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4| {
+            search(
+                ctx,
+                &[
+                    fixed_arg_0,
+                    fixed_arg_1,
+                    fixed_arg_2,
+                    fixed_arg_3,
+                    fixed_arg_4,
+                ],
+            )
+        },
+        FixedMin5::Two,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "xwidget-webkit-next-result",
+        |ctx, fixed_arg_0| next_result(ctx, &[fixed_arg_0]),
+        FixedMin1::One,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "xwidget-webkit-previous-result",
+        |ctx, fixed_arg_0| previous_result(ctx, &[fixed_arg_0]),
+        FixedMin1::One,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "xwidget-webkit-finish-search",
+        |ctx, fixed_arg_0| finish_search(ctx, &[fixed_arg_0]),
+        FixedMin1::One,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
+        "xwidget-webkit-load-html",
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| {
+            load_html(ctx, &[fixed_arg_0, fixed_arg_1, fixed_arg_2])
+        },
+        FixedMin3::Two,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
+        "xwidget-webkit-back-forward-list",
+        |ctx, fixed_arg_0, fixed_arg_1| back_forward_list(ctx, &[fixed_arg_0, fixed_arg_1]),
+        FixedMin2::One,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
+        "xwidget-webkit-set-cookie-storage-file",
+        |ctx, fixed_arg_0, fixed_arg_1| {
+            set_cookie_storage_file(ctx, &[fixed_arg_0, fixed_arg_1])
+        },
+        FixedMin2::Two,
+    )),
+    #[cfg(feature = "xwidgets")]
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "xwidget-webkit-stop-loading",
+        |ctx, fixed_arg_0| stop_loading(ctx, &[fixed_arg_0]),
         FixedMin1::One,
     )),
 }

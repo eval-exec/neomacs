@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use crate::emacs_core::eval::VariableStore;
+use crate::emacs_core::eval::keyboard::FrontendWebHistorySnapshot;
 use neomacs_display_protocol::{WebViewId, XwidgetId};
 use neovm_value::display_vocab::XwidgetScriptRequestId;
 use neovm_value::value::Value;
@@ -27,6 +28,10 @@ pub struct WebKitRuntimeState {
     /// progress (WPEPlatform, and KVO on WKWebView's `estimatedProgress'),
     /// and pins 1.0 at "load-finished".
     pub(crate) load_progress: f64,
+    /// Latest generation-qualified back-forward history snapshot.
+    pub history: FrontendWebHistorySnapshot,
+    /// Active incremental-search query (`xw->find_text` in GNU `src/xwidget.c`).
+    pub active_search: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -138,6 +143,24 @@ impl XwidgetState {
 
     pub fn set_webkit_title(&mut self, id: WebViewId, title: String) {
         self.webkit_state.entry(id).or_default().title = title;
+    }
+
+    pub fn webkit_history(&self, id: WebViewId) -> Option<&FrontendWebHistorySnapshot> {
+        self.webkit_state.get(&id).map(|state| &state.history)
+    }
+
+    pub fn set_webkit_history(&mut self, id: WebViewId, history: FrontendWebHistorySnapshot) {
+        self.webkit_state.entry(id).or_default().history = history;
+    }
+
+    pub fn webkit_has_active_search(&self, id: WebViewId) -> bool {
+        self.webkit_state
+            .get(&id)
+            .is_some_and(|state| state.active_search.is_some())
+    }
+
+    pub fn set_webkit_active_search(&mut self, id: WebViewId, query: Option<String>) {
+        self.webkit_state.entry(id).or_default().active_search = query;
     }
 
     /// The live xwidget object whose browser instance is `id`, if any.

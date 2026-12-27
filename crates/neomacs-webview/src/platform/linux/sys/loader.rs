@@ -161,6 +161,7 @@ pub(crate) struct WpeApi {
 
     // GLib / GObject core
     pub g_free: unsafe extern "C" fn(gpointer),
+    pub g_list_free: unsafe extern "C" fn(*mut GList),
     pub g_error_free: unsafe extern "C" fn(*mut GError),
     pub g_error_new_literal: unsafe extern "C" fn(GQuark, gint, *const gchar) -> *mut GError,
     pub g_quark_from_static_string: unsafe extern "C" fn(*const gchar) -> GQuark,
@@ -363,6 +364,43 @@ pub(crate) struct WpeApi {
     pub webkit_web_view_can_go_forward: unsafe extern "C" fn(*mut WebKitWebView) -> gboolean,
     pub webkit_web_view_go_forward: unsafe extern "C" fn(*mut WebKitWebView),
     pub webkit_web_view_reload: unsafe extern "C" fn(*mut WebKitWebView),
+    pub webkit_web_view_stop_loading: unsafe extern "C" fn(*mut WebKitWebView),
+    pub webkit_web_view_get_zoom_level: unsafe extern "C" fn(*mut WebKitWebView) -> gdouble,
+    pub webkit_web_view_set_zoom_level: unsafe extern "C" fn(*mut WebKitWebView, gdouble),
+    pub webkit_web_view_get_back_forward_list:
+        unsafe extern "C" fn(*mut WebKitWebView) -> *mut WebKitBackForwardList,
+    pub webkit_web_view_go_to_back_forward_list_item:
+        unsafe extern "C" fn(*mut WebKitWebView, *mut WebKitBackForwardListItem),
+    pub webkit_back_forward_list_get_current_item:
+        unsafe extern "C" fn(*mut WebKitBackForwardList) -> *mut WebKitBackForwardListItem,
+    pub webkit_back_forward_list_get_nth_item:
+        unsafe extern "C" fn(*mut WebKitBackForwardList, gint) -> *mut WebKitBackForwardListItem,
+    pub webkit_back_forward_list_get_back_list_with_limit:
+        unsafe extern "C" fn(*mut WebKitBackForwardList, guint) -> *mut GList,
+    pub webkit_back_forward_list_get_forward_list_with_limit:
+        unsafe extern "C" fn(*mut WebKitBackForwardList, guint) -> *mut GList,
+    pub webkit_back_forward_list_item_get_title:
+        unsafe extern "C" fn(*mut WebKitBackForwardListItem) -> *const c_char,
+    pub webkit_back_forward_list_item_get_uri:
+        unsafe extern "C" fn(*mut WebKitBackForwardListItem) -> *const c_char,
+    pub webkit_web_view_get_find_controller:
+        unsafe extern "C" fn(*mut WebKitWebView) -> *mut WebKitFindController,
+    pub webkit_find_controller_search:
+        unsafe extern "C" fn(*mut WebKitFindController, *const c_char, WebKitFindOptions, guint),
+    pub webkit_find_controller_search_next: unsafe extern "C" fn(*mut WebKitFindController),
+    pub webkit_find_controller_search_previous: unsafe extern "C" fn(*mut WebKitFindController),
+    pub webkit_find_controller_search_finish: unsafe extern "C" fn(*mut WebKitFindController),
+    pub webkit_web_view_get_network_session:
+        unsafe extern "C" fn(*mut WebKitWebView) -> *mut WebKitNetworkSession,
+    pub webkit_network_session_is_ephemeral:
+        unsafe extern "C" fn(*mut WebKitNetworkSession) -> gboolean,
+    pub webkit_network_session_get_cookie_manager:
+        unsafe extern "C" fn(*mut WebKitNetworkSession) -> *mut WebKitCookieManager,
+    pub webkit_cookie_manager_set_persistent_storage: unsafe extern "C" fn(
+        *mut WebKitCookieManager,
+        *const c_char,
+        WebKitCookiePersistentStorage,
+    ),
     pub webkit_web_view_get_title: unsafe extern "C" fn(*mut WebKitWebView) -> *const c_char,
     pub webkit_web_view_get_uri: unsafe extern "C" fn(*mut WebKitWebView) -> *const c_char,
     pub webkit_web_view_get_estimated_load_progress:
@@ -554,6 +592,7 @@ fn load_from_candidates(candidates: &[OsString]) -> Result<WpeApi, WpeLoadError>
             buffer_formats,
             format_ops: FormatOps::load(&library, abi),
             g_free: load_symbol(&library, "g_free")?,
+            g_list_free: load_symbol(&library, "g_list_free")?,
             g_error_free: load_symbol(&library, "g_error_free")?,
             g_error_new_literal: load_symbol(&library, "g_error_new_literal")?,
             g_quark_from_static_string: load_symbol(&library, "g_quark_from_static_string")?,
@@ -683,6 +722,80 @@ fn load_from_candidates(candidates: &[OsString]) -> Result<WpeApi, WpeLoadError>
             )?,
             webkit_web_view_go_forward: load_symbol(&library, "webkit_web_view_go_forward")?,
             webkit_web_view_reload: load_symbol(&library, "webkit_web_view_reload")?,
+            webkit_web_view_stop_loading: load_symbol(&library, "webkit_web_view_stop_loading")?,
+            webkit_web_view_get_zoom_level: load_symbol(
+                &library,
+                "webkit_web_view_get_zoom_level",
+            )?,
+            webkit_web_view_set_zoom_level: load_symbol(
+                &library,
+                "webkit_web_view_set_zoom_level",
+            )?,
+            webkit_web_view_get_back_forward_list: load_symbol(
+                &library,
+                "webkit_web_view_get_back_forward_list",
+            )?,
+            webkit_web_view_go_to_back_forward_list_item: load_symbol(
+                &library,
+                "webkit_web_view_go_to_back_forward_list_item",
+            )?,
+            webkit_back_forward_list_get_current_item: load_symbol(
+                &library,
+                "webkit_back_forward_list_get_current_item",
+            )?,
+            webkit_back_forward_list_get_nth_item: load_symbol(
+                &library,
+                "webkit_back_forward_list_get_nth_item",
+            )?,
+            webkit_back_forward_list_get_back_list_with_limit: load_symbol(
+                &library,
+                "webkit_back_forward_list_get_back_list_with_limit",
+            )?,
+            webkit_back_forward_list_get_forward_list_with_limit: load_symbol(
+                &library,
+                "webkit_back_forward_list_get_forward_list_with_limit",
+            )?,
+            webkit_back_forward_list_item_get_title: load_symbol(
+                &library,
+                "webkit_back_forward_list_item_get_title",
+            )?,
+            webkit_back_forward_list_item_get_uri: load_symbol(
+                &library,
+                "webkit_back_forward_list_item_get_uri",
+            )?,
+            webkit_web_view_get_find_controller: load_symbol(
+                &library,
+                "webkit_web_view_get_find_controller",
+            )?,
+            webkit_find_controller_search: load_symbol(&library, "webkit_find_controller_search")?,
+            webkit_find_controller_search_next: load_symbol(
+                &library,
+                "webkit_find_controller_search_next",
+            )?,
+            webkit_find_controller_search_previous: load_symbol(
+                &library,
+                "webkit_find_controller_search_previous",
+            )?,
+            webkit_find_controller_search_finish: load_symbol(
+                &library,
+                "webkit_find_controller_search_finish",
+            )?,
+            webkit_web_view_get_network_session: load_symbol(
+                &library,
+                "webkit_web_view_get_network_session",
+            )?,
+            webkit_network_session_is_ephemeral: load_symbol(
+                &library,
+                "webkit_network_session_is_ephemeral",
+            )?,
+            webkit_network_session_get_cookie_manager: load_symbol(
+                &library,
+                "webkit_network_session_get_cookie_manager",
+            )?,
+            webkit_cookie_manager_set_persistent_storage: load_symbol(
+                &library,
+                "webkit_cookie_manager_set_persistent_storage",
+            )?,
             webkit_web_view_get_title: load_symbol(&library, "webkit_web_view_get_title")?,
             webkit_web_view_get_uri: load_symbol(&library, "webkit_web_view_get_uri")?,
             webkit_web_view_get_estimated_load_progress: load_symbol(

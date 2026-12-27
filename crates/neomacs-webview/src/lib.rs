@@ -25,14 +25,16 @@ mod system_test;
 
 pub use model::{
     BrowsingRelationship, ButtonState, DeveloperToolsPolicy, DmaBufFrame, DmaBufPlane,
-    DmaBufReadiness, FocusIntent, HistoryAction, HostWindowId, JavaScriptPolicy, LoadPhase,
-    NavigationId, NavigationTarget, PixelFrame, PointerButton, PolicyDecisionId, ProfileSlotPolicy,
-    ScriptError, ScriptRequest, ScriptRequestId, ScriptWorld, StoragePartition, WebContentPoint,
-    WebContentSize, WebContentSizeError, WebProcessFailure, WebProfileId, WebValue, WebViewCommand,
+    DmaBufReadiness, FindAction, FocusIntent, HistoryAction, HostWindowId, JavaScriptPolicy,
+    LoadPhase, NavigationId, NavigationTarget, PixelFrame, PointerButton, PolicyDecisionId,
+    ProfileSlotPolicy, ScriptError, ScriptRequest, ScriptRequestId, ScriptWorld, StoragePartition,
+    SyntheticKeyPress, WebContentPoint, WebContentSize, WebContentSizeError, WebFindOptions,
+    WebHistoryItem, WebHistorySnapshot, WebProcessFailure, WebProfileId, WebValue, WebViewCommand,
     WebViewCommandError, WebViewCreate, WebViewEvent, WebViewFrame, WebViewFrameTransport,
     WebViewGeneration, WebViewHost, WebViewInitError, WebViewInput, WebViewInputTarget,
     WebViewModifiers, WebViewOccurrenceId, WebViewPolicy, WebViewRuntimeAvailability,
     WebViewSceneRevision, WebViewScrollDelta, WebViewState, WebViewSystemConfig, WebViewWake,
+    ZoomDelta,
 };
 pub use neomacs_display_protocol::{
     WebViewCapabilities, WebViewEngineId, WebViewId, WebViewInputRouting, WebViewPresentationModel,

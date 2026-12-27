@@ -1713,6 +1713,7 @@ impl RenderComms {
                 neomacs_webview::WebViewEvent::ScriptFinished { .. } => "webview-script-finished",
                 neomacs_webview::WebViewEvent::ProcessFailed { .. } => "webview-process-failed",
                 neomacs_webview::WebViewEvent::FocusChanged { .. } => "webview-focus-changed",
+                neomacs_webview::WebViewEvent::HistoryChanged { .. } => "webview-history-changed",
             },
             InputEvent::ImageStateChanged { .. } => "image-state-changed",
             InputEvent::SurfaceCreateFailed { .. } => "surface-create-failed",

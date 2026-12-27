@@ -6,6 +6,7 @@
 //! cross the thread boundary by construction.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -21,9 +22,9 @@ use super::{LinuxProfileKey, NetworkSession, file_navigation_uri};
 use crate::backend::{PlatformCreateRequest, PlatformUpdate};
 use crate::model::{DmaBufFrameLease, DmaBufLease};
 use crate::{
-    DmaBufFrame, DmaBufPlane, FocusIntent, HistoryAction, NavigationTarget, PixelFrame,
-    ScriptError, ScriptRequest, WebContentSize, WebViewEvent, WebViewFrame, WebViewGeneration,
-    WebViewId, WebViewInput, WebViewSystemConfig, WebViewWake,
+    DmaBufFrame, DmaBufPlane, FindAction, FocusIntent, HistoryAction, NavigationTarget, PixelFrame,
+    ScriptError, ScriptRequest, SyntheticKeyPress, WebContentSize, WebViewEvent, WebViewFrame,
+    WebViewGeneration, WebViewId, WebViewInput, WebViewSystemConfig, WebViewWake, ZoomDelta,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -51,6 +52,30 @@ enum WpeCommand {
         id: WebViewId,
         generation: WebViewGeneration,
         action: HistoryAction,
+    },
+    StopLoading {
+        id: WebViewId,
+        generation: WebViewGeneration,
+    },
+    AdjustZoom {
+        id: WebViewId,
+        generation: WebViewGeneration,
+        delta: ZoomDelta,
+    },
+    Find {
+        id: WebViewId,
+        generation: WebViewGeneration,
+        action: FindAction,
+    },
+    SetCookieStorageFile {
+        id: WebViewId,
+        generation: WebViewGeneration,
+        path: PathBuf,
+    },
+    SyntheticKeyPress {
+        id: WebViewId,
+        generation: WebViewGeneration,
+        key: SyntheticKeyPress,
     },
     EvaluateScript {
         generation: WebViewGeneration,
@@ -304,6 +329,27 @@ impl WpeReactorHandle {
                 id,
                 generation,
                 action,
+            },
+            PlatformUpdate::StopLoading => WpeCommand::StopLoading { id, generation },
+            PlatformUpdate::AdjustZoom(delta) => WpeCommand::AdjustZoom {
+                id,
+                generation,
+                delta,
+            },
+            PlatformUpdate::Find(action) => WpeCommand::Find {
+                id,
+                generation,
+                action: action.clone(),
+            },
+            PlatformUpdate::SetCookieStorageFile(path) => WpeCommand::SetCookieStorageFile {
+                id,
+                generation,
+                path: path.to_path_buf(),
+            },
+            PlatformUpdate::SyntheticKeyPress(key) => WpeCommand::SyntheticKeyPress {
+                id,
+                generation,
+                key,
             },
             PlatformUpdate::EvaluateScript(request) => WpeCommand::EvaluateScript {
                 generation,
@@ -913,10 +959,60 @@ impl WpeRuntime {
                         HistoryAction::Back => view.go_back(),
                         HistoryAction::Forward => view.go_forward(),
                         HistoryAction::Reload => view.reload(),
+                        HistoryAction::GoToRelative(rel_pos) => {
+                            view.go_to_history_relative(rel_pos)
+                        }
                     }
                     .map_err(|error| error.to_string())
                 });
                 self.publish_command_failure(id, generation, result);
+            }
+            WpeCommand::StopLoading { id, generation } => {
+                let result = self.with_current_view(id, generation, |view| {
+                    view.stop_loading().map_err(|error| error.to_string())
+                });
+                self.publish_command_failure(id, generation, result);
+            }
+            WpeCommand::AdjustZoom {
+                id,
+                generation,
+                delta,
+            } => {
+                let result = self.with_current_view(id, generation, |view| {
+                    view.adjust_zoom(delta).map_err(|error| error.to_string())
+                });
+                self.publish_command_failure(id, generation, result);
+            }
+            WpeCommand::Find {
+                id,
+                generation,
+                action,
+            } => {
+                let result = self.with_current_view(id, generation, |view| {
+                    view.find(&action).map_err(|error| error.to_string())
+                });
+                self.publish_command_failure(id, generation, result);
+            }
+            WpeCommand::SetCookieStorageFile {
+                id,
+                generation,
+                path,
+            } => {
+                let result = self.with_current_view(id, generation, |view| {
+                    view.set_cookie_storage_file(&path)
+                        .map_err(|error| error.to_string())
+                });
+                self.publish_command_failure(id, generation, result);
+            }
+            WpeCommand::SyntheticKeyPress {
+                id,
+                generation,
+                key,
+            } => {
+                let _ = self.with_current_view(id, generation, |view| {
+                    view.send_synthetic_key_press(key);
+                    Ok(())
+                });
             }
             WpeCommand::EvaluateScript {
                 generation,
@@ -1062,6 +1158,7 @@ impl WpeRuntime {
             let old_uri = view.url.clone();
             let old_progress = view.progress;
             let old_state = view.state;
+            let old_history = view.history.clone();
             view.update();
 
             if view.title != old_title
@@ -1090,6 +1187,15 @@ impl WpeRuntime {
                         id,
                         generation,
                         progress: view.progress,
+                    }));
+                published = true;
+            }
+            if view.history != old_history {
+                self.mailbox
+                    .publish_event(ReactorEvent::View(WebViewEvent::HistoryChanged {
+                        id,
+                        generation,
+                        history: view.history.clone(),
                     }));
                 published = true;
             }

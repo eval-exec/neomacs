@@ -5,7 +5,9 @@
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
+use std::num::NonZeroI32;
 use std::os::fd::{FromRawFd, OwnedFd};
+use std::path::Path;
 use std::ptr;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -20,11 +22,24 @@ use super::glib_error::{GlibErrorSlot, WpeVfuncError, run_gerror_gboolean_vfunc}
 use super::native;
 use super::sys::{self, WpeBufferFormatsApi};
 use crate::{
-    ButtonState, FocusIntent, PointerButton, ScriptError, ScriptRequest, ScriptRequestId,
-    ScriptWorld, WebContentPoint, WebContentSize, WebProcessFailure, WebValue, WebViewEvent,
+    ButtonState, FindAction, FocusIntent, PointerButton, ScriptError, ScriptRequest,
+    ScriptRequestId, ScriptWorld, SyntheticKeyPress, WebContentPoint, WebContentSize,
+    WebFindOptions, WebHistoryItem, WebHistorySnapshot, WebProcessFailure, WebValue, WebViewEvent,
     WebViewFrameTransport, WebViewGeneration, WebViewId, WebViewInput, WebViewModifiers,
-    WebViewPolicy, WebViewScrollDelta, WebViewWake,
+    WebViewPolicy, WebViewScrollDelta, WebViewWake, ZoomDelta,
 };
+
+/// RAII owner for a GLib `GList` returned by WebKit back-forward queries.
+struct GListGuard(*mut sys::GList);
+
+impl Drop for GListGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was allocated by GLib and owned exclusively here.
+            unsafe { (sys::loaded_api().g_list_free)(self.0) };
+        }
+    }
+}
 
 /// Concrete Linux frame transport. Unlike the public preference, this enum
 /// has no `Auto` state, so capture code must select exactly one representation.
@@ -668,6 +683,9 @@ pub struct WpeWebView {
     /// Loading progress (0.0 - 1.0)
     pub progress: f64,
 
+    /// Latest observed back-forward navigation history snapshot.
+    pub history: WebHistorySnapshot,
+
     /// The WebKit web view
     web_view: *mut sys::WebKitWebView,
 
@@ -902,6 +920,7 @@ impl WpeWebView {
                 requested_scale: neomacs_display_protocol::DeviceScale::ONE,
                 title: None,
                 progress: 0.0,
+                history: WebHistorySnapshot::default(),
                 web_view,
                 wpe_view,
                 callbacks,
@@ -994,6 +1013,194 @@ impl WpeWebView {
         Ok(())
     }
 
+    /// Navigate to a non-zero offset relative to the current back-forward list item.
+    pub fn go_to_history_relative(&mut self, rel_pos: NonZeroI32) -> DisplayResult<()> {
+        let api = sys::loaded_api();
+        unsafe {
+            let list = (api.webkit_web_view_get_back_forward_list)(self.web_view);
+            if list.is_null() {
+                return Err(DisplayError::WebKit(
+                    "There is no item at this index".into(),
+                ));
+            }
+            let item = (api.webkit_back_forward_list_get_nth_item)(list, rel_pos.get());
+            if item.is_null() {
+                return Err(DisplayError::WebKit(
+                    "There is no item at this index".into(),
+                ));
+            }
+            self.state = WpeViewState::Loading;
+            (api.webkit_web_view_go_to_back_forward_list_item)(self.web_view, item);
+        }
+        Ok(())
+    }
+
+    /// Stop any in-progress page load.
+    pub fn stop_loading(&mut self) -> DisplayResult<()> {
+        let api = sys::loaded_api();
+        unsafe {
+            (api.webkit_web_view_stop_loading)(self.web_view);
+        }
+        Ok(())
+    }
+
+    /// Adjust page zoom additively (matching GNU `xwidget-webkit-zoom`).
+    pub fn adjust_zoom(&self, delta: ZoomDelta) -> DisplayResult<()> {
+        let api = sys::loaded_api();
+        unsafe {
+            let current = (api.webkit_web_view_get_zoom_level)(self.web_view);
+            let next = (current + delta.get()).clamp(0.1, 10.0);
+            (api.webkit_web_view_set_zoom_level)(self.web_view, next);
+        }
+        Ok(())
+    }
+
+    /// Perform an incremental find operation via `WebKitFindController`.
+    pub fn find(&self, action: &FindAction) -> DisplayResult<()> {
+        let api = sys::loaded_api();
+        unsafe {
+            let controller = (api.webkit_web_view_get_find_controller)(self.web_view);
+            if controller.is_null() {
+                return Err(DisplayError::WebKit(
+                    "WebKit find controller is unavailable".into(),
+                ));
+            }
+            match action {
+                FindAction::Search { query, options } => {
+                    let c_query = CString::new(query.as_str()).map_err(|_| {
+                        DisplayError::WebKit("search query contains a NUL byte".into())
+                    })?;
+                    let mut flags = sys::WEBKIT_FIND_OPTIONS_NONE;
+                    if options.contains(WebFindOptions::CASE_INSENSITIVE) {
+                        flags |= sys::WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE;
+                    }
+                    if options.contains(WebFindOptions::BACKWARDS) {
+                        flags |= sys::WEBKIT_FIND_OPTIONS_BACKWARDS;
+                    }
+                    if options.contains(WebFindOptions::WRAP_AROUND) {
+                        flags |= sys::WEBKIT_FIND_OPTIONS_WRAP_AROUND;
+                    }
+                    (api.webkit_find_controller_search)(
+                        controller,
+                        c_query.as_ptr(),
+                        flags,
+                        u32::MAX,
+                    );
+                }
+                FindAction::Next => (api.webkit_find_controller_search_next)(controller),
+                FindAction::Previous => (api.webkit_find_controller_search_previous)(controller),
+                FindAction::Finish => (api.webkit_find_controller_search_finish)(controller),
+            }
+        }
+        Ok(())
+    }
+
+    /// Configure persistent text cookie storage on this view's network session.
+    pub fn set_cookie_storage_file(&self, path: &Path) -> DisplayResult<()> {
+        let path_str = path.to_string_lossy();
+        let c_path = CString::new(path_str.as_ref())
+            .map_err(|_| DisplayError::WebKit("cookie file path contains a NUL byte".into()))?;
+        let api = sys::loaded_api();
+        unsafe {
+            let session = (api.webkit_web_view_get_network_session)(self.web_view);
+            if session.is_null() {
+                return Err(DisplayError::WebKit(
+                    "WebKit network session is unavailable".into(),
+                ));
+            }
+            if (api.webkit_network_session_is_ephemeral)(session) != 0 {
+                // WebKit asserts `!is_ephemeral` inside
+                // `webkit_cookie_manager_set_persistent_storage`; ephemeral
+                // sessions deliberately do not persist cookies to disk.
+                return Ok(());
+            }
+            let manager = (api.webkit_network_session_get_cookie_manager)(session);
+            if manager.is_null() {
+                return Err(DisplayError::WebKit(
+                    "WebKit cookie manager is unavailable".into(),
+                ));
+            }
+            (api.webkit_cookie_manager_set_persistent_storage)(
+                manager,
+                c_path.as_ptr(),
+                sys::WEBKIT_COOKIE_PERSISTENT_STORAGE_TEXT,
+            );
+        }
+        Ok(())
+    }
+
+    /// Synthesize a key press and release pair (GNU `xwidget-perform-lispy-event`).
+    pub fn send_synthetic_key_press(&self, key: SyntheticKeyPress) {
+        self.send_keyboard_event(key.key_value, 0, ButtonState::Pressed, key.modifiers);
+        self.send_keyboard_event(key.key_value, 0, ButtonState::Released, key.modifiers);
+    }
+
+    unsafe fn read_history_item(
+        api: &sys::WpeApi,
+        item: *mut sys::WebKitBackForwardListItem,
+    ) -> WebHistoryItem {
+        let title_ptr = (api.webkit_back_forward_list_item_get_title)(item);
+        let uri_ptr = (api.webkit_back_forward_list_item_get_uri)(item);
+        let title = if title_ptr.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(title_ptr).to_string_lossy().into_owned()
+        };
+        let uri = if uri_ptr.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(uri_ptr).to_string_lossy().into_owned()
+        };
+        WebHistoryItem { title, uri }
+    }
+
+    fn snapshot_history(&self) -> WebHistorySnapshot {
+        let api = sys::loaded_api();
+        unsafe {
+            let list = (api.webkit_web_view_get_back_forward_list)(self.web_view);
+            if list.is_null() {
+                return WebHistorySnapshot::default();
+            }
+            let current_item = (api.webkit_back_forward_list_get_current_item)(list);
+            let current =
+                (!current_item.is_null()).then(|| Self::read_history_item(api, current_item));
+
+            let back_list = GListGuard((api.webkit_back_forward_list_get_back_list_with_limit)(
+                list,
+                u32::MAX,
+            ));
+            let mut back = Vec::new();
+            let mut cursor = back_list.0;
+            while !cursor.is_null() {
+                let item = (*cursor).data.cast::<sys::WebKitBackForwardListItem>();
+                if !item.is_null() {
+                    back.push(Self::read_history_item(api, item));
+                }
+                cursor = (*cursor).next;
+            }
+
+            let forward_list = GListGuard((api
+                .webkit_back_forward_list_get_forward_list_with_limit)(
+                list, u32::MAX
+            ));
+            let mut forward = Vec::new();
+            let mut cursor = forward_list.0;
+            while !cursor.is_null() {
+                let item = (*cursor).data.cast::<sys::WebKitBackForwardListItem>();
+                if !item.is_null() {
+                    forward.push(Self::read_history_item(api, item));
+                }
+                cursor = (*cursor).next;
+            }
+
+            WebHistorySnapshot {
+                back,
+                current,
+                forward,
+            }
+        }
+    }
+
     /// Execute JavaScript
     pub fn execute_javascript(&self, request: &ScriptRequest) -> DisplayResult<()> {
         let c_script = CString::new(request.source.as_str())
@@ -1058,6 +1265,9 @@ impl WpeWebView {
             } else {
                 self.state = WpeViewState::Ready;
             }
+
+            // Update back-forward navigation history snapshot
+            self.history = self.snapshot_history();
 
             // Check for new frame from callback
             tracing::trace!(

@@ -1191,7 +1191,7 @@ pub(crate) fn retire_sqlite_world(world_id: neovm_value::tagged::gc::HeapIdentit
 }
 
 /// The `expand-file-name` Lisp entry (handler-aware body stays in core).
-pub(crate) fn expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
+pub fn expand_file_name_entry(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().fileio().expand_file_name_entry())(ctx, args)
 }
 

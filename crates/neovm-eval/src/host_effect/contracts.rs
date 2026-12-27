@@ -1332,6 +1332,71 @@ pub enum PopupHostReply {
     HostError(String),
 }
 
+/// Navigation target for `xwidget-webkit-goto-history`.
+///
+/// Offset 0 is represented as [`Self::Reload`]; non-zero offsets use
+/// [`std::num::NonZeroI32`] so `Relative(0)` is unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebkitHistoryNav {
+    Reload,
+    Relative(std::num::NonZeroI32),
+}
+
+/// Finite additive zoom delta for `xwidget-webkit-zoom`.
+///
+/// Non-finite (`NaN`/`inf`) values are unrepresentable; `-0.0` normalizes to
+/// `+0.0` so `Eq` over bit representation is sound.
+#[derive(Debug, Clone, Copy)]
+pub struct XwidgetZoomDelta(f64);
+
+impl XwidgetZoomDelta {
+    #[must_use]
+    pub fn new(delta: f64) -> Option<Self> {
+        if !delta.is_finite() {
+            return None;
+        }
+        Some(Self(if delta == 0.0 { 0.0 } else { delta }))
+    }
+
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl PartialEq for XwidgetZoomDelta {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+}
+
+impl Eq for XwidgetZoomDelta {}
+
+/// Incremental-search command for `xwidget-webkit-search` and siblings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XwidgetFindAction {
+    Search {
+        query: String,
+        case_insensitive: bool,
+        backwards: bool,
+        wrap_around: bool,
+    },
+    Next,
+    Previous,
+    Finish,
+}
+
+/// Decoded synthetic keyboard event for `xwidget-perform-lispy-event`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct XwidgetSyntheticKey {
+    pub key_value: u32,
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub meta: bool,
+    pub super_key: bool,
+}
+
 /// A webkit xwidget lifecycle or interaction host call from a Green worker
 /// (S3b.1 xwidget routing): plain owned data; the host runs the single
 /// xwidget method and nothing else.
@@ -1354,6 +1419,37 @@ pub enum XwidgetHostRequest {
         id: u32,
         uri: Vec<u8>,
         uri_multibyte: bool,
+    },
+    LoadWebkitHtml {
+        id: u32,
+        html: Vec<u8>,
+        html_multibyte: bool,
+        base_uri: Vec<u8>,
+        base_uri_multibyte: bool,
+    },
+    GotoWebkitHistory {
+        id: u32,
+        nav: WebkitHistoryNav,
+    },
+    ZoomWebkit {
+        id: u32,
+        delta: XwidgetZoomDelta,
+    },
+    StopWebkitLoading {
+        id: u32,
+    },
+    FindWebkit {
+        id: u32,
+        action: XwidgetFindAction,
+    },
+    SetWebkitCookieStorageFile {
+        id: u32,
+        file: Vec<u8>,
+        file_multibyte: bool,
+    },
+    PerformLispyEvent {
+        id: u32,
+        key: XwidgetSyntheticKey,
     },
     ExecuteWebkitScript {
         id: u32,

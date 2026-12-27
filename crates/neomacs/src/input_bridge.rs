@@ -12,8 +12,9 @@ use neomacs_display_runtime::thread_comm::{
 };
 use neovm_core::emacs_core::builtins::NeomacsMonitorInfo;
 use neovm_core::keyboard::{
-    self, FrontendLoadPhase, FrontendWebProcessFailure, FrontendWebValue, FrontendWebViewEvent,
-    InputEvent as KbInputEvent, MouseButton,
+    self, FrontendLoadPhase, FrontendWebHistoryItem, FrontendWebHistorySnapshot,
+    FrontendWebProcessFailure, FrontendWebValue, FrontendWebViewEvent, InputEvent as KbInputEvent,
+    MouseButton,
 };
 use neovm_core::window::FrameFullscreen;
 
@@ -204,6 +205,36 @@ fn convert_webview_event(event: &neomacs_webview::WebViewEvent) -> FrontendWebVi
             id: *id,
             generation: generation.get(),
             focused: *focused,
+        },
+        WebViewEvent::HistoryChanged {
+            id,
+            generation,
+            history,
+        } => FrontendWebViewEvent::HistoryChanged {
+            id: *id,
+            generation: generation.get(),
+            history: FrontendWebHistorySnapshot {
+                back: history
+                    .back
+                    .iter()
+                    .map(|item| FrontendWebHistoryItem {
+                        title: item.title.clone(),
+                        uri: item.uri.clone(),
+                    })
+                    .collect(),
+                current: history.current.as_ref().map(|item| FrontendWebHistoryItem {
+                    title: item.title.clone(),
+                    uri: item.uri.clone(),
+                }),
+                forward: history
+                    .forward
+                    .iter()
+                    .map(|item| FrontendWebHistoryItem {
+                        title: item.title.clone(),
+                        uri: item.uri.clone(),
+                    })
+                    .collect(),
+            },
         },
     }
 }

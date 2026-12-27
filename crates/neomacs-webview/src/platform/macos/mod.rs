@@ -228,7 +228,19 @@ impl Platform for MacPlatform {
         match update {
             PlatformUpdate::ModelSize(size) => view.resize(size),
             PlatformUpdate::Navigation(target) => view.navigate(target)?,
-            PlatformUpdate::History(action) => view.history(action),
+            PlatformUpdate::History(action) => view.history(action)?,
+            PlatformUpdate::StopLoading => view.stop_loading(),
+            PlatformUpdate::AdjustZoom(delta) => view.adjust_zoom(delta),
+            PlatformUpdate::Find(action) => view.find(action),
+            PlatformUpdate::SetCookieStorageFile(path) => {
+                // GNU `xwidget-webkit-set-cookie-storage-file` is a GTK-only
+                // hook (`src/xwidget.c:3875`) and a no-op returning nil on NS.
+                tracing::debug!(
+                    path = %path.display(),
+                    "ignoring custom cookie storage file on macOS WKWebView"
+                );
+            }
+            PlatformUpdate::SyntheticKeyPress(key) => view.send_synthetic_key_press(key),
             PlatformUpdate::EvaluateScript(request) => view.evaluate_script(request),
             PlatformUpdate::Focus(intent) => view.focus(intent),
         }

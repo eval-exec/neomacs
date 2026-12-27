@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use neomacs_display_protocol::WebViewId;
@@ -10,20 +11,82 @@ use crate::backend::{
 };
 use crate::platform::CurrentPlatform;
 use crate::{
-    BrowsingRelationship, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
-    ResolvedWebViewPlacement, ResolvedWebViewScene, ScriptRequest, WebContentSize, WebViewCommand,
-    WebViewCommandError, WebViewCreate, WebViewEvent, WebViewGeneration, WebViewHost,
-    WebViewInitError, WebViewInput, WebViewInputTarget, WebViewPresentationEffects,
-    WebViewPresentationError, WebViewState, WebViewSystemConfig, WebViewWake,
+    BrowsingRelationship, FindAction, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
+    ResolvedWebViewPlacement, ResolvedWebViewScene, ScriptRequest, SyntheticKeyPress,
+    WebContentSize, WebViewCommand, WebViewCommandError, WebViewCreate, WebViewEvent,
+    WebViewGeneration, WebViewHost, WebViewInitError, WebViewInput, WebViewInputTarget,
+    WebViewPresentationEffects, WebViewPresentationError, WebViewState, WebViewSystemConfig,
+    WebViewWake, ZoomDelta,
 };
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PendingReadyAction {
+    AdjustZoom(ZoomDelta),
+    Find(FindAction),
+    SyntheticKeyPress(SyntheticKeyPress),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct PendingReadyActions {
+    /// Whether `StopLoading` was requested while native creation was in flight
+    /// for a submitted initial navigation.
+    stop_submitted_navigation: bool,
+    /// Ordered page actions (zoom, find, synthetic keys) queued before the
+    /// view reached `Ready`, replayed in exact issue order.
+    actions: Vec<PendingReadyAction>,
+}
+
+impl PendingReadyActions {
+    fn clear(&mut self) {
+        self.stop_submitted_navigation = false;
+        self.actions.clear();
+    }
+
+    fn queue_zoom_delta(&mut self, delta: ZoomDelta) {
+        self.actions.push(PendingReadyAction::AdjustZoom(delta));
+    }
+
+    fn queue_find(&mut self, action: FindAction) {
+        match action {
+            FindAction::Search { .. } => {
+                self.actions
+                    .retain(|queued| !matches!(queued, PendingReadyAction::Find(_)));
+                self.actions.push(PendingReadyAction::Find(action));
+            }
+            FindAction::Finish => {
+                self.actions
+                    .retain(|queued| !matches!(queued, PendingReadyAction::Find(_)));
+            }
+            FindAction::Next | FindAction::Previous => {
+                self.actions.push(PendingReadyAction::Find(action));
+            }
+        }
+    }
+
+    fn queue_synthetic_key(&mut self, key: SyntheticKeyPress) {
+        self.actions
+            .push(PendingReadyAction::SyntheticKeyPress(key));
+    }
+}
 
 #[derive(Clone, Debug)]
 struct DesiredWebView {
     create: WebViewCreate,
+    cookie_storage_file: Option<PathBuf>,
+    pending: PendingReadyActions,
 }
 
 impl DesiredWebView {
     fn request(&self, generation: WebViewGeneration) -> PlatformCreateRequest {
+        // When a custom cookie storage file was queued before native creation
+        // begins (e.g. while `Waiting`), defer the initial navigation to
+        // `converge_created_view` so persistent cookie storage is configured
+        // before the first request goes out.
+        let initial_navigation = if self.cookie_storage_file.is_some() {
+            None
+        } else {
+            self.create.initial_navigation.clone()
+        };
         PlatformCreateRequest::new(
             self.create.id,
             generation,
@@ -31,7 +94,7 @@ impl DesiredWebView {
             self.create.relationship.clone(),
             self.create.initial_size,
             self.create.policy.clone(),
-            self.create.initial_navigation.clone(),
+            initial_navigation,
         )
     }
 
@@ -41,12 +104,43 @@ impl DesiredWebView {
 
     fn set_navigation(&mut self, navigation: NavigationTarget) {
         self.create.initial_navigation = Some(navigation);
+        self.pending.stop_submitted_navigation = false;
+    }
+
+    fn clear_navigation(&mut self) {
+        self.create.initial_navigation = None;
+    }
+
+    fn mark_stop_submitted_navigation(&mut self) {
+        self.pending.stop_submitted_navigation = true;
+    }
+
+    fn queue_zoom_delta(&mut self, delta: ZoomDelta) {
+        self.pending.queue_zoom_delta(delta);
+    }
+
+    fn queue_find(&mut self, action: FindAction) {
+        self.pending.queue_find(action);
+    }
+
+    fn queue_synthetic_key(&mut self, key: SyntheticKeyPress) {
+        self.pending.queue_synthetic_key(key);
+    }
+
+    fn clear_pending_ready_actions(&mut self) {
+        self.pending.clear();
+    }
+
+    fn set_cookie_storage_file(&mut self, path: PathBuf) {
+        self.cookie_storage_file = Some(path);
     }
 
     fn mutable_state(&self) -> MutableWebViewState {
         MutableWebViewState {
             model_size: self.create.initial_size,
             navigation: self.create.initial_navigation.clone(),
+            cookie_storage_file: self.cookie_storage_file.clone(),
+            pending: self.pending.clone(),
         }
     }
 }
@@ -60,6 +154,8 @@ impl DesiredWebView {
 struct MutableWebViewState {
     model_size: WebContentSize,
     navigation: Option<NavigationTarget>,
+    cookie_storage_file: Option<PathBuf>,
+    pending: PendingReadyActions,
 }
 
 impl MutableWebViewState {
@@ -67,6 +163,8 @@ impl MutableWebViewState {
         Self {
             model_size: request.size(),
             navigation: request.navigation().cloned(),
+            cookie_storage_file: None,
+            pending: PendingReadyActions::default(),
         }
     }
 }
@@ -256,6 +354,13 @@ impl<P: Platform> WebViewSystemImpl<P> {
             WebViewCommand::SetModelSize { id, size } => self.set_size(id, size),
             WebViewCommand::Navigate { id, target } => self.navigate(id, target),
             WebViewCommand::History { id, action } => self.history(id, action),
+            WebViewCommand::StopLoading { id } => self.stop_loading(id),
+            WebViewCommand::AdjustZoom { id, delta } => self.adjust_zoom(id, delta),
+            WebViewCommand::Find { id, action } => self.find(id, action),
+            WebViewCommand::SetCookieStorageFile { id, path } => {
+                self.set_cookie_storage_file(id, path)
+            }
+            WebViewCommand::SyntheticKeyPress { id, key } => self.synthetic_key_press(id, key),
             WebViewCommand::EvaluateScript(request) => self.evaluate_script(request),
             WebViewCommand::Focus { id, intent } => self.focus(id, intent),
         }
@@ -275,11 +380,20 @@ impl<P: Platform> WebViewSystemImpl<P> {
             .saturating_add(1);
         self.generations.insert(id, next);
         let generation = WebViewGeneration::new(next);
-        let desired = DesiredWebView { create };
+        let mut desired = DesiredWebView {
+            create,
+            cookie_storage_file: None,
+            pending: PendingReadyActions::default(),
+        };
         let request = desired.request(generation);
         let missing = self.missing_prerequisites(&request);
         let lifecycle = if missing.is_empty() {
-            self.begin_create(id, generation, request)
+            let desired_state = desired.mutable_state();
+            let lifecycle = self.begin_create(id, generation, request, desired_state);
+            if matches!(lifecycle, Lifecycle::Ready(_)) {
+                desired.clear_pending_ready_actions();
+            }
+            lifecycle
         } else {
             Lifecycle::Waiting(missing)
         };
@@ -331,6 +445,7 @@ impl<P: Platform> WebViewSystemImpl<P> {
         id: WebViewId,
         generation: WebViewGeneration,
         request: PlatformCreateRequest,
+        desired: MutableWebViewState,
     ) -> Lifecycle<P> {
         let submitted = MutableWebViewState::submitted(&request);
         match self.platform.begin_create(request) {
@@ -338,8 +453,8 @@ impl<P: Platform> WebViewSystemImpl<P> {
                 id,
                 generation,
                 view,
-                submitted.clone(),
                 submitted,
+                desired,
                 CreationPresentationState::NeedsConvergence,
             ),
             Ok(CreateOutcome::Pending(mut pending)) => {
@@ -361,8 +476,8 @@ impl<P: Platform> WebViewSystemImpl<P> {
                         id,
                         generation,
                         view,
-                        submitted.clone(),
                         submitted,
+                        desired,
                         CreationPresentationState::AppliedByActivation,
                     ),
                     Ok(None) => Lifecycle::Creating(PendingViewCreate {
@@ -434,12 +549,55 @@ impl<P: Platform> WebViewSystemImpl<P> {
                 .update(view, PlatformUpdate::ModelSize(desired.model_size))
                 .map_err(|error| format!("failed to apply latest model size to {id:?}: {error}"))?;
         }
+        if desired.cookie_storage_file != submitted.cookie_storage_file
+            && let Some(path) = desired.cookie_storage_file.as_deref()
+        {
+            self.platform
+                .update(view, PlatformUpdate::SetCookieStorageFile(path))
+                .map_err(|error| {
+                    format!("failed to apply cookie storage file to {id:?}: {error}")
+                })?;
+        }
+        if desired.pending.stop_submitted_navigation && submitted.navigation.is_some() {
+            self.platform
+                .update(view, PlatformUpdate::StopLoading)
+                .map_err(|error| {
+                    format!("failed to stop initial navigation for {id:?}: {error}")
+                })?;
+        }
         if desired.navigation != submitted.navigation
             && let Some(target) = desired.navigation.as_ref()
         {
             self.platform
                 .update(view, PlatformUpdate::Navigation(target))
                 .map_err(|error| format!("failed to apply latest navigation to {id:?}: {error}"))?;
+        }
+        for action in &desired.pending.actions {
+            match action {
+                PendingReadyAction::AdjustZoom(delta) => {
+                    self.platform
+                        .update(view, PlatformUpdate::AdjustZoom(*delta))
+                        .map_err(|error| {
+                            format!("failed to apply pending zoom to {id:?}: {error}")
+                        })?;
+                }
+                PendingReadyAction::Find(find) => {
+                    self.platform
+                        .update(view, PlatformUpdate::Find(find))
+                        .map_err(|error| {
+                            format!("failed to apply pending find to {id:?}: {error}")
+                        })?;
+                }
+                PendingReadyAction::SyntheticKeyPress(key) => {
+                    self.platform
+                        .update(view, PlatformUpdate::SyntheticKeyPress(*key))
+                        .map_err(|error| {
+                            format!(
+                                "failed to apply pending synthetic key press to {id:?}: {error}"
+                            )
+                        })?;
+                }
+            }
         }
         Ok(())
     }
@@ -509,6 +667,107 @@ impl<P: Platform> WebViewSystemImpl<P> {
 
     fn history(&mut self, id: WebViewId, action: HistoryAction) -> Result<(), WebViewCommandError> {
         self.update_ready(id, PlatformUpdate::History(action))
+    }
+
+    fn stop_loading(&mut self, id: WebViewId) -> Result<(), WebViewCommandError> {
+        let record = self
+            .views
+            .get_mut(&id)
+            .ok_or(WebViewCommandError::UnknownView(id))?;
+        match &mut record.lifecycle {
+            Lifecycle::Ready(view) => self
+                .platform
+                .update(view, PlatformUpdate::StopLoading)
+                .map_err(|error| WebViewCommandError::Backend { id, error }),
+            Lifecycle::Waiting(_) => {
+                record.desired.clear_navigation();
+                Ok(())
+            }
+            Lifecycle::Creating(creating) => {
+                record.desired.clear_navigation();
+                if creating.submitted.navigation.is_some() {
+                    record.desired.mark_stop_submitted_navigation();
+                }
+                Ok(())
+            }
+            Lifecycle::Failed(_) | Lifecycle::Closing => Err(WebViewCommandError::NotReady(id)),
+        }
+    }
+
+    fn adjust_zoom(&mut self, id: WebViewId, delta: ZoomDelta) -> Result<(), WebViewCommandError> {
+        let record = self
+            .views
+            .get_mut(&id)
+            .ok_or(WebViewCommandError::UnknownView(id))?;
+        match &mut record.lifecycle {
+            Lifecycle::Ready(view) => self
+                .platform
+                .update(view, PlatformUpdate::AdjustZoom(delta))
+                .map_err(|error| WebViewCommandError::Backend { id, error }),
+            Lifecycle::Waiting(_) | Lifecycle::Creating(_) => {
+                record.desired.queue_zoom_delta(delta);
+                Ok(())
+            }
+            Lifecycle::Failed(_) | Lifecycle::Closing => Err(WebViewCommandError::NotReady(id)),
+        }
+    }
+
+    fn find(&mut self, id: WebViewId, action: FindAction) -> Result<(), WebViewCommandError> {
+        let record = self
+            .views
+            .get_mut(&id)
+            .ok_or(WebViewCommandError::UnknownView(id))?;
+        match &mut record.lifecycle {
+            Lifecycle::Ready(view) => self
+                .platform
+                .update(view, PlatformUpdate::Find(&action))
+                .map_err(|error| WebViewCommandError::Backend { id, error }),
+            Lifecycle::Waiting(_) | Lifecycle::Creating(_) => {
+                record.desired.queue_find(action);
+                Ok(())
+            }
+            Lifecycle::Failed(_) | Lifecycle::Closing => Err(WebViewCommandError::NotReady(id)),
+        }
+    }
+
+    fn set_cookie_storage_file(
+        &mut self,
+        id: WebViewId,
+        path: PathBuf,
+    ) -> Result<(), WebViewCommandError> {
+        let record = self
+            .views
+            .get_mut(&id)
+            .ok_or(WebViewCommandError::UnknownView(id))?;
+        record.desired.set_cookie_storage_file(path.clone());
+        if let Lifecycle::Ready(view) = &mut record.lifecycle {
+            self.platform
+                .update(view, PlatformUpdate::SetCookieStorageFile(&path))
+                .map_err(|error| WebViewCommandError::Backend { id, error })?;
+        }
+        Ok(())
+    }
+
+    fn synthetic_key_press(
+        &mut self,
+        id: WebViewId,
+        key: SyntheticKeyPress,
+    ) -> Result<(), WebViewCommandError> {
+        let record = self
+            .views
+            .get_mut(&id)
+            .ok_or(WebViewCommandError::UnknownView(id))?;
+        match &mut record.lifecycle {
+            Lifecycle::Ready(view) => self
+                .platform
+                .update(view, PlatformUpdate::SyntheticKeyPress(key))
+                .map_err(|error| WebViewCommandError::Backend { id, error }),
+            Lifecycle::Waiting(_) | Lifecycle::Creating(_) => {
+                record.desired.queue_synthetic_key(key);
+                Ok(())
+            }
+            Lifecycle::Failed(_) | Lifecycle::Closing => Err(WebViewCommandError::NotReady(id)),
+        }
     }
 
     fn evaluate_script(&mut self, request: ScriptRequest) -> Result<(), WebViewCommandError> {
@@ -673,10 +932,14 @@ impl<P: Platform> WebViewSystemImpl<P> {
                             Lifecycle::Failed(error) => Some(error.clone()),
                             _ => None,
                         };
-                        self.views
+                        let record = self
+                            .views
                             .get_mut(view_id)
-                            .expect("the activated create is still current")
-                            .lifecycle = lifecycle;
+                            .expect("the activated create is still current");
+                        if matches!(lifecycle, Lifecycle::Ready(_)) {
+                            record.desired.clear_pending_ready_actions();
+                        }
+                        record.lifecycle = lifecycle;
                         if let Some(error) = failure {
                             return Err(WebViewPresentationError::Backend {
                                 host,
@@ -807,8 +1070,12 @@ impl<P: Platform> WebViewSystemImpl<P> {
             }
             return;
         }
-        let lifecycle = self.begin_create(id, generation, request);
+        let desired_state = record.desired.mutable_state();
+        let lifecycle = self.begin_create(id, generation, request, desired_state);
         if let Some(record) = self.views.get_mut(&id) {
+            if matches!(lifecycle, Lifecycle::Ready(_)) {
+                record.desired.clear_pending_ready_actions();
+            }
             record.lifecycle = lifecycle;
         }
     }
@@ -909,10 +1176,14 @@ impl<P: Platform> WebViewSystemImpl<P> {
             ),
             Err(error) => self.failed_lifecycle(id, generation, error),
         };
-        self.views
+        let record = self
+            .views
             .get_mut(&id)
-            .expect("the current create was checked above")
-            .lifecycle = lifecycle;
+            .expect("the current create was checked above");
+        if matches!(lifecycle, Lifecycle::Ready(_)) {
+            record.desired.clear_pending_ready_actions();
+        }
+        record.lifecycle = lifecycle;
     }
 
     pub(crate) fn state(&self, id: WebViewId) -> Option<WebViewState> {

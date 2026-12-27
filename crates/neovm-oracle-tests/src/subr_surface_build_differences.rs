@@ -83,11 +83,17 @@ const XWIDGET_SUBRS: &str = "
   delete-xwidget-view get-buffer-xwidgets kill-xwidget
   make-xwidget set-xwidget-buffer set-xwidget-plist
   set-xwidget-query-on-exit-flag xwidget-buffer xwidget-info
-  xwidget-live-p xwidgetp xwidget-plist xwidget-query-on-exit-flag
-  xwidget-resize xwidget-size-request xwidget-view-info xwidget-view-lookup
-  xwidget-view-model xwidget-view-p xwidget-view-window
+  xwidget-live-p xwidget-perform-lispy-event xwidgetp xwidget-plist
+  xwidget-query-on-exit-flag xwidget-resize xwidget-size-request
+  xwidget-view-info xwidget-view-lookup xwidget-view-model
+  xwidget-view-p xwidget-view-window xwidget-webkit-back-forward-list
   xwidget-webkit-estimated-load-progress xwidget-webkit-execute-script
-  xwidget-webkit-goto-uri xwidget-webkit-title xwidget-webkit-uri
+  xwidget-webkit-finish-search xwidget-webkit-goto-history
+  xwidget-webkit-goto-uri xwidget-webkit-load-html
+  xwidget-webkit-next-result xwidget-webkit-previous-result
+  xwidget-webkit-search xwidget-webkit-set-cookie-storage-file
+  xwidget-webkit-stop-loading xwidget-webkit-title xwidget-webkit-uri
+  xwidget-webkit-zoom
 ";
 
 /// Names the reference GNU declares as primitive subrs and this build does not.

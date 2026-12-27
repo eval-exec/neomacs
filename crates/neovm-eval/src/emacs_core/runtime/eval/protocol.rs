@@ -1385,6 +1385,52 @@ pub trait DisplayHost {
     fn load_webkit_xwidget_uri(&self, _id: WebViewId, _uri: LispString) -> Result<(), String> {
         Ok(())
     }
+    fn load_webkit_xwidget_html(
+        &self,
+        _id: WebViewId,
+        _html: LispString,
+        _base_uri: LispString,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn goto_webkit_xwidget_history(
+        &self,
+        _id: WebViewId,
+        _nav: crate::host_effect::xwidget_host::WebkitHistoryNav,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn zoom_webkit_xwidget(
+        &self,
+        _id: WebViewId,
+        _delta: crate::host_effect::xwidget_host::XwidgetZoomDelta,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop_webkit_xwidget_loading(&self, _id: WebViewId) -> Result<(), String> {
+        Ok(())
+    }
+    fn find_webkit_xwidget(
+        &self,
+        _id: WebViewId,
+        _action: crate::host_effect::xwidget_host::XwidgetFindAction,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_webkit_xwidget_cookie_storage_file(
+        &self,
+        _id: WebViewId,
+        _file: LispString,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn perform_xwidget_lispy_event(
+        &self,
+        _id: WebViewId,
+        _key: crate::host_effect::xwidget_host::XwidgetSyntheticKey,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     fn execute_webkit_xwidget_script(
         &self,
         _id: WebViewId,
