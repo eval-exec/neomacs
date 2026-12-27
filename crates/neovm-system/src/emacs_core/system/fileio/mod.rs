@@ -8378,35 +8378,12 @@ mod trash_error_tests {
     use super::sys::TrashError;
     use crate::emacs_core::errno::Errno;
     use neovm_value::error::FlowRef;
-    use neovm_value::tagged::gc::{
-        TaggedHeap, clear_tagged_heap_if_installed, install_tagged_heap_root_refusing_foreign,
-    };
+    use neovm_value::tagged::gc::TestHeap;
     use neovm_value::value::Value;
-    use std::ptr::NonNull;
-
-    struct ScopedTestHeap(Box<TaggedHeap>);
-
-    impl ScopedTestHeap {
-        fn new() -> Self {
-            let mut heap = Box::new(TaggedHeap::new());
-            let ptr = NonNull::from(&mut *heap);
-            // SAFETY: this test thread owns `heap` until `Drop`, which clears
-            // the TLS slot before `heap` is freed.
-            unsafe { install_tagged_heap_root_refusing_foreign(ptr) };
-            Self(heap)
-        }
-    }
-
-    impl Drop for ScopedTestHeap {
-        fn drop(&mut self) {
-            // SAFETY: pairs with `install_tagged_heap_root_refusing_foreign` above.
-            unsafe { clear_tagged_heap_if_installed(&self.0) };
-        }
-    }
 
     #[test]
     fn trash_error_preserves_posix_classes_and_foundation_messages() {
-        let _heap = ScopedTestHeap::new();
+        let _heap = TestHeap::new();
         let path = Value::string("/tmp/sample");
 
         let missing_flow = signal_trash_error(
