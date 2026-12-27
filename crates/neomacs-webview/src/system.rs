@@ -78,6 +78,15 @@ struct DesiredWebView {
 
 impl DesiredWebView {
     fn request(&self, generation: WebViewGeneration) -> PlatformCreateRequest {
+        // When a custom cookie storage file was queued before native creation
+        // begins (e.g. while `Waiting`), defer the initial navigation to
+        // `converge_created_view` so persistent cookie storage is configured
+        // before the first request goes out.
+        let initial_navigation = if self.cookie_storage_file.is_some() {
+            None
+        } else {
+            self.create.initial_navigation.clone()
+        };
         PlatformCreateRequest::new(
             self.create.id,
             generation,
@@ -85,7 +94,7 @@ impl DesiredWebView {
             self.create.relationship.clone(),
             self.create.initial_size,
             self.create.policy.clone(),
-            self.create.initial_navigation.clone(),
+            initial_navigation,
         )
     }
 

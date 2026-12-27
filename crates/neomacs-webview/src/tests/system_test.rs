@@ -838,6 +838,40 @@ fn cookie_storage_file_converges_when_queued_before_ready() {
         system.platform().updates,
         vec![FakeUpdate::CookieStorageFile(cookie_file)]
     );
+
+    // When both a cookie storage file and an initial navigation are queued while
+    // `Waiting`, native creation must defer navigation so cookie storage is
+    // configured before the first navigation begins.
+    let waiting_id = WebViewId::new(43);
+    let mut waiting_system = WebViewSystemImpl::new(FakePlatform::default());
+    let mut spec = create(waiting_id);
+    let nav = NavigationTarget::Uri("https://cookies-first.example/".to_owned());
+    spec.initial_navigation = Some(nav.clone());
+    waiting_system
+        .command(WebViewCommand::Create(spec))
+        .unwrap();
+    assert_eq!(
+        waiting_system.state(waiting_id),
+        Some(WebViewState::Waiting)
+    );
+
+    let waiting_cookie = std::path::PathBuf::from("/tmp/waiting-cookies.txt");
+    waiting_system
+        .command(WebViewCommand::SetCookieStorageFile {
+            id: waiting_id,
+            path: waiting_cookie.clone(),
+        })
+        .unwrap();
+    waiting_system.register_host(HostWindowId::new(1), 1);
+    assert_eq!(waiting_system.state(waiting_id), Some(WebViewState::Ready));
+    assert_eq!(waiting_system.platform().creates[0].navigation(), None);
+    assert_eq!(
+        waiting_system.platform().updates,
+        vec![
+            FakeUpdate::CookieStorageFile(waiting_cookie),
+            FakeUpdate::Navigation(nav),
+        ]
+    );
 }
 
 #[test]

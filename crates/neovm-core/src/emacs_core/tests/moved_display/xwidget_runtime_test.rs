@@ -990,7 +990,26 @@ fn xwidget_webkit_history_zoom_stop_html_search_cookies_and_lispy_events_match_g
         Some("Widget has no ongoing search operation")
     );
 
-    // 6. xwidget-perform-lispy-event: chars, control chars, function keys, invalid frame check.
+    // 6. xwidget-perform-lispy-event: omitted/nil frame still enforces window-system
+    //    frame check (matching GNU decode_live_frame + FRAME_WINDOW_P).
+    let tty_err = eval(
+        &mut ctx,
+        "(condition-case err (xwidget-perform-lispy-event xw ?a) (error (car (cdr err))))",
+    );
+    assert_eq!(
+        tty_err.as_utf8_str(),
+        Some("Window system frame should be used")
+    );
+    {
+        use neovm_display::window::DisplayFrameManagerExt;
+        let buf = ctx.edit.buffers.current_buffer().unwrap().id();
+        let gui_frame = ctx.frame_manager_mut().create_frame("GUI", 800, 600, buf);
+        ctx.frame_manager_mut()
+            .get_mut(gui_frame)
+            .unwrap()
+            .set_window_system(Some(Value::symbol("neo")));
+        ctx.frame_manager_mut().select_frame(gui_frame);
+    }
     assert!(eval(&mut ctx, "(null (xwidget-perform-lispy-event xw ?a))").is_t());
     assert!(eval(&mut ctx, "(null (xwidget-perform-lispy-event xw ?\\C-a))").is_t());
     assert!(

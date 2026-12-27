@@ -820,20 +820,29 @@ mod subr_impls {
     }
 
     fn check_optional_window_system_frame(eval: &Context, frame: Value) -> Result<(), Flow> {
-        if frame.is_nil() {
-            return Ok(());
-        }
-        let Some(frame_id) = frame.as_frame_id() else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("frame-live-p"), frame],
-            ));
-        };
-        let Some(live_frame) = eval.frame_manager().get(crate::window::FrameId(frame_id)) else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("frame-live-p"), frame],
-            ));
+        let live_frame = if frame.is_nil() {
+            let Some(selected) = eval.frame_manager().selected_frame() else {
+                return Err(signal(
+                    "error",
+                    vec![Value::string("Window system frame should be used")],
+                ));
+            };
+            selected
+        } else {
+            let Some(frame_id) = frame.as_frame_id() else {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("frame-live-p"), frame],
+                ));
+            };
+            let Some(live_frame) = eval.frame_manager().get(crate::window::FrameId(frame_id))
+            else {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("frame-live-p"), frame],
+                ));
+            };
+            live_frame
         };
         if !live_frame
             .effective_window_system()
