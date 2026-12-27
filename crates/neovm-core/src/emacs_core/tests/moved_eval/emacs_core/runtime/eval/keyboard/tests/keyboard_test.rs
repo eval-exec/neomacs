@@ -3133,6 +3133,30 @@ fn system_key_alist_overrides_system_keysyms_and_skips_fixed_tables() {
         Value::symbol("DRemove")
     );
 
+    // Full finite alists beyond 4096 entries are searched completely, and
+    // circular alists terminate cleanly with the fallback name.
+    let mut long_entries: Vec<Value> = (0..5000)
+        .map(|i| Value::cons(Value::fixnum(1000 + i), Value::symbol("other")))
+        .collect();
+    long_entries.push(Value::cons(
+        Value::fixnum(0x00ff00),
+        Value::symbol("remove"),
+    ));
+    let long_alist = Value::list(long_entries);
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(long_alist),
+        Value::symbol("remove")
+    );
+    let cyclic_alist = Value::cons(
+        Value::cons(Value::fixnum(1), Value::symbol("other")),
+        Value::NIL,
+    );
+    cyclic_alist.set_cdr(cyclic_alist);
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(cyclic_alist),
+        Value::symbol("DRemove")
+    );
+
     // HP (`0x1000ff6c` & 0xffffff = 65388 -> `reset`) and Sun (`0x1005ff70` &
     // 0xffffff = 393072 -> `props`) vendor overrides.
     let hp_sun_alist = Value::list(vec![

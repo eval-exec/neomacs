@@ -1489,13 +1489,16 @@ pub(crate) fn keysym_to_key_event(keysym: u32, modifiers: u32) -> Option<KeyEven
 
 /// Look up `keysym & 0x00ff_ffff` in GNU's `system-key-alist` (`src/keyboard.c:7750`,
 /// `7776-7777`: `Fcdr_safe (Fassq (symbol_int, Vsystem_key_alist))`).
+///
+/// Traverses the full finite alist and exits cleanly on circular lists via
+/// Floyd's tortoise-and-hare cycle detection (mirroring GNU `FOR_EACH_TAIL_SAFE`).
 fn lookup_system_key_alist(alist: Value, keysym: u32) -> Option<neovm_value::intern::SymId> {
     let target = Value::fixnum(keysym::system_key_alist_code(keysym));
-    let mut cursor = alist;
-    let mut steps = 0usize;
-    while cursor.is_cons() && steps < 4096 {
-        steps += 1;
-        let entry = cursor.cons_car();
+    let mut hare = alist;
+    let mut tortoise = alist;
+    let mut advance_tortoise = false;
+    while hare.is_cons() {
+        let entry = hare.cons_car();
         if entry.is_cons() && entry.cons_car() == target {
             let mapped = entry.cons_cdr();
             if !mapped.is_nil() {
@@ -1503,7 +1506,14 @@ fn lookup_system_key_alist(alist: Value, keysym: u32) -> Option<neovm_value::int
             }
             return None;
         }
-        cursor = cursor.cons_cdr();
+        hare = hare.cons_cdr();
+        if advance_tortoise && tortoise.is_cons() {
+            tortoise = tortoise.cons_cdr();
+            if hare == tortoise {
+                return None;
+            }
+        }
+        advance_tortoise = !advance_tortoise;
     }
     None
 }

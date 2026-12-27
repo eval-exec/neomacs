@@ -2484,12 +2484,40 @@ fn x_open_connection_initializes_system_key_alist_for_x11_only() {
             );
         }
 
-        // An error inside `vendor-specific-keysyms` is muted to nil (like GNU `safe_calln`)
-        // and does not fail `x-open-connection`.
+        // Reopening the same X11 display shares the live keyboard and must not
+        // rerun `vendor-specific-keysyms` or overwrite user overrides (GNU
+        // `src/xterm.c:30882-30907`).
+        eval.eval_str(
+            r#"(progn
+                 (setq system-key-alist '((65280 . user-remove)))
+                 (fset 'vendor-specific-keysyms
+                       (lambda (_vendor) '((65280 . overwritten)))))"#,
+        )
+        .unwrap();
+        assert!(
+            builtin_x_open_connection(&mut eval, &[Value::string(":42")])
+                .unwrap()
+                .is_nil()
+        );
+        assert_eq!(
+            eval.eval_str("(equal system-key-alist '((65280 . user-remove)))")
+                .unwrap(),
+            Value::T
+        );
+    }
+
+    // An error inside `vendor-specific-keysyms` on a fresh X11 keyboard is
+    // muted to nil (like GNU `safe_calln`) and does not fail `x-open-connection`.
+    {
+        let mut eval = x_open_connection_test_context();
         eval.eval_str(
             r#"(fset 'vendor-specific-keysyms (lambda (_vendor) (signal 'error '("boom"))))"#,
         )
         .unwrap();
+        let _state = install_x_open_connection_host(
+            &mut eval,
+            Some(GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":42").unwrap()),
+        );
         assert!(
             builtin_x_open_connection(&mut eval, &[Value::string(":42")])
                 .unwrap()

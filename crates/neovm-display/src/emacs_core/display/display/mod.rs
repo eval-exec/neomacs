@@ -4522,6 +4522,13 @@ fn initialize_x11_system_key_alist(
     if backend != neomacs_display_protocol::GraphicalBackend::X11 {
         return Ok(());
     }
+    let kb = eval.terminal_kboard(TERMINAL_ID);
+    // GNU `x_term_init` (`src/xterm.c:30882-30907`): only initialize a fresh
+    // keyboard's `system-key-alist`; reopening/sharing an existing X11 display
+    // reuses `share->terminal->kboard` and preserves user overrides.
+    if !eval.claim_kboard_system_key_alist_init(kb) {
+        return Ok(());
+    }
     let vendor_fn = neovm_value::intern::intern("vendor-specific-keysyms");
     if eval.obarray().symbol_function_id(vendor_fn).is_none() {
         return Ok(());
@@ -4538,7 +4545,6 @@ fn initialize_x11_system_key_alist(
         .keyboard_forwarder(neovm_value::forward::KeyboardVariable::SystemKeyAlist)
         .is_some()
     {
-        let kb = eval.terminal_kboard(TERMINAL_ID);
         eval.kset(
             kb,
             neovm_value::forward::KeyboardVariable::SystemKeyAlist,
