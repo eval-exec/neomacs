@@ -494,14 +494,20 @@ impl WindowsWebView {
                                 NavigationCommitKind::NewDocument
                             }
                         });
-                    let bound_offset = match kind {
-                        NavigationCommitKind::BackOrForward => starting_queued_offset.take(),
-                        NavigationCommitKind::NewDocument | NavigationCommitKind::Reload => {
-                            starting_queued_offset.set(None);
-                            None
-                        }
-                    };
-                    starting_pending_commit.set(Some((nav_id, kind, bound_offset)));
+                    let is_redirect_repeat = nav_id != 0
+                        && starting_pending_commit
+                            .get()
+                            .is_some_and(|(existing_id, _, _)| existing_id == nav_id);
+                    if !is_redirect_repeat {
+                        let bound_offset = match kind {
+                            NavigationCommitKind::BackOrForward => starting_queued_offset.take(),
+                            NavigationCommitKind::NewDocument | NavigationCommitKind::Reload => {
+                                starting_queued_offset.set(None);
+                                None
+                            }
+                        };
+                        starting_pending_commit.set(Some((nav_id, kind, bound_offset)));
+                    }
                     starting_events
                         .borrow_mut()
                         .extend(NavigationMilestone::Started.normalized_events(id, generation));
