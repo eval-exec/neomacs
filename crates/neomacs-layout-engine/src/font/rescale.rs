@@ -425,8 +425,9 @@ fn rescaled_layout_px_with_ratio(
     scale: neomacs_display_protocol::geometry::DeviceScale,
     ratio: f64,
 ) -> f32 {
+    let min_logical_px = 1.0 / scale.get();
     if ratio == 1.0 {
-        return requested_px;
+        return requested_px.max(min_logical_px);
     }
     let factor = f64::from(scale.get());
     let device_px = (f64::from(requested_px) * factor).round() as i64;

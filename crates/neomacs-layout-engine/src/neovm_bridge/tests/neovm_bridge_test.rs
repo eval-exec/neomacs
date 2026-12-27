@@ -1716,6 +1716,77 @@ fn buffer_local_composition_function_table_applies_only_in_its_buffer() {
 }
 
 #[test]
+fn active_composition_table_accepts_custom_auto_composition_function() {
+    let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = evaluator
+        .buffer_manager_mut()
+        .create_buffer("comp-custom-fn");
+    evaluator.buffer_manager_mut().set_current(buf_id);
+    evaluator
+        .eval_str(
+            "(progn
+               (make-local-variable 'composition-function-table)
+               (set 'composition-function-table (make-char-table nil))
+               nil)",
+        )
+        .expect("install buffer-local composition-function-table");
+    let custom_sym = evaluator
+        .eval_str("'my-custom-auto-compose")
+        .expect("custom function symbol");
+    let custom_lambda = evaluator
+        .eval_str("(lambda (&rest args) nil)")
+        .expect("custom lambda");
+    let buffer = evaluator.buffer_manager().get(buf_id).expect("buffer");
+
+    // GNU `src/composite.c:979, 1008-1022`: any non-nil `auto-composition-function`
+    // is active when `auto-composition-mode` is non-nil.
+    assert!(
+        super::buffer_snapshot::active_composition_table(
+            Some(Value::T),
+            Some(custom_sym),
+            buffer,
+            evaluator.variables(),
+            neovm_core::tagged::SymbolMode::Positioned,
+        )
+        .is_some(),
+        "custom symbol auto-composition-function must keep automatic composition active"
+    );
+    assert!(
+        super::buffer_snapshot::active_composition_table(
+            Some(Value::T),
+            Some(custom_lambda),
+            buffer,
+            evaluator.variables(),
+            neovm_core::tagged::SymbolMode::Positioned,
+        )
+        .is_some(),
+        "closure/lambda auto-composition-function must keep automatic composition active"
+    );
+    assert!(
+        super::buffer_snapshot::active_composition_table(
+            Some(Value::T),
+            Some(Value::NIL),
+            buffer,
+            evaluator.variables(),
+            neovm_core::tagged::SymbolMode::Positioned,
+        )
+        .is_none(),
+        "nil auto-composition-function disables automatic composition"
+    );
+    assert!(
+        super::buffer_snapshot::active_composition_table(
+            Some(Value::NIL),
+            Some(custom_sym),
+            buffer,
+            evaluator.variables(),
+            neovm_core::tagged::SymbolMode::Positioned,
+        )
+        .is_none(),
+        "nil auto-composition-mode disables automatic composition"
+    );
+}
+
+#[test]
 fn test_window_params_buffer_locals() {
     let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = evaluator.buffer_manager_mut().create_buffer("*locals*");

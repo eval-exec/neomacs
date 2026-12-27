@@ -118,11 +118,10 @@ fn ascii_has_no_automatic_compositions(
         return true;
     }
     let auto_mode = resolve_single_layout_var(buffer, vars, LayoutVar::AutoCompositionMode);
-    if auto_mode.is_none_or(Value::is_nil) {
-        return true;
-    }
     let auto_fn = resolve_single_layout_var(buffer, vars, LayoutVar::AutoCompositionFunction);
-    if !auto_fn.is_some_and(|v| v.is_symbol_named("auto-compose-chars", symbol_mode)) {
+    if crate::neovm_bridge::AutoCompositionPolicy::from_vars(auto_mode, auto_fn)
+        != crate::neovm_bridge::AutoCompositionPolicy::Active
+    {
         return true;
     }
     let Some(table) = vars.value_in_buffer(

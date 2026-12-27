@@ -33,7 +33,10 @@ pub(crate) use borrowed_buffer::BorrowedLayoutBuffer;
 pub(crate) use buffer_snapshot::CATEGORY_PLIST_SCANS;
 use buffer_snapshot::capture_string_composition_rules;
 pub(crate) use buffer_snapshot::resolve_single_layout_var;
-pub(crate) use buffer_snapshot::{LayoutBufferSnapshot, OverlaySourceMode, overlay_source_mode};
+pub(crate) use buffer_snapshot::{
+    AutoCompositionPolicy, AutomaticCompositionResolution, LayoutBufferSnapshot, OverlaySourceMode,
+    overlay_source_mode,
+};
 
 #[cfg(test)]
 #[path = "neovm_bridge/tests/property_keys_support.rs"]

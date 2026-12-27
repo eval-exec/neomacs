@@ -157,6 +157,11 @@ pub(crate) struct LayoutBufferSnapshot {
     /// thread before the walk.  Plain pixels, so a prepared row job can
     /// carry them across threads.
     automatic_composition_advances: FxHashMap<usize, f32>,
+    /// Per-span resolution outcomes (including rejections) produced by
+    /// `resolve_automatic_composition_advances` so the retained window cache
+    /// remembers rejected candidates without re-entering Lisp on unchanged
+    /// frames.
+    automatic_composition_resolutions: FxHashMap<(usize, usize), AutomaticCompositionResolution>,
     string_composition_rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
 }
 
@@ -262,6 +267,7 @@ impl LayoutBufferSnapshot {
             automatic_composition_spans: Vec::new(),
             automatic_composition_capture_end: None,
             automatic_composition_advances: FxHashMap::default(),
+            automatic_composition_resolutions: FxHashMap::default(),
             string_composition_rules: None,
         }
     }
@@ -725,16 +731,55 @@ pub(super) fn capture_string_composition_rules(
     )
 }
 
+/// Whether automatic composition is eligible to run in a buffer given its
+/// effective `auto-composition-mode` and `auto-composition-function` values.
+///
+/// Mirrors GNU `inhibit_auto_composition` + `autocmp_chars`
+/// (`src/composite.c:979, 1008-1022, 1089-1107`): any non-nil
+/// `auto-composition-function` (default `auto-compose-chars`, wrapper symbol,
+/// advised function, or closure) participates when `auto-composition-mode` is
+/// non-nil.
+/// Outcome of evaluating one candidate automatic-composition span via
+/// `auto-composition-function` on the evaluator thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AutomaticCompositionResolution {
+    /// Composer accepted the span and yielded a pixel advance.
+    Accepted(f32),
+    /// Composer accepted the span, but the resulting gstring had no
+    /// pre-measurable pixel advance.
+    AcceptedWithoutAdvance,
+    /// Composer rejected the candidate (returned `nil`). The span is pruned
+    /// from `automatic_composition_spans` before the row walk so characters
+    /// inside the candidate range keep their individual faces.
+    Rejected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AutoCompositionPolicy {
+    Disabled,
+    Active,
+}
+
+impl AutoCompositionPolicy {
+    pub(crate) fn from_vars(mode: Option<Value>, function: Option<Value>) -> Self {
+        if mode.is_some_and(|value| !value.is_nil())
+            && function.is_some_and(|value| !value.is_nil())
+        {
+            Self::Active
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
 pub(super) fn active_composition_table(
     mode: Option<Value>,
     function: Option<Value>,
     buffer: &Buffer,
     vars: VariableView<'_>,
-    symbol_mode: SymbolMode,
+    _symbol_mode: SymbolMode,
 ) -> Option<Value> {
-    if mode.is_none_or(Value::is_nil)
-        || !function.is_some_and(|value| value.is_symbol_named("auto-compose-chars", symbol_mode))
-    {
+    if AutoCompositionPolicy::from_vars(mode, function) != AutoCompositionPolicy::Active {
         return None;
     }
     // GNU composite.c reads Vcomposition_function_table (1105-1189) while
@@ -2438,9 +2483,12 @@ impl LayoutBufferSnapshot {
             .map(|range| (range.start().get(), range.end().get()))
     }
 
-    /// The advances resolved for this snapshot, keyed by span start.
-    pub(crate) fn resolved_automatic_composition_advances(&self) -> &FxHashMap<usize, f32> {
-        &self.automatic_composition_advances
+    /// Full per-span resolution outcomes (accepted advances and rejections)
+    /// produced for this snapshot's candidate spans, keyed by `(start, end)`.
+    pub(crate) fn resolved_automatic_composition_resolutions(
+        &self,
+    ) -> &FxHashMap<(usize, usize), AutomaticCompositionResolution> {
+        &self.automatic_composition_resolutions
     }
 
     /// Resolve every automatic composition in `resolve` to its gstring width
@@ -2462,15 +2510,20 @@ impl LayoutBufferSnapshot {
     /// resolved rule gstring is put in the evaluator's GNU-shaped-gstring
     /// cache (`composition_gstring_put_cache`), so later layouts reuse it
     /// without running the rule.
-    /// `seeded` supplies widths retained by the previous layout for spans
+    /// `seeded` supplies outcomes retained by the previous layout for spans
     /// whose composition inputs are unchanged; those spans skip the Lisp
     /// search entirely.
+    ///
+    /// Candidate spans that `auto-composition-function` rejects (`nil`) are
+    /// recorded as [`AutomaticCompositionResolution::Rejected`] and pruned from
+    /// `automatic_composition_spans` before the row walk so characters inside
+    /// rejected candidates keep their own faces and face-boundary splits.
     pub(crate) fn resolve_automatic_composition_advances(
         &mut self,
         evaluator: &mut neovm_core::emacs_core::eval::Context,
         buffer_id: neovm_core::buffer::BufferId,
         resolve: std::ops::Range<usize>,
-        seeded: &FxHashMap<(usize, usize), f32>,
+        seeded: &FxHashMap<(usize, usize), AutomaticCompositionResolution>,
     ) -> usize {
         if self.automatic_composition_spans.is_empty() {
             return 0;
@@ -2485,9 +2538,11 @@ impl LayoutBufferSnapshot {
         use neovm_core::emacs_core::edit_host::EditHost;
         let spans = self.automatic_composition_spans.clone();
         let mut advances = FxHashMap::default();
-        let mut unseeded_starts = Vec::new();
+        let mut resolutions = FxHashMap::default();
+        let mut unseeded_spans: Vec<(usize, usize)> = Vec::new();
         for span in &spans {
             let start = span.start().get();
+            let end = span.end().get();
             // Resolve only what this window's rows can reach.  The
             // snapshot capture bound is several screenfuls; eagerly
             // shaping every composition there costs Lisp per span per
@@ -2495,14 +2550,21 @@ impl LayoutBufferSnapshot {
             if !resolve.contains(&start) {
                 continue;
             }
-            if let Some(width) = seeded.get(&(start, span.end().get())) {
-                advances.insert(start, *width);
+            if let Some(&resolution) = seeded.get(&(start, end)) {
+                resolutions.insert((start, end), resolution);
+                if let AutomaticCompositionResolution::Accepted(width) = resolution {
+                    advances.insert(start, width);
+                }
             } else {
-                unseeded_starts.push(start);
+                unseeded_spans.push((start, end));
             }
         }
-        let misses = unseeded_starts.len();
-        if !unseeded_starts.is_empty() {
+        let misses = unseeded_spans.len();
+        if !unseeded_spans.is_empty() {
+            let unseeded_starts: Vec<usize> =
+                unseeded_spans.iter().map(|&(start, _)| start).collect();
+            let mut accepted_by_start: FxHashMap<usize, AutomaticCompositionResolution> =
+                FxHashMap::default();
             let _ = evaluator.with_current_buffer_scope(buffer_id, |eval| {
                 let mut font_pass = neovm_core::emacs_core::font::composition_font_pass();
                 neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
@@ -2522,15 +2584,39 @@ impl LayoutBufferSnapshot {
                         // branch). The next layout's search then hits
                         // `composition_get_gstring`'s cache and skips the rule.
                         let gstring = eval.composition_gstring_put_cache(gstring);
-                        if let Some(width) = gstring_pixel_advance(gstring) {
-                            advances.insert(start, width);
-                        }
+                        let outcome = match gstring_pixel_advance(gstring) {
+                            Some(width) => {
+                                advances.insert(start, width);
+                                AutomaticCompositionResolution::Accepted(width)
+                            }
+                            None => AutomaticCompositionResolution::AcceptedWithoutAdvance,
+                        };
+                        accepted_by_start.insert(start, outcome);
                     },
                 );
                 Ok(Value::NIL)
             });
+            for (start, end) in unseeded_spans {
+                let outcome = accepted_by_start
+                    .get(&start)
+                    .copied()
+                    .unwrap_or(AutomaticCompositionResolution::Rejected);
+                resolutions.insert((start, end), outcome);
+            }
         }
+        // Prune candidates that `auto-composition-function` rejected so the
+        // text source and row builder do not merge distinct faces across a
+        // rejected candidate span. Unresolved spans outside `resolve` stay
+        // intact so the post-walk coverage check can widen and retry if
+        // reached.
+        self.automatic_composition_spans.retain(|span| {
+            !matches!(
+                resolutions.get(&(span.start().get(), span.end().get())),
+                Some(AutomaticCompositionResolution::Rejected)
+            )
+        });
         self.automatic_composition_advances = advances;
+        self.automatic_composition_resolutions = resolutions;
         misses
     }
 }

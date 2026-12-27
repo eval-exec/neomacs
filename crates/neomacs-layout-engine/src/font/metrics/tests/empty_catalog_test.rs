@@ -12,18 +12,24 @@ fn empty_service() -> FontMetricsService {
 
 #[test]
 fn empty_catalog_shaper_returns_no_glyphs() {
-    use crate::text_shaper::{CosmicTextShaper, TextShaper};
+    use crate::text_shaper::{CosmicTextShaper, TextShapeDirection, TextShaper};
     let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), fontdb::Database::new());
-    for text in ["", "startup", "\u{2800}", "\u{1f347}\u{200d}\u{1f347}"] {
-        assert!(
-            CosmicTextShaper
-                .shape_run(&mut fonts, text, &Attrs::new(), 16.0, 20.0)
-                .is_empty()
-        );
-        assert!(
-            fonts.db().is_empty(),
-            "shaping must not bypass native filtering"
-        );
+    for direction in [
+        TextShapeDirection::Auto,
+        TextShapeDirection::Ltr,
+        TextShapeDirection::Rtl,
+    ] {
+        for text in ["", "startup", "\u{2800}", "\u{1f347}\u{200d}\u{1f347}"] {
+            assert!(
+                CosmicTextShaper
+                    .shape_run(&mut fonts, text, &Attrs::new(), 16.0, 20.0, direction)
+                    .is_empty()
+            );
+            assert!(
+                fonts.db().is_empty(),
+                "shaping must not bypass native filtering"
+            );
+        }
     }
 }
 

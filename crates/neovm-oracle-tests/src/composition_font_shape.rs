@@ -73,3 +73,27 @@ fn oracle_find_composition_reuses_gstring_work_and_matches_gnu() {
     let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
     crate::common::assert_ok_eq("(nil 0 2 nil t t [utf-8-unix 97 769])", &oracle, &neovm);
 }
+
+/// GNU `autocmp_chars` (`src/composite.c:979`): any non-nil custom
+/// `auto-composition-function` (such as a wrapper lambda) is invoked for
+/// automatic composition in a displayed buffer, matching `auto-compose-chars`.
+#[test]
+fn oracle_custom_auto_composition_function_is_invoked() {
+    let form = r#"(with-temp-buffer
+  (insert "e\u0301 \u0928\u092e\u0938\u094d\u0924\u0947")
+  (set-window-buffer (selected-window) (current-buffer))
+  (let ((called 0)
+        (orig auto-composition-function))
+    (setq-local auto-composition-function
+                (lambda (&rest args)
+                  (setq called (1+ called))
+                  (apply orig args)))
+    (let ((c1 (find-composition 1 10))
+          (c2 (find-composition 4 10)))
+      (list (> called 0)
+            (and c1 (list (nth 0 c1) (nth 1 c1)))
+            (and c2 (list (nth 0 c2) (nth 1 c2)))))))"#;
+    let expect = expect_test::expect![[r#""OK (t (1 3) (4 5))""#]];
+    let (oracle, neovm) = crate::common::eval_oracle_and_neovm_expect(form, expect);
+    crate::common::assert_ok_eq("(t (1 3) (4 5))", &oracle, &neovm);
+}

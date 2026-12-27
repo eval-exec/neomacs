@@ -767,6 +767,7 @@ fn coretext_shaped_run_uses_lround_integer_advances() {
             position: ShapedGlyphPosition {
                 pen_x: (i as f32) * 2.89,
                 offset_x: 0.0,
+                offset_y: 0.0,
             },
             y: 0.0,
             x_advance: 2.89,

@@ -18,6 +18,7 @@ fn baseline_advances() -> RetainedCompositionAdvances {
         body_redisplay: neovm_core::window::BodyRedisplayRevision::new(23, 29, 31),
         fontset_generation: 37,
         window_parameters_generation: 41,
+        function_epoch: 43,
         char_width_bits: 8.0f32.to_bits(),
         advances: rustc_hash::FxHashMap::default(),
     }
@@ -46,6 +47,7 @@ fn current(
         body_redisplay,
         fontset_generation,
         window_parameters_generation,
+        cache.function_epoch,
         char_width_bits,
     )
 }
@@ -163,9 +165,26 @@ fn retained_composition_advances_reject_each_moved_input() {
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
+            cache.function_epoch,
             bits,
         ),
         "a window display-table change must reject the retained advances"
+    );
+    assert!(
+        !cache.is_current_for(
+            buffer,
+            cache.buffer_modiff,
+            cache.overlay_modified_tick,
+            cache.face_change_count,
+            cache.display_vars,
+            cache.window_display_table,
+            body,
+            cache.fontset_generation,
+            cache.window_parameters_generation,
+            cache.function_epoch + 1,
+            bits,
+        ),
+        "a function_epoch move (fset redefining composer) must reject the retained advances"
     );
     assert!(
         !current(
@@ -280,19 +299,47 @@ fn retained_composition_advances_reject_each_moved_input() {
 /// anything outside the current spans is dropped.
 #[test]
 fn retained_advances_keep_seeded_widths_only_for_current_spans() {
+    use crate::neovm_bridge::AutomaticCompositionResolution;
+
     let mut resolved = rustc_hash::FxHashMap::default();
-    resolved.insert(0usize, 7.0f32);
-    resolved.insert(20usize, 9.0f32);
-    resolved.insert(40usize, 11.0f32); // no longer in the snapshot
+    resolved.insert(
+        (0usize, 2usize),
+        AutomaticCompositionResolution::Accepted(7.0),
+    );
+    resolved.insert((20usize, 22usize), AutomaticCompositionResolution::Rejected);
     let mut seeded = rustc_hash::FxHashMap::default();
-    seeded.insert((0usize, 2usize), 1.0f32); // resolution wins
-    seeded.insert((10usize, 14usize), 3.0f32); // seeded, unresolved this pass
-    seeded.insert((40usize, 44usize), 5.0f32); // outside the snapshot
+    seeded.insert(
+        (0usize, 2usize),
+        AutomaticCompositionResolution::Accepted(1.0),
+    ); // resolution wins
+    seeded.insert(
+        (10usize, 14usize),
+        AutomaticCompositionResolution::Accepted(3.0),
+    ); // seeded, unresolved this pass
+    seeded.insert(
+        (40usize, 44usize),
+        AutomaticCompositionResolution::Accepted(5.0),
+    ); // outside the snapshot
     let spans = [(0usize, 2usize), (10usize, 14usize)];
     let retained = retained_composition_advances_for_spans(spans.into_iter(), &resolved, &seeded);
-    assert_eq!(retained.get(&(0, 2)), Some(&7.0));
-    assert_eq!(retained.get(&(10, 14)), Some(&3.0));
-    assert_eq!(retained.len(), 2, "spans outside the snapshot are dropped");
+    assert_eq!(
+        retained.get(&(0, 2)),
+        Some(&AutomaticCompositionResolution::Accepted(7.0))
+    );
+    assert_eq!(
+        retained.get(&(10, 14)),
+        Some(&AutomaticCompositionResolution::Accepted(3.0))
+    );
+    assert_eq!(
+        retained.get(&(20, 22)),
+        Some(&AutomaticCompositionResolution::Rejected),
+        "rejected resolutions from this pass must be retained"
+    );
+    assert_eq!(
+        retained.len(),
+        3,
+        "stale seeded spans outside the snapshot are dropped"
+    );
 }
 
 /// The accepted break drops parked advances for windows this frame no longer
@@ -503,6 +550,80 @@ fn multi_window_display_var_fingerprint_isolates_unrelated_window_and_fails_clos
     );
 }
 
+struct CompositionQueryFontHost;
+impl neovm_core::emacs_core::display_host::DisplayHost for CompositionQueryFontHost {
+    fn realize_gui_frame(
+        &mut self,
+        _request: neovm_core::emacs_core::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(
+        &mut self,
+        _request: neovm_core::emacs_core::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn resolve_font_for_char(
+        &mut self,
+        _request: neovm_core::emacs_core::display_host::FontResolveRequest,
+    ) -> Result<Option<neovm_core::emacs_core::eval::ResolvedFontMatch>, String> {
+        use neomacs_display_protocol::font::{
+            FontBackendKind, FontMemoryAsset, FontOutlineAsset, FontReplay, FontSlantKind,
+            ResolvedFont, ResolvedFontId, ResolvedFontIdentity,
+        };
+        Ok(Some(neovm_core::emacs_core::eval::ResolvedFontMatch {
+            font: neovm_core::emacs_core::eval::ResolvedOpenedFont {
+                resolved: ResolvedFont {
+                    id: ResolvedFontId(0),
+                    identity: ResolvedFontIdentity::from_memory(
+                        FontBackendKind::Fontconfig,
+                        "test:composition-query".to_owned(),
+                        0,
+                        None,
+                    ),
+                    replay: FontReplay::Swash {
+                        asset: FontOutlineAsset::Memory(
+                            FontMemoryAsset::new(
+                                "test:composition-query".to_owned(),
+                                std::sync::Arc::new(vec![0, 1, 0, 0]),
+                                0,
+                            )
+                            .expect("non-empty test font"),
+                        ),
+                    },
+                    family: "Monospace".to_owned(),
+                    full_name: None,
+                    postscript_name: None,
+                    weight: 400,
+                    slant: FontSlantKind::Normal,
+                    width: 5,
+                    pixel_size: 14.0,
+                    ascent_px: 12.0,
+                    descent_px: 4.0,
+                    space_advance_px: 8.0,
+                    glyph_advance: Default::default(),
+                    spacing: None,
+                    raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
+                },
+                foundry: None,
+                slant: neovm_core::face::FontSlant::Normal,
+                metrics: neovm_core::emacs_core::eval::FontPxProbeResult {
+                    pixel_size: 14,
+                    height: 16,
+                    ascent: 12,
+                    descent: 4,
+                    max_width: 8,
+                    space_width: 8,
+                    average_width: 8,
+                },
+                capability: None,
+            },
+            glyph_code: Some(1),
+        }))
+    }
+}
+
 fn setup_composition_query_fixture(
     frame_name: &str,
     line_count: usize,
@@ -513,80 +634,6 @@ fn setup_composition_query_fixture(
     neovm_core::window::WindowId,
     usize,
 ) {
-    struct CompositionQueryFontHost;
-    impl neovm_core::emacs_core::display_host::DisplayHost for CompositionQueryFontHost {
-        fn realize_gui_frame(
-            &mut self,
-            _request: neovm_core::emacs_core::GuiFrameHostRequest,
-        ) -> Result<(), String> {
-            Ok(())
-        }
-        fn resize_gui_frame(
-            &mut self,
-            _request: neovm_core::emacs_core::GuiFrameHostRequest,
-        ) -> Result<(), String> {
-            Ok(())
-        }
-        fn resolve_font_for_char(
-            &mut self,
-            _request: neovm_core::emacs_core::display_host::FontResolveRequest,
-        ) -> Result<Option<neovm_core::emacs_core::eval::ResolvedFontMatch>, String> {
-            use neomacs_display_protocol::font::{
-                FontBackendKind, FontMemoryAsset, FontOutlineAsset, FontReplay, FontSlantKind,
-                ResolvedFont, ResolvedFontId, ResolvedFontIdentity,
-            };
-            Ok(Some(neovm_core::emacs_core::eval::ResolvedFontMatch {
-                font: neovm_core::emacs_core::eval::ResolvedOpenedFont {
-                    resolved: ResolvedFont {
-                        id: ResolvedFontId(0),
-                        identity: ResolvedFontIdentity::from_memory(
-                            FontBackendKind::Fontconfig,
-                            "test:composition-query".to_owned(),
-                            0,
-                            None,
-                        ),
-                        replay: FontReplay::Swash {
-                            asset: FontOutlineAsset::Memory(
-                                FontMemoryAsset::new(
-                                    "test:composition-query".to_owned(),
-                                    std::sync::Arc::new(vec![0, 1, 0, 0]),
-                                    0,
-                                )
-                                .expect("non-empty test font"),
-                            ),
-                        },
-                        family: "Monospace".to_owned(),
-                        full_name: None,
-                        postscript_name: None,
-                        weight: 400,
-                        slant: FontSlantKind::Normal,
-                        width: 5,
-                        pixel_size: 14.0,
-                        ascent_px: 12.0,
-                        descent_px: 4.0,
-                        space_advance_px: 8.0,
-                        glyph_advance: Default::default(),
-                        spacing: None,
-                        raster_policy: neomacs_display_protocol::FaceRasterPolicy::Unmatched,
-                    },
-                    foundry: None,
-                    slant: neovm_core::face::FontSlant::Normal,
-                    metrics: neovm_core::emacs_core::eval::FontPxProbeResult {
-                        pixel_size: 14,
-                        height: 16,
-                        ascent: 12,
-                        descent: 4,
-                        max_width: 8,
-                        space_width: 8,
-                        average_width: 8,
-                    },
-                    capability: None,
-                },
-                glyph_code: Some(1),
-            }))
-        }
-    }
-
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     eval.set_display_host(Box::new(CompositionQueryFontHost));
     crate::test_composition::install_rules(&mut eval);
@@ -785,17 +832,25 @@ fn narrow_query_seeded_composition_advances_invalidate_on_edit_face_and_text_sca
 
 #[test]
 fn merge_query_composition_advances_evicts_distant_entries_instead_of_starving_new_spans() {
+    use crate::neovm_bridge::AutomaticCompositionResolution;
+
     let mut retained = rustc_hash::FxHashMap::default();
     let viewport_anchor = 100usize;
     // Seed 50 hot viewport spans near `viewport_anchor` and distant spans to
     // reach the 4096 cap.
     for i in 0..50usize {
-        retained.insert((viewport_anchor + i * 2, viewport_anchor + i * 2 + 2), 10.0);
+        retained.insert(
+            (viewport_anchor + i * 2, viewport_anchor + i * 2 + 2),
+            AutomaticCompositionResolution::Accepted(10.0),
+        );
     }
     let remaining = MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES - retained.len();
     for i in 0..remaining {
         let pos = 200_000 + i * 2;
-        retained.insert((pos, pos + 2), 11.0);
+        retained.insert(
+            (pos, pos + 2),
+            AutomaticCompositionResolution::Accepted(11.0),
+        );
     }
     assert_eq!(
         retained.len(),
@@ -805,17 +860,15 @@ fn merge_query_composition_advances_evicts_distant_entries_instead_of_starving_n
     // Merging a brand-new span at 50_000 when already at capacity must evict
     // distant entries and retain BOTH the new span AND hot viewport spans.
     let mut resolved = rustc_hash::FxHashMap::default();
-    resolved.insert(50_000usize, 12.5f32);
-    merge_query_composition_advances_in_place(
-        &mut retained,
-        std::iter::once((50_000, 50_002)),
-        &resolved,
-        viewport_anchor,
+    resolved.insert(
+        (50_000usize, 50_002usize),
+        AutomaticCompositionResolution::Accepted(12.5),
     );
+    merge_query_composition_advances_in_place(&mut retained, &resolved, viewport_anchor);
 
     assert_eq!(
         retained.get(&(50_000, 50_002)),
-        Some(&12.5),
+        Some(&AutomaticCompositionResolution::Accepted(12.5)),
         "new query span must not be starved at the 4096 cap"
     );
     assert!(
@@ -826,7 +879,7 @@ fn merge_query_composition_advances_evicts_distant_entries_instead_of_starving_n
     for i in 0..50usize {
         assert_eq!(
             retained.get(&(viewport_anchor + i * 2, viewport_anchor + i * 2 + 2)),
-            Some(&10.0),
+            Some(&AutomaticCompositionResolution::Accepted(10.0)),
             "viewport span {i} near anchor must survive distant eviction"
         );
     }
@@ -1294,4 +1347,183 @@ fn batched_line_composition_resolution_matches_per_target_find_composition_inter
             "resolved gstring at {act_start} must be `equal` to per-target find-composition-internal"
         );
     }
+}
+
+#[test]
+fn rejected_auto_composition_candidate_is_pruned_and_preserves_face_boundary() {
+    use crate::neovm_bridge::AutomaticCompositionResolution;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.set_display_host(Box::new(CompositionQueryFontHost));
+    eval.eval_str(
+        "(progn
+           (defvar test-lambda-composer-calls 0)
+           (defvar test-named-composer-calls 0)
+           (defvar test-redefined-composer-calls 0)
+           (fset 'test-reject-auto-composer
+                 (lambda (&rest _args)
+                   (setq test-named-composer-calls (1+ test-named-composer-calls))
+                   nil))
+           (erase-buffer)
+           (insert \"xy\\n\")
+           (put-text-property 2 3 'face 'bold)
+           (set (make-local-variable 'auto-composition-mode) t)
+           (set (make-local-variable 'auto-composition-function)
+                (lambda (&rest _args)
+                  (setq test-lambda-composer-calls (1+ test-lambda-composer-calls))
+                  nil))
+           (let ((tbl (make-char-table 'composition-function-table)))
+             (set-char-table-range tbl ?x (list (vector \"xy\" 0 'compose-gstring-for-graphic)))
+             (set (make-local-variable 'composition-function-table) tbl))
+           (goto-char (point-min)))",
+    )
+    .expect("seed rejected custom auto-composition buffer");
+
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("rejected-auto-comp-face-boundary", 640, 240, buf_id);
+    let win_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    let display_win = DisplayWindowId::new(win_id.0 as i64);
+    realize_test_gui_frame(&mut eval, frame_id);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    let assert_distinct_xy_faces = |engine: &LayoutEngine| {
+        let matrix = engine
+            .retained_window_matrices
+            .get(&display_win)
+            .expect("retained window matrix");
+        let first_row = matrix.matrix.rows.first().expect("first laid-out row");
+        let glyphs: Vec<(char, FaceId)> = first_row.glyphs
+            [neomacs_display_protocol::glyph_matrix::GlyphArea::Text as usize]
+            .iter()
+            .filter_map(|g| match &g.glyph_type {
+                neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch } => {
+                    Some((*ch, g.face_id))
+                }
+                neomacs_display_protocol::glyph_matrix::GlyphType::Composite { text }
+                | neomacs_display_protocol::glyph_matrix::GlyphType::AutomaticComposite {
+                    text,
+                    ..
+                } => text.chars().next().map(|ch| (ch, g.face_id)),
+                _ => None,
+            })
+            .collect();
+        let x_face = glyphs
+            .iter()
+            .find(|(ch, _)| *ch == 'x')
+            .map(|(_, face)| *face)
+            .expect("row must contain 'x'");
+        let y_face = glyphs
+            .iter()
+            .find(|(ch, _)| *ch == 'y')
+            .map(|(_, face)| *face)
+            .expect(
+                "row must contain 'y' as its own glyph, not swallowed into rejected composition",
+            );
+        assert_ne!(
+            x_face, y_face,
+            "rejected automatic composition candidate must be pruned so 'y' keeps its bold face (glyphs={glyphs:?})"
+        );
+    };
+
+    // 1. Cold pass with rejecting lambda closure must actually invoke the
+    //    composer for the captured ASCII "xy" span and preserve distinct faces.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_distinct_xy_faces(&engine);
+    let lambda_calls = eval
+        .eval_str("test-lambda-composer-calls")
+        .expect("read lambda call counter")
+        .as_int()
+        .expect("int");
+    assert!(
+        lambda_calls > 0,
+        "cold pass must invoke lambda auto-composition-function on captured xy span, got {lambda_calls}"
+    );
+    assert_eq!(
+        engine
+            .retained_composition_advances
+            .get(&display_win)
+            .and_then(|retained| retained.advances.get(&(0, 2))),
+        Some(&AutomaticCompositionResolution::Rejected),
+        "retained map must record Rejected for the captured (0, 2) xy span"
+    );
+
+    // 2. Cold pass with named rejecting composer invokes it, caches Rejected,
+    //    and preserves distinct faces.
+    eval.eval_str(
+        "(set (make-local-variable 'auto-composition-function) 'test-reject-auto-composer)",
+    )
+    .expect("switch to named rejecting composer");
+    engine.retained_window_matrices.clear();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_distinct_xy_faces(&engine);
+    let named_calls_after_cold = eval
+        .eval_str("test-named-composer-calls")
+        .expect("read named call counter")
+        .as_int()
+        .expect("int");
+    assert!(
+        named_calls_after_cold > 0,
+        "cold pass must invoke named auto-composition-function on captured xy span"
+    );
+    assert_eq!(
+        engine
+            .retained_composition_advances
+            .get(&display_win)
+            .and_then(|retained| retained.advances.get(&(0, 2))),
+        Some(&AutomaticCompositionResolution::Rejected),
+        "retained map must record Rejected for named composer on (0, 2)"
+    );
+
+    // 3. Unchanged frame with the same named composer reuses the retained
+    //    rejection without re-invoking the Lisp composer.
+    let misses_before = engine.composition_resolve_misses;
+    engine.retained_window_matrices.clear();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_distinct_xy_faces(&engine);
+    assert_eq!(
+        engine.composition_resolve_misses, misses_before,
+        "retained rejection must avoid re-running auto-composition-function on unchanged frame"
+    );
+    let named_calls_after_cached = eval
+        .eval_str("test-named-composer-calls")
+        .expect("read named call counter after cached pass")
+        .as_int()
+        .expect("int");
+    assert_eq!(
+        named_calls_after_cached, named_calls_after_cold,
+        "cached rejection must not invoke the named composer again"
+    );
+
+    // 4. Redefining the named composer via `fset` bumps `function_epoch` and
+    //    invalidates the retained rejection so the new definition runs.
+    eval.eval_str(
+        "(fset 'test-reject-auto-composer
+               (lambda (&rest _args)
+                 (setq test-redefined-composer-calls (1+ test-redefined-composer-calls))
+                 nil))",
+    )
+    .expect("redefine named composer via fset");
+    engine.retained_window_matrices.clear();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_distinct_xy_faces(&engine);
+    let redefined_calls = eval
+        .eval_str("test-redefined-composer-calls")
+        .expect("read redefined call counter")
+        .as_int()
+        .expect("int");
+    assert!(
+        redefined_calls > 0,
+        "fset redefining the named composer must invalidate retained rejection and invoke the new function"
+    );
 }

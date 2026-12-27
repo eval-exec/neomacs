@@ -3329,17 +3329,22 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
 
             if let Some(id) = args[1].as_bare_keyword_id() {
                 let name = resolve_sym(id);
-                // GNU Ffont_get falls back to the driver's capability for a
-                // font-object whose extra property list has no :otf entry.
-                // The docstring specifies the raw `(GSUB . GPOS)` cons.
-                if name.trim_start_matches(':') == "otf"
-                    && let Some(data) = args[0].as_font_data()
+                // GNU `Ffont_get` (`src/font.c:4254-4270`) consults the owning
+                // driver's dynamic capability hooks on an opened font-object
+                // when the key is absent from `FONT_EXTRA_INDEX`.
+                if let Some(data) = args[0].as_font_data()
+                    && let Some(prop) = FontObjectDynamicProperty::from_keyword_name(name)
                 {
-                    return Ok(data
-                        .capability
-                        .as_deref()
-                        .map(otf_capability_pair_to_lisp)
-                        .unwrap_or(Value::NIL));
+                    return Ok(match prop {
+                        FontObjectDynamicProperty::Otf => data
+                            .capability
+                            .as_deref()
+                            .map(otf_capability_pair_to_lisp)
+                            .unwrap_or(Value::NIL),
+                        FontObjectDynamicProperty::CombiningCapability => {
+                            Value::bool_val(data.identity.backend.has_combining_capability())
+                        }
+                    });
                 }
                 return Ok(font_vector_get_flexible(elems, name).unwrap_or(Value::NIL));
             }
@@ -3347,6 +3352,27 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
             Ok(Value::NIL)
         }
         _ => unreachable!("font check above guarantees property storage"),
+    }
+}
+
+/// Driver-backed properties that GNU `Ffont_get` (`src/font.c:4258-4269`)
+/// computes dynamically for an opened `FONT_OBJECT_P` when absent from
+/// `FONT_EXTRA_INDEX`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FontObjectDynamicProperty {
+    /// `:otf` -> `fontp->driver->otf_capability` (raw `(GSUB . GPOS)` cons).
+    Otf,
+    /// `:combining-capability` -> `fontp->driver->combining_capability`.
+    CombiningCapability,
+}
+
+impl FontObjectDynamicProperty {
+    fn from_keyword_name(name: &str) -> Option<Self> {
+        match name.trim_start_matches(':') {
+            "otf" => Some(Self::Otf),
+            "combining-capability" => Some(Self::CombiningCapability),
+            _ => None,
+        }
     }
 }
 
