@@ -340,3 +340,127 @@ fn oracle_record_window_buffer_preserves_point_insertion_type() {
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `Fself_insert_command` (`src/cmds.c:297-299`, `489-494`) clears
+/// `undo-auto--this-command-amalgamating` when `internal-auto-fill`
+/// returns non-nil.
+#[test]
+fn oracle_self_insert_auto_fill_clears_amalgamating() {
+    let form = r#"(with-temp-buffer
+  (setq-local auto-fill-function #'ignore)
+  (fset 'internal-auto-fill (lambda () t))
+  (self-insert-command 1 ?\s)
+  undo-auto--this-command-amalgamating)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdocumentation` (`src/doc.c:359`) calls `function-documentation`
+/// and signals when that function is unbound.
+#[test]
+fn oracle_documentation_signals_when_function_documentation_is_unbound() {
+    let form = r#"(progn
+  (fmakunbound 'function-documentation)
+  (condition-case e (documentation 'car t) (error (car e))))"#;
+    let expect = expect_test::expect![[r#""OK void-function""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_window_configuration` (`src/window.c:8049-8053`) deletes a
+/// restored window whose dedicated buffer was killed, through
+/// `window-deletable-p` (`src/window.c:2682-2683`).
+#[test]
+fn oracle_set_window_configuration_deletes_dead_dedicated_window() {
+    let form = r#"(let* ((b (get-buffer-create "dw"))
+       (w2 (split-window))
+       cfg
+       (n 0))
+  (set-window-buffer w2 b)
+  (set-window-dedicated-p w2 t)
+  (setq cfg (current-window-configuration))
+  (delete-window w2)
+  (kill-buffer b)
+  (advice-add 'window-deletable-p :before
+              (lambda (&rest _) (setq n (1+ n))))
+  (set-window-configuration cfg)
+  (list n (length (window-list))))"#;
+    let expect = expect_test::expect![[r#""OK (1 1)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `read_char` (`src/keyboard.c:3389-3397`) calls `help-form-show`
+/// when `help-form` is non-nil and the next event is `help-char`.
+#[test]
+fn oracle_read_char_calls_help_form_show() {
+    let form = r#"(let (log)
+  (fset 'help-form-show (lambda () (push 'shown log)))
+  (let ((help-form t)
+        (unread-command-events (list help-char ?a)))
+    (list (read-char) log)))"#;
+    let expect = expect_test::expect![[r#""OK (97 (shown))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fread_buffer` (`src/minibuf.c:1565-1571`) builds its prompt with
+/// `format-prompt` and records history in `buffer-name-history`.
+#[test]
+fn oracle_read_buffer_calls_format_prompt_and_buffer_name_history() {
+    let form = r#"(let (calls)
+  (advice-add 'format-prompt :before
+              (lambda (&rest a) (push a calls)))
+  (setq buffer-name-history nil
+        minibuffer-history nil)
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (read-buffer "B: " '("*scratch*" "x"))))
+  (execute-kbd-macro [f5 return])
+  (list calls buffer-name-history))"#;
+    let expect = expect_test::expect![[r#""OK (((\"B\" \"*scratch*\")) (\"*scratch*\"))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `auto_save_error` (`src/fileio.c:6243`) calls `display-warning`
+/// even when that function is unbound.
+#[test]
+fn oracle_do_auto_save_signals_when_display_warning_is_unbound() {
+    let form = r#"(with-temp-buffer
+  (insert "x")
+  (setq buffer-auto-save-file-name "/nonexistent-neovm-dir/as")
+  (fmakunbound 'display-warning)
+  (list (condition-case e (progn (do-auto-save t) 'done) (error e))
+        (recent-auto-save-p)))"#;
+    let expect = expect_test::expect![[r#""OK ((void-function display-warning) nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `command_loop_1` (`src/keyboard.c:1512-1532`) skips
+/// `undo-auto--add-boundary` when `pre-command-hook` leaves
+/// `this-command` nil, and calls `undefined` instead.
+#[test]
+fn oracle_nil_this_command_skips_undo_boundary() {
+    let form = r#"(let (log)
+  (fset 'undo-auto--add-boundary (lambda () (push 'boundary log)))
+  (fset 'undefined (lambda () (interactive) (push 'undefined log)))
+  (let ((pre-command-hook (list (lambda () (setq this-command nil)))))
+    (execute-kbd-macro "a"))
+  (nreverse log))"#;
+    let expect = expect_test::expect![[r#""OK (undefined)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `command_loop_1` (`src/keyboard.c:1608-1611`) calls
+/// `deactivate-mark` and lets its errors propagate.
+#[test]
+fn oracle_deactivate_mark_error_propagates_from_command_loop() {
+    let form = r#"(progn
+  (fset 'deactivate-mark (lambda (&rest _) (error "boom")))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (set-mark (point))
+                    (setq deactivate-mark t)))
+  (condition-case e
+      (progn (execute-kbd-macro [f5]) 'survived)
+    (error e)))"#;
+    let expect = expect_test::expect![[r#""OK (error \"boom\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
