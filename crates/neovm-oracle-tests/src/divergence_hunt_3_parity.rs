@@ -496,3 +496,86 @@ fn oracle_s_left_is_not_interned_at_batch_startup() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// --- Round 7 Cases (49–56) ---
+
+/// GNU `special-event-map` is populated by `src/keyboard.c:14562-14608`
+/// and by X startup files loaded from `lisp/loadup.el:304-309`.  The
+/// attested batch `-Q` oracle reports this sorted key set.
+#[test]
+fn oracle_special_event_map_startup_keys() {
+    let form = r#"(let (keys)
+  (map-keymap (lambda (k _) (push k keys)) special-event-map)
+  (sort keys (lambda (a b)
+               (string< (prin1-to-string a) (prin1-to-string b)))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (config-changed-event dbus-event delete-frame drag-n-drop file-notify focus-in focus-out iconify-frame make-frame-visible move-frame preedit-text save-session sigusr1 sigusr2 sleep-event thread-event)""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:60-61` starts `x-dnd-types-alist` with
+/// `("text/uri-list" . x-dnd-handle-uri-list)`.  `lisp/loadup.el:304-309`
+/// loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_types_alist_starts_with_uri_list() {
+    let form = r#"(and (boundp 'x-dnd-types-alist) (car x-dnd-types-alist))"#;
+    let expect = expect_test::expect![[r#""OK (\"text/uri-list\" . x-dnd-handle-uri-list)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:92-93` starts `x-dnd-known-types` with
+/// `"XdndDirectSave0"`.  `lisp/loadup.el:304-309` loads `x-dnd` on an
+/// X build.
+#[test]
+fn oracle_x_dnd_known_types_starts_with_direct_save() {
+    let form = r#"(and (boundp 'x-dnd-known-types) (car x-dnd-known-types))"#;
+    let expect = expect_test::expect![[r#""OK \"XdndDirectSave0\"""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:39` defaults `x-dnd-test-function` to
+/// `x-dnd-default-test-function`.  `lisp/loadup.el:304-309` loads
+/// `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_test_function_defaults_to_default_test_function() {
+    let form = r#"(and (boundp 'x-dnd-test-function) x-dnd-test-function)"#;
+    let expect = expect_test::expect![[r#""OK x-dnd-default-test-function""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:365` defines `x-dnd-handle-uri-list`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_uri_list_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-uri-list)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1587` defines `x-dnd-save-direct`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_save_direct_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-save-direct)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:206` defines `x-dnd-init-frame`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_init_frame_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-init-frame)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:235` defines `x-dnd-default-test-function`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_default_test_function_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-default-test-function)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
