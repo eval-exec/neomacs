@@ -2181,22 +2181,28 @@ pub fn builtin_frame_pointer_visible_p(
 ) -> EvalResult {
     expect_args_range("frame-pointer-visible-p", &args, 0, 1)?;
     use crate::emacs_core::eval::data::window_state::FramePointerVisibility;
+    let frame_visible = |fid: neovm_value::display_vocab::FrameId| -> bool {
+        let owner = ctx.frames.root_frame_id(fid).unwrap_or(fid);
+        ctx.frames
+            .get(owner)
+            .is_none_or(|f| f.pointer_visibility == FramePointerVisibility::Visible)
+    };
     match args.first() {
-        None => Ok(Value::bool_val(ctx.frames.selected_frame().is_none_or(
-            |f| f.pointer_visibility == FramePointerVisibility::Visible,
-        ))),
-        Some(v) if v.is_nil() => {
-            Ok(Value::bool_val(ctx.frames.selected_frame().is_none_or(
-                |f| f.pointer_visibility == FramePointerVisibility::Visible,
-            )))
-        }
+        None => Ok(Value::bool_val(
+            ctx.frames
+                .selected_frame()
+                .is_none_or(|f| frame_visible(f.id)),
+        )),
+        Some(v) if v.is_nil() => Ok(Value::bool_val(
+            ctx.frames
+                .selected_frame()
+                .is_none_or(|f| frame_visible(f.id)),
+        )),
         Some(v) => {
             if let Some(raw_id) = v.as_frame_id() {
                 let fid = neovm_value::display_vocab::FrameId(raw_id);
-                if let Some(frame) = ctx.frames.get(fid) {
-                    return Ok(Value::bool_val(
-                        frame.pointer_visibility == FramePointerVisibility::Visible,
-                    ));
+                if ctx.frames.get(fid).is_some() {
+                    return Ok(Value::bool_val(frame_visible(fid)));
                 }
                 if ctx.frames.deleted_frame(fid).is_some() {
                     return Ok(Value::T);

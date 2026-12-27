@@ -9629,35 +9629,53 @@ impl crate::emacs_core::eval::Context {
     }
 
     /// GNU `frame_make_pointer_invisible` (`src/frame.c:6973-6985`):
-    /// when `make-pointer-invisible` is non-nil and the selected frame is a
-    /// live graphical frame, mark its mouse pointer invisible until the next
-    /// mouse movement and notify the GUI host on the Visible -> Invisible edge.
+    /// when `make-pointer-invisible` is non-nil and the selected frame's owning
+    /// root frame is a live graphical frame, notify the GUI host on the
+    /// Visible -> Invisible edge and record the frame invisible only after the
+    /// host accepts the transition (so a transient refusal retries on the next
+    /// keypress). Child frames share their root frame's native window and OS
+    /// pointer, so pointer visibility is tracked once on the root frame.
     #[doc(hidden)]
     pub fn make_selected_frame_pointer_invisible(&mut self) {
+        use crate::emacs_core::eval::data::window_state::FramePointerVisibility;
+
         if !self
             .special_variable_value_by_id(neovm_value::intern::WellKnown::MakePointerInvisible.id())
             .is_some_and(Value::is_truthy)
         {
             return;
         }
-        let transition_frame = if let Some(frame) = self.frames.selected_frame_mut()
-            && frame.effective_window_system().is_some()
-            && frame.pointer_visibility
-                != crate::emacs_core::eval::data::window_state::FramePointerVisibility::Invisible
-        {
-            frame.pointer_visibility =
-                crate::emacs_core::eval::data::window_state::FramePointerVisibility::Invisible;
-            Some(frame.id)
-        } else {
-            None
+        let Some(selected_fid) = self.frames.selected_frame().map(|frame| frame.id) else {
+            return;
         };
-        if let Some(frame_id) = transition_frame {
-            let _ = self.frame_host(
-                crate::emacs_core::eval::frame_host::FrameHostRequest::PointerVisible {
-                    frame: frame_id.0,
-                    visible: false,
-                },
-            );
+        let Some(root_fid) = self.frames.root_frame_id(selected_fid) else {
+            return;
+        };
+        let should_hide = self.frames.get(root_fid).is_some_and(|frame| {
+            frame.effective_window_system().is_some()
+                && frame.pointer_visibility != FramePointerVisibility::Invisible
+        });
+        if !should_hide {
+            return;
+        }
+        match self.frame_host(
+            crate::emacs_core::eval::frame_host::FrameHostRequest::PointerVisible {
+                frame: root_fid.0,
+                visible: false,
+            },
+        ) {
+            Ok(_) => {
+                if let Some(frame) = self.frames.get_mut(root_fid) {
+                    frame.pointer_visibility = FramePointerVisibility::Invisible;
+                }
+            }
+            Err(error) => {
+                tracing::debug!(
+                    frame = root_fid.0,
+                    ?error,
+                    "display host refused hiding pointer while typing; will retry on next keypress"
+                );
+            }
         }
     }
 
@@ -9668,27 +9686,36 @@ impl crate::emacs_core::eval::Context {
         x: i64,
         y: i64,
     ) {
+        use crate::emacs_core::eval::data::window_state::FramePointerVisibility;
+
         // GNU `frame_make_pointer_visible` (`src/frame.c:6988-6998`):
         // mouse movement restores pointer visibility unconditionally (even if
         // `make-pointer-invisible` was cleared after the pointer was hidden).
+        // Child frames share their root frame's native window and OS pointer,
+        // so normalize to the owning root frame as the single source of truth.
         let target_fid = frame_id.or_else(|| self.frames.selected_frame().map(|f| f.id));
-        let restored_frame = if let Some(fid) = target_fid
-            && let Some(frame) = self.frames.get_mut(fid)
-            && frame.pointer_visibility
-                != crate::emacs_core::eval::data::window_state::FramePointerVisibility::Visible
-        {
-            frame.pointer_visibility =
-                crate::emacs_core::eval::data::window_state::FramePointerVisibility::Visible;
-            frame.effective_window_system().is_some().then_some(fid)
-        } else {
-            None
-        };
-        if let Some(fid) = restored_frame {
-            let _ = self.frame_host(
+        let root_fid = target_fid.and_then(|fid| self.frames.root_frame_id(fid));
+        let restored_frame = root_fid.and_then(|fid| {
+            let frame = self.frames.get_mut(fid)?;
+            if frame.pointer_visibility != FramePointerVisibility::Visible {
+                frame.pointer_visibility = FramePointerVisibility::Visible;
+                frame.effective_window_system().is_some().then_some(fid)
+            } else {
+                None
+            }
+        });
+        if let Some(fid) = restored_frame
+            && let Err(error) = self.frame_host(
                 crate::emacs_core::eval::frame_host::FrameHostRequest::PointerVisible {
                     frame: fid.0,
                     visible: true,
                 },
+            )
+        {
+            tracing::debug!(
+                frame = fid.0,
+                ?error,
+                "display host refused restoring pointer visibility on mouse move"
             );
         }
         self.record_mouse_pixel_position(frame_id, x, y);
