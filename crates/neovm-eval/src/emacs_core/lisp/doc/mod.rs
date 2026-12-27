@@ -61,7 +61,7 @@ pub fn builtin_documentation(eval: &mut super::eval::Context, args: &[Value]) ->
     // ONCE before the `retry:` label so the retry cannot loop.
     let mut try_reload = documentation_dynamic_reload(eval);
     loop {
-        let (plan, lisp_directory) = documentation_plan(eval, &args)?;
+        let (plan, lisp_directory, substitution_policy) = documentation_plan(eval, &args)?;
         let outcome = execute_documentation_plan(
             plan,
             |execution| match execution {
@@ -74,7 +74,7 @@ pub fn builtin_documentation(eval: &mut super::eval::Context, args: &[Value]) ->
         )?;
         match outcome {
             DocumentationOutcome::Value(value) => {
-                return finish_documentation_result(value, raw, |value| {
+                return finish_documentation_result(value, raw, substitution_policy, |value| {
                     maybe_substitute_command_keys(eval, value)
                 });
             }
@@ -215,37 +215,55 @@ fn execute_documentation_plan(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommandKeySubstitutionPolicy {
+    /// GNU `Fdocumentation` (`src/doc.c:378-379`): call
+    /// `substitute-command-keys` whenever RAW is nil, even if the docstring is
+    /// nil.
+    AlwaysWhenNotRaw,
+    /// GNU `Fdocumentation_property` (`src/doc.c:451-452`): call
+    /// `substitute-command-keys` only when RAW is nil and the value is a string.
+    StringsOnlyWhenNotRaw,
+}
+
 fn finish_documentation_result(
     value: Value,
     raw: bool,
+    policy: CommandKeySubstitutionPolicy,
     mut substitute_command_keys: impl FnMut(Value) -> EvalResult,
 ) -> EvalResult {
-    if raw || !value.is_string() {
-        Ok(value)
-    } else {
-        substitute_command_keys(value)
+    if raw {
+        return Ok(value);
+    }
+    match policy {
+        CommandKeySubstitutionPolicy::AlwaysWhenNotRaw => substitute_command_keys(value),
+        CommandKeySubstitutionPolicy::StringsOnlyWhenNotRaw if value.is_string() => {
+            substitute_command_keys(value)
+        }
+        CommandKeySubstitutionPolicy::StringsOnlyWhenNotRaw => Ok(value),
     }
 }
 
 fn maybe_substitute_command_keys(eval: &mut super::eval::Context, value: Value) -> EvalResult {
-    if eval
-        .obarray()
-        .symbol_function_id(intern("substitute-command-keys"))
-        .is_none()
-    {
+    let sym = intern("substitute-command-keys");
+    if !eval.should_invoke_preloaded_lisp(sym) {
         return Ok(value);
     }
 
-    eval.eval_value(&Value::list(vec![
-        Value::symbol("substitute-command-keys"),
-        value,
-    ]))
+    eval.apply(Value::from_sym_id(sym), vec![value])
 }
 
 fn documentation_plan(
     eval: &super::eval::Context,
     args: &[Value],
-) -> Result<(DocumentationPlan, Option<String>), Flow> {
+) -> Result<
+    (
+        DocumentationPlan,
+        Option<String>,
+        CommandKeySubstitutionPolicy,
+    ),
+    Flow,
+> {
     expect_min_max_args("documentation", args, 1, 2)?;
     let obarray = eval.obarray();
     let lisp_directory = lisp_directory_string(eval.builtin_var_value_by_name("lisp-directory"));
@@ -262,21 +280,26 @@ fn documentation_plan(
             && !prop.is_nil()
         {
             let plan = documentation_plan_from_property_value(lisp_directory.as_deref(), prop)?;
-            return Ok((plan, lisp_directory));
+            return Ok((
+                plan,
+                lisp_directory,
+                CommandKeySubstitutionPolicy::StringsOnlyWhenNotRaw,
+            ));
         }
     }
 
     let function =
         resolve_documentation_function_value(obarray, args[0], eval.symbols_with_pos_enabled)?;
-    let plan = if obarray
-        .symbol_function_id(intern("function-documentation"))
-        .is_some()
-    {
+    let plan = if eval.should_invoke_preloaded_lisp(intern("function-documentation")) {
         DocumentationPlan::FunctionDoc(function)
     } else {
         DocumentationPlan::Final(function_doc_or_error(function)?)
     };
-    Ok((plan, lisp_directory))
+    Ok((
+        plan,
+        lisp_directory,
+        CommandKeySubstitutionPolicy::AlwaysWhenNotRaw,
+    ))
 }
 
 fn documentation_result_from_raw_doc(
@@ -935,9 +958,12 @@ pub fn builtin_documentation_property(
         )?;
         match outcome {
             DocumentationOutcome::Value(value) => {
-                return finish_documentation_result(value, raw, |value| {
-                    maybe_substitute_command_keys(eval, value)
-                });
+                return finish_documentation_result(
+                    value,
+                    raw,
+                    CommandKeySubstitutionPolicy::StringsOnlyWhenNotRaw,
+                    |value| maybe_substitute_command_keys(eval, value),
+                );
             }
             DocumentationOutcome::Unresolved(reread) => {
                 // `try_reload = false; goto retry;` -- once, and only once.

@@ -895,24 +895,30 @@ impl CommandLoopHost for Context {
             // (`safe_run_hooks_maybe_narrowed (Qpre_command_hook, ...)`).
             self.safe_run_hook_maybe_narrowed(CommandLoopHook::PreCommand.id())?;
 
-            // GNU `keyboard.c:1530-1534` adds undo boundaries here, after
-            // `pre-command-hook` and before command execution, so the
-            // previous command's edits are grouped before the next command
-            // mutates any buffer state.
-            if self
-                .obarray()
-                .fboundp_id(CommandLoopSymbol::UndoAutoAddBoundary.id())
-            {
-                let _ = self.apply(
-                    Value::from_sym_id(CommandLoopSymbol::UndoAutoAddBoundary.id()),
-                    vec![],
-                );
-            }
-            if let Some(current_id) = self.edit.buffers.current_buffer_id() {
-                let _ = self
-                    .edit
-                    .buffers
-                    .record_undo_point_before_command(current_id);
+            // Re-resolve `this-command` after `pre-command-hook` so any
+            // hook mutation (including clearing it to nil) takes effect
+            // before undo boundary handling and execution (`src/keyboard.c:1512-1546`).
+            let effective_cmd = self
+                .eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
+                .unwrap_or(remapped);
+
+            // GNU `keyboard.c:1512-1534`: if `this-command` is nil, call
+            // `undefined` directly without adding an undo boundary; otherwise
+            // call `undo-auto--add-boundary` (propagating errors) and record
+            // the pre-command undo point before `command-execute`.
+            if !effective_cmd.is_nil() {
+                if self.should_invoke_preloaded_lisp(CommandLoopSymbol::UndoAutoAddBoundary.id()) {
+                    self.apply(
+                        Value::from_sym_id(CommandLoopSymbol::UndoAutoAddBoundary.id()),
+                        vec![],
+                    )?;
+                }
+                if let Some(current_id) = self.edit.buffers.current_buffer_id() {
+                    let _ = self
+                        .edit
+                        .buffers
+                        .record_undo_point_before_command(current_id);
+                }
             }
 
             // GNU `keyboard.c:1477-1486` snapshots prev-buffer/modiff and
@@ -933,7 +939,7 @@ impl CommandLoopHost for Context {
                 .as_ref()
                 .map(UserCommandObservation::begin_execution);
             input_measurement.start(|frame| self.input_latency_viewport(frame));
-            let exec_result = self.dispatch_command_in_loop(remapped);
+            let exec_result = self.dispatch_command_in_loop(effective_cmd);
             if let (Some(observation), Some(start)) =
                 (command_observation.as_mut(), command_execution_start)
             {
@@ -977,13 +983,9 @@ impl CommandLoopHost for Context {
 
             // GNU runs the deactivate-mark / select-active-regions block
             // strictly AFTER post-command-hook: keyboard.c:1597-1648, with
-            // `call0 (Qdeactivate_mark)` at 1611. (The earlier
-            // `Vdeactivate_mark = Qnil` at keyboard.c:1471/1490 is only the
-            // pre-command RESET of the flag, not the deactivation.) So a
-            // command that sets `deactivate-mark` must still observe an
-            // active region from inside `post-command-hook`. Finding —
-            // keyboard/command-loop audit.
-            let _ = self.update_active_region_selection_after_command();
+            // `call0 (Qdeactivate_mark)` at 1611 (propagating any error to
+            // `command_loop_2`).
+            self.update_active_region_selection_after_command()?;
 
             // GNU `keyboard.c:1650-1671` finalize block: adjust point out of
             // invisible/intangible text after the command.  Gated like GNU on
@@ -1198,14 +1200,9 @@ impl CommandLoopHost for Context {
         self.has_pending_frontend_input_with_configured_filter()
     }
 
-    /// Dispatch the current `this-command` via GNU's
-    /// `command-execute` command-loop path.
-    fn dispatch_command_in_loop(&mut self, command: Value) -> EvalResult {
-        // Re-resolve `this-command` from the obarray so a
-        // pre-command-hook that mutated the symbol takes effect.
-        let cmd = self
-            .eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
-            .unwrap_or(command);
+    /// Dispatch the resolved `this-command` via GNU's
+    /// `undefined` / `command-execute` command-loop path.
+    fn dispatch_command_in_loop(&mut self, cmd: Value) -> EvalResult {
         if cmd.is_nil() {
             // GNU `command_loop_1` keyboard.c:1512-1514:
             //   if (NILP (Vthis_command))
@@ -1217,7 +1214,7 @@ impl CommandLoopHost for Context {
             // key gives the same feedback as GNU instead of silently doing
             // nothing. If `undefined` is not yet defined (minimal runtimes),
             // fall back to a bare ding so the key is still audible.
-            if self.obarray().fboundp_id(CommandLoopSymbol::Undefined.id()) {
+            if self.should_invoke_preloaded_lisp(CommandLoopSymbol::Undefined.id()) {
                 return self.apply(
                     Value::from_sym_id(CommandLoopSymbol::Undefined.id()),
                     vec![],
@@ -1273,17 +1270,21 @@ impl CommandLoopHost for Context {
             .unwrap_or(Value::NIL)
             .is_nil()
         {
-            let _ = self.apply(
-                Value::from_sym_id(CommandLoopSymbol::DeactivateMark.id()),
-                vec![],
-            )?;
+            if self.should_invoke_preloaded_lisp(CommandLoopSymbol::DeactivateMark.id()) {
+                let _ = self.apply(
+                    Value::from_sym_id(CommandLoopSymbol::DeactivateMark.id()),
+                    vec![],
+                )?;
+            }
             self.assign("saved-region-selection", Value::NIL);
             return Ok(Value::NIL);
         }
 
-        if self
-            .apply(Value::symbol("display-selections-p"), vec![])?
-            .is_nil()
+        let display_selections_p = neovm_value::intern::intern("display-selections-p");
+        if !self.should_invoke_preloaded_lisp(display_selections_p)
+            || self
+                .apply(Value::from_sym_id(display_selections_p), vec![])?
+                .is_nil()
         {
             self.assign("saved-region-selection", Value::NIL);
             return Ok(Value::NIL);
@@ -1298,9 +1299,11 @@ impl CommandLoopHost for Context {
             return Ok(Value::NIL);
         }
 
-        if self
-            .apply(Value::symbol("region-active-p"), vec![])?
-            .is_nil()
+        let region_active_p = neovm_value::intern::intern("region-active-p");
+        if !self.should_invoke_preloaded_lisp(region_active_p)
+            || self
+                .apply(Value::from_sym_id(region_active_p), vec![])?
+                .is_nil()
         {
             self.assign("saved-region-selection", Value::NIL);
             return Ok(Value::NIL);

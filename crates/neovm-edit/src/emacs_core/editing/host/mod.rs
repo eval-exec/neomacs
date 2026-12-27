@@ -96,6 +96,11 @@ pub trait EditHost {
     // C3 funcall/apply/mode/lexical + the opaque specpdl-root API)
     // -------------------------------------------------------------------------
 
+    /// Whether a C primitive should invoke a preloaded Lisp helper symbol `sym`
+    /// unconditionally (always `true` once `loadup.el` / pdump has loaded, or
+    /// when `sym` is currently fbound in a bare primitive-only unit test).
+    fn should_invoke_preloaded_lisp(&self, sym: SymId) -> bool;
+
     /// Resolve a hook variable's alias chain to the final hook symbol
     /// (GNU `FindHook`); edit reads a hook's value through the result.
     fn hook_symbol_by_id(&self, hook_sym: SymId) -> SymId;

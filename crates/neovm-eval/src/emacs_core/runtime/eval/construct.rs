@@ -2516,6 +2516,7 @@ impl Context {
         });
         Self {
             role,
+            preloaded_lisp_surface: super::PreloadedLispSurface::BarePrimitivesOnly,
             integer_width_context: Default::default(),
             owned_roots: world.owned_roots,
             tagged_heap: world.tagged_heap,

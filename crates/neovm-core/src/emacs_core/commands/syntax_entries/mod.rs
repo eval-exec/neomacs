@@ -10,14 +10,16 @@
 use crate::buffer::CharPos0;
 use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::syntax::{
-    SexpScanPolicy, SyntaxProperties, SyntaxTable, buffer_byte_to_lisp_pos,
-    buffer_char_to_emacs_byte_pos, builtin_backward_prefix_chars_in_buffers,
-    expect_forward_comment_count, forward_comment_in_buffers, forward_comment_scan_in_buffer,
+    BackwardCommentStep, CommentUseSyntaxPpss, SexpScanPolicy, SyntaxProperties, SyntaxTable,
+    buffer_byte_to_lisp_pos, buffer_char_to_emacs_byte_pos,
+    builtin_backward_prefix_chars_in_buffers, expect_forward_comment_count,
+    forward_comment_backward_step, forward_comment_in_buffers, forward_comment_scan_in_buffer,
     forward_word_with_options, maybe_syntax_propertize_for_scan,
-    parse_sexp_lookup_properties_enabled, syntax_propertize_frontier_for_scan,
-    word_boundary_table_active, word_motion_with_table,
+    parse_sexp_lookup_properties_enabled, resolve_backward_comment_lossage_from_start,
+    syntax_propertize_frontier_for_scan, word_boundary_table_active, word_motion_with_table,
 };
 use neovm_value::error::{EvalResult, LispCondition, signal};
+use neovm_value::intern::intern;
 use neovm_value::value::{Value, ValueKind};
 
 /// `(forward-comment COUNT)` — move point over COUNT comment/whitespace
@@ -129,6 +131,17 @@ pub(crate) fn builtin_forward_comment(
         }
     }
 
+    if count < 0 {
+        let use_syntax_ppss = !eval
+            .eval_symbol("comment-use-syntax-ppss")
+            .unwrap_or(Value::NIL)
+            .is_nil()
+            && eval.should_invoke_preloaded_lisp(intern("syntax-ppss"));
+        if use_syntax_ppss {
+            return forward_comment_backward_with_syntax_ppss(eval, (-count) as u64, honor);
+        }
+    }
+
     // As above, snapshot all Lisp-visible scan controls only after the last
     // possible syntax-propertize callback.
     let policy = SexpScanPolicy::for_context(eval);
@@ -146,6 +159,150 @@ pub(crate) fn builtin_forward_comment(
         props,
         policy.comment_end_escape(),
     )
+}
+
+/// Extract `(nth n list)` for GNU `Fnth (make_fixnum (8), ppss)` in
+/// `find_defun_start` (`src/syntax.c:607`).
+fn lisp_nth_fixnum(mut list: Value, n: usize) -> Option<i64> {
+    for _ in 0..n {
+        if !list.is_cons() {
+            return None;
+        }
+        list = list.cons_cdr();
+    }
+    if !list.is_cons() {
+        return None;
+    }
+    list.cons_car().as_fixnum()
+}
+
+/// Backward `forward-comment` path honoring `comment-use-syntax-ppss`
+/// (`src/syntax.c:600-619, 919-971`): when `back_comment` hits `lossage`,
+/// invoke Lisp `(syntax-ppss comment_end)`, verify `CHARS_MODIFF`, restore
+/// point, and resolve the comment from `(nth 8 ppss)`.
+fn forward_comment_backward_with_syntax_ppss(
+    eval: &mut super::eval::Context,
+    count: u64,
+    honor: bool,
+) -> EvalResult {
+    let (current_id, mut cursor_pos) = {
+        let buf = eval
+            .edit
+            .buffers
+            .current_buffer()
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        (buf.id(), buf.point_emacs_byte_pos())
+    };
+    let mut remaining = count;
+    let syntax_ppss_sym = intern("syntax-ppss");
+
+    while remaining > 0 {
+        let policy = SexpScanPolicy::for_context(eval);
+        let symbol_mode = eval.symbol_mode();
+        let step = {
+            let (obarray, owner, buffers) = eval.variable_view_and_buffer_view_mut();
+            let props = SyntaxProperties::for_scan_with_symbols(
+                honor,
+                VariableView::new(obarray, owner),
+                &buffers,
+                symbol_mode,
+            );
+            let buf = buffers
+                .get(current_id)
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            forward_comment_backward_step(
+                buf,
+                cursor_pos,
+                remaining,
+                props,
+                policy.comment_end_escape(),
+                CommentUseSyntaxPpss::CallLispSyntaxPpss,
+            )
+        };
+        match step {
+            BackwardCommentStep::Finished { ok, final_pos } => {
+                let _ = eval
+                    .edit
+                    .buffers
+                    .goto_buffer_emacs_byte_pos(current_id, final_pos);
+                return Ok(if ok { Value::T } else { Value::NIL });
+            }
+            BackwardCommentStep::NeedSyntaxPpss(lossage) => {
+                // GNU `find_defun_start` (`src/syntax.c:600-618`): call
+                // `(syntax-ppss comment_end)`, reject buffer modification,
+                // restore point, and read `(nth 8 ppss)`.
+                let (saved_pt, before_modiff) = {
+                    let buf =
+                        eval.edit.buffers.get(current_id).ok_or_else(|| {
+                            signal("error", vec![Value::string("No current buffer")])
+                        })?;
+                    (buf.point_emacs_byte_pos(), buf.chars_modified_tick())
+                };
+                let ppss = eval.apply(
+                    Value::from_sym_id(syntax_ppss_sym),
+                    vec![Value::fixnum(lossage.comment_end_lisp())],
+                )?;
+                let after_modiff = eval
+                    .edit
+                    .buffers
+                    .get(current_id)
+                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
+                    .chars_modified_tick();
+                if after_modiff != before_modiff {
+                    return Err(signal(
+                        "error",
+                        vec![Value::string("syntax-ppss modified the buffer!")],
+                    ));
+                }
+                let _ = eval
+                    .edit
+                    .buffers
+                    .goto_buffer_emacs_byte_pos(current_id, saved_pt);
+
+                let defun_start_lisp = lisp_nth_fixnum(ppss, 8);
+                let policy = SexpScanPolicy::for_context(eval);
+                let symbol_mode = eval.symbol_mode();
+                let resolved = {
+                    let (obarray, owner, buffers) = eval.variable_view_and_buffer_view_mut();
+                    let props = SyntaxProperties::for_scan_with_symbols(
+                        honor,
+                        VariableView::new(obarray, owner),
+                        &buffers,
+                        symbol_mode,
+                    );
+                    let buf = buffers
+                        .get(current_id)
+                        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+                    resolve_backward_comment_lossage_from_start(
+                        buf,
+                        lossage,
+                        defun_start_lisp,
+                        props,
+                        policy.comment_end_escape(),
+                    )
+                };
+                if let Some(comment_start) = resolved {
+                    remaining = lossage.remaining() - 1;
+                    cursor_pos = comment_start;
+                } else if lossage.ender_is_newline() {
+                    remaining = lossage.remaining();
+                    cursor_pos = lossage.marker_start();
+                } else {
+                    let _ = eval
+                        .edit
+                        .buffers
+                        .goto_buffer_emacs_byte_pos(current_id, lossage.entry_pt());
+                    return Ok(Value::NIL);
+                }
+            }
+        }
+    }
+
+    let _ = eval
+        .edit
+        .buffers
+        .goto_buffer_emacs_byte_pos(current_id, cursor_pos);
+    Ok(Value::T)
 }
 
 /// `(backward-prefix-chars)` — move point backward over prefix-syntax chars.

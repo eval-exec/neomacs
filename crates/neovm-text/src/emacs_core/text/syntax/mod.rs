@@ -5455,33 +5455,55 @@ pub fn maybe_syntax_propertize_for_scan_with_scope<H: TextHost, G>(
         return Ok(Value::NIL);
     }
 
+    let Some((before_modiff, zv)) = eval.buffers().current_buffer().map(|buf| {
+        (
+            buf.chars_modified_tick(),
+            buf.accessible_char_region().end_lisp().as_i64(),
+        )
+    }) else {
+        return Ok(Value::NIL);
+    };
+    let clamped_target = zv.min(target_char_pos as i64);
     let done = syntax_propertize_done_value(eval).unwrap_or(Value::fixnum(-1));
     if let ValueKind::Fixnum(done) = done.kind()
-        && done >= target_char_pos as i64
+        && (done >= clamped_target || done >= zv)
     {
         return Ok(Value::NIL);
     }
 
-    let before_modiff = eval
-        .buffers()
-        .current_buffer()
-        .map(|buf| buf.chars_modified_tick())
-        .unwrap_or_default();
     let _scope = enter_scope();
-    eval.apply(
+    // GNU `parse_sexp_propertize` (`src/syntax.c:487-494`) calls
+    // `internal--syntax-propertize` through `safe_calln`, muting Lisp errors
+    // so the post-call progress check below raises
+    // "internal--syntax-propertize did not move syntax-propertize--done".
+    eval.safe_funcall(
         Value::from_sym_id(internal_syntax_propertize_sym()),
-        &[Value::fixnum(target_char_pos as i64)],
+        &[Value::fixnum(clamped_target)],
     )?;
-    let after_modiff = eval
-        .buffers()
-        .current_buffer()
-        .map(|buf| buf.chars_modified_tick())
-        .unwrap_or_default();
+    let Some((after_modiff, zv_after)) = eval.buffers().current_buffer().map(|buf| {
+        (
+            buf.chars_modified_tick(),
+            buf.accessible_char_region().end_lisp().as_i64(),
+        )
+    }) else {
+        return Ok(Value::NIL);
+    };
     if after_modiff != before_modiff {
         return Err(signal(
             "error",
             vec![Value::string(
                 "internal--syntax-propertize modified the buffer!",
+            )],
+        ));
+    }
+    let done_after = syntax_propertize_done_value(eval)
+        .unwrap_or(Value::fixnum(-1))
+        .as_fixnum();
+    if done_after.is_some_and(|done| done < clamped_target && done < zv_after) {
+        return Err(signal(
+            "error",
+            vec![Value::string(
+                "internal--syntax-propertize did not move syntax-propertize--done",
             )],
         ));
     }
@@ -6203,6 +6225,161 @@ fn scan_forward_comment_fence(
     }
 }
 
+/// Policy for how `back_comment` lossage resolves `find_defun_start`
+/// (`src/syntax.c:600-619, 919-934`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum CommentUseSyntaxPpss {
+    /// Resolve lossage natively from BEGV without calling Lisp `syntax-ppss`.
+    NativeReparse,
+    /// Yield to the evaluator to call `(syntax-ppss comment_end)` when
+    /// `back_comment` hits `lossage` (`comment-use-syntax-ppss` non-nil).
+    CallLispSyntaxPpss,
+}
+
+/// Captured state when `forward_comment_backward_step` hits `back_comment`
+/// lossage and needs the evaluator to invoke `(syntax-ppss comment_end_lisp)`.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct BackwardCommentLossage {
+    comment_end_lisp: i64,
+    comment_end_byte: EmacsBytePos,
+    entry_pt: EmacsBytePos,
+    marker_start: EmacsBytePos,
+    ender_is_newline: bool,
+    flavor: CommentFlavor,
+    remaining: u64,
+}
+
+impl BackwardCommentLossage {
+    /// 1-based Lisp char position to pass to `(syntax-ppss POS)`.
+    pub const fn comment_end_lisp(self) -> i64 {
+        self.comment_end_lisp
+    }
+
+    /// Position before the comment-end delimiter (restored on non-newline failure).
+    pub const fn entry_pt(self) -> EmacsBytePos {
+        self.entry_pt
+    }
+
+    /// Start of the comment-end marker (resumed from on newline failure).
+    pub const fn marker_start(self) -> EmacsBytePos {
+        self.marker_start
+    }
+
+    /// Whether the comment ender was a newline (`'\n'`).
+    pub const fn ender_is_newline(self) -> bool {
+        self.ender_is_newline
+    }
+
+    /// Remaining comments to skip including this one.
+    pub const fn remaining(self) -> u64 {
+        self.remaining
+    }
+}
+
+/// Outcome of one evaluator-free backward comment scan step.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub enum BackwardCommentStep {
+    /// Scan completed with `(all_skipped, final_pos)`.
+    Finished { ok: bool, final_pos: EmacsBytePos },
+    /// `back_comment` hit `lossage` and needs `(syntax-ppss pos)` from Lisp.
+    NeedSyntaxPpss(BackwardCommentLossage),
+}
+
+/// Run one backward comment scan step starting at `start_pos` for `count`
+/// comments. When `ppss_mode` is [`CommentUseSyntaxPpss::CallLispSyntaxPpss`],
+/// hitting `back_comment` lossage yields [`BackwardCommentStep::NeedSyntaxPpss`]
+/// so the evaluator can call `(syntax-ppss comment_end)` and then call
+/// [`resolve_backward_comment_lossage_from_start`].
+#[doc(hidden)]
+pub fn forward_comment_backward_step(
+    buf: &Buffer,
+    start_pos: EmacsBytePos,
+    count: u64,
+    props: SyntaxProperties<'_>,
+    escape_policy: CommentEndEscapePolicy,
+    ppss_mode: CommentUseSyntaxPpss,
+) -> BackwardCommentStep {
+    let prop_cache = SyntaxPropByteRun::new(props);
+    let mut scanner = ForwardCommentCursor {
+        buffer: buf,
+        point: buf.accessible_emacs_byte_region().clamp(start_pos),
+    };
+    forward_comment_backward_with_policy(
+        &mut scanner,
+        count,
+        &prop_cache,
+        escape_policy,
+        BackwardCommentEntryPolicy::ForwardComment,
+        ppss_mode,
+    )
+}
+
+/// Resolve a `back_comment` lossage using the `defun_start` position computed
+/// from `(syntax-ppss comment_end)` (`(nth 8 ppss)` if fixnum, else
+/// `comment_end`), matching GNU `src/syntax.c:935-971`.
+#[doc(hidden)]
+pub fn resolve_backward_comment_lossage_from_start(
+    buf: &Buffer,
+    lossage: BackwardCommentLossage,
+    defun_start_lisp: Option<i64>,
+    props: SyntaxProperties<'_>,
+    escape_policy: CommentEndEscapePolicy,
+) -> Option<EmacsBytePos> {
+    let begv = buf.accessible_char_region().start_lisp().as_i64();
+    let to = lossage.comment_end_lisp;
+    let mut defun_start = match defun_start_lisp {
+        Some(boc) => boc.clamp(begv, to),
+        None => to,
+    };
+    if defun_start >= to {
+        return None;
+    }
+
+    let table = SyntaxTable::for_buffer(buf);
+    while defun_start < to {
+        let (state, _) = parse_state_from_range_core(
+            buf,
+            &table,
+            defun_start,
+            to,
+            None,
+            false,
+            None,
+            CommentStopMode::None,
+            props,
+            escape_policy,
+        );
+        if let Some(ParseCommentState::Syntax {
+            depth,
+            flavor: parsed_flavor,
+        }) = state.in_comment
+            && parsed_flavor == lossage.flavor
+            && (!lossage.flavor.nesting.is_nested() || depth == 1)
+        {
+            let start = lisp_pos_to_byte(buf, LispCharPos1::new(state.comment_or_string_start?));
+            return (start != lossage.comment_end_byte).then_some(start);
+        }
+        if state.in_comment.is_some() {
+            // GNU `src/syntax.c:959-967`: if `comment_end` is inside some
+            // other comment, retry from within the surrounding comment.
+            let next = state
+                .comment_or_string_start
+                .map(|s| s.saturating_add(2))
+                .unwrap_or(to);
+            if next <= defun_start {
+                break;
+            }
+            defun_start = next;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
 /// Skip whitespace and comments backward. Returns true if all `count`
 /// comments were skipped successfully.
 fn forward_comment_backward(
@@ -6212,6 +6389,29 @@ fn forward_comment_backward(
     escape_policy: CommentEndEscapePolicy,
     entry_policy: BackwardCommentEntryPolicy,
 ) -> bool {
+    match forward_comment_backward_with_policy(
+        buf,
+        count,
+        prop_cache,
+        escape_policy,
+        entry_policy,
+        CommentUseSyntaxPpss::NativeReparse,
+    ) {
+        BackwardCommentStep::Finished { ok, .. } => ok,
+        BackwardCommentStep::NeedSyntaxPpss(_) => {
+            unreachable!("NativeReparse never yields NeedSyntaxPpss")
+        }
+    }
+}
+
+fn forward_comment_backward_with_policy(
+    buf: &mut ForwardCommentCursor<'_>,
+    count: u64,
+    prop_cache: &SyntaxPropByteRun<'_>,
+    escape_policy: CommentEndEscapePolicy,
+    entry_policy: BackwardCommentEntryPolicy,
+    ppss_mode: CommentUseSyntaxPpss,
+) -> BackwardCommentStep {
     let mut remaining = count;
     let accessible = buf.accessible_emacs_byte_region();
     let min = accessible.start();
@@ -6227,10 +6427,16 @@ fn forward_comment_backward(
         loop {
             let pt = buf.point_emacs_byte_pos();
             if pt <= min {
-                return false;
+                return BackwardCommentStep::Finished {
+                    ok: false,
+                    final_pos: buf.point_emacs_byte_pos(),
+                };
             }
             let Some(unit) = buffer_syntax_char_before(buf, pt) else {
-                return false;
+                return BackwardCommentStep::Finished {
+                    ok: false,
+                    final_pos: buf.point_emacs_byte_pos(),
+                };
             };
             let ch_pos = unit.start;
             let entry = effective_syntax_entry_for_char_at_byte(
@@ -6289,7 +6495,10 @@ fn forward_comment_backward(
                 buf.goto_emacs_byte_pos(unit.start);
                 if !scan_backward_comment_fence(buf, prop_cache) {
                     buf.goto_emacs_byte_pos(pt);
-                    return false;
+                    return BackwardCommentStep::Finished {
+                        ok: false,
+                        final_pos: buf.point_emacs_byte_pos(),
+                    };
                 }
                 // Successfully skipped one comment via fence.
                 break;
@@ -6302,16 +6511,39 @@ fn forward_comment_backward(
                         continue;
                     }
                     buf.goto_emacs_byte_pos(pt);
-                    return false;
+                    return BackwardCommentStep::Finished {
+                        ok: false,
+                        final_pos: buf.point_emacs_byte_pos(),
+                    };
                 }
                 // If we didn't already move point for a two-char end,
                 // move past the single-char end now.
                 if buf.point_emacs_byte_pos() == pt {
                     buf.goto_emacs_byte_pos(unit.start);
                 }
-                if scan_backward_comment_body(buf, comment_flavor, prop_cache, escape_policy) {
-                    // Successfully scanned back through the comment body.
-                    break;
+                match scan_backward_comment_body(
+                    buf,
+                    comment_flavor,
+                    prop_cache,
+                    escape_policy,
+                    ppss_mode,
+                ) {
+                    BackwardCommentBodyOutcome::Matched => {
+                        // Successfully scanned back through the comment body.
+                        break;
+                    }
+                    BackwardCommentBodyOutcome::NeedSyntaxPpss { comment_end } => {
+                        return BackwardCommentStep::NeedSyntaxPpss(BackwardCommentLossage {
+                            comment_end_lisp: buffer_byte_to_lisp_pos(buf, comment_end),
+                            comment_end_byte: comment_end,
+                            entry_pt: pt,
+                            marker_start,
+                            ender_is_newline: unit.ch == '\n',
+                            flavor: comment_flavor,
+                            remaining,
+                        });
+                    }
+                    BackwardCommentBodyOutcome::NotMatched => {}
                 }
                 // scan_backward_comment_body failed.
                 if unit.ch == '\n' {
@@ -6328,7 +6560,10 @@ fn forward_comment_backward(
                 // delimiter decrement and once more at `leave`; both single-
                 // and two-character failures therefore restore original point.
                 buf.goto_emacs_byte_pos(pt);
-                return false;
+                return BackwardCommentStep::Finished {
+                    ok: false,
+                    final_pos: buf.point_emacs_byte_pos(),
+                };
             }
 
             if class == SyntaxClass::Whitespace && !ender_quoted {
@@ -6337,12 +6572,18 @@ fn forward_comment_backward(
             }
 
             // Not whitespace, not comment end — stop.
-            return false;
+            return BackwardCommentStep::Finished {
+                ok: false,
+                final_pos: buf.point_emacs_byte_pos(),
+            };
         }
         remaining -= 1;
     }
 
-    true
+    BackwardCommentStep::Finished {
+        ok: true,
+        final_pos: buf.point_emacs_byte_pos(),
+    }
 }
 
 /// The delimiter of a string the backward comment walk is currently inside.
@@ -6658,12 +6899,19 @@ fn back_comment_reparse(
 /// delimiter one classified token when its first character is reached: the
 /// first character is the quote-check position, both start/end capabilities
 /// remain available, and a base string/fence class cannot hide the marker.
+enum BackwardCommentBodyOutcome {
+    Matched,
+    NotMatched,
+    NeedSyntaxPpss { comment_end: EmacsBytePos },
+}
+
 fn scan_backward_comment_body(
     buf: &mut ForwardCommentCursor<'_>,
     flavor: CommentFlavor,
     prop_cache: &SyntaxPropByteRun<'_>,
     escape_policy: CommentEndEscapePolicy,
-) -> bool {
+    ppss_mode: CommentUseSyntaxPpss,
+) -> BackwardCommentBodyOutcome {
     let comment_end = buf.point_emacs_byte_pos();
     let mut nesting = 1i32;
     let min = buf.accessible_emacs_byte_region().start();
@@ -6778,7 +7026,7 @@ fn scan_backward_comment_body(
                 buf.goto_emacs_byte_pos(new_pos);
                 nesting -= 1;
                 if nesting <= 0 {
-                    return true;
+                    return BackwardCommentBodyOutcome::Matched;
                 }
             } else {
                 comstart_pos = Some(new_pos);
@@ -6868,7 +7116,7 @@ fn scan_backward_comment_body(
                 buf.goto_emacs_byte_pos(new_pos);
                 nesting -= 1;
                 if nesting <= 0 {
-                    return true;
+                    return BackwardCommentBodyOutcome::Matched;
                 }
                 continue;
             } else {
@@ -6885,15 +7133,18 @@ fn scan_backward_comment_body(
     }
 
     if lossage {
+        if ppss_mode == CommentUseSyntaxPpss::CallLispSyntaxPpss {
+            return BackwardCommentBodyOutcome::NeedSyntaxPpss { comment_end };
+        }
         // The backward walk cannot be trusted; decide it going forwards.
         if let Some(start) =
             back_comment_reparse(buf, comment_end, flavor, prop_cache, escape_policy)
         {
             buf.goto_emacs_byte_pos(start);
-            return true;
+            return BackwardCommentBodyOutcome::Matched;
         }
         buf.goto_emacs_byte_pos(comment_end);
-        return false;
+        return BackwardCommentBodyOutcome::NotMatched;
     }
 
     // For non-nested comments, check if we recorded any comment-start.
@@ -6901,10 +7152,10 @@ fn scan_backward_comment_body(
         && let Some(pos) = comstart_pos
     {
         buf.goto_emacs_byte_pos(pos);
-        return true;
+        return BackwardCommentBodyOutcome::Matched;
     }
 
-    false
+    BackwardCommentBodyOutcome::NotMatched
 }
 
 /// Scan backward for matching comment fence character.
