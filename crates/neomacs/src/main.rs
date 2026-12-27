@@ -2256,8 +2256,9 @@ impl neomacs_display_protocol::MainThreadExecutor for RenderLoopMainThreadExecut
     }
 }
 
-/// Reaches the main thread through a daemon's render loop, and directly once
-/// that loop has ended: the daemon and its main thread outlive it.
+/// Reaches a daemon's main thread, which outlives its render loop. Tasks go to
+/// the main run loop, which runs them even if the render loop ends first. Only
+/// a native menu that holds that thread needs the render loop's own channel.
 #[cfg(target_os = "macos")]
 struct LateRenderLoopExecutor {
     render_loop: RenderLoopMainThreadExecutor,
@@ -2267,11 +2268,12 @@ struct LateRenderLoopExecutor {
 impl neomacs_display_protocol::MainThreadExecutor for LateRenderLoopExecutor {
     fn dispatch(&self, task: neomacs_display_protocol::MainThreadTask) -> Result<(), String> {
         use neomacs_display_protocol::MainThreadExecutor;
+        use neomacs_display_runtime::render_thread::macos_main_thread::in_cmd_rx_hold;
 
-        if self.render_loop.render_state.renderer_exited() {
-            MainThreadExecutor::dispatch(&render_loop_host::main_thread::MainRunLoopExecutor, task)
-        } else {
+        if in_cmd_rx_hold() {
             self.render_loop.dispatch(task)
+        } else {
+            MainThreadExecutor::dispatch(&render_loop_host::main_thread::MainRunLoopExecutor, task)
         }
     }
 

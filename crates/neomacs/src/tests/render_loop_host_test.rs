@@ -59,18 +59,27 @@ fn a_session_that_leaks_its_host_still_ends() {
 /// be created only once.
 #[test]
 fn a_canceled_render_loop_never_runs() {
-    let (canceled, next) = RenderLoopHost::run_session(|host| {
+    let (canceled, next, ran) = RenderLoopHost::run_session(|host| {
         let (release, held) = mpsc::channel::<()>();
+        let (sender, ran) = mpsc::channel();
         let busy = host.start(move || drop(held.recv())).unwrap();
-        let waiting = host.start(|| panic!("a canceled loop ran")).unwrap();
+        let waiting_sender = sender.clone();
+        let waiting = host
+            .start(move || waiting_sender.send("canceled").unwrap())
+            .unwrap();
         let canceled = waiting.cancel_unstarted();
         drop(release);
         assert_eq!(busy.join_bounded(DEADLINE), BoundedJoinOutcome::Joined);
-        let (sender, ran) = mpsc::channel();
-        let next = host.start(move || sender.send(()).unwrap()).unwrap();
-        ran.recv_timeout(DEADLINE).unwrap();
-        (canceled, next.cancel_unstarted())
+        let next = host.start(move || sender.send("next").unwrap()).unwrap();
+        let first = ran.recv_timeout(DEADLINE).unwrap();
+        let next_canceled = next.cancel_unstarted();
+        (
+            canceled,
+            next_canceled,
+            [first].into_iter().chain(ran).collect::<Vec<_>>(),
+        )
     });
     assert!(canceled);
     assert!(!next, "a loop that has started cannot be canceled");
+    assert_eq!(ran, ["next"]);
 }
