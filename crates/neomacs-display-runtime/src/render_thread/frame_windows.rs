@@ -4964,6 +4964,8 @@ impl GuiFrameWindowManager {
         #[cfg(target_os = "macos")]
         if refresh_views {
             super::macos_quit_redirect::refresh_frame_views(self);
+            // Every creation may have failed.
+            self.hide_application_without_windows();
         }
         created
     }
@@ -4972,6 +4974,8 @@ impl GuiFrameWindowManager {
     /// away so their GPU accounting can be retired with them.
     pub fn process_destroys(&mut self) -> Vec<u64> {
         let pending = std::mem::take(&mut self.pending_destroys);
+        #[cfg(target_os = "macos")]
+        let requested = !pending.is_empty();
         let mut destroyed = Vec::new();
         for frame_id in pending {
             if let Some(state) = self.windows.remove(&FrameKey::Adopted(frame_id)) {
@@ -4985,6 +4989,10 @@ impl GuiFrameWindowManager {
         #[cfg(target_os = "macos")]
         if !destroyed.is_empty() {
             super::macos_quit_redirect::refresh_frame_views(self);
+        }
+        // A request may only have canceled a queued creation.
+        #[cfg(target_os = "macos")]
+        if requested {
             self.hide_application_without_windows();
         }
         destroyed
