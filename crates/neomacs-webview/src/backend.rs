@@ -375,44 +375,26 @@ pub(crate) struct HistoryBounds {
 pub(crate) struct SessionHistoryTracker {
     entries: Vec<crate::WebHistoryItem>,
     cursor: Option<usize>,
-    pending_relative: Option<isize>,
 }
 
 #[cfg(any(test, target_os = "windows"))]
 impl SessionHistoryTracker {
-    /// Record that the backend initiated a relative history jump (`-1` back,
-    /// `+1` forward, or `window.history.go(offset)`).
-    pub(crate) fn record_relative_navigation(&mut self, offset: isize) {
-        if offset == 0 {
-            self.pending_relative = None;
-            return;
-        }
-        let valid = self
-            .cursor
-            .and_then(|cur| cur.checked_add_signed(offset))
-            .is_some_and(|target| target < self.entries.len());
-        self.pending_relative = valid.then_some(offset);
-    }
-
-    /// Clear any unconsumed host-initiated relative traversal (called when a
-    /// navigation is stopped or superseded by an explicit new navigation).
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    pub(crate) fn clear_pending_relative(&mut self) {
-        self.pending_relative = None;
-    }
-
     /// Update the tracker when the view commits a navigation to `(uri, title)`.
+    ///
+    /// `bound_relative_offset` is the host-initiated relative traversal offset
+    /// bound to this specific navigation when it started (only honored when
+    /// `kind == NavigationCommitKind::BackOrForward`).
     pub(crate) fn record_navigation_commit(
         &mut self,
         uri: String,
         title: String,
         kind: NavigationCommitKind,
+        bound_relative_offset: Option<isize>,
         bounds: HistoryBounds,
     ) {
         if uri.is_empty() {
             return;
         }
-        let pending = self.pending_relative.take();
         match kind {
             NavigationCommitKind::Reload => {
                 if let Some(cur) = self.cursor {
@@ -424,7 +406,8 @@ impl SessionHistoryTracker {
                 }
             }
             NavigationCommitKind::BackOrForward => {
-                if let Some(delta) = pending
+                if let Some(delta) = bound_relative_offset
+                    && delta != 0
                     && let Some(cur) = self.cursor
                     && let Some(target) = cur.checked_add_signed(delta)
                     && target < self.entries.len()

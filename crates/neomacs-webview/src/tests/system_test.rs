@@ -1095,18 +1095,21 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://one.example/".to_owned(),
         "One".to_owned(),
         NavigationCommitKind::NewDocument,
+        None,
         no_bounds,
     );
     tracker.record_navigation_commit(
         "https://two.example/".to_owned(),
         "Two".to_owned(),
         NavigationCommitKind::NewDocument,
+        None,
         no_bounds,
     );
     tracker.record_navigation_commit(
         "https://three.example/".to_owned(),
         "".to_owned(),
         NavigationCommitKind::NewDocument,
+        None,
         no_bounds,
     );
     tracker.record_title_change("Three".to_owned());
@@ -1131,12 +1134,12 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         }
     );
 
-    // Jump back by -2 to "One".
-    tracker.record_relative_navigation(-2);
+    // Jump back by -2 to "One" with bound relative offset.
     tracker.record_navigation_commit(
         "https://one.example/".to_owned(),
         "One".to_owned(),
         NavigationCommitKind::BackOrForward,
+        Some(-2),
         no_bounds,
     );
     assert_eq!(
@@ -1165,6 +1168,7 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://four.example/".to_owned(),
         "Four".to_owned(),
         NavigationCommitKind::NewDocument,
+        None,
         no_bounds,
     );
     assert_eq!(
@@ -1188,6 +1192,7 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://one.example/".to_owned(),
         "One again".to_owned(),
         NavigationCommitKind::NewDocument,
+        None,
         no_bounds,
     );
     assert_eq!(
@@ -1211,13 +1216,12 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         }
     );
 
-    // A canceled relative traversal followed by a NewDocument must NOT consume
-    // the stale offset into an earlier slot.
-    tracker.record_relative_navigation(-1);
+    // A NewDocument commit never applies a bound offset even if one were passed.
     tracker.record_navigation_commit(
         "https://five.example/".to_owned(),
         "Five".to_owned(),
         NavigationCommitKind::NewDocument,
+        Some(-1),
         no_bounds,
     );
     assert_eq!(
@@ -1232,6 +1236,7 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://one.example/".to_owned(),
         "One".to_owned(),
         NavigationCommitKind::BackOrForward,
+        None,
         HistoryBounds {
             can_go_back: Some(false),
             can_go_forward: Some(true),
@@ -1245,6 +1250,7 @@ fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
         "https://one.example/".to_owned(),
         "One reloaded".to_owned(),
         NavigationCommitKind::Reload,
+        Some(-1),
         no_bounds,
     );
     assert_eq!(

@@ -201,6 +201,13 @@ impl std::fmt::Display for EnvironmentInitError {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CompletedNavigation {
+    success: bool,
+    kind: NavigationCommitKind,
+    bound_relative_offset: Option<isize>,
+}
+
 pub(crate) struct WindowsWebView {
     host: HostWindowId,
     host_hwnd: HWND,
@@ -218,7 +225,9 @@ pub(crate) struct WindowsWebView {
     uri: String,
     history: SessionHistoryTracker,
     last_history: crate::WebHistorySnapshot,
-    last_navigation_kind: Rc<Cell<NavigationCommitKind>>,
+    queued_relative_offset: Rc<Cell<Option<isize>>>,
+    started_navigations: Rc<RefCell<HashMap<u64, (NavigationCommitKind, Option<isize>)>>>,
+    completed_navigations: Rc<RefCell<Vec<CompletedNavigation>>>,
     active_find: Option<(String, WebFindOptions)>,
     navigation_starting_token: i64,
     navigation_completed_token: i64,
@@ -280,7 +289,9 @@ impl WindowsWebView {
             uri: String::new(),
             history: SessionHistoryTracker::default(),
             last_history: crate::WebHistorySnapshot::default(),
-            last_navigation_kind: Rc::new(Cell::new(NavigationCommitKind::NewDocument)),
+            queued_relative_offset: Rc::new(Cell::new(None)),
+            started_navigations: Rc::new(RefCell::new(HashMap::new())),
+            completed_navigations: Rc::new(RefCell::new(Vec::new())),
             active_find: None,
             navigation_starting_token: 0,
             navigation_completed_token: 0,
@@ -297,7 +308,7 @@ impl WindowsWebView {
     }
 
     fn update_navigation(&mut self, target: &NavigationTarget) -> Result<(), String> {
-        self.history.clear_pending_relative();
+        self.queued_relative_offset.set(None);
         match target {
             NavigationTarget::Uri(uri) => unsafe {
                 self.core.Navigate(&HSTRING::from(uri))
@@ -324,20 +335,23 @@ impl WindowsWebView {
         unsafe {
             match action {
                 HistoryAction::Back => {
-                    self.history.record_relative_navigation(-1);
+                    self.queued_relative_offset.set(Some(-1));
                     self.core.GoBack()
                 }
                 HistoryAction::Forward => {
-                    self.history.record_relative_navigation(1);
+                    self.queued_relative_offset.set(Some(1));
                     self.core.GoForward()
                 }
-                HistoryAction::Reload => self.core.Reload(),
+                HistoryAction::Reload => {
+                    self.queued_relative_offset.set(None);
+                    self.core.Reload()
+                }
                 HistoryAction::GoToRelative(rel_pos) => {
                     if !self.last_history.contains_relative(rel_pos) {
                         return Err("There is no item at this index".to_owned());
                     }
-                    self.history
-                        .record_relative_navigation(rel_pos.get() as isize);
+                    self.queued_relative_offset
+                        .set(Some(rel_pos.get() as isize));
                     match rel_pos.get() {
                         -1 => self.core.GoBack(),
                         1 => self.core.GoForward(),
@@ -353,7 +367,7 @@ impl WindowsWebView {
     }
 
     fn stop_loading(&mut self) -> Result<(), String> {
-        self.history.clear_pending_relative();
+        self.queued_relative_offset.set(None);
         unsafe { self.core.Stop() }
             .map_err(|error| format!("WebView2 stop loading failed: {error}"))
     }
@@ -453,12 +467,19 @@ impl WindowsWebView {
     fn install_event_handlers(&mut self) -> Result<(), String> {
         let starting_events = self.events.clone();
         let starting_wake = self.wake.clone();
-        let starting_nav_kind = self.last_navigation_kind.clone();
+        let starting_queued_offset = self.queued_relative_offset.clone();
+        let starting_navs = self.started_navigations.clone();
         let id = self.id;
         let generation = self.generation;
         let navigation_starting =
             NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let nav_id = args.as_ref().and_then(|args| {
+                        let mut raw_id = 0_u64;
+                        unsafe { args.NavigationId(&mut raw_id) }
+                            .ok()
+                            .map(|()| raw_id)
+                    });
                     let kind = args
                         .and_then(|args| {
                             args.cast::<ICoreWebView2NavigationStartingEventArgs3>()
@@ -477,7 +498,20 @@ impl WindowsWebView {
                                 NavigationCommitKind::NewDocument
                             }
                         });
-                    starting_nav_kind.set(kind);
+                    let bound_offset = match kind {
+                        NavigationCommitKind::BackOrForward => starting_queued_offset.take(),
+                        NavigationCommitKind::NewDocument | NavigationCommitKind::Reload => {
+                            starting_queued_offset.set(None);
+                            None
+                        }
+                    };
+                    if let Some(nav_id) = nav_id {
+                        let mut started = starting_navs.borrow_mut();
+                        if started.len() >= 64 {
+                            started.clear();
+                        }
+                        started.insert(nav_id, (kind, bound_offset));
+                    }
                     starting_events
                         .borrow_mut()
                         .extend(NavigationMilestone::Started.normalized_events(id, generation));
@@ -493,16 +527,35 @@ impl WindowsWebView {
 
         let navigation_events = self.events.clone();
         let navigation_wake = self.wake.clone();
-        let navigation =
-            NavigationCompletedEventHandler::create(Box::new(move |_sender, _args| {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    navigation_events
-                        .borrow_mut()
-                        .extend(NavigationMilestone::Finished.normalized_events(id, generation));
-                    navigation_wake.notify();
-                }));
-                Ok(())
+        let completed_started = self.started_navigations.clone();
+        let completed_navs = self.completed_navigations.clone();
+        let navigation = NavigationCompletedEventHandler::create(Box::new(move |_sender, args| {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let (nav_id, success) = args.as_ref().map_or((None, true), |args| {
+                    let mut raw_id = 0_u64;
+                    let nav_id = unsafe { args.NavigationId(&mut raw_id) }
+                        .ok()
+                        .map(|()| raw_id);
+                    let mut raw_success = windows::core::BOOL(1);
+                    let success = unsafe { args.IsSuccess(&mut raw_success) }
+                        .map_or(true, |()| raw_success.as_bool());
+                    (nav_id, success)
+                });
+                let (kind, bound_relative_offset) = nav_id
+                    .and_then(|nav_id| completed_started.borrow_mut().remove(&nav_id))
+                    .unwrap_or((NavigationCommitKind::NewDocument, None));
+                completed_navs.borrow_mut().push(CompletedNavigation {
+                    success,
+                    kind,
+                    bound_relative_offset,
+                });
+                navigation_events
+                    .borrow_mut()
+                    .extend(NavigationMilestone::Finished.normalized_events(id, generation));
+                navigation_wake.notify();
             }));
+            Ok(())
+        }));
         unsafe {
             self.core
                 .add_NavigationCompleted(&navigation, &mut self.navigation_completed_token)
@@ -568,9 +621,7 @@ impl WindowsWebView {
 
     fn service_events(&mut self) -> Vec<WebViewEvent> {
         let mut events = std::mem::take(&mut *self.events.borrow_mut());
-        let finished_navigation = events
-            .iter()
-            .any(|event| matches!(event, WebViewEvent::LoadFinished { .. }));
+        let completions = std::mem::take(&mut *self.completed_navigations.borrow_mut());
         let sampled_title = webview2_string(|value| unsafe { self.core.DocumentTitle(value) }).ok();
         let sampled_uri = webview2_string(|value| unsafe { self.core.Source(value) }).ok();
         let title_changed = sampled_title
@@ -597,15 +648,17 @@ impl WindowsWebView {
                     uri: uri.clone(),
                 });
             }
-            if uri_changed || finished_navigation {
-                let commit_kind = self
-                    .last_navigation_kind
-                    .replace(NavigationCommitKind::NewDocument);
-                let mut raw_back = windows::Win32::Foundation::BOOL(0);
+            let last_successful = completions.iter().rev().find(|c| c.success).copied();
+            if uri_changed || last_successful.is_some() {
+                let (commit_kind, bound_offset) = last_successful
+                    .map_or((NavigationCommitKind::NewDocument, None), |c| {
+                        (c.kind, c.bound_relative_offset)
+                    });
+                let mut raw_back = windows::core::BOOL(0);
                 let can_go_back = unsafe { self.core.CanGoBack(&mut raw_back) }
                     .ok()
                     .map(|()| raw_back.as_bool());
-                let mut raw_forward = windows::Win32::Foundation::BOOL(0);
+                let mut raw_forward = windows::core::BOOL(0);
                 let can_go_forward = unsafe { self.core.CanGoForward(&mut raw_forward) }
                     .ok()
                     .map(|()| raw_forward.as_bool());
@@ -613,6 +666,7 @@ impl WindowsWebView {
                     uri,
                     self.title.clone(),
                     commit_kind,
+                    bound_offset,
                     HistoryBounds {
                         can_go_back,
                         can_go_forward,
