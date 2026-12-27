@@ -291,6 +291,7 @@ fn assert_event_names(state: &serde_json::Value) {
             "XF86Copy",
             "XF86Cut",
             "XF86Paste",
+            "XF86Assistant",
             "C-S-f20",
         ]
         .map(str::to_owned),
@@ -398,6 +399,8 @@ fn native_keysyms() -> Vec<String> {
             "XF86Copy",
             "XF86Cut",
             "XF86Paste",
+            // 0x10081247, in the evdev block of `XF86keysym.h`.
+            "XF86Assistant",
         ]
         .map(str::to_owned),
     );

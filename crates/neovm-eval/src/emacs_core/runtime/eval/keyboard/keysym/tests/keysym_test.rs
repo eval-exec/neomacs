@@ -34,6 +34,16 @@ fn names_follow_gnu_spelling() {
     assert_eq!(function_key_name(0xff67).as_deref(), Some("menu"));
     assert_eq!(function_key_name(0x1008ff26).as_deref(), Some("XF86Back"));
     assert_eq!(function_key_name(0x1008ff6d).as_deref(), Some("XF86Paste"));
+    // The evdev block of `XF86keysym.h`, and a 0x1008ff00 key newer than the
+    // registry crate.
+    assert_eq!(
+        function_key_name(0x10081247).as_deref(),
+        Some("XF86Assistant")
+    );
+    assert_eq!(
+        function_key_name(0x1008ffb2).as_deref(),
+        Some("XF86AudioMicMute")
+    );
     assert_eq!(
         function_key_name(native_key_macos(0x24)).as_deref(),
         Some("mac-36")
@@ -88,4 +98,60 @@ fn names_are_gnus_table_names_not_lowercased_x11_names() {
             "keysym {keysym:#06x}"
         );
     }
+}
+
+/// libX11's own answers for the vendor space, one `<hex keysym> <name>` per
+/// line.  `XKeysymToString` is what names these keys in GNU
+/// (`src/xterm.c:14364-14375`), so this file is the expectation.
+const LIBX11_VENDOR_KEYSYMS: &str = include_str!("libx11_vendor_keysyms.txt");
+
+fn libx11_vendor_keysyms() -> std::collections::BTreeMap<u32, &'static str> {
+    LIBX11_VENDOR_KEYSYMS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            let (keysym, name) = line.split_once(' ').expect("keysym and name");
+            (u32::from_str_radix(keysym, 16).expect("hex keysym"), name)
+        })
+        .collect()
+}
+
+/// A vendor keysym libX11 does not name has no name here either, so the
+/// caller spells it `key-N` as GNU's last resort does
+/// (`src/keyboard.c:7802-7807`).
+#[test]
+fn unassigned_vendor_keysym_has_no_name() {
+    assert_eq!(function_key_name(0x10081000), None);
+    assert_eq!(function_key_name(0x1008ff00), None);
+    assert_eq!(function_key_name(0x1fffffff), None);
+}
+
+/// Every keysym in each 256-wide vendor block where libX11 names anything,
+/// and in the whole evdev block 0x10081000-0x10081fff, gets libX11's name or
+/// none.
+#[test]
+fn vendor_space_names_are_libx11s() {
+    let expected = libx11_vendor_keysyms();
+    assert_eq!(expected.len(), 485);
+    assert_eq!(expected.range(0x10081000..=0x10081fff).count(), 206);
+    let mut blocks: std::collections::BTreeSet<u32> =
+        expected.keys().map(|keysym| keysym >> 8).collect();
+    blocks.extend(0x100810..=0x10081f);
+    for keysym in blocks.into_iter().flat_map(|block| {
+        let base = block << 8;
+        base..=base | 0xff
+    }) {
+        assert_eq!(
+            function_key_name(keysym).as_deref(),
+            expected.get(&keysym).copied(),
+            "keysym {keysym:#010x}"
+        );
+    }
+}
+
+/// The binary search needs the table sorted, and every row is a vendor keysym.
+#[test]
+fn vendor_name_table_is_sorted_and_in_the_vendor_space() {
+    assert!(X11_VENDOR_NAMES.is_sorted_by(|a, b| a.0 < b.0));
+    assert!(X11_VENDOR_NAMES.iter().all(|&(k, _)| is_vendor_keysym(k)));
 }
