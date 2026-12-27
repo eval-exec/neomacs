@@ -499,6 +499,57 @@ fn display_row_text_char_state_names_row_tail_policy() {
 }
 
 #[test]
+fn complex_script_runs_split_at_face_boundaries() {
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    let row_layout = layout();
+    let face_a = FaceId::new(1);
+    let face_b = FaceId::new(2);
+    {
+        let mut writer = DisplayRowProgressWriter::new(
+            &row_layout,
+            &mut row,
+            DisplayRowPosition::new(0.0, 0),
+            80.0,
+        );
+        writer.push_item(DisplayItem::new(
+            SourceSpan::new(
+                DisplaySourcePosition::lisp_string(1, 0, 0),
+                DisplaySourcePosition::lisp_string(1, 1, "ආ".len()),
+            ),
+            RenderFaceRef::FaceId(face_a),
+            DisplayItemKind::TextRun(DisplayTextRun::new("ආ")),
+        ));
+        writer.push_item(DisplayItem::new(
+            SourceSpan::new(
+                DisplaySourcePosition::lisp_string(1, 1, "ආ".len()),
+                DisplaySourcePosition::lisp_string(1, 3, "ආයබ".len()),
+            ),
+            RenderFaceRef::FaceId(face_b),
+            DisplayItemKind::TextRun(DisplayTextRun::new("යබ")),
+        ));
+    }
+
+    let non_padding: Vec<(FaceId, &GlyphType)> = row.glyphs[GlyphArea::Text.index()]
+        .iter()
+        .filter(|g| !g.padding)
+        .map(|g| (g.face_id, &g.glyph_type))
+        .collect();
+    assert_eq!(
+        non_padding,
+        vec![
+            (face_a, &GlyphType::Char { ch: 'ආ' }),
+            (
+                face_b,
+                &GlyphType::Composite {
+                    text: "යබ".into()
+                }
+            ),
+        ],
+        "same-script letters must split at face boundaries while merging within one face"
+    );
+}
+
+#[test]
 fn independent_text_keeps_zero_width_characters_as_independent_glyphs() {
     let mut row = GlyphRow::new(GlyphRowRole::Text);
     let row_layout = layout();

@@ -375,22 +375,58 @@ fn otf_representative_ranges_follow_the_gnu_script_tables() {
 #[test]
 fn constraints_for_fontset_spec_rejects_unsupported_legacy_registries() {
     use super::{FontPolicySpec, FontsetSpecQueryPolicy};
+    use neomacs_display_protocol::font::FontBackendKind;
 
-    for unsupported in [
+    for backend in [FontBackendKind::Fontconfig, FontBackendKind::CoreText] {
+        for unsupported in [
+            "ethiopic-unicode",
+            "ksc5601.1987-0",
+            "iso10646.indian-1",
+            "muletibetan-2",
+            "MuleArabic-0",
+            "MuleIPA-1",
+            "sisheng_cwnn-0",
+            "ms-symbol",
+        ] {
+            assert_eq!(
+                GnuFontPolicy::constraints_for_fontset_spec(
+                    &FontPolicySpec::from_registry(unsupported),
+                    backend,
+                ),
+                FontsetSpecQueryPolicy::UnsupportedRegistry,
+                "registry {unsupported:?} on {backend:?} must be rejected instead of becoming an unconstrained query"
+            );
+        }
+    }
+
+    // GNU `w32font_list_internal` (`src/w32font.c:923-933`) + `w32-charset-info-alist`
+    // accepts Windows registries such as `ms-symbol`, `unicode-sip`, and
+    // `ksc5601.1987-0`, while still rejecting unsupported legacy Mule registries.
+    for w32_supported in ["ms-symbol", "unicode-sip", "ksc5601.1987-0", "iso10646-1"] {
+        assert!(
+            matches!(
+                GnuFontPolicy::constraints_for_fontset_spec(
+                    &FontPolicySpec::from_registry(w32_supported),
+                    FontBackendKind::DirectWrite,
+                ),
+                FontsetSpecQueryPolicy::Constraints(_)
+            ),
+            "Windows registry {w32_supported:?} must remain supported on DirectWrite"
+        );
+    }
+    for w32_unsupported in [
         "ethiopic-unicode",
-        "ksc5601.1987-0",
-        "iso10646.indian-1",
         "muletibetan-2",
         "MuleArabic-0",
         "MuleIPA-1",
-        "sisheng_cwnn-0",
     ] {
         assert_eq!(
-            GnuFontPolicy::constraints_for_fontset_spec(&FontPolicySpec::from_registry(
-                unsupported
-            )),
+            GnuFontPolicy::constraints_for_fontset_spec(
+                &FontPolicySpec::from_registry(w32_unsupported),
+                FontBackendKind::DirectWrite,
+            ),
             FontsetSpecQueryPolicy::UnsupportedRegistry,
-            "registry {unsupported:?} must be rejected instead of becoming an unconstrained query"
+            "unsupported legacy registry {w32_unsupported:?} must be rejected on DirectWrite too"
         );
     }
 
@@ -406,9 +442,10 @@ fn constraints_for_fontset_spec_rejects_unsupported_legacy_registries() {
     ] {
         assert!(
             matches!(
-                GnuFontPolicy::constraints_for_fontset_spec(&FontPolicySpec::from_registry(
-                    supported
-                )),
+                GnuFontPolicy::constraints_for_fontset_spec(
+                    &FontPolicySpec::from_registry(supported),
+                    FontBackendKind::Fontconfig,
+                ),
                 FontsetSpecQueryPolicy::Constraints(_)
             ),
             "supported registry {supported:?} must produce native constraints"

@@ -1866,6 +1866,15 @@ pub(crate) fn notdef_shortcut_eligible_char(ch: char) -> bool {
     )
 }
 
+/// Result of shaping one run through a realized face: carries the exact pixel
+/// size actually handed to the shaper alongside the produced glyphs so cluster
+/// publication cannot drift from the shaped advances (for instance when a
+/// bitmap primary falls back to outline shaping at `selection.font_size()`).
+struct ShapedRealizedRun {
+    glyphs: Vec<ShapedGlyph>,
+    shaped_px: f32,
+}
+
 impl FontMetricsService {
     /// Shape one gstring through the font named by its header (issue #447):
     /// fills the gstring's glyph slots from the font's shaped output — the
@@ -1928,7 +1937,8 @@ impl FontMetricsService {
         {
             let mut attrs = Attrs::new()
                 .family(Family::Name(synthetic))
-                .weight(Weight(desc.weight));
+                .weight(Weight(desc.weight))
+                .stretch(font_width_to_cosmic_stretch(desc.width));
             if let Some(style) = font_slant_to_cosmic_style(desc.slant) {
                 attrs = attrs.style(style);
             }
@@ -1939,7 +1949,8 @@ impl FontMetricsService {
                 pixel_size,
                 self.device_scale,
                 self.font_resolver.active_fontset_generation(),
-            );
+            )
+            .with_face_style(None, desc.slant, desc.width);
             self.shape_run_with_attrs(&text, key, AttrsOwned::new(&attrs), pixel_size)
         } else {
             self.shape_run(
@@ -3809,8 +3820,21 @@ impl FontMetricsService {
         text: &str,
         selection: RealizedFaceFontSelection<'_>,
     ) -> Vec<ShapedGlyph> {
+        self.shape_run_for_realized_face_with_px(text, selection)
+            .glyphs
+    }
+
+    fn shape_run_for_realized_face_with_px(
+        &mut self,
+        text: &str,
+        selection: RealizedFaceFontSelection<'_>,
+    ) -> ShapedRealizedRun {
+        let fallback_px = selection.font_size().max(1.0);
         if text.is_empty() {
-            return Vec::new();
+            return ShapedRealizedRun {
+                glyphs: Vec::new(),
+                shaped_px: fallback_px,
+            };
         }
 
         let representative = crate::composition::representative_char_for_cluster(text);
@@ -3826,25 +3850,31 @@ impl FontMetricsService {
             ),
         };
         let Some(materialized) = materialized else {
-            return self.shape_run(
-                text,
-                selection.family,
-                selection.weight,
-                selection.italic,
-                selection.font_size(),
-            );
+            return ShapedRealizedRun {
+                glyphs: self.shape_run(
+                    text,
+                    selection.family,
+                    selection.weight,
+                    selection.italic,
+                    selection.font_size(),
+                ),
+                shaped_px: fallback_px,
+            };
         };
         let Some(attrs) = self.build_attrs_for_materialized_font(&materialized) else {
             // Bitmap fonts cannot enter the outline shaper. The caller's
             // composition path handles simple bitmap copies separately; for
             // a complex run, retain the explicit primary-font fallback.
-            return self.shape_run(
-                text,
-                selection.family,
-                selection.weight,
-                selection.italic,
-                selection.font_size(),
-            );
+            return ShapedRealizedRun {
+                glyphs: self.shape_run(
+                    text,
+                    selection.family,
+                    selection.weight,
+                    selection.italic,
+                    selection.font_size(),
+                ),
+                shaped_px: fallback_px,
+            };
         };
         // Keyed by the materialized font, not the face. A fallback move that
         // selects a different font misses this cache. The face-keyed caches
@@ -3854,6 +3884,8 @@ impl FontMetricsService {
         // than the face's unrescaled request so `face-font-rescale-alist` and
         // fontset `:size` overrides apply identically to clusters and scalars.
         let shaped_px = materialized.font.pixel_size.max(1.0);
+        let materialized_width =
+            FontWidth::from_gnu_numeric(materialized.font.width).unwrap_or(selection.width);
         let key = MetricsCacheKey::new_at_fontset_generation(
             &materialized.font.identity.stable_key,
             materialized.font.weight,
@@ -3861,8 +3893,12 @@ impl FontMetricsService {
             shaped_px,
             self.device_scale,
             self.font_resolver.active_fontset_generation(),
-        );
-        self.shape_run_with_attrs(text, key, attrs, shaped_px)
+        )
+        .with_face_style(None, materialized.selector_slant, materialized_width);
+        ShapedRealizedRun {
+            glyphs: self.shape_run_with_attrs(text, key, attrs, shaped_px),
+            shaped_px,
+        }
     }
 
     fn shape_run_with_attrs(
@@ -4860,6 +4896,38 @@ impl FontMetricsService {
     /// shaping driver receives); the face's weight/slant are not part of
     /// that identity, so a synthetic bold/italic realized face would still
     /// measure its base face here.
+    /// Measure one character directly in an opened Lisp font object's exact
+    /// identity and opened pixel size (`font->driver->text_extents`, GNU
+    /// `font_fill_lglyph_metrics`).
+    ///
+    /// When the native identity probe succeeds, a missing glyph (`Ok([None])`)
+    /// returns `None` directly instead of re-resolving `ch` through a fontset
+    /// and measuring a different font. Only when the identity itself cannot be
+    /// opened by the platform probe (e.g., an unsupported target or synthetic
+    /// identity) does this fall back to face-style materialization.
+    pub fn gstring_glyph_metrics_for_opened_font(
+        &mut self,
+        desc: &neovm_core::emacs_core::font::FontObjectDescriptor,
+        ch: char,
+    ) -> Option<neomacs_font_materializer::GlyphTextMetrics> {
+        let opened_px = desc.pixel_size.get() as f32;
+        if let Ok(metrics) =
+            self.font_glyph_metrics_in_identity(&desc.identity, opened_px, &[u32::from(ch)])
+        {
+            return metrics.into_iter().next().flatten();
+        }
+        let selection = RealizedFaceFontSelection::new(
+            &desc.family,
+            desc.weight,
+            desc.slant.is_italic(),
+            opened_px,
+        )
+        .with_slant(desc.slant)
+        .with_width(desc.width)
+        .with_opened_font_object_px(OpenedPx::from_opened_font_object_px(desc.pixel_size.get()));
+        self.gstring_glyph_metrics_for_realized_face_char(ch, selection)
+    }
+
     pub fn gstring_glyph_metrics_for_realized_face_char(
         &mut self,
         ch: char,
@@ -5364,8 +5432,8 @@ impl FontMetricsService {
         // the color emoji font, CJK → covering font), so e.g. an emoji
         // keycap shapes to the emoji font's single color glyph instead of
         // the face font's digit + combining-keycap parts.
-        let shaped = self.shape_run_for_realized_face(text, selection);
-        if shaped.is_empty() {
+        let shaped_run = self.shape_run_for_realized_face_with_px(text, selection);
+        if shaped_run.glyphs.is_empty() {
             return (None, Vec::new());
         }
         let mut fonts: Vec<ResolvedFont> = Vec::new();
@@ -5377,11 +5445,9 @@ impl FontMetricsService {
                 None
             }
         });
-        let fallback_px = materialized
-            .as_ref()
-            .map_or_else(|| selection.font_size(), |m| m.font.pixel_size.max(1.0));
-        let mut glyphs = Vec::with_capacity(shaped.len());
-        for shaped_glyph in &shaped {
+        let fallback_px = shaped_run.shaped_px;
+        let mut glyphs = Vec::with_capacity(shaped_run.glyphs.len());
+        for shaped_glyph in &shaped_run.glyphs {
             let resolved_font_id = match by_fontdb.get(&shaped_glyph.font_id) {
                 Some(&id) => id,
                 None => {
@@ -7582,6 +7648,20 @@ fn font_slant_to_cosmic_style(slant: FontSlant) -> Option<Style> {
         FontSlant::Normal => None,
         FontSlant::Italic | FontSlant::ReverseItalic => Some(Style::Italic),
         FontSlant::Oblique | FontSlant::ReverseOblique => Some(Style::Oblique),
+    }
+}
+
+fn font_width_to_cosmic_stretch(width: FontWidth) -> cosmic_text::Stretch {
+    match width {
+        FontWidth::UltraCondensed => cosmic_text::Stretch::UltraCondensed,
+        FontWidth::ExtraCondensed => cosmic_text::Stretch::ExtraCondensed,
+        FontWidth::Condensed => cosmic_text::Stretch::Condensed,
+        FontWidth::SemiCondensed => cosmic_text::Stretch::SemiCondensed,
+        FontWidth::Normal => cosmic_text::Stretch::Normal,
+        FontWidth::SemiExpanded => cosmic_text::Stretch::SemiExpanded,
+        FontWidth::Expanded => cosmic_text::Stretch::Expanded,
+        FontWidth::ExtraExpanded => cosmic_text::Stretch::ExtraExpanded,
+        FontWidth::UltraExpanded => cosmic_text::Stretch::UltraExpanded,
     }
 }
 

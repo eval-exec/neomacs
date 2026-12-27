@@ -674,14 +674,16 @@ impl GnuFontPolicy {
     /// Character-independent spec constraints matching GNU `ftfont_spec_pattern`
     /// (`src/ftfont.c:713-799`, `:889-899`), `macfont_create_attributes_with_spec`
     /// (`src/macfont.m:1998-2021`), and `w32font_list_internal`
-    /// (`src/w32font.c:923-933`): reject unsupported legacy registries before
-    /// constructing coverage/language constraints, then apply legacy registry
-    /// uniquifiers or `:script` / `:otf` representative characters.
+    /// (`src/w32font.c:923-933`): reject unsupported legacy registries for the
+    /// active native backend before constructing coverage/language constraints,
+    /// then apply legacy registry uniquifiers or `:script` / `:otf`
+    /// representative characters.
     pub(super) fn constraints_for_fontset_spec(
         names: &FontPolicySpec<'_>,
+        backend: neomacs_display_protocol::font::FontBackendKind,
     ) -> FontsetSpecQueryPolicy {
         if let Some(registry) = names.registry.as_deref()
-            && !registry_supported_for_listing(registry)
+            && !registry_supported_for_backend(backend, registry)
         {
             return FontsetSpecQueryPolicy::UnsupportedRegistry;
         }
@@ -1067,12 +1069,98 @@ pub(crate) fn registry_hint(registry: &str) -> Option<&'static RegistryHint> {
         .find(|hint| wildcard_casefold_match(registry, hint.name))
 }
 
+/// GNU `w32font_list_internal` (`src/w32font.c:923-933`) + `x_to_w32_charset`
+/// (`src/w32font.c:1790-1825`) + `w32-charset-info-alist` (`lisp/w32-fns.el:240-286`).
+///
+/// Wildcards are stripped at `*` before looking up `w32-charset-info-alist`,
+/// `*-#nnn` numeric charset overrides are accepted, and `iso10646*`,
+/// `unicode-bmp`, `unicode-sip`, `unknown`, and `ascii-0` pass directly.
+fn w32_registry_supported_for_listing(registry: &str) -> bool {
+    let trimmed = registry.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.starts_with("*-#") {
+        return true;
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    if lowered.starts_with("iso10646")
+        || matches!(
+            lowered.as_str(),
+            "unicode-bmp" | "unicode-sip" | "unknown" | "ascii-0"
+        )
+    {
+        return true;
+    }
+    let prefix = lowered.split('*').next().unwrap_or("");
+    matches!(
+        prefix,
+        "iso8859-1"
+            | "iso8859-2"
+            | "iso8859-3"
+            | "iso8859-4"
+            | "iso8859-5"
+            | "iso8859-6"
+            | "iso8859-7"
+            | "iso8859-8"
+            | "iso8859-9"
+            | "iso8859-11"
+            | "iso8859-13"
+            | "iso8859-14"
+            | "iso8859-15"
+            | "iso8859-16"
+            | "jisx0201"
+            | "jisx0208"
+            | "jisx0201-latin"
+            | "jisx0201-katakana"
+            | "jisx0212"
+            | "jisx0208-sjis"
+            | "ksc5601.1987-0"
+            | "ksc5601.1989"
+            | "ksc5601.1992"
+            | "ksx1001"
+            | "big5"
+            | "big5-0"
+            | "gb2312.1980"
+            | "gb2312.1980-0"
+            | "gbk"
+            | "ms-symbol"
+            | "ms-oem"
+            | "ms-oemlatin"
+            | "koi8-r"
+            | "microsoft-cp1251"
+            | "windows-1251"
+            | "tis620-2533"
+            | "tis620-0"
+            | "windows-1258"
+            | "viscii"
+            | "mac-roman"
+    )
+}
+
 /// GNU `ftfont_spec_pattern` / `macfont_create_attributes_with_spec` accept
 /// Unicode registries (`ascii-0`, `iso10646-1`, `unicode-bmp`, downcased by
 /// `font-spec` and `fontset-spec`) and legacy charset patterns present in the
 /// driver's charset table (`fc_charset_table` / `cf_charset_table`).
 pub(crate) fn registry_supported_for_listing(registry: &str) -> bool {
     ftfont_registry_uses_unconstrained_charset(registry) || registry_hint(registry).is_some()
+}
+
+/// Backend-aware GNU registry acceptance for font listing and realized fontset
+/// resolution (`src/ftfont.c:713-725`, `src/macfont.m:1998-2010`,
+/// `src/w32font.c:923-933`).
+pub(crate) fn registry_supported_for_backend(
+    backend: neomacs_display_protocol::font::FontBackendKind,
+    registry: &str,
+) -> bool {
+    match backend {
+        neomacs_display_protocol::font::FontBackendKind::DirectWrite => {
+            w32_registry_supported_for_listing(registry)
+        }
+        neomacs_display_protocol::font::FontBackendKind::Fontconfig
+        | neomacs_display_protocol::font::FontBackendKind::CoreText
+        | _ => registry_supported_for_listing(registry),
+    }
 }
 
 pub(crate) fn registry_language(registry: &str) -> Option<&'static str> {

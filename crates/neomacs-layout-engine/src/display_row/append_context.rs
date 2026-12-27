@@ -1,5 +1,6 @@
 use crate::composition::{
-    base_width_cols, continues_cluster, continues_complex_run, last_text_cluster_tail_in_glyphs,
+    TextClusterTail, base_width_cols, continues_cluster, continues_complex_run,
+    last_text_cluster_tail_with_face_in_glyphs,
 };
 use crate::display_row::DisplayRowSourceRenderRequest;
 use crate::display_row::builder::{
@@ -473,12 +474,31 @@ impl DisplayRowTextNaturalAdvanceKind {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn for_tail(ch: char, tail: Option<(char, bool)>) -> Self {
         if ch == '\t' {
             Self::Tab
         } else if continues_cluster(ch, tail) {
             Self::ClusterContinuation
         } else if continues_complex_run(ch, tail) {
+            Self::ComplexRunMember
+        } else {
+            Self::for_face_columns(ch)
+        }
+    }
+
+    pub(crate) fn for_tail_with_face(
+        ch: char,
+        face_id: FaceId,
+        tail: Option<TextClusterTail>,
+    ) -> Self {
+        let char_tail = tail.map(TextClusterTail::char_tail);
+        if ch == '\t' {
+            Self::Tab
+        } else if continues_cluster(ch, char_tail) {
+            Self::ClusterContinuation
+        } else if tail.is_some_and(|t| t.face_id == face_id) && continues_complex_run(ch, char_tail)
+        {
             Self::ComplexRunMember
         } else {
             Self::for_face_columns(ch)
@@ -582,6 +602,7 @@ pub(crate) struct DisplayRowTextCharState {
 }
 
 impl DisplayRowTextCharState {
+    #[cfg(test)]
     pub(crate) fn for_tail(ch: char, tail: Option<(char, bool)>) -> Self {
         Self {
             ch,
@@ -589,8 +610,15 @@ impl DisplayRowTextCharState {
         }
     }
 
-    pub(crate) fn for_glyphs(ch: char, glyphs: &[Glyph]) -> Self {
-        Self::for_tail(ch, last_text_cluster_tail_in_glyphs(glyphs))
+    pub(crate) fn for_glyphs_with_face(ch: char, face_id: FaceId, glyphs: &[Glyph]) -> Self {
+        Self {
+            ch,
+            kind: DisplayRowTextNaturalAdvanceKind::for_tail_with_face(
+                ch,
+                face_id,
+                last_text_cluster_tail_with_face_in_glyphs(glyphs),
+            ),
+        }
     }
 
     pub(crate) fn independent(ch: char) -> Self {

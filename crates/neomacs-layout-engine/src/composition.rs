@@ -76,13 +76,40 @@ pub(crate) fn last_text_cluster_tail_in_row(row: &GlyphRow) -> Option<(char, boo
     last_text_cluster_tail_in_glyphs(area)
 }
 
-pub(crate) fn last_text_cluster_tail_in_glyphs(area: &[Glyph]) -> Option<(char, bool)> {
-    let glyph = area.iter().rev().find(|g| !g.padding)?;
-    match &glyph.glyph_type {
-        GlyphType::Char { ch } => Some((*ch, is_regional_indicator(*ch as u32))),
-        GlyphType::Composite { text } => text.chars().last().map(|ch| (ch, false)),
-        _ => None,
+/// Tail of the last non-padding text glyph in a row area, including its face
+/// so contextual-shaping runs split cleanly at face boundaries instead of
+/// absorbing a following letter's face into padding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextClusterTail {
+    pub(crate) ch: char,
+    pub(crate) is_lone_regional_indicator: bool,
+    pub(crate) face_id: neomacs_display_protocol::types::FaceId,
+}
+
+impl TextClusterTail {
+    pub(crate) fn char_tail(self) -> (char, bool) {
+        (self.ch, self.is_lone_regional_indicator)
     }
+}
+
+pub(crate) fn last_text_cluster_tail_with_face_in_glyphs(
+    area: &[Glyph],
+) -> Option<TextClusterTail> {
+    let glyph = area.iter().rev().find(|g| !g.padding)?;
+    let (ch, is_lone_regional_indicator) = match &glyph.glyph_type {
+        GlyphType::Char { ch } => (*ch, is_regional_indicator(*ch as u32)),
+        GlyphType::Composite { text } => (text.chars().last()?, false),
+        _ => return None,
+    };
+    Some(TextClusterTail {
+        ch,
+        is_lone_regional_indicator,
+        face_id: glyph.face_id,
+    })
+}
+
+pub(crate) fn last_text_cluster_tail_in_glyphs(area: &[Glyph]) -> Option<(char, bool)> {
+    last_text_cluster_tail_with_face_in_glyphs(area).map(TextClusterTail::char_tail)
 }
 
 /// A zero-width *composition joiner / selector*: a format character that the

@@ -7859,6 +7859,7 @@ struct RecordedShapeCall {
     family: String,
     weight: u16,
     style: cosmic_text::Style,
+    stretch: cosmic_text::Stretch,
     font_size: f32,
 }
 
@@ -7887,6 +7888,7 @@ impl crate::text_shaper::TextShaper for RecordingShapeCallShaper {
             family,
             weight: attrs.weight.0,
             style: attrs.style,
+            stretch: attrs.stretch,
             font_size,
         });
         Vec::new()
@@ -8018,7 +8020,7 @@ fn shape_gstring_through_font_preserves_opened_font_identity_weight_and_slant() 
         Value::keyword("slant"),
         Value::symbol("italic"),
         Value::keyword("width"),
-        Value::symbol("normal"),
+        Value::symbol("condensed"),
         Value::keyword("size"),
         Value::fixnum(18),
     ];
@@ -8059,5 +8061,59 @@ fn shape_gstring_through_font_preserves_opened_font_identity_weight_and_slant() 
     assert_eq!(call.family, expected_synthetic);
     assert_eq!(call.weight, 700);
     assert_eq!(call.style, cosmic_text::Style::Italic);
+    assert_eq!(call.stretch, cosmic_text::Stretch::Condensed);
     assert!((call.font_size - 18.0).abs() < 0.01);
+}
+
+#[test]
+fn gstring_glyph_metrics_for_opened_font_measures_exact_identity_without_fontset_fallback() {
+    use neovm_core::emacs_core::font::FontObjectDescriptor;
+    use std::num::NonZeroU32;
+
+    let mut svc = make_svc();
+    let materialized = svc
+        .materialized_font_for_face("JetBrains Mono", 400, false, 14.0)
+        .expect("fixture JetBrains Mono font");
+    let desc = FontObjectDescriptor {
+        family: materialized.font.family.clone(),
+        weight: 400,
+        slant: FontSlant::Normal,
+        width: FontWidth::Normal,
+        pixel_size: NonZeroU32::new(14).unwrap(),
+        identity: materialized.font.identity.clone(),
+    };
+
+    let ascii = svc
+        .gstring_glyph_metrics_for_opened_font(&desc, 'A')
+        .expect("opened JetBrains Mono covers ASCII 'A'");
+    assert_ne!(ascii.code, 0);
+    assert!(ascii.extents.advance_px > 0.0);
+
+    // JetBrains Mono does not cover Devanagari U+0915 ('क'). Measuring in the
+    // opened font's exact identity must report None instead of falling back
+    // through fontset-default to Noto Sans Devanagari.
+    assert!(
+        svc.gstring_glyph_metrics_for_opened_font(&desc, 'क')
+            .is_none(),
+        "opened font text_extents must not fall back to a different fontset font"
+    );
+}
+
+#[test]
+fn shape_run_for_realized_face_with_px_tracks_actual_shaping_size() {
+    let mut svc = make_svc();
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 13.0);
+    let outline_run = svc.shape_run_for_realized_face_with_px("AV", selection);
+    assert!((outline_run.shaped_px - 13.0).abs() < 0.01);
+
+    // When no font can be materialized for the primary face, fallback shaping
+    // runs at `selection.font_size()` and reports that exact size.
+    let mut svc_no_primary = make_svc();
+    svc_no_primary
+        .font_resolver
+        .replace_backend(Box::new(NoCandidateFontBackend));
+    let missing_sel =
+        RealizedFaceFontSelection::new("NonexistentFamilyForShapePxTest", 400, false, 15.0);
+    let fallback_run = svc_no_primary.shape_run_for_realized_face_with_px("AV", missing_sel);
+    assert!((fallback_run.shaped_px - 15.0).abs() < 0.01);
 }
