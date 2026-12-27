@@ -371,3 +371,85 @@ fn oracle_x_gtk_stock_map_is_bound_at_startup() {
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `system-configuration-options` is `EMACS_CONFIG_OPTIONS`
+/// (`src/emacs.c:3522-3524`, `configure.ac:7217-7218`).  The attested
+/// linux-gtk3 oracle records `--with-x-toolkit=gtk3`.
+#[test]
+fn oracle_system_configuration_options_includes_gtk3_toolkit() {
+    let form = r#"(and (string-match-p "--with-x-toolkit=gtk3"
+                          system-configuration-options)
+      t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `emacs-version` (`lisp/version.el:115-127`) appends the GTK
+/// toolkit and Cairo versions when those features are present.
+#[test]
+fn oracle_emacs_version_reports_gtk_and_cairo() {
+    let form = r#"(list (and (string-match-p "GTK\\+" (emacs-version)) t)
+      (and (string-match-p "cairo" (emacs-version)) t))"#;
+    let expect = expect_test::expect![[r#""OK (t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/version.el:79-84` sets `emacs-build-time` from
+/// `current-time` when `emacs-build-system` is available.
+#[test]
+fn oracle_emacs_build_time_is_a_time_value() {
+    let form = r#"(consp emacs-build-time)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/version.el:73-77` sets `emacs-build-system` to
+/// `(system-name)` on a non-Android build.
+#[test]
+fn oracle_emacs_build_system_is_a_string() {
+    let form = r#"(stringp emacs-build-system)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `preloaded-file-list` records files loaded while dumping
+/// (`src/lread.c:5768-5770`).  `lisp/loadup.el:304-309` loads
+/// `x-dnd` and `term/x-win` on an X build.
+#[test]
+fn oracle_preloaded_file_list_includes_x_win_and_x_dnd() {
+    let form = r#"(list (and (member "term/x-win" preloaded-file-list) t)
+      (and (member "x-dnd" preloaded-file-list) t))"#;
+    let expect = expect_test::expect![[r#""OK (t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:114` defines `x-dnd-use-offix-drop` as `files`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_use_offix_drop_defaults_to_files() {
+    let form = r#"(list (boundp 'x-dnd-use-offix-drop)
+      (and (boundp 'x-dnd-use-offix-drop) x-dnd-use-offix-drop))"#;
+    let expect = expect_test::expect![[r#""OK (t files)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:130` defines `x-dnd-direct-save-function` as
+/// `x-dnd-save-direct`.  `lisp/loadup.el:304-309` loads `x-dnd` on
+/// an X build.
+#[test]
+fn oracle_x_dnd_direct_save_function_defaults_to_x_dnd_save_direct() {
+    let form = r#"(list (boundp 'x-dnd-direct-save-function)
+      (and (boundp 'x-dnd-direct-save-function)
+           x-dnd-direct-save-function))"#;
+    let expect = expect_test::expect![[r#""OK (t x-dnd-save-direct)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1176` defines `x-clipboard-yank`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_clipboard_yank_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-clipboard-yank)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
