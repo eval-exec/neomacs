@@ -130,32 +130,54 @@ or the network.  Its GNU result is UNATTESTED.
 
 ### 3. Minibuffer
 
-- **record-window-buffer, minibuf.c:692** (INLINE). [b10]  read_minibuf
+- Fixed: **record-window-buffer, minibuf.c:692**. [b10]  read_minibuf
   records the minibuffer window's previous buffer.
-  - Calls in one `read-from-minibuffer`: GNU 1, Neomacs 0.
-- **activate-input-method, minibuf.c:899** (MISSING). [b11]
-  INHERIT-INPUT-METHOD is ignored.
-  - GNU: `("probe-im")`.  Neomacs: `nil`.
-- **add-to-history, minibuf.c:974** (CONDITION). [b13]  GNU calls it even for
-  HIST=t, and passes the same string object it returns.  Neomacs also falls
-  back silently when the function is unbound.
-  - GNU: `((probe-h t) t)`.  Neomacs: `((probe-h minibuffer-history) nil)`.
-- **minibuffer-inactive-mode, minibuf.c:1019** (MISSING). [b14, b14b]
+  - Calls in one `read-from-minibuffer`: GNU 1, that build 0.
+  - Now read_minibuf calls the cell on the minibuffer window before it
+    activates that window.
+- Fixed: **activate-input-method, minibuf.c:899**. [b11]  That build
+  ignored INHERIT-INPUT-METHOD.
+  - GNU: `("probe-im")`.  That build: `nil`.
+  - Now the caller's `current-input-method` is taken before the minibuffer
+    buffer is current, and passed to the cell when it is a string and the
+    function is bound.
+- Fixed: **add-to-history, minibuf.c:974**. [b13]  That build skipped the
+  call for HIST=t, passed a copy of the string, and fell back silently when
+  the function was unbound.
+  - GNU: `((probe-h t) t)`.  That build: `((probe-h minibuffer-history)
+    nil)`.
+  - Now the cell is called with HISTVAR as given and the string the read
+    returns, with no `fboundp` check.
+- Fixed: **minibuffer-inactive-mode, minibuf.c:1019**. [b14, b14b]
   set_minibuffer_mode puts ` *Minibuf-0*` in this mode at startup, and
   read_minibuf calls it again (minibuf.c:823) before each read.  The exit
-  call (minibuf.c:1220) is ported.
+  call (minibuf.c:1220) was already ported.
   - Startup major mode of ` *Minibuf-0*`: GNU `minibuffer-inactive-mode`,
-    Neomacs `fundamental-mode`.
+    that build `fundamental-mode`.
   - `(minibuffer-depth)` and buffer at each call during one
     `read-from-minibuffer`: GNU `((1 " *Minibuf-0*") (0 " *Minibuf-1*"))`,
-    Neomacs `((0 " *Minibuf-1*"))`.
-- **format-prompt, minibuf.c:1565** (INLINE). [b15]  `read-buffer` builds its
-  prompt in Rust.  It also uses HIST nil instead of `buffer-name-history`.
-  - GNU: `((("B" "*scratch*")) ("*scratch*"))`.  Neomacs: `(nil nil)`.
-- Related, through the same command-loop entry: **help-form-show,
-  keyboard.c:3397** (MISSING). [a12]
+    that build `((0 " *Minibuf-1*"))`.
+  - Now startup runs `set_initial_minibuffer_mode` before the first
+    `recursive-edit`, and read_minibuf resets ` *Minibuf-0*` once the new
+    depth is entered.
+- Fixed: **format-prompt, minibuf.c:1565**. [b15]  That build built the
+  `read-buffer` prompt in Rust, used the head of a list default as the
+  default, and used HIST nil instead of `buffer-name-history`.
+  - GNU: `((("B" "*scratch*")) ("*scratch*"))`.  That build: `(nil nil)`.
+  - Now `read-buffer` calls the `format-prompt` cell with the prompt minus
+    its colon and the default (the car of a list), and completes with
+    `buffer-name-history` and the whole default.
+- Fixed, through the same command-loop entry: **help-form-show,
+  keyboard.c:3397**. [a12]
   - `(read-char)` with `help-form` set and `help-char` unread.
-    GNU: `(97 (shown))`.  Neomacs: `(8 nil)`.
+    GNU: `(97 (shown))`.  That build: `(8 nil)`.
+  - Now `read_char`'s help step runs for `read-char`, `read-event`,
+    `read-char-exclusive` and `read-key-sequence`.  It saves the window
+    configuration, calls the cell, reads the next event, and restores the
+    configuration unless a mouse click came while the help was up.
+- The oracle tests are in
+  `crates/neovm-oracle-tests/src/minibuffer_calls_into_lisp.rs` and
+  `crates/neovm-oracle-tests/src/read_char_help_form.rs`.
 
 ### 4. Buffers
 

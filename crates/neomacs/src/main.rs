@@ -5355,6 +5355,18 @@ fn raw_dump_loadup_invocation(
     )
 }
 
+/// GNU `main`'s last steps before its first `Frecursive_edit`
+/// (src/emacs.c:2618-2636): run `after-pdump-load-hook`, then
+/// `set_initial_minibuffer_mode`, which puts ` *Minibuf-0*` in
+/// `minibuffer-inactive-mode`.  Every startup path calls this right before
+/// `recursive_edit`.
+fn prepare_first_recursive_edit(evaluator: &mut Context) {
+    neovm_core::emacs_core::load::maybe_run_after_pdump_load_hook(evaluator);
+    if let Err(flow) = neovm_core::emacs_core::minibuffer::set_initial_minibuffer_mode(evaluator) {
+        tracing::warn!("set_initial_minibuffer_mode signalled: {flow:?}");
+    }
+}
+
 fn load_neomacs_gui_term_layer(evaluator: &mut Context) {
     if evaluator
         .eval_str("(featurep 'neo-win)")
@@ -6709,7 +6721,7 @@ fn run_gui_evaluator_worker(
     // dispatch, and before `after-pdump-load-hook`: the marks trust the
     // manifest's per-name hashes, which describe the image as dumped.
     maybe_prepopulate_aot(mode, &evaluator);
-    neovm_core::emacs_core::load::maybe_run_after_pdump_load_hook(&mut evaluator);
+    prepare_first_recursive_edit(&mut evaluator);
     tracing::info!("Entering GNU command loop on GUI evaluator worker...");
     mark_jit_command_loop_entry();
     let exit_status = neovm_core::emacs_core::keyboard::recursive_edit(&mut evaluator);
@@ -7639,7 +7651,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // R2-C3: native-from-call-1 — mark the AOT preload members before first
     // dispatch, and before `after-pdump-load-hook` (see above).
     maybe_prepopulate_aot(mode, &evaluator);
-    neovm_core::emacs_core::load::maybe_run_after_pdump_load_hook(&mut evaluator);
+    prepare_first_recursive_edit(&mut evaluator);
     tracing::info!("Entering GNU command loop (recursive-edit)...");
     mark_jit_command_loop_entry();
     let exit_status = neovm_core::emacs_core::keyboard::recursive_edit(&mut evaluator);
@@ -8022,7 +8034,7 @@ fn run_tty_batch_evaluator_inner(
 
     // 9. Enter GNU's outer command loop (`recursive-edit`).
     maybe_prepopulate_aot(mode, &evaluator);
-    neovm_core::emacs_core::load::maybe_run_after_pdump_load_hook(&mut evaluator);
+    prepare_first_recursive_edit(&mut evaluator);
     tracing::info!("Entering GNU command loop (recursive-edit)...");
     mark_jit_command_loop_entry();
     let exit_status = neovm_core::emacs_core::keyboard::recursive_edit(&mut evaluator);

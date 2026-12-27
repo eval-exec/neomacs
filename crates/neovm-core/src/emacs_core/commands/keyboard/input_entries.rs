@@ -321,18 +321,18 @@ pub(crate) fn builtin_read_char_in_runtime(
     expect_optional_prompt_string(args)?;
     let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
 
-    if let Some(event) = runtime.peek_unread_command_event() {
+    if let Some(event) = runtime.pop_unread_command_event() {
+        let event = runtime.read_char_help_form(event, tty_input_decoding_from_read_args(args))?;
         if let Some(n) = event_to_int(&event) {
-            let event = runtime
-                .pop_unread_command_event()
-                .expect("peeked unread event should still be present");
             if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
                 runtime.set_read_command_keys(vec![event]);
             }
             return Ok(Some(Value::fixnum(n)));
         }
+        // GNU `read_filtered_event` (src/keyboard.c:10670) puts a
+        // non-character back as the whole of `unread-command-events`.  The
+        // pop above already recorded it as input.
         runtime.replace_unread_command_event_with_singleton(event);
-        runtime.record_input_event(event);
         return Err(non_character_input_event_error());
     }
 
@@ -698,6 +698,7 @@ pub(crate) fn builtin_read_event_in_runtime(
     let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
 
     if let Some(event) = runtime.pop_unread_command_event() {
+        let event = runtime.read_char_help_form(event, tty_input_decoding_from_read_args(args))?;
         if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
             runtime.set_read_command_keys(vec![event]);
         }
@@ -727,6 +728,7 @@ pub(crate) fn builtin_read_char_exclusive_in_runtime(
     let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
 
     while let Some(event) = runtime.pop_unread_command_event() {
+        let event = runtime.read_char_help_form(event, tty_input_decoding_from_read_args(args))?;
         if let Some(n) = event_to_int(&event) {
             if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
                 runtime.set_read_command_keys(vec![event]);

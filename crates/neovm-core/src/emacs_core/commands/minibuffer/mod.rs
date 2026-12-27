@@ -32,6 +32,7 @@ mod redisplay;
 mod window_state;
 
 pub(crate) use read_entries::*;
+pub use window_state::set_initial_minibuffer_mode;
 pub(crate) use window_state::*;
 
 use super::error::{EvalResult, Flow, signal};
@@ -58,15 +59,16 @@ fn normalize_symbol_reader_default(default: Value) -> Value {
     }
 }
 
+/// GNU `Fread_buffer` (minibuf.c:1536-1537): a buffer DEF becomes its name.
+/// Any other DEF, a list included, is passed on unchanged.
 fn normalize_buffer_reader_default(buffers: &BufferManager, default: Value) -> Value {
-    let first = first_default_value(default);
-    match first.kind() {
-        ValueKind::Veclike(VecLikeType::Buffer) => first
+    match default.kind() {
+        ValueKind::Veclike(VecLikeType::Buffer) => default
             .as_buffer_id()
             .and_then(|id| buffers.get(id))
             .map(|buffer| buffer.name_value())
-            .unwrap_or(first),
-        _ => first,
+            .unwrap_or(default),
+        _ => default,
     }
 }
 
@@ -88,74 +90,6 @@ fn prompt_lisp_from_bytes(bytes: Vec<u8>, multibyte: bool) -> LispString {
     } else {
         LispString::from_unibyte(bytes)
     }
-}
-
-/// Substitute `%s` (with DEFAULT) and `%%` (with `%`) in the
-/// `minibuffer-default-prompt-format` string, over raw Emacs bytes so eight-bit
-/// content in the default survives faithfully. `%s`/`%%` are ASCII, so matching
-/// on bytes is safe even when the format string is multibyte.
-fn format_default_prompt(format: &LispString, default: &LispString) -> LispString {
-    let bytes = format.as_bytes();
-    let fmt_multibyte = format.is_multibyte();
-    let mut result = prompt_lisp_from_bytes(Vec::new(), false);
-    let mut literal: Vec<u8> = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 1 < bytes.len() {
-            match bytes[i + 1] {
-                b's' => {
-                    if !literal.is_empty() {
-                        result = result.concat(&prompt_lisp_from_bytes(
-                            std::mem::take(&mut literal),
-                            fmt_multibyte,
-                        ));
-                    }
-                    result = result.concat(default);
-                    i += 2;
-                    continue;
-                }
-                b'%' => {
-                    literal.push(b'%');
-                    i += 2;
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        literal.push(bytes[i]);
-        i += 1;
-    }
-    if !literal.is_empty() {
-        result = result.concat(&prompt_lisp_from_bytes(literal, fmt_multibyte));
-    }
-    result
-}
-
-fn read_buffer_prompt(
-    vars: VariableView<'_>,
-    buf: Option<&crate::buffer::Buffer>,
-    raw_prompt: Value,
-    default: Value,
-) -> Value {
-    if default.is_nil() {
-        return raw_prompt;
-    }
-    let Some(prompt) = raw_prompt.as_lisp_string() else {
-        return raw_prompt;
-    };
-    let prompt_base = strip_read_buffer_prompt_suffix(prompt.as_bytes());
-    let mut formatted = prompt_lisp_from_bytes(prompt_base.to_vec(), prompt.is_multibyte());
-    if let Some(default_text) = default.as_lisp_string()
-        && !default_text.as_bytes().is_empty()
-    {
-        let default_prompt_format = vars
-            .value_in_buffer(buf, intern("minibuffer-default-prompt-format"))
-            .and_then(|value| value.as_lisp_string().cloned())
-            .unwrap_or_else(|| LispString::from_unibyte(b" (default %s)".to_vec()));
-        formatted = formatted.concat(&format_default_prompt(&default_prompt_format, default_text));
-    }
-    formatted = formatted.concat(&LispString::from_unibyte(b": ".to_vec()));
-    Value::heap_string(formatted)
 }
 
 // ---------------------------------------------------------------------------
@@ -338,9 +272,9 @@ pub(crate) enum ReadBufferPlan {
         function: Value,
         arguments: Vec<Value>,
     },
-    Complete {
-        arguments: [Value; 7],
-    },
+    /// `completing-read` over `internal-complete-buffer`; DEFAULT is DEF
+    /// after the buffer-to-name conversion.
+    Complete { default: Value },
 }
 
 fn plan_read_buffer(eval: &mut super::eval::Context, args: &[Value]) -> ReadBufferPlan {
@@ -363,9 +297,7 @@ fn plan_read_buffer(eval: &mut super::eval::Context, args: &[Value]) -> ReadBuff
             arguments,
         }
     } else {
-        ReadBufferPlan::Complete {
-            arguments: read_buffer_completing_args(eval.variables(), eval.buffer_manager(), args),
-        }
+        ReadBufferPlan::Complete { default }
     }
 }
 
@@ -390,7 +322,8 @@ fn execute_read_buffer_plan(
             function,
             arguments,
         } => eval.funcall_general(function, arguments),
-        ReadBufferPlan::Complete { arguments } => complete(eval, &arguments),
+        ReadBufferPlan::Complete { default } => read_buffer_completing_args(eval, args, default)
+            .and_then(|arguments| complete(eval, &arguments)),
     };
     eval.unbind_to_with_result(specpdl_count, result)
 }
@@ -417,34 +350,42 @@ pub(crate) fn builtin_read_buffer_in_runtime(
     Ok(())
 }
 
+/// GNU `Fread_buffer`'s completion branch (minibuf.c:1541-1569).  With a
+/// non-nil DEFAULT the prompt loses a trailing ": ", ":" or " " and is
+/// rebuilt by `format-prompt`, called through its function cell with
+/// DEFAULT's car when it is a list.  The read is
+/// `(completing-read PROMPT 'internal-complete-buffer PREDICATE
+/// REQUIRE-MATCH nil 'buffer-name-history DEFAULT nil)`.
 pub(crate) fn read_buffer_completing_args(
-    vars: VariableView<'_>,
-    buffers: &BufferManager,
+    eval: &mut super::eval::Context,
     args: &[Value],
-) -> [Value; 7] {
-    let default =
-        normalize_buffer_reader_default(buffers, args.get(1).copied().unwrap_or(Value::NIL));
-    let prompt = read_buffer_prompt(vars, buffers.current_buffer(), args[0], default);
+    default: Value,
+) -> Result<[Value; 8], Flow> {
+    let mut prompt = args[0];
+    if !default.is_nil() {
+        if let Some(text) = prompt.as_lisp_string() {
+            let stripped = strip_read_buffer_prompt_suffix(text.as_bytes()).to_vec();
+            prompt = Value::heap_string(prompt_lisp_from_bytes(stripped, text.is_multibyte()));
+        }
+        let shown = if default.is_cons() {
+            default.cons_car()
+        } else {
+            default
+        };
+        prompt = eval.apply(Value::symbol("format-prompt"), vec![prompt, shown])?;
+    }
     let require_match = args.get(2).copied().unwrap_or(Value::NIL);
     let predicate = args.get(3).copied().unwrap_or(Value::NIL);
-
-    let buf_ids = buffers.buffer_list();
-    let buffer_names: Vec<Value> = buf_ids
-        .iter()
-        .filter_map(|id| buffers.get(*id))
-        .map(|b| b.name_value())
-        .collect();
-    let collection = Value::list(buffer_names);
-
-    [
+    Ok([
         prompt,
-        collection,
+        Value::symbol("internal-complete-buffer"),
         predicate,
         require_match,
         Value::NIL,
-        Value::NIL,
+        Value::symbol("buffer-name-history"),
         default,
-    ]
+        Value::NIL,
+    ])
 }
 
 /// `(read-command PROMPT &optional DEFAULT)`

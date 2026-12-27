@@ -320,7 +320,12 @@ fn vm_call_interactively_handles_prompt_driven_batch_specs_on_shared_runtime() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         vm_eval_with_init_str(
-            r#"(list
+            r#"(progn
+               ;; GNU defines `format-prompt' in minibuffer.el, which this
+               ;; runtime does not load; `read-buffer' calls it through the
+               ;; cell (minibuf.c:1565).
+               (fset 'format-prompt (lambda (prompt default &rest _) (concat prompt ": ")))
+               (list
                  (let ((unread-command-events (list 97)))
                    (call-interactively '(lambda (x) (interactive "cChar: ") x)))
                  (condition-case err
@@ -367,7 +372,7 @@ fn vm_call_interactively_handles_prompt_driven_batch_specs_on_shared_runtime() {
                    (error (car err)))
                  (condition-case err
                      (call-interactively '(lambda (x) (interactive "vVariable: ") x))
-                   (error (car err))))"#,
+                   (error (car err)))))"#,
             |eval| {
                 // GNU defines `read-file-name' in minibuffer.el, outside this
                 // harness; its batch behaviour is `completing-read' -> EOF.

@@ -1740,6 +1740,23 @@ pub enum NativeUnwindAction {
     /// (src/window.c:3767): `Fselect_window (WINDOW, Qt)` if WINDOW is
     /// still live.
     SelectWindowNorecord { window: Value },
+    /// GNU `read_char_help_form_unwind` (src/keyboard.c:2304-2311): restore
+    /// the window configuration `read_char` saved before `help-form-show`,
+    /// unless a mouse click while the help was up cleared it
+    /// (keyboard.c:3405-3406).
+    HelpFormWindows { saved: HelpFormSavedWindows },
+}
+
+/// The window configuration one `help-form-show` call saved, GNU's car of
+/// `help_form_saved_window_configs` (src/keyboard.c:3393-3395).
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub enum HelpFormSavedWindows {
+    /// `Fset_window_configuration (CONFIG, Qnil, Qnil)` when the help ends.
+    Restore(super::builtins::SavedWindowConfiguration),
+    /// A mouse click arrived while the help was shown, so its window layout
+    /// stays (`XSETCAR (help_form_saved_window_configs, Qnil)`).
+    Keep,
 }
 
 impl NativeUnwindAction {
@@ -1759,6 +1776,10 @@ impl NativeUnwindAction {
             Self::KeyboardBinding(binding) => visit(binding.old_value),
             Self::RestoreBuffer { buffer } => visit(*buffer),
             Self::SelectWindowNorecord { window } => visit(*window),
+            Self::HelpFormWindows { saved } => match saved {
+                HelpFormSavedWindows::Restore(configuration) => visit(configuration.trace_value()),
+                HelpFormSavedWindows::Keep => {}
+            },
         }
     }
 
@@ -1807,6 +1828,12 @@ impl NativeUnwindAction {
                 neovm_edit::emacs_core::buffer::builtin_set_buffer_1(context, buffer)
             }
             Self::SelectWindowNorecord { window } => context.select_window_norecord(window),
+            Self::HelpFormWindows { saved } => match saved {
+                HelpFormSavedWindows::Restore(configuration) => {
+                    configuration.restore(context, Default::default())
+                }
+                HelpFormSavedWindows::Keep => Ok(Value::NIL),
+            },
         };
         context.restore_vm_roots(root_scope);
         result

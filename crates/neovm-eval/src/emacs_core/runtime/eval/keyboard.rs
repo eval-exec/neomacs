@@ -6338,6 +6338,31 @@ impl crate::emacs_core::eval::Context {
                     }
                 }
 
+                // GNU `read_char` handles a help character before
+                // `read_key_sequence` sees it (src/keyboard.c:3385-3420): it is
+                // `last-input-event` while `help-form-show` runs, and the event
+                // read after the help, already recorded by that read, takes
+                // its place in the sequence.
+                let input_history = if self.help_form_takes_event(&emacs_event) {
+                    self.record_key_sequence_last_input_event(
+                        emacs_event,
+                        read_event.input_history,
+                    );
+                    match self
+                        .read_char_help_form(emacs_event, TtyInputDecoding::KeyboardCodingSystem)
+                    {
+                        Ok(event) => emacs_event = event,
+                        Err(err) => {
+                            self.restore_delayed_selection_event(&mut delayed_selection_event);
+                            self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
+                            return Err(err);
+                        }
+                    }
+                    InputHistoryRecording::AlreadyRecorded
+                } else {
+                    read_event.input_history
+                };
+
                 // Timers/process filters can display another buffer during
                 // the input wait while restoring the previously current one.
                 // GNU reconciles it at the first event, before consulting maps
@@ -6356,17 +6381,7 @@ impl crate::emacs_core::eval::Context {
                 }
                 self.push_key_sequence_input_event(emacs_event);
 
-                // GNU `read_char` updates `last-input-event` for every accepted
-                // event before keymap lookup, including keyboard-macro events.
-                // The recording layer independently suppresses macro playback
-                // from recent-keys and the non-macro input counter.
-                match read_event.input_history {
-                    InputHistoryRecording::AfterInputMethod => self.record_input_event(emacs_event),
-                    InputHistoryRecording::BeforeInputMethod
-                    | InputHistoryRecording::AlreadyRecorded => {
-                        self.assign_by_id(LAST_INPUT_EVENT.id(), emacs_event);
-                    }
-                }
+                self.record_key_sequence_last_input_event(emacs_event, input_history);
 
                 tracing::debug!(
                     "read_key_sequence: event={} starting translation",
@@ -9005,8 +9020,114 @@ impl crate::emacs_core::eval::Context {
             if this.is_inhibit_quit_live() && this.event_is_quit_char(&read_event.event) {
                 this.clear_quit_flag_after_read_char_under_inhibit_quit();
             }
-            Ok(Some(read_event.event))
+            this.read_char_help_form(read_event.event, tty_input_decoding)
+                .map(Some)
         })
+    }
+
+    /// GNU `read_char` updates `last-input-event` for every accepted event
+    /// before keymap lookup, including keyboard-macro events.  The recording
+    /// layer independently suppresses macro playback from recent-keys and
+    /// the non-macro input counter.
+    fn record_key_sequence_last_input_event(
+        &mut self,
+        event: Value,
+        input_history: InputHistoryRecording,
+    ) {
+        match input_history {
+            InputHistoryRecording::AfterInputMethod => self.record_input_event(event),
+            InputHistoryRecording::BeforeInputMethod | InputHistoryRecording::AlreadyRecorded => {
+                self.assign_by_id(LAST_INPUT_EVENT.id(), event);
+            }
+        }
+    }
+
+    /// Whether `read_char` shows the help for EVENT: GNU's
+    /// `!NILP (Vhelp_form) && help_char_p (c)` (src/keyboard.c:3389).
+    fn help_form_takes_event(&self, event: &Value) -> bool {
+        self.visible_variable_value_or_nil("help-form").is_truthy()
+            && self.event_matches_help_char(event)
+    }
+
+    /// GNU `read_char`'s help-character step (src/keyboard.c:3388-3420),
+    /// run once EVENT is `last-input-event`.  For a help character with
+    /// `help-form` non-nil, save the selected frame's window configuration,
+    /// call `help-form-show` through its function cell, and read the next
+    /// event in its place; when the help ends, restore the configuration
+    /// unless a mouse click came meanwhile.  A space after the help is
+    /// dismissed and one more event is read.  Any other EVENT is returned
+    /// unchanged.
+    pub(crate) fn read_char_help_form(
+        &mut self,
+        event: Value,
+        tty_input_decoding: TtyInputDecoding,
+    ) -> Result<Value, neovm_value::error::Flow> {
+        if !self.help_form_takes_event(&event) {
+            return Ok(event);
+        }
+        let count = self.specpdl().len();
+        let configuration =
+            crate::emacs_core::builtins::SavedWindowConfiguration::capture(self, Value::NIL)?;
+        let unwind = self.record_native_unwind(super::NativeUnwindAction::HelpFormWindows {
+            saved: super::HelpFormSavedWindows::Restore(configuration),
+        });
+        let shown = self
+            .apply(Value::symbol("help-form-show"), Vec::new())
+            .and_then(|_| {
+                self.cancel_key_echo_state();
+                loop {
+                    let next = self.read_char_after_help(tty_input_decoding)?;
+                    if self.event_head_is_mouse_click(&next)
+                        && let Some(super::NativeUnwindAction::HelpFormWindows { saved }) =
+                            self.native_unwind_action_mut(unwind)
+                    {
+                        *saved = super::HelpFormSavedWindows::Keep;
+                    }
+                    if !next.is_buffer() {
+                        break Ok(next);
+                    }
+                }
+            });
+        let next = self.unbind_to_with_result(count, shown)?;
+        self.redisplay()?;
+        if next != Value::fixnum(i64::from(b' ')) {
+            return Ok(next);
+        }
+        self.cancel_key_echo_state();
+        loop {
+            let next = self.read_char_after_help(tty_input_decoding)?;
+            if !next.is_buffer() {
+                return Ok(next);
+            }
+        }
+    }
+
+    /// GNU's `read_char (0, Qnil, Qnil, 0, NULL)` inside the help step: no
+    /// timeout, so the read only ends with an event.
+    fn read_char_after_help(
+        &mut self,
+        tty_input_decoding: TtyInputDecoding,
+    ) -> Result<Value, neovm_value::error::Flow> {
+        Ok(self
+            .read_char_with_timeout_decoding(None, tty_input_decoding)?
+            .unwrap_or(Value::NIL))
+    }
+
+    /// GNU `EVENT_HAS_PARAMETERS (c) && EQ (EVENT_HEAD_KIND (EVENT_HEAD (c)),
+    /// Qmouse_click)` (src/keyboard.c:3404-3405).
+    fn event_head_is_mouse_click(&self, event: &Value) -> bool {
+        if !event.is_cons() {
+            return false;
+        }
+        let mode = self.symbol_mode();
+        mode.unwrap(event.cons_car())
+            .as_symbol_name(mode)
+            .and_then(|name| {
+                self.obarray()
+                    .get_property_id(intern(name), intern("event-kind"))
+            })
+            .and_then(|kind| kind.as_symbol_name(mode))
+            .is_some_and(|kind| kind == EventHeadKind::MouseClick.symbol_name())
     }
 
     #[doc(hidden)]

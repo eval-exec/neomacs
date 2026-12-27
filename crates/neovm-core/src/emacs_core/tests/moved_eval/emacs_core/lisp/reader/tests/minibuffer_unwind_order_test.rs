@@ -92,8 +92,11 @@ fn exercise_reader(restore_windows: bool, throw_inactive: bool, record_active: b
         Value::bool(restore_windows),
     );
     if throw_inactive {
+        // GNU also calls `minibuffer-inactive-mode' on entry, in
+        // ` *Minibuf-0*' at the new depth (minibuf.c:822-823).  Throw only
+        // from the exit call, at depth 0, which this test is about.
         eval.eval_str(
-            "(fset 'minibuffer-inactive-mode (lambda () (throw 'd5-mini-inactive 'interrupted)))",
+            "(fset 'minibuffer-inactive-mode (lambda () (if (= (minibuffer-depth) 0) (throw 'd5-mini-inactive 'interrupted))))",
         )
         .expect("inactive-mode transfer");
     }

@@ -471,6 +471,40 @@ pub(crate) fn install_minibuffer_ambient_directory_in_state(
     }
 }
 
+/// GNU `set_minibuffer_mode (BUF, 0)` (minibuf.c:1005-1024): with BUF
+/// current, call `minibuffer-inactive-mode` through its cell when it is
+/// fbound, else `kill-all-local-variables`, then make the previous buffer
+/// current again, on every exit path.
+pub(crate) fn set_inactive_minibuffer_mode(
+    eval: &mut crate::emacs_core::eval::Context,
+    buffer: crate::buffer::BufferId,
+) -> EvalResult {
+    let count = eval.specpdl().len();
+    if let Some(current) = eval.edit.buffers.current_buffer_id() {
+        let _ =
+            eval.record_native_unwind(crate::emacs_core::eval::NativeUnwindAction::RestoreBuffer {
+                buffer: Value::make_buffer(current),
+            });
+    }
+    let _ =
+        eval.select_current_buffer(buffer, crate::emacs_core::eval::BufferRecording::Unrecorded);
+    let result = if eval.obarray().fboundp("minibuffer-inactive-mode") {
+        eval.apply0(Value::symbol("minibuffer-inactive-mode"))
+    } else {
+        eval.apply(Value::symbol("kill-all-local-variables"), Vec::new())
+    };
+    eval.unbind_to_with_result(count, result)
+}
+
+/// GNU `set_initial_minibuffer_mode` (minibuf.c:2248-2252), which `main`
+/// calls right before the first `Frecursive_edit` (emacs.c:2635):
+/// ` *Minibuf-0*` is obtained the way `get_minibuffer (0)` obtains it and put
+/// in `minibuffer-inactive-mode`.
+pub fn set_initial_minibuffer_mode(eval: &mut crate::emacs_core::eval::Context) -> EvalResult {
+    let minibuffer = acquire_minibuffer_in_state(eval, crate::buffer::MinibufferDepth::new(0));
+    set_inactive_minibuffer_mode(eval, minibuffer.buffer())
+}
+
 pub(crate) fn run_minibuffer_mode_if_bound(
     eval: &mut crate::emacs_core::eval::Context,
     mode: &str,

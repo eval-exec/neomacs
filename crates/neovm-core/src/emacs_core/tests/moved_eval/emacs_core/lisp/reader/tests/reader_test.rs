@@ -1744,6 +1744,10 @@ fn shared_child_minibuffer_publishes_focus_on_entry_and_unwind() {
             "(fset 'command-execute (lambda (command &rest ignored) (call-interactively command)))",
         )
         .unwrap();
+        // Nor window.el's `record-window-buffer', which `read_minibuf' calls
+        // through the cell (minibuf.c:692).
+        ev.eval_str("(fset 'record-window-buffer (lambda (&rest _) nil))")
+            .unwrap();
         let source = "(progn (setq minibuffer-setup-hook nil minibuffer-exit-hook nil) (setq test-read-map (make-sparse-keymap)) (define-key test-read-map \"\\r\" (lambda () (interactive) (throw 'exit nil))))";
         ev.eval_str(source).unwrap();
         let mut entered = false;
@@ -5160,6 +5164,14 @@ impl KeyboardInputRuntime for BlockingKeySequenceRuntime {
     ) -> Result<(Vec<Value>, Value), Flow> {
         self.last_options = Some(options);
         Ok((self.blocking_keys.clone(), Value::NIL))
+    }
+
+    fn read_char_help_form(
+        &mut self,
+        event: Value,
+        _tty_input_decoding: TtyInputDecoding,
+    ) -> Result<Value, Flow> {
+        Ok(event)
     }
 
     fn symbol_value_or_nil(&self, _name: &str) -> Value {

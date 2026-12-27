@@ -1,0 +1,94 @@
+//! Oracle parity for GNU `read_char`'s help character
+//! (src/keyboard.c:3388-3420 at emacs-31.1,
+//! a360712c9d272d950d8d8255ef74570f7e90b7d9).
+//!
+//! When `help-form` is non-nil and the event is `help-char` or in
+//! `help-event-list`, `read_char` saves the window configuration, calls
+//! `help-form-show` through its function cell, reads the next event in the
+//! help character's place, and restores the configuration
+//! (`read_char_help_form_unwind`, keyboard.c:2304-2311).  A space after the
+//! help is dropped and one more event is read.
+
+use crate::common::assert_oracle_parity_expect;
+
+/// `(let ((orig ...)) (unwind-protect (progn (fset 'help-form-show
+/// FUNCTION) BODY) (fset 'help-form-show orig)))`.
+fn with_help_form_show(function: &str, body: &str) -> String {
+    format!(
+        "(let ((orig (symbol-function 'help-form-show))) \
+           (unwind-protect (progn (fset 'help-form-show {function}) {body}) \
+             (fset 'help-form-show orig)))"
+    )
+}
+
+/// `read-char`, `read-event` and `read-char-exclusive` show the help and
+/// return the next event; the help character is `last-input-event` while
+/// the help runs, and the window layout it made is undone.
+#[test]
+fn oracle_read_char_calls_help_form_show() {
+    let form = format!(
+        "(let (log) {})",
+        with_help_form_show(
+            "(lambda () (push (list 'shown last-input-event) log) (split-window))",
+            "(let ((help-form t))
+               (list (let ((unread-command-events (list help-char ?a))) (read-char))
+                     (length (window-list))
+                     (let ((unread-command-events (list help-char ?\\s ?b))) (read-event))
+                     (let ((unread-command-events (list help-char ?c))) (read-char-exclusive))
+                     (let ((help-form nil) (unread-command-events (list help-char))) (read-char))
+                     last-input-event
+                     (nreverse log)))",
+        )
+    );
+    let expect = expect_test::expect![[r#""OK (97 1 98 99 8 8 ((shown 8) (shown 8) (shown 8)))""#]];
+    assert_oracle_parity_expect(&form, expect);
+}
+
+/// An event in `help-event-list` is a help character too, and the help is
+/// only shown while `help-form` is non-nil.
+#[test]
+fn oracle_read_char_help_event_list_needs_help_form() {
+    let form = format!(
+        "(let (log) {})",
+        with_help_form_show(
+            "(lambda () (push last-input-event log))",
+            "(let ((help-event-list '(f1)))
+               (list (let ((help-form t) (unread-command-events (list 'f1 ?a))) (read-event))
+                     (let ((unread-command-events (list 'f1 ?a))) (read-event))
+                     (nreverse log)))",
+        )
+    );
+    let expect = expect_test::expect![[r#""OK (97 f1 (f1))""#]];
+    assert_oracle_parity_expect(&form, expect);
+}
+
+/// `read-key-sequence` reads through `read_char`, so the help character
+/// never reaches the sequence.
+#[test]
+fn oracle_read_key_sequence_calls_help_form_show() {
+    let form = format!(
+        "(let (log) {})",
+        with_help_form_show(
+            "(lambda () (push last-input-event log))",
+            "(let ((help-form t))
+               (list (let ((unread-command-events (list help-char ?a))) (read-key-sequence nil))
+                     (let ((unread-command-events (list help-char ?b))) (read-key))
+                     (nreverse log)))",
+        )
+    );
+    let expect = expect_test::expect![[r#""OK (\"a\" 98 (8 8))""#]];
+    assert_oracle_parity_expect(&form, expect);
+}
+
+/// A signal from `help-form-show` propagates out of the read, and the window
+/// configuration is still restored.
+#[test]
+fn oracle_read_char_help_form_show_error_restores_windows() {
+    let form = with_help_form_show(
+        "(lambda () (split-window) (error \"help boom\"))",
+        "(let ((help-form t) (unread-command-events (list help-char ?a)))
+           (list (condition-case e (read-char) (error e)) (length (window-list))))",
+    );
+    let expect = expect_test::expect![[r#""OK ((error \"help boom\") 1)""#]];
+    assert_oracle_parity_expect(&form, expect);
+}

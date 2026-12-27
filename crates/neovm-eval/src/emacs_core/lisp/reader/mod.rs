@@ -53,7 +53,10 @@ pub fn minibuffer_history_spec(hist_arg: Option<&Value>) -> MinibufferHistorySpe
 
     match hist.kind() {
         ValueKind::Nil => default_minibuffer_history_spec(),
-        ValueKind::Symbol(_id) if hist == Value::T => MinibufferHistorySpec {
+        // `t` has its own kind, so it never reaches the `Symbol` arm.  GNU
+        // keeps HISTVAR `t` (minibuf.c:1370-1373) and passes it to
+        // `add-to-history`, which then records nothing.
+        ValueKind::T => MinibufferHistorySpec {
             variable_value: Value::T,
             history_name: None,
             position: Value::fixnum(0),
@@ -71,7 +74,7 @@ pub fn minibuffer_history_spec(hist_arg: Option<&Value>) -> MinibufferHistorySpe
                     position,
                     ..default_minibuffer_history_spec()
                 },
-                ValueKind::Symbol(_id) if history_var == Value::T => MinibufferHistorySpec {
+                ValueKind::T => MinibufferHistorySpec {
                     variable_value: Value::T,
                     history_name: None,
                     position,
@@ -131,63 +134,6 @@ fn minibuffer_history_limit(
     }
 }
 
-fn add_to_minibuffer_history_variable(
-    eval: &mut super::eval::Context,
-    history_name: SymId,
-    value: &neovm_value::heap_types::LispString,
-) -> Result<(), Flow> {
-    if value.as_bytes().is_empty() {
-        return Ok(());
-    }
-
-    let new_value = Value::heap_string(value.clone());
-    let current = eval
-        .variables()
-        .value_in_buffer(eval.edit.buffers.current_buffer(), history_name)
-        .unwrap_or(Value::NIL);
-    let mut history_items = if current.is_nil() {
-        Vec::new()
-    } else if let Some(items) = list_to_vec(&current) {
-        items
-    } else {
-        return Ok(());
-    };
-
-    if history_items.first().copied() == Some(new_value) {
-        return Ok(());
-    }
-
-    if eval
-        .variables()
-        .value_in_buffer(
-            eval.edit.buffers.current_buffer(),
-            intern("history-delete-duplicates"),
-        )
-        .is_some_and(|value| value.is_truthy())
-    {
-        history_items.retain(|entry| *entry != new_value);
-    }
-
-    history_items.insert(0, new_value);
-
-    match minibuffer_history_limit(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
-        history_name,
-    ) {
-        Some(0) => history_items.clear(),
-        Some(max) if history_items.len() > max => history_items.truncate(max),
-        _ => {}
-    }
-
-    super::builtins::symbols::builtin_set_2(
-        eval,
-        Value::from_sym_id(history_name),
-        Value::list(history_items),
-    )?;
-    Ok(())
-}
-
 #[doc(hidden)]
 pub fn history_add_new_input_enabled(
     vars: VariableView<'_>,
@@ -197,50 +143,54 @@ pub fn history_add_new_input_enabled(
         .is_none_or(|value| value.is_truthy())
 }
 
-fn default_minibuffer_string(default: Value) -> Option<neovm_value::heap_types::LispString> {
-    if let Some(string) = default.as_lisp_string() {
-        return Some(string.clone());
+/// The string GNU's `read_minibuf` records in the history
+/// (minibuf.c:946-954): the result object itself when it is non-empty,
+/// otherwise DEFAULT when it is a string, otherwise DEFAULT's car when that
+/// is a string.  It is the same object the read returns or offered, not a
+/// copy, so `(eq (car hist) result)` holds as in GNU.
+#[doc(hidden)]
+pub fn minibuffer_history_string(result: Value, default: Value) -> Option<Value> {
+    if result
+        .as_lisp_string()
+        .is_some_and(|text| !text.as_bytes().is_empty())
+    {
+        return Some(result);
     }
-    if default.is_cons() {
-        return default.cons_car().as_lisp_string().cloned();
+    if default.is_string() {
+        return Some(default);
+    }
+    if default.is_cons() && default.cons_car().is_string() {
+        return Some(default.cons_car());
     }
     None
 }
 
-#[doc(hidden)]
-pub fn minibuffer_history_entry(
-    result: &neovm_value::heap_types::LispString,
-    default: Value,
-) -> Option<neovm_value::heap_types::LispString> {
-    if result.as_bytes().is_empty() {
-        default_minibuffer_string(default)
-    } else {
-        Some(result.clone())
-    }
-}
-
+/// GNU `read_minibuf` (minibuf.c:973-974):
+/// `calln (Qadd_to_history, histvar, histstring)`, after the caller's buffer
+/// is current again, so a buffer-local history variable gets the entry.
+///
+/// The call goes through the function cell with no `fboundp` check: an
+/// unbound `add-to-history` signals `void-function`, and HIST `t` is passed
+/// as is (`add-to-history` then records nothing, since `t`'s value is not a
+/// list).
 #[doc(hidden)]
 pub fn add_minibuffer_history_after_unwind(
     eval: &mut super::eval::Context,
-    history_name: SymId,
-    entry: &neovm_value::heap_types::LispString,
+    history: MinibufferHistorySpec,
+    entry: Value,
 ) -> EvalResult {
-    let value = Value::heap_string(entry.clone());
-    if eval.obarray.fboundp("add-to-history") {
-        // Call the GNU Lisp helper only after the caller buffer and its local
-        // bindings have been restored.  Raw obarray assignment cannot express
-        // a buffer-local history variable.
-        eval.apply(
-            Value::symbol("add-to-history"),
-            vec![Value::from_sym_id(history_name), value],
-        )?;
-    } else {
-        // Interactive reads cannot normally precede subr.el, but retain a
-        // bootstrap-safe fallback for deliberately minimal test contexts.
-        add_to_minibuffer_history_variable(eval, history_name, entry)?;
-    }
+    eval.apply(
+        Value::symbol("add-to-history"),
+        vec![history.variable_value, entry],
+    )?;
 
-    if !entry.as_bytes().is_empty() {
+    // Mirror a symbol history into the minibuffer manager, which seeds the
+    // next session's history state.
+    if let Some(history_name) = history.history_name
+        && let Some(text) = entry.as_lisp_string()
+        && !text.as_bytes().is_empty()
+    {
+        let text = text.clone();
         let max_length = minibuffer_history_limit(
             eval.variables(),
             eval.edit.buffers.current_buffer(),
@@ -248,7 +198,7 @@ pub fn add_minibuffer_history_after_unwind(
         )
         .unwrap_or(usize::MAX);
         eval.minibuffers
-            .add_to_history_lisp(history_name, entry.clone(), max_length);
+            .add_to_history_lisp(history_name, text, max_length);
     }
     Ok(Value::NIL)
 }
@@ -266,8 +216,12 @@ pub fn finish_minibuffer_result_after_unwind(
         return Ok(Value::heap_string(result));
     }
 
+    // GNU `string_to_object` (minibuf.c:274-280): empty input reads
+    // DEFAULT, or the car of a DEFAULT list, when that is a string.
     let input = if result.as_bytes().is_empty() {
-        default_minibuffer_string(default).unwrap_or(result)
+        minibuffer_history_string(Value::NIL, default)
+            .and_then(|value| value.as_lisp_string().cloned())
+            .unwrap_or(result)
     } else {
         result
     };
@@ -1040,6 +994,14 @@ pub trait KeyboardInputRuntime {
         &mut self,
         options: neovm_value::system_vocab::input::ReadKeySequenceOptions,
     ) -> Result<(Vec<Value>, Value), Flow>;
+    /// GNU `read_char`'s help-character step for an event already taken
+    /// from the input (src/keyboard.c:3388-3420): the event to return in
+    /// its place.
+    fn read_char_help_form(
+        &mut self,
+        event: Value,
+        tty_input_decoding: neovm_value::system_vocab::input::TtyInputDecoding,
+    ) -> Result<Value, Flow>;
     fn symbol_value_or_nil(&self, name: &str) -> Value;
 }
 
@@ -1108,6 +1070,14 @@ impl KeyboardInputRuntime for super::eval::Context {
     ) -> Result<(Vec<Value>, Value), Flow> {
         let (keys, binding) = super::eval::Context::read_key_sequence_with_options(self, options)?;
         Ok((keys, binding.executed()))
+    }
+
+    fn read_char_help_form(
+        &mut self,
+        event: Value,
+        tty_input_decoding: neovm_value::system_vocab::input::TtyInputDecoding,
+    ) -> Result<Value, Flow> {
+        super::eval::Context::read_char_help_form(self, event, tty_input_decoding)
     }
 
     fn symbol_value_or_nil(&self, name: &str) -> Value {
