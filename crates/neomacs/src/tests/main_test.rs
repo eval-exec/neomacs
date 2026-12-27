@@ -3095,8 +3095,27 @@ fn invocation_directory_resolves_relative_and_empty_path_entries_against_launch_
     let dotdot_path = std::env::join_paths([Path::new("sub/../bin")]).expect("join PATH");
     assert_eq!(
         resolve_invocation_dir_from_path("neomacs-bin", &dotdot_path, Some(&launch_dir)),
-        Some(bin_dir.clone())
+        Some(launch_dir.join("sub/../bin"))
     );
+
+    // Preserving `..` in relative PATH entries keeps symlink traversal intact:
+    // `link -> target/child`, `PATH=link/../alt-bin` resolves to `target/alt-bin`.
+    #[cfg(unix)]
+    {
+        let target_alt_bin = launch_dir.join("target/alt-bin");
+        let target_child = launch_dir.join("target/child");
+        std::fs::create_dir_all(&target_alt_bin).expect("create target/alt-bin");
+        std::fs::create_dir_all(&target_child).expect("create target/child");
+        std::fs::write(target_alt_bin.join("neomacs-symlinked"), b"")
+            .expect("create symlinked target executable");
+        std::os::unix::fs::symlink(&target_child, launch_dir.join("link")).expect("create symlink");
+
+        let symlink_path = std::env::join_paths([Path::new("link/../alt-bin")]).expect("join PATH");
+        let resolved =
+            resolve_invocation_dir_from_path("neomacs-symlinked", &symlink_path, Some(&launch_dir))
+                .expect("resolve symlinked relative PATH");
+        assert!(resolved.join("neomacs-symlinked").is_file());
+    }
 
     // An empty PATH entry denotes the launch directory itself (POSIX).
     let empty_entry_path =

@@ -8763,7 +8763,9 @@ fn resolve_invocation_dir_from_path(
         } else if dir.is_absolute() {
             dir
         } else {
-            platform_startup::expand_relative_path(launch_directory?, &dir)
+            // Preserve `..` components so symlink traversal (e.g.
+            // `PATH=link/../bin`) matches the kernel's `execvp` lookup.
+            launch_directory?.join(&dir)
         };
         candidate_dir.join(name).is_file().then_some(candidate_dir)
     })
