@@ -545,11 +545,14 @@ pub struct ShapedGlyph {
     pub cluster_end: usize,
 }
 
-/// Logical horizontal placement before rasterization quantizes its origin.
+/// Logical placement before rasterization quantizes its origin.
+/// `offset_x` and `offset_y` carry HarfBuzz's unrounded shaping offsets in
+/// logical pixels (`y_offset` positive upward, matching `cosmic-text`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShapedGlyphPosition {
     pub pen_x: f32,
     pub offset_x: f32,
+    pub offset_y: f32,
 }
 
 /// Apply the realized font's contract before either measurement or rendering
@@ -2102,8 +2105,12 @@ impl FontMetricsService {
                 // GNU `hbfont_shape` (`src/hbfont.c:595-602`): attach
                 // `[xoff yoff wadjust]` in slot 9 whenever shaping shifted the
                 // glyph or changed its advance relative to unshaped metrics.
+                // Round the unquantized HarfBuzz `offset_y` (negated to match
+                // `yoff = -lround(pos[i].y_offset * position_unit)`) rather
+                // than `glyph.y`, which `cosmic-text::LayoutGlyph::physical`
+                // truncates toward zero.
                 let xoff = glyph.position.offset_x.round() as i64;
-                let yoff = glyph.y.round() as i64;
+                let yoff = (-glyph.position.offset_y).round() as i64;
                 let wadjust = glyph.x_advance.round() as i64;
                 let adjustment = if xoff != 0 || yoff != 0 || wadjust != extents.width {
                     neovm_core::Value::vector(vec![

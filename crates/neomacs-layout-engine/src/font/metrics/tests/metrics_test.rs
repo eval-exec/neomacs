@@ -5641,6 +5641,7 @@ fn monospace_cluster_preserves_rtl_pen_order() {
                     position: ShapedGlyphPosition {
                         pen_x,
                         offset_x: 0.0,
+                        offset_y: 0.0,
                     },
                     y: 0.0,
                     x_advance: 7.392,
@@ -5682,7 +5683,11 @@ fn proportional_cluster_rounds_advances_and_negative_mark_offsets() {
                     font_id,
                     glyph_id: 1,
                     x: cosmic_text::SubpixelBin::new(pen_x + offset_x).0 as f32,
-                    position: ShapedGlyphPosition { pen_x, offset_x },
+                    position: ShapedGlyphPosition {
+                        pen_x,
+                        offset_x,
+                        offset_y: 0.0,
+                    },
                     y: 0.0,
                     x_advance: 7.392,
                     cluster_start: index,
@@ -5770,6 +5775,7 @@ fn issue_1140_coretext_fractional_advance_font_matches_frame_char_width() {
                     position: ShapedGlyphPosition {
                         pen_x: i as f32 * raw_adv,
                         offset_x: 0.0,
+                        offset_y: 0.0,
                     },
                     y: 0.0,
                     x_advance: raw_adv,
@@ -5829,7 +5835,11 @@ fn all_backends_non_fixed_pitch_publish_integer_per_glyph_and_lround_shaped_runs
                     font_id,
                     glyph_id: 1,
                     x: cosmic_text::SubpixelBin::new(pen_x + offset_x).0 as f32,
-                    position: ShapedGlyphPosition { pen_x, offset_x },
+                    position: ShapedGlyphPosition {
+                        pen_x,
+                        offset_x,
+                        offset_y: 0.0,
+                    },
                     y: 0.0,
                     x_advance: 7.392,
                     cluster_start: index,
@@ -5871,7 +5881,11 @@ fn monospace_cluster_keeps_zero_width_marks_on_their_shared_pen() {
                     font_id,
                     glyph_id: 1,
                     x: cosmic_text::SubpixelBin::new(pen_x + offset_x).0 as f32,
-                    position: ShapedGlyphPosition { pen_x, offset_x },
+                    position: ShapedGlyphPosition {
+                        pen_x,
+                        offset_x,
+                        offset_y: 0.0,
+                    },
                     y: 0.0,
                     x_advance,
                     cluster_start: index,
@@ -8361,6 +8375,7 @@ fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
                     position: ShapedGlyphPosition {
                         pen_x: 0.0,
                         offset_x: 0.0,
+                        offset_y: 0.0,
                     },
                     y: 0.0,
                     x_advance: 10.0,
@@ -8374,8 +8389,12 @@ fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
                     position: ShapedGlyphPosition {
                         pen_x: 10.0,
                         offset_x: 2.0,
+                        // Fractional +0.75px HarfBuzz y_offset: physical `y`
+                        // truncates toward zero (0.0), while GNU `hbfont_shape`
+                        // computes `-lround(0.75) == -1`.
+                        offset_y: 0.75,
                     },
-                    y: -3.0,
+                    y: 0.0,
                     x_advance: 0.0,
                     cluster_start: 0,
                     cluster_end: text.len(),
@@ -8417,6 +8436,11 @@ fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
         .as_vector_data()
         .expect("glyph with non-zero xoff/wadjust must populate slot 9 adjustment vector");
     assert_eq!(adj.at(0).as_int(), Some(2), "xoff");
+    assert_eq!(
+        adj.at(1).as_int(),
+        Some(-1),
+        "yoff must negate and round unquantized offset_y (+0.75 -> -1), not truncated glyph.y"
+    );
     assert_eq!(adj.at(2).as_int(), Some(0), "wadjust");
 }
 

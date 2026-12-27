@@ -94,6 +94,7 @@ impl TextShaper for CosmicTextShaper {
                             position: crate::font::metrics::ShapedGlyphPosition {
                                 pen_x: glyph.x,
                                 offset_x: glyph.font_size * glyph.x_offset,
+                                offset_y: glyph.font_size * glyph.y_offset,
                             },
                             y: phys.y as f32,
                             x_advance: glyph.w,
@@ -170,6 +171,7 @@ impl TextShaper for CosmicTextShaper {
                         position: crate::font::metrics::ShapedGlyphPosition {
                             pen_x: layout_glyph.x,
                             offset_x: layout_glyph.font_size * layout_glyph.x_offset,
+                            offset_y: layout_glyph.font_size * layout_glyph.y_offset,
                         },
                         y: phys.y as f32,
                         x_advance: layout_glyph.w,

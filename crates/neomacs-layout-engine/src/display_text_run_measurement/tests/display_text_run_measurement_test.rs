@@ -39,6 +39,7 @@ fn shaped(cluster_start: usize, x_advance: f32) -> ShapedGlyph {
         position: crate::font::metrics::ShapedGlyphPosition {
             pen_x: 0.0,
             offset_x: 0.0,
+            offset_y: 0.0,
         },
         y: 0.0,
         x_advance,
