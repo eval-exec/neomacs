@@ -274,6 +274,8 @@ mod lookup_key_advanced;
 mod lsh_semantics;
 #[cfg(target_os = "macos")]
 mod macos_locale_environment;
+#[cfg(target_os = "macos")]
+mod macos_startup_surface;
 mod macro_comprehensive_patterns;
 mod macroexpand_advanced;
 mod macrop_obarrayp_daemonp_semantics;

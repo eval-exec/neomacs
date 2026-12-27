@@ -355,6 +355,18 @@
         (load "ls-lisp")
         (load "dos-w32"))))
 
+;; GNU's NS branch (lisp/loadup.el:347-356).  `term/common-win' is loaded
+;; above; `term/ns-win' needs the NS window system, so the parts of it that do
+;; not are in `term/neo-ns-preload'.
+(if (eq system-type 'darwin)
+    ;; Don't load ucs-normalize.el unless uni-*.el files were
+    ;; already produced, because it needs uni-*.el files that might
+    ;; not be built early enough during bootstrap.
+    (when (featurep 'charprop)
+      (load "international/mule-util")
+      (load "international/ucs-normalize")
+      (load "term/neo-ns-preload")))
+
 (if (fboundp 'x-create-frame)
     ;; Do it after loading term/foo-win.el since the value of the
     ;; mouse-wheel-*-event vars depends on those files being loaded or not.

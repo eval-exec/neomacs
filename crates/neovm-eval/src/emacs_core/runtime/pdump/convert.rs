@@ -264,15 +264,50 @@ impl DumpEncoder {
             return id;
         }
 
+        let id = self.reserve_object_slot(bits);
+        if v.is_cons() {
+            self.dump_list_spine(*v, id);
+        } else {
+            let dumped = dump_heap_object_from_value(self, *v);
+            self.state.objects[id.index as usize] = Some(dumped);
+        }
+        id
+    }
+
+    fn reserve_object_slot(&mut self, bits: usize) -> TaggedHeapRef {
         let id = TaggedHeapRef {
             index: self.state.objects.len() as u32,
         };
         self.state.object_ids.insert(bits, id);
         self.state.objects.push(None);
-
-        let dumped = dump_heap_object_from_value(self, *v);
-        self.state.objects[id.index as usize] = Some(dumped);
         id
+    }
+
+    /// Dump the cons `cell`, whose slot `id` is reserved, and every cons
+    /// reached from it through cdrs.
+    ///
+    /// The spine is a loop so that native stack use does not grow with the
+    /// length of a list. Each car is dumped before the next cons gets its
+    /// slot, which keeps object indices in depth-first order.
+    fn dump_list_spine(&mut self, mut cell: Value, mut id: TaggedHeapRef) {
+        loop {
+            let car = self.dump_value(&cell.cons_car());
+            let next = cell.cons_cdr();
+            let next_is_new_cons =
+                next.is_cons() && !self.state.object_ids.contains_key(&next.bits());
+            if !next_is_new_cons {
+                let cdr = self.dump_value(&next);
+                self.state.objects[id.index as usize] = Some(DumpHeapObject::Cons { car, cdr });
+                return;
+            }
+            let next_id = self.reserve_object_slot(next.bits());
+            self.state.objects[id.index as usize] = Some(DumpHeapObject::Cons {
+                car,
+                cdr: DumpValue::Cons(dump_heap_ref(next_id)),
+            });
+            cell = next;
+            id = next_id;
+        }
     }
 
     #[doc(hidden)]
@@ -3545,10 +3580,7 @@ fn dump_closure_slots(encoder: &mut DumpEncoder, value: Value) -> Vec<DumpValue>
 
 fn dump_heap_object_from_value(encoder: &mut DumpEncoder, value: Value) -> DumpHeapObject {
     match value.kind() {
-        ValueKind::Cons => DumpHeapObject::Cons {
-            car: encoder.dump_value(&value.cons_car()),
-            cdr: encoder.dump_value(&value.cons_cdr()),
-        },
+        ValueKind::Cons => unreachable!("conses are dumped by DumpEncoder::dump_list_spine"),
         ValueKind::String => {
             let string = value.as_lisp_string().expect("string");
             let data = if string.is_rodata() {

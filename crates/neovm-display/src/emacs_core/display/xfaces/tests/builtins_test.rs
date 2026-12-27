@@ -2590,6 +2590,8 @@ fn face_id_rejects_non_symbol_faces() {
 #[test]
 fn face_id_known_faces_use_oracle_ids() {
     crate::test_utils::init_test_tracing();
+    // GNU's NS build preloads `ns-working-text-face' after `buff-menu'.
+    let ns_faces = i64::from(cfg!(target_os = "macos"));
     let faces = [
         ("default", 0),
         ("bold", 1),
@@ -2610,13 +2612,17 @@ fn face_id_known_faces_use_oracle_ids() {
         ("tab-line-active", 51),
         ("tab-line-inactive", 52),
         ("menu", 53),
-        ("tooltip", 185),
+        ("buffer-menu-buffer", 126),
+        #[cfg(target_os = "macos")]
+        ("ns-working-text-face", 127),
+        ("elisp-symbol-at-mouse", 127 + ns_faces),
+        ("tooltip", 185 + ns_faces),
     ];
     for (face, id) in faces {
         let value = builtin_face_id(&[Value::symbol(face)]).unwrap();
         assert_eq!(value.as_int(), Some(id), "face-id mismatch for {face}");
     }
-    assert_eq!(FIRST_DYNAMIC_FACE_ID, 186);
+    assert_eq!(FIRST_DYNAMIC_FACE_ID, 186 + ns_faces);
 }
 
 #[test]

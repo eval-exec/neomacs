@@ -3232,6 +3232,32 @@ pub(crate) fn builtin_delete_directory_internal(eval: &mut Context, args: &[Valu
     Ok(Value::NIL)
 }
 
+/// `(system-move-file-to-trash FILENAME)`, GNU `src/nsfns.m:2574-2608`.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_system_move_file_to_trash(eval: &mut Context, args: &[Value]) -> EvalResult {
+    expect_args("system-move-file-to-trash", args, 1)?;
+    let mut filename = args[0];
+    let mut operation = "delete-file";
+    if builtin_file_directory_p(eval, &[filename])?.is_truthy()
+        && builtin_file_symlink_p(eval, &[filename])?.is_nil()
+    {
+        operation = "delete-directory";
+        filename = builtin_directory_file_name(eval, &[filename])?;
+    }
+    match expand_file_operation(eval, operation, &[filename], 1)? {
+        ExpandedFileOperation::Handled(result) => Ok(result),
+        ExpandedFileOperation::Local { expanded_filename } => {
+            let path = lisp_file_name_to_path_buf(&expect_lisp_filename_string_strict(
+                &expanded_filename,
+            )?);
+            sys::move_to_trash(&path).map_err(|err| {
+                signal_file_action_error_value(err, "Removing old name", expanded_filename)
+            })?;
+            Ok(Value::NIL)
+        }
+    }
+}
+
 /// Context-aware variant of `delete-directory` that resolves relative paths
 /// against dynamic/default `default-directory`.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
