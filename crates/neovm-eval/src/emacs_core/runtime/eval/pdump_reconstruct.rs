@@ -202,7 +202,6 @@ impl Context {
         reclaim_participant.enter_pin();
         let mut ev = Self {
             role: super::ContextRole::Main,
-            preloaded_lisp_surface: super::PreloadedLispSurface::BarePrimitivesOnly,
             integer_width_context: Default::default(),
             owned_roots: world.owned_roots,
             tagged_heap: world.tagged_heap,

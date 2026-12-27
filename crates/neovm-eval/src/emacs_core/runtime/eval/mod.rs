@@ -3929,20 +3929,22 @@ pub enum PreloadedLispSurface {
 }
 
 impl Context {
-    /// Mark GNU's preloaded Lisp surface as loaded on this [`Context`].
+    /// Mark GNU's preloaded Lisp surface as loaded on this World.
     #[doc(hidden)]
     pub fn mark_preloaded_lisp_loaded(&mut self) {
-        self.preloaded_lisp_surface = PreloadedLispSurface::Loaded;
+        self.global_state_mut().preloaded_lisp_surface = PreloadedLispSurface::Loaded;
     }
 
     /// Whether a C primitive should invoke a preloaded Lisp helper symbol.
     ///
     /// Returns `true` unconditionally once the preloaded Lisp surface is
-    /// loaded (so `fmakunbound` surfaces `void-function`, matching GNU), and
-    /// falls back to `fboundp` in bare primitive-only unit-test contexts.
+    /// loaded in this World (so `fmakunbound` surfaces `void-function`,
+    /// matching GNU, on Main and every spawned worker thread alike), and falls
+    /// back to `fboundp` in bare primitive-only unit-test contexts.
     #[inline]
     pub fn should_invoke_preloaded_lisp(&self, sym: SymId) -> bool {
-        self.preloaded_lisp_surface == PreloadedLispSurface::Loaded || self.obarray.fboundp_id(sym)
+        self.global_state().preloaded_lisp_surface == PreloadedLispSurface::Loaded
+            || self.obarray.fboundp_id(sym)
     }
 }
 
@@ -4681,11 +4683,6 @@ pub struct Context {
     /// Packed into the 7-byte alignment pad after `display_var_fingerprint_memo_active`
     /// so neither `quit_suspensions` nor `size_of::<Context>()` changes by a byte.
     pub(crate) role: ContextRole,
-    /// Whether the preloaded Lisp surface (`loadup.el` / pdump) is loaded.
-    /// Packed into the remaining 2-byte alignment pad between `role` and
-    /// `wait_reading_process_output_depth` so neither any pinned offset nor
-    /// `size_of::<Context>()` changes by a byte.
-    pub(crate) preloaded_lisp_surface: PreloadedLispSurface,
     /// Current nesting depth of `wait_reading_process_output` on this thread's
     /// `Context`, used to arm `WaitFdClaimReleaseGuard` eagerly on nested waits
     /// (matching GNU `record_unwind_protect_int(wait_reading_process_output_unwind)`
