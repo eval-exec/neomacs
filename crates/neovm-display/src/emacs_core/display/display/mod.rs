@@ -518,19 +518,18 @@ enum GuiDisplayTarget {
     Terminal(u64),
 }
 
-/// The X display name backing a frame, terminal, or nil/omitted designator
-/// when it resolves to an X11-backed GUI display.
+/// The X display name backing FRAME-ARG, when it is an X11-backed GUI frame
+/// (strictly frame-only for frame-taking primitives like
+/// `x-backspace-delete-keys-p` and `x-change-window-property`).
 ///
 /// `None` for non-X frames (terminal frames, Wayland frames, macOS NS) and for
-/// invalid designators, so callers fall through to the synthetic answers.
+/// non-frame designators (including terminal handles), so callers fall through
+/// to GNU-faithful argument checks.
 fn gui_x_display_for_frame(eval: &Context, frame_arg: Option<&Value>) -> Option<String> {
     let target = match frame_arg {
         None => GuiDisplayTarget::Selected,
         Some(value) if value.is_nil() => GuiDisplayTarget::Selected,
         Some(value) if value.is_frame() => GuiDisplayTarget::Frame(FrameId(value.as_frame_id()?)),
-        Some(value) if terminal_designator_p(value) => GuiDisplayTarget::Terminal(
-            crate::emacs_core::terminal::pure::decode_terminal_id_eval(eval, value)?,
-        ),
         Some(_) => return None,
     };
     gui_x_display_for_target(eval, target)
@@ -538,24 +537,35 @@ fn gui_x_display_for_frame(eval: &Context, frame_arg: Option<&Value>) -> Option<
 
 fn gui_x_display_for_target(eval: &Context, target: GuiDisplayTarget) -> Option<String> {
     match target {
-        GuiDisplayTarget::Selected => eval
-            .frame_manager()
-            .selected_frame()
-            .and_then(|frame| frame.display_identity().x_display())
-            .map(str::to_owned),
-        GuiDisplayTarget::Frame(id) => eval
-            .frame_manager()
-            .get(id)
-            .and_then(|frame| frame.display_identity().x_display())
-            .map(str::to_owned),
-        GuiDisplayTarget::Terminal(terminal_id) => eval
-            .frame_manager()
-            .frame_list()
-            .into_iter()
-            .filter_map(|frame_id| eval.frame_manager().get(frame_id))
-            .filter(|frame| frame.terminal_id() == terminal_id)
-            .find_map(|frame| frame.display_identity().x_display())
-            .map(str::to_owned),
+        GuiDisplayTarget::Selected => eval.frame_manager().selected_frame().and_then(|frame| {
+            frame
+                .display_identity()
+                .x_display()
+                .map(str::to_owned)
+                .or_else(|| {
+                    crate::emacs_core::terminal::pure::terminal_x_display(frame.terminal_id())
+                })
+        }),
+        GuiDisplayTarget::Frame(id) => eval.frame_manager().get(id).and_then(|frame| {
+            frame
+                .display_identity()
+                .x_display()
+                .map(str::to_owned)
+                .or_else(|| {
+                    crate::emacs_core::terminal::pure::terminal_x_display(frame.terminal_id())
+                })
+        }),
+        GuiDisplayTarget::Terminal(terminal_id) => {
+            crate::emacs_core::terminal::pure::terminal_x_display(terminal_id).or_else(|| {
+                eval.frame_manager()
+                    .frame_list()
+                    .into_iter()
+                    .filter_map(|frame_id| eval.frame_manager().get(frame_id))
+                    .filter(|frame| frame.terminal_id() == terminal_id)
+                    .find_map(|frame| frame.display_identity().x_display())
+                    .map(str::to_owned)
+            })
+        }
     }
 }
 
@@ -4252,11 +4262,11 @@ pub fn builtin_x_display_screens(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-screens", &args)? {
+    if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-screens", args)? {
         // On X11 report the server's real screen count; the pgtk and NS
         // backends expose a single screen (GNU `pgtkfns.c:2036`,
         // `nsfns.m:1990`), as does GNU's `xfns.c:5846` default.
-        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+        if let Some(display) = gui_x_display_for_target(eval, target)
             && let Ok(info) = x11_compat::server_info(&display)
         {
             return Ok(Value::fixnum(info.screens as i64));
@@ -4956,11 +4966,11 @@ pub fn builtin_x_display_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-pixel-width", &args)? {
+    if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-pixel-width", args)? {
         // The winit monitor snapshot can be empty (for example a nested Xephyr
         // server before any monitor event); fall back to the X server's own
         // root geometry, which is what GNU reports.
-        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+        if let Some(display) = gui_x_display_for_target(eval, target)
             && let Ok((width, _)) = x11_compat::screen_size(&display)
         {
             return Ok(Value::fixnum(width));
@@ -4972,18 +4982,18 @@ pub fn builtin_x_display_pixel_width(
 
 /// Context-aware variant of `x-display-pixel-height`.
 ///
-/// Accepts live frame designators and maps them to the same batch/no-X error
-/// class as nil/current-display queries.
+/// Accepts live frame and terminal designators and maps them to the same
+/// batch/no-X error class as nil/current-display queries.
 #[doc(hidden)]
 pub fn builtin_x_display_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-pixel-height", &args)? {
+    if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-pixel-height", args)? {
         // Match x-display-pixel-width: ask the X server for the root geometry
         // rather than reporting a monitor-derived extent, which can differ
         // from the screen size EXWM lays workspaces out against.
-        if let Some(display) = gui_x_display_for_frame(eval, args.first())
+        if let Some(display) = gui_x_display_for_target(eval, target)
             && let Ok((_, height)) = x11_compat::screen_size(&display)
         {
             return Ok(Value::fixnum(height));

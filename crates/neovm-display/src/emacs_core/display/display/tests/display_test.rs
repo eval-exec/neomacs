@@ -5055,6 +5055,36 @@ fn graphical_display_queries_accept_live_graphical_terminal_designator() {
         builtin_x_display_screens(&mut eval, &[terminal]).unwrap(),
         Value::fixnum(1)
     );
+    // Frame-only X primitives must still reject terminal handles.
+    assert!(builtin_x_backspace_delete_keys_p_eval(&mut eval, &[terminal]).is_err());
+
+    // A frameless live graphical X11 terminal must still resolve its X display
+    // from terminal-owned connection metadata.
+    let frameless_tid = 9_876_543;
+    let x11_identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::X11,
+        ":77",
+    )
+    .expect("valid X11 display name");
+    let frameless_terminal = crate::emacs_core::terminal::pure::ensure_terminal_runtime_owner(
+        frameless_tid,
+        ":77",
+        crate::emacs_core::terminal::pure::TerminalRuntimeConfig::Graphical(x11_identity),
+    );
+    let resolved =
+        resolve_gui_x_query_target_eval(&mut eval, "x-display-screens", &[frameless_terminal])
+            .expect("frameless terminal target")
+            .expect("live graphical terminal");
+    assert_eq!(resolved, GuiDisplayTarget::Terminal(frameless_tid));
+    assert_eq!(
+        gui_x_display_for_target(&eval, resolved).as_deref(),
+        Some(":77")
+    );
+    assert_eq!(
+        gui_x_display_for_frame(&eval, Some(&frameless_terminal)),
+        None,
+        "frame-only display lookup must ignore terminal handles"
+    );
 }
 
 #[test]
