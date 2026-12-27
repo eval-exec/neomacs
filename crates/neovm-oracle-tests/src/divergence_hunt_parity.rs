@@ -476,6 +476,24 @@ fn oracle_set_frame_size_calls_resize_root_window() {
     assert_oracle_parity_expect(form, expect);
 }
 
+/// GNU `Fother_window_for_scrolling` (`src/window.c:7094`) compares the
+/// resolved window against the LIVE `selected_window` after calling
+/// `other-window-scroll-default`, so a callback that selects and returns
+/// another window signals "There is no other window".
+#[test]
+fn oracle_other_window_for_scrolling_checks_live_selected_window() {
+    let form = r#"(let* ((w2 (split-window))
+       (other-window-scroll-default
+        (lambda ()
+          (select-window w2)
+          w2)))
+  (condition-case e
+      (other-window-for-scrolling)
+    (error e)))"#;
+    let expect = expect_test::expect![[r#""OK (error \"There is no other window\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
 /// GNU `Fset_window_configuration` (`src/window.c:8049-8053`) deletes a
 /// restored window whose dedicated buffer was killed, through
 /// `window-deletable-p` (`src/window.c:2682-2683`).

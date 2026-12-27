@@ -6053,7 +6053,15 @@ pub fn builtin_other_window_for_scrolling(
         ));
     }
 
-    if window.bits() == selected_window.bits() {
+    // GNU `src/window.c:7094` compares against the LIVE `selected_window`, not
+    // the pre-callback snapshot (callbacks like `other-window-scroll-default`
+    // or `display-buffer` may change the selected window).
+    let live_selected_window = eval
+        .frame_manager()
+        .selected_frame()
+        .map(|f| window_value(f.selected_window))
+        .unwrap_or(selected_window);
+    if window.bits() == live_selected_window.bits() {
         return Err(signal(
             "error",
             vec![Value::string("There is no other window")],
