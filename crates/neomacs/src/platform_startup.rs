@@ -245,6 +245,7 @@ pub(super) fn expand_relative_path(
 /// Absolutize a startup path override (`--dump-file` or `NEOMACS_RUNTIME_ROOT`)
 /// before switching directories. Returns `Err(())` if `path` is relative and no
 /// base directory is available, signaling the caller not to change directories.
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn resolve_relative_override(
     path: &std::path::Path,
     base: Option<&std::path::Path>,
