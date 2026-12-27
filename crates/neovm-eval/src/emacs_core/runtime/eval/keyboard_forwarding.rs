@@ -256,6 +256,17 @@ impl Context {
         }
     }
 
+    /// Claim one-shot X11 `vendor-specific-keysyms` initialization for `kb`.
+    ///
+    /// Returns `true` on the first call for this keyboard lifetime (matching
+    /// GNU `x_term_init`'s fresh `allocate_kboard` path, `src/xterm.c:30882-30907`)
+    /// and `false` when reusing an already-initialized keyboard.
+    pub fn claim_kboard_system_key_alist_init(&mut self, kb: Kboard) -> bool {
+        self.command_loop
+            .keyboard
+            .claim_system_key_alist_init(kb.terminal.get())
+    }
+
     /// Make `kb` current (GNU `current_kboard = kb`) without changing the
     /// selected-frame binding owner (`kboard_for_bindings`).  GNU does this
     /// only when input arrives from `kb`'s terminal (`read_char`), when a

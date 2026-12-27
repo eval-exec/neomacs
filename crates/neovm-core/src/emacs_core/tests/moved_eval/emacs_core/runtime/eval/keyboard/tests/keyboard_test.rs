@@ -2980,7 +2980,7 @@ fn keysym_to_key_event_names_the_misc_function_block() {
 }
 
 /// The XF86 block keeps its keysym spelling, which is what `(kbd "<XF86Back>")`
-/// matches in GNU.
+/// matches in GNU, and routes through GNU's `system-key-alist` tier.
 #[test]
 fn keysym_to_key_event_names_the_xf86_block() {
     crate::test_utils::init_test_tracing();
@@ -2993,15 +2993,23 @@ fn keysym_to_key_event_names_the_xf86_block() {
         (0x1008ff14, "XF86AudioPlay"),
     ] {
         let event = keysym_to_key_event(keysym, 0).unwrap_or_else(|| panic!("{keysym:#x}"));
-        assert_eq!(event.key, Key::Function(name.to_string()));
+        assert_eq!(
+            event.key,
+            Key::SystemKeysym {
+                keysym,
+                fallback_name: std::borrow::Cow::Borrowed(name),
+            }
+        );
+        assert_eq!(event.to_emacs_event_value(), Value::symbol(name));
     }
 }
 
 /// The standard block is named from GNU's own tables, not by lowercasing the
 /// X11 name — `XK_Henkan_Mode` is `henkan`, `XK_Kana_Lock` is `kana-lock` —
-/// which is what `(kbd "<henkan>")` binds.  The 3270 block is the other half of
-/// the same point: `0xfd0e` is `3270_Attn`, and the character arm must not see
-/// it at all.
+/// which is what `(kbd "<henkan>")` binds.  The 3270 block and holes in the
+/// `0xff00` table route through GNU's `system-key-alist` tier (`0xfd0e` is
+/// `3270_Attn`, `0xff14` is `Scroll_Lock`), and the character arm must not see
+/// them at all.
 #[test]
 fn keysym_to_key_event_names_the_ime_and_3270_blocks() {
     crate::test_utils::init_test_tracing();
@@ -3011,12 +3019,25 @@ fn keysym_to_key_event_names_the_ime_and_3270_blocks() {
         (0xff2d, "kana-lock"),
         (0xff2f, "eisu-shift"),
         (0xff27, "hiragana-katakana"),
-        (0xff14, "Scroll_Lock"),
+    ] {
+        let event = keysym_to_key_event(keysym, 0).unwrap_or_else(|| panic!("{keysym:#x}"));
+        assert_eq!(event.key, Key::Function(name.to_string()), "{keysym:#x}");
+    }
+    for (keysym, name) in [
+        (0xff14_u32, "Scroll_Lock"),
         (0xfd0e, "3270_Attn"),
         (0xfd06, "3270_EraseEOF"),
     ] {
         let event = keysym_to_key_event(keysym, 0).unwrap_or_else(|| panic!("{keysym:#x}"));
-        assert_eq!(event.key, Key::Function(name.to_string()), "{keysym:#x}");
+        assert_eq!(
+            event.key,
+            Key::SystemKeysym {
+                keysym,
+                fallback_name: std::borrow::Cow::Borrowed(name),
+            },
+            "{keysym:#x}"
+        );
+        assert_eq!(event.to_emacs_event_value(), Value::symbol(name));
     }
     // Read as a code point the same number is a printable Arabic scalar, which
     // is exactly the confusion this test exists to keep out of the pipeline.
@@ -3051,16 +3072,178 @@ fn keysym_to_key_event_names_reserved_native_bands() {
     }
 }
 
-/// A keysym the registry never named is still named after its number, the way
-/// GNU's last resort spells `key-N`, so nothing is silently unsupported.
+/// A keysym libX11 never named is still named after its number, the way
+/// GNU's last resort spells `key-N`, while remaining overridable through
+/// `system-key-alist`.
 #[test]
 fn keysym_to_key_event_synthesizes_a_name_for_an_unnamed_keysym() {
     crate::test_utils::init_test_tracing();
-    // 0x10081000 sits in X11's vendor space (bit 28) but names nothing in the
-    // registry, so the last resort names it after its number.
+    // 0x10081000 sits in X11's vendor space (bit 28) but names nothing in
+    // libX11, so the last resort names it after its number.
     let event = keysym_to_key_event(0x10081000, 0).expect("vendor keysym");
-    assert_eq!(event.key, Key::Function("key-268963840".to_string()));
-    assert!(keysymdefs::get_item_by_keysym(0x10081000).is_none());
+    assert_eq!(
+        event.key,
+        Key::SystemKeysym {
+            keysym: 0x10081000,
+            fallback_name: std::borrow::Cow::Owned("key-268963840".to_string()),
+        }
+    );
+    assert_eq!(event.to_emacs_event_value(), Value::symbol("key-268963840"));
+}
+
+/// GNU `modify_event_symbol` (`src/keyboard.c:7749-7807`) masks the vendor bit
+/// (`keysym & 0xffffff`) and checks `system-key-alist` before falling back to
+/// `XKeysymToString` / `key-N`. Fixed-table keys (`lispy_function_keys` and
+/// `iso_lispy_function_keys`) never consult `system-key-alist`.
+#[test]
+fn system_key_alist_overrides_system_keysyms_and_skips_fixed_tables() {
+    crate::test_utils::init_test_tracing();
+
+    // X.Org default from `vendor-specific-keysyms`: `((65280 . remove))`
+    // maps DEC `DRemove` (0x1000ff00, masked 0x00ff00 = 65280) to `remove`
+    // and preserves modifiers (`C-remove`).
+    let xorg_alist = Value::list(vec![Value::cons(
+        Value::fixnum(0x00ff00),
+        Value::symbol("remove"),
+    )]);
+    let dremove = keysym_to_key_event(0x1000ff00, 0).expect("DRemove");
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(xorg_alist),
+        Value::symbol("remove")
+    );
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(Value::NIL),
+        Value::symbol("DRemove")
+    );
+    let ctrl_dremove = keysym_to_key_event(
+        0x1000ff00,
+        crate::emacs_core::eval::keyboard::RENDER_CTRL_MASK,
+    )
+    .expect("C-DRemove");
+    assert_eq!(
+        ctrl_dremove.to_emacs_event_value_with_system_key_alist(xorg_alist),
+        Value::symbol("C-remove")
+    );
+
+    // An entry whose cdr is `nil` falls through to the libX11 fallback name
+    // (GNU `Fcdr_safe(Fassq(...))` returning `Qnil`).
+    let nil_cdr_alist = Value::list(vec![Value::cons(Value::fixnum(0x00ff00), Value::NIL)]);
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(nil_cdr_alist),
+        Value::symbol("DRemove")
+    );
+
+    // Full finite alists beyond 4096 entries are searched completely, and
+    // circular alists terminate cleanly with the fallback name.
+    let mut long_entries: Vec<Value> = (0..5000)
+        .map(|i| Value::cons(Value::fixnum(1000 + i), Value::symbol("other")))
+        .collect();
+    long_entries.push(Value::cons(
+        Value::fixnum(0x00ff00),
+        Value::symbol("remove"),
+    ));
+    let long_alist = Value::list(long_entries);
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(long_alist),
+        Value::symbol("remove")
+    );
+    // Repeated equal entries in a finite alist must NOT trip cycle detection
+    // (cycle detection compares cons cell identity, not structural equality).
+    let repeated_alist = Value::list(vec![
+        Value::cons(Value::fixnum(1), Value::symbol("other")),
+        Value::cons(Value::fixnum(1), Value::symbol("other")),
+        Value::cons(Value::fixnum(1), Value::symbol("other")),
+        Value::cons(Value::fixnum(0x00ff00), Value::symbol("remove")),
+    ]);
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(repeated_alist),
+        Value::symbol("remove")
+    );
+    let cyclic_alist = Value::cons(
+        Value::cons(Value::fixnum(1), Value::symbol("other")),
+        Value::NIL,
+    );
+    cyclic_alist.set_cdr(cyclic_alist);
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(cyclic_alist),
+        Value::symbol("DRemove")
+    );
+
+    // HP (`0x1000ff6c` & 0xffffff = 65388 -> `reset`) and Sun (`0x1005ff70` &
+    // 0xffffff = 393072 -> `props`) vendor overrides.
+    let hp_sun_alist = Value::list(vec![
+        Value::cons(Value::fixnum(65388), Value::symbol("reset")),
+        Value::cons(Value::fixnum(393072), Value::symbol("props")),
+        Value::cons(Value::fixnum(0x081000), Value::symbol("custom-vendor")),
+        // Must be ignored for fixed-table keys `undo` (0xff65) and `iso-lefttab` (0xfe20).
+        Value::cons(Value::fixnum(0xff65), Value::symbol("hijacked-undo")),
+        Value::cons(Value::fixnum(0xfe20), Value::symbol("hijacked-lefttab")),
+    ]);
+    assert_eq!(
+        keysym_to_key_event(0x1000ff6c, 0)
+            .unwrap()
+            .to_emacs_event_value_with_system_key_alist(hp_sun_alist),
+        Value::symbol("reset")
+    );
+    assert_eq!(
+        keysym_to_key_event(0x1000ff6c, 0)
+            .unwrap()
+            .to_emacs_event_value_with_system_key_alist(Value::NIL),
+        Value::symbol("hpReset")
+    );
+    assert_eq!(
+        keysym_to_key_event(0x1005ff70, 0)
+            .unwrap()
+            .to_emacs_event_value_with_system_key_alist(hp_sun_alist),
+        Value::symbol("props")
+    );
+    assert_eq!(
+        keysym_to_key_event(0x1005ff70, 0)
+            .unwrap()
+            .to_emacs_event_value_with_system_key_alist(Value::NIL),
+        Value::symbol("SunProps")
+    );
+    assert_eq!(
+        keysym_to_key_event(0x10081000, 0)
+            .unwrap()
+            .to_emacs_event_value_with_system_key_alist(hp_sun_alist),
+        Value::symbol("custom-vendor")
+    );
+    assert_eq!(
+        keysym_to_key_event(0xff65, 0)
+            .unwrap()
+            .to_emacs_event_value_with_system_key_alist(hp_sun_alist),
+        Value::symbol("undo")
+    );
+    assert_eq!(
+        keysym_to_key_event(0xfe20, 0)
+            .unwrap()
+            .to_emacs_event_value_with_system_key_alist(hp_sun_alist),
+        Value::symbol("iso-lefttab")
+    );
+
+    // End-to-end through `read_char` with `system-key-alist` set on the evaluator.
+    let mut eval = crate::test_utils::new_context();
+    eval.set_variable("system-key-alist", xorg_alist);
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(InputEvent::key_press(dremove.clone()));
+    assert_eq!(
+        eval.read_char_with_timeout(Some(std::time::Duration::ZERO))
+            .unwrap(),
+        Some(Value::symbol("remove"))
+    );
+    eval.set_variable("system-key-alist", Value::NIL);
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(InputEvent::key_press(dremove));
+    assert_eq!(
+        eval.read_char_with_timeout(Some(std::time::Duration::ZERO))
+            .unwrap(),
+        Some(Value::symbol("DRemove"))
+    );
 }
 
 /// Issue #442: the NS modifier policy can cook Option to `alt', and the
@@ -3167,7 +3350,14 @@ fn character_and_keysym_transport_keep_colliding_values_distinct() {
         ('；', XK_ESCAPE, Key::Named(NamedKey::Escape)),
         ('ￊ', 0xffca, Key::Named(NamedKey::F(13))),
         ('ｦ', 0xff66, Key::Function("redo".into())),
-        ('\u{fd0e}', 0xfd0e, Key::Function("3270_Attn".into())),
+        (
+            '\u{fd0e}',
+            0xfd0e,
+            Key::SystemKeysym {
+                keysym: 0xfd0e,
+                fallback_name: std::borrow::Cow::Borrowed("3270_Attn"),
+            },
+        ),
     ] {
         assert!(matches!(render_key_transport_to_input_event(
             FrontendKey::Keysym(keysym), 0, true, 7,

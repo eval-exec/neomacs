@@ -22,7 +22,7 @@ fn native_bands_are_outside_the_keysym_space() {
             keysym >= 0x2000_0000,
             "{keysym:#x} must not collide with a keysym"
         );
-        assert!(keysymdefs::get_item_by_keysym(keysym).is_none());
+        assert!(x11_keysym_name(keysym).is_none());
     }
 }
 
@@ -149,9 +149,71 @@ fn vendor_space_names_are_libx11s() {
     }
 }
 
-/// The binary search needs the table sorted, and every row is a vendor keysym.
+/// The binary search needs the table strictly sorted, and it must never overlap
+/// GNU's fixed ISO/LISPY tables or `XK_VoidSymbol`.
 #[test]
-fn vendor_name_table_is_sorted_and_in_the_vendor_space() {
-    assert!(X11_VENDOR_NAMES.is_sorted_by(|a, b| a.0 < b.0));
-    assert!(X11_VENDOR_NAMES.iter().all(|&(k, _)| is_vendor_keysym(k)));
+fn x11_keysym_table_is_sorted_and_disjoint_from_fixed_tables() {
+    assert!(X11_KEYSYM_NAMES.is_sorted_by(|a, b| a.0 < b.0));
+    assert!(X11_KEYSYM_NAMES.iter().all(|&(k, name)| {
+        !name.is_empty()
+            && k != 0x00ff_ffff
+            && !(0xfe00..0xff00).contains(&k)
+            && lispy_function_key_name(k).is_none()
+    }));
+}
+
+/// GNU `make_lispy_event` (`src/keyboard.c:6382-6412`): ISO and
+/// `lispy_function_keys` resolve in fixed tables (never consulting
+/// `system-key-alist`), whereas 3270, `0xff00` holes, and vendor keysyms route
+/// through `SystemKeysym` with `keysym & 0x00ff_ffff` lookup codes.
+#[test]
+fn resolve_function_key_separates_fixed_and_system_keysym_tiers() {
+    assert_eq!(
+        resolve_function_key(0xff65),
+        FunctionKeyResolution::Fixed(Cow::Borrowed("undo"))
+    );
+    assert_eq!(
+        resolve_function_key(0xfe20),
+        FunctionKeyResolution::Fixed(Cow::Borrowed("iso-lefttab"))
+    );
+    assert_eq!(
+        resolve_function_key(native_key_macos(0x24)),
+        FunctionKeyResolution::Fixed(Cow::Owned("mac-36".to_owned()))
+    );
+    assert_eq!(
+        resolve_function_key(0x1000_ff00),
+        FunctionKeyResolution::SystemKeysym {
+            keysym: 0x1000_ff00,
+            fallback_name: Cow::Borrowed("DRemove"),
+        }
+    );
+    assert_eq!(system_key_alist_code(0x1000_ff00), 65280);
+    assert_eq!(
+        resolve_function_key(0x1008_1247),
+        FunctionKeyResolution::SystemKeysym {
+            keysym: 0x1008_1247,
+            fallback_name: Cow::Borrowed("XF86Assistant"),
+        }
+    );
+    assert_eq!(
+        resolve_function_key(0x1008_1000),
+        FunctionKeyResolution::SystemKeysym {
+            keysym: 0x1008_1000,
+            fallback_name: Cow::Owned("key-268963840".to_owned()),
+        }
+    );
+    assert_eq!(
+        resolve_function_key(0xfd0e),
+        FunctionKeyResolution::SystemKeysym {
+            keysym: 0xfd0e,
+            fallback_name: Cow::Borrowed("3270_Attn"),
+        }
+    );
+    assert_eq!(
+        resolve_function_key(0xff14),
+        FunctionKeyResolution::SystemKeysym {
+            keysym: 0xff14,
+            fallback_name: Cow::Borrowed("Scroll_Lock"),
+        }
+    );
 }

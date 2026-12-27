@@ -618,6 +618,10 @@ pub struct KBoard {
     /// KBoard-local like GNU's `used_mouse_menu`, and it fits the padding
     /// next to the other boolean state.
     pub(crate) last_read_menu_rejected: bool,
+    /// Whether this keyboard's `system-key-alist` has already been initialized
+    /// from X11 `vendor-specific-keysyms` (`src/xterm.c:30882-30907`).
+    /// Fits in the padding next to the other flag fields.
+    pub(crate) system_key_alist_init: SystemKeyAlistInit,
     /// Last mouse down event seen by the event-ingest path. GNU
     /// `keyboard.c:6041-6130` (`make_lispy_event` / the
     /// `button_down_time` / `last_mouse_click` globals) tracks
@@ -631,6 +635,18 @@ pub struct KBoard {
     /// release is what lets a stray up event be dropped
     /// (`src/keyboard.c:6564-6566`, `6628-6632`).
     pub(crate) button_down: [Option<MousePressState>; 5],
+}
+
+/// Whether a terminal's keyboard has already run X11 `vendor-specific-keysyms`
+/// initialization (`src/xterm.c:30882-30907`).
+///
+/// Reopening/reusing an already-open X11 display shares the live keyboard and
+/// must not overwrite user edits to `system-key-alist`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SystemKeyAlistInit {
+    #[default]
+    Uninitialized,
+    Initialized,
 }
 
 /// Snapshot of the most recent mouse click used for double/triple
@@ -742,6 +758,7 @@ impl KBoard {
             dribble: None,
             in_input_method_function: false,
             last_read_menu_rejected: false,
+            system_key_alist_init: SystemKeyAlistInit::Uninitialized,
             last_mouse_click: None,
             button_down: [None; 5],
         }
@@ -1403,6 +1420,26 @@ impl KeyboardRuntime {
         self.parked_kboards.insert(current_id, current);
         self.kboard = self.parked_kboards.remove(&terminal_id).unwrap_or_default();
         self.active_terminal_id = terminal_id;
+    }
+
+    /// Claim one-shot `system-key-alist` initialization for `terminal_id`.
+    ///
+    /// Returns `true` on the first call for this keyboard lifetime and `false`
+    /// thereafter, so reopening an already-open X11 display preserves user
+    /// overrides in `system-key-alist` (`src/xterm.c:30882-30907`).
+    pub(crate) fn claim_system_key_alist_init(&mut self, terminal_id: u64) -> bool {
+        let kboard = if self.active_terminal_id == terminal_id {
+            &mut self.kboard
+        } else {
+            self.parked_kboards.entry(terminal_id).or_default()
+        };
+        match kboard.system_key_alist_init {
+            SystemKeyAlistInit::Uninitialized => {
+                kboard.system_key_alist_init = SystemKeyAlistInit::Initialized;
+                true
+            }
+            SystemKeyAlistInit::Initialized => false,
+        }
     }
 
     /// GNU `delete_kboard` (`src/keyboard.c:13164-13190`): the terminal's

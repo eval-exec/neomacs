@@ -493,4 +493,54 @@ signals the same error GNU's backend for this surface signals."
   (defconst x-pointer-xterm 152)
   (defconst x-pointer-invisible 65536)) ;larger than CARD16: not a valid cursor
 
+;; GNU `x_term_init' (`src/xterm.c:30888-30907') calls `vendor-specific-keysyms'
+;; with `ServerVendor(dpy)' when opening an X11 display and stores the returned
+;; alist in `system-key-alist'.  GNU's X build defines it in `lisp/term/x-win.el'
+;; (preloaded by `loadup.el'), whereas macOS (NS) and Windows (W32) builds do
+;; not load `term/x-win.el'.  Define the exact GNU 31.1 function here for
+;; X11-capable builds so opening an X11 connection populates `system-key-alist'
+;; (e.g. `((65280 . remove))' on X.Org, mapping `0x1000ff00' to `remove').
+(unless (memq system-type '(darwin windows-nt))
+  (defun vendor-specific-keysyms (vendor)
+    "Return the appropriate value of `system-key-alist' for VENDOR.
+VENDOR is a string containing the name of the X Server's vendor,
+as returned by `x-server-vendor'."
+    (cond ((or (string-equal vendor "Hewlett-Packard Incorporated")
+               (string-equal vendor "Hewlett-Packard Company"))
+           '((  168 . mute-acute)
+             (  169 . mute-grave)
+             (  170 . mute-asciicircum)
+             (  171 . mute-diaeresis)
+             (  172 . mute-asciitilde)
+             (  175 . lira)
+             (  190 . guilder)
+             (  252 . block)
+             (  256 . longminus)
+             (65388 . reset)
+             (65389 . system)
+             (65390 . user)
+             (65391 . clearline)
+             (65392 . insertline)
+             (65393 . deleteline)
+             (65394 . insertchar)
+             (65395 . deletechar)
+             (65396 . backtab)
+             (65397 . kp-backtab)))
+          ;; Fixme: What about non-X11/NeWS sun server?
+          ((or (string-equal vendor "X11/NeWS - Sun Microsystems Inc.")
+               (string-equal vendor "X Consortium"))
+           '((392976 . f36)
+             (392977 . f37)
+             (393056 . req)
+             ;; These are for Sun under X11R6
+             (393072 . props)
+             (393073 . front)
+             (393074 . copy)
+             (393075 . open)
+             (393076 . paste)
+             (393077 . cut)))
+          (t
+           ;; This is used by DEC's X server.
+           '((65280 . remove))))))
+
 ;;; neo-preload.el ends here

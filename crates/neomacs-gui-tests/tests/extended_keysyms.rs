@@ -43,10 +43,16 @@ fn linux_delete_and_backspace_match_gnu_on_x11() {
     compare(GuiBackend::LinuxX11, KeyScenario::DeleteAndBackspace);
 }
 
+#[test]
+fn x11_vendor_system_key_alist_matches_gnu_on_x11() {
+    compare(GuiBackend::LinuxX11, KeyScenario::X11VendorSystemKeyAlist);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KeyScenario {
     Extended,
     DeleteAndBackspace,
+    X11VendorSystemKeyAlist,
 }
 
 impl KeyScenario {
@@ -54,6 +60,7 @@ impl KeyScenario {
         match self {
             Self::Extended => "extended-keysyms",
             Self::DeleteAndBackspace => "delete-and-backspace",
+            Self::X11VendorSystemKeyAlist => "x11-vendor-system-key-alist",
         }
     }
 
@@ -70,6 +77,21 @@ impl KeyScenario {
             ]
             .map(str::to_owned)
             .into(),
+            Self::X11VendorSystemKeyAlist => ["DRemove", "hpReset", "SunProps", "XF86Assistant"]
+                .map(str::to_owned)
+                .into(),
+        }
+    }
+
+    fn x11_keymap_keys(self) -> Option<Vec<String>> {
+        match self {
+            Self::Extended => Some(native_keysyms()),
+            Self::DeleteAndBackspace => None,
+            Self::X11VendorSystemKeyAlist => Some(
+                ["DRemove", "hpReset", "SunProps", "XF86Assistant", "F20"]
+                    .map(str::to_owned)
+                    .into(),
+            ),
         }
     }
 }
@@ -133,6 +155,52 @@ const DELETE_PROBE: &str = r#"
 (setq linux-delete-ready-timer (run-with-timer 0.05 0.05 #'linux-delete-publish-ready))
 "#;
 
+// Verify X11 `vendor-specific-keysyms` populates `system-key-alist` and routes
+// DEC `DRemove` (0x1000ff00) through `system-key-alist` (`remove`) while other
+// vendor keysyms fall back to their libX11 names (`hpReset`, `SunProps`,
+// `XF86Assistant`).
+const X11_VENDOR_PROBE: &str = r#"
+(require 'json)
+(setq inhibit-startup-screen t initial-scratch-message nil)
+(defvar x11-vendor-observations nil)
+(defvar x11-vendor-ready-timer nil)
+
+(defun x11-vendor-record ()
+  (interactive)
+  (push (vector (symbol-name last-command-event)
+                (key-description (this-command-keys-vector)))
+        x11-vendor-observations)
+  (insert (format "%s\n" last-command-event)))
+
+(defun x11-vendor-finish ()
+  (interactive)
+  (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
+    (insert (json-encode
+             `((system_key_alist . ,(prin1-to-string system-key-alist))
+               (observations . ,(vconcat (nreverse x11-vendor-observations)))))))
+  (when (and (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_JSON")
+             (fboundp 'neomacs--write-frame-snapshot))
+    (neomacs--write-frame-snapshot
+     (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_JSON") t 'json))
+  (run-at-time 0.3 nil (lambda () (kill-emacs 0))))
+
+(defun x11-vendor-publish-ready ()
+  (cancel-timer x11-vendor-ready-timer)
+  (redisplay t)
+  (let* ((ready (getenv "NEOMACS_EXTENDED_KEYS_READY"))
+         (temporary (concat ready ".tmp")))
+    (with-temp-file temporary
+      (insert (number-to-string (emacs-pid))))
+    (rename-file temporary ready t)))
+
+(switch-to-buffer (get-buffer-create "*x11-vendor-keysyms*"))
+(modify-frame-parameters nil '((name . "extended-keysyms") (title . "extended-keysyms")))
+(dolist (event '(remove DRemove hpReset SunProps XF86Assistant))
+  (global-set-key (vector event) #'x11-vendor-record))
+(global-set-key [C-S-f20] #'x11-vendor-finish)
+(setq x11-vendor-ready-timer (run-with-timer 0.05 0.05 #'x11-vendor-publish-ready))
+"#;
+
 fn compare(backend: GuiBackend, scenario: KeyScenario) {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-extended-keysyms")
@@ -145,14 +213,19 @@ fn compare(backend: GuiBackend, scenario: KeyScenario) {
             std::fs::write(&probe, DELETE_PROBE).expect("write Linux delete probe");
             probe
         }
+        KeyScenario::X11VendorSystemKeyAlist => {
+            let probe = artifacts.join("x11-vendor-system-key-alist.el");
+            std::fs::write(&probe, X11_VENDOR_PROBE).expect("write X11 vendor probe");
+            probe
+        }
     };
     let oracle_root = neomacs_test_env::TestScratchDir::new("gui-extended-keysyms-gnu")
         .expect("create owned GNU key-event scratch");
     let oracle_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&oracle_root)
         .unwrap();
-    if scenario == KeyScenario::Extended {
-        install_x11_keymap(oracle_session.env(), &oracle_root).unwrap();
+    if let Some(keymap_keys) = scenario.x11_keymap_keys() {
+        install_x11_keymap(oracle_session.env(), &oracle_root, &keymap_keys).unwrap();
     }
     let oracle_state = oracle_root.join("state.json");
     let oracle_ready = oracle_root.join("ready");
@@ -205,6 +278,19 @@ fn compare(backend: GuiBackend, scenario: KeyScenario) {
             ]),
             "GNU native keys must exercise startup and both explicit erase-mode settings"
         ),
+        KeyScenario::X11VendorSystemKeyAlist => assert_eq!(
+            expected,
+            serde_json::json!({
+                "system_key_alist": "((65280 . remove))",
+                "observations": [
+                    ["remove", "<remove>"],
+                    ["hpReset", "<hpReset>"],
+                    ["SunProps", "<SunProps>"],
+                    ["XF86Assistant", "<XF86Assistant>"],
+                ],
+            }),
+            "GNU X11 oracle must initialize system-key-alist and map DRemove to remove"
+        ),
     }
 
     let session = match backend {
@@ -232,8 +318,10 @@ fn compare(backend: GuiBackend, scenario: KeyScenario) {
                 .expect("wtype is required to hold a Wayland virtual keyboard"),
         )
     });
-    if backend == GuiBackend::LinuxX11 && scenario == KeyScenario::Extended {
-        install_x11_keymap(session.env(), &artifacts).unwrap();
+    if backend == GuiBackend::LinuxX11
+        && let Some(keymap_keys) = scenario.x11_keymap_keys()
+    {
+        install_x11_keymap(session.env(), &artifacts, &keymap_keys).unwrap();
     }
     let ready = artifacts.join("ready");
     let input = inject_after_ready(
@@ -407,11 +495,14 @@ fn native_keysyms() -> Vec<String> {
     keys
 }
 
-fn install_x11_keymap(env: &[(String, String)], artifacts: &Path) -> Result<(), String> {
+fn install_x11_keymap(
+    env: &[(String, String)],
+    artifacts: &Path,
+    keys: &[String],
+) -> Result<(), String> {
     // Xvfb's default map puts F24 on a control-modified level. xdotool then
     // sends C-f24 to GNU, so give every tested keysym its own unmodified key.
     // Only the owned private X server is affected; retain real XKB/XTest input.
-    let keys = native_keysyms();
     let mut codes = String::new();
     let mut symbols = String::new();
     for (index, key) in keys.iter().enumerate() {

@@ -78,7 +78,6 @@ fs4.workspace = true
 getrandom.workspace = true
 hashbrown.workspace = true
 hostname.workspace = true
-keysymdefs.workspace = true
 libc.workspace = true
 libloading.workspace = true
 malachite.workspace = true

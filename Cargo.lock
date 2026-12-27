@@ -3216,12 +3216,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "keysymdefs"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad04abe256491546336a597a22a0626a05376f1673973aadd547c95a5326b4f1"
-
-[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4370,7 +4364,6 @@ dependencies = [
  "htmlize",
  "inotify",
  "itoa",
- "keysymdefs",
  "libc",
  "libloading 0.9.0",
  "malachite",
@@ -4522,7 +4515,6 @@ dependencies = [
  "hashbrown 0.17.0",
  "hostname",
  "inotify",
- "keysymdefs",
  "libc",
  "libloading 0.9.0",
  "malachite",
