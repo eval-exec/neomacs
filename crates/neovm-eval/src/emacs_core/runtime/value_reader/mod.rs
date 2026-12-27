@@ -2822,15 +2822,17 @@ impl<'a> Reader<'a> {
     fn character_name_to_code(&mut self, name: String) -> Result<u32, ReadError> {
         let code = match name.strip_prefix("U+") {
             Some(hex) => parse_unicode_codepoint(hex),
-            None => match self.call_lisp_at_parse_boundary(|ctx| {
-                ctx.funcall_general(
-                    Value::symbol("char-from-name"),
-                    vec![Value::unibyte_string(name.as_str()), Value::T],
-                )
-            })? {
-                ParseBoundaryCall::Ran(code) => unicode_scalar_from_lisp(code),
-                ParseBoundaryCall::NoEvaluator => lookup_character_name_without_lisp(&name),
-            },
+            None => {
+                match self.call_lisp_at_parse_boundary(BoundaryPosition::InsideToken, |ctx| {
+                    ctx.funcall_general(
+                        Value::symbol("char-from-name"),
+                        vec![Value::unibyte_string(name.as_str()), Value::T],
+                    )
+                })? {
+                    ParseBoundaryCall::Ran(code) => unicode_scalar_from_lisp(code),
+                    ParseBoundaryCall::NoEvaluator => lookup_character_name_without_lisp(&name),
+                }
+            }
         };
         code.ok_or_else(|| self.escape_error(CharacterEscapeError::UnknownName { name }))
     }
@@ -3802,7 +3804,7 @@ impl<'a> Reader<'a> {
             // callback side effects (e.g. `define-hash-table-test`, `obarray`
             // mutation, or `(read)` on the active stream) take effect before
             // subsequent tokens are parsed.
-            match self.call_lisp_at_parse_boundary(|ctx| {
+            match self.call_lisp_at_parse_boundary(BoundaryPosition::AfterDatum, |ctx| {
                 finalize_user_hash_table_literals(ctx, &[], vec![(table, replay_entries)])
             })? {
                 ParseBoundaryCall::Ran(()) => {}
@@ -3828,6 +3830,7 @@ impl<'a> Reader<'a> {
     /// bootstrap scans) cannot run Lisp and returns `NoEvaluator`.
     fn call_lisp_at_parse_boundary<T>(
         &mut self,
+        position: BoundaryPosition,
         call: impl FnOnce(&mut crate::emacs_core::eval::Context) -> Result<T, Flow>,
     ) -> Result<ParseBoundaryCall<T>, ReadError> {
         match self.environment {
@@ -3857,6 +3860,7 @@ impl<'a> Reader<'a> {
                             || matches!(self.source, ReaderSource::LiveLispString(_))))
                     .then(|| self.symbol_position(self.pos));
                 let (value, update) = host.call_at_parse_boundary(
+                    position,
                     self.pos,
                     self.open_delimiters,
                     &mut self.saved_doc_blocks,
@@ -5268,6 +5272,19 @@ impl From<DecodedCharacter> for u32 {
     fn from(value: DecodedCharacter) -> Self {
         value.0
     }
+}
+
+/// Where in the input a parse-boundary call runs.  It decides whether a
+/// caller reading form after form may skip past the call's failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoundaryPosition {
+    /// Just after a complete datum: a `#s(hash-table ...)` literal's closing
+    /// parenthesis.  At top level the next text starts a new form.
+    AfterDatum,
+    /// Inside a token: a `\N{NAME}` in a character or string.  The text that
+    /// follows belongs to the unfinished token, so a failure is never
+    /// resumable.
+    InsideToken,
 }
 
 /// What `Reader::call_lisp_at_parse_boundary` did.

@@ -17,10 +17,10 @@
 
 use super::callable::RootScope;
 use super::{
-    BufferReadcharOffsetOrigin, CharacterReadRange, LispReadSource, LispReaderRange,
-    LiveBufferSource, ReadError, ReadErrorKind, ReadLabels, ReadSymbolShorthands, Reader,
-    ReaderEnvironment, ReaderObarrayBinding, ReaderShorthands, ReaderSource, ReaderSourceSemantics,
-    SavedDocBlocks, SymbolPositionMode,
+    BoundaryPosition, BufferReadcharOffsetOrigin, CharacterReadRange, LispReadSource,
+    LispReaderRange, LiveBufferSource, ReadError, ReadErrorKind, ReadLabels, ReadSymbolShorthands,
+    Reader, ReaderEnvironment, ReaderObarrayBinding, ReaderShorthands, ReaderSource,
+    ReaderSourceSemantics, SavedDocBlocks, SymbolPositionMode,
 };
 use crate::emacs_core::doc::DocBytePosition;
 use crate::emacs_core::eval::{Context, LoadReadCursorSource, push_scratch_gc_root};
@@ -80,13 +80,15 @@ pub enum LiveReadError {
     /// Syntax or reader error (e.g. `invalid-read-syntax`, `end-of-file`,
     /// `obarrayp`).
     Read(ReadError),
-    /// A user hash-table callback signalled or threw during literal population.
+    /// Lisp the reader ran mid-form (a user hash-table test, or
+    /// `char-from-name`) signalled or threw.
     ///
-    /// `resumable_pos` is `Some(pos)` when the callback ran at a complete
-    /// top-level form boundary (`open_delimiters == 0`), allowing multi-form
-    /// batch callers (`eval_str_each`) to record the error in that form's slot
-    /// and continue with the next form. It is `None` when the callback aborted
-    /// inside an unclosed compound delimiter.
+    /// `resumable_pos` is `Some(pos)` only when the call ran just after a
+    /// complete top-level datum (`BoundaryPosition::AfterDatum` with no open
+    /// delimiter), so a multi-form batch caller (`eval_str_each`) can record
+    /// the error in that form's slot and continue with the next form.  It is
+    /// `None` inside an unclosed compound delimiter or inside a token, such as
+    /// a `\N{NAME}` in a string, where the text after the call is not code.
     CallbackFlow {
         flow: Flow,
         resumable_pos: Option<usize>,
@@ -318,6 +320,7 @@ impl<'a> LiveEvalHost<'a> {
     /// read's error, after the parser unwinds.
     pub(super) fn call_at_parse_boundary<T>(
         &self,
+        position: BoundaryPosition,
         current_pos: usize,
         open_delimiters: usize,
         saved_doc_blocks: &mut Option<&mut SavedDocBlocks>,
@@ -388,7 +391,12 @@ impl<'a> LiveEvalHost<'a> {
             Err(flow) => {
                 *self.failed.borrow_mut() = Some(LiveCallbackFailure {
                     flow,
-                    resumable_pos: (open_delimiters == 0).then_some(current_pos),
+                    resumable_pos: match position {
+                        BoundaryPosition::AfterDatum => {
+                            (open_delimiters == 0).then_some(current_pos)
+                        }
+                        BoundaryPosition::InsideToken => None,
+                    },
                 });
                 return Err(ReadError {
                     position: current_pos,
