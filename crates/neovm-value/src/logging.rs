@@ -241,11 +241,21 @@ type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 /// to setting `NEOMACS_LOG_FILE=neomacs-{pid}.log` in the current
 /// directory. New call sites should prefer `NEOMACS_LOG_FILE`.
 pub fn init(target: LogTarget) -> LoggingGuard {
+    init_with_log_directory(target, None)
+}
+
+/// [`init`], with a relative log file name resolved against `log_directory`
+/// instead of the current directory. For a process that changed its directory
+/// after the user named the file.
+pub fn init_with_log_directory(
+    target: LogTarget,
+    log_directory: Option<&std::path::Path>,
+) -> LoggingGuard {
     static INIT: OnceLock<()> = OnceLock::new();
     let mut guard: Option<tracing_appender::non_blocking::WorkerGuard> = None;
     INIT.get_or_init(|| {
         install_first_panic_capture();
-        guard = init_inner(target);
+        guard = init_inner(target, log_directory);
     });
     LoggingGuard { _file: guard }
 }
@@ -487,6 +497,7 @@ fn open_file_layer(
 
 fn file_layer_for(
     _target: LogTarget,
+    log_directory: Option<&std::path::Path>,
 ) -> (
     Option<BoxedLayer>,
     Option<tracing_appender::non_blocking::WorkerGuard>,
@@ -496,6 +507,11 @@ fn file_layer_for(
         // No env override → no file layer for any target. TUI runs
         // silently by default; use NEOMACS_LOG_FILE to opt in.
         None => return (None, None),
+    };
+    // Joining an absolute path yields that path.
+    let path = match log_directory {
+        Some(directory) => directory.join(path),
+        None => path,
     };
     open_file_layer(&path)
 }
@@ -518,7 +534,10 @@ fn rust_log_enables_cursor_geometry(rust_log: &str) -> bool {
     })
 }
 
-fn init_inner(target: LogTarget) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+fn init_inner(
+    target: LogTarget,
+    log_directory: Option<&std::path::Path>,
+) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     // Note: `tracing_subscriber::fmt::Subscriber::try_init` (which the
     // `.try_init()` call below ultimately runs) installs the log→tracing
     // bridge itself via `LogTracer::init`, so we do NOT call
@@ -533,7 +552,7 @@ fn init_inner(target: LogTarget) -> Option<tracing_appender::non_blocking::Worke
     // surfaces as a `TryInitError::Logger`.
 
     let default = default_layer(target);
-    let (file, file_guard) = file_layer_for(target);
+    let (file, file_guard) = file_layer_for(target, log_directory);
 
     // Each layer carries its own `EnvFilter` (per-layer filter), so the
     // registry is not wrapped in a global filter. We combine the

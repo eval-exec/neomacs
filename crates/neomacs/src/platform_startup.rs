@@ -280,6 +280,9 @@ pub(super) enum StartDirectory {
 /// home; if either cannot be resolved, startup stays in the inherited
 /// directory rather than loading from the wrong location.
 ///
+/// Returns the directory it left, for relative names that are resolved later,
+/// or `None` when it stayed.
+///
 /// # Safety
 /// The caller must ensure no other threads exist in the current process
 /// (required by `std::env::set_var` when absolutizing a relative
@@ -288,18 +291,18 @@ pub(super) unsafe fn enter_start_directory(
     start: StartDirectory,
     launch_directory: &LaunchDirectory,
     dump_file: Option<&mut std::path::PathBuf>,
-) {
+) -> Option<std::path::PathBuf> {
     std::cfg_select! {
         target_os = "macos" => {
             use std::io::IsTerminal;
 
             if start == StartDirectory::Inherited || std::io::stdin().is_terminal() {
-                return;
+                return None;
             }
             // SAFETY: `getuid` has no preconditions and cannot fail.
             let uid = unsafe { libc::getuid() };
             let Some(home) = neovm_value::system_vocab::posix_lookup::lookup_user_home(uid) else {
-                return;
+                return None;
             };
             let current = std::env::current_dir().ok();
             let base = current.as_deref().or_else(|| launch_directory.as_path());
@@ -307,7 +310,7 @@ pub(super) unsafe fn enter_start_directory(
             let resolved_dump = match dump_file.as_deref() {
                 Some(path) => match resolve_relative_override(path, base) {
                     Ok(abs) => Some(abs),
-                    Err(()) => return,
+                    Err(()) => return None,
                 },
                 None => None,
             };
@@ -315,7 +318,7 @@ pub(super) unsafe fn enter_start_directory(
                 Some(raw) if !raw.is_empty() && std::path::Path::new(&raw).is_relative() => {
                     match resolve_relative_override(std::path::Path::new(&raw), base) {
                         Ok(abs) => Some(abs),
-                        Err(()) => return,
+                        Err(()) => return None,
                     }
                 }
                 _ => None,
@@ -329,10 +332,12 @@ pub(super) unsafe fn enter_start_directory(
                 unsafe { std::env::set_var("NEOMACS_RUNTIME_ROOT", abs_root) };
             }
             // GNU also stays where it is when this fails.
-            let _ = std::env::set_current_dir(&home);
+            std::env::set_current_dir(&home).ok()?;
+            base.map(std::path::Path::to_path_buf)
         }
         _ => {
             let _ = (start, launch_directory, dump_file);
+            None
         }
     }
 }
