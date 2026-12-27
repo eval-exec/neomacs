@@ -119,3 +119,22 @@ fn oracle_read_buffer_calls_format_prompt() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// `read-from-minibuffer` sets an unbound history variable with `set`
+/// (minibuf.c:764-770), so its watchers run before the input method of the
+/// calling buffer is captured (minibuf.c:772-777).
+#[test]
+fn oracle_read_from_minibuffer_captures_input_method_after_history_watchers() {
+    let form = r#"(let (calls)
+  (defvar probe-hw)
+  (makunbound 'probe-hw)
+  (add-variable-watcher 'probe-hw (lambda (&rest _) (setq current-input-method "new")))
+  (advice-add 'activate-input-method :override (lambda (im) (push im calls)))
+  (global-set-key [f5] (lambda () (interactive)
+    (with-temp-buffer (setq current-input-method "old")
+      (read-from-minibuffer "x: " nil nil nil 'probe-hw nil t))))
+  (execute-kbd-macro [f5 ?a return])
+  calls)"#;
+    let expect = expect_test::expect![[r#""OK (\"new\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}

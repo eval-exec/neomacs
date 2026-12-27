@@ -1154,20 +1154,22 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         )?;
     }
 
+
+    // GNU read_minibuf initializes an unbound requested history in the
+    // caller's runtime environment before switching to the minibuffer and
+    // before any mode/setup hook can inspect it (minibuf.c:765-772).
+    initialize_unbound_minibuffer_history(shared, history_spec)?;
+
     // GNU `read_minibuf` (minibuf.c:772-777): `current-input-method` is
     // buffer-local, so with INHERIT-INPUT-METHOD it is read here, in the
-    // caller's buffer, before the switch to the minibuffer.
+    // caller's buffer, after the history is initialized (whose watchers may
+    // change it) and before the switch to the minibuffer.
     let input_method = if inherit_input_method {
         shared.visible_variable_value_or_nil("current-input-method")
     } else {
         Value::NIL
     };
     shared.push_specpdl_root(input_method);
-
-    // GNU read_minibuf initializes an unbound requested history in the
-    // caller's runtime environment before switching to the minibuffer and
-    // before any mode/setup hook can inspect it (minibuf.c:765-772).
-    initialize_unbound_minibuffer_history(shared, history_spec)?;
 
     // GNU `read_minibuf` captures the caller's directory before switching to
     // *Minibuf-N*, then installs it after minibuffer-mode has reset locals.

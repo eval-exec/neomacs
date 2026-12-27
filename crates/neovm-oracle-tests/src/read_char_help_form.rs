@@ -109,3 +109,62 @@ fn oracle_read_char_help_form_show_error_restores_windows() {
     let expect = expect_test::expect![[r#""OK ((error \"help boom\") 1)""#]];
     assert_oracle_parity_expect(&form, expect);
 }
+
+/// A help character read while the help is shown nests: the inner help
+/// sees the outer help's window layout, and only the outermost restore
+/// returns the frame to one window.
+#[test]
+fn oracle_nested_help_restores_windows_once() {
+    let form = format!(
+        "(let (log) {})",
+        with_help_form_show(
+            "(lambda () (push (length (window-list)) log) (split-window))",
+            "(let ((help-form t))
+               (list (let ((unread-command-events (list help-char help-char ?c))) (read-char))
+                     (length (window-list))
+                     (let ((unread-command-events (list help-char help-char ?d))) (read-key-sequence nil))
+                     (length (window-list))
+                     (nreverse log)))",
+        )
+    );
+    let expect = expect_test::expect![[r#""OK (99 1 \"d\" 1 (1 2 1 2))""#]];
+    assert_oracle_parity_expect(&form, expect);
+}
+
+/// The space that dismisses the help is dropped from the key sequence but
+/// is still an input event, so `recent-keys` records it.
+#[test]
+fn oracle_space_after_help_is_recorded_in_recent_keys() {
+    let form = with_help_form_show(
+        "(lambda () nil)",
+        "(let ((help-form t) (unread-command-events (list help-char ?\\s ?e)))
+           (list (read-key-sequence nil) (last (append (recent-keys) nil) 3)))",
+    );
+    let expect = expect_test::expect![[r#""OK (\"e\" (8 32 101))""#]];
+    assert_oracle_parity_expect(&form, expect);
+}
+
+/// The read after the help runs the input method before the space test
+/// (its PREV_EVENT is nil, src/keyboard.c:3255-3260, 3402, 3417), on both
+/// the `read-char` and the `read-key-sequence` path: an event the input
+/// method turns into a space dismisses the help, and `recent-keys` records
+/// the translated events.
+#[test]
+fn oracle_read_after_help_applies_the_input_method_before_the_space_test() {
+    let form = with_help_form_show(
+        "(lambda () nil)",
+        "(let* (log (help-form t)
+               (input-method-function
+                (lambda (c) (push c log) (list (if (= c ?a) ?\\s (1+ c))))))
+           (list (let ((unread-command-events (list help-char ?a ?e))) (read-char))
+                 (let ((unread-command-events (list help-char ?b))) (read-char))
+                 (let ((unread-command-events (list help-char ?a ?e))) (read-key-sequence nil))
+                 (let ((unread-command-events (list help-char ?b))) (read-key-sequence nil))
+                 (nreverse log)
+                 (last (append (recent-keys) nil) 6)))",
+    );
+    let expect = expect_test::expect![[
+        r#""OK (102 99 \"f\" \"c\" (97 101 98 97 101 98) (99 8 32 102 8 99))""#
+    ]];
+    assert_oracle_parity_expect(&form, expect);
+}

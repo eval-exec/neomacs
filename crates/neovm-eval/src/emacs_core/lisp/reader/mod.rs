@@ -103,7 +103,13 @@ pub fn initialize_unbound_minibuffer_history(
         .visible_runtime_variable_value_by_id(history_name)?
         .is_none()
     {
-        shared.try_set_runtime_binding_by_id(history_name, Value::NIL)?;
+        // GNU `Fset (histvar, Qnil)` (minibuf.c:765-770), which runs the
+        // variable's watchers.
+        crate::emacs_core::builtins::symbols::builtin_set_2(
+            shared,
+            Value::from_sym_id(history_name),
+            Value::NIL,
+        )?;
     }
     Ok(())
 }

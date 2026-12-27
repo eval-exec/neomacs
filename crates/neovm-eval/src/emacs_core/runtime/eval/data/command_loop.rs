@@ -541,6 +541,14 @@ pub(crate) fn help_event_echo_suffix() -> LispString {
     suffix.with_text_properties(properties)
 }
 
+/// The lengths of `KBoard`'s translated and raw command keys at one point
+/// of a key sequence; only `KBoard::command_key_mark` makes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CommandKeyMark {
+    translated: usize,
+    raw: usize,
+}
+
 /// Keyboard-local state owned by the active terminal/keyboard.
 ///
 /// GNU Emacs keeps unread events, command-key history, translation maps, and
@@ -895,6 +903,22 @@ impl KBoard {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn unread_key(&mut self, event: KeyEvent) {
         self.unread_event(event.to_emacs_event_value());
+    }
+
+    /// GNU `keys_local_start`: where the command keys stand before one key
+    /// of a key sequence is read (src/keyboard.c:11139).
+    pub(crate) fn command_key_mark(&self) -> CommandKeyMark {
+        CommandKeyMark {
+            translated: self.command_keys.len(),
+            raw: self.raw_command_keys.len(),
+        }
+    }
+
+    /// GNU `replay_key`'s `this_command_key_count = keys_local_start`
+    /// (src/keyboard.c:11185): drop the command keys published since MARK.
+    pub(crate) fn rewind_command_keys(&mut self, mark: CommandKeyMark) {
+        self.command_keys.truncate(mark.translated);
+        self.raw_command_keys.truncate(mark.raw);
     }
 
     pub fn set_command_key_sequences(&mut self, translated: Vec<Value>, raw: Vec<Value>) {

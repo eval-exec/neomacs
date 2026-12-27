@@ -905,6 +905,17 @@ impl IdleTransitionPolicy {
     }
 }
 
+/// Who publishes the command key for an event entering a key sequence.
+#[derive(Clone, Copy, Debug)]
+enum KeySequenceKeyPublication {
+    /// The sequence publishes it, as `read_key_sequence` does for the event
+    /// its own read returned.
+    Publish,
+    /// The nested `read_char` that read it already applied GNU's
+    /// `add_command_key` rule (src/keyboard.c:3363-3380).
+    PublishedByReadChar,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum CommandKeyRecording {
     Append,
@@ -961,6 +972,17 @@ impl ReadCharEvent {
             },
         }
     }
+}
+
+/// Whether a `read_char` passes a printable character to
+/// `input-method-function`: GNU runs it only when PREV_EVENT is nil
+/// (src/keyboard.c:3255-3260).  `read-char` and friends pass `t` unless
+/// asked to inherit the input method (keyboard.c:10628); the read after a
+/// help character passes nil (keyboard.c:3402, 3417).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadCharInputMethod {
+    Skip,
+    Apply,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -6050,11 +6072,43 @@ impl crate::emacs_core::eval::Context {
     /// the current invocation records its own published positions so a later
     /// translation replay can restore the invoking consumption point without
     /// touching plain publication.
-    fn push_key_sequence_input_event(&mut self, event: Value) {
-        self.command_loop
-            .keyboard
-            .push_key_sequence_input_event(event);
+    fn push_key_sequence_input_event(
+        &mut self,
+        event: Value,
+        publication: KeySequenceKeyPublication,
+    ) {
+        match publication {
+            KeySequenceKeyPublication::Publish => self
+                .command_loop
+                .keyboard
+                .push_key_sequence_input_event(event),
+            KeySequenceKeyPublication::PublishedByReadChar => self
+                .command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .push_input_event(event),
+        }
         self.key_reader_scopes.record_published_command_key(event);
+    }
+
+    /// Whether `read_key_sequence` holds back the selection event EVENT
+    /// until the sequence is done: unless it comes first and the caller
+    /// accepts a bare selection event.
+    fn key_sequence_defers_selection_event(
+        &self,
+        event: &Value,
+        options: ReadKeySequenceOptions,
+    ) -> bool {
+        Self::has_switch_frame_event_kind(event, self.symbol_mode())
+            && (!self
+                .command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .raw_events()
+                .is_empty()
+                || !options.can_return_switch_frame)
     }
 
     /// Rewrite the translated accumulator after a translation-map change.
@@ -6225,9 +6279,6 @@ impl crate::emacs_core::eval::Context {
         // (the `read_char_x_menu_prompt` port below), so `last-nonmenu-event`
         // must not take it (keyboard.c:11668-11673).
         let mut menu_event_in_sequence = false;
-        // The event a help step read in a help character's place, waiting
-        // to enter this loop as its next read.
-        let mut help_replacement: Option<Option<ReadCharEvent>> = None;
 
         loop {
             if replay_current_sequence {
@@ -6243,20 +6294,14 @@ impl crate::emacs_core::eval::Context {
                 // on terminal input the harness never sends.  The requeued
                 // events are drained first, so this fires only once the queue
                 // is empty.
-                if help_replacement.is_none()
-                    && self.command_input_kbd_macro_iteration_is_exhausted()
-                {
+                if self.command_input_kbd_macro_iteration_is_exhausted() {
                     self.restore_delayed_selection_event(&mut delayed_selection_event);
                     self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                     self.command_loop
                         .set_command_key_sequences(Vec::new(), Vec::new());
                     return Ok((Vec::new(), ReadCommandBinding::unremapped(Value::NIL)));
                 }
-                let read_result = match help_replacement.take() {
-                    Some(replacement) => Ok(replacement),
-                    None => self.read_char_event_with_timeout_for_key_sequence(),
-                };
-                let read_event = match read_result {
+                let read_event = match self.read_char_event_with_timeout_for_key_sequence() {
                     Ok(Some(event)) => event,
                     Ok(None) => {
                         // GNU command_loop_2 treats EOF from command input as
@@ -6292,16 +6337,7 @@ impl crate::emacs_core::eval::Context {
                     menu_event_in_sequence = true;
                 }
                 self.clear_quit_flag_after_read_key_sequence_event(&emacs_event);
-                if Self::has_switch_frame_event_kind(&emacs_event, self.symbol_mode())
-                    && (!self
-                        .command_loop
-                        .keyboard
-                        .kboard
-                        .current_key_sequence
-                        .raw_events()
-                        .is_empty()
-                        || !options.can_return_switch_frame)
-                {
+                if self.key_sequence_defers_selection_event(&emacs_event, options) {
                     delayed_selection_event = Some(emacs_event);
                     tracing::debug!("read_key_sequence: deferring selection event");
                     continue;
@@ -6349,33 +6385,46 @@ impl crate::emacs_core::eval::Context {
 
                 // GNU `read_char` handles a help character before
                 // `read_key_sequence` sees it (src/keyboard.c:3385-3420): it is
-                // `last-input-event` while `help-form-show` runs, and never
-                // enters the sequence.  The event read after the help goes
-                // back through this loop as the next read, so the selection,
-                // menu, quit and input-method steps above apply to it and the
-                // sequence publishes it once.
-                if self.help_form_takes_event(&emacs_event) {
+                // `last-input-event` while `help-form-show` runs, and the event
+                // a nested `read_char` reads after the help takes its place.
+                // That read has already applied the input method, recorded
+                // the event and published its command key under GNU's
+                // `add_command_key` rule, and handled a further help
+                // character while this help was still shown.
+                // `read_key_sequence` then defers a selection event, as it
+                // does after any `read_char`.
+                let (input_history, publication) = if self.help_form_takes_event(&emacs_event) {
                     self.record_key_sequence_last_input_event(
                         emacs_event,
                         read_event.input_history,
                     );
-                    match self.show_help_form_then_read(
-                        Self::read_char_event_with_timeout_for_key_sequence,
-                        |read: &Option<ReadCharEvent>| {
-                            read.as_ref().map_or(Value::NIL, |read| read.event)
-                        },
-                    ) {
-                        Ok(replacement) => {
-                            help_replacement = Some(replacement);
-                            continue;
-                        }
+                    let keys_local_start = self.command_loop.keyboard.kboard.command_key_mark();
+                    match self.read_char_help_form(emacs_event) {
+                        Ok(event) => emacs_event = event,
                         Err(err) => {
                             self.restore_delayed_selection_event(&mut delayed_selection_event);
                             self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                             return Err(err);
                         }
                     }
-                }
+                    if self.key_sequence_defers_selection_event(&emacs_event, options) {
+                        // GNU `goto replay_key` drops the command keys the
+                        // nested `read_char` published for it.
+                        self.command_loop
+                            .keyboard
+                            .kboard
+                            .rewind_command_keys(keys_local_start);
+                        delayed_selection_event = Some(emacs_event);
+                        tracing::debug!("read_key_sequence: deferring selection event after help");
+                        continue;
+                    }
+                    (
+                        InputHistoryRecording::AlreadyRecorded,
+                        KeySequenceKeyPublication::PublishedByReadChar,
+                    )
+                } else {
+                    (read_event.input_history, KeySequenceKeyPublication::Publish)
+                };
 
                 // Timers/process filters can display another buffer during
                 // the input wait while restoring the previously current one.
@@ -6393,9 +6442,9 @@ impl crate::emacs_core::eval::Context {
                 {
                     self.sync_current_buffer_to_selected_window();
                 }
-                self.push_key_sequence_input_event(emacs_event);
+                self.push_key_sequence_input_event(emacs_event, publication);
 
-                self.record_key_sequence_last_input_event(emacs_event, read_event.input_history);
+                self.record_key_sequence_last_input_event(emacs_event, input_history);
 
                 tracing::debug!(
                     "read_key_sequence: event={} starting translation",
@@ -6788,7 +6837,10 @@ impl crate::emacs_core::eval::Context {
                         self.command_loop.keyboard.kboard.command_keys = menu_prompt_command_keys;
                         self.command_loop.keyboard.kboard.raw_command_keys =
                             menu_prompt_raw_command_keys;
-                        self.push_key_sequence_input_event(selection);
+                        self.push_key_sequence_input_event(
+                            selection,
+                            KeySequenceKeyPublication::Publish,
+                        );
                         self.record_input_event_history(selection);
                         self.assign_by_id(LAST_INPUT_EVENT.id(), selection);
                         menu_event_in_sequence = true;
@@ -8994,12 +9046,52 @@ impl crate::emacs_core::eval::Context {
         timeout: Option<std::time::Duration>,
         tty_input_decoding: TtyInputDecoding,
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
+        self.read_char_with_input_method(timeout, tty_input_decoding, ReadCharInputMethod::Skip)
+    }
+
+    /// GNU `read_char` with INPUT_METHOD saying whether its PREV_EVENT is
+    /// nil, the condition under which it passes a printable character to
+    /// `input-method-function` before recording it (src/keyboard.c:3252-3333).
+    fn read_char_with_input_method(
+        &mut self,
+        timeout: Option<std::time::Duration>,
+        tty_input_decoding: TtyInputDecoding,
+        input_method: ReadCharInputMethod,
+    ) -> Result<Option<Value>, neovm_value::error::Flow> {
         self.with_key_reader_scope(|this| -> Result<_, neovm_value::error::Flow> {
-            let Some(read_event) =
-                this.read_char_event_with_timeout(timeout, tty_input_decoding)?
-            else {
-                return Ok(None);
+            let read_event = loop {
+                let Some(mut read_event) =
+                    this.read_char_event_with_timeout(timeout, tty_input_decoding)?
+                else {
+                    return Ok(None);
+                };
+                match input_method {
+                    ReadCharInputMethod::Skip => break read_event,
+                    ReadCharInputMethod::Apply if !read_event.allow_input_method => {
+                        break read_event;
+                    }
+                    ReadCharInputMethod::Apply => {}
+                }
+                // GNU records live input before the input method sees it
+                // and queued input after (`if (!recorded) record_char (c)`).
+                if let InputHistoryRecording::BeforeInputMethod = read_event.input_history {
+                    this.record_input_event_history(read_event.event);
+                    read_event.input_history = InputHistoryRecording::AlreadyRecorded;
+                }
+                match this.maybe_apply_input_method_function(read_event.event)? {
+                    InputMethodEvent::NotApplied => break read_event,
+                    // GNU `goto retry`: the input method returned no events.
+                    InputMethodEvent::Consumed => continue,
+                    InputMethodEvent::Translated(event) => {
+                        read_event.event = event;
+                        break read_event;
+                    }
+                }
             };
+            // An input method's event is held only here until it becomes
+            // `last-input-event`, and refreshing the key echo can run Lisp.
+            let roots = this.save_vm_roots();
+            this.push_vm_frame_root(read_event.event);
             if timeout.is_none() {
                 match read_event.command_key_recording {
                     CommandKeyRecording::Append => this
@@ -9031,6 +9123,7 @@ impl crate::emacs_core::eval::Context {
                     this.assign_by_id(LAST_INPUT_EVENT.id(), read_event.event);
                 }
             }
+            this.restore_vm_roots(roots);
             if this.is_inhibit_quit_live() && this.event_is_quit_char(&read_event.event) {
                 this.clear_quit_flag_after_read_char_under_inhibit_quit();
             }
@@ -9063,9 +9156,14 @@ impl crate::emacs_core::eval::Context {
     }
 
     /// GNU `read_char`'s help-character step (src/keyboard.c:3388-3420),
-    /// run once EVENT is `last-input-event`: EVENT itself, unless it is a
-    /// help character with `help-form` non-nil, in which case the event
-    /// read after the help (see [`Self::show_help_form_then_read`]).
+    /// run once EVENT is `last-input-event`.  For a help character with
+    /// `help-form` non-nil, save the selected frame's window configuration,
+    /// call `help-form-show` through its function cell, and read the next
+    /// event in its place with a nested `read_char`, which handles a further
+    /// help character while this help is still shown.  The configuration
+    /// comes back when the help ends, unless a mouse click came meanwhile.
+    /// A space after the help is dismissed and one more event is read.  Any
+    /// other EVENT is returned unchanged.
     pub(crate) fn read_char_help_form(
         &mut self,
         event: Value,
@@ -9073,22 +9171,6 @@ impl crate::emacs_core::eval::Context {
         if !self.help_form_takes_event(&event) {
             return Ok(event);
         }
-        self.show_help_form_then_read(Self::read_char_after_help, |event| *event)
-    }
-
-    /// The body of GNU's help step for a help character that was just
-    /// read: save the selected frame's window configuration, call
-    /// `help-form-show` through its function cell, and READ_NEXT the event
-    /// that takes the help character's place.  The configuration comes back
-    /// when the help ends, unless a mouse click came meanwhile.  A space
-    /// after the help is dismissed and one more event is read.  EVENT_OF
-    /// gives the Lisp event of a read, so callers can keep their own read
-    /// record (the key-sequence reader feeds it back through its loop).
-    fn show_help_form_then_read<T>(
-        &mut self,
-        mut read_next: impl FnMut(&mut Self) -> Result<T, neovm_value::error::Flow>,
-        event_of: impl Fn(&T) -> Value,
-    ) -> Result<T, neovm_value::error::Flow> {
         let count = self.specpdl().len();
         let configuration =
             crate::emacs_core::builtins::SavedWindowConfiguration::capture(self, Value::NIL)?;
@@ -9100,42 +9182,36 @@ impl crate::emacs_core::eval::Context {
             .and_then(|_| {
                 self.cancel_key_echo_state();
                 loop {
-                    let next = read_next(self)?;
-                    if self.event_head_is_mouse_click(&event_of(&next))
+                    let next = self.read_char_after_help()?;
+                    if self.event_head_is_mouse_click(&next)
                         && let Some(super::NativeUnwindAction::HelpFormWindows { saved }) =
                             self.native_unwind_action_mut(unwind)
                     {
                         *saved = super::HelpFormSavedWindows::Keep;
                     }
-                    if !event_of(&next).is_buffer() {
+                    if !next.is_buffer() {
                         break Ok(next);
                     }
                 }
             });
-        let next = match shown {
-            Ok(next) => {
-                // Restoring the configuration runs Lisp, which may collect;
-                // the event read under the help stays rooted meanwhile.
-                let roots = self.save_vm_roots();
-                self.push_vm_frame_root(event_of(&next));
-                let unbound = self.unbind_to_result(count);
-                self.restore_vm_roots(roots);
-                unbound?;
-                next
-            }
-            Err(flow) => {
-                self.unbind_to_result(count)?;
-                return Err(flow);
-            }
-        };
-        self.redisplay()?;
-        if event_of(&next) != Value::fixnum(i64::from(b' ')) {
+        // Restoring the configuration and redisplay run Lisp, which may
+        // collect: the event read under the help stays rooted until it is
+        // returned (it is also `last-input-event`, which that Lisp may set).
+        let roots = self.save_vm_roots();
+        let restored = self.unbind_to_with_result(count, shown).and_then(|next| {
+            self.push_vm_frame_root(next);
+            self.redisplay()?;
+            Ok(next)
+        });
+        self.restore_vm_roots(roots);
+        let next = restored?;
+        if next != Value::fixnum(i64::from(b' ')) {
             return Ok(next);
         }
         self.cancel_key_echo_state();
         loop {
-            let next = read_next(self)?;
-            if !event_of(&next).is_buffer() {
+            let next = self.read_char_after_help()?;
+            if !next.is_buffer() {
                 return Ok(next);
             }
         }
@@ -9143,10 +9219,15 @@ impl crate::emacs_core::eval::Context {
 
     /// GNU's `read_char (0, Qnil, Qnil, 0, NULL)` inside the help step: no
     /// timeout, and PREV_EVENT nil, so keyboard decoding applies whatever
-    /// mode the help character was read in.
+    /// mode the help character was read in and the input method sees the
+    /// event before the caller tests it for a space.
     fn read_char_after_help(&mut self) -> Result<Value, neovm_value::error::Flow> {
         Ok(self
-            .read_char_with_timeout_decoding(None, TtyInputDecoding::KeyboardCodingSystem)?
+            .read_char_with_input_method(
+                None,
+                TtyInputDecoding::KeyboardCodingSystem,
+                ReadCharInputMethod::Apply,
+            )?
             .unwrap_or(Value::NIL))
     }
 
@@ -11734,7 +11815,7 @@ mod key_reader_scope_tests {
 
         // The outer reader's next fresh event appends to the published keys
         // without overwriting them from its restored accumulator.
-        ctx.push_key_sequence_input_event(Value::fixnum(98));
+        ctx.push_key_sequence_input_event(Value::fixnum(98), KeySequenceKeyPublication::Publish);
         assert_eq!(
             ctx.command_loop
                 .keyboard
@@ -11806,8 +11887,8 @@ mod key_reader_scope_tests {
             .key_reader_scopes
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
         ctx.begin_key_sequence_read(false);
-        ctx.push_key_sequence_input_event(Value::fixnum(1));
-        ctx.push_key_sequence_input_event(Value::fixnum(2));
+        ctx.push_key_sequence_input_event(Value::fixnum(1), KeySequenceKeyPublication::Publish);
+        ctx.push_key_sequence_input_event(Value::fixnum(2), KeySequenceKeyPublication::Publish);
         assert_eq!(
             ctx.command_loop.keyboard.kboard.command_keys,
             vec![Value::fixnum(1), Value::fixnum(2)]
@@ -11817,7 +11898,10 @@ mod key_reader_scope_tests {
         // keyboard-wide keys, while the outer accumulator stays `[1, 2]`.
         ctx.with_key_reader_scope(|inner| {
             inner.begin_key_sequence_read(false);
-            inner.push_key_sequence_input_event(Value::fixnum(97));
+            inner.push_key_sequence_input_event(
+                Value::fixnum(97),
+                KeySequenceKeyPublication::Publish,
+            );
         });
         assert_eq!(
             ctx.command_loop.keyboard.kboard.command_keys,
@@ -11860,8 +11944,8 @@ mod key_reader_scope_tests {
             .key_reader_scopes
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
         ctx.begin_key_sequence_read(false);
-        ctx.push_key_sequence_input_event(Value::fixnum(1));
-        ctx.push_key_sequence_input_event(Value::fixnum(5));
+        ctx.push_key_sequence_input_event(Value::fixnum(1), KeySequenceKeyPublication::Publish);
+        ctx.push_key_sequence_input_event(Value::fixnum(5), KeySequenceKeyPublication::Publish);
         ctx.command_loop
             .keyboard
             .rewrite_key_sequence_mouse_fallback(vec![Value::fixnum(1), Value::fixnum(6)]);
@@ -11885,7 +11969,7 @@ mod key_reader_scope_tests {
             .key_reader_scopes
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
         ctx.begin_key_sequence_read(true);
-        ctx.push_key_sequence_input_event(Value::fixnum(1));
+        ctx.push_key_sequence_input_event(Value::fixnum(1), KeySequenceKeyPublication::Publish);
         ctx.rewrite_key_sequence_translation(
             vec![Value::fixnum(2)],
             KeySequenceTranslationApplication::Applied,
@@ -11905,11 +11989,14 @@ mod key_reader_scope_tests {
             .key_reader_scopes
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
         ctx.begin_key_sequence_read(false);
-        ctx.push_key_sequence_input_event(Value::fixnum(98));
+        ctx.push_key_sequence_input_event(Value::fixnum(98), KeySequenceKeyPublication::Publish);
 
         ctx.with_key_reader_scope(|inner| {
             inner.begin_key_sequence_read(false);
-            inner.push_key_sequence_input_event(Value::fixnum(97));
+            inner.push_key_sequence_input_event(
+                Value::fixnum(97),
+                KeySequenceKeyPublication::Publish,
+            );
         });
         assert_eq!(
             ctx.command_loop.keyboard.kboard.command_keys,
