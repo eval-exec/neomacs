@@ -834,23 +834,19 @@ fn concurrent_webview_systems_in_same_process_share_reactor_cleanly() {
 
     let wait_for_frame = |system: &mut WebViewSystem, id: WebViewId, label: &str| {
         let deadline = Instant::now() + Duration::from_secs(15);
-        let mut saw_failure = None;
         while Instant::now() < deadline {
             system.service();
             for event in system.drain_events() {
                 if let crate::WebViewEvent::Failed { error, .. } = event {
-                    saw_failure = Some(error);
+                    panic!("{label}: webview failed: {error}");
                 }
             }
             if system.take_frame(id).is_some() {
                 return;
             }
-            if saw_failure.is_some() {
-                break;
-            }
             std::thread::sleep(Duration::from_millis(20));
         }
-        panic!("{label}: failed={saw_failure:?} (no frame produced)");
+        panic!("{label}: no frame produced within 15s");
     };
 
     wait_for_frame(&mut system_a, id_a, "system_a initial");
@@ -863,13 +859,50 @@ fn concurrent_webview_systems_in_same_process_share_reactor_cleanly() {
         .command(WebViewCommand::Navigate {
             id: id_b,
             target: NavigationTarget::Html {
-                contents: "<html><body style='background:#0000ff'>still alive</body></html>"
+                contents: "<title>still-alive</title><html><body style='margin:0;background:#0000ff'></body></html>"
                     .to_owned(),
                 base_uri: None,
             },
         })
         .expect("navigate system_b after system_a drop");
-    wait_for_frame(&mut system_b, id_b, "system_b after system_a drop");
+
+    // Wait specifically for both the new title and a blue pixel frame (BGRA:
+    // [255, 0, 0, 255]) so any trailing magenta frame from the initial page
+    // cannot satisfy this assertion.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut saw_title = false;
+    let mut saw_blue_frame = false;
+    while Instant::now() < deadline && !(saw_title && saw_blue_frame) {
+        system_b.service();
+        for event in system_b.drain_events() {
+            match event {
+                crate::WebViewEvent::Failed { error, .. } => {
+                    panic!("system_b failed after system_a drop: {error}");
+                }
+                crate::WebViewEvent::TitleChanged { title, .. } if title == "still-alive" => {
+                    saw_title = true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(crate::WebViewFrame::Pixels(frame)) = system_b.take_frame(id_b)
+            && frame
+                .pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|bgra| bgra[0] > 200 && bgra[1] < 50 && bgra[2] < 50 && bgra[3] == 255)
+        {
+            saw_blue_frame = true;
+        }
+        if !(saw_title && saw_blue_frame) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert!(
+        saw_title && saw_blue_frame,
+        "system_b did not complete blue navigation after system_a drop (saw_title={saw_title}, saw_blue_frame={saw_blue_frame})"
+    );
 
     drop(system_b);
 }
