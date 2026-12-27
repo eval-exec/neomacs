@@ -6588,15 +6588,21 @@ impl Context {
     pub fn pop_unread_command_event(&mut self) -> Option<Value> {
         use neovm_value::system_vocab::input::UnreadCommandEvent;
         let unread = self.take_unread_command_event()?;
+        // GNU `read_char` undoes a `(EVENT . disabled)` menu wrapper on a
+        // queued event before recording it (src/keyboard.c:2621-2629).
+        let queued = unread.event();
+        let event = self
+            .unwrap_disabled_menu_event(queued, self.symbol_mode())
+            .unwrap_or(queued);
         match unread {
-            UnreadCommandEvent::Fresh(event) | UnreadCommandEvent::Reread(event) => {
+            UnreadCommandEvent::Fresh(_) | UnreadCommandEvent::Reread(_) => {
                 self.record_input_event(event);
             }
-            UnreadCommandEvent::AlreadyRecorded(event) => {
+            UnreadCommandEvent::AlreadyRecorded(_) => {
                 self.assign("last-input-event", event);
             }
         }
-        Some(unread.event())
+        Some(event)
     }
 
     #[doc(hidden)]

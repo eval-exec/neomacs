@@ -185,3 +185,20 @@ fn oracle_read_key_sequence_clears_quit_flag_after_help() {
     let expect = expect_test::expect![[r#""OK (\"a\" nil 98 t)""#]];
     assert_oracle_parity_expect(&form, expect);
 }
+
+/// `read_char` drops the `(EVENT . disabled)` wrapper a menu prompt leaves
+/// on a queued event (src/keyboard.c:2621-2629), for a plain read and for
+/// the read in a help character's place.
+#[test]
+fn oracle_read_char_unwraps_disabled_menu_events() {
+    let form = with_help_form_show(
+        "(lambda () nil)",
+        "(list (let ((unread-command-events (list '(97 . disabled)))) (read-event))
+               (let ((help-form t) (unread-command-events (list help-char '(97 . disabled))))
+                 (read-event))
+               (let ((help-form t) (unread-command-events (list help-char '(98 . disabled))))
+                 (read-key-sequence nil)))",
+    );
+    let expect = expect_test::expect![[r#""OK (97 97 \"b\")""#]];
+    assert_oracle_parity_expect(&form, expect);
+}

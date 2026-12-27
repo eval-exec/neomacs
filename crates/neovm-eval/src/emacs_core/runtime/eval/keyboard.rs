@@ -4270,7 +4270,11 @@ impl crate::emacs_core::eval::Context {
     /// `(EVENT . disabled)` with a symbol or fixnum EVENT is a re-read menu
     /// event.  The caller must treat the iteration as `used_mouse_menu`, so
     /// the event does not overwrite `last-nonmenu-event`.
-    fn unwrap_disabled_menu_event(&self, value: Value, mode: SymbolMode) -> Option<Value> {
+    pub(crate) fn unwrap_disabled_menu_event(
+        &self,
+        value: Value,
+        mode: SymbolMode,
+    ) -> Option<Value> {
         if !value.is_cons() {
             return None;
         }
@@ -6398,7 +6402,7 @@ impl crate::emacs_core::eval::Context {
                         emacs_event,
                         read_event.input_history,
                     );
-                    let keys_local_start = self.command_loop.keyboard.kboard.command_key_mark();
+                    let keys_local_start = self.command_loop.keyboard.command_key_mark();
                     match self.read_char_help_form(emacs_event) {
                         Ok(event) => emacs_event = event,
                         Err(err) => {
@@ -6416,7 +6420,6 @@ impl crate::emacs_core::eval::Context {
                         // nested `read_char` published for it.
                         self.command_loop
                             .keyboard
-                            .kboard
                             .rewind_command_keys(keys_local_start);
                         delayed_selection_event = Some(emacs_event);
                         tracing::debug!("read_key_sequence: deferring selection event after help");
@@ -9069,6 +9072,14 @@ impl crate::emacs_core::eval::Context {
                 else {
                     return Ok(None);
                 };
+                // GNU `read_char` undoes `read_char_x_menu_prompt`'s
+                // `(EVENT . disabled)` wrapper on a queued event before the
+                // input method and recording see it (src/keyboard.c:2621-2629).
+                if let Some(event) =
+                    this.unwrap_disabled_menu_event(read_event.event, this.symbol_mode())
+                {
+                    read_event.event = event;
+                }
                 match input_method {
                     ReadCharInputMethod::Skip => break read_event,
                     ReadCharInputMethod::Apply if !read_event.allow_input_method => {

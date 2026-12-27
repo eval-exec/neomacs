@@ -1139,6 +1139,22 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     // hands out (`src/minibuf.c:1043`), before any hook can run.
     let command_loop_level = shared.command_loop_level();
 
+    // `record-window-buffer`, the history watchers and the minibuffer's
+    // setup below run Lisp, which may collect, before the session unwind
+    // owns these saved values; GNU keeps them in `minibuf_save_list`, a Lisp
+    // list, from the start (minibuf.c:725-740).
+    for saved in [
+        saved_current_prefix_arg,
+        saved_minibuffer_history_variable,
+        saved_minibuffer_history_position,
+    ]
+    .into_iter()
+    .chain(saved_command_keys.iter().copied())
+    .chain(saved_raw_command_keys.iter().copied())
+    {
+        shared.push_specpdl_root(saved);
+    }
+
     // GNU `read_minibuf` (minibuf.c:692) calls `record-window-buffer` on
     // the chosen minibuffer window, through the function cell, before the
     // history and input-method steps and before the minibuffer buffer
