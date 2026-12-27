@@ -8556,11 +8556,29 @@ fn shape_run_for_realized_face_honors_sub_one_logical_px_at_hidpi() {
         call.font_size
     );
 
-    // Below 1x scale (0.5x): a 1.0 logical px font is only 0.5 device px, so
-    // the 1-device-pixel floor clamps it to 2.0 logical px (= 1.0 device px).
+    // Below 1x scale (0.5x) without any rescale rule: a 1.0 logical px font is
+    // only 0.5 device px, so font opening, scalar ASCII measurement, shaping,
+    // and resolved-font publication must ALL use 2.0 logical px (= 1.0 device px).
     let mut svc_low = make_svc();
     svc_low.set_device_scale(
         neomacs_display_protocol::geometry::DeviceScale::new(0.5).expect("valid sub-1x scale"),
+    );
+    let opened_low = svc_low
+        .materialized_font_for_realized_face_char('A', selection)
+        .expect("opened font at 0.5x scale");
+    assert!(
+        (opened_low.font.pixel_size - 2.0).abs() < 0.01,
+        "opened font at 0.5x scale must enforce 1-device-pixel floor (2.0 logical px), got {}",
+        opened_low.font.pixel_size
+    );
+    let measured_1px = svc_low.char_width_for_realized_face('A', selection);
+    let measured_2px = svc_low.char_width_for_realized_face(
+        'A',
+        RealizedFaceFontSelection::new("Monospace", 400, false, 2.0),
+    );
+    assert!(
+        (measured_1px - measured_2px).abs() < 0.01,
+        "scalar ASCII measurement for 1px face at 0.5x scale ({measured_1px}) must match 2px logical floor ({measured_2px})"
     );
     let observed_low = Arc::new(std::sync::Mutex::new(None));
     svc_low.shaper = Box::new(RecordingShapeCallShaper {

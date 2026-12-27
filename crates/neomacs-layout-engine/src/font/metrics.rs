@@ -1048,7 +1048,7 @@ impl RequestedPx {
                     rules,
                 ))
             }
-            None => OpenedPx(self.0),
+            None => OpenedPx(self.0.max(1.0 / device_scale.get())),
         }
     }
 
@@ -1069,7 +1069,7 @@ impl RequestedPx {
                 rules,
                 cache,
             )),
-            None => OpenedPx(self.0),
+            None => OpenedPx(self.0.max(1.0 / device_scale.get())),
         }
     }
 }
@@ -1137,7 +1137,9 @@ impl FacePx {
     ) -> OpenedPx {
         match self {
             Self::Requested(px) => px.open(device_scale, entity, backend, rules),
-            Self::OpenedFrameFont(px) | Self::OpenedFontObject(px) => px,
+            Self::OpenedFrameFont(px) | Self::OpenedFontObject(px) => {
+                OpenedPx(px.get().max(1.0 / device_scale.get()))
+            }
         }
     }
 
@@ -1151,7 +1153,9 @@ impl FacePx {
     ) -> OpenedPx {
         match self {
             Self::Requested(px) => px.open_cached(device_scale, entity, backend, rules, cache),
-            Self::OpenedFrameFont(px) | Self::OpenedFontObject(px) => px,
+            Self::OpenedFrameFont(px) | Self::OpenedFontObject(px) => {
+                OpenedPx(px.get().max(1.0 / device_scale.get()))
+            }
         }
     }
 
@@ -4440,7 +4444,7 @@ impl FontMetricsService {
                 );
                 (Some(platform), open_px)
             } else {
-                (None, OpenedPx::from_opened_object(face_px.get()))
+                (None, OpenedPx(self.clamp_logical_font_px(face_px.get())))
             };
         let style_selection = RealizedFaceFontSelection {
             family,
@@ -6184,7 +6188,7 @@ impl FontMetricsService {
         let font_size = materialized
             .as_ref()
             .map(|font| font.font.pixel_size)
-            .unwrap_or_else(|| selection.font_size());
+            .unwrap_or_else(|| self.clamp_logical_font_px(selection.font_size()));
         let glyph_advance = materialized
             .as_ref()
             .map(|font| font.font.glyph_advance)
