@@ -207,3 +207,137 @@ fn above_stderr_socket_preserves_socketpair_communication() {
     parent.read_exact(&mut buf).expect("read ready byte");
     assert_eq!(&buf, b"\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn closed_standard_streams_relocate_socket_and_reopen_stdio_via_background_notifier() {
+    use std::io::Write;
+
+    const CHILD_ENV: &str = "NEOMACS_DAEMON_TEST_CLOSED_STDIO_CHILD";
+
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let exe = std::env::current_exe().expect("current test executable");
+        let output = std::process::Command::new(exe)
+            .env(CHILD_ENV, "1")
+            .args([
+                "--exact",
+                "startup::daemon::tests::closed_standard_streams_relocate_socket_and_reopen_stdio_via_background_notifier",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .output()
+            .expect("spawn closed-stdio test child");
+        assert!(
+            output.status.success(),
+            "closed-stdio child failed ({}):\nstdout: {}\nstderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    fn run_closed_stdio_child() -> Result<(), String> {
+        use std::io::Read;
+
+        for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            // SAFETY: dedicated single-threaded subprocess owns its stdio fds.
+            if unsafe { libc::close(fd) } < 0 {
+                return Err(format!(
+                    "failed to close fd {fd}: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+        }
+
+        let (parent_stream, child_stream) =
+            UnixStream::pair().map_err(|error| format!("socketpair failed: {error}"))?;
+        let old_parent_fd = parent_stream.as_raw_fd();
+        let old_child_fd = child_stream.as_raw_fd();
+        if old_parent_fd > libc::STDERR_FILENO || old_child_fd > libc::STDERR_FILENO {
+            return Err(format!(
+                "expected socketpair in 0..=2 after closing stdio, got ({old_parent_fd}, {old_child_fd})"
+            ));
+        }
+
+        let child = AboveStderrSocket::from_stream(child_stream)?;
+        let relocated_child_fd = child.as_non_standard_fd().raw();
+        if relocated_child_fd <= libc::STDERR_FILENO {
+            return Err(format!(
+                "relocated child fd {relocated_child_fd} did not exceed STDERR_FILENO"
+            ));
+        }
+        // Verify the old low descriptor slot was closed.
+        // SAFETY: `F_GETFD` on a closed descriptor returns -1 with EBADF.
+        if unsafe { libc::fcntl(old_child_fd, libc::F_GETFD) } != -1
+            || std::io::Error::last_os_error().raw_os_error() != Some(libc::EBADF)
+        {
+            return Err(format!(
+                "old child fd {old_child_fd} was not closed after relocation"
+            ));
+        }
+        // Verify the relocated socket carries FD_CLOEXEC.
+        // SAFETY: `relocated_child_fd` is owned by `child`.
+        let child_flags = unsafe { libc::fcntl(relocated_child_fd, libc::F_GETFD) };
+        if child_flags < 0 || (child_flags & libc::FD_CLOEXEC) == 0 {
+            return Err(format!(
+                "relocated child fd {relocated_child_fd} missing FD_CLOEXEC (flags={child_flags})"
+            ));
+        }
+
+        // Relocate parent above stderr too so all three standard descriptors
+        // `0..=2` are closed when `background_notifier` opens `/dev/null`.
+        let mut parent = AboveStderrSocket::from_stream(parent_stream)?.into_stream();
+        for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            // SAFETY: probing whether `fd` is currently closed.
+            if unsafe { libc::fcntl(fd, libc::F_GETFD) } != -1 {
+                return Err(format!(
+                    "expected standard fd {fd} to be closed before background_notifier"
+                ));
+            }
+        }
+
+        let mut notifier = background_notifier(child);
+        notifier()?;
+
+        // Confirm stdin/stdout/stderr are all open and inheritable (no FD_CLOEXEC)
+        // after `background_notifier` completes and drops its temporary `/dev/null`.
+        for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            // SAFETY: probing flags of standard descriptor `fd`.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            if flags < 0 {
+                return Err(format!(
+                    "standard fd {fd} is not open after background_notifier: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            if (flags & libc::FD_CLOEXEC) != 0 {
+                return Err(format!(
+                    "standard fd {fd} unexpectedly has FD_CLOEXEC after background_notifier"
+                ));
+            }
+        }
+
+        let mut ready = [0u8; 1];
+        parent
+            .read_exact(&mut ready)
+            .map_err(|error| format!("failed reading readiness byte: {error}"))?;
+        if &ready != b"\n" {
+            return Err(format!("unexpected readiness byte: {ready:?}"));
+        }
+        Ok(())
+    }
+
+    // Running inside a dedicated single-threaded subprocess: preserve stderr on
+    // a high descriptor for diagnostics, then close stdin/stdout/stderr so
+    // `UnixStream::pair()` and `/dev/null` are forced into low slots `0..=2`.
+    let diag_fd = duplicate_fd_above_stderr(libc::STDERR_FILENO, "test diagnostics")
+        .expect("duplicate stderr for diagnostics");
+    let mut diag = std::fs::File::from(diag_fd);
+
+    if let Err(message) = run_closed_stdio_child() {
+        let _ = writeln!(diag, "{message}");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}

@@ -204,7 +204,7 @@ impl AboveStderrSocket {
         Ok(Self(UnixStream::from(relocated)))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     fn as_non_standard_fd(&self) -> NonStandardFd {
         // Invariant: `AboveStderrSocket` is constructed only from descriptors
         // guaranteed strictly above `STDERR_FILENO`.
