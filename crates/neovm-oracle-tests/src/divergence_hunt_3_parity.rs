@@ -326,3 +326,91 @@ fn oracle_pixel_scroll_precision_is_not_interned_at_batch_startup() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// --- Round 5 Cases (33–40) ---
+
+/// GNU `lisp/vc/vc-hooks.el:102-104` defaults `vc-ignore-dir-regexp` to
+/// `locate-dominating-stop-dir-regexp`.  `lisp/files.el:1198-1199`
+/// defines that regexp with single backslashes before each slash in the
+/// UNC alternative.
+#[test]
+fn oracle_vc_ignore_dir_regexp_keeps_single_backslashes() {
+    let form = r#"vc-ignore-dir-regexp"#;
+    let expect = expect_test::expect![[
+        r#""OK \"\\\\`\\\\(?:[\\\\/][\\\\/][^\\\\/]+[\\\\/]\\\\|/\\\\(?:net\\\\|afs\\\\|\\\\.\\\\.\\\\.\\\\)/\\\\)\\\\'\"""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1213` defines `x-initialized` as nil.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build, including
+/// batch `-Q`.
+#[test]
+fn oracle_x_initialized_defaults_to_nil() {
+    let form = r#"(list (boundp 'x-initialized)
+      (and (boundp 'x-initialized) x-initialized))"#;
+    let expect = expect_test::expect![[r#""OK (t nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:74` registers the OffiX type name `DndTypeFiles`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.  The name is
+/// built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_dnd_type_files_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "DndType" "Files")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1123` maps Motif message 5 to `XmDROP_START`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.  The name is
+/// built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_xm_drop_start_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "XmDROP_" "START")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:197` maps `XdndActionDirectSave` to `direct-save`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.  The name is
+/// built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_direct_save_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "direct-" "save")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:622` and `:632` use the frame parameter
+/// `dnd-root-window-position`.  `lisp/loadup.el:304-309` loads `x-dnd`
+/// on an X build.  The name is built with `concat` so the reader cannot
+/// intern it first.
+#[test]
+fn oracle_dnd_root_window_position_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "dnd-root-window-" "position")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1552` defines `x-preedit-text`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_preedit_text_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-preedit-text)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU loads `lisp/term/ns-win.el` only under `featurep 'ns`
+/// (`lisp/loadup.el:347-356`).  That file defines `ns-pop-up-frames`
+/// (`lisp/term/ns-win.el:486`).  The linux-gtk3 oracle does not intern
+/// the name.  The name is built with `concat` so the reader cannot
+/// intern it first.
+#[test]
+fn oracle_ns_pop_up_frames_is_not_interned_on_linux_gtk3() {
+    let form = r#"(and (intern-soft (concat "ns-pop-up-" "frames")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
