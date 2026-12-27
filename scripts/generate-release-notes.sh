@@ -201,8 +201,8 @@ write_installation_methods() {
     </tr>
     <tr>
       <td><img src="https://cdn.simpleicons.org/gentoo" width="28" height="28" alt="Gentoo logo"> <strong>Gentoo</strong></td>
-      <td><code>x86_64</code> / <code>amd64</code></td>
-      <td><a href="https://github.com/xz-dev/neomacs-gentoo">Community overlay</a><br><code>emerge app-editors/emacs:31-neomacs</code></td>
+      <td><code>x86_64</code> / <code>amd64</code><br><code>aarch64</code> / <code>arm64</code></td>
+      <td><a href="https://github.com/xz-dev/neomacs-gentoo">Community overlay</a><br><code>emerge --ask app-editors/neomacs::neomacs-gentoo</code></td>
     </tr>
     <tr>
       <td rowspan="2"><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/debian/debian-original.svg" width="24" height="24" alt="Debian logo"> <strong>Debian</strong><br><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/ubuntu/ubuntu-original.svg" width="24" height="24" alt="Ubuntu logo"> <strong>Ubuntu</strong></td>
