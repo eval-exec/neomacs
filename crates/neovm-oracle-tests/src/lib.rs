@@ -274,6 +274,8 @@ mod looking_at_pos_strict_edge_semantics;
 mod lookup_key_advanced;
 mod lsh_semantics;
 #[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
+mod macos_background_daemon;
 mod macos_locale_environment;
 #[cfg(target_os = "macos")]
 mod macos_startup_surface;

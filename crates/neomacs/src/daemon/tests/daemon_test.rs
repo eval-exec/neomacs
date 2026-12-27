@@ -143,7 +143,15 @@ fn daemon_prepare_and_startup_run_require_unsafe_single_threaded_contract() {
     // Fails to compile if either `daemon::prepare` or `startup::run` reverts to
     // a safe fn despite mutating the process environment / calling `fork()`.
     // SAFETY: `prepare(None)` returns immediately without touching env or fork.
-    assert!(unsafe { prepare(None) }.expect("None options").is_none());
+    let invocation = Invocation {
+        args: &[],
+        directory: None,
+    };
+    assert!(
+        unsafe { prepare(None, &invocation) }
+            .expect("None options")
+            .is_none()
+    );
     if std::hint::black_box(false) {
         // SAFETY: unreachable; exercises `startup::run`'s unsafe signature.
         unsafe {
