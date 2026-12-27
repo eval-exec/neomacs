@@ -3460,19 +3460,155 @@ pub(crate) fn builtin_rename_file(eval: &mut Context, args: &[Value]) -> EvalRes
         ));
     }
     let from_path = lisp_file_name_to_path_buf(&from);
-    rename_path_with_cross_device_fallback(&from_path, &to_path, ok_if_exists, |from, to| {
-        #[expect(clippy::disallowed_methods, reason = "Elisp `rename-file` primitive. GNU moves the path the user named; it is not the publication seam.")]
-        fs::rename(from, to)
-    })
-    .map_err(|err| {
-        signal_file_action_error_pair_values(
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Elisp `rename-file` primitive. GNU moves the path the user named; it is not the publication seam."
+    )]
+    match fs::rename(&from_path, &to_path) {
+        Ok(()) => Ok(Value::NIL),
+        Err(err) if is_cross_device_rename_error(&err) => {
+            rename_file_cross_device(eval, &from, &from_path, &to, &to_path, ok_if_exists, err)
+        }
+        Err(err) => Err(signal_file_action_error_pair_values(
             err,
             "Renaming",
             Value::heap_string(from),
             Value::heap_string(to),
-        )
-    })?;
-    Ok(Value::NIL)
+        )),
+    }
+}
+
+/// Source entry classification for GNU `Frename_file`'s EXDEV fallback
+/// (`src/fileio.c:2816-2840`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CrossDeviceSourceKind {
+    Directory,
+    RegularFile,
+    Symlink,
+}
+
+impl CrossDeviceSourceKind {
+    fn classify(
+        from: &LispString,
+        from_path: &Path,
+        to: &LispString,
+        rename_err: std::io::Error,
+    ) -> Result<Self, Flow> {
+        let from_val = Value::heap_string(from.clone());
+        if builtin_directory_name_p(&[from_val])?.is_truthy() {
+            return Ok(Self::Directory);
+        }
+        let meta = fs::symlink_metadata(from_path).map_err(|err| {
+            signal_file_action_error_pair_values(
+                err,
+                "Renaming",
+                Value::heap_string(from.clone()),
+                Value::heap_string(to.clone()),
+            )
+        })?;
+        let ft = meta.file_type();
+        if ft.is_dir() {
+            Ok(Self::Directory)
+        } else if ft.is_file() {
+            Ok(Self::RegularFile)
+        } else if ft.is_symlink() {
+            Ok(Self::Symlink)
+        } else {
+            Err(signal_file_action_error_pair_values(
+                rename_err,
+                "Renaming",
+                Value::heap_string(from.clone()),
+                Value::heap_string(to.clone()),
+            ))
+        }
+    }
+}
+
+/// GNU `Frename_file` EXDEV fallback (`src/fileio.c:2813-2849`): copy according
+/// to the source kind (`copy-directory` / `copy-file` / `make-symbolic-link`),
+/// then bind `delete-by-moving-to-trash` to nil and delete the source via
+/// `delete-directory` / `delete-file`.
+fn rename_file_cross_device(
+    eval: &mut Context,
+    from: &LispString,
+    from_path: &Path,
+    to: &LispString,
+    to_path: &Path,
+    ok_if_exists: bool,
+    rename_err: std::io::Error,
+) -> EvalResult {
+    let kind = CrossDeviceSourceKind::classify(from, from_path, to, rename_err)?;
+    let from_val = Value::heap_string(from.clone());
+    let to_val = Value::heap_string(to.clone());
+    eval.push_specpdl_root(from_val);
+    eval.push_specpdl_root(to_val);
+    let ok_val = if ok_if_exists { Value::T } else { Value::NIL };
+
+    match kind {
+        CrossDeviceSourceKind::Directory => {
+            let copy_dir_sym = intern("copy-directory");
+            if eval.should_invoke_preloaded_lisp(copy_dir_sym) {
+                eval.apply(
+                    Value::from_sym_id(copy_dir_sym),
+                    vec![from_val, to_val, Value::T, Value::NIL],
+                )?;
+            } else {
+                copy_dir_recursive(from_path, to_path).map_err(|err| {
+                    signal_file_action_error_pair_values(err, "Renaming", from_val, to_val)
+                })?;
+            }
+        }
+        CrossDeviceSourceKind::RegularFile => {
+            builtin_copy_file(
+                eval,
+                &[from_val, to_val, ok_val, Value::T, Value::T, Value::T],
+            )?;
+        }
+        CrossDeviceSourceKind::Symlink => {
+            let target = fs::read_link(from_path).map_err(|err| {
+                signal_file_action_error_pair_values(err, "Renaming", from_val, to_val)
+            })?;
+            let target_val = Value::heap_string(path_to_lisp_file_name(&target));
+            eval.push_specpdl_root(target_val);
+            builtin_make_symbolic_link(eval, &[target_val, to_val, ok_val])?;
+        }
+    }
+
+    // GNU `fileio.c:2842-2848`: bind `delete-by-moving-to-trash` to nil while
+    // removing the source after the cross-device copy succeeds.
+    let specpdl_count = eval.specpdl().len();
+    eval.try_specbind_or_unwind_to(
+        specpdl_count,
+        intern("delete-by-moving-to-trash"),
+        Value::NIL,
+    )?;
+    let delete_result = match kind {
+        CrossDeviceSourceKind::Directory => {
+            let del_dir_sym = intern("delete-directory");
+            if eval.should_invoke_preloaded_lisp(del_dir_sym) {
+                eval.apply(Value::from_sym_id(del_dir_sym), vec![from_val, Value::T])
+            } else {
+                fs::remove_dir_all(from_path)
+                    .map(|()| Value::NIL)
+                    .map_err(|err| {
+                        signal_file_action_error_pair_values(err, "Renaming", from_val, to_val)
+                    })
+            }
+        }
+        CrossDeviceSourceKind::RegularFile | CrossDeviceSourceKind::Symlink => {
+            let del_file_sym = intern("delete-file");
+            if eval.should_invoke_preloaded_lisp(del_file_sym) {
+                eval.apply(Value::from_sym_id(del_file_sym), vec![from_val, Value::NIL])
+            } else {
+                fs::remove_file(from_path)
+                    .map(|()| Value::NIL)
+                    .map_err(|err| {
+                        signal_file_action_error_pair_values(err, "Renaming", from_val, to_val)
+                    })
+            }
+        }
+    };
+    eval.unbind_to_with_result(specpdl_count, delete_result.map(|_| Value::NIL))
 }
 
 /// Timestamp behavior requested by `copy-file`'s KEEP-TIME argument.
@@ -4358,6 +4494,7 @@ fn replace_accessible_portion_for_insert_file_contents(
     text: &LispString,
     signal_hooks: bool,
     hide_visited_file_name_during_replace: bool,
+    replace_window_points: &ReplaceWindowPoints,
 ) -> Result<FileReplaceResult, Flow> {
     let (
         accessible_range,
@@ -4465,6 +4602,13 @@ fn replace_accessible_portion_for_insert_file_contents(
             same_at_end_char,
             inserted_chars,
         )?;
+        replace_window_points.restore(
+            eval,
+            edited,
+            same_at_start_char,
+            same_at_end_char,
+            inserted_chars,
+        );
         Ok(inserted_chars as i64)
     })();
     let inserted_chars = finish_inserted_count_scope(eval, specpdl_count, replace_result)?;
@@ -4489,6 +4633,101 @@ fn finish_inserted_count_scope(
     }
 }
 
+/// Window points captured before `insert-file-contents` REPLACE mutates the
+/// buffer, matching GNU `get_window_points_and_markers` and
+/// `restore_window_points` (`src/fileio.c:3981-4026, 4215-4220`).
+#[derive(Default)]
+struct ReplaceWindowPoints {
+    entries: Vec<(neovm_edit::emacs_core::display_metrics::WindowId, i64)>,
+}
+
+impl ReplaceWindowPoints {
+    fn capture(eval: &mut Context, current_id: BufferId) -> Result<Self, Flow> {
+        let sym = intern("get-buffer-window-list");
+        if !eval.should_invoke_preloaded_lisp(sym) {
+            return Ok(Self::default());
+        }
+        let mut cursor = eval.apply(
+            Value::from_sym_id(sym),
+            vec![Value::make_buffer(current_id), Value::NIL, Value::T],
+        )?;
+        let mut entries = Vec::new();
+        while cursor.is_cons() {
+            let item = cursor.cons_car();
+            if let Some(wid) = item.as_window_id() {
+                let wid = neovm_edit::emacs_core::display_metrics::WindowId(wid);
+                if let Some(pos) = eval
+                    .frame_manager()
+                    .find_window_frame_id(wid)
+                    .and_then(|fid| eval.frame_manager().get(fid))
+                    .and_then(|frame| frame.find_window(wid))
+                    .and_then(|win| match win {
+                        neovm_eval::emacs_core::eval::data::window_state::Window::Leaf {
+                            point,
+                            ..
+                        } => Some(*point),
+                        neovm_eval::emacs_core::eval::data::window_state::Window::Internal {
+                            ..
+                        } => None,
+                    })
+                {
+                    entries.push((wid, pos.as_i64()));
+                }
+            }
+            cursor = cursor.cons_cdr();
+        }
+        Ok(Self { entries })
+    }
+
+    fn restore(
+        &self,
+        eval: &mut Context,
+        edited_buf: BufferId,
+        same_at_start_char: usize,
+        same_at_end_char: usize,
+        inserted_chars: usize,
+    ) {
+        if self.entries.is_empty() || same_at_end_char <= same_at_start_char {
+            return;
+        }
+        let same_start_1 = same_at_start_char as i64 + 1;
+        let same_end_1 = same_at_end_char as i64 + 1;
+        let oldsize = (same_end_1 - same_start_1) as f64;
+        let growth = (inserted_chars as f64) / oldsize;
+        let (min_char, max_char) = eval
+            .edit
+            .buffers
+            .get(edited_buf)
+            .map(|buf| {
+                (
+                    buf.point_min_char_pos().get() as i64 + 1,
+                    buf.point_max_char_pos().get() as i64 + 1,
+                )
+            })
+            .unwrap_or((1, same_start_1));
+        for &(wid, old_pos) in &self.entries {
+            if old_pos > same_start_1 && old_pos <= same_end_1 {
+                let new_pos = (same_start_1 + (growth * ((old_pos - same_start_1) as f64)) as i64)
+                    .clamp(min_char, max_char.max(min_char));
+                let Some(fid) = eval.frame_manager().find_window_frame_id(wid) else {
+                    continue;
+                };
+                let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+                if let Some(frame) = frames.get_mut(fid)
+                    && let Some(win) = frame.find_window_mut(wid)
+                    && win.buffer_id() == Some(edited_buf)
+                {
+                    neovm_eval::emacs_core::eval::data::window_markers::set_window_point_with_marker(
+                        &mut buffers,
+                        win,
+                        neovm_edit::buffer::LispCharPos1::new(new_pos),
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Inserts CONTENTS into the current buffer.  For a REPLACE request this
 /// returns the affix-elided net inserted count and deferred point marker.
 /// A plain insert returns None and the caller keeps its full decoded count.
@@ -4499,6 +4738,7 @@ fn insert_file_contents_into_current_buffer_in_state(
     replace_requested: bool,
     signal_hooks: bool,
     hide_visited_file_name_during_replace: bool,
+    replace_window_points: &ReplaceWindowPoints,
 ) -> Result<Option<FileReplaceResult>, Flow> {
     if replace_requested {
         replace_accessible_portion_for_insert_file_contents(
@@ -4507,6 +4747,7 @@ fn insert_file_contents_into_current_buffer_in_state(
             contents,
             signal_hooks,
             hide_visited_file_name_during_replace,
+            replace_window_points,
         )
         .map(Some)
     } else {
@@ -6261,8 +6502,16 @@ pub(crate) fn builtin_insert_file_contents(
     let mut early_decoding = None;
     let mut early_decision = None;
     let mut contents_bytes = Vec::new();
+    let mut replace_window_points = ReplaceWindowPoints::default();
     let (read_source, current_buffer_was_empty, mut multibyte) = match fs::File::open(native_path) {
         Ok(mut file) => {
+            if replace_requested {
+                // GNU `Finsert_file_contents` (`src/fileio.c:4215-4220`) calls
+                // `get_window_points_and_markers` (`get-buffer-window-list`)
+                // right after opening the descriptor for a REPLACE read.
+                replace_window_points = ReplaceWindowPoints::capture(eval, current_id)?;
+                current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
+            }
             let metadata = file.metadata().map_err(|err| {
                 signal_file_action_error_value(
                     err,
@@ -6627,6 +6876,7 @@ pub(crate) fn builtin_insert_file_contents(
                     replace_requested,
                     signal_change_hooks,
                     hide_visited_file_name_during_replace,
+                    &replace_window_points,
                 )?
             };
             match net_inserted {
@@ -7822,7 +8072,8 @@ fn auto_save_error(eval: &mut Context, flow: &Flow) -> Result<(), Flow> {
     // DIRECTLY: this is not `ding`, which would write BEL to stdout in batch
     // and signal a keyboard-macro user-error.
     ring_bell(eval)?;
-    if !eval.obarray().fboundp("display-warning") {
+    let display_warning = intern("display-warning");
+    if !eval.should_invoke_preloaded_lisp(display_warning) {
         return Ok(());
     }
     // The error object and the message are fresh heap values that must

@@ -724,12 +724,81 @@ pub(crate) fn builtin_buffer_list(
     Ok(Value::list(vals))
 }
 
+enum OtherBufferLookup {
+    Found(crate::buffer::BufferId),
+    NeedScratchBuffer,
+}
+
+fn find_other_buffer_in_state(
+    frames: &mut crate::window::FrameManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    args: &[Value],
+) -> Result<OtherBufferLookup, crate::emacs_core::error::Flow> {
+    expect_max_args("other-buffer", &args, 3)?;
+
+    let frame_id = crate::emacs_core::window_cmds::resolve_frame_id_in_state(
+        frames,
+        buffers,
+        args.get(2),
+        crate::emacs_core::window_cmds::FrameDomain::Live,
+    )?;
+    let frame_buffer_list = frames
+        .get(frame_id)
+        .map(|frame| frame.buffer_list.clone())
+        .unwrap_or_default();
+    let avoid_id = other_buffer_designator(buffers, args.first());
+    let visible_ok = args.get(1).is_some_and(|arg| !arg.is_nil());
+    let mut notsogood = None;
+
+    for id in frame_buffer_list {
+        if let Some(candidate) =
+            other_buffer_candidate(frames, buffers, id, avoid_id, visible_ok, &mut notsogood)
+        {
+            return Ok(OtherBufferLookup::Found(candidate));
+        }
+    }
+
+    for id in buffers.buffer_list() {
+        if let Some(candidate) =
+            other_buffer_candidate(frames, buffers, id, avoid_id, visible_ok, &mut notsogood)
+        {
+            return Ok(OtherBufferLookup::Found(candidate));
+        }
+    }
+
+    if let Some(id) = notsogood {
+        return Ok(OtherBufferLookup::Found(id));
+    }
+
+    Ok(OtherBufferLookup::NeedScratchBuffer)
+}
+
 pub(crate) fn builtin_other_buffer(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    other_buffer_impl_in_state(frames, &mut buffers, args)
+    let lookup = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        find_other_buffer_in_state(frames, &mut buffers, args)?
+    };
+    match lookup {
+        OtherBufferLookup::Found(id) => Ok(Value::make_buffer(id)),
+        OtherBufferLookup::NeedScratchBuffer => {
+            // GNU `Fother_buffer` (`src/buffer.c:1796-1799`) recreates
+            // `*scratch*` via `safe_calln (Qget_scratch_buffer_create)`, which
+            // puts it in `initial-major-mode` (`lisp-interaction-mode`).
+            let sym = neovm_value::intern::intern("get-scratch-buffer-create");
+            if eval.should_invoke_preloaded_lisp(sym) {
+                return eval.safe_funcall(Value::from_sym_id(sym), Vec::new());
+            }
+            let scratch = eval
+                .edit
+                .buffers
+                .find_buffer_by_name("*scratch*")
+                .unwrap_or_else(|| eval.edit.buffers.create_buffer("*scratch*"));
+            Ok(Value::make_buffer(scratch))
+        }
+    }
 }
 
 fn buffer_visible_in_visible_frame(
@@ -776,46 +845,15 @@ pub(crate) fn other_buffer_impl_in_state(
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     args: &[Value],
 ) -> EvalResult {
-    expect_max_args("other-buffer", &args, 3)?;
-
-    let frame_id = crate::emacs_core::window_cmds::resolve_frame_id_in_state(
-        frames,
-        buffers,
-        args.get(2),
-        crate::emacs_core::window_cmds::FrameDomain::Live,
-    )?;
-    let frame_buffer_list = frames
-        .get(frame_id)
-        .map(|frame| frame.buffer_list.clone())
-        .unwrap_or_default();
-    let avoid_id = other_buffer_designator(buffers, args.first());
-    let visible_ok = args.get(1).is_some_and(|arg| !arg.is_nil());
-    let mut notsogood = None;
-
-    for id in frame_buffer_list {
-        if let Some(candidate) =
-            other_buffer_candidate(frames, buffers, id, avoid_id, visible_ok, &mut notsogood)
-        {
-            return Ok(Value::make_buffer(candidate));
+    match find_other_buffer_in_state(frames, buffers, args)? {
+        OtherBufferLookup::Found(id) => Ok(Value::make_buffer(id)),
+        OtherBufferLookup::NeedScratchBuffer => {
+            let scratch = buffers
+                .find_buffer_by_name("*scratch*")
+                .unwrap_or_else(|| buffers.create_buffer("*scratch*"));
+            Ok(Value::make_buffer(scratch))
         }
     }
-
-    for id in buffers.buffer_list() {
-        if let Some(candidate) =
-            other_buffer_candidate(frames, buffers, id, avoid_id, visible_ok, &mut notsogood)
-        {
-            return Ok(Value::make_buffer(candidate));
-        }
-    }
-
-    if let Some(id) = notsogood {
-        return Ok(Value::make_buffer(id));
-    }
-
-    let scratch = buffers
-        .find_buffer_by_name("*scratch*")
-        .unwrap_or_else(|| buffers.create_buffer("*scratch*"));
-    Ok(Value::make_buffer(scratch))
 }
 
 /// GNU `(other-buffer BUFFER)` for a dying buffer, behind the one cold PC2
@@ -827,9 +865,19 @@ fn other_buffer_for_killed_buffer(
     _killed: crate::buffer::BufferId,
     killed_value: Value,
 ) -> Result<Option<crate::buffer::BufferId>, crate::emacs_core::error::Flow> {
-    let (frames, mut buffers) = ctx.frame_manager_and_buffer_view_mut();
-    let other = other_buffer_impl_in_state(frames, &mut buffers, &[killed_value])?;
-    Ok(other.as_buffer_id())
+    let other = builtin_other_buffer(ctx, &[killed_value])?;
+    if let Some(id) = other.as_buffer_id() {
+        return Ok(Some(id));
+    }
+    // GNU `other_buffer_safely` (`src/buffer.c:1821-1827`): fall back to
+    // creating `*scratch*` directly if `safe_calln (get-scratch-buffer-create)`
+    // returned nil.
+    let scratch = ctx
+        .edit
+        .buffers
+        .find_buffer_by_name("*scratch*")
+        .unwrap_or_else(|| ctx.edit.buffers.create_buffer("*scratch*"));
+    Ok(Some(scratch))
 }
 
 static CANONICAL_BUFFER_KILL_HOOKS: crate::emacs_core::eval::buffer_kill::BufferKillHooks =
