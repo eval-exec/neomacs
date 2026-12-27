@@ -7133,10 +7133,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // any tracing output would smash the alt-screen redisplay engine).
     // `parse_startup_options` emits no tracing events, so delaying init
     // past it costs no diagnostics.
-    let invocation = daemon::Invocation {
-        args: &process_args,
-        directory: std::env::current_dir().ok(),
-    };
+    let invocation = daemon::Invocation::capture(&process_args);
     let startup = parse_startup_options(std::env::args()).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(1);
