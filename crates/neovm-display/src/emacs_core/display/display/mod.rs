@@ -4313,8 +4313,8 @@ pub fn builtin_x_open_connection(
         // Main asks its host; a hosted Green worker asks over the frame hop
         // (S3b.1 class 3a).
         use neovm_eval::emacs_core::eval::frame_host::{ConnectionAdmission, FrameHostRequest};
-        let admitted_backend = match eval.graphical_connection_admission(host_display)? {
-            ConnectionAdmission::Admitted(identity) => Some(identity.backend()),
+        let admitted = match eval.graphical_connection_admission(host_display)? {
+            ConnectionAdmission::Admitted(identity) => Some(identity),
             ConnectionAdmission::Refused(reason) => {
                 tracing::debug!(%requested_display, %reason, "x-open-connection host refused admission");
                 None
@@ -4328,9 +4328,12 @@ pub fn builtin_x_open_connection(
                 None
             }
         };
-        if let Some(backend) = admitted_backend {
+        if let Some(identity) = admitted {
+            let backend = identity.backend();
+            let display_name = identity.terminal_name().to_owned();
             publish_gui_window_identity(eval, backend)?;
             load_platform_logical_colors(eval, backend)?;
+            initialize_x11_system_key_alist(eval, backend, Some(&display_name))?;
             if let Some(resources) = resources {
                 eval.frame_host(FrameHostRequest::SetResourceDatabase(resources))?;
             }
@@ -4401,6 +4404,7 @@ pub(crate) fn ensure_daemon_graphical_connection(
         != Some(super::terminal::pure::TerminalOutputMethod::WindowSystem)
     {
         let backend = identity.backend();
+        let display_name = identity.terminal_name().to_owned();
         // Flip TERMINAL_ID to WindowSystem synchronously BEFORE hopping to
         // `SetWindowIdentity`: nothing parks between the check and this flip,
         // so a concurrent opener immediately observes WindowSystem and never
@@ -4411,6 +4415,7 @@ pub(crate) fn ensure_daemon_graphical_connection(
         eval.sync_keyboard_terminal_owner();
         publish_gui_window_identity(eval, backend)?;
         load_platform_logical_colors(eval, backend)?;
+        initialize_x11_system_key_alist(eval, backend, Some(&display_name))?;
     }
     Ok(())
 }
@@ -4498,6 +4503,49 @@ fn publish_gui_window_identity(
         .and_then(|value| display_string_text(&value))
     {
         eval.frame_host(FrameHostRequest::SetWindowIdentity { name, class })?;
+    }
+    Ok(())
+}
+
+/// Populate `system-key-alist` on X11 connections via `vendor-specific-keysyms`.
+///
+/// Mirrors GNU `x_term_init` (`src/xterm.c:30888-30907`): if
+/// `vendor-specific-keysyms` is fbound, invoke it via `safe_calln` with
+/// `ServerVendor(dpy)` (or `""` if unavailable) and store the result in the
+/// active keyboard's `system-key-alist`. Wayland (PGTK), macOS (NS), and
+/// Windows (W32) do not run this hook and leave `system-key-alist` untouched.
+fn initialize_x11_system_key_alist(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    backend: neomacs_display_protocol::GraphicalBackend,
+    display: Option<&str>,
+) -> Result<(), Flow> {
+    if backend != neomacs_display_protocol::GraphicalBackend::X11 {
+        return Ok(());
+    }
+    let vendor_fn = neovm_value::intern::intern("vendor-specific-keysyms");
+    if eval.obarray().symbol_function_id(vendor_fn).is_none() {
+        return Ok(());
+    }
+    let vendor = display
+        .and_then(|name| x11_compat::server_info(name).ok())
+        .map(|info| info.vendor)
+        .unwrap_or_default();
+    let alist = eval.safe_funcall(Value::symbol(vendor_fn), vec![Value::string(vendor)])?;
+    // GNU `x_term_init` (`src/xterm.c:30905`): store in `terminal->kboard`'s
+    // `system-key-alist` (`TERMINAL_ID`), NOT the currently-selected frame's
+    // kboard (which during GUI startup is still `INITIAL_TERMINAL`).
+    if eval
+        .keyboard_forwarder(neovm_value::forward::KeyboardVariable::SystemKeyAlist)
+        .is_some()
+    {
+        let kb = eval.terminal_kboard(TERMINAL_ID);
+        eval.kset(
+            kb,
+            neovm_value::forward::KeyboardVariable::SystemKeyAlist,
+            alist,
+        );
+    } else {
+        eval.set_variable("system-key-alist", alist);
     }
     Ok(())
 }

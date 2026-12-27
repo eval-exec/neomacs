@@ -14,8 +14,10 @@
 //!
 //! `XK_VoidSymbol` (0xffffff) is "no key" and is never named.
 
-mod x11_vendor_names;
-use x11_vendor_names::X11_VENDOR_NAMES;
+use std::borrow::Cow;
+
+mod x11_keysym_names;
+use x11_keysym_names::X11_KEYSYM_NAMES;
 
 /// The F-key block, which is exactly F1..F35: XK_F1 is 0xffbe and XK_F35 is
 /// 0xffe0, so `keysym - 0xffbe + 1` is the function-key number.
@@ -211,52 +213,100 @@ fn lispy_function_key_name(keysym: u32) -> Option<&'static str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// The function-key symbol GNU would give this keysym, or `None` when even
-/// GNU's last resort is the caller's to synthesize (`key-N`).
+/// Mask applied by GNU `modify_event_symbol` (`src/keyboard.c:7750`,
+/// `symbol_num & 0xffffff`) before consulting `system-key-alist`.
+pub(crate) const SYSTEM_KEY_ALIST_MASK: u32 = 0x00ff_ffff;
+
+/// Low 24-bit lookup key GNU `modify_event_symbol` passes to `assq` on
+/// `system-key-alist` (`src/keyboard.c:7749-7750`, `7776-7777`).
+pub(crate) const fn system_key_alist_code(keysym: u32) -> i64 {
+    (keysym & SYSTEM_KEY_ALIST_MASK) as i64
+}
+
+/// Classification of a non-character keysym into GNU `make_lispy_event`'s
+/// naming tiers (`src/keyboard.c:6382-6412`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FunctionKeyResolution {
+    /// Named directly by GNU's fixed tables (`iso_lispy_function_keys` or
+    /// `lispy_function_keys`) or a synthetic platform-native key band
+    /// (`mac-N`, `win-N`, `android-N`, `ohos-N`). Never consults
+    /// `system-key-alist`.
+    Fixed(Cow<'static, str>),
+    /// Routed through GNU's `system-key-alist` tier (`src/keyboard.c:6402-6412`,
+    /// `modify_event_symbol` `7742-7807`): consult `system-key-alist` by
+    /// `keysym & 0x00ff_ffff` first, then fall back to `fallback_name` (the
+    /// libX11 `XKeysymToString` name, or `key-<keysym>` when unnamed).
+    SystemKeysym {
+        keysym: u32,
+        fallback_name: Cow<'static, str>,
+    },
+}
+
+/// Look up a keysym's libX11 `XKeysymToString` name in the generated table.
+pub(crate) fn x11_keysym_name(keysym: u32) -> Option<&'static str> {
+    X11_KEYSYM_NAMES
+        .binary_search_by_key(&keysym, |&(k, _)| k)
+        .ok()
+        .map(|index| X11_KEYSYM_NAMES[index].1)
+}
+
+/// Classify a non-character keysym into GNU's fixed-table tier or its
+/// `system-key-alist` tier (`src/keyboard.c:6382-6412`).
+pub(crate) fn resolve_function_key(keysym: u32) -> FunctionKeyResolution {
+    if let Some(name) = native_key_name(keysym) {
+        return FunctionKeyResolution::Fixed(Cow::Owned(name));
+    }
+    if (0xfe00..0xff00).contains(&keysym) {
+        let index = (keysym - 0xfe00) as usize;
+        if let Some(name) = ISO_LISPY_FUNCTION_KEYS.get(index) {
+            return if !name.is_empty() {
+                FunctionKeyResolution::Fixed(Cow::Borrowed(name))
+            } else {
+                FunctionKeyResolution::Fixed(Cow::Owned(format!("key-{index}")))
+            };
+        }
+        return FunctionKeyResolution::Fixed(Cow::Owned(format!("key-{keysym}")));
+    }
+    if let Some(name) = lispy_function_key_name(keysym) {
+        return FunctionKeyResolution::Fixed(Cow::Borrowed(name));
+    }
+    let fallback_name = x11_keysym_name(keysym)
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| Cow::Owned(format!("key-{keysym}")));
+    FunctionKeyResolution::SystemKeysym {
+        keysym,
+        fallback_name,
+    }
+}
+
+/// The function-key symbol GNU would give this keysym when `system-key-alist`
+/// has no override, or `None` when even GNU's last resort is the caller's to
+/// synthesize (`key-N`).
 ///
 /// The tiers are `make_lispy_event`'s (`src/keyboard.c:6382-6412`) and
 /// `modify_event_symbol`'s (`src/keyboard.c:7742-7823`), in order: the ISO
 /// block, GNU's own table for the 0xff00 block, the reserved bands for keys
 /// that never had a keysym, and finally the toolkit's keysym name — here the
-/// X11 registry, the one `XKeysymToString` searches, with libX11's own names
-/// for the vendor keysyms the registry crate lacks — taken **verbatim**,
-/// which is what keeps `XF86Back`, `Scroll_Lock` and `3270_Attn` spelled the
-/// way GNU spells them.  (`XF86AudioRaiseVolume` and `Scroll_Lock` were both
-/// confirmed against the pinned GNU Emacs.)
-///
-/// The ISO block is the odd one out: GNU sends the whole 0xfe00-0xfeff range to
-/// a 53-entry table and falls through to `key-<index>` — the *stripped* number,
-/// not the keysym — and returns nil past the table's end, dropping the event.
-/// No key this port can produce lands there (XKB consumes the group-switch
-/// keysyms server-side, and winit names the rest), so the past-the-end case is
-/// left to the caller's `key-N` rather than modelled.
-pub(crate) fn function_key_name(keysym: u32) -> Option<String> {
+/// complete libX11 `XKeysymToString` table — taken **verbatim**, which is what
+/// keeps `XF86Back`, `Scroll_Lock` and `3270_Attn` spelled the way GNU spells
+/// them.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn function_key_name(keysym: u32) -> Option<Cow<'static, str>> {
     if let Some(name) = native_key_name(keysym) {
-        return Some(name);
+        return Some(Cow::Owned(name));
     }
     if (0xfe00..0xff00).contains(&keysym) {
         let index = (keysym - 0xfe00) as usize;
         return match ISO_LISPY_FUNCTION_KEYS.get(index) {
-            Some(name) if !name.is_empty() => Some((*name).to_owned()),
-            Some(_) => Some(format!("key-{index}")),
+            Some(name) if !name.is_empty() => Some(Cow::Borrowed(name)),
+            Some(_) => Some(Cow::Owned(format!("key-{index}"))),
             None => None,
         };
     }
     if let Some(name) = lispy_function_key_name(keysym) {
-        return Some(name.to_owned());
+        return Some(Cow::Borrowed(name));
     }
-    if let Some(item) = keysymdefs::get_item_by_keysym(keysym) {
-        // `XK_F13` names the key `F13` and `XF86XK_Back` names it `XF86Back`:
-        // X drops the `XK_` infix, keeping the vendor prefix intact.
-        let name = item.name().replace("XK_", "");
-        return (!name.is_empty()).then_some(name);
-    }
-    // The registry crate predates part of libX11's vendor table, the evdev
-    // block of `XF86keysym.h` (0x10081000-0x10081fff) above all.
-    X11_VENDOR_NAMES
-        .binary_search_by_key(&keysym, |&(keysym, _)| keysym)
-        .ok()
-        .map(|index| X11_VENDOR_NAMES[index].1.to_owned())
+    x11_keysym_name(keysym).map(Cow::Borrowed)
 }
 
 #[cfg(test)]

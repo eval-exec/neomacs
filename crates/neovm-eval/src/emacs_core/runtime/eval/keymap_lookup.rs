@@ -1860,6 +1860,15 @@ impl From<super::keyboard::KeyEvent> for KeyEvent {
                 hyper: ke.modifiers.hyper,
                 alt: ke.modifiers.alt,
             },
+            Key::SystemKeysym { fallback_name, .. } => KeyEvent::Function {
+                name: intern(fallback_name.as_ref()),
+                ctrl: ke.modifiers.ctrl,
+                meta: ke.modifiers.meta,
+                shift: ke.modifiers.shift,
+                super_: ke.modifiers.super_,
+                hyper: ke.modifiers.hyper,
+                alt: ke.modifiers.alt,
+            },
         }
     }
 }

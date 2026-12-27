@@ -475,15 +475,38 @@ pub enum Key {
     Char(char),
     /// A named function key.
     Named(NamedKey),
-    /// A function key carried by name, for the keys no [`NamedKey`] variant
-    /// enumerates: Undo, Redo, Menu, the XF86 block, and the reserved
-    /// identities the frontend gives a native key with no keysym.
-    ///
-    /// GNU models every function key this way — the event *is* a symbol,
-    /// named by `modify_event_symbol` from `system-key-alist`, the toolkit's
-    /// keysym name, or the key's number — so a key nothing enumerated is
-    /// still bindable instead of being dropped.
+    /// A function key carried by name, for fixed-table keys no [`NamedKey`]
+    /// variant enumerates (Undo, Redo, Menu, Henkan, ISO keys, synthetic
+    /// platform-native key bands, and non-keysym synthetic events like
+    /// `ns-power-off`). Never consults `system-key-alist`.
     Function(String),
+    /// A keysym routed through GNU's `system-key-alist` tier
+    /// (`src/keyboard.c:6402-6412`, `modify_event_symbol` `7742-7807`): the
+    /// 3270 block (`0xfd00..0xfe00`), `0xff00..=0xffff` keys absent from
+    /// `lispy_function_keys` (e.g. `Scroll_Lock`), and all vendor keysyms
+    /// (bit 28, e.g. `XF86*`, `DRemove`, `hpReset`, `SunProps`).
+    ///
+    /// Carries the raw X11 keysym so the evaluator can consult the active
+    /// keyboard's `system-key-alist` on `keysym & 0x00ff_ffff` first, falling
+    /// back to `fallback_name` (the libX11 `XKeysymToString` name, or
+    /// `key-<keysym>` when unnamed).
+    SystemKeysym {
+        keysym: u32,
+        fallback_name: std::borrow::Cow<'static, str>,
+    },
+}
+
+impl Key {
+    /// Function-key symbol name without consulting `system-key-alist`, for
+    /// tests and transport inspection.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn function_name(&self) -> Option<&str> {
+        match self {
+            Self::Function(name) => Some(name.as_str()),
+            Self::SystemKeysym { fallback_name, .. } => Some(fallback_name.as_ref()),
+            Self::Char(_) | Self::Named(_) => None,
+        }
+    }
 }
 
 /// Named (non-character) keys.
@@ -534,6 +557,36 @@ impl KeyEvent {
             key: Key::Named(key),
             modifiers: mods,
         }
+    }
+
+    /// Convert this host key event into the Lisp-visible Emacs event
+    /// representation used by the command loop and keymap lookup, consulting
+    /// `system_key_alist` for [`Key::SystemKeysym`] keys the way GNU
+    /// `modify_event_symbol` (`src/keyboard.c:7749-7807`) does.
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn to_emacs_event_value_with_system_key_alist(
+        &self,
+        system_key_alist: Value,
+    ) -> Value {
+        if let Key::SystemKeysym {
+            keysym,
+            ref fallback_name,
+        } = self.key
+        {
+            let mapped = lookup_system_key_alist(system_key_alist, keysym)
+                .unwrap_or_else(|| intern(fallback_name.as_ref()));
+            let event = crate::emacs_core::eval::keymap_lookup::KeyEvent::Function {
+                name: mapped,
+                ctrl: self.modifiers.ctrl,
+                meta: self.modifiers.meta,
+                shift: self.modifiers.shift,
+                super_: self.modifiers.super_,
+                hyper: self.modifiers.hyper,
+                alt: self.modifiers.alt,
+            };
+            return crate::emacs_core::eval::keymap_lookup::key_event_to_emacs_event(&event);
+        }
+        self.to_emacs_event_value()
     }
 
     /// Convert this host key event into the Lisp-visible Emacs event
@@ -1395,9 +1448,16 @@ pub(crate) fn keysym_to_key_event(keysym: u32, modifiers: u32) -> Option<KeyEven
         // of them (keyboard.c `modify_event_symbol`) and, when even the
         // toolkit's table has no entry, names it after its number — so
         // nothing is dropped merely for being unlisted.
-        k if keysym::is_named_keysym(k) => {
-            Key::Function(keysym::function_key_name(k).unwrap_or_else(|| format!("key-{k}")))
-        }
+        k if keysym::is_named_keysym(k) => match keysym::resolve_function_key(k) {
+            keysym::FunctionKeyResolution::Fixed(name) => Key::Function(name.into_owned()),
+            keysym::FunctionKeyResolution::SystemKeysym {
+                keysym,
+                fallback_name,
+            } => Key::SystemKeysym {
+                keysym,
+                fallback_name,
+            },
+        },
         // Below the special block, the keysym ranges are character ranges.
         k if char::from_u32(k).is_some_and(|ch| !ch.is_control()) => {
             Key::Char(char::from_u32(k).expect("printed scalar"))
@@ -1414,7 +1474,38 @@ pub(crate) fn keysym_to_key_event(keysym: u32, modifiers: u32) -> Option<KeyEven
             key: Key::Function(name),
             modifiers: mods,
         },
+        Key::SystemKeysym {
+            keysym,
+            fallback_name,
+        } => KeyEvent {
+            key: Key::SystemKeysym {
+                keysym,
+                fallback_name,
+            },
+            modifiers: mods,
+        },
     })
+}
+
+/// Look up `keysym & 0x00ff_ffff` in GNU's `system-key-alist` (`src/keyboard.c:7750`,
+/// `7776-7777`: `Fcdr_safe (Fassq (symbol_int, Vsystem_key_alist))`).
+fn lookup_system_key_alist(alist: Value, keysym: u32) -> Option<neovm_value::intern::SymId> {
+    let target = Value::fixnum(keysym::system_key_alist_code(keysym));
+    let mut cursor = alist;
+    let mut steps = 0usize;
+    while cursor.is_cons() && steps < 4096 {
+        steps += 1;
+        let entry = cursor.cons_car();
+        if entry.is_cons() && entry.cons_car() == target {
+            let mapped = entry.cons_cdr();
+            if !mapped.is_nil() {
+                return mapped.as_bare_symbol_id();
+            }
+            return None;
+        }
+        cursor = cursor.cons_cdr();
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -7747,7 +7838,17 @@ impl crate::emacs_core::eval::Context {
                 }
                 tracing::debug!("read_char: received KeyPress {:?}", key);
                 self.clear_current_message_for_keyboard_input()?;
-                let raw_event = key.to_emacs_event_value();
+                // GNU `make_lispy_event` (`src/keyboard.c:6410`): read
+                // `KVAR (current_kboard, Vsystem_key_alist)` (falling back to
+                // the symbol slot in bare test contexts without kboard
+                // forwarders).
+                let system_key_alist = self
+                    .kvar(
+                        self.current_kboard(),
+                        neovm_value::forward::KeyboardVariable::SystemKeyAlist,
+                    )
+                    .unwrap_or_else(|| self.eval_symbol("system-key-alist").unwrap_or(Value::NIL));
+                let raw_event = key.to_emacs_event_value_with_system_key_alist(system_key_alist);
                 if self.event_is_quit_char(&raw_event) {
                     self.request_quit_from_keyboard_input();
                 }

@@ -2423,6 +2423,112 @@ fn x_open_connection_windows_strips_exe_from_invocation_and_resource_name() {
 }
 
 #[test]
+fn x_open_connection_initializes_system_key_alist_for_x11_only() {
+    crate::test_utils::init_test_tracing();
+
+    // X11 calls `vendor-specific-keysyms` (when fbound) and stores its return
+    // value in the graphical terminal's (`TERMINAL_ID`) `system-key-alist`,
+    // matching GNU `x_term_init` (`src/xterm.c:30888-30907`), without touching
+    // other terminals' kboards.
+    {
+        let mut eval = x_open_connection_test_context();
+        eval.eval_str(
+            r#"(progn
+                 (defvar test-vendor-arg nil)
+                 (fset 'vendor-specific-keysyms
+                       (lambda (vendor)
+                         (setq test-vendor-arg vendor)
+                         '((65280 . remove)))))"#,
+        )
+        .unwrap();
+        let _state = install_x_open_connection_host(
+            &mut eval,
+            Some(GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":42").unwrap()),
+        );
+        assert!(
+            builtin_x_open_connection(&mut eval, &[Value::string(":42")])
+                .unwrap()
+                .is_nil()
+        );
+        assert!(
+            eval.eval_str("(stringp test-vendor-arg)")
+                .unwrap()
+                .is_truthy()
+        );
+        assert_eq!(
+            eval.eval_str("(equal system-key-alist '((65280 . remove)))")
+                .unwrap(),
+            Value::T
+        );
+        if eval
+            .keyboard_forwarder(neovm_value::forward::KeyboardVariable::SystemKeyAlist)
+            .is_some()
+        {
+            let x11_kb = eval.terminal_kboard(TERMINAL_ID);
+            let other_kb = eval.terminal_kboard(TERMINAL_ID + 1);
+            assert!(
+                eval.kvar(
+                    x11_kb,
+                    neovm_value::forward::KeyboardVariable::SystemKeyAlist
+                )
+                .unwrap()
+                .is_cons()
+            );
+            assert!(
+                eval.kvar(
+                    other_kb,
+                    neovm_value::forward::KeyboardVariable::SystemKeyAlist
+                )
+                .unwrap()
+                .is_nil()
+            );
+        }
+
+        // An error inside `vendor-specific-keysyms` is muted to nil (like GNU `safe_calln`)
+        // and does not fail `x-open-connection`.
+        eval.eval_str(
+            r#"(fset 'vendor-specific-keysyms (lambda (_vendor) (signal 'error '("boom"))))"#,
+        )
+        .unwrap();
+        assert!(
+            builtin_x_open_connection(&mut eval, &[Value::string(":42")])
+                .unwrap()
+                .is_nil()
+        );
+        assert!(eval.eval_str("system-key-alist").unwrap().is_nil());
+    }
+
+    // Wayland, Windows, and macOS do not call `vendor-specific-keysyms` and
+    // leave `system-key-alist` untouched.
+    for (backend, display_name) in [
+        (GraphicalBackend::Wayland, "wayland-7"),
+        (GraphicalBackend::Windows, "w32"),
+        (GraphicalBackend::Cocoa, "macmini.local"),
+    ] {
+        let mut eval = x_open_connection_test_context();
+        eval.eval_str(
+            r#"(fset 'vendor-specific-keysyms
+                     (lambda (_vendor)
+                       '((65280 . should-not-be-called))))"#,
+        )
+        .unwrap();
+        let _state = install_x_open_connection_host(
+            &mut eval,
+            Some(GraphicalDisplayIdentity::named(backend, display_name).unwrap()),
+        );
+        assert!(
+            builtin_x_open_connection(&mut eval, &[Value::string(display_name)])
+                .unwrap()
+                .is_nil()
+        );
+        assert!(
+            eval.eval_str("system-key-alist").unwrap().is_nil(),
+            "{backend:?} must not populate system-key-alist"
+        );
+    }
+}
+
+#[test]
 fn x_close_connection_argument_shape_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
