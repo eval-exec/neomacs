@@ -2978,228 +2978,283 @@ fn upper_subr_0722() -> SubrSpec {
     SubrSpec::fixed1("xwidget-webkit-estimated-load-progress", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-estimated-load-progress"), FixedMin1::One)
 }
 
-#[cfg(neomacs_have_dbus)]
+// host-cfg: xwidgets
 fn upper_subr_0723() -> SubrSpec {
+    SubrSpec::fixed3("xwidget-perform-lispy-event", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::xwidget-perform-lispy-event"), FixedMin3::Two)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0724() -> SubrSpec {
+    SubrSpec::fixed2("xwidget-webkit-goto-history", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-goto-history"), FixedMin2::Two)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0725() -> SubrSpec {
+    SubrSpec::fixed2("xwidget-webkit-zoom", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-zoom"), FixedMin2::Two)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0726() -> SubrSpec {
+    SubrSpec::fixed5("xwidget-webkit-search", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-search"), FixedMin5::Two)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0727() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-webkit-next-result", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-next-result"), FixedMin1::One)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0728() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-webkit-previous-result", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-previous-result"), FixedMin1::One)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0729() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-webkit-finish-search", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-finish-search"), FixedMin1::One)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0730() -> SubrSpec {
+    SubrSpec::fixed3("xwidget-webkit-load-html", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-load-html"), FixedMin3::Two)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0731() -> SubrSpec {
+    SubrSpec::fixed2("xwidget-webkit-back-forward-list", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-back-forward-list"), FixedMin2::One)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0732() -> SubrSpec {
+    SubrSpec::fixed2("xwidget-webkit-set-cookie-storage-file", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-set-cookie-storage-file"), FixedMin2::Two)
+}
+
+// host-cfg: xwidgets
+fn upper_subr_0733() -> SubrSpec {
+    SubrSpec::fixed1("xwidget-webkit-stop-loading", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-stop-loading"), FixedMin1::One)
+}
+
+#[cfg(neomacs_have_dbus)]
+fn upper_subr_0734() -> SubrSpec {
     SubrSpec::fixed2("dbus--init-bus", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::dbus--init-bus"), FixedMin2::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0724() -> SubrSpec {
+fn upper_subr_0735() -> SubrSpec {
     SubrSpec::fixed1("dbus-get-unique-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus-get-unique-name"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0725() -> SubrSpec {
+fn upper_subr_0736() -> SubrSpec {
     SubrSpec::variadic("dbus-message-internal", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::dbus-message-internal"), 3)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0726() -> SubrSpec {
+fn upper_subr_0737() -> SubrSpec {
     SubrSpec::fixed1("dbus--fd-open", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-open"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0727() -> SubrSpec {
+fn upper_subr_0738() -> SubrSpec {
     SubrSpec::fixed1("dbus--fd-close", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-close"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0728() -> SubrSpec {
+fn upper_subr_0739() -> SubrSpec {
     SubrSpec::fixed0("dbus--registered-fds", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::dbus--registered-fds"))
 }
 
 // host-cfg: sqlite
-fn upper_subr_0729() -> SubrSpec {
+fn upper_subr_0740() -> SubrSpec {
     SubrSpec::fixed3("sqlite-open", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::sqlite-open"), FixedMin3::Zero)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0730() -> SubrSpec {
+fn upper_subr_0741() -> SubrSpec {
     SubrSpec::fixed1("sqlite-close", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-close"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0731() -> SubrSpec {
+fn upper_subr_0742() -> SubrSpec {
     SubrSpec::fixed3("sqlite-execute", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute"), FixedMin3::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0732() -> SubrSpec {
+fn upper_subr_0743() -> SubrSpec {
     SubrSpec::fixed4("sqlite-select", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::sqlite-select"), FixedMin4::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0733() -> SubrSpec {
+fn upper_subr_0744() -> SubrSpec {
     SubrSpec::fixed2("sqlite-execute-batch", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute-batch"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0734() -> SubrSpec {
+fn upper_subr_0745() -> SubrSpec {
     SubrSpec::fixed1("sqlite-transaction", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-transaction"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0735() -> SubrSpec {
+fn upper_subr_0746() -> SubrSpec {
     SubrSpec::fixed1("sqlite-commit", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-commit"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0736() -> SubrSpec {
+fn upper_subr_0747() -> SubrSpec {
     SubrSpec::fixed1("sqlite-rollback", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-rollback"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0737() -> SubrSpec {
+fn upper_subr_0748() -> SubrSpec {
     SubrSpec::fixed2("sqlite-pragma", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-pragma"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0738() -> SubrSpec {
+fn upper_subr_0749() -> SubrSpec {
     SubrSpec::fixed2("sqlite-load-extension", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-load-extension"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0739() -> SubrSpec {
+fn upper_subr_0750() -> SubrSpec {
     SubrSpec::fixed1("sqlite-next", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-next"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0740() -> SubrSpec {
+fn upper_subr_0751() -> SubrSpec {
     SubrSpec::fixed1("sqlite-columns", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-columns"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0741() -> SubrSpec {
+fn upper_subr_0752() -> SubrSpec {
     SubrSpec::fixed1("sqlite-more-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-more-p"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0742() -> SubrSpec {
+fn upper_subr_0753() -> SubrSpec {
     SubrSpec::fixed1("sqlite-finalize", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-finalize"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0743() -> SubrSpec {
+fn upper_subr_0754() -> SubrSpec {
     SubrSpec::fixed0("sqlite-version", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::sqlite-version"))
 }
 
-fn upper_subr_0744() -> SubrSpec {
+fn upper_subr_0755() -> SubrSpec {
     SubrSpec::fixed1("sqlitep", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlitep"), FixedMin1::One)
 }
 
-fn upper_subr_0745() -> SubrSpec {
+fn upper_subr_0756() -> SubrSpec {
     SubrSpec::fixed0("sqlite-available-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::sqlite-available-p"))
 }
 
-fn upper_subr_0746() -> SubrSpec {
+fn upper_subr_0757() -> SubrSpec {
     SubrSpec::fixed2("fontp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::fontp"), FixedMin2::One)
 }
 
-fn upper_subr_0747() -> SubrSpec {
+fn upper_subr_0758() -> SubrSpec {
     SubrSpec::variadic("font-spec", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER display::font-spec"), 0)
 }
 
-fn upper_subr_0748() -> SubrSpec {
+fn upper_subr_0759() -> SubrSpec {
     SubrSpec::fixed2("font-get", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-get"), FixedMin2::Two)
 }
 
-fn upper_subr_0749() -> SubrSpec {
+fn upper_subr_0760() -> SubrSpec {
     SubrSpec::fixed2("font-face-attributes", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-face-attributes"), FixedMin2::One)
 }
 
-fn upper_subr_0750() -> SubrSpec {
+fn upper_subr_0761() -> SubrSpec {
     SubrSpec::fixed3("font-put", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-put"), FixedMin3::Three)
 }
 
-fn upper_subr_0751() -> SubrSpec {
+fn upper_subr_0762() -> SubrSpec {
     SubrSpec::fixed4("list-fonts", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::list-fonts"), FixedMin4::One)
 }
 
-fn upper_subr_0752() -> SubrSpec {
+fn upper_subr_0763() -> SubrSpec {
     SubrSpec::fixed1("font-family-list", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::font-family-list"), FixedMin1::Zero)
 }
 
-fn upper_subr_0753() -> SubrSpec {
+fn upper_subr_0764() -> SubrSpec {
     SubrSpec::fixed2("find-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::find-font"), FixedMin2::One)
 }
 
-fn upper_subr_0754() -> SubrSpec {
+fn upper_subr_0765() -> SubrSpec {
     SubrSpec::fixed3("font-xlfd-name", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-xlfd-name"), FixedMin3::One)
 }
 
-fn upper_subr_0755() -> SubrSpec {
+fn upper_subr_0766() -> SubrSpec {
     SubrSpec::fixed0("clear-font-cache", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::clear-font-cache"))
 }
 
-fn upper_subr_0756() -> SubrSpec {
+fn upper_subr_0767() -> SubrSpec {
     SubrSpec::fixed2("font-shape-gstring", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-shape-gstring"), FixedMin2::Two)
 }
 
-fn upper_subr_0757() -> SubrSpec {
+fn upper_subr_0768() -> SubrSpec {
     SubrSpec::fixed2("font-variation-glyphs", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-variation-glyphs"), FixedMin2::Two)
 }
 
-fn upper_subr_0758() -> SubrSpec {
+fn upper_subr_0769() -> SubrSpec {
     SubrSpec::fixed2("internal-char-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-char-font"), FixedMin2::One)
 }
 
-fn upper_subr_0759() -> SubrSpec {
+fn upper_subr_0770() -> SubrSpec {
     SubrSpec::fixed2("close-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::close-font"), FixedMin2::One)
 }
 
-fn upper_subr_0760() -> SubrSpec {
+fn upper_subr_0771() -> SubrSpec {
     SubrSpec::fixed1("query-font", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::query-font"), FixedMin1::One)
 }
 
-fn upper_subr_0761() -> SubrSpec {
+fn upper_subr_0772() -> SubrSpec {
     SubrSpec::fixed4("font-get-glyphs", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::font-get-glyphs"), FixedMin4::Three)
 }
 
-fn upper_subr_0762() -> SubrSpec {
+fn upper_subr_0773() -> SubrSpec {
     SubrSpec::fixed3("font-has-char-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-has-char-p"), FixedMin3::Two)
 }
 
-fn upper_subr_0763() -> SubrSpec {
+fn upper_subr_0774() -> SubrSpec {
     SubrSpec::fixed2("font-match-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-match-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0764() -> SubrSpec {
+fn upper_subr_0775() -> SubrSpec {
     SubrSpec::fixed3("font-at", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-at"), FixedMin3::One)
 }
 
-fn upper_subr_0765() -> SubrSpec {
+fn upper_subr_0776() -> SubrSpec {
     SubrSpec::fixed2("font-info", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-info"), FixedMin2::One)
 }
 
-fn upper_subr_0766() -> SubrSpec {
+fn upper_subr_0777() -> SubrSpec {
     SubrSpec::variadic("neomacs--effect-set", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER display::neomacs--effect-set"), 1)
 }
 
-fn upper_subr_0767() -> SubrSpec {
+fn upper_subr_0778() -> SubrSpec {
     SubrSpec::fixed1("neomacs-effect-get", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-get"), FixedMin1::One)
 }
 
-fn upper_subr_0768() -> SubrSpec {
+fn upper_subr_0779() -> SubrSpec {
     SubrSpec::fixed1("neomacs--effects-apply", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs--effects-apply"), FixedMin1::One)
 }
 
-fn upper_subr_0769() -> SubrSpec {
+fn upper_subr_0780() -> SubrSpec {
     SubrSpec::fixed1("neomacs-effect-schema", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-schema"), FixedMin1::One)
 }
 
-fn upper_subr_0770() -> SubrSpec {
+fn upper_subr_0781() -> SubrSpec {
     SubrSpec::fixed1("neomacs-effect-names", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-names"), FixedMin1::Zero)
 }
 
-fn upper_subr_0771() -> SubrSpec {
+fn upper_subr_0782() -> SubrSpec {
     SubrSpec::fixed0("neomacs-set-modifier-policy", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-modifier-policy"))
 }
 
-fn upper_subr_0772() -> SubrSpec {
+fn upper_subr_0783() -> SubrSpec {
     SubrSpec::fixed1("neomacs-set-scroll-indicators", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-scroll-indicators"), FixedMin1::One)
 }
 
-fn upper_subr_0773() -> SubrSpec {
+fn upper_subr_0784() -> SubrSpec {
     SubrSpec::fixed2("neomacs-set-extra-spacing", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-extra-spacing"), FixedMin2::Two)
 }
 
@@ -4008,76 +4063,98 @@ static UPPER_SUBRS: &[(&str, u16, Option<u16>, fn() -> SubrSpec)] = &[
     ("xwidget-webkit-execute-script", 2, Some(3), upper_subr_0721),
     // host-cfg: xwidgets
     ("xwidget-webkit-estimated-load-progress", 1, Some(1), upper_subr_0722),
+    // host-cfg: xwidgets
+    ("xwidget-perform-lispy-event", 2, Some(3), upper_subr_0723),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-goto-history", 2, Some(2), upper_subr_0724),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-zoom", 2, Some(2), upper_subr_0725),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-search", 2, Some(5), upper_subr_0726),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-next-result", 1, Some(1), upper_subr_0727),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-previous-result", 1, Some(1), upper_subr_0728),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-finish-search", 1, Some(1), upper_subr_0729),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-load-html", 2, Some(3), upper_subr_0730),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-back-forward-list", 1, Some(2), upper_subr_0731),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-set-cookie-storage-file", 2, Some(2), upper_subr_0732),
+    // host-cfg: xwidgets
+    ("xwidget-webkit-stop-loading", 1, Some(1), upper_subr_0733),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--init-bus", 1, Some(2), upper_subr_0723),
+    ("dbus--init-bus", 1, Some(2), upper_subr_0734),
     #[cfg(neomacs_have_dbus)]
-    ("dbus-get-unique-name", 1, Some(1), upper_subr_0724),
+    ("dbus-get-unique-name", 1, Some(1), upper_subr_0735),
     #[cfg(neomacs_have_dbus)]
-    ("dbus-message-internal", 3, None, upper_subr_0725),
+    ("dbus-message-internal", 3, None, upper_subr_0736),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--fd-open", 1, Some(1), upper_subr_0726),
+    ("dbus--fd-open", 1, Some(1), upper_subr_0737),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--fd-close", 1, Some(1), upper_subr_0727),
+    ("dbus--fd-close", 1, Some(1), upper_subr_0738),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--registered-fds", 0, Some(0), upper_subr_0728),
+    ("dbus--registered-fds", 0, Some(0), upper_subr_0739),
     // host-cfg: sqlite
-    ("sqlite-open", 0, Some(3), upper_subr_0729),
+    ("sqlite-open", 0, Some(3), upper_subr_0740),
     // host-cfg: sqlite
-    ("sqlite-close", 1, Some(1), upper_subr_0730),
+    ("sqlite-close", 1, Some(1), upper_subr_0741),
     // host-cfg: sqlite
-    ("sqlite-execute", 2, Some(3), upper_subr_0731),
+    ("sqlite-execute", 2, Some(3), upper_subr_0742),
     // host-cfg: sqlite
-    ("sqlite-select", 2, Some(4), upper_subr_0732),
+    ("sqlite-select", 2, Some(4), upper_subr_0743),
     // host-cfg: sqlite
-    ("sqlite-execute-batch", 2, Some(2), upper_subr_0733),
+    ("sqlite-execute-batch", 2, Some(2), upper_subr_0744),
     // host-cfg: sqlite
-    ("sqlite-transaction", 1, Some(1), upper_subr_0734),
+    ("sqlite-transaction", 1, Some(1), upper_subr_0745),
     // host-cfg: sqlite
-    ("sqlite-commit", 1, Some(1), upper_subr_0735),
+    ("sqlite-commit", 1, Some(1), upper_subr_0746),
     // host-cfg: sqlite
-    ("sqlite-rollback", 1, Some(1), upper_subr_0736),
+    ("sqlite-rollback", 1, Some(1), upper_subr_0747),
     // host-cfg: sqlite
-    ("sqlite-pragma", 2, Some(2), upper_subr_0737),
+    ("sqlite-pragma", 2, Some(2), upper_subr_0748),
     // host-cfg: sqlite
-    ("sqlite-load-extension", 2, Some(2), upper_subr_0738),
+    ("sqlite-load-extension", 2, Some(2), upper_subr_0749),
     // host-cfg: sqlite
-    ("sqlite-next", 1, Some(1), upper_subr_0739),
+    ("sqlite-next", 1, Some(1), upper_subr_0750),
     // host-cfg: sqlite
-    ("sqlite-columns", 1, Some(1), upper_subr_0740),
+    ("sqlite-columns", 1, Some(1), upper_subr_0751),
     // host-cfg: sqlite
-    ("sqlite-more-p", 1, Some(1), upper_subr_0741),
+    ("sqlite-more-p", 1, Some(1), upper_subr_0752),
     // host-cfg: sqlite
-    ("sqlite-finalize", 1, Some(1), upper_subr_0742),
+    ("sqlite-finalize", 1, Some(1), upper_subr_0753),
     // host-cfg: sqlite
-    ("sqlite-version", 0, Some(0), upper_subr_0743),
-    ("sqlitep", 1, Some(1), upper_subr_0744),
-    ("sqlite-available-p", 0, Some(0), upper_subr_0745),
-    ("fontp", 1, Some(2), upper_subr_0746),
-    ("font-spec", 0, None, upper_subr_0747),
-    ("font-get", 2, Some(2), upper_subr_0748),
-    ("font-face-attributes", 1, Some(2), upper_subr_0749),
-    ("font-put", 3, Some(3), upper_subr_0750),
-    ("list-fonts", 1, Some(4), upper_subr_0751),
-    ("font-family-list", 0, Some(1), upper_subr_0752),
-    ("find-font", 1, Some(2), upper_subr_0753),
-    ("font-xlfd-name", 1, Some(3), upper_subr_0754),
-    ("clear-font-cache", 0, Some(0), upper_subr_0755),
-    ("font-shape-gstring", 2, Some(2), upper_subr_0756),
-    ("font-variation-glyphs", 2, Some(2), upper_subr_0757),
-    ("internal-char-font", 1, Some(2), upper_subr_0758),
-    ("close-font", 1, Some(2), upper_subr_0759),
-    ("query-font", 1, Some(1), upper_subr_0760),
-    ("font-get-glyphs", 3, Some(4), upper_subr_0761),
-    ("font-has-char-p", 2, Some(3), upper_subr_0762),
-    ("font-match-p", 2, Some(2), upper_subr_0763),
-    ("font-at", 1, Some(3), upper_subr_0764),
-    ("font-info", 1, Some(2), upper_subr_0765),
-    ("neomacs--effect-set", 1, None, upper_subr_0766),
-    ("neomacs-effect-get", 1, Some(1), upper_subr_0767),
-    ("neomacs--effects-apply", 1, Some(1), upper_subr_0768),
-    ("neomacs-effect-schema", 1, Some(1), upper_subr_0769),
-    ("neomacs-effect-names", 0, Some(1), upper_subr_0770),
-    ("neomacs-set-modifier-policy", 0, Some(0), upper_subr_0771),
-    ("neomacs-set-scroll-indicators", 1, Some(1), upper_subr_0772),
-    ("neomacs-set-extra-spacing", 2, Some(2), upper_subr_0773),
+    ("sqlite-version", 0, Some(0), upper_subr_0754),
+    ("sqlitep", 1, Some(1), upper_subr_0755),
+    ("sqlite-available-p", 0, Some(0), upper_subr_0756),
+    ("fontp", 1, Some(2), upper_subr_0757),
+    ("font-spec", 0, None, upper_subr_0758),
+    ("font-get", 2, Some(2), upper_subr_0759),
+    ("font-face-attributes", 1, Some(2), upper_subr_0760),
+    ("font-put", 3, Some(3), upper_subr_0761),
+    ("list-fonts", 1, Some(4), upper_subr_0762),
+    ("font-family-list", 0, Some(1), upper_subr_0763),
+    ("find-font", 1, Some(2), upper_subr_0764),
+    ("font-xlfd-name", 1, Some(3), upper_subr_0765),
+    ("clear-font-cache", 0, Some(0), upper_subr_0766),
+    ("font-shape-gstring", 2, Some(2), upper_subr_0767),
+    ("font-variation-glyphs", 2, Some(2), upper_subr_0768),
+    ("internal-char-font", 1, Some(2), upper_subr_0769),
+    ("close-font", 1, Some(2), upper_subr_0770),
+    ("query-font", 1, Some(1), upper_subr_0771),
+    ("font-get-glyphs", 3, Some(4), upper_subr_0772),
+    ("font-has-char-p", 2, Some(3), upper_subr_0773),
+    ("font-match-p", 2, Some(2), upper_subr_0774),
+    ("font-at", 1, Some(3), upper_subr_0775),
+    ("font-info", 1, Some(2), upper_subr_0776),
+    ("neomacs--effect-set", 1, None, upper_subr_0777),
+    ("neomacs-effect-get", 1, Some(1), upper_subr_0778),
+    ("neomacs--effects-apply", 1, Some(1), upper_subr_0779),
+    ("neomacs-effect-schema", 1, Some(1), upper_subr_0780),
+    ("neomacs-effect-names", 0, Some(1), upper_subr_0781),
+    ("neomacs-set-modifier-policy", 0, Some(0), upper_subr_0782),
+    ("neomacs-set-scroll-indicators", 1, Some(1), upper_subr_0783),
+    ("neomacs-set-extra-spacing", 2, Some(2), upper_subr_0784),
 ];

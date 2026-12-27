@@ -61,6 +61,10 @@ opaque_type!(
     WPEInputMethodContext,
     WebKitWebView,
     WebKitNetworkSession,
+    WebKitCookieManager,
+    WebKitBackForwardList,
+    WebKitBackForwardListItem,
+    WebKitFindController,
     WebKitSettings,
     WebKitPolicyDecision,
     WebKitNavigationPolicyDecision,
@@ -282,6 +286,23 @@ pub(crate) type WebKitWebProcessTerminationReason = guint;
 pub(crate) const WEBKIT_WEB_PROCESS_CRASHED: WebKitWebProcessTerminationReason = 0;
 pub(crate) const WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT: WebKitWebProcessTerminationReason = 1;
 pub(crate) const WEBKIT_WEB_PROCESS_TERMINATED_BY_API: WebKitWebProcessTerminationReason = 2;
+
+pub(crate) type WebKitFindOptions = guint32;
+pub(crate) const WEBKIT_FIND_OPTIONS_NONE: WebKitFindOptions = 0;
+pub(crate) const WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE: WebKitFindOptions = 1 << 0;
+pub(crate) const WEBKIT_FIND_OPTIONS_BACKWARDS: WebKitFindOptions = 1 << 3;
+pub(crate) const WEBKIT_FIND_OPTIONS_WRAP_AROUND: WebKitFindOptions = 1 << 4;
+
+pub(crate) type WebKitCookiePersistentStorage = guint;
+pub(crate) const WEBKIT_COOKIE_PERSISTENT_STORAGE_TEXT: WebKitCookiePersistentStorage = 0;
+
+/// Public GLib doubly-linked list node layout (stable across GLib 2.x).
+#[repr(C)]
+pub(crate) struct GList {
+    pub data: gpointer,
+    pub next: *mut GList,
+    pub prev: *mut GList,
+}
 
 /// Public GLib GArray layout; WPE owns the guint64 modifier array.
 #[repr(C)]

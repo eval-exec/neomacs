@@ -372,3 +372,231 @@ fn presentation_scale_changes_pixel_buffer_without_a_model_resize() {
         );
     }
 }
+
+#[test]
+fn linux_wpe_history_zoom_find_stop_cookies_and_synthetic_keys_work_live() {
+    use std::num::NonZeroI32;
+    use std::time::{Duration, Instant};
+
+    use crate::{
+        FindAction, HistoryAction, SyntheticKeyPress, WebFindOptions, WebViewEvent,
+        WebViewModifiers, ZoomDelta,
+    };
+
+    if !WebViewSystem::is_runtime_available() {
+        return;
+    }
+
+    let scratch = neomacs_test_env::TestScratchDir::new("wpe-issue-1484").unwrap();
+    let mut system = WebViewSystem::new(
+        WebViewSystemConfig {
+            profile_root: Some(scratch.join("profiles")),
+            frame_transport: WebViewFrameTransport::SoftwarePixels,
+            ..WebViewSystemConfig::default()
+        },
+        WebViewWake::noop(),
+    )
+    .expect("create WPE WebViewSystem");
+
+    let id = WebViewId::new(77);
+    system
+        .command(WebViewCommand::Create(WebViewCreate {
+            id,
+            storage: StoragePartition::Persistent(WebProfileId::new(77)),
+            relationship: BrowsingRelationship::Independent,
+            initial_size: WebContentSize::new(320, 240).unwrap(),
+            policy: WebViewPolicy::default(),
+            initial_navigation: None,
+        }))
+        .expect("create webview");
+
+    // Set cookie storage file BEFORE view reaches Ready (mirrors lisp/xwidget.el:848).
+    let cookie_path = scratch.join("cookies.txt");
+    system
+        .command(WebViewCommand::SetCookieStorageFile {
+            id,
+            path: cookie_path,
+        })
+        .expect("queue cookie storage file while creating");
+
+    let wait_ready_deadline = Instant::now() + Duration::from_secs(10);
+    while system.state(id) != Some(WebViewState::Ready) {
+        system.service();
+        let _ = system.drain_events();
+        assert!(
+            Instant::now() < wait_ready_deadline,
+            "timed out waiting for WPE webview Ready"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Load two distinct data URIs to populate a real back-forward list.
+    let mut latest_history = crate::WebHistorySnapshot::default();
+    for (page, title) in [
+        (
+            "data:text/html,<title>Page1</title><input id='box'><p>needle alpha needle</p>",
+            "Page1",
+        ),
+        (
+            "data:text/html,<title>Page2</title><p>second page</p>",
+            "Page2",
+        ),
+    ] {
+        system
+            .command(WebViewCommand::Navigate {
+                id,
+                target: NavigationTarget::Uri(page.to_owned()),
+            })
+            .expect("navigate");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut saw_title = false;
+        while !saw_title {
+            system.service();
+            for event in system.drain_events() {
+                match event {
+                    WebViewEvent::TitleChanged { title: got, .. } if got == title => {
+                        saw_title = true;
+                    }
+                    WebViewEvent::HistoryChanged { history, .. } => {
+                        latest_history = history;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {title}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // Confirm HistoryChanged reported Page1 in back and Page2 as current.
+    let hist_deadline = Instant::now() + Duration::from_secs(5);
+    while !(latest_history
+        .current
+        .as_ref()
+        .is_some_and(|item| item.title == "Page2")
+        && latest_history.back.iter().any(|item| item.title == "Page1"))
+    {
+        system.service();
+        for event in system.drain_events() {
+            if let WebViewEvent::HistoryChanged { history, .. } = event {
+                latest_history = history;
+            }
+        }
+        assert!(
+            Instant::now() < hist_deadline,
+            "timed out waiting for HistoryChanged with Page1 in back list; latest={latest_history:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Navigate back via GoToRelative(-1) and verify Page1 returns.
+    system
+        .command(WebViewCommand::History {
+            id,
+            action: HistoryAction::GoToRelative(NonZeroI32::new(-1).unwrap()),
+        })
+        .expect("go back via relative index");
+    let back_deadline = Instant::now() + Duration::from_secs(10);
+    let mut back_to_page1 = false;
+    while !back_to_page1 {
+        system.service();
+        for event in system.drain_events() {
+            if let WebViewEvent::TitleChanged { title, .. } = event
+                && title == "Page1"
+            {
+                back_to_page1 = true;
+            }
+        }
+        assert!(
+            Instant::now() < back_deadline,
+            "timed out waiting to return to Page1"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Exercise Reload, StopLoading, AdjustZoom, Find lifecycle, SyntheticKeyPress, and LoadHtml.
+    system
+        .command(WebViewCommand::History {
+            id,
+            action: HistoryAction::Reload,
+        })
+        .expect("reload");
+    system
+        .command(WebViewCommand::AdjustZoom {
+            id,
+            delta: ZoomDelta::new(0.25).unwrap(),
+        })
+        .expect("zoom in");
+    system
+        .command(WebViewCommand::Find {
+            id,
+            action: FindAction::Search {
+                query: "needle".to_owned(),
+                options: WebFindOptions::CASE_INSENSITIVE | WebFindOptions::WRAP_AROUND,
+            },
+        })
+        .expect("find search");
+    system
+        .command(WebViewCommand::Find {
+            id,
+            action: FindAction::Next,
+        })
+        .expect("find next");
+    system
+        .command(WebViewCommand::Find {
+            id,
+            action: FindAction::Previous,
+        })
+        .expect("find previous");
+    system
+        .command(WebViewCommand::Find {
+            id,
+            action: FindAction::Finish,
+        })
+        .expect("find finish");
+    system
+        .command(WebViewCommand::SyntheticKeyPress {
+            id,
+            key: SyntheticKeyPress {
+                key_value: b'x' as u32,
+                modifiers: WebViewModifiers::empty(),
+            },
+        })
+        .expect("synthetic key press");
+    system
+        .command(WebViewCommand::StopLoading { id })
+        .expect("stop loading");
+    system
+        .command(WebViewCommand::Navigate {
+            id,
+            target: NavigationTarget::Html {
+                contents: "<title>InlineHTML</title><p>ok</p>".to_owned(),
+                base_uri: Some("about:blank".to_owned()),
+            },
+        })
+        .expect("load html");
+
+    let html_deadline = Instant::now() + Duration::from_secs(10);
+    let mut saw_html = false;
+    while !saw_html {
+        system.service();
+        for event in system.drain_events() {
+            match event {
+                WebViewEvent::Failed { .. } => {
+                    panic!("unexpected WPE command failure: {event:?}");
+                }
+                WebViewEvent::TitleChanged { title, .. } if title == "InlineHTML" => {
+                    saw_html = true;
+                }
+                _ => {}
+            }
+        }
+        if !saw_html {
+            assert!(
+                Instant::now() < html_deadline,
+                "timed out waiting for InlineHTML title"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}

@@ -1,7 +1,11 @@
 use crate::emacs_core::xwidget::XwidgetContextExt;
 use neomacs_display_protocol::WebViewId;
 use neovm_eval::emacs_core::eval::keyboard::{
-    FrontendLoadPhase, FrontendWebProcessFailure, FrontendWebValue, FrontendWebViewEvent,
+    FrontendLoadPhase, FrontendWebHistoryItem, FrontendWebHistorySnapshot,
+    FrontendWebProcessFailure, FrontendWebValue, FrontendWebViewEvent,
+};
+use neovm_eval::emacs_core::eval::xwidget_host::{
+    WebkitHistoryNav, XwidgetFindAction, XwidgetSyntheticKey, XwidgetZoomDelta,
 };
 use neovm_eval::emacs_core::eval::{
     Context, DisplayHost, GuiFrameHostRequest, XwidgetScriptRequestId,
@@ -21,6 +25,34 @@ enum XwidgetHostEvent {
     LoadUri {
         id: u32,
         uri: String,
+    },
+    LoadHtml {
+        id: u32,
+        html: String,
+        base_uri: String,
+    },
+    GotoHistory {
+        id: u32,
+        nav: WebkitHistoryNav,
+    },
+    Zoom {
+        id: u32,
+        delta: XwidgetZoomDelta,
+    },
+    StopLoading {
+        id: u32,
+    },
+    Find {
+        id: u32,
+        action: XwidgetFindAction,
+    },
+    SetCookieStorageFile {
+        id: u32,
+        file: String,
+    },
+    PerformLispyEvent {
+        id: u32,
+        key: XwidgetSyntheticKey,
     },
     Resize {
         id: u32,
@@ -71,6 +103,91 @@ impl DisplayHost for RecordingXwidgetDisplayHost {
                 id: id.get(),
                 uri: String::from_utf8_lossy(uri.as_bytes()).into_owned(),
             });
+        Ok(())
+    }
+
+    fn load_webkit_xwidget_html(
+        &self,
+        id: WebViewId,
+        html: LispString,
+        base_uri: LispString,
+    ) -> Result<(), String> {
+        self.events
+            .lock()
+            .expect("xwidget host events")
+            .push(XwidgetHostEvent::LoadHtml {
+                id: id.get(),
+                html: String::from_utf8_lossy(html.as_bytes()).into_owned(),
+                base_uri: String::from_utf8_lossy(base_uri.as_bytes()).into_owned(),
+            });
+        Ok(())
+    }
+
+    fn goto_webkit_xwidget_history(
+        &self,
+        id: WebViewId,
+        nav: WebkitHistoryNav,
+    ) -> Result<(), String> {
+        self.events
+            .lock()
+            .expect("xwidget host events")
+            .push(XwidgetHostEvent::GotoHistory { id: id.get(), nav });
+        Ok(())
+    }
+
+    fn zoom_webkit_xwidget(&self, id: WebViewId, delta: XwidgetZoomDelta) -> Result<(), String> {
+        self.events
+            .lock()
+            .expect("xwidget host events")
+            .push(XwidgetHostEvent::Zoom {
+                id: id.get(),
+                delta,
+            });
+        Ok(())
+    }
+
+    fn stop_webkit_xwidget_loading(&self, id: WebViewId) -> Result<(), String> {
+        self.events
+            .lock()
+            .expect("xwidget host events")
+            .push(XwidgetHostEvent::StopLoading { id: id.get() });
+        Ok(())
+    }
+
+    fn find_webkit_xwidget(&self, id: WebViewId, action: XwidgetFindAction) -> Result<(), String> {
+        self.events
+            .lock()
+            .expect("xwidget host events")
+            .push(XwidgetHostEvent::Find {
+                id: id.get(),
+                action,
+            });
+        Ok(())
+    }
+
+    fn set_webkit_xwidget_cookie_storage_file(
+        &self,
+        id: WebViewId,
+        file: LispString,
+    ) -> Result<(), String> {
+        self.events.lock().expect("xwidget host events").push(
+            XwidgetHostEvent::SetCookieStorageFile {
+                id: id.get(),
+                file: String::from_utf8_lossy(file.as_bytes()).into_owned(),
+            },
+        );
+        Ok(())
+    }
+
+    fn perform_xwidget_lispy_event(
+        &self,
+        id: WebViewId,
+        key: XwidgetSyntheticKey,
+    ) -> Result<(), String> {
+        self.events
+            .lock()
+            .expect("xwidget host events")
+            .push(XwidgetHostEvent::PerformLispyEvent { id: id.get(), key });
         Ok(())
     }
 
@@ -675,4 +792,346 @@ fn xwidget_webkit_frame_dropped_preserves_pending_script_callbacks() {
         Some("still alive")
     );
     eval(&mut ctx, "(kill-xwidget xw-script-test)");
+}
+
+#[test]
+fn all_eleven_gnu_xwidget_webkit_builtins_are_defined_and_validate_contracts() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = xwidget_context();
+    ctx.set_display_host(Box::new(RecordingXwidgetDisplayHost::default()));
+
+    let missing = eval(
+        &mut ctx,
+        r##"
+(let ((names '(xwidget-perform-lispy-event
+               xwidget-webkit-goto-history
+               xwidget-webkit-zoom
+               xwidget-webkit-search
+               xwidget-webkit-next-result
+               xwidget-webkit-previous-result
+               xwidget-webkit-finish-search
+               xwidget-webkit-load-html
+               xwidget-webkit-back-forward-list
+               xwidget-webkit-set-cookie-storage-file
+               xwidget-webkit-stop-loading))
+      (missing nil))
+  (while names
+    (let ((name (car names)))
+      (if (null (fboundp name))
+          (setq missing (cons name missing))))
+    (setq names (cdr names)))
+  (nreverse missing))
+"##,
+    );
+    assert!(
+        missing.is_nil(),
+        "expected all 11 GNU src/xwidget.c builtins to be fboundp, missing: {missing:?}"
+    );
+}
+
+#[test]
+fn xwidget_webkit_history_zoom_stop_html_search_cookies_and_lispy_events_match_gnu_contracts() {
+    use std::num::NonZeroI32;
+
+    crate::test_utils::init_test_tracing();
+    let host = RecordingXwidgetDisplayHost::default();
+    let mut ctx = xwidget_context();
+    ctx.set_display_host(Box::new(host.clone()));
+
+    eval(
+        &mut ctx,
+        r#"(setq xw (make-xwidget 'webkit "Title" 320 240))"#,
+    );
+    ctx.apply_xwidget_frontend_event(&FrontendWebViewEvent::Ready {
+        id: WebViewId::new(1),
+        generation: 1,
+    })
+    .unwrap();
+
+    // 1. Empty history list -> (nil nil nil), and non-zero goto-history signals GNU error.
+    let empty_hist = eval(
+        &mut ctx,
+        r#"(equal (xwidget-webkit-back-forward-list xw) '(nil nil nil))"#,
+    );
+    assert!(empty_hist.is_t());
+    let missing_err = eval(
+        &mut ctx,
+        r#"(condition-case err (xwidget-webkit-goto-history xw -1) (error (car (cdr err))))"#,
+    );
+    assert_eq!(
+        missing_err.as_utf8_str(),
+        Some("There is no item at this index")
+    );
+
+    // 2. Populated history snapshot -> GNU ordering ((-1 ..) (-2 ..)), (0 ..), ((1 ..)),
+    //    respecting optional LIMIT, and enabling relative goto-history.
+    ctx.apply_xwidget_frontend_event(&FrontendWebViewEvent::HistoryChanged {
+        id: WebViewId::new(1),
+        generation: 1,
+        history: FrontendWebHistorySnapshot {
+            back: vec![
+                FrontendWebHistoryItem {
+                    title: "Prev".to_owned(),
+                    uri: "https://prev.example/".to_owned(),
+                },
+                FrontendWebHistoryItem {
+                    title: "Older".to_owned(),
+                    uri: "https://older.example/".to_owned(),
+                },
+            ],
+            current: Some(FrontendWebHistoryItem {
+                title: "Current".to_owned(),
+                uri: "https://cur.example/".to_owned(),
+            }),
+            forward: vec![FrontendWebHistoryItem {
+                title: "Next".to_owned(),
+                uri: "https://next.example/".to_owned(),
+            }],
+        },
+    })
+    .unwrap();
+    let full_hist = eval(
+        &mut ctx,
+        r#"(equal (xwidget-webkit-back-forward-list xw)
+                  '(((-1 "Prev" "https://prev.example/")
+                     (-2 "Older" "https://older.example/"))
+                    (0 "Current" "https://cur.example/")
+                    ((1 "Next" "https://next.example/"))))"#,
+    );
+    assert!(full_hist.is_t());
+    let limited_hist = eval(
+        &mut ctx,
+        r#"(equal (xwidget-webkit-back-forward-list xw 1)
+                  '(((-1 "Prev" "https://prev.example/"))
+                    (0 "Current" "https://cur.example/")
+                    ((1 "Next" "https://next.example/"))))"#,
+    );
+    assert!(limited_hist.is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-goto-history xw 0))").is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-goto-history xw -2))").is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-goto-history xw 1))").is_t());
+    let oob_err = eval(
+        &mut ctx,
+        r#"(condition-case err (xwidget-webkit-goto-history xw -3) (error (car (cdr err))))"#,
+    );
+    assert_eq!(
+        oob_err.as_utf8_str(),
+        Some("There is no item at this index")
+    );
+
+    // 3. Zoom: float dispatches, non-float is a silent no-op returning nil (GNU src/xwidget.c:3178).
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-zoom xw 0.1))").is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-zoom xw -0.1))").is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-zoom xw 1))").is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-zoom xw nil))").is_t());
+
+    // 4. Stop loading, load-html (default and explicit base-uri), cookie storage file.
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-stop-loading xw))").is_t());
+    assert!(
+        eval(
+            &mut ctx,
+            r#"(null (xwidget-webkit-load-html xw "<p>hi</p>"))"#
+        )
+        .is_t()
+    );
+    assert!(
+        eval(
+            &mut ctx,
+            r#"(null (xwidget-webkit-load-html xw "<p>hi</p>" "https://base.example/"))"#
+        )
+        .is_t()
+    );
+    assert!(
+        eval(
+            &mut ctx,
+            r#"(let ((default-directory "/tmp/neomacs-cookie-dir/"))
+                 (null (xwidget-webkit-set-cookie-storage-file xw "cookies.txt")))"#
+        )
+        .is_t()
+    );
+    // GNU validates XWIDGET before LIMIT in xwidget-webkit-back-forward-list.
+    let bad_xw_before_limit = eval(
+        &mut ctx,
+        r#"(condition-case err (xwidget-webkit-back-forward-list 'not-a-widget -5) (wrong-type-argument (car (cdr err))))"#,
+    );
+    assert_eq!(bad_xw_before_limit, Value::symbol("xwidget-live-p"));
+
+    // 5. Incremental search lifecycle + GNU "Widget has no ongoing search operation" guard.
+    for fn_name in [
+        "xwidget-webkit-next-result",
+        "xwidget-webkit-previous-result",
+        "xwidget-webkit-finish-search",
+    ] {
+        let err = eval(
+            &mut ctx,
+            &format!("(condition-case err ({fn_name} xw) (error (car (cdr err))))"),
+        );
+        assert_eq!(
+            err.as_utf8_str(),
+            Some("Widget has no ongoing search operation")
+        );
+    }
+    assert!(
+        eval(
+            &mut ctx,
+            r#"(null (xwidget-webkit-search "needle" xw t nil t))"#
+        )
+        .is_t()
+    );
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-next-result xw))").is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-previous-result xw))").is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-webkit-finish-search xw))").is_t());
+    let after_finish_err = eval(
+        &mut ctx,
+        r#"(condition-case err (xwidget-webkit-next-result xw) (error (car (cdr err))))"#,
+    );
+    assert_eq!(
+        after_finish_err.as_utf8_str(),
+        Some("Widget has no ongoing search operation")
+    );
+
+    // 6. xwidget-perform-lispy-event: omitted/nil frame still enforces window-system
+    //    frame check (matching GNU decode_live_frame + FRAME_WINDOW_P).
+    let tty_err = eval(
+        &mut ctx,
+        "(condition-case err (xwidget-perform-lispy-event xw ?a) (error (car (cdr err))))",
+    );
+    assert_eq!(
+        tty_err.as_utf8_str(),
+        Some("Window system frame should be used")
+    );
+    {
+        use neovm_display::window::DisplayFrameManagerExt;
+        let buf = ctx.edit.buffers.current_buffer().unwrap().id();
+        let gui_frame = ctx.frame_manager_mut().create_frame("GUI", 800, 600, buf);
+        ctx.frame_manager_mut()
+            .get_mut(gui_frame)
+            .unwrap()
+            .set_window_system(Some(Value::symbol("neo")));
+        ctx.frame_manager_mut().select_frame(gui_frame);
+    }
+    assert!(eval(&mut ctx, "(null (xwidget-perform-lispy-event xw ?a))").is_t());
+    assert!(eval(&mut ctx, "(null (xwidget-perform-lispy-event xw ?\\C-a))").is_t());
+    assert!(
+        eval(
+            &mut ctx,
+            "(null (xwidget-perform-lispy-event xw 'C-M-left))"
+        )
+        .is_t()
+    );
+    assert!(
+        eval(
+            &mut ctx,
+            "(null (xwidget-perform-lispy-event xw 'unknown-key))"
+        )
+        .is_t()
+    );
+    let bad_frame = eval(
+        &mut ctx,
+        "(condition-case err (xwidget-perform-lispy-event xw ?a 'not-a-frame) (wrong-type-argument (car (cdr err))))",
+    );
+    assert_eq!(bad_frame, Value::symbol("frame-live-p"));
+
+    eval(&mut ctx, "(kill-xwidget xw)");
+
+    let recorded = host.events.lock().expect("xwidget host events").clone();
+    assert!(recorded.contains(&XwidgetHostEvent::GotoHistory {
+        id: 1,
+        nav: WebkitHistoryNav::Reload,
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::GotoHistory {
+        id: 1,
+        nav: WebkitHistoryNav::Relative(NonZeroI32::new(-2).unwrap()),
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::GotoHistory {
+        id: 1,
+        nav: WebkitHistoryNav::Relative(NonZeroI32::new(1).unwrap()),
+    }));
+    let zoom_events: Vec<_> = recorded
+        .iter()
+        .filter(|e| matches!(e, XwidgetHostEvent::Zoom { .. }))
+        .collect();
+    assert_eq!(
+        zoom_events,
+        vec![
+            &XwidgetHostEvent::Zoom {
+                id: 1,
+                delta: XwidgetZoomDelta::new(0.1).unwrap(),
+            },
+            &XwidgetHostEvent::Zoom {
+                id: 1,
+                delta: XwidgetZoomDelta::new(-0.1).unwrap(),
+            },
+        ],
+        "non-float zoom arguments must not dispatch"
+    );
+    assert!(recorded.contains(&XwidgetHostEvent::StopLoading { id: 1 }));
+    assert!(recorded.contains(&XwidgetHostEvent::LoadHtml {
+        id: 1,
+        html: "<p>hi</p>".to_owned(),
+        base_uri: "about:blank".to_owned(),
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::LoadHtml {
+        id: 1,
+        html: "<p>hi</p>".to_owned(),
+        base_uri: "https://base.example/".to_owned(),
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::SetCookieStorageFile {
+        id: 1,
+        file: "/tmp/neomacs-cookie-dir/cookies.txt".to_owned(),
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::Find {
+        id: 1,
+        action: XwidgetFindAction::Search {
+            query: "needle".to_owned(),
+            case_insensitive: true,
+            backwards: false,
+            wrap_around: true,
+        },
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::Find {
+        id: 1,
+        action: XwidgetFindAction::Next,
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::Find {
+        id: 1,
+        action: XwidgetFindAction::Previous,
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::Find {
+        id: 1,
+        action: XwidgetFindAction::Finish,
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::PerformLispyEvent {
+        id: 1,
+        key: XwidgetSyntheticKey {
+            key_value: b'a' as u32,
+            shift: false,
+            control: false,
+            alt: false,
+            meta: false,
+            super_key: false,
+        },
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::PerformLispyEvent {
+        id: 1,
+        key: XwidgetSyntheticKey {
+            key_value: b'a' as u32,
+            shift: false,
+            control: true,
+            alt: false,
+            meta: false,
+            super_key: false,
+        },
+    }));
+    assert!(recorded.contains(&XwidgetHostEvent::PerformLispyEvent {
+        id: 1,
+        key: XwidgetSyntheticKey {
+            key_value: 0xff51,
+            shift: false,
+            control: true,
+            alt: false,
+            meta: true,
+            super_key: false,
+        },
+    }));
 }

@@ -119,6 +119,36 @@ impl FrontendLoadPhase {
     }
 }
 
+/// One entry in a WebView's back-forward navigation history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontendWebHistoryItem {
+    pub title: String,
+    pub uri: String,
+}
+
+/// Snapshot of a WebView's back-forward navigation history in GNU relative
+/// order (`back[0]` is `-1`, `current` is `0`, `forward[0]` is `+1`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrontendWebHistorySnapshot {
+    pub back: Vec<FrontendWebHistoryItem>,
+    pub current: Option<FrontendWebHistoryItem>,
+    pub forward: Vec<FrontendWebHistoryItem>,
+}
+
+impl FrontendWebHistorySnapshot {
+    #[must_use]
+    pub fn contains_relative(&self, rel_pos: std::num::NonZeroI32) -> bool {
+        let raw = rel_pos.get();
+        if raw < 0 {
+            let index = raw.unsigned_abs().saturating_sub(1) as usize;
+            index < self.back.len()
+        } else {
+            let index = (raw as usize).saturating_sub(1);
+            index < self.forward.len()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum FrontendWebViewEvent {
     Ready {
@@ -184,6 +214,11 @@ pub enum FrontendWebViewEvent {
         id: neomacs_display_protocol::WebViewId,
         generation: u64,
         focused: bool,
+    },
+    HistoryChanged {
+        id: neomacs_display_protocol::WebViewId,
+        generation: u64,
+        history: FrontendWebHistorySnapshot,
     },
 }
 

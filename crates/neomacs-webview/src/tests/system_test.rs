@@ -34,6 +34,11 @@ struct FakePlatform {
 enum FakeUpdate {
     ModelSize(WebContentSize),
     Navigation(NavigationTarget),
+    CookieStorageFile(std::path::PathBuf),
+    StopLoading,
+    AdjustZoom(crate::ZoomDelta),
+    Find(crate::FindAction),
+    SyntheticKeyPress(crate::SyntheticKeyPress),
 }
 
 #[derive(Debug)]
@@ -124,6 +129,22 @@ impl Platform for FakePlatform {
             }
             crate::backend::PlatformUpdate::Navigation(target) => {
                 self.updates.push(FakeUpdate::Navigation(target.clone()));
+            }
+            crate::backend::PlatformUpdate::SetCookieStorageFile(path) => {
+                self.updates
+                    .push(FakeUpdate::CookieStorageFile(path.to_path_buf()));
+            }
+            crate::backend::PlatformUpdate::StopLoading => {
+                self.updates.push(FakeUpdate::StopLoading);
+            }
+            crate::backend::PlatformUpdate::AdjustZoom(delta) => {
+                self.updates.push(FakeUpdate::AdjustZoom(delta));
+            }
+            crate::backend::PlatformUpdate::Find(action) => {
+                self.updates.push(FakeUpdate::Find(action.clone()));
+            }
+            crate::backend::PlatformUpdate::SyntheticKeyPress(key) => {
+                self.updates.push(FakeUpdate::SyntheticKeyPress(key));
             }
             crate::backend::PlatformUpdate::History(_)
             | crate::backend::PlatformUpdate::EvaluateScript(_)
@@ -785,4 +806,454 @@ fn related_view_waits_for_its_parent_generation_to_be_ready() {
     assert_eq!(system.state(parent), Some(WebViewState::Ready));
     assert_eq!(system.state(child), Some(WebViewState::Creating));
     assert_eq!(system.platform().creates.len(), 2);
+}
+
+#[test]
+fn cookie_storage_file_converges_when_queued_before_ready() {
+    let id = WebViewId::new(40);
+    let mut platform = FakePlatform {
+        asynchronous: true,
+        ..FakePlatform::default()
+    };
+    platform.hosts.insert(HostWindowId::new(1));
+    let mut system = WebViewSystemImpl::new(platform);
+    system.command(WebViewCommand::Create(create(id))).unwrap();
+    assert_eq!(system.state(id), Some(WebViewState::Creating));
+
+    let cookie_file = std::path::PathBuf::from("/tmp/neomacs-cookies.txt");
+    system
+        .command(WebViewCommand::SetCookieStorageFile {
+            id,
+            path: cookie_file.clone(),
+        })
+        .expect("cookie storage file may be set before view reaches Ready");
+    assert!(system.platform().updates.is_empty());
+
+    system
+        .platform_mut()
+        .complete(id, WebViewGeneration::new(1));
+    system.service();
+    assert_eq!(system.state(id), Some(WebViewState::Ready));
+    assert_eq!(
+        system.platform().updates,
+        vec![FakeUpdate::CookieStorageFile(cookie_file)]
+    );
+
+    // When both a cookie storage file and an initial navigation are queued while
+    // `Waiting`, native creation must defer navigation so cookie storage is
+    // configured before the first navigation begins.
+    let waiting_id = WebViewId::new(43);
+    let mut waiting_system = WebViewSystemImpl::new(FakePlatform::default());
+    let mut spec = create(waiting_id);
+    let nav = NavigationTarget::Uri("https://cookies-first.example/".to_owned());
+    spec.initial_navigation = Some(nav.clone());
+    waiting_system
+        .command(WebViewCommand::Create(spec))
+        .unwrap();
+    assert_eq!(
+        waiting_system.state(waiting_id),
+        Some(WebViewState::Waiting)
+    );
+
+    let waiting_cookie = std::path::PathBuf::from("/tmp/waiting-cookies.txt");
+    waiting_system
+        .command(WebViewCommand::SetCookieStorageFile {
+            id: waiting_id,
+            path: waiting_cookie.clone(),
+        })
+        .unwrap();
+    waiting_system.register_host(HostWindowId::new(1), 1);
+    assert_eq!(waiting_system.state(waiting_id), Some(WebViewState::Ready));
+    assert_eq!(waiting_system.platform().creates[0].navigation(), None);
+    assert_eq!(
+        waiting_system.platform().updates,
+        vec![
+            FakeUpdate::CookieStorageFile(waiting_cookie),
+            FakeUpdate::Navigation(nav),
+        ]
+    );
+}
+
+#[test]
+fn zoom_delta_history_snapshot_and_js_helpers_enforce_invariants() {
+    use std::num::NonZeroI32;
+
+    use crate::backend::{build_js_synthetic_key, build_js_window_find};
+    use crate::{SyntheticKeyPress, WebFindOptions, WebHistoryItem, WebHistorySnapshot, ZoomDelta};
+
+    assert_eq!(ZoomDelta::new(f64::NAN), None);
+    assert_eq!(ZoomDelta::new(f64::INFINITY), None);
+    assert_eq!(ZoomDelta::new(f64::NEG_INFINITY), None);
+    assert_eq!(ZoomDelta::new(-0.0), ZoomDelta::new(0.0));
+    assert_eq!(ZoomDelta::new(0.1).unwrap().get(), 0.1);
+
+    let history = WebHistorySnapshot {
+        back: vec![WebHistoryItem {
+            title: "Prev".to_owned(),
+            uri: "https://prev.example".to_owned(),
+        }],
+        current: Some(WebHistoryItem {
+            title: "Now".to_owned(),
+            uri: "https://now.example".to_owned(),
+        }),
+        forward: vec![
+            WebHistoryItem {
+                title: "Next1".to_owned(),
+                uri: "https://next1.example".to_owned(),
+            },
+            WebHistoryItem {
+                title: "Next2".to_owned(),
+                uri: "https://next2.example".to_owned(),
+            },
+        ],
+    };
+    assert!(history.contains_relative(NonZeroI32::new(-1).unwrap()));
+    assert!(!history.contains_relative(NonZeroI32::new(-2).unwrap()));
+    assert!(history.contains_relative(NonZeroI32::new(1).unwrap()));
+    assert!(history.contains_relative(NonZeroI32::new(2).unwrap()));
+    assert!(!history.contains_relative(NonZeroI32::new(3).unwrap()));
+
+    let find_js = build_js_window_find(
+        "he\"llo",
+        WebFindOptions::CASE_INSENSITIVE | WebFindOptions::WRAP_AROUND,
+        None,
+    );
+    assert_eq!(find_js, r#"window.find("he\"llo", false, false, true);"#);
+    let rev_js = build_js_window_find("needle", WebFindOptions::WRAP_AROUND, Some(true));
+    assert_eq!(rev_js, r#"window.find("needle", true, true, true);"#);
+
+    let key_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: b'a' as u32,
+        modifiers: WebViewModifiers::CONTROL,
+    });
+    assert!(key_js.contains(r#"var k="a""#));
+    assert!(key_js.contains("ct=true"));
+
+    let arrow_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xff51,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(arrow_js.contains(r#"var k="ArrowLeft""#));
+    assert!(arrow_js.contains("setSelectionRange"));
+    assert!(arrow_js.contains("sel.modify"));
+    assert!(arrow_js.contains("prevChar("));
+
+    let f1_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xffbe,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(f1_js.contains(r#"var k="F1""#));
+    assert!(f1_js.contains("var txt=null;"));
+
+    let f12_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xffc9,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(f12_js.contains(r#"var k="F12""#));
+    assert!(f12_js.contains("var txt=null;"));
+
+    let tab_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xff09,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(tab_js.contains(r#"var k="Tab""#));
+    assert!(tab_js.contains("var txt=null;"));
+    assert!(tab_js.contains("document.activeElement===cand"));
+
+    let enter_js = build_js_synthetic_key(SyntheticKeyPress {
+        key_value: 0xff0d,
+        modifiers: WebViewModifiers::empty(),
+    });
+    assert!(enter_js.contains(r#"var k="Enter""#));
+    assert!(enter_js.contains("requestSubmit"));
+    assert!(enter_js.contains("it==='button'"));
+    assert!(enter_js.contains("el.readOnly||el.disabled"));
+    assert!(enter_js.contains("else if(isTA){if(!locked){"));
+}
+
+#[test]
+fn early_stop_zoom_and_find_converge_when_view_becomes_ready() {
+    use crate::{FindAction, SyntheticKeyPress, WebFindOptions, ZoomDelta};
+
+    // Case 1: StopLoading while Waiting cancels the saved initial navigation before creation begins.
+    let waiting_id = WebViewId::new(41);
+    let mut system = WebViewSystemImpl::new(FakePlatform::default());
+    let mut spec = create(waiting_id);
+    spec.initial_navigation = Some(NavigationTarget::Uri(
+        "https://cancelled.example/".to_owned(),
+    ));
+    system.command(WebViewCommand::Create(spec)).unwrap();
+    assert_eq!(system.state(waiting_id), Some(WebViewState::Waiting));
+
+    system
+        .command(WebViewCommand::StopLoading { id: waiting_id })
+        .expect("stop while waiting cancels pending navigation");
+    system
+        .command(WebViewCommand::AdjustZoom {
+            id: waiting_id,
+            delta: ZoomDelta::new(0.25).unwrap(),
+        })
+        .unwrap();
+    system
+        .command(WebViewCommand::AdjustZoom {
+            id: waiting_id,
+            delta: ZoomDelta::new(0.25).unwrap(),
+        })
+        .unwrap();
+    system
+        .command(WebViewCommand::Find {
+            id: waiting_id,
+            action: FindAction::Search {
+                query: "hello".to_owned(),
+                options: WebFindOptions::CASE_INSENSITIVE,
+            },
+        })
+        .unwrap();
+    let queued_key = SyntheticKeyPress {
+        key_value: 0xff51,
+        modifiers: WebViewModifiers::empty(),
+    };
+    system
+        .command(WebViewCommand::SyntheticKeyPress {
+            id: waiting_id,
+            key: queued_key,
+        })
+        .unwrap();
+    system
+        .command(WebViewCommand::Find {
+            id: waiting_id,
+            action: FindAction::Next,
+        })
+        .unwrap();
+
+    system.register_host(HostWindowId::new(1), 1);
+    assert_eq!(system.state(waiting_id), Some(WebViewState::Ready));
+    assert_eq!(system.platform().creates[0].navigation(), None);
+    assert_eq!(
+        system.platform().updates,
+        vec![
+            FakeUpdate::AdjustZoom(ZoomDelta::new(0.25).unwrap()),
+            FakeUpdate::AdjustZoom(ZoomDelta::new(0.25).unwrap()),
+            FakeUpdate::Find(FindAction::Search {
+                query: "hello".to_owned(),
+                options: WebFindOptions::CASE_INSENSITIVE,
+            }),
+            FakeUpdate::SyntheticKeyPress(queued_key),
+            FakeUpdate::Find(FindAction::Next),
+        ]
+    );
+
+    // Case 2: StopLoading while Creating stops the submitted navigation once Ready.
+    let creating_id = WebViewId::new(42);
+    let mut async_platform = FakePlatform {
+        asynchronous: true,
+        ..FakePlatform::default()
+    };
+    async_platform.hosts.insert(HostWindowId::new(1));
+    let mut async_system = WebViewSystemImpl::new(async_platform);
+    let mut spec2 = create(creating_id);
+    spec2.initial_navigation = Some(NavigationTarget::Uri("https://slow.example/".to_owned()));
+    async_system.command(WebViewCommand::Create(spec2)).unwrap();
+    assert_eq!(
+        async_system.state(creating_id),
+        Some(WebViewState::Creating)
+    );
+
+    async_system
+        .command(WebViewCommand::StopLoading { id: creating_id })
+        .expect("stop while creating queues stop_loading for ready convergence");
+    async_system
+        .command(WebViewCommand::AdjustZoom {
+            id: creating_id,
+            delta: ZoomDelta::new(-0.1).unwrap(),
+        })
+        .unwrap();
+    async_system
+        .platform_mut()
+        .complete(creating_id, WebViewGeneration::new(1));
+    async_system.service();
+    assert_eq!(async_system.state(creating_id), Some(WebViewState::Ready));
+    assert_eq!(
+        async_system.platform().updates,
+        vec![
+            FakeUpdate::StopLoading,
+            FakeUpdate::AdjustZoom(ZoomDelta::new(-0.1).unwrap()),
+        ]
+    );
+}
+
+#[test]
+fn session_history_tracker_tracks_commits_back_forward_truncation_and_titles() {
+    use crate::backend::{HistoryBounds, NavigationCommitKind, SessionHistoryTracker};
+    use crate::{WebHistoryItem, WebHistorySnapshot};
+
+    let no_bounds = HistoryBounds::default();
+    let mut tracker = SessionHistoryTracker::default();
+    assert_eq!(tracker.snapshot(), WebHistorySnapshot::default());
+
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One".to_owned(),
+        NavigationCommitKind::NewDocument,
+        no_bounds,
+    );
+    tracker.record_navigation_commit(
+        "https://two.example/".to_owned(),
+        "Two".to_owned(),
+        NavigationCommitKind::NewDocument,
+        no_bounds,
+    );
+    tracker.record_navigation_commit(
+        "https://three.example/".to_owned(),
+        "".to_owned(),
+        NavigationCommitKind::NewDocument,
+        no_bounds,
+    );
+    tracker.record_title_change("Three".to_owned());
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: vec![
+                WebHistoryItem {
+                    title: "Two".to_owned(),
+                    uri: "https://two.example/".to_owned(),
+                },
+                WebHistoryItem {
+                    title: "One".to_owned(),
+                    uri: "https://one.example/".to_owned(),
+                },
+            ],
+            current: Some(WebHistoryItem {
+                title: "Three".to_owned(),
+                uri: "https://three.example/".to_owned(),
+            }),
+            forward: Vec::new(),
+        }
+    );
+
+    // Jump back by -2 to "One".
+    tracker.record_relative_navigation(-2);
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One".to_owned(),
+        NavigationCommitKind::BackOrForward,
+        no_bounds,
+    );
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: Vec::new(),
+            current: Some(WebHistoryItem {
+                title: "One".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }),
+            forward: vec![
+                WebHistoryItem {
+                    title: "Two".to_owned(),
+                    uri: "https://two.example/".to_owned(),
+                },
+                WebHistoryItem {
+                    title: "Three".to_owned(),
+                    uri: "https://three.example/".to_owned(),
+                },
+            ],
+        }
+    );
+
+    // Navigating to a fresh page truncates forward history.
+    tracker.record_navigation_commit(
+        "https://four.example/".to_owned(),
+        "Four".to_owned(),
+        NavigationCommitKind::NewDocument,
+        no_bounds,
+    );
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: vec![WebHistoryItem {
+                title: "One".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }],
+            current: Some(WebHistoryItem {
+                title: "Four".to_owned(),
+                uri: "https://four.example/".to_owned(),
+            }),
+            forward: Vec::new(),
+        }
+    );
+
+    // Navigating via a normal link back to an earlier URL (A -> B -> A) records
+    // a fresh visit rather than moving the cursor backward.
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One again".to_owned(),
+        NavigationCommitKind::NewDocument,
+        no_bounds,
+    );
+    assert_eq!(
+        tracker.snapshot(),
+        WebHistorySnapshot {
+            back: vec![
+                WebHistoryItem {
+                    title: "Four".to_owned(),
+                    uri: "https://four.example/".to_owned(),
+                },
+                WebHistoryItem {
+                    title: "One".to_owned(),
+                    uri: "https://one.example/".to_owned(),
+                },
+            ],
+            current: Some(WebHistoryItem {
+                title: "One again".to_owned(),
+                uri: "https://one.example/".to_owned(),
+            }),
+            forward: Vec::new(),
+        }
+    );
+
+    // A canceled relative traversal followed by a NewDocument must NOT consume
+    // the stale offset into an earlier slot.
+    tracker.record_relative_navigation(-1);
+    tracker.record_navigation_commit(
+        "https://five.example/".to_owned(),
+        "Five".to_owned(),
+        NavigationCommitKind::NewDocument,
+        no_bounds,
+    );
+    assert_eq!(
+        tracker.snapshot().current.as_ref().unwrap().uri,
+        "https://five.example/"
+    );
+    assert_eq!(tracker.snapshot().back.len(), 3);
+
+    // Page-initiated `history.go(-3)` to the first "One" with `can_go_back=false`
+    // lands on index 0 rather than the repeated second "One".
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One".to_owned(),
+        NavigationCommitKind::BackOrForward,
+        HistoryBounds {
+            can_go_back: Some(false),
+            can_go_forward: Some(true),
+        },
+    );
+    assert!(tracker.snapshot().back.is_empty());
+    assert_eq!(tracker.snapshot().forward.len(), 3);
+
+    // Reloading updates the current entry without altering back/forward lists.
+    tracker.record_navigation_commit(
+        "https://one.example/".to_owned(),
+        "One reloaded".to_owned(),
+        NavigationCommitKind::Reload,
+        no_bounds,
+    );
+    assert_eq!(
+        tracker.snapshot().current,
+        Some(WebHistoryItem {
+            title: "One reloaded".to_owned(),
+            uri: "https://one.example/".to_owned(),
+        })
+    );
+    assert!(tracker.snapshot().back.is_empty());
+    assert_eq!(tracker.snapshot().forward.len(), 3);
 }

@@ -12,6 +12,9 @@ use neovm_eval::emacs_core::eval::{
     Context, DisplayHost, GuiFrameHostRequest, XwidgetScriptRequestId,
 };
 use neovm_eval::emacs_core::print::print_value;
+use neovm_eval::host_effect::xwidget_host::{
+    WebkitHistoryNav, XwidgetFindAction, XwidgetSyntheticKey, XwidgetZoomDelta,
+};
 use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;
 use std::cell::{Cell, RefCell};
@@ -32,6 +35,34 @@ enum XwidgetEvent {
     LoadUri {
         id: u32,
         uri: String,
+    },
+    LoadHtml {
+        id: u32,
+        html: String,
+        base_uri: String,
+    },
+    GotoHistory {
+        id: u32,
+        nav: WebkitHistoryNav,
+    },
+    Zoom {
+        id: u32,
+        delta: XwidgetZoomDelta,
+    },
+    StopLoading {
+        id: u32,
+    },
+    Find {
+        id: u32,
+        action: XwidgetFindAction,
+    },
+    SetCookieStorageFile {
+        id: u32,
+        file: String,
+    },
+    PerformLispyEvent {
+        id: u32,
+        key: XwidgetSyntheticKey,
     },
     ExecuteScript {
         id: u32,
@@ -85,6 +116,76 @@ impl DisplayHost for RecordingXwidgetHost {
             id: id.get(),
             uri: String::from_utf8_lossy(uri.as_bytes()).into_owned(),
         });
+        Ok(())
+    }
+    fn load_webkit_xwidget_html(
+        &self,
+        id: WebViewId,
+        html: LispString,
+        base_uri: LispString,
+    ) -> Result<(), String> {
+        self.state.events.borrow_mut().push(XwidgetEvent::LoadHtml {
+            id: id.get(),
+            html: String::from_utf8_lossy(html.as_bytes()).into_owned(),
+            base_uri: String::from_utf8_lossy(base_uri.as_bytes()).into_owned(),
+        });
+        Ok(())
+    }
+    fn goto_webkit_xwidget_history(
+        &self,
+        id: WebViewId,
+        nav: WebkitHistoryNav,
+    ) -> Result<(), String> {
+        self.state
+            .events
+            .borrow_mut()
+            .push(XwidgetEvent::GotoHistory { id: id.get(), nav });
+        Ok(())
+    }
+    fn zoom_webkit_xwidget(&self, id: WebViewId, delta: XwidgetZoomDelta) -> Result<(), String> {
+        self.state.events.borrow_mut().push(XwidgetEvent::Zoom {
+            id: id.get(),
+            delta,
+        });
+        Ok(())
+    }
+    fn stop_webkit_xwidget_loading(&self, id: WebViewId) -> Result<(), String> {
+        self.state
+            .events
+            .borrow_mut()
+            .push(XwidgetEvent::StopLoading { id: id.get() });
+        Ok(())
+    }
+    fn find_webkit_xwidget(&self, id: WebViewId, action: XwidgetFindAction) -> Result<(), String> {
+        self.state.events.borrow_mut().push(XwidgetEvent::Find {
+            id: id.get(),
+            action,
+        });
+        Ok(())
+    }
+    fn set_webkit_xwidget_cookie_storage_file(
+        &self,
+        id: WebViewId,
+        file: LispString,
+    ) -> Result<(), String> {
+        self.state
+            .events
+            .borrow_mut()
+            .push(XwidgetEvent::SetCookieStorageFile {
+                id: id.get(),
+                file: String::from_utf8_lossy(file.as_bytes()).into_owned(),
+            });
+        Ok(())
+    }
+    fn perform_xwidget_lispy_event(
+        &self,
+        id: WebViewId,
+        key: XwidgetSyntheticKey,
+    ) -> Result<(), String> {
+        self.state
+            .events
+            .borrow_mut()
+            .push(XwidgetEvent::PerformLispyEvent { id: id.get(), key });
         Ok(())
     }
     fn execute_webkit_xwidget_script(
@@ -321,4 +422,37 @@ fn unhosted_xwidget_keeps_todays_behaviour() {
         eval_printed(&mut ev, LIFECYCLE_FORM),
         r#"((t (640 480) "https://example.com/café" 1) nil 0)"#
     );
+}
+
+/// Extended webkit builtins (zoom, stop-loading, load-html, goto-history,
+/// incremental search, cookie storage, and synthetic lispy events) cross the
+/// C4b host-service hop from a Green worker identically to main.
+#[test]
+fn a_workers_extended_webkit_builtins_match_main() {
+    let form = r#"(let ((xw (make-xwidget 'webkit "Title" 320 200)))
+      (xwidget-webkit-load-html xw "<p>hi</p>" "https://base.example/")
+      (xwidget-webkit-goto-history xw 0)
+      (xwidget-webkit-zoom xw 0.25)
+      (xwidget-webkit-stop-loading xw)
+      (xwidget-webkit-search "hi" xw t nil t)
+      (xwidget-webkit-next-result xw)
+      (xwidget-webkit-previous-result xw)
+      (xwidget-webkit-finish-search xw)
+      (xwidget-webkit-set-cookie-storage-file xw "/tmp/cookies.txt")
+      (xwidget-perform-lispy-event xw 'C-left)
+      (let ((hist (xwidget-webkit-back-forward-list xw)))
+        (kill-xwidget xw)
+        hist))"#;
+
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, form);
+    let main_events = main_state.events.borrow().clone();
+    drop(main_ev);
+    assert_eq!(on_main, "(nil nil nil)");
+    assert_eq!(main_events.len(), 12);
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(form));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(*worker_state.events.borrow(), main_events);
 }

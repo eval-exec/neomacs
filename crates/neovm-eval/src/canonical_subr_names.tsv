@@ -858,6 +858,17 @@ xwidget-webkit-title	1	1	display	xwidgets
 xwidget-webkit-goto-uri	2	2	display	xwidgets
 xwidget-webkit-execute-script	2	3	display	xwidgets
 xwidget-webkit-estimated-load-progress	1	1	display	xwidgets
+xwidget-perform-lispy-event	2	3	display	xwidgets
+xwidget-webkit-goto-history	2	2	display	xwidgets
+xwidget-webkit-zoom	2	2	display	xwidgets
+xwidget-webkit-search	2	5	display	xwidgets
+xwidget-webkit-next-result	1	1	display	xwidgets
+xwidget-webkit-previous-result	1	1	display	xwidgets
+xwidget-webkit-finish-search	1	1	display	xwidgets
+xwidget-webkit-load-html	2	3	display	xwidgets
+xwidget-webkit-back-forward-list	1	2	display	xwidgets
+xwidget-webkit-set-cookie-storage-file	2	2	display	xwidgets
+xwidget-webkit-stop-loading	1	1	display	xwidgets
 make-indirect-buffer	2	4	core	always
 get-file-buffer	1	1	core	always
 kill-buffer	0	1	core	always

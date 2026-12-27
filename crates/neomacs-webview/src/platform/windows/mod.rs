@@ -4,7 +4,7 @@
 //! is inserted into a DirectComposition tree above the wgpu surface, while
 //! pointer input is forwarded explicitly through `SendMouseInput`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -28,14 +28,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
-    BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, NavigationMilestone,
-    Platform, PlatformCreateRequest, PlatformPresentation, PlatformUpdate,
+    BackendEvent, CreateOutcome, HistoryBounds, HostRegistration, MissingPrerequisites,
+    NavigationCommitKind, NavigationMilestone, Platform, PlatformCreateRequest,
+    PlatformPresentation, PlatformUpdate, SessionHistoryTracker, build_js_synthetic_key,
+    build_js_window_find,
 };
 use crate::{
-    BrowsingRelationship, ButtonState, FocusIntent, HistoryAction, HostWindowId, NavigationTarget,
-    PointerButton, ScriptError, ScriptWorld, StoragePartition, WebContentPoint, WebProcessFailure,
-    WebValue, WebViewEvent, WebViewGeneration, WebViewHost, WebViewId, WebViewInput,
-    WebViewModifiers, WebViewScrollDelta, WebViewSystemConfig, WebViewWake,
+    BrowsingRelationship, ButtonState, FindAction, FocusIntent, HistoryAction, HostWindowId,
+    NavigationTarget, PointerButton, ScriptError, ScriptWorld, StoragePartition, SyntheticKeyPress,
+    WebContentPoint, WebFindOptions, WebProcessFailure, WebValue, WebViewEvent, WebViewGeneration,
+    WebViewHost, WebViewId, WebViewInput, WebViewModifiers, WebViewScrollDelta,
+    WebViewSystemConfig, WebViewWake, ZoomDelta,
 };
 
 mod geometry;
@@ -213,6 +216,10 @@ pub(crate) struct WindowsWebView {
     wake: WebViewWake,
     title: String,
     uri: String,
+    history: SessionHistoryTracker,
+    last_history: crate::WebHistorySnapshot,
+    last_navigation_kind: Rc<Cell<NavigationCommitKind>>,
+    active_find: Option<(String, WebFindOptions)>,
     navigation_starting_token: i64,
     navigation_completed_token: i64,
     process_failed_token: i64,
@@ -271,6 +278,10 @@ impl WindowsWebView {
             wake,
             title: String::new(),
             uri: String::new(),
+            history: SessionHistoryTracker::default(),
+            last_history: crate::WebHistorySnapshot::default(),
+            last_navigation_kind: Rc::new(Cell::new(NavigationCommitKind::NewDocument)),
+            active_find: None,
             navigation_starting_token: 0,
             navigation_completed_token: 0,
             process_failed_token: 0,
@@ -285,15 +296,16 @@ impl WindowsWebView {
         Ok(view)
     }
 
-    fn update_navigation(&self, target: &NavigationTarget) -> Result<(), String> {
+    fn update_navigation(&mut self, target: &NavigationTarget) -> Result<(), String> {
+        self.history.clear_pending_relative();
         match target {
             NavigationTarget::Uri(uri) => unsafe {
                 self.core.Navigate(&HSTRING::from(uri))
             },
             NavigationTarget::Html { contents, base_uri } => {
-                if base_uri.is_some() {
+                if base_uri.as_deref().is_some_and(|uri| uri != "about:blank") {
                     return Err(
-                        "WebView2 NavigateToString cannot assign an HTML base URI; use a URI or file target"
+                        "WebView2 NavigateToString cannot assign a custom HTML base URI; use a URI or file target"
                             .to_owned(),
                     );
                 }
@@ -308,15 +320,92 @@ impl WindowsWebView {
         .map_err(|error| format!("WebView2 navigation failed: {error}"))
     }
 
-    fn history(&self, action: HistoryAction) -> Result<(), String> {
+    fn history(&mut self, action: HistoryAction) -> Result<(), String> {
         unsafe {
             match action {
-                HistoryAction::Back => self.core.GoBack(),
-                HistoryAction::Forward => self.core.GoForward(),
+                HistoryAction::Back => {
+                    self.history.record_relative_navigation(-1);
+                    self.core.GoBack()
+                }
+                HistoryAction::Forward => {
+                    self.history.record_relative_navigation(1);
+                    self.core.GoForward()
+                }
                 HistoryAction::Reload => self.core.Reload(),
+                HistoryAction::GoToRelative(rel_pos) => {
+                    if !self.last_history.contains_relative(rel_pos) {
+                        return Err("There is no item at this index".to_owned());
+                    }
+                    self.history
+                        .record_relative_navigation(rel_pos.get() as isize);
+                    match rel_pos.get() {
+                        -1 => self.core.GoBack(),
+                        1 => self.core.GoForward(),
+                        offset => {
+                            let script = format!("window.history.go({offset});");
+                            return self.eval_fire_and_forget_js(&script);
+                        }
+                    }
+                }
             }
         }
         .map_err(|error| format!("WebView2 history operation failed: {error}"))
+    }
+
+    fn stop_loading(&mut self) -> Result<(), String> {
+        self.history.clear_pending_relative();
+        unsafe { self.core.Stop() }
+            .map_err(|error| format!("WebView2 stop loading failed: {error}"))
+    }
+
+    fn adjust_zoom(&self, delta: ZoomDelta) -> Result<(), String> {
+        let mut current = 1.0_f64;
+        unsafe { self.controller.ZoomFactor(&mut current) }
+            .map_err(|error| format!("WebView2 query zoom factor failed: {error}"))?;
+        let next = (current + delta.get()).clamp(0.1, 10.0);
+        unsafe { self.controller.SetZoomFactor(next) }
+            .map_err(|error| format!("WebView2 set zoom factor failed: {error}"))
+    }
+
+    fn eval_fire_and_forget_js(&self, source: &str) -> Result<(), String> {
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        unsafe { self.core.ExecuteScript(&HSTRING::from(source), &handler) }
+            .map_err(|error| format!("WebView2 script execution failed: {error}"))
+    }
+
+    fn find(&mut self, action: &FindAction) -> Result<(), String> {
+        match action {
+            FindAction::Search { query, options } => {
+                self.active_find = Some((query.clone(), *options));
+                let js = build_js_window_find(query, *options, None);
+                self.eval_fire_and_forget_js(&js)
+            }
+            FindAction::Next => {
+                if let Some((query, options)) = self.active_find.as_ref() {
+                    let js = build_js_window_find(query, *options, Some(false));
+                    return self.eval_fire_and_forget_js(&js);
+                }
+                Ok(())
+            }
+            FindAction::Previous => {
+                if let Some((query, options)) = self.active_find.as_ref() {
+                    let js = build_js_window_find(query, *options, Some(true));
+                    return self.eval_fire_and_forget_js(&js);
+                }
+                Ok(())
+            }
+            FindAction::Finish => {
+                self.active_find = None;
+                self.eval_fire_and_forget_js(
+                    "if (window.getSelection) { window.getSelection().removeAllRanges(); }",
+                )
+            }
+        }
+    }
+
+    fn send_synthetic_key_press(&self, key: SyntheticKeyPress) -> Result<(), String> {
+        let js = build_js_synthetic_key(key);
+        self.eval_fire_and_forget_js(&js)
     }
 
     fn evaluate_script(&self, request: &crate::ScriptRequest) -> Result<(), String> {
@@ -364,11 +453,31 @@ impl WindowsWebView {
     fn install_event_handlers(&mut self) -> Result<(), String> {
         let starting_events = self.events.clone();
         let starting_wake = self.wake.clone();
+        let starting_nav_kind = self.last_navigation_kind.clone();
         let id = self.id;
         let generation = self.generation;
         let navigation_starting =
-            NavigationStartingEventHandler::create(Box::new(move |_sender, _args| {
+            NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let kind = args
+                        .and_then(|args| {
+                            args.cast::<ICoreWebView2NavigationStartingEventArgs3>()
+                                .ok()
+                        })
+                        .and_then(|args3| {
+                            let mut raw = COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+                            unsafe { args3.NavigationKind(&mut raw) }.ok().map(|()| raw)
+                        })
+                        .map_or(NavigationCommitKind::NewDocument, |raw| {
+                            if raw == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD {
+                                NavigationCommitKind::BackOrForward
+                            } else if raw == COREWEBVIEW2_NAVIGATION_KIND_RELOAD {
+                                NavigationCommitKind::Reload
+                            } else {
+                                NavigationCommitKind::NewDocument
+                            }
+                        });
+                    starting_nav_kind.set(kind);
                     starting_events
                         .borrow_mut()
                         .extend(NavigationMilestone::Started.normalized_events(id, generation));
@@ -459,25 +568,77 @@ impl WindowsWebView {
 
     fn service_events(&mut self) -> Vec<WebViewEvent> {
         let mut events = std::mem::take(&mut *self.events.borrow_mut());
-        if let Ok(title) = webview2_string(|value| unsafe { self.core.DocumentTitle(value) })
-            && title != self.title
-        {
-            self.title = title.clone();
-            events.push(WebViewEvent::TitleChanged {
-                id: self.id,
-                generation: self.generation,
-                title,
-            });
+        let finished_navigation = events
+            .iter()
+            .any(|event| matches!(event, WebViewEvent::LoadFinished { .. }));
+        let sampled_title = webview2_string(|value| unsafe { self.core.DocumentTitle(value) }).ok();
+        let sampled_uri = webview2_string(|value| unsafe { self.core.Source(value) }).ok();
+        let title_changed = sampled_title
+            .as_ref()
+            .is_some_and(|title| title != &self.title);
+        if let Some(title) = sampled_title {
+            if title_changed {
+                self.title = title.clone();
+                events.push(WebViewEvent::TitleChanged {
+                    id: self.id,
+                    generation: self.generation,
+                    title,
+                });
+            }
         }
-        if let Ok(uri) = webview2_string(|value| unsafe { self.core.Source(value) })
-            && uri != self.uri
-        {
-            self.uri = uri.clone();
-            events.push(WebViewEvent::UriChanged {
-                id: self.id,
-                generation: self.generation,
-                uri,
-            });
+        let mut committed_navigation = false;
+        if let Some(uri) = sampled_uri {
+            let uri_changed = uri != self.uri;
+            if uri_changed {
+                self.uri = uri.clone();
+                events.push(WebViewEvent::UriChanged {
+                    id: self.id,
+                    generation: self.generation,
+                    uri: uri.clone(),
+                });
+            }
+            if uri_changed || finished_navigation {
+                let commit_kind = self
+                    .last_navigation_kind
+                    .replace(NavigationCommitKind::NewDocument);
+                let mut raw_back = windows::Win32::Foundation::BOOL(0);
+                let can_go_back = unsafe { self.core.CanGoBack(&mut raw_back) }
+                    .ok()
+                    .map(|()| raw_back.as_bool());
+                let mut raw_forward = windows::Win32::Foundation::BOOL(0);
+                let can_go_forward = unsafe { self.core.CanGoForward(&mut raw_forward) }
+                    .ok()
+                    .map(|()| raw_forward.as_bool());
+                self.history.record_navigation_commit(
+                    uri,
+                    self.title.clone(),
+                    commit_kind,
+                    HistoryBounds {
+                        can_go_back,
+                        can_go_forward,
+                    },
+                );
+                committed_navigation = true;
+            }
+        }
+        if title_changed && !committed_navigation {
+            self.history.record_title_change(self.title.clone());
+        }
+        let snapshot = self.history.snapshot();
+        if snapshot != self.last_history {
+            self.last_history = snapshot.clone();
+            let insert_at = events
+                .iter()
+                .position(|event| matches!(event, WebViewEvent::LoadFinished { .. }))
+                .unwrap_or(events.len());
+            events.insert(
+                insert_at,
+                WebViewEvent::HistoryChanged {
+                    id: self.id,
+                    generation: self.generation,
+                    history: snapshot,
+                },
+            );
         }
         events
     }
@@ -2828,6 +2989,18 @@ impl Platform for WindowsPlatform {
             PlatformUpdate::ModelSize(size) => view.set_model_size(size),
             PlatformUpdate::Navigation(target) => view.update_navigation(target),
             PlatformUpdate::History(action) => view.history(action),
+            PlatformUpdate::StopLoading => view.stop_loading(),
+            PlatformUpdate::AdjustZoom(delta) => view.adjust_zoom(delta),
+            PlatformUpdate::Find(action) => view.find(action),
+            PlatformUpdate::SetCookieStorageFile(path) => {
+                // WebView2 manages cookies inside the profile user data directory.
+                tracing::debug!(
+                    path = %path.display(),
+                    "ignoring custom cookie storage file on Windows WebView2"
+                );
+                Ok(())
+            }
+            PlatformUpdate::SyntheticKeyPress(key) => view.send_synthetic_key_press(key),
             PlatformUpdate::EvaluateScript(request) => view.evaluate_script(request),
             PlatformUpdate::Focus(FocusIntent::Focus) => view.focus(),
             PlatformUpdate::Focus(FocusIntent::Blur) => {
