@@ -18,8 +18,13 @@ fn daemon_report(options: &str) -> String {
                   (default-directory dir)
                   (probe
                    `(progn
-                      (with-temp-file ,pid-file
-                        (prin1 (emacs-pid) (current-buffer)))
+                      (let ((attrs (process-attributes (emacs-pid))))
+                        (with-temp-file ,(concat dir "pid.partial")
+                          (prin1 (list (emacs-pid)
+                                       (alist-get 'start attrs)
+                                       (alist-get 'comm attrs))
+                                 (current-buffer)))
+                        (rename-file ,(concat dir "pid.partial") ,pid-file t))
                       (run-with-timer
                        0.05 0.05
                        (lambda ()
@@ -74,16 +79,27 @@ fn daemon_report(options: &str) -> String {
                                 value))))
                (unless (file-exists-p report)
                  (when (file-exists-p pid-file)
-                   (let ((daemon-pid (ignore-errors
-                                       (with-temp-buffer
-                                         (insert-file-contents pid-file)
-                                         (read (current-buffer))))))
-                     (when (integerp daemon-pid)
+                   (let* ((identity (ignore-errors
+                                      (with-temp-buffer
+                                        (insert-file-contents pid-file)
+                                        (read (current-buffer)))))
+                          (daemon-pid (and (consp identity) (nth 0 identity)))
+                          (daemon-start (and (consp identity) (nth 1 identity)))
+                          (daemon-comm (and (consp identity) (nth 2 identity)))
+                          (same-daemon-p
+                           (lambda ()
+                             (let ((attrs (and (integerp daemon-pid)
+                                               daemon-start
+                                               (process-attributes daemon-pid))))
+                               (and attrs
+                                    (equal (alist-get 'start attrs) daemon-start)
+                                    (equal (alist-get 'comm attrs) daemon-comm))))))
+                     (when (funcall same-daemon-p)
                        (ignore-errors (signal-process daemon-pid 'SIGTERM))
                        (with-timeout (5 nil)
-                         (while (process-attributes daemon-pid)
+                         (while (funcall same-daemon-p)
                            (sleep-for 0.05)))
-                       (when (process-attributes daemon-pid)
+                       (when (funcall same-daemon-p)
                          (ignore-errors (signal-process daemon-pid 'SIGKILL)))))))
                (delete-directory dir t)))"#
     )
