@@ -2767,13 +2767,48 @@ pub fn builtin_rename_buffer(eval: &mut super::eval::Context, args: &[Value]) ->
     // Broad chrome cache dirtiness would evaluate unrelated :eval forms.
     eval.gnu_mark_buffer_mode_line(current_id);
 
-    // GNU `Frename_buffer` (buffer.c:1726) runs `buffer-list-update-hook'
-    // after updating the buffer's name in `Vbuffer_alist', unless the buffer
-    // has hooks inhibited.  This also makes `set-visited-file-name' (which
-    // renames the buffer via `rename-buffer') fire the hook like GNU.
-    if !eval.edit.buffers.buffer_hooks_inhibited(current_id) {
-        neovm_edit::emacs_core::buffer::run_buffer_list_update_hook(eval)?;
+    // Root `requested_name` and `unique` across the Lisp hooks below
+    // (`rename-auto-save-file`, `buffer-list-update-hook`, and
+    // `uniquify--rename-buffer-advice`), matching GNU `Frename_buffer`
+    // (`src/buffer.c:1723-1732`).
+    let root_scope = eval.save_specpdl_roots();
+    if requested_name.is_heap_object() {
+        eval.push_specpdl_root(requested_name);
     }
+    if unique.is_heap_object() {
+        eval.push_specpdl_root(unique);
+    }
+    let hooks_result = (|| -> Result<(), Flow> {
+        let should_rename_auto_save = eval.edit.buffers.get(current_id).is_some_and(|buf| {
+            buf.file_name_value().is_nil() && !buf.auto_save_file_name_value().is_nil()
+        });
+        let rename_auto_save_sym = intern("rename-auto-save-file");
+        if should_rename_auto_save && eval.should_invoke_preloaded_lisp(rename_auto_save_sym) {
+            eval.apply(Value::from_sym_id(rename_auto_save_sym), vec![])?;
+        }
+
+        // GNU `Frename_buffer` (buffer.c:1727) runs `buffer-list-update-hook'
+        // after updating the buffer's name in `Vbuffer_alist', unless the buffer
+        // has hooks inhibited.  This also makes `set-visited-file-name' (which
+        // renames the buffer via `rename-buffer') fire the hook like GNU.
+        if !eval.edit.buffers.buffer_hooks_inhibited(current_id) {
+            neovm_edit::emacs_core::buffer::run_buffer_list_update_hook(eval)?;
+        }
+
+        // GNU `Frename_buffer` (`src/buffer.c:1729`) calls
+        // `uniquify--rename-buffer-advice` with the originally requested name
+        // and UNIQUE.
+        let uniquify_sym = intern("uniquify--rename-buffer-advice");
+        if eval.should_invoke_preloaded_lisp(uniquify_sym) {
+            eval.apply(
+                Value::from_sym_id(uniquify_sym),
+                vec![requested_name, unique],
+            )?;
+        }
+        Ok(())
+    })();
+    eval.restore_specpdl_roots(root_scope);
+    hooks_result?;
 
     // Hooks may themselves rename the buffer. GNU refetches the slot after
     // running them rather than returning a stale local copy.

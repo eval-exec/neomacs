@@ -211,7 +211,8 @@ fn make_lock_file_name(
     // actual argument to make-lock-file-name, including properties and aliases.
     let expanded = super::fileio::builtin_expand_file_name(eval, &[filename])?;
     eval.push_specpdl_root(expanded);
-    if !eval.obarray().fboundp("make-lock-file-name") {
+    let make_lock_sym = neovm_value::intern::intern("make-lock-file-name");
+    if !eval.should_invoke_preloaded_lisp(make_lock_sym) {
         // Preserve the existing bootstrap fallback before files.el is loaded.
         let string = eval.expect_lisp_string(expanded)?;
         return Ok(
@@ -219,7 +220,7 @@ fn make_lock_file_name(
                 .map(NativeLockFileName::Bootstrap),
         );
     }
-    let lock_file_name = eval.apply(Value::symbol("make-lock-file-name"), vec![expanded])?;
+    let lock_file_name = eval.apply(Value::from_sym_id(make_lock_sym), vec![expanded])?;
     if lock_file_name.is_nil() {
         return Ok(None);
     }

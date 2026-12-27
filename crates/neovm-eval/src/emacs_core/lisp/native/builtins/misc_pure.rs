@@ -194,16 +194,49 @@ fn message_dolog(
         .visible_variable_value_or_nil_by_id(MESSAGES_BUFFER_NAME.id())
         .as_str_owned()
         .unwrap_or_else(|| "*Messages*".to_string());
-    let buf_id = if let Some(id) = ctx.edit.buffers.find_buffer_by_name(&messages_name) {
-        id
+    enum MessagesBufferCreation {
+        Existing(neovm_edit::buffer::BufferId),
+        NewlyCreated(neovm_edit::buffer::BufferId),
+    }
+    let creation = if let Some(id) = ctx.edit.buffers.find_buffer_by_name(&messages_name) {
+        MessagesBufferCreation::Existing(id)
     } else {
-        ctx.edit.buffers.create_buffer(&messages_name)
+        MessagesBufferCreation::NewlyCreated(ctx.edit.buffers.create_buffer(&messages_name))
+    };
+    let buf_id = match creation {
+        MessagesBufferCreation::Existing(id) | MessagesBufferCreation::NewlyCreated(id) => id,
     };
 
     // Insert the message text at the end, followed by newline.
     // Save and restore current buffer like GNU does.
     let old_buf = ctx.edit.buffers.current_buffer().map(|b| b.id());
     let _ = ctx.set_current_buffer_unrecorded(buf_id);
+    // GNU `message_dolog` (`src/xdisp.c:12343-12349`) puts a newly created
+    // messages buffer into `messages-buffer-mode` (when fbound) and disables
+    // undo (`bset_undo_list (current_buffer, Qt)`).
+    if matches!(creation, MessagesBufferCreation::NewlyCreated(_)) {
+        let mode_sym = neovm_value::intern::intern("messages-buffer-mode");
+        if ctx.obarray().fboundp_id(mode_sym) {
+            // GNU `message_dolog` (`src/xdisp.c:12334, 12441`) preserves
+            // `deactivate-mark` across `*Messages*` setup and logging.
+            let old_deactivate_mark = ctx.visible_variable_value_or_nil("deactivate-mark");
+            let root_scope = ctx.save_specpdl_roots();
+            if old_deactivate_mark.is_heap_object() {
+                ctx.push_specpdl_root(old_deactivate_mark);
+            }
+            let _ = ctx.apply(Value::from_sym_id(mode_sym), vec![]);
+            ctx.restore_specpdl_roots(root_scope);
+            let _ = ctx.set_internal_after_watchers(
+                neovm_value::intern::intern("deactivate-mark"),
+                old_deactivate_mark,
+                neovm_value::symbol::SetInternalBind::Unbind,
+            );
+            let _ = ctx.set_current_buffer_unrecorded(buf_id);
+        }
+    }
+    if let Some(buf) = ctx.edit.buffers.get_mut(buf_id) {
+        buf.set_undo_list(Value::T);
+    }
     let Some((old_pt_byte, old_accessible, mut old_full_end, point_at_end, zv_at_end)) =
         ctx.edit.buffers.get(buf_id).map(|buf| {
             let old_pt_byte = buf.point_emacs_byte_pos();

@@ -226,3 +226,135 @@ fn oracle_undo_auto_add_boundary_error_propagates_from_command_loop() {
     let expect = expect_test::expect![[r#""OK (error \"boom\")""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `Frename_buffer` (`src/buffer.c:1723-1725`) calls
+/// `rename-auto-save-file` when the buffer has no visited file and an
+/// auto-save name.
+#[test]
+fn oracle_rename_buffer_calls_rename_auto_save_file() {
+    let form = r#"(let (calls)
+  (with-temp-buffer
+    (setq buffer-auto-save-file-name "/tmp/probe-ras#")
+    (advice-add 'rename-auto-save-file :override
+                (lambda () (push 'ras calls)))
+    (rename-buffer "probe-ras-2"))
+  calls)"#;
+    let expect = expect_test::expect![[r#""OK (ras)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Frename_buffer` (`src/buffer.c:1729`) calls
+/// `uniquify--rename-buffer-advice` with the requested name and UNIQUE.
+#[test]
+fn oracle_rename_buffer_calls_uniquify_advice() {
+    let form = r#"(let (calls)
+  (advice-add 'uniquify--rename-buffer-advice :before
+              (lambda (&rest a) (push a calls)))
+  (with-temp-buffer
+    (rename-buffer "probe-u"))
+  calls)"#;
+    let expect = expect_test::expect![[r#""OK ((\"probe-u\" nil))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fother_buffer` (`src/buffer.c:1796-1799`) recreates `*scratch*`
+/// through `get-scratch-buffer-create`, which puts the buffer in
+/// `lisp-interaction-mode`.
+#[test]
+fn oracle_other_buffer_recreates_scratch_in_lisp_interaction_mode() {
+    let form = r#"(let ((keep (get-buffer-create "probe")))
+  (dolist (b (buffer-list))
+    (unless (or (eq b keep) (string-prefix-p " " (buffer-name b)))
+      (ignore-errors (kill-buffer b))))
+  (set-buffer keep)
+  (other-buffer keep)
+  (list (buffer-live-p (get-buffer "*scratch*"))
+        (and (get-buffer "*scratch*")
+             (buffer-local-value 'major-mode (get-buffer "*scratch*")))))"#;
+    let expect = expect_test::expect![[r#""OK (t lisp-interaction-mode)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `message_dolog` (`src/xdisp.c:12343-12347`) puts a newly
+/// created messages buffer in `messages-buffer-mode`.
+#[test]
+fn oracle_messages_buffer_starts_in_messages_buffer_mode() {
+    let form = r#"(let ((messages-buffer-name "*probe-log*"))
+  (message "x")
+  (with-current-buffer "*probe-log*" major-mode))"#;
+    let expect = expect_test::expect![[r#""OK messages-buffer-mode""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Finsert_file_contents` with REPLACE (`src/fileio.c:4215-4217`)
+/// records window points through `get_window_points_and_markers`, which
+/// calls `get-buffer-window-list` (`src/fileio.c:3984-3986`).
+#[test]
+fn oracle_insert_file_contents_replace_lists_buffer_windows() {
+    let form = r#"(let ((f (make-temp-file "ifc" nil nil "abc\n"))
+      (n 0))
+  (unwind-protect
+      (progn
+        (advice-add 'get-buffer-window-list :before
+                    (lambda (&rest _) (setq n (1+ n))))
+        (with-temp-buffer
+          (insert-file-contents f nil nil nil t))
+        n)
+    (ignore-errors (delete-file f))))"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Frename_file` on EXDEV (`src/fileio.c:2826-2846`) moves a
+/// directory by calling `copy-directory` and then `delete-directory`.
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_rename_file_cross_device_directory_calls_copy_and_delete() {
+    let form = r#"(let* ((temporary-file-directory "/tmp")
+       (src (make-temp-file "rfsrc" t))
+       (dst (format "/dev/shm/rfdst-%d" (emacs-pid)))
+       calls)
+  (unwind-protect
+      (if (equal (file-attribute-device-number (file-attributes src))
+                 (file-attribute-device-number (file-attributes "/dev/shm")))
+          'inconclusive-same-filesystem
+        (advice-add 'copy-directory :before
+                    (lambda (&rest _) (push 'copy calls)))
+        (advice-add 'delete-directory :before
+                    (lambda (&rest _) (push 'del calls)))
+        (rename-file src dst)
+        (nreverse calls))
+    (ignore-errors (when (file-exists-p src) (delete-directory src t)))
+    (ignore-errors (when (file-exists-p dst) (delete-directory dst t)))))"#;
+    let expect = expect_test::expect![[r#""OK (copy del)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `auto_save_error` (`src/fileio.c:6243`) calls `display-warning`
+/// unconditionally and lets `void-function` propagate out of `do-auto-save`.
+#[test]
+fn oracle_do_auto_save_signals_when_display_warning_is_unbound() {
+    let form = r#"(with-temp-buffer
+  (insert "x")
+  (setq buffer-auto-save-file-name "/nonexistent-neovm-dir/as")
+  (fmakunbound 'display-warning)
+  (list (condition-case e (progn (do-auto-save t) 'done) (error e))
+        (recent-auto-save-p)))"#;
+    let expect = expect_test::expect![[r#""OK ((void-function display-warning) nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `make_lock_file_name` (`src/filelock.c:558`) calls the
+/// `make-lock-file-name` cell and signals when it is unbound.
+#[test]
+fn oracle_lock_file_signals_when_make_lock_file_name_is_unbound() {
+    let form = r#"(let ((create-lockfiles t)
+      (f (make-temp-file "lk")))
+  (unwind-protect
+      (progn
+        (fmakunbound 'make-lock-file-name)
+        (condition-case e (lock-file f) (error (car e))))
+    (ignore-errors (delete-file f))))"#;
+    let expect = expect_test::expect![[r#""OK void-function""#]];
+    assert_oracle_parity_expect(form, expect);
+}
