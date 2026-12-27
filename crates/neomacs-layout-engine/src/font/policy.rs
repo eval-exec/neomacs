@@ -632,6 +632,23 @@ pub(super) fn otf_spec_matches_for_listing(
     )
 }
 
+/// Outcome of translating a fontset `FONT-DEF` specification into native
+/// catalog constraints (`src/ftfont.c:713-725`, `src/macfont.m:1998-2010`,
+/// `src/w32font.c:923-933`).
+///
+/// Keeping unsupported legacy registries as a distinct variant makes it
+/// impossible for a caller to turn an unrecognized `:registry` (such as
+/// `ethiopic-unicode`, `ksc5601.1987-0`, `iso10646.indian-1`, or
+/// `muletibetan-2`) into an unconstrained `CoverageRequirement::Any` query.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum FontsetSpecQueryPolicy {
+    /// The spec names a legacy `:registry` that the native font driver does
+    /// not support; GNU's driver returns zero entities (`RFONT_DEF_FACE = -1`).
+    UnsupportedRegistry,
+    /// The spec is eligible for native discovery with these constraints.
+    Constraints(NativeQueryConstraints),
+}
+
 pub struct GnuFontPolicy;
 
 impl GnuFontPolicy {
@@ -655,12 +672,19 @@ impl GnuFontPolicy {
     }
 
     /// Character-independent spec constraints matching GNU `ftfont_spec_pattern`
-    /// (`src/ftfont.c:713-799`, `:889-899`): legacy registry uniquifiers, or
-    /// when no legacy registry charset applies, `:script` / `:otf`
-    /// representative characters (`All` → `coverage`, `Any` → `any_of_chars`).
+    /// (`src/ftfont.c:713-799`, `:889-899`), `macfont_create_attributes_with_spec`
+    /// (`src/macfont.m:1998-2021`), and `w32font_list_internal`
+    /// (`src/w32font.c:923-933`): reject unsupported legacy registries before
+    /// constructing coverage/language constraints, then apply legacy registry
+    /// uniquifiers or `:script` / `:otf` representative characters.
     pub(super) fn constraints_for_fontset_spec(
         names: &FontPolicySpec<'_>,
-    ) -> NativeQueryConstraints {
+    ) -> FontsetSpecQueryPolicy {
+        if let Some(registry) = names.registry.as_deref()
+            && !registry_supported_for_listing(registry)
+        {
+            return FontsetSpecQueryPolicy::UnsupportedRegistry;
+        }
         let representative_char = representative_char_for_registry(names.registry.as_deref());
         let mut coverage_ranges = registry_uniquifier_ranges(names.registry.as_deref());
         let mut any_of_chars = None;
@@ -685,7 +709,7 @@ impl GnuFontPolicy {
             .into_iter()
             .filter_map(LanguageTag::new)
             .collect();
-        NativeQueryConstraints {
+        FontsetSpecQueryPolicy::Constraints(NativeQueryConstraints {
             representative_char,
             coverage: if coverage_ranges.is_empty() {
                 CoverageRequirement::Any
@@ -694,7 +718,7 @@ impl GnuFontPolicy {
             },
             any_of_chars,
             languages,
-        }
+        })
     }
 
     pub(super) fn constraints_for_names(
@@ -1043,11 +1067,12 @@ pub(crate) fn registry_hint(registry: &str) -> Option<&'static RegistryHint> {
         .find(|hint| wildcard_casefold_match(registry, hint.name))
 }
 
-/// ftfont_spec_pattern uses exact symbol shortcuts for Unicode registries;
-/// the legacy charset table separately accepts case-insensitive patterns.
+/// GNU `ftfont_spec_pattern` / `macfont_create_attributes_with_spec` accept
+/// Unicode registries (`ascii-0`, `iso10646-1`, `unicode-bmp`, downcased by
+/// `font-spec` and `fontset-spec`) and legacy charset patterns present in the
+/// driver's charset table (`fc_charset_table` / `cf_charset_table`).
 pub(crate) fn registry_supported_for_listing(registry: &str) -> bool {
-    matches!(registry, "ascii-0" | "iso10646-1" | "unicode-bmp")
-        || registry_hint(registry).is_some()
+    ftfont_registry_uses_unconstrained_charset(registry) || registry_hint(registry).is_some()
 }
 
 pub(crate) fn registry_language(registry: &str) -> Option<&'static str> {

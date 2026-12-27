@@ -2536,15 +2536,26 @@ fn font_parse_fcname_keyval(
 ) {
     match key {
         "pixelsize" => {
-            if let Ok(n) = val.parse::<i64>() {
+            if let Ok(n) = val.parse::<i64>()
+                && n >= 0
+            {
                 font_parse_set(elems, "size", Value::fixnum(n));
             }
         }
         "size" => {
-            if let Ok(f) = val.parse::<f64>() {
-                font_parse_set(elems, "size", Value::make_float(f));
-            } else if let Ok(n) = val.parse::<i64>() {
+            // GNU `font_parse_fcname` (`src/font.c:1753-1767`) validates
+            // `:size=N` through `font_intern_prop(..., 0)` +
+            // `font_prop_validate_non_neg`, so an integer literal like
+            // `:size=13` is a pixel size (fixnum 13), not float points.
+            if let Ok(n) = val.parse::<i64>()
+                && n >= 0
+            {
                 font_parse_set(elems, "size", Value::fixnum(n));
+            } else if let Ok(f) = val.parse::<f64>()
+                && f.is_finite()
+                && f >= 0.0
+            {
+                font_parse_set(elems, "size", Value::make_float(f));
             }
         }
         "weight" | "slant" | "width" => font_parse_set_style(elems, key, val),
@@ -7386,14 +7397,56 @@ pub(crate) fn font_match_p(
 /// an already-cached ID, then dispatch to the opened font driver.  Neomacs's
 /// shaping driver is not yet exposed at this Lisp seam, so an uncached valid
 /// gstring currently reports no shaped result.
-/// Family and pixel size of an opened font object, for shapers outside
-/// neovm-core (the gstring shaping driver lives in the display layer).
-pub fn font_object_family_and_pixel_size(value: &Value) -> Option<(String, f64)> {
+/// Typed realization metadata of an opened Lisp font object for host-side
+/// shaping and glyph metrics (`font->driver->shape`, `font->driver->text_extents`).
+#[derive(Clone, Debug)]
+pub struct FontObjectDescriptor {
+    pub family: String,
+    pub weight: u16,
+    pub slant: FontSlant,
+    pub width: FontWidth,
+    pub pixel_size: std::num::NonZeroU32,
+    pub identity: ResolvedFontIdentity,
+}
+
+/// Extract typed realization metadata from an opened Lisp font object so
+/// host-side shaping and glyph-metric drivers replay the exact opened face
+/// (identity, weight, slant, width, and render strike) instead of dropping
+/// style and identity down to a plain family name.
+pub fn font_object_descriptor(value: &Value) -> Option<FontObjectDescriptor> {
     let data = value.as_font_data()?;
     let family = font_vector_get_flexible(&data.fields, "family")
         .map(|family| font_spec_field_to_string(&family))
         .filter(|family| family != "*")?;
-    Some((family, f64::from(data.render_pixel_size.get())))
+    let weight = font_vector_get_flexible(&data.fields, "weight")
+        .and_then(font_weight_from_value)
+        .unwrap_or(FontWeight::NORMAL)
+        .css_weight();
+    let slant = font_vector_get_flexible(&data.fields, "slant")
+        .and_then(font_slant_from_value)
+        .unwrap_or(FontSlant::Normal);
+    let width = font_vector_get_flexible(&data.fields, "width")
+        .and_then(|value| match value.kind() {
+            ValueKind::Symbol(id) => FontWidth::from_symbol(resolve_sym(id)),
+            ValueKind::Fixnum(n) => u16::try_from(n).ok().and_then(FontWidth::from_gnu_numeric),
+            _ => None,
+        })
+        .unwrap_or(FontWidth::Normal);
+    Some(FontObjectDescriptor {
+        family,
+        weight,
+        slant,
+        width,
+        pixel_size: data.render_pixel_size,
+        identity: data.identity.clone(),
+    })
+}
+
+/// Family and pixel size of an opened font object, for shapers outside
+/// neovm-core (the gstring shaping driver lives in the display layer).
+pub fn font_object_family_and_pixel_size(value: &Value) -> Option<(String, f64)> {
+    let desc = font_object_descriptor(value)?;
+    Some((desc.family, f64::from(desc.pixel_size.get())))
 }
 
 /// The installed font-shaping driver seam. neovm-core owns the gstring

@@ -371,3 +371,47 @@ fn otf_representative_ranges_follow_the_gnu_script_tables() {
             .is_empty()
     );
 }
+
+#[test]
+fn constraints_for_fontset_spec_rejects_unsupported_legacy_registries() {
+    use super::{FontPolicySpec, FontsetSpecQueryPolicy};
+
+    for unsupported in [
+        "ethiopic-unicode",
+        "ksc5601.1987-0",
+        "iso10646.indian-1",
+        "muletibetan-2",
+        "MuleArabic-0",
+        "MuleIPA-1",
+        "sisheng_cwnn-0",
+    ] {
+        assert_eq!(
+            GnuFontPolicy::constraints_for_fontset_spec(&FontPolicySpec::from_registry(
+                unsupported
+            )),
+            FontsetSpecQueryPolicy::UnsupportedRegistry,
+            "registry {unsupported:?} must be rejected instead of becoming an unconstrained query"
+        );
+    }
+
+    for supported in [
+        "iso10646-1",
+        "ISO10646-1",
+        "ascii-0",
+        "unicode-bmp",
+        "TIS620*",
+        "tis620*-*",
+        "gb2312.1980-0",
+        "iso8859-8",
+    ] {
+        assert!(
+            matches!(
+                GnuFontPolicy::constraints_for_fontset_spec(&FontPolicySpec::from_registry(
+                    supported
+                )),
+                FontsetSpecQueryPolicy::Constraints(_)
+            ),
+            "supported registry {supported:?} must produce native constraints"
+        );
+    }
+}

@@ -1809,3 +1809,145 @@ fn ascii_font_changes_are_reported_and_append_only_adds() {
         "a non-latin script leaves the ASCII font alone"
     );
 }
+
+#[test]
+fn fontset_font_all_appends_default_fontset_entries_after_base_entries() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+
+    let make_entry = |family: &str, registry: &str| {
+        FontSpecEntry::Font(StoredFontSpec {
+            size: None,
+            family: Some(intern(family)),
+            registry: Some(intern(registry)),
+            lang: None,
+            weight: None,
+            slant: None,
+            width: None,
+            otf: None,
+            definition: None,
+            ascii_match: Default::default(),
+        })
+    };
+    let default_thai = make_entry("Noto Sans Thai", "iso10646-1");
+    let default_fallback = make_entry("Default Fallback", "iso10646-1");
+    let base_specific = make_entry("Base Thai", "iso10646-1");
+    let base_fallback = make_entry("Fallback Family", "iso10646-1");
+
+    {
+        let mut reg = registry().write().expect("fontset registry lock");
+        reg.update_targets(
+            &fontset_name_spelling(DEFAULT_FONTSET_NAME),
+            vec![FontsetTarget::Range(0x0E00, 0x0E7F)],
+            default_thai,
+            FontsetAddMode::Overwrite,
+        );
+        reg.update_targets(
+            &fontset_name_spelling(DEFAULT_FONTSET_NAME),
+            vec![FontsetTarget::Fallback],
+            default_fallback,
+            FontsetAddMode::Overwrite,
+        );
+        let fallback_only = reg.register_fontset(
+            fontset_name_spelling("-*-test1-*-*-*-*-13-*-*-*-*-*-fontset-fallback-only"),
+            Some(fontset_name_spelling("fontset-fallback-only")),
+        );
+        reg.update_targets(
+            &fallback_only,
+            vec![FontsetTarget::Fallback],
+            base_fallback.clone(),
+            FontsetAddMode::Overwrite,
+        );
+        let specific_and_fallback = reg.register_fontset(
+            fontset_name_spelling("-*-test2-*-*-*-*-13-*-*-*-*-*-fontset-specific"),
+            Some(fontset_name_spelling("fontset-specific")),
+        );
+        reg.update_targets(
+            &specific_and_fallback,
+            vec![FontsetTarget::Range(0x0E00, 0x0E7F)],
+            base_specific,
+            FontsetAddMode::Overwrite,
+        );
+        reg.update_targets(
+            &specific_and_fallback,
+            vec![FontsetTarget::Fallback],
+            base_fallback,
+            FontsetAddMode::Overwrite,
+        );
+    }
+
+    // GNU `fontset_ref` (`src/fontset.c:300-311`): a base fontset without a
+    // specific slot for `c` inherits `Vdefault_fontset`'s specific slot before
+    // its own fallback, then `Ffontset_font` (`src/fontset.c:2038-2080`) walks
+    // `Vdefault_fontset` (specific + fallback).
+    let first_fallback_only = fontset_font(
+        &Value::string("fontset-fallback-only"),
+        'ส',
+        false,
+        neovm_text::emacs_core::coding::TextQuotingStyle::Curve,
+    )
+    .expect("first pattern");
+    assert_eq!(
+        first_fallback_only,
+        Value::cons(Value::string("Noto Sans Thai"), Value::string("iso10646-1"))
+    );
+
+    let all_fallback_only = fontset_font(
+        &Value::string("fontset-fallback-only"),
+        'ส',
+        true,
+        neovm_text::emacs_core::coding::TextQuotingStyle::Curve,
+    )
+    .expect("all patterns");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&all_fallback_only).expect("proper list"),
+        vec![
+            Value::cons(Value::string("Noto Sans Thai"), Value::string("iso10646-1")),
+            Value::cons(
+                Value::string("Fallback Family"),
+                Value::string("iso10646-1")
+            ),
+            Value::cons(Value::string("Noto Sans Thai"), Value::string("iso10646-1")),
+            Value::cons(
+                Value::string("Default Fallback"),
+                Value::string("iso10646-1")
+            ),
+        ],
+    );
+
+    // When the base fontset defines its own specific entry, `Ffontset_font`
+    // yields base-specific, base-fallback, default-specific, default-fallback.
+    let first_specific = fontset_font(
+        &Value::string("fontset-specific"),
+        'ส',
+        false,
+        neovm_text::emacs_core::coding::TextQuotingStyle::Curve,
+    )
+    .expect("first specific pattern");
+    assert_eq!(
+        first_specific,
+        Value::cons(Value::string("Base Thai"), Value::string("iso10646-1"))
+    );
+    let all_specific = fontset_font(
+        &Value::string("fontset-specific"),
+        'ส',
+        true,
+        neovm_text::emacs_core::coding::TextQuotingStyle::Curve,
+    )
+    .expect("all specific patterns");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&all_specific).expect("proper list"),
+        vec![
+            Value::cons(Value::string("Base Thai"), Value::string("iso10646-1")),
+            Value::cons(
+                Value::string("Fallback Family"),
+                Value::string("iso10646-1")
+            ),
+            Value::cons(Value::string("Noto Sans Thai"), Value::string("iso10646-1")),
+            Value::cons(
+                Value::string("Default Fallback"),
+                Value::string("iso10646-1")
+            ),
+        ],
+    );
+}

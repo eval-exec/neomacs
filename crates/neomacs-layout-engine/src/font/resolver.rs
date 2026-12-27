@@ -1204,12 +1204,14 @@ impl FontResolver {
         // winning an unavailable-family fallback ahead of Latin text fonts while
         // still admitting an explicitly requested ASCII-only family before
         // relaxing `family` to `nil`.
-        let iso8859_1_ranges: Vec<(u32, u32)> = GnuFontPolicy::constraints_for_fontset_spec(
+        let iso8859_1_ranges: Vec<(u32, u32)> = match GnuFontPolicy::constraints_for_fontset_spec(
             &crate::font::policy::FontPolicySpec::from_registry("iso8859-1"),
-        )
-        .coverage()
-        .ranges()
-        .to_vec();
+        ) {
+            crate::font::policy::FontsetSpecQueryPolicy::Constraints(constraints) => {
+                constraints.coverage().ranges().to_vec()
+            }
+            crate::font::policy::FontsetSpecQueryPolicy::UnsupportedRegistry => Vec::new(),
+        };
         let registry_passes: [&[(u32, u32)]; 2] = [&iso8859_1_ranges, &[]];
 
         for family in families.search_order(|family| self.backend.resolve_family(family)) {
@@ -2187,15 +2189,19 @@ impl CapturedCharacterPolicy {
 
     /// The single registry/language and style-override rule for both live and
     /// detached alternatives. Only their owned naming authority differs.
+    #[cfg(test)]
     fn with_spec(mut self, spec: super::policy::FontPolicySpec<'_>) -> Self {
-        let constraints = GnuFontPolicy::constraints_for_fontset_spec(&spec);
-        self.charset_ranges = constraints.coverage().ranges().to_vec();
-        self.any_of_chars = constraints.any_of_chars().map(|chars| chars.to_vec());
-        self.languages = constraints
-            .languages()
-            .iter()
-            .map(|language| language.as_str().to_owned())
-            .collect();
+        if let super::policy::FontsetSpecQueryPolicy::Constraints(constraints) =
+            GnuFontPolicy::constraints_for_fontset_spec(&spec)
+        {
+            self.charset_ranges = constraints.coverage().ranges().to_vec();
+            self.any_of_chars = constraints.any_of_chars().map(|chars| chars.to_vec());
+            self.languages = constraints
+                .languages()
+                .iter()
+                .map(|language| language.as_str().to_owned())
+                .collect();
+        }
         self.weight = spec
             .weight
             .map(|weight| weight.css_weight())

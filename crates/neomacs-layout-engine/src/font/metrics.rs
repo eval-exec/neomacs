@@ -1883,9 +1883,7 @@ impl FontMetricsService {
         gstring: &mut neovm_core::Value,
         _direction: neovm_core::Value,
     ) -> neovm_core::emacs_core::font::GstringShapeOutcome {
-        use neovm_core::emacs_core::font::{
-            GstringShapeOutcome, font_object_family_and_pixel_size,
-        };
+        use neovm_core::emacs_core::font::{GstringShapeOutcome, font_object_descriptor};
 
         let slots: Vec<neovm_core::Value> = match gstring.as_vector_data() {
             Some(slots) => slots.to_vec(),
@@ -1894,9 +1892,9 @@ impl FontMetricsService {
         let Some(header) = slots.first().and_then(|header| header.as_vector_data()) else {
             return GstringShapeOutcome::NotShapable;
         };
-        let Some((family, pixel_size)) = header
+        let Some(desc) = header
             .first()
-            .and_then(|font| font_object_family_and_pixel_size(&font))
+            .and_then(|font| font_object_descriptor(&font))
         else {
             return GstringShapeOutcome::NotShapable;
         };
@@ -1913,8 +1911,45 @@ impl FontMetricsService {
             return GstringShapeOutcome::NotShapable;
         }
         let text: String = chars.iter().collect();
+        let pixel_size = desc.pixel_size.get() as f32;
 
-        let shaped = self.shape_run(&text, &family, 400, false, pixel_size as f32);
+        // Replay the exact opened font object when its outline asset is known
+        // (file face or native CoreText/DirectWrite memory asset), preserving
+        // exact weight/slant/face-index instead of re-matching by family name.
+        let exact_asset = FontFileAsset::from_identity(&desc.identity)
+            .map(FontOutlineAsset::File)
+            .or_else(|| {
+                self.font_resolver
+                    .observe_exact_font(&desc.identity, &desc.family)
+                    .map(|matched| matched.asset)
+            });
+        let shaped = if let Some(asset) = exact_asset.as_ref()
+            && let Some(synthetic) = self.pin_outline_as_family(asset)
+        {
+            let mut attrs = Attrs::new()
+                .family(Family::Name(synthetic))
+                .weight(Weight(desc.weight));
+            if let Some(style) = font_slant_to_cosmic_style(desc.slant) {
+                attrs = attrs.style(style);
+            }
+            let key = MetricsCacheKey::new_at_fontset_generation(
+                &desc.identity.stable_key,
+                desc.weight,
+                desc.slant.is_italic(),
+                pixel_size,
+                self.device_scale,
+                self.font_resolver.active_fontset_generation(),
+            );
+            self.shape_run_with_attrs(&text, key, AttrsOwned::new(&attrs), pixel_size)
+        } else {
+            self.shape_run(
+                &text,
+                &desc.family,
+                desc.weight,
+                desc.slant.is_italic(),
+                pixel_size,
+            )
+        };
         if shaped.is_empty() {
             return GstringShapeOutcome::Shaped(0);
         }
@@ -3778,18 +3813,19 @@ impl FontMetricsService {
             return Vec::new();
         }
 
-        let Some(representative) = crate::composition::representative_char_for_cluster(text) else {
-            return self.shape_run(
-                text,
+        let representative = crate::composition::representative_char_for_cluster(text);
+        let materialized = match representative {
+            Some(ch) => self.materialized_font_for_realized_face_char(ch, selection),
+            None => self.materialized_font_for_face_style_with_sizing(
                 selection.family,
+                selection.foundry,
                 selection.weight,
-                selection.italic,
-                selection.font_size(),
-            );
+                selection.slant,
+                selection.width,
+                selection.face_px(),
+            ),
         };
-        let Some(materialized) =
-            self.materialized_font_for_realized_face_char(representative, selection)
-        else {
+        let Some(materialized) = materialized else {
             return self.shape_run(
                 text,
                 selection.family,
@@ -3814,15 +3850,19 @@ impl FontMetricsService {
         // selects a different font misses this cache. The face-keyed caches
         // above (`resolved_char_font_cache`, `resolved_cluster_cache`,
         // `text_extents_cache`) carry the fallback-front stamp instead.
+        // Shape at the materialized font's opened/rescaled pixel size rather
+        // than the face's unrescaled request so `face-font-rescale-alist` and
+        // fontset `:size` overrides apply identically to clusters and scalars.
+        let shaped_px = materialized.font.pixel_size.max(1.0);
         let key = MetricsCacheKey::new_at_fontset_generation(
             &materialized.font.identity.stable_key,
             materialized.font.weight,
             materialized.selector_slant.is_italic(),
-            selection.font_size(),
+            shaped_px,
             self.device_scale,
             self.font_resolver.active_fontset_generation(),
         );
-        self.shape_run_with_attrs(text, key, attrs, selection.font_size())
+        self.shape_run_with_attrs(text, key, attrs, shaped_px)
     }
 
     fn shape_run_with_attrs(
@@ -5337,6 +5377,9 @@ impl FontMetricsService {
                 None
             }
         });
+        let fallback_px = materialized
+            .as_ref()
+            .map_or_else(|| selection.font_size(), |m| m.font.pixel_size.max(1.0));
         let mut glyphs = Vec::with_capacity(shaped.len());
         for shaped_glyph in &shaped {
             let resolved_font_id = match by_fontdb.get(&shaped_glyph.font_id) {
@@ -5350,10 +5393,9 @@ impl FontMetricsService {
                         Some((fontdb_id, font)) if fontdb_id == shaped_glyph.font_id => {
                             font.clone()
                         }
-                        _ => match self.resolved_font_from_fontdb_id(
-                            shaped_glyph.font_id,
-                            selection.font_size(),
-                        ) {
+                        _ => match self
+                            .resolved_font_from_fontdb_id(shaped_glyph.font_id, fallback_px)
+                        {
                             Some(font) => font,
                             None => return (None, Vec::new()),
                         },
@@ -7206,7 +7248,7 @@ fn protocol_face_font_selection<'a>(
         .and_then(FontWidth::from_gnu_numeric)
         .unwrap_or(FontWidth::Normal);
     let (frame, face_epoch) = service.realized_fontset_context();
-    RealizedFaceFontSelection::new(
+    let selection = RealizedFaceFontSelection::new(
         primary_family,
         face.font_weight,
         slant.is_italic(),
@@ -7221,7 +7263,15 @@ fn protocol_face_font_selection<'a>(
     )
     .with_slant(slant)
     .with_width(width)
-    .with_fontset(frame, face_id.get(), face_epoch)
+    .with_fontset(frame, face_id.get(), face_epoch);
+    if face_id == neomacs_display_protocol::types::FaceId::new(0) {
+        // Match `ResolvedFace::font_selection`: face 0 carries the already-
+        // opened `FRAME_FONT` pixel size, while fontset fallbacks still open
+        // fresh through `font_open_for_lface`.
+        selection.with_opened_frame_font_px(OpenedPx::from_opened_object(face.font_size.max(1.0)))
+    } else {
+        selection
+    }
 }
 
 #[cfg(test)]

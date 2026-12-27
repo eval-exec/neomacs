@@ -120,3 +120,32 @@ fn continues_complex_run_groups_same_script_only() {
     // Latin never forms a contextual run.
     assert!(!continues_complex_run('b', Some(('a', false))));
 }
+
+#[test]
+fn complex_script_covers_sinhala_khmer_and_hello_scripts() {
+    assert_eq!(complex_script('ආ'), Some(ComplexScript::Sinhala));
+    assert_eq!(complex_script('ය'), Some(ComplexScript::Sinhala));
+    assert_eq!(complex_script('ජ'), Some(ComplexScript::Sinhala));
+    assert_eq!(complex_script('ជ'), Some(ComplexScript::Khmer));
+    assert_eq!(complex_script('ំ'), Some(ComplexScript::Khmer));
+    assert_eq!(complex_script('ᬅ'), Some(ComplexScript::Balinese));
+    assert_eq!(complex_script('ꦧ'), Some(ComplexScript::Javanese));
+    assert_eq!(complex_script('ꨌ'), Some(ComplexScript::Cham));
+    assert_eq!(complex_script('𑀩'), Some(ComplexScript::Brahmi));
+    assert_eq!(complex_script('𑌗'), Some(ComplexScript::Grantha));
+    assert_eq!(complex_script('𑂍'), Some(ComplexScript::Kaithi));
+    assert_eq!(complex_script('𐨑'), Some(ComplexScript::Kharoshthi));
+    assert_eq!(complex_script('𐴌'), Some(ComplexScript::HanifiRohingya));
+
+    assert!(continues_complex_run('ය', Some(('ආ', false))));
+    assert!(continues_complex_run('រ', Some(('ជ', false))));
+    assert!(!continues_complex_run('ជ', Some(('ආ', false))));
+    assert_eq!(
+        composition_glyph_plan("ආයුබෝවන්"),
+        CompositionGlyphPlan::Shape
+    );
+    assert_eq!(
+        composition_glyph_plan("ជំរាបសួរ"),
+        CompositionGlyphPlan::Shape
+    );
+}

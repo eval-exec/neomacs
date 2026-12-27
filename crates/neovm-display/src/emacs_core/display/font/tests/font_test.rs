@@ -7002,3 +7002,74 @@ fn realized_font_object_key_and_ref_hash_equivalently_and_canonicalize_relative_
     assert_eq!(cache.get(probe), None);
     assert_eq!(cache.get_owned(&probe.to_owned_key()), None);
 }
+
+#[test]
+fn fcname_integer_size_keyval_parses_as_pixel_fixnum_like_gnu() {
+    crate::test_utils::init_test_tracing();
+
+    let size_int = font_spec_from_name("JetBrainsMono Nerd Font:size=13")
+        .expect("parse :size=13")
+        .expect("spec");
+    assert_eq!(
+        font_get(&[size_int, Value::keyword("size")]).unwrap(),
+        Value::fixnum(13),
+        "GNU font_parse_fcname parses integer :size=13 as pixel fixnum 13, not float 13.0"
+    );
+
+    let px_int = font_spec_from_name("JetBrainsMono Nerd Font:pixelsize=13")
+        .expect("parse :pixelsize=13")
+        .expect("spec");
+    assert_eq!(
+        font_get(&[px_int, Value::keyword("size")]).unwrap(),
+        Value::fixnum(13)
+    );
+
+    let dash_pt = font_spec_from_name("JetBrainsMono Nerd Font-13")
+        .expect("parse -13")
+        .expect("spec");
+    assert_eq!(
+        font_get(&[dash_pt, Value::keyword("size")]).unwrap(),
+        Value::make_float(13.0)
+    );
+}
+
+#[test]
+fn font_object_descriptor_preserves_style_and_identity() {
+    crate::test_utils::init_test_tracing();
+
+    let identity = ResolvedFontIdentity::from_file(
+        "/fonts/TestBoldItalic.ttf",
+        2,
+        Some("Test-BoldItalic".to_owned()),
+    );
+    let mut face = RuntimeFace::new("default");
+    face.family = Some(Value::string("Test Family"));
+    face.weight = Some(FontWeight::BOLD);
+    face.slant = Some(FontSlant::Italic);
+    face.width = Some(FontWidth::Condensed);
+    let fields = font_object_property_fields(&face, Some(18));
+    let font_obj = finish_opened_font(
+        fields,
+        None,
+        None,
+        FontObjectMetrics {
+            pixel_size: 18,
+            height: 22,
+            max_width: 11,
+            ascent: 17,
+            descent: 5,
+            space_width: 11,
+            average_width: 11,
+        },
+        None,
+        identity.clone(),
+    );
+
+    let desc = font_object_descriptor(&font_obj).expect("opened font descriptor");
+    assert_eq!(desc.family, "Test Family");
+    assert_eq!(desc.weight, FontWeight::BOLD.css_weight());
+    assert_eq!(desc.slant, FontSlant::Italic);
+    assert_eq!(desc.width, FontWidth::Condensed);
+    assert_eq!(desc.pixel_size.get(), 18);
+    assert_eq!(desc.identity, identity);
+}

@@ -429,16 +429,31 @@ impl FontsetRegistry {
             return entries;
         }
 
-        let mut entries = data.entries_for_char(code, purpose);
-        if entries.is_empty()
-            && *name != fontset_name_spelling(DEFAULT_FONTSET_NAME)
+        // GNU `Ffontset_font` (`src/fontset.c:2038-2080`) walks `fontset` then
+        // `Vdefault_fontset`, checking `FONTSET_REF(fontset, c)` then
+        // `FONTSET_FALLBACK(fontset)` on each pass. For a base fontset other
+        // than `Vdefault_fontset`, `fontset_ref` (`src/fontset.c:300-311`)
+        // falls back to `CHAR_TABLE_REF(Vdefault_fontset, c)` when the base
+        // fontset has no character-specific range entry for `c`.
+        if *name != fontset_name_spelling(DEFAULT_FONTSET_NAME)
             && let Some(default) = self
                 .fontsets
                 .get(&fontset_name_spelling(DEFAULT_FONTSET_NAME))
         {
-            entries = default.entries_for_char(code, purpose);
+            let has_base_specific_slot = data.find_range(code).is_some();
+            let (base_specific, base_fallback) = data.groups_for_char(code, purpose);
+            let (default_specific, default_fallback) = default.groups_for_char(code, purpose);
+            let mut entries = if has_base_specific_slot {
+                base_specific
+            } else {
+                default_specific.clone()
+            };
+            entries.extend(base_fallback);
+            entries.extend(default_specific);
+            entries.extend(default_fallback);
+            return entries;
         }
-        entries
+        data.entries_for_char(code, purpose)
     }
 }
 
