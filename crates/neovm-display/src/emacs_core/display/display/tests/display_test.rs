@@ -4986,20 +4986,132 @@ fn graphical_server_queries_describe_the_ns_window_server() {
         .get_mut(frame_id)
         .expect("selected frame")
         .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+    let terminal = crate::emacs_core::terminal::pure::builtin_frame_terminal(
+        &mut eval,
+        &[Value::make_frame(frame_id.0)],
+    )
+    .expect("frame-terminal");
 
-    for designator in [vec![], vec![Value::make_frame(frame_id.0)]] {
+    let expected_app_kit = ns_server::app_kit_version();
+    assert!(expected_app_kit > 1138, "AppKit 1138 is macOS 10.7");
+
+    for designator in [vec![], vec![Value::make_frame(frame_id.0)], vec![terminal]] {
         let vendor = builtin_x_server_vendor(&mut eval, &designator).unwrap();
         assert_eq!(vendor.as_lisp_string().unwrap().as_bytes(), b"Apple");
         let version = builtin_x_server_version(&mut eval, &designator).unwrap();
         let version = neovm_value::value::list_to_vec(&version).unwrap();
-        assert_eq!(version[..2], [Value::fixnum(10), Value::fixnum(3)]);
-        // AppKit 1138 is macOS 10.7.
-        assert!(version[2].as_fixnum().unwrap() > 1138);
+        assert_eq!(
+            version,
+            [
+                Value::fixnum(10),
+                Value::fixnum(3),
+                Value::fixnum(expected_app_kit),
+            ]
+        );
         assert_eq!(
             builtin_x_server_max_request_size(&mut eval, &designator).unwrap(),
             Value::NIL
         );
     }
+}
+
+#[test]
+fn graphical_display_queries_accept_live_graphical_terminal_designator() {
+    crate::test_utils::init_test_tracing();
+    use neovm_eval::emacs_core::builtins::{NeomacsMonitorInfo, set_neomacs_monitor_info};
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let fid = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+    let terminal = crate::emacs_core::terminal::pure::builtin_frame_terminal(
+        &mut eval,
+        &[Value::make_frame(fid.0)],
+    )
+    .expect("frame-terminal");
+
+    set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 800,
+        workarea: None,
+        scale: 1.0,
+        width_mm: 325,
+        height_mm: 203,
+        name: Some("Single".into()),
+    }]);
+
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, &[terminal]).unwrap(),
+        Value::fixnum(325)
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, &[terminal]).unwrap(),
+        Value::fixnum(203)
+    );
+    assert_eq!(
+        builtin_x_display_screens(&mut eval, &[terminal]).unwrap(),
+        Value::fixnum(1)
+    );
+}
+
+#[test]
+fn desktop_mm_main_display_density_handles_mixed_retina_and_non_retina_offsets() {
+    use neovm_eval::emacs_core::builtins::NeomacsMonitorInfo;
+
+    // Main display is a 2x Retina panel (3456x2234 device px = 1728x1117 pt)
+    // at origin (0, 0), paired with a 1x external monitor (2560x1440 device px
+    // = 2560x1440 pt) offset at x = 1728 pt (1728 device px at scale 1.0) and
+    // shifted vertically by -120 pt.
+    let monitors = vec![
+        NeomacsMonitorInfo {
+            x: 0,
+            y: 0,
+            width: 3456,
+            height: 2234,
+            workarea: None,
+            scale: 2.0,
+            width_mm: 344,
+            height_mm: 222,
+            name: Some("Built-in Retina".into()),
+        },
+        NeomacsMonitorInfo {
+            x: 1728,
+            y: -120,
+            width: 2560,
+            height: 1440,
+            workarea: None,
+            scale: 1.0,
+            width_mm: 597,
+            height_mm: 336,
+            name: Some("External 1x".into()),
+        },
+    ];
+
+    // Total desktop in points:
+    //   x: [0, 1728 + 2560] = 4288 pt
+    //   y: [-120, max(1117, 1320)] = 1440 pt
+    // Main display density:
+    //   width_mm  = trunc(4288 * 344 / 1728) = trunc(853.6296...) = 853
+    //   height_mm = trunc(1440 * 222 / 1117) = trunc(286.1951...) = 286
+    let ns_extent = desktop::DesktopMmExtent::from_monitors_with_convention(
+        &monitors,
+        desktop::DisplayMmConvention::MainDisplayDensity,
+    )
+    .expect("NS desktop mm extent");
+    assert_eq!(ns_extent.width, Some(853));
+    assert_eq!(ns_extent.height, Some(286));
+
+    // PGTK/X convention sums aligned monitor millimeters independently of scale.
+    let sum_extent = desktop::DesktopMmExtent::from_monitors_with_convention(
+        &monitors,
+        desktop::DisplayMmConvention::SumAlignedMonitors,
+    )
+    .expect("Sum desktop mm extent");
+    assert_eq!(sum_extent.width, Some(344 + 597));
+    assert_eq!(sum_extent.height, Some(336 + 222));
 }
 
 #[test]

@@ -506,21 +506,57 @@ const GUI_X_DISPLAY_PLANES: i64 = 24;
 const GUI_X_DISPLAY_COLOR_CELLS: i64 = 16_777_216;
 const GUI_X_VISUAL_CLASS: &str = "true-color";
 
-/// The X display name backing FRAME-ARG, when it is an X11-backed GUI frame.
+/// Validated graphical target for an X/NS display-query primitive
+/// (`x-server-*`, `x-display-*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuiDisplayTarget {
+    /// Selected frame / default graphical display (`nil` or omitted).
+    Selected,
+    /// Explicit live graphical frame.
+    Frame(FrameId),
+    /// Explicit live graphical terminal handle.
+    Terminal(u64),
+}
+
+/// The X display name backing a frame, terminal, or nil/omitted designator
+/// when it resolves to an X11-backed GUI display.
 ///
-/// `None` for non-X frames (terminal frames, Wayland frames) and for invalid
-/// designators, so callers fall through to the synthetic answers.
+/// `None` for non-X frames (terminal frames, Wayland frames, macOS NS) and for
+/// invalid designators, so callers fall through to the synthetic answers.
 fn gui_x_display_for_frame(eval: &Context, frame_arg: Option<&Value>) -> Option<String> {
-    let frame = match frame_arg {
-        Some(value) if !value.is_nil() => {
-            let id = value.as_frame_id()?;
-            eval.frame_manager().get(FrameId(id))
-        }
-        _ => eval.frame_manager().selected_frame(),
+    let target = match frame_arg {
+        None => GuiDisplayTarget::Selected,
+        Some(value) if value.is_nil() => GuiDisplayTarget::Selected,
+        Some(value) if value.is_frame() => GuiDisplayTarget::Frame(FrameId(value.as_frame_id()?)),
+        Some(value) if terminal_designator_p(value) => GuiDisplayTarget::Terminal(
+            crate::emacs_core::terminal::pure::decode_terminal_id_eval(eval, value)?,
+        ),
+        Some(_) => return None,
     };
-    frame
-        .and_then(|frame| frame.display_identity().x_display())
-        .map(str::to_owned)
+    gui_x_display_for_target(eval, target)
+}
+
+fn gui_x_display_for_target(eval: &Context, target: GuiDisplayTarget) -> Option<String> {
+    match target {
+        GuiDisplayTarget::Selected => eval
+            .frame_manager()
+            .selected_frame()
+            .and_then(|frame| frame.display_identity().x_display())
+            .map(str::to_owned),
+        GuiDisplayTarget::Frame(id) => eval
+            .frame_manager()
+            .get(id)
+            .and_then(|frame| frame.display_identity().x_display())
+            .map(str::to_owned),
+        GuiDisplayTarget::Terminal(terminal_id) => eval
+            .frame_manager()
+            .frame_list()
+            .into_iter()
+            .filter_map(|frame_id| eval.frame_manager().get(frame_id))
+            .filter(|frame| frame.terminal_id() == terminal_id)
+            .find_map(|frame| frame.display_identity().x_display())
+            .map(str::to_owned),
+    }
 }
 
 /// Live root-relative origin of FRAME's native X11 window, in device pixels.
@@ -609,34 +645,47 @@ fn x11_signal(error: x11_compat::X11Error) -> Flow {
     signal("error", vec![Value::string(error.message())])
 }
 
+fn resolve_gui_x_query_target_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    name: &'static str,
+    args: &[Value],
+) -> Result<Option<GuiDisplayTarget>, Flow> {
+    expect_max_args(name, args, 1)?;
+    // For X/NS display-query primitives, only omitted/nil, live frames, and
+    // live graphical terminal handles exercise the active-GUI path. Strings,
+    // fixnums, dead handles, and TTY targets fall through to
+    // `x_optional_display_query_error_eval` for GNU-faithful error shapes
+    // (`Display X can't be opened`, `wrong-type-argument frame-live-p N`).
+    let target = match args.first() {
+        None => GuiDisplayTarget::Selected,
+        Some(arg) if arg.is_nil() => GuiDisplayTarget::Selected,
+        Some(arg) if live_frame_designator_p(eval, arg) => {
+            GuiDisplayTarget::Frame(FrameId(arg.as_frame_id().expect("live frame")))
+        }
+        Some(arg) if terminal_designator_p(arg) => {
+            let Some(terminal_id) =
+                crate::emacs_core::terminal::pure::decode_terminal_id_eval(eval, arg)
+            else {
+                return Ok(None);
+            };
+            GuiDisplayTarget::Terminal(terminal_id)
+        }
+        Some(_) => return Ok(None),
+    };
+    if !display_window_system_symbol_eval(eval, args.first())?
+        .is_some_and(gui_window_system_active_value)
+    {
+        return Ok(None);
+    }
+    Ok(Some(target))
+}
+
 fn gui_x_query_target_eval(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &'static str,
     args: &[Value],
 ) -> Result<bool, Flow> {
-    expect_max_args(name, args, 1)?;
-    // For X-family primitives, only nil / live-frame designators
-    // exercise the "X is active" code path. Strings, fixnums, and
-    // other non-frame designators all fall through to
-    // `x_optional_display_query_error_eval` which produces the
-    // GNU-faithful error shape (`Display X can't be opened` for
-    // strings, `wrong-type-argument frame-live-p N` for ints).
-    if let Some(arg) = args.first()
-        && !arg.is_nil()
-        && !live_frame_designator_p(eval, arg)
-    {
-        return Ok(false);
-    }
-    if !display_window_system_symbol_eval(eval, args.first())?
-        .is_some_and(gui_window_system_active_value)
-    {
-        return Ok(false);
-    }
-    Ok(match args.first() {
-        None => true,
-        Some(v) if v.is_nil() => true,
-        Some(display) => live_frame_designator_p(eval, display),
-    })
+    Ok(resolve_gui_x_query_target_eval(eval, name, args)?.is_some())
 }
 
 fn expect_optional_window_system_frame_arg(value: &Value) -> Result<(), Flow> {
@@ -3996,12 +4045,41 @@ pub fn builtin_x_window_property_attributes(args: &[Value]) -> EvalResult {
 mod ns_server {
     pub(super) const VENDOR: &str = "Apple";
 
-    /// GNU always reports protocol 10.3; the release is the AppKit version.
-    pub(super) fn version() -> [i64; 3] {
+    pub(super) fn app_kit_version() -> i64 {
         // SAFETY: AppKit defines this constant and never changes it.
         let app_kit = unsafe { objc2_app_kit::NSAppKitVersionNumber };
-        [10, 3, app_kit as i64]
+        app_kit as i64
     }
+
+    /// GNU always reports protocol 10.3; the release is the AppKit version.
+    pub(super) fn version() -> [i64; 3] {
+        [10, 3, app_kit_version()]
+    }
+}
+
+/// Active window-server backend answering `x-server-*` queries.
+enum WindowServerBackend {
+    #[cfg(target_os = "macos")]
+    MacOsNs,
+    #[cfg(not(target_os = "macos"))]
+    X11 { display: String },
+}
+
+fn resolve_window_server_backend(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    name: &'static str,
+    args: &[Value],
+) -> Result<Option<WindowServerBackend>, Flow> {
+    let Some(target) = resolve_gui_x_query_target_eval(eval, name, args)? else {
+        return Ok(None);
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = target;
+        Ok(Some(WindowServerBackend::MacOsNs))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(gui_x_display_for_target(eval, target).map(|display| WindowServerBackend::X11 { display }))
 }
 
 /// Context-aware variant of `x-server-version`.
@@ -4010,28 +4088,25 @@ pub fn builtin_x_server_version(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    #[cfg(target_os = "macos")]
-    if gui_x_query_target_eval(eval, "x-server-version", args)? {
-        return Ok(Value::list(
+    match resolve_window_server_backend(eval, "x-server-version", args)? {
+        #[cfg(target_os = "macos")]
+        Some(WindowServerBackend::MacOsNs) => Ok(Value::list(
             ns_server::version().map(Value::fixnum).to_vec(),
-        ));
-    }
-    if gui_x_query_target_eval(eval, "x-server-version", &args)?
-        && let Some(display) = gui_x_display_for_frame(eval, args.first())
-    {
-        match x11_compat::server_info(&display) {
+        )),
+        #[cfg(not(target_os = "macos"))]
+        Some(WindowServerBackend::X11 { display }) => match x11_compat::server_info(&display) {
             Ok(info) => {
                 let (major, minor, release) = info.version;
-                return Ok(Value::list(vec![
+                Ok(Value::list(vec![
                     Value::fixnum(i64::from(major)),
                     Value::fixnum(i64::from(minor)),
                     Value::fixnum(i64::from(release)),
-                ]));
+                ]))
             }
-            Err(error) => return Err(x11_signal(error)),
-        }
+            Err(error) => Err(x11_signal(error)),
+        },
+        None => x_optional_display_query_error_eval(eval, "x-server-version", args),
     }
-    x_optional_display_query_error_eval(eval, "x-server-version", args)
 }
 
 /// Context-aware variant of `x-server-max-request-size`.
@@ -4040,13 +4115,16 @@ pub fn builtin_x_server_max_request_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    // GNU NS has no equivalent and returns nil (`src/nsfns.m:1944-1954`).
-    if cfg!(target_os = "macos")
-        && gui_x_query_target_eval(eval, "x-server-max-request-size", args)?
-    {
-        return Ok(Value::NIL);
+    match resolve_window_server_backend(eval, "x-server-max-request-size", args)? {
+        // GNU NS has no equivalent and returns nil (`src/nsfns.m:1944-1954`).
+        #[cfg(target_os = "macos")]
+        Some(WindowServerBackend::MacOsNs) => Ok(Value::NIL),
+        #[cfg(not(target_os = "macos"))]
+        Some(WindowServerBackend::X11 { .. }) => {
+            x_optional_display_query_error_eval(eval, "x-server-max-request-size", args)
+        }
+        None => x_optional_display_query_error_eval(eval, "x-server-max-request-size", args),
     }
-    x_optional_display_query_error_eval(eval, "x-server-max-request-size", args)
 }
 
 /// Context-aware variant of `x-display-grayscale-p`.
@@ -4137,16 +4215,7 @@ pub fn builtin_x_display_monitor_attributes_list(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    expect_max_args("x-display-monitor-attributes-list", args, 1)?;
-    let can_query_gui = match args.first() {
-        None => true,
-        Some(v) if v.is_nil() => true,
-        Some(v) => live_frame_designator_p(eval, v) || terminal_designator_p(v),
-    };
-    if can_query_gui
-        && display_window_system_symbol_eval(eval, args.first())?
-            .is_some_and(gui_window_system_active_value)
-    {
+    if resolve_gui_x_query_target_eval(eval, "x-display-monitor-attributes-list", args)?.is_some() {
         return builtin_neomacs_display_monitor_attributes_list(eval, args);
     }
     x_optional_display_query_error_eval(eval, "x-display-monitor-attributes-list", args)
@@ -4224,19 +4293,16 @@ pub fn builtin_x_server_vendor(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    #[cfg(target_os = "macos")]
-    if gui_x_query_target_eval(eval, "x-server-vendor", args)? {
-        return Ok(Value::string(ns_server::VENDOR));
+    match resolve_window_server_backend(eval, "x-server-vendor", args)? {
+        #[cfg(target_os = "macos")]
+        Some(WindowServerBackend::MacOsNs) => Ok(Value::string(ns_server::VENDOR)),
+        #[cfg(not(target_os = "macos"))]
+        Some(WindowServerBackend::X11 { display }) => match x11_compat::server_info(&display) {
+            Ok(info) => Ok(Value::string(info.vendor)),
+            Err(error) => Err(x11_signal(error)),
+        },
+        None => x_optional_display_query_error_eval(eval, "x-server-vendor", args),
     }
-    if gui_x_query_target_eval(eval, "x-server-vendor", &args)?
-        && let Some(display) = gui_x_display_for_frame(eval, args.first())
-    {
-        match x11_compat::server_info(&display) {
-            Ok(info) => return Ok(Value::string(info.vendor)),
-            Err(error) => return Err(x11_signal(error)),
-        }
-    }
-    x_optional_display_query_error_eval(eval, "x-server-vendor", args)
 }
 
 /// Context-aware variant of `x-display-set-last-user-time`.
