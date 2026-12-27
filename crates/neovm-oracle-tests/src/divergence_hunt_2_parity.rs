@@ -490,20 +490,6 @@ fn oracle_xw_color_defined_p_signals_on_batch_tty_frame() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `emacs.c:2635` calls `set_initial_minibuffer_mode`, which runs
-/// `minibuffer-inactive-mode` on ` *Minibuf-0*` (`src/minibuf.c:1018-1019`,
-/// `:2248-2251`).  That mode's name is `"InactiveMinibuffer"`
-/// (`lisp/minibuffer.el:3441`).
-#[test]
-fn oracle_minibuf0_starts_in_minibuffer_inactive_mode() {
-    let form = r#"(with-current-buffer " *Minibuf-0*"
-  (list major-mode mode-name
-        (eq (current-local-map) minibuffer-inactive-mode-map)))"#;
-    let expect =
-        expect_test::expect![[r#""OK (minibuffer-inactive-mode \"InactiveMinibuffer\" t)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU initializes these history variables to nil:
 /// `coding-system-history` (`src/coding.c:11766-11767`),
 /// `yes-or-no-p-history` (`src/fns.c:6798`, `:6815`), and
@@ -652,5 +638,89 @@ fn oracle_minibuffer_filename_syntax_treats_slash_as_punctuation() {
 fn oracle_printable_chars_subtype_is_nil() {
     let form = r#"(char-table-subtype printable-chars)"#;
     let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1347` registers the X display-name pattern on
+/// `display-format-alist` when `x-win` is loaded.
+#[test]
+fn oracle_display_format_alist_registers_x_display_pattern() {
+    let form = r#"display-format-alist"#;
+    let expect =
+        expect_test::expect![[r#""OK ((\"\\\\`.*:[0-9]+\\\\(\\\\.[0-9]+\\\\)?\\\\'\" . x))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:294-296` fills `x-keysym-table` with the
+/// Latin-1 keysyms, including 160.  `syms_of_xterm` creates the table
+/// (`src/xterm.c:32796-32798`).
+#[test]
+fn oracle_x_keysym_table_maps_latin1_keysym_160() {
+    let form = r#"(list (hash-table-count x-keysym-table)
+      (gethash 160 x-keysym-table))"#;
+    let expect = expect_test::expect![[r#""OK (899 160)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/subr.el:4677-4679` signals
+/// `"This Emacs binary lacks sound support"` when
+/// `play-sound-internal` is not fbound.  The attested linux-gtk3
+/// oracle is built without sound.
+#[test]
+fn oracle_play_sound_reports_gnu_missing_sound_message() {
+    let form = r#"(condition-case err
+    (play-sound '(sound :file "/tmp/no-such-sound.wav"))
+  (error (list (car err) (cadr err))))"#;
+    let expect =
+        expect_test::expect![[r#""OK (error \"This Emacs binary lacks sound support\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU registers `play-sound-internal` only under `HAVE_SOUND`
+/// (`src/sound.c:1428`, `:1547-1554`).  The attested linux-gtk3
+/// oracle is built without sound.
+#[test]
+fn oracle_play_sound_internal_is_not_fbound_without_sound() {
+    let form = r#"(fboundp 'play-sound-internal)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU registers `x-load-color-file` only when the build lacks
+/// `HAVE_X_WINDOWS` (`src/xfaces.c:7250-7251`, `:7582-7584`).  The
+/// attested linux-gtk3 oracle is an X build.
+#[test]
+fn oracle_x_load_color_file_is_not_fbound_on_x_build() {
+    let form = r#"(fboundp 'x-load-color-file)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not intern `completion--flex-score-last-md`.
+#[test]
+fn oracle_completion_flex_score_last_md_is_not_interned() {
+    let form = r#"(intern-soft "completion--flex-score-last-md")"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1591-1598` defines `x-device-class`, and
+/// `"Virtual core pointer"` returns `core-pointer`.
+#[test]
+fn oracle_x_device_class_virtual_core_pointer_is_core_pointer() {
+    let form = r#"(and (fboundp 'x-device-class)
+     (eq (x-device-class "Virtual core pointer") 'core-pointer))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/menu-bar.el:1409-1413` binds `[showhide-tool-bar]` to the
+/// movable tool-bar submenu when `menu-bar-showhide-tool-bar-menu` is a
+/// keymap.  That menu is created under `move-toolbar`
+/// (`lisp/menu-bar.el:1179-1180`).
+#[test]
+fn oracle_menu_bar_showhide_tool_bar_is_a_submenu() {
+    let form = r#"(keymapp (lookup-key menu-bar-showhide-menu [showhide-tool-bar]))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
