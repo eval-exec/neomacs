@@ -3072,6 +3072,116 @@ fn only_an_interactive_window_system_start_may_change_directory() {
 }
 
 #[test]
+fn invocation_directory_resolves_relative_and_empty_path_entries_against_launch_dir() {
+    use super::super::resolve_invocation_dir_from_path;
+    use std::path::Path;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let launch_dir = temp.path().to_path_buf();
+    let bin_dir = launch_dir.join("bin");
+    let sub_dir = launch_dir.join("sub");
+    std::fs::create_dir_all(&bin_dir).expect("create bin");
+    std::fs::create_dir_all(&sub_dir).expect("create sub");
+    std::fs::write(bin_dir.join("neomacs-bin"), b"").expect("create bin executable");
+    std::fs::write(launch_dir.join("neomacs-root"), b"").expect("create root executable");
+
+    let relative_path =
+        std::env::join_paths([Path::new("bin"), Path::new("/nonexistent")]).expect("join PATH");
+    assert_eq!(
+        resolve_invocation_dir_from_path("neomacs-bin", &relative_path, Some(&launch_dir)),
+        Some(bin_dir.clone())
+    );
+
+    let dotdot_path = std::env::join_paths([Path::new("sub/../bin")]).expect("join PATH");
+    assert_eq!(
+        resolve_invocation_dir_from_path("neomacs-bin", &dotdot_path, Some(&launch_dir)),
+        Some(launch_dir.join("sub/../bin"))
+    );
+
+    // Preserving `..` in relative PATH entries keeps symlink traversal intact:
+    // `link -> target/child`, `PATH=link/../alt-bin` resolves to `target/alt-bin`.
+    #[cfg(unix)]
+    {
+        let target_alt_bin = launch_dir.join("target/alt-bin");
+        let target_child = launch_dir.join("target/child");
+        std::fs::create_dir_all(&target_alt_bin).expect("create target/alt-bin");
+        std::fs::create_dir_all(&target_child).expect("create target/child");
+        std::fs::write(target_alt_bin.join("neomacs-symlinked"), b"")
+            .expect("create symlinked target executable");
+        std::os::unix::fs::symlink(&target_child, launch_dir.join("link")).expect("create symlink");
+
+        let symlink_path = std::env::join_paths([Path::new("link/../alt-bin")]).expect("join PATH");
+        let resolved =
+            resolve_invocation_dir_from_path("neomacs-symlinked", &symlink_path, Some(&launch_dir))
+                .expect("resolve symlinked relative PATH");
+        assert!(resolved.join("neomacs-symlinked").is_file());
+    }
+
+    // An empty PATH entry denotes the launch directory itself (POSIX).
+    let empty_entry_path =
+        std::env::join_paths([Path::new(""), Path::new("/nonexistent")]).expect("join PATH");
+    assert_eq!(
+        resolve_invocation_dir_from_path("neomacs-root", &empty_entry_path, Some(&launch_dir)),
+        Some(launch_dir)
+    );
+
+    // When no launch directory pathname is available, relative and empty PATH
+    // entries are skipped instead of being resolved against `/`, while absolute
+    // PATH entries still resolve.
+    let mixed_path = std::env::join_paths([Path::new(""), Path::new("bin"), bin_dir.as_path()])
+        .expect("join PATH");
+    assert_eq!(
+        resolve_invocation_dir_from_path("neomacs-bin", &mixed_path, None),
+        Some(bin_dir)
+    );
+    assert_eq!(
+        resolve_invocation_dir_from_path("neomacs-bin", &relative_path, None),
+        None
+    );
+}
+
+#[test]
+fn relative_startup_overrides_absolutize_or_refuse_home_switch_without_base() {
+    use super::super::platform_startup::resolve_relative_override;
+    use std::path::Path;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base = temp.path();
+    let abs_dump = base.join("neomacs.pdump");
+    assert_eq!(resolve_relative_override(&abs_dump, None), Ok(abs_dump));
+    assert_eq!(
+        resolve_relative_override(Path::new("runtime"), Some(base)),
+        Ok(base.join("runtime"))
+    );
+    assert_eq!(
+        resolve_relative_override(Path::new("./neomacs.pdump"), None),
+        Err(())
+    );
+
+    // Preserving `..` keeps symlink traversal semantics intact: if `work/link`
+    // points to `target/child`, `link/../neomacs.pdump` must open
+    // `target/neomacs.pdump`, not `work/neomacs.pdump`.
+    #[cfg(unix)]
+    {
+        let work = base.join("work");
+        let target = base.join("target");
+        let target_child = target.join("child");
+        std::fs::create_dir_all(&work).expect("create work");
+        std::fs::create_dir_all(&target_child).expect("create target/child");
+        let target_dump = target.join("neomacs.pdump");
+        std::fs::write(&target_dump, b"target-dump").expect("write target dump");
+        std::os::unix::fs::symlink(&target_child, work.join("link")).expect("create symlink");
+
+        let resolved = resolve_relative_override(Path::new("link/../neomacs.pdump"), Some(&work))
+            .expect("resolve relative override");
+        assert_eq!(
+            std::fs::read(&resolved).expect("read resolved symlink-traversed dump"),
+            b"target-dump"
+        );
+    }
+}
+
+#[test]
 fn parse_startup_options_accepts_gnu_temacs_modes() {
     let startup = parse_startup_options([
         "neomacs-temacs".to_string(),
