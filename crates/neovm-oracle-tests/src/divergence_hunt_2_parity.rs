@@ -196,3 +196,91 @@ fn oracle_special_event_map_binds_iconify_and_make_frame_visible() {
     let expect = expect_test::expect![[r#""OK (ignore ignore)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `system-configuration-features` is `EMACS_CONFIG_FEATURES`
+/// (`src/emacs.c:3526-3533`, `configure.ac:7677-7678`).  The attested
+/// linux-gtk3 oracle reports the GTK3/Cairo/X11 feature set.
+#[test]
+fn oracle_system_configuration_features_lists_gtk3_cairo_and_x11() {
+    let form = r#"system-configuration-features"#;
+    let expect = expect_test::expect![[
+        r#""OK \"CAIRO DBUS FREETYPE GIF GLIB GMP GNUTLS GSETTINGS HARFBUZZ JPEG LCMS2 LIBXML2 MODULES NOTIFY INOTIFY PDUMPER PNG RSVG SECCOMP SQLITE3 THREADS TIFF TOOLKIT_SCROLL_BARS TREE_SITTER WEBP X11 XDBE XIM XINERAMA XINPUT2 XPM XRANDR GTK3 ZLIB\"""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU provides `font-render-setting` (`src/xsettings.c:1407`),
+/// `move-toolbar` (`src/frame.c:7891`), and `xinput2` (`src/xfns.c:10520`)
+/// on this attested build.
+#[test]
+fn oracle_batch_featurep_reports_font_render_move_toolbar_and_xinput2() {
+    let form =
+        r#"(list (featurep 'font-render-setting) (featurep 'move-toolbar) (featurep 'xinput2))"#;
+    let expect = expect_test::expect![[r#""OK (t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:39`, `:60`, and `:92` define `x-dnd-test-function`,
+/// `x-dnd-types-alist`, and `x-dnd-known-types`.  `lisp/loadup.el:304-309`
+/// loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_variables_are_bound_at_startup() {
+    let form = r#"(list (boundp 'x-dnd-known-types)
+      (boundp 'x-dnd-types-alist)
+      (boundp 'x-dnd-test-function))"#;
+    let expect = expect_test::expect![[r#""OK (t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/xfns.c:10542-10548` defines `gtk-version-string` and
+/// `:10555-10563` defines `cairo-version-string` on a GTK/Cairo build.
+#[test]
+fn oracle_gtk_and_cairo_version_strings_are_bound() {
+    let form = r#"(list (boundp 'gtk-version-string)
+      (boundp 'cairo-version-string)
+      (and (boundp 'gtk-version-string) (stringp gtk-version-string))
+      (and (boundp 'cairo-version-string) (stringp cairo-version-string)))"#;
+    let expect = expect_test::expect![[r#""OK (t t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `charset-after` (`src/charset.c:2071-2085`) returns the charset of
+/// the character at POS.  Inserting raw byte 173 into a multibyte buffer
+/// yields an eight-bit character.
+#[test]
+fn oracle_charset_after_raw_byte_is_eight_bit() {
+    let form = r#"(with-temp-buffer
+      (insert (unibyte-string 173))
+      (list (charset-after 1) (char-after 1)))"#;
+    let expect = expect_test::expect![[r#""OK (eight-bit 4194221)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1570` binds `[preedit-text]` in
+/// `special-event-map` to `x-preedit-text`.
+#[test]
+fn oracle_special_event_map_binds_preedit_text() {
+    let form = r#"(lookup-key special-event-map [preedit-text])"#;
+    let expect = expect_test::expect![[r#""OK x-preedit-text""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/keyboard.c:14572-14573` binds `[save-session]` in
+/// `special-event-map` to `handle-save-session`.
+#[test]
+fn oracle_special_event_map_binds_save_session() {
+    let form = r#"(lookup-key special-event-map [save-session])"#;
+    let expect = expect_test::expect![[r#""OK handle-save-session""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1741` sets `x-dnd-wheel-function` to
+/// `x-dnd-note-wheel-movement`.  The C variable starts as nil
+/// (`src/xterm.c:32880-32887`).
+#[test]
+fn oracle_x_dnd_wheel_function_is_set_at_startup() {
+    let form = r#"(list (boundp 'x-dnd-wheel-function)
+      (and (boundp 'x-dnd-wheel-function) (functionp x-dnd-wheel-function)))"#;
+    let expect = expect_test::expect![[r#""OK (t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
