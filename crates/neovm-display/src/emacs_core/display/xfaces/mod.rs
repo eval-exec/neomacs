@@ -789,6 +789,12 @@ const GNU_BOOTSTRAP_LISP_FACES: &[GnuBootstrapLispFaceId] = &[
     GnuBootstrapLispFaceId::Tooltip,
 ];
 
+const _: () = assert!(
+    GNU_BOOTSTRAP_LISP_FACES.len()
+        == neovm_eval::emacs_core::eval::data::face_registry::FIRST_DYNAMIC_FACE_ID as usize,
+    "GNU_BOOTSTRAP_LISP_FACES.len() must equal FIRST_DYNAMIC_FACE_ID"
+);
+
 impl GnuBootstrapLispFaceId {
     fn from_name(name: &str) -> Option<Self> {
         // `name.parse()` (strum `FromStr`) is a linear scan over all ~183

@@ -12,8 +12,8 @@ use neovm_value::value::Value;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) const FIRST_DYNAMIC_FACE_ID: i64 = if cfg!(target_os = "macos") {
+#[doc(hidden)]
+pub const FIRST_DYNAMIC_FACE_ID: i64 = if cfg!(target_os = "macos") {
     // GNU's NS build preloads one more face, `ns-working-text-face'.
     187
 } else {

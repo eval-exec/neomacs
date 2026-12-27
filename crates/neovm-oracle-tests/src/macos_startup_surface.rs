@@ -108,6 +108,7 @@ fn oracle_macos_move_file_to_trash_on_a_temporary_volume() {
                   (mount (expand-file-name "m" base)))
              (unwind-protect
                  (progn
+                   (make-directory mount t)
                    (unless (and (eq 0 (call-process "hdiutil" nil nil nil "create" "-quiet"
                                                     "-size" "4m" "-fs" "HFS+"
                                                     "-volname" "neo-trash" image))
@@ -124,21 +125,27 @@ fn oracle_macos_move_file_to_trash_on_a_temporary_volume() {
                      (make-directory "ro")
                      (write-region "x" nil "ro/f" nil 0)
                      (set-file-modes "ro" #o500)
-                     (list
-                      (system-move-file-to-trash "a b \u00e9.txt")
-                      (system-move-file-to-trash "d/")
-                      (system-move-file-to-trash "link")
-                      (delete-file "dangling" t)
-                      (condition-case e (system-move-file-to-trash "ro/f")
-                        (file-error (cadr e)))
-                      (condition-case e (system-move-file-to-trash "missing")
-                        (file-error (cadr e)))
-                      (directory-files "." nil "\\`[^.]"))))
+                     (let ((trash (format ".Trashes/%d" (user-uid))))
+                       (list
+                        (system-move-file-to-trash "a b \u00e9.txt")
+                        (system-move-file-to-trash "d/")
+                        (system-move-file-to-trash "link")
+                        (delete-file "dangling" t)
+                        (condition-case e (system-move-file-to-trash "ro/f")
+                          (file-error (cadr e)))
+                        (condition-case e (system-move-file-to-trash "missing")
+                          (file-error (cadr e)))
+                        (directory-files "." nil "\\`[^.]")
+                        (sort (mapcar #'ucs-normalize-NFC-string
+                                      (directory-files trash nil "\\`[^.]"))
+                              #'string<)
+                        (file-directory-p (expand-file-name "d/e" trash))
+                        (file-symlink-p (expand-file-name "link" trash))))))
                (call-process "hdiutil" nil nil nil "detach" "-quiet" "-force" mount)
                (delete-directory base t)))"#,
         &[("NEOVM_TRASH_TEST_OWN_PROCESS", "1")],
         expect![[
-            r#""OK (nil nil nil nil \"Removing old name\" \"Removing old name\" (\"ro\" \"target\"))""#
+            r#""OK (nil nil nil nil \"Removing old name\" \"Removing old name\" (\"ro\" \"target\") (\"a b é.txt\" \"d\" \"dangling\" \"link\") t \"target\")""#
         ]],
     );
 }

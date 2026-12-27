@@ -23,6 +23,18 @@ std::cfg_select! {
     }
 }
 
+/// Strongly-typed error from platform Trash operations.
+///
+/// Keeps mapped POSIX errnos distinct from unmapped OS/Foundation descriptions
+/// so the Lisp boundary never silently collapses a descriptive platform error
+/// into generic `EIO`.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum TrashError {
+    Posix(crate::emacs_core::errno::Errno),
+    Foundation { message: String },
+}
+
 std::cfg_select! {
     target_os = "macos" => {
         mod apple_trash;

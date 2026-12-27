@@ -3232,6 +3232,17 @@ pub(crate) fn builtin_delete_directory_internal(eval: &mut Context, args: &[Valu
     Ok(Value::NIL)
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn signal_trash_error(err: sys::TrashError, action: &str, path: Value) -> Flow {
+    match err {
+        sys::TrashError::Posix(errno) => get_file_errno_data_from_errno(errno, action, vec![path]),
+        sys::TrashError::Foundation { message } => signal(
+            LispCondition::FileError,
+            vec![Value::string(action), Value::string(message), path],
+        ),
+    }
+}
+
 /// `(system-move-file-to-trash FILENAME)`, GNU `src/nsfns.m:2574-2608`.
 #[cfg(target_os = "macos")]
 pub(crate) fn builtin_system_move_file_to_trash(eval: &mut Context, args: &[Value]) -> EvalResult {
@@ -3250,9 +3261,8 @@ pub(crate) fn builtin_system_move_file_to_trash(eval: &mut Context, args: &[Valu
             let path = lisp_file_name_to_path_buf(&expect_lisp_filename_string_strict(
                 &expanded_filename,
             )?);
-            sys::move_to_trash(&path).map_err(|err| {
-                signal_file_action_error_value(err, "Removing old name", expanded_filename)
-            })?;
+            sys::move_to_trash(&path)
+                .map_err(|err| signal_trash_error(err, "Removing old name", expanded_filename))?;
             Ok(Value::NIL)
         }
     }
@@ -8359,6 +8369,86 @@ mod auto_save_failure_time_tests {
             Some(1_061)
         );
         assert_eq!(auto_save_failure_time_after_attempt(50, 10), None);
+    }
+}
+
+#[cfg(test)]
+mod trash_error_tests {
+    use super::signal_trash_error;
+    use super::sys::TrashError;
+    use crate::emacs_core::errno::Errno;
+    use neovm_value::error::FlowRef;
+    use neovm_value::tagged::gc::{
+        TaggedHeap, clear_tagged_heap_if_installed, install_tagged_heap_root_refusing_foreign,
+    };
+    use neovm_value::value::Value;
+    use std::ptr::NonNull;
+
+    struct ScopedTestHeap(Box<TaggedHeap>);
+
+    impl ScopedTestHeap {
+        fn new() -> Self {
+            let mut heap = Box::new(TaggedHeap::new());
+            let ptr = NonNull::from(&mut *heap);
+            // SAFETY: this test thread owns `heap` until `Drop`, which clears
+            // the TLS slot before `heap` is freed.
+            unsafe { install_tagged_heap_root_refusing_foreign(ptr) };
+            Self(heap)
+        }
+    }
+
+    impl Drop for ScopedTestHeap {
+        fn drop(&mut self) {
+            // SAFETY: pairs with `install_tagged_heap_root_refusing_foreign` above.
+            unsafe { clear_tagged_heap_if_installed(&self.0) };
+        }
+    }
+
+    #[test]
+    fn trash_error_preserves_posix_classes_and_foundation_messages() {
+        let _heap = ScopedTestHeap::new();
+        let path = Value::string("/tmp/sample");
+
+        let missing_flow = signal_trash_error(
+            TrashError::Posix(Errno::new(libc::ENOENT)),
+            "Removing old name",
+            path,
+        );
+        let FlowRef::Signal(missing) = missing_flow.kind() else {
+            panic!("expected signal for ENOENT");
+        };
+        assert_eq!(missing.symbol_name(), "file-missing");
+        assert_eq!(missing.data[0].as_utf8_str(), Some("Removing old name"));
+        assert_eq!(missing.data[2].as_utf8_str(), Some("/tmp/sample"));
+
+        let denied_flow = signal_trash_error(
+            TrashError::Posix(Errno::new(libc::EACCES)),
+            "Removing old name",
+            path,
+        );
+        let FlowRef::Signal(denied) = denied_flow.kind() else {
+            panic!("expected signal for EACCES");
+        };
+        assert_eq!(denied.symbol_name(), "permission-denied");
+        assert_eq!(denied.data[0].as_utf8_str(), Some("Removing old name"));
+
+        let foundation_flow = signal_trash_error(
+            TrashError::Foundation {
+                message: "The volume does not support Trash.".to_owned(),
+            },
+            "Removing old name",
+            path,
+        );
+        let FlowRef::Signal(foundation) = foundation_flow.kind() else {
+            panic!("expected signal for Foundation error");
+        };
+        assert_eq!(foundation.symbol_name(), "file-error");
+        assert_eq!(foundation.data[0].as_utf8_str(), Some("Removing old name"));
+        assert_eq!(
+            foundation.data[1].as_utf8_str(),
+            Some("The volume does not support Trash.")
+        );
+        assert_eq!(foundation.data[2].as_utf8_str(), Some("/tmp/sample"));
     }
 }
 
