@@ -579,3 +579,78 @@ fn oracle_locate_dominating_stop_dir_regexp_default() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `lisp/files.el:3509` defines
+/// `set-auto-mode--find-matching-alist-entry`.
+#[test]
+fn oracle_set_auto_mode_find_matching_alist_entry_is_fbound() {
+    let form = r#"(fboundp 'set-auto-mode--find-matching-alist-entry)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU binds `inhibit-try-cursor-movement` only under `GLYPH_DEBUG`
+/// (`src/xdisp.c:39107-39119`).  The attested production oracle leaves
+/// it unbound.
+#[test]
+fn oracle_inhibit_try_cursor_movement_is_unbound_without_glyph_debug() {
+    let form = r#"(boundp 'inhibit-try-cursor-movement)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/treesit.el:5798` defines `treesit-auto-install-grammar`,
+/// but batch `-Q` does not load `treesit`, so the variable stays unbound.
+#[test]
+fn oracle_treesit_auto_install_grammar_is_unbound_at_batch_startup() {
+    let form = r#"(boundp 'treesit-auto-install-grammar)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `--no-site-lisp` is a C command-line flag (`src/emacs.c:316`,
+/// `:2035`), not a Lisp variable.
+#[test]
+fn oracle_no_site_lisp_is_not_interned() {
+    let form = r#"(intern-soft "no-site-lisp")"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `build_details` is a C variable (`src/emacs.c:224`, `:2037-2038`),
+/// not a Lisp variable.
+#[test]
+fn oracle_build_details_is_not_interned() {
+    let form = r#"(intern-soft "build-details")"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `syms_of_character` creates `char-width-table` with a nil subtype
+/// (`src/character.c:1112-1115`).
+#[test]
+fn oracle_char_width_table_subtype_is_nil() {
+    let form = r#"(char-table-subtype char-width-table)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/minibuffer.el:3986-3998` builds
+/// `minibuffer-local-filename-syntax` from `make-syntax-table`, then
+/// turns punctuation into symbols and makes `/`, `:`, and `\` punctuation.
+#[test]
+fn oracle_minibuffer_filename_syntax_treats_slash_as_punctuation() {
+    let form = r#"(with-syntax-table minibuffer-local-filename-syntax
+  (mapcar #'char-syntax '(?/ ?: ?\\ ?. ?a ?-)))"#;
+    let expect = expect_test::expect![[r#""OK (46 46 46 95 119 95)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `syms_of_character` creates `printable-chars` with a nil subtype
+/// (`src/character.c:1128-1131`).
+#[test]
+fn oracle_printable_chars_subtype_is_nil() {
+    let form = r#"(char-table-subtype printable-chars)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
