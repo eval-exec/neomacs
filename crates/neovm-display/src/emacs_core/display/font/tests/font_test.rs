@@ -5060,6 +5060,82 @@ fn font_get_returns_the_driver_capability_for_opened_fonts() {
 }
 
 #[test]
+fn font_get_combining_capability_matches_gnu_driver_contract() {
+    use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
+    use neovm_value::tagged::header::{FontObjectData, FontObjectMetrics};
+    use std::num::NonZeroU32;
+
+    crate::test_utils::init_test_tracing();
+    let make_opened = |backend: FontBackendKind| {
+        let fields = vec![
+            Value::keyword("font-object"),
+            Value::keyword("family"),
+            Value::symbol("TestFamily"),
+            Value::keyword("size"),
+            Value::fixnum(14),
+        ];
+        let identity = ResolvedFontIdentity::from_platform_file_with_variations(
+            backend,
+            "/tmp/test-combining-capability.ttf",
+            0,
+            None,
+            Vec::new(),
+        );
+        Value::make_font(FontObjectData::new(
+            fields.into(),
+            FontObjectMetrics {
+                pixel_size: 14,
+                height: 16,
+                max_width: 8,
+                ascent: 12,
+                descent: 4,
+                space_width: 8,
+                average_width: 8,
+            },
+            NonZeroU32::new(14).unwrap(),
+            None,
+            identity,
+        ))
+    };
+
+    // GNU `src/font.c:4265-4269`, `src/hbfont.c:609-612`, `src/w32uniscribe.c:1621`:
+    // Linux (`ftcrhb`) and Windows (`harfbuzz`) report `t`; macOS (`mac-ct`) reports `nil`.
+    assert_eq!(
+        font_get(&[
+            make_opened(FontBackendKind::Fontconfig),
+            Value::keyword("combining-capability")
+        ])
+        .unwrap(),
+        Value::T,
+        "Linux ftcrhb font objects must advertise :combining-capability t"
+    );
+    assert_eq!(
+        font_get(&[
+            make_opened(FontBackendKind::DirectWrite),
+            Value::keyword("combining-capability")
+        ])
+        .unwrap(),
+        Value::T,
+        "Windows harfbuzz font objects must advertise :combining-capability t"
+    );
+    assert_eq!(
+        font_get(&[
+            make_opened(FontBackendKind::CoreText),
+            Value::keyword("combining-capability")
+        ])
+        .unwrap(),
+        Value::NIL,
+        "macOS mac-ct font objects must advertise :combining-capability nil"
+    );
+    let spec = font_spec(&[Value::keyword("family"), Value::string("TestFamily")]).unwrap();
+    assert_eq!(
+        font_get(&[spec, Value::keyword("combining-capability")]).unwrap(),
+        Value::NIL,
+        "font-specs must not synthesize :combining-capability"
+    );
+}
+
+#[test]
 fn find_font_named_langsys_request_neither_errors_nor_crashes() {
     crate::test_utils::init_test_tracing();
     // GNU Emacs 31.1 segfaults when find-font/list-fonts reaches

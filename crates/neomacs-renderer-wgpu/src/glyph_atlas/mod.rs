@@ -193,6 +193,22 @@ impl ComposedGlyphKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ResolvedGlyphStreamIdentity(u64);
 
+/// Effective logical pixel size for rasterizing one layout-resolved font.
+///
+/// Layout shapes clusters and measures characters at `font.pixel_size` (which
+/// incorporates `face-font-rescale-alist` and fontset `:size` overrides); the
+/// GPU atlas must rasterize at that exact realized size rather than the face's
+/// unrescaled request size. Synthetic test records with `pixel_size <= 0.0`
+/// retain the caller's fallback face size.
+#[inline]
+fn resolved_font_raster_px(font: &ResolvedFont, fallback_px: f32) -> f32 {
+    if font.pixel_size.is_finite() && font.pixel_size > 0.0 {
+        font.pixel_size
+    } else {
+        fallback_px
+    }
+}
+
 pub fn resolved_glyph_stream_identity(glyphs: &[ResolvedGlyph]) -> ResolvedGlyphStreamIdentity {
     let mut hasher = DefaultHasher::new();
     glyphs.len().hash(&mut hasher);
@@ -1614,6 +1630,10 @@ impl WgpuGlyphAtlas {
         let weight = resolved_font.weight;
         let published_space_advance = resolved_font.space_advance_px;
         let published_glyph_advance = resolved_font.glyph_advance;
+        let resolved_px = resolved_font_raster_px(
+            resolved_font,
+            effective_font_size(Some(face.font_size), self.default_font_size),
+        );
         let font_id = self.local_fontdb_id_for(resolved_font_id)?;
         // Use the exact font instance `render_cache_key_image` will rasterize
         // (same id + weight), so the glyph id is guaranteed to belong to it.
@@ -1622,13 +1642,12 @@ impl WgpuGlyphAtlas {
         let glyph_id = swash.charmap().map(c);
         if glyph_id == 0 {
             if c.is_ascii() {
-                let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
                 let advance_width =
                     if published_space_advance.is_finite() && published_space_advance > 0.0 {
                         published_space_advance
                     } else {
                         published_glyph_advance
-                            .resolve(swash.glyph_metrics(&[]).scale(font_size).advance_width(0))
+                            .resolve(swash.glyph_metrics(&[]).scale(resolved_px).advance_width(0))
                     };
                 return Some(SingleCharGlyph::MissingPrimaryAscii { advance_width });
             }
@@ -1638,10 +1657,9 @@ impl WgpuGlyphAtlas {
         // contract). The main text path positions glyphs from the layout, but
         // the atlas advance feeds the ui-overlay width path (ui_overlays.rs), so
         // fill it from the font's own hmetrics rather than leaving it zero.
-        let font_size = effective_font_size(Some(face.font_size), self.default_font_size);
         let x_advance = swash
             .glyph_metrics(&[])
-            .scale(font_size)
+            .scale(resolved_px)
             .advance_width(glyph_id);
         Some(SingleCharGlyph::Resolved(ResolvedGlyph {
             resolved_font_id,
@@ -2789,6 +2807,7 @@ impl WgpuGlyphAtlas {
                 };
                 match &font.replay {
                     FontReplay::Swash { .. } => {
+                        let resolved_px = resolved_font_raster_px(&font, font_size);
                         let font_id = self
                             .local_fontdb_id_for(glyph.resolved_font_id)
                             .ok_or(GlyphAtlasError::RasterizeFailed)?;
@@ -2798,7 +2817,7 @@ impl WgpuGlyphAtlas {
                                 .glyph_id
                                 .as_u16()
                                 .ok_or(GlyphAtlasError::RasterizeFailed)?,
-                            font_size_bits: (font_size * scale).to_bits(),
+                            font_size_bits: (resolved_px * scale).to_bits(),
                             x_bin,
                             y_bin,
                             font_weight: fontdb::Weight(font.weight),
@@ -2813,7 +2832,7 @@ impl WgpuGlyphAtlas {
                         let image = self.glyph_image(
                             cache_key,
                             face,
-                            font_size,
+                            resolved_px,
                             enable_subpixel,
                             Some(glyph.resolved_font_id),
                         )?;

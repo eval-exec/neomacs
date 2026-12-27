@@ -725,16 +725,40 @@ pub(super) fn capture_string_composition_rules(
     )
 }
 
+/// Whether automatic composition is eligible to run in a buffer given its
+/// effective `auto-composition-mode` and `auto-composition-function` values.
+///
+/// Mirrors GNU `inhibit_auto_composition` + `autocmp_chars`
+/// (`src/composite.c:979, 1008-1022, 1089-1107`): any non-nil
+/// `auto-composition-function` (default `auto-compose-chars`, wrapper symbol,
+/// advised function, or closure) participates when `auto-composition-mode` is
+/// non-nil.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AutoCompositionPolicy {
+    Disabled,
+    Active,
+}
+
+impl AutoCompositionPolicy {
+    pub(crate) fn from_vars(mode: Option<Value>, function: Option<Value>) -> Self {
+        if mode.is_some_and(|value| !value.is_nil())
+            && function.is_some_and(|value| !value.is_nil())
+        {
+            Self::Active
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
 pub(super) fn active_composition_table(
     mode: Option<Value>,
     function: Option<Value>,
     buffer: &Buffer,
     vars: VariableView<'_>,
-    symbol_mode: SymbolMode,
+    _symbol_mode: SymbolMode,
 ) -> Option<Value> {
-    if mode.is_none_or(Value::is_nil)
-        || !function.is_some_and(|value| value.is_symbol_named("auto-compose-chars", symbol_mode))
-    {
+    if AutoCompositionPolicy::from_vars(mode, function) != AutoCompositionPolicy::Active {
         return None;
     }
     // GNU composite.c reads Vcomposition_function_table (1105-1189) while

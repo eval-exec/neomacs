@@ -1870,6 +1870,60 @@ pub(crate) fn notdef_shortcut_eligible_char(ch: char) -> bool {
 /// size actually handed to the shaper alongside the produced glyphs so cluster
 /// publication cannot drift from the shaped advances (for instance when a
 /// bitmap primary falls back to outline shaping at `selection.font_size()`).
+/// Direction operand passed to `font-shape-gstring` (GNU `hbfont_shape`,
+/// `src/hbfont.c:442-454`): explicit `L2R` / `R2L` overrides character-based
+/// inference; `nil` (or any unrecognized value) lets the shaper infer direction
+/// from the run's characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GstringShapeDirection {
+    Ltr,
+    Rtl,
+    Auto,
+}
+
+impl GstringShapeDirection {
+    fn from_lisp(direction: neovm_core::Value) -> Self {
+        match direction.as_symbol_name(neovm_core::tagged::SymbolMode::Positioned) {
+            Some("L2R") => Self::Ltr,
+            Some("R2L") => Self::Rtl,
+            _ => Self::Auto,
+        }
+    }
+
+    fn is_rtl(self, text: &str) -> bool {
+        match self {
+            Self::Ltr => false,
+            Self::Rtl => true,
+            Self::Auto => gstring_text_is_rtl(text),
+        }
+    }
+}
+
+/// Unshaped integer glyph extents stored in GNU `lglyph` slots 4..=8
+/// (`LGLYPH_WIDTH`, `LGLYPH_LBEARING`, `LGLYPH_RBEARING`, `LGLYPH_ASCENT`,
+/// `LGLYPH_DESCENT`; `src/hbfont.c:588-593`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShapedGlyphExtents {
+    width: i64,
+    lbearing: i64,
+    rbearing: i64,
+    ascent: i64,
+    descent: i64,
+}
+
+impl ShapedGlyphExtents {
+    fn fallback(advance_px: f32) -> Self {
+        let width = advance_px.round() as i64;
+        Self {
+            width,
+            lbearing: 0,
+            rbearing: width.max(0),
+            ascent: 0,
+            descent: 0,
+        }
+    }
+}
+
 struct ShapedRealizedRun {
     glyphs: Vec<ShapedGlyph>,
     shaped_px: f32,
@@ -1890,7 +1944,7 @@ impl FontMetricsService {
     pub fn shape_gstring_through_font(
         &mut self,
         gstring: &mut neovm_core::Value,
-        _direction: neovm_core::Value,
+        direction: neovm_core::Value,
     ) -> neovm_core::emacs_core::font::GstringShapeOutcome {
         use neovm_core::emacs_core::font::{GstringShapeOutcome, font_object_descriptor};
 
@@ -1984,7 +2038,8 @@ impl FontMetricsService {
             }
             text[..byte].chars().count()
         };
-        let rtl = gstring_text_is_rtl(&text);
+        let rtl = GstringShapeDirection::from_lisp(direction).is_rtl(&text);
+        let last_char_idx = chars.len().saturating_sub(1);
         let mut cluster_first_glyph = 0usize;
         let mut slot_index = 0usize;
         while cluster_first_glyph < shaped.len() {
@@ -1996,7 +2051,7 @@ impl FontMetricsService {
                 cluster_end_glyph += 1;
             }
             let cluster_to = if cluster_end_glyph == shaped.len() {
-                chars.len().saturating_sub(1)
+                last_char_idx
             } else {
                 char_index_of_byte(shaped[cluster_end_glyph].cluster_start).saturating_sub(1)
             };
@@ -2013,20 +2068,53 @@ impl FontMetricsService {
                         (from_char + offset).min(cluster_to.max(from_char)),
                     )
                 };
+                // GNU `hbfont_shape` (`src/hbfont.c:568-571`): when a Lisp
+                // composer substituted a precomposed glyph and shortened the
+                // active glyph run while setting a larger `LGLYPH_TO` on the
+                // final glyph, preserve that wider `to` so display does not
+                // re-emit the trailing characters.
+                let preserved_to = slots
+                    .get(2 + slot_index)
+                    .and_then(|slot| slot.as_vector_data())
+                    .and_then(|lglyph| lglyph.get(1).and_then(|v| v.as_int()))
+                    .filter(|&prev_to| cluster_to == last_char_idx && prev_to > cluster_to as i64);
+                let effective_to = preserved_to.unwrap_or(cluster_to as i64);
                 let cluster_char = chars.get(char_idx).copied();
+                let extents = self.shaped_glyph_extents(
+                    glyph.font_id,
+                    glyph.glyph_id,
+                    pixel_size,
+                    &desc.identity.variation_coords,
+                    glyph.x_advance,
+                );
+                // GNU `hbfont_shape` (`src/hbfont.c:595-602`): attach
+                // `[xoff yoff wadjust]` in slot 9 whenever shaping shifted the
+                // glyph or changed its advance relative to unshaped metrics.
+                let xoff = glyph.position.offset_x.round() as i64;
+                let yoff = glyph.y.round() as i64;
+                let wadjust = glyph.x_advance.round() as i64;
+                let adjustment = if xoff != 0 || yoff != 0 || wadjust != extents.width {
+                    neovm_core::Value::vector(vec![
+                        neovm_core::Value::fixnum(xoff),
+                        neovm_core::Value::fixnum(yoff),
+                        neovm_core::Value::fixnum(wadjust),
+                    ])
+                } else {
+                    neovm_core::Value::NIL
+                };
                 let slot_values = vec![
                     neovm_core::Value::fixnum(from_char as i64),
-                    neovm_core::Value::fixnum(cluster_to as i64),
+                    neovm_core::Value::fixnum(effective_to),
                     cluster_char.map_or(neovm_core::Value::NIL, |ch| {
                         neovm_core::Value::fixnum(ch as i64)
                     }),
                     neovm_core::Value::fixnum(i64::from(glyph.glyph_id)),
-                    neovm_core::Value::fixnum(glyph.x_advance.round() as i64),
-                    neovm_core::Value::NIL,
-                    neovm_core::Value::NIL,
-                    neovm_core::Value::NIL,
-                    neovm_core::Value::NIL,
-                    neovm_core::Value::NIL,
+                    neovm_core::Value::fixnum(extents.width),
+                    neovm_core::Value::fixnum(extents.lbearing),
+                    neovm_core::Value::fixnum(extents.rbearing),
+                    neovm_core::Value::fixnum(extents.ascent),
+                    neovm_core::Value::fixnum(extents.descent),
+                    adjustment,
                 ];
                 gstring.set_vector_slot(2 + slot_index, neovm_core::Value::vector(slot_values));
                 slot_index += 1;
@@ -2034,6 +2122,55 @@ impl FontMetricsService {
             cluster_first_glyph = cluster_end_glyph;
         }
         GstringShapeOutcome::Shaped(shaped.len() as i64)
+    }
+
+    /// Compute GNU `font->driver->text_extents` (`src/hbfont.c:588-593`) for
+    /// one shaped glyph index in `font_id` at `pixel_size`.
+    fn shaped_glyph_extents(
+        &self,
+        font_id: fontdb::ID,
+        glyph_id: u16,
+        pixel_size: f32,
+        variations: &[neomacs_display_protocol::font::FontVariationCoord],
+        fallback_advance_px: f32,
+    ) -> ShapedGlyphExtents {
+        self.font_system
+            .db()
+            .with_face_data(font_id, |font_data, face_index| {
+                let mut face = TtfFace::parse(font_data, face_index).ok()?;
+                for variation in variations {
+                    let tag = variation.tag().to_be_bytes();
+                    let _ =
+                        face.set_variation(ttf_parser::Tag::from_bytes(&tag), variation.value());
+                }
+                let units_per_em = face.units_per_em().max(1) as f32;
+                let scale = pixel_size.max(1.0) / units_per_em;
+                let gid = ttf_parser::GlyphId(glyph_id);
+                let width = face
+                    .glyph_hor_advance(gid)
+                    .map(|adv| (adv as f32 * scale).round() as i64)
+                    .unwrap_or_else(|| fallback_advance_px.round() as i64);
+                let (lbearing, rbearing, ascent, descent) =
+                    if let Some(bbox) = face.glyph_bounding_box(gid) {
+                        (
+                            (bbox.x_min as f32 * scale).floor() as i64,
+                            (bbox.x_max as f32 * scale).ceil() as i64,
+                            (bbox.y_max as f32 * scale).ceil() as i64,
+                            (-(bbox.y_min as f32) * scale).ceil() as i64,
+                        )
+                    } else {
+                        (0, 0, 0, 0)
+                    };
+                Some(ShapedGlyphExtents {
+                    width,
+                    lbearing,
+                    rbearing,
+                    ascent,
+                    descent,
+                })
+            })
+            .flatten()
+            .unwrap_or_else(|| ShapedGlyphExtents::fallback(fallback_advance_px))
     }
 
     /// Create a new FontMetricsService.

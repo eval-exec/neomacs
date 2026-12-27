@@ -37,6 +37,20 @@ impl FontBackendKind {
             Self::DirectWrite => "harfbuzz",
         }
     }
+
+    /// Whether this font driver advertises GNU's `:combining-capability`
+    /// (`font->driver->combining_capability`, `src/font.c:4265-4269`).
+    ///
+    /// Matches GNU Emacs 31.1 (`a360712c9d272d950d8d8255ef74570f7e90b7d9`):
+    /// - Linux (`ftcrhb`, `src/hbfont.c:609-612`): `true` (`Qt`)
+    /// - Windows (`harfbuzz`, `src/w32uniscribe.c:1621`): `true` (`Qt`)
+    /// - macOS (`mac-ct`, `src/macfont.m`): `false` (`combining_capability == NULL` -> `Qnil`)
+    pub const fn has_combining_capability(self) -> bool {
+        match self {
+            Self::Fontconfig | Self::DirectWrite => true,
+            Self::CoreText => false,
+        }
+    }
 }
 
 /// One variation-axis coordinate of a variable font instance.

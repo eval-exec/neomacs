@@ -273,3 +273,87 @@ fn oversized_menu_raster_is_memoized_and_retries_after_atlas_reset() {
         assert!(!transient.is_stable_raster_failure());
     }
 }
+
+#[test]
+fn rasterize_resolved_cluster_honors_rescaled_resolved_font_pixel_size() {
+    let (_, _, mut atlas) = super::tests::try_test_device_and_atlas()
+        .expect("resolved cluster rescale test requires a real GPU adapter");
+    let base_font = super::raster_outcome_tests::blank_font();
+    let mut font_12 = base_font.clone();
+    font_12.id = ResolvedFontId(912);
+    font_12.pixel_size = 12.0;
+
+    let mut font_24 = base_font;
+    font_24.id = ResolvedFontId(924);
+    font_24.pixel_size = 24.0;
+
+    atlas.install_resolved_fonts([&font_12, &font_24].into_iter());
+    let local = atlas.local_fontdb_id_for(font_12.id).unwrap();
+    let opened = atlas
+        .font_system
+        .get_font(local, fontdb::Weight::NORMAL)
+        .unwrap();
+    let gid = opened.as_swash().charmap().map('H');
+    assert_ne!(gid, 0);
+
+    let mut face = Face::new(FaceId::new(912));
+    face.font_family = "DejaVu Sans".into();
+    // Face itself is 12px, while `font_24` represents a 2x rescaled fallback
+    // (`face-font-rescale-alist` or fontset `:size`).
+    face.font_size = 12.0;
+
+    let glyph_12 = ResolvedGlyph {
+        resolved_font_id: font_12.id,
+        glyph_id: ResolvedGlyphId::new(u32::from(gid)),
+        x: 0.0,
+        y: 0.0,
+        x_advance: 9.0,
+        cluster_start: 0,
+        cluster_end: 1,
+    };
+    let glyph_24 = ResolvedGlyph {
+        resolved_font_id: font_24.id,
+        glyph_id: ResolvedGlyphId::new(u32::from(gid)),
+        x: 0.0,
+        y: 0.0,
+        x_advance: 18.0,
+        cluster_start: 0,
+        cluster_end: 1,
+    };
+
+    let Rasterized::Ink(parts_12) = atlas
+        .rasterize_resolved_cluster(
+            &[glyph_12],
+            Some(&face),
+            face.font_size,
+            SubpixelBin::Zero,
+            SubpixelBin::Zero,
+            false,
+        )
+        .expect("12px resolved cluster must rasterize")
+    else {
+        panic!("expected ink for 12px glyph");
+    };
+    let Rasterized::Ink(parts_24) = atlas
+        .rasterize_resolved_cluster(
+            &[glyph_24],
+            Some(&face),
+            face.font_size,
+            SubpixelBin::Zero,
+            SubpixelBin::Zero,
+            false,
+        )
+        .expect("24px rescaled resolved cluster must rasterize")
+    else {
+        panic!("expected ink for 24px rescaled glyph");
+    };
+
+    assert!(
+        parts_24[0].height >= parts_12[0].height + 6 && parts_24[0].width >= parts_12[0].width + 4,
+        "rescaled 24px ResolvedFont must rasterize at 24px rather than face.font_size=12px: 12px={}x{}, 24px={}x{}",
+        parts_12[0].width,
+        parts_12[0].height,
+        parts_24[0].width,
+        parts_24[0].height,
+    );
+}

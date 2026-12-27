@@ -8224,3 +8224,194 @@ fn face_zero_primary_and_char_publication_both_use_opened_frame_size_under_resca
         state.fonts[&char1_id].pixel_size
     );
 }
+
+#[test]
+fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
+    use neovm_core::Value;
+    use neovm_value::tagged::header::{FontObjectData, FontObjectMetrics};
+    use std::num::NonZeroU32;
+
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut svc = make_svc();
+    let materialized = svc
+        .materialized_font_for_face("Monospace", 400, false, 16.0)
+        .expect("fixture monospace font");
+    let fields = vec![
+        Value::keyword("font-object"),
+        Value::keyword("family"),
+        Value::from_sym_id(neovm_core::emacs_core::intern::intern(
+            &materialized.font.family,
+        )),
+        Value::keyword("weight"),
+        Value::symbol("normal"),
+        Value::keyword("slant"),
+        Value::symbol("normal"),
+        Value::keyword("size"),
+        Value::fixnum(16),
+    ];
+    let font_obj = Value::make_font(FontObjectData::new(
+        fields.into(),
+        FontObjectMetrics {
+            pixel_size: 16,
+            height: 20,
+            max_width: 10,
+            ascent: 15,
+            descent: 5,
+            space_width: 10,
+            average_width: 10,
+        },
+        NonZeroU32::new(16).unwrap(),
+        None,
+        materialized.font.identity.clone(),
+    ));
+
+    // 1. GNU `hbfont_shape` (`src/hbfont.c:588-593`): every shaped lglyph must
+    //    carry integer width, lbearing, rbearing, ascent, and descent (not nil).
+    let header = Value::vector(vec![
+        font_obj,
+        Value::fixnum('A' as i64),
+        Value::fixnum('g' as i64),
+    ]);
+    let mut gstring = Value::vector(vec![header, Value::NIL, Value::NIL, Value::NIL]);
+    let outcome = svc.shape_gstring_through_font(&mut gstring, Value::symbol("L2R"));
+    assert_eq!(
+        outcome,
+        neovm_core::emacs_core::font::GstringShapeOutcome::Shaped(2)
+    );
+    let slots = gstring.as_vector_data().expect("gstring vector");
+    for (idx, expected_ch) in [(0usize, 'A'), (1usize, 'g')] {
+        let lglyph_val = slots.at(2 + idx);
+        let lglyph = lglyph_val.as_vector_data().expect("shaped lglyph vector");
+        assert_eq!(lglyph.at(2).as_int(), Some(expected_ch as i64));
+        assert!(
+            lglyph.at(4).as_int().is_some_and(|w| w > 0),
+            "slot 4 width must be positive integer"
+        );
+        assert!(
+            lglyph.at(5).as_int().is_some(),
+            "slot 5 lbearing must be integer, got {:?}",
+            lglyph.at(5)
+        );
+        assert!(
+            lglyph.at(6).as_int().is_some_and(|rb| rb > 0),
+            "slot 6 rbearing must be positive integer, got {:?}",
+            lglyph.at(6)
+        );
+        assert!(
+            lglyph.at(7).as_int().is_some_and(|asc| asc > 0),
+            "slot 7 ascent must be positive integer, got {:?}",
+            lglyph.at(7)
+        );
+        assert!(
+            lglyph.at(8).as_int().is_some(),
+            "slot 8 descent must be integer, got {:?}",
+            lglyph.at(8)
+        );
+    }
+    // Lowercase 'g' has a descender below baseline.
+    let g_val = slots.at(3);
+    let g_descent = g_val
+        .as_vector_data()
+        .expect("g lglyph")
+        .at(8)
+        .as_int()
+        .expect("descent int");
+    assert!(
+        g_descent > 0,
+        "lowercase 'g' must report positive descent, got {g_descent}"
+    );
+
+    // 2. Explicit `R2L` vs `L2R` direction controls cluster glyph order/attribution
+    //    and non-zero shaping offsets emit `[xoff yoff wadjust]` in slot 9.
+    let font_id = match materialized.source {
+        LayoutFontSource::Swash(id) => id,
+        _ => panic!("expected outline fixture font"),
+    };
+    let a_gid = svc
+        .font_system
+        .get_font(font_id, cosmic_text::fontdb::Weight::NORMAL)
+        .expect("fixture swash font")
+        .as_swash()
+        .charmap()
+        .map('A');
+    struct ClusterOffsetShaper {
+        font_id: fontdb::ID,
+        glyph_id: u16,
+    }
+    impl crate::text_shaper::TextShaper for ClusterOffsetShaper {
+        fn shape_run(
+            &mut self,
+            _font_system: &mut FontSystem,
+            text: &str,
+            _attrs: &Attrs<'_>,
+            _font_size: f32,
+            _line_height: f32,
+        ) -> Vec<ShapedGlyph> {
+            // Single 2-char cluster with two glyphs: second glyph carries
+            // a non-zero x_offset, y_offset, and shaped advance != unshaped width.
+            vec![
+                ShapedGlyph {
+                    font_id: self.font_id,
+                    glyph_id: self.glyph_id,
+                    x: 0.0,
+                    position: ShapedGlyphPosition {
+                        pen_x: 0.0,
+                        offset_x: 0.0,
+                    },
+                    y: 0.0,
+                    x_advance: 10.0,
+                    cluster_start: 0,
+                    cluster_end: text.len(),
+                },
+                ShapedGlyph {
+                    font_id: self.font_id,
+                    glyph_id: self.glyph_id,
+                    x: 12.0,
+                    position: ShapedGlyphPosition {
+                        pen_x: 10.0,
+                        offset_x: 2.0,
+                    },
+                    y: -3.0,
+                    x_advance: 0.0,
+                    cluster_start: 0,
+                    cluster_end: text.len(),
+                },
+            ]
+        }
+    }
+    svc.shaper = Box::new(ClusterOffsetShaper {
+        font_id,
+        glyph_id: a_gid,
+    });
+    svc.shaped_run_cache.clear();
+
+    // Explicit R2L reverses cluster attribution even for LTR ASCII chars.
+    let header_rtl = Value::vector(vec![
+        font_obj,
+        Value::fixnum('A' as i64),
+        Value::fixnum('B' as i64),
+    ]);
+    let mut gstring_rtl = Value::vector(vec![header_rtl, Value::NIL, Value::NIL, Value::NIL]);
+    let outcome_rtl = svc.shape_gstring_through_font(&mut gstring_rtl, Value::symbol("R2L"));
+    assert_eq!(
+        outcome_rtl,
+        neovm_core::emacs_core::font::GstringShapeOutcome::Shaped(2)
+    );
+    let rtl_slots = gstring_rtl.as_vector_data().expect("rtl gstring");
+    let rtl_first_val = rtl_slots.at(2);
+    let rtl_first = rtl_first_val.as_vector_data().expect("rtl glyph 0");
+    let rtl_second_val = rtl_slots.at(3);
+    let rtl_second = rtl_second_val.as_vector_data().expect("rtl glyph 1");
+    assert_eq!(
+        rtl_first.at(2).as_int(),
+        Some('B' as i64),
+        "explicit R2L direction must walk cluster chars backwards (TO down to FROM)"
+    );
+    assert_eq!(rtl_second.at(2).as_int(), Some('A' as i64));
+    let adj_val = rtl_first.at(9);
+    let adj = adj_val
+        .as_vector_data()
+        .expect("glyph with non-zero xoff/wadjust must populate slot 9 adjustment vector");
+    assert_eq!(adj.at(0).as_int(), Some(2), "xoff");
+    assert_eq!(adj.at(2).as_int(), Some(0), "wadjust");
+}
