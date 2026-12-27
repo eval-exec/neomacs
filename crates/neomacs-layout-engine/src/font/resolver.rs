@@ -641,9 +641,11 @@ impl FontResolver {
         {
             return Ok(());
         }
-        if query.registry.as_deref().is_some_and(|registry| {
-            !crate::font::policy::registry_supported_for_backend(self.backend.kind(), registry)
-        }) {
+        if query
+            .registry
+            .as_deref()
+            .is_some_and(|registry| !crate::font::policy::registry_supported_for_listing(registry))
+        {
             return Ok(());
         }
         let candidate_query = self.entity_candidate_query(query);
@@ -1204,7 +1206,6 @@ impl FontResolver {
         // relaxing `family` to `nil`.
         let iso8859_1_ranges: Vec<(u32, u32)> = match GnuFontPolicy::constraints_for_fontset_spec(
             &crate::font::policy::FontPolicySpec::from_registry("iso8859-1"),
-            self.backend.kind(),
         ) {
             crate::font::policy::FontsetSpecQueryPolicy::Constraints(constraints) => {
                 constraints.coverage().ranges().to_vec()
@@ -2191,10 +2192,7 @@ impl CapturedCharacterPolicy {
     #[cfg(test)]
     fn with_spec(mut self, spec: super::policy::FontPolicySpec<'_>) -> Self {
         if let super::policy::FontsetSpecQueryPolicy::Constraints(constraints) =
-            GnuFontPolicy::constraints_for_fontset_spec(
-                &spec,
-                neomacs_display_protocol::font::FontBackendKind::Fontconfig,
-            )
+            GnuFontPolicy::constraints_for_fontset_spec(&spec)
         {
             self.charset_ranges = constraints.coverage().ranges().to_vec();
             self.any_of_chars = constraints.any_of_chars().map(|chars| chars.to_vec());
