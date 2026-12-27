@@ -174,3 +174,76 @@ fn oracle_batch_frame_parameter_modeline_is_t() {
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `lisp/term/x-win.el:91` defines `x-handle-no-bitmap-icon`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_handle_no_bitmap_icon_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-handle-no-bitmap-icon)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:112` defines `emacs-session-filename`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_emacs_session_filename_is_fbound_at_startup() {
+    let form = r#"(fboundp 'emacs-session-filename)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1206` defines `x-win-suspend-error`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_win_suspend_error_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-win-suspend-error)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1576` defines
+/// `x-gtk-use-native-input-watcher`.  `lisp/loadup.el:304-309` loads
+/// `term/x-win` on an X build.
+#[test]
+fn oracle_x_gtk_use_native_input_watcher_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-gtk-use-native-input-watcher)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1509` defines `x-dnd-handle-octet-stream`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_octet_stream_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-octet-stream)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1521` defines `x-dnd-do-direct-save`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_do_direct_save_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-do-direct-save)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1648` defines `x-dnd-handle-xds-drop`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_xds_drop_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-xds-drop)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1616` defines `x-dnd-save-direct-immediately`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_save_direct_immediately_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-save-direct-immediately)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
