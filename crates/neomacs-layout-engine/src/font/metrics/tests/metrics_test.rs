@@ -8067,20 +8067,32 @@ fn shape_gstring_through_font_preserves_opened_font_identity_weight_and_slant() 
 
 #[test]
 fn gstring_glyph_metrics_for_opened_font_measures_exact_identity_without_fontset_fallback() {
+    use neomacs_display_protocol::font::FontBackendKind;
     use neovm_core::emacs_core::font::FontObjectDescriptor;
     use std::num::NonZeroU32;
 
     let mut svc = make_svc();
-    let materialized = svc
-        .materialized_font_for_face("JetBrains Mono", 400, false, 14.0)
-        .expect("fixture JetBrains Mono font");
+    let file = neomacs_test_fonts::jetbrains_mono_regular_2_304();
+    #[cfg(target_os = "macos")]
+    let backend = FontBackendKind::CoreText;
+    #[cfg(windows)]
+    let backend = FontBackendKind::DirectWrite;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let backend = FontBackendKind::Fontconfig;
+    let identity = ResolvedFontIdentity::from_platform_file_with_variations(
+        backend,
+        file.to_str().expect("UTF-8 fixture font path"),
+        0,
+        None,
+        Vec::new(),
+    );
     let desc = FontObjectDescriptor {
-        family: materialized.font.family.clone(),
+        family: "JetBrains Mono".to_owned(),
         weight: 400,
         slant: FontSlant::Normal,
         width: FontWidth::Normal,
         pixel_size: NonZeroU32::new(14).unwrap(),
-        identity: materialized.font.identity.clone(),
+        identity,
     };
 
     let ascii = svc
