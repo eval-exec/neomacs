@@ -1278,30 +1278,53 @@ pub(crate) fn set_window_configuration_with_options(
             }
         }
         eval.frame_manager_mut().mark_window_topology_changed();
-        // GNU `Fset_window_configuration` (window.c) substitutes a live buffer via
-        // `other_buffer_safely` for any restored window whose saved buffer was
-        // killed, instead of leaving a dead buffer in the window (which would
-        // signal "Selecting deleted buffer" on the next redisplay).
-        let dead_leaf_windows: Vec<neovm_edit::emacs_core::display_metrics::WindowId> = eval
-            .frame_manager()
-            .get(snapshot.frame_id)
-            .map(|frame| {
-                frame
-                    .window_list()
-                    .into_iter()
-                    .filter_map(|wid| match frame.find_window(wid) {
-                        Some(crate::window::Window::Leaf { buffer_id, .. }) => {
-                            Some((wid, *buffer_id))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(_, buffer_id)| eval.edit.buffers.get(*buffer_id).is_none())
-            .map(|(wid, _)| wid)
-            .collect();
+        // GNU `Fset_window_configuration` (`src/window.c:7964-7997, 8049-8054`):
+        // substitutes a live buffer via `other_buffer_safely` for any restored
+        // window whose saved buffer was killed, clears its dedication, and
+        // records deletable dead windows according to
+        // `window-restore-killed-buffer-windows` for deletion after geometry
+        // reconciliation.
+        enum KilledBufferWindowPolicy {
+            DeleteAll,
+            DeleteDedicatedOnly,
+            KeepAll,
+        }
+        let restore_killed_policy = {
+            let val = eval.visible_variable_value_or_nil("window-restore-killed-buffer-windows");
+            if val.is_nil() || val.as_bare_symbol_name() == Some("dedicated") {
+                KilledBufferWindowPolicy::DeleteDedicatedOnly
+            } else if val.as_bare_symbol_name() == Some("delete") {
+                KilledBufferWindowPolicy::DeleteAll
+            } else {
+                KilledBufferWindowPolicy::KeepAll
+            }
+        };
+        let dead_leaf_windows: Vec<(neovm_edit::emacs_core::display_metrics::WindowId, bool)> =
+            eval.frame_manager()
+                .get(snapshot.frame_id)
+                .map(|frame| {
+                    let mini_id = frame.minibuffer_window;
+                    frame
+                        .window_list()
+                        .into_iter()
+                        .filter_map(|wid| match frame.find_window(wid) {
+                            Some(crate::window::Window::Leaf {
+                                buffer_id,
+                                dedicated,
+                                ..
+                            }) => {
+                                Some((wid, *buffer_id, mini_id != Some(wid) && !dedicated.is_nil()))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, buffer_id, _)| eval.edit.buffers.get(*buffer_id).is_none())
+                .map(|(wid, _, was_dedicated)| (wid, was_dedicated))
+                .collect();
+        let mut deletable_dead_windows = Vec::new();
         if !dead_leaf_windows.is_empty() {
             let avoid = eval
                 .edit
@@ -1330,7 +1353,17 @@ pub(crate) fn set_window_configuration_with_options(
                     .unwrap_or(LispCharPos1::ONE);
                 let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
                 if let Some(frame) = frames.get_mut(snapshot.frame_id) {
-                    for wid in dead_leaf_windows {
+                    let mini_id = frame.minibuffer_window;
+                    for (wid, was_dedicated) in dead_leaf_windows {
+                        let should_try_delete = mini_id != Some(wid)
+                            && match restore_killed_policy {
+                                KilledBufferWindowPolicy::DeleteAll => true,
+                                KilledBufferWindowPolicy::DeleteDedicatedOnly => was_dedicated,
+                                KilledBufferWindowPolicy::KeepAll => false,
+                            };
+                        if should_try_delete {
+                            deletable_dead_windows.push(wid);
+                        }
                         if let Some(window) = frame.find_window_mut(wid) {
                             if let crate::window::Window::Leaf {
                                 buffer_id,
@@ -1338,6 +1371,7 @@ pub(crate) fn set_window_configuration_with_options(
                                 position_markers,
                                 point,
                                 old_point,
+                                dedicated,
                                 ..
                             } = window
                             {
@@ -1345,6 +1379,7 @@ pub(crate) fn set_window_configuration_with_options(
                                 *window_start = LispCharPos1::ONE;
                                 *point = substitute_point;
                                 *old_point = substitute_point;
+                                *dedicated = Value::NIL;
                                 *position_markers =
                                     crate::emacs_core::eval::data::window_state::WindowPositionMarkerState::Detached;
                             }
@@ -1404,6 +1439,33 @@ pub(crate) fn set_window_configuration_with_options(
         // GNU adjusts the restored frame's matrices before returning to Lisp
         // (window.c:8043-8045), including the restored owned minibuffer.
         crate::emacs_core::window_cmds::adjust_frame_glyph_matrices(eval, snapshot.frame_id);
+
+        // GNU `Fset_window_configuration` (`src/window.c:8049-8054, 2680-2684`):
+        // delete restored dead-buffer windows that `window-deletable-p` allows.
+        let deletable_sym = neovm_value::intern::intern("window-deletable-p");
+        let delete_window_sym = neovm_value::intern::intern("delete-window");
+        if eval.should_invoke_preloaded_lisp(deletable_sym) {
+            for wid in deletable_dead_windows {
+                let can_attempt = eval
+                    .frame_manager()
+                    .get(snapshot.frame_id)
+                    .is_some_and(|f| {
+                        f.root_window().id() != wid
+                            && f.find_window(wid)
+                                .is_some_and(crate::window::Window::is_leaf)
+                    });
+                if !can_attempt {
+                    continue;
+                }
+                let win_val = Value::make_window(wid.0);
+                if eval
+                    .apply(Value::from_sym_id(deletable_sym), vec![win_val])?
+                    .is_truthy()
+                {
+                    eval.apply(Value::from_sym_id(delete_window_sym), vec![win_val])?;
+                }
+            }
+        }
 
         eval.gnu_mark_frame_window_change(snapshot.frame_id);
         let frame_to_select = match options.selected_frame {

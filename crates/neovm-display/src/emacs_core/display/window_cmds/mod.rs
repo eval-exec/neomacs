@@ -8,6 +8,7 @@
 //! paths for compatibility.
 
 mod frame_minibuffer;
+pub mod resize_planner;
 mod split_request;
 mod window_cycle;
 pub(crate) use frame_minibuffer::{
@@ -5554,9 +5555,77 @@ pub fn builtin_delete_other_windows_internal(
         )?;
     }
 
+    // GNU `Fdelete_other_windows_internal` (`src/window.c:3595-3638`):
+    // if WINDOW is an internal (combination) window, resize its children
+    // vertically and horizontally through `window--resize-root-window` before
+    // replacing ROOT. If resizing fails, fall back to the selected window.
+    let mut final_keep_wid = keep_wid;
+    let internal_resize_plan = eval.frame_manager().get(fid).and_then(|frame| {
+        let keep_win = frame.find_window(keep_wid)?;
+        if keep_win.is_leaf() {
+            return None;
+        }
+        let root_win = frame.find_window(root_wid)?;
+        Some((
+            *root_win.bounds(),
+            root_win.left_col(),
+            root_win.top_line(),
+            *keep_win.bounds(),
+            frame.selected_window,
+        ))
+    });
+    if let Some((r_bounds, r_left_col, r_top_line, w_bounds, swindow)) = internal_resize_plan {
+        let mut resize_failed = false;
+        if let Some(frame) = eval.frame_manager_mut().get_mut(fid)
+            && let Some(win) = frame.find_window_mut(keep_wid)
+        {
+            let mut b = *win.bounds();
+            b.y = r_bounds.y;
+            win.set_bounds(b);
+            win.set_top_line(r_top_line);
+        }
+        let v_delta = (r_bounds.height - w_bounds.height).round() as i64;
+        if resize_planner::resize_window_with_lisp_planner(
+            eval,
+            fid,
+            keep_wid,
+            v_delta,
+            None,
+            resize_planner::ResizeDimension::Height,
+        )? == resize_planner::WindowResizePlannerOutcome::Rejected
+        {
+            resize_failed = true;
+        }
+        if !resize_failed {
+            if let Some(frame) = eval.frame_manager_mut().get_mut(fid)
+                && let Some(win) = frame.find_window_mut(keep_wid)
+            {
+                let mut b = *win.bounds();
+                b.x = r_bounds.x;
+                win.set_bounds(b);
+                win.set_left_col(r_left_col);
+            }
+            let h_delta = (r_bounds.width - w_bounds.width).round() as i64;
+            if resize_planner::resize_window_with_lisp_planner(
+                eval,
+                fid,
+                keep_wid,
+                h_delta,
+                None,
+                resize_planner::ResizeDimension::Width,
+            )? == resize_planner::WindowResizePlannerOutcome::Rejected
+            {
+                resize_failed = true;
+            }
+        }
+        if resize_failed {
+            final_keep_wid = swindow;
+        }
+    }
+
     if !eval
         .frame_manager_mut()
-        .keep_only_window_in_subtree(fid, keep_wid, root_wid)
+        .keep_only_window_in_subtree(fid, final_keep_wid, root_wid)
     {
         return Err(signal(
             "error",
@@ -5565,6 +5634,18 @@ pub fn builtin_delete_other_windows_internal(
             )],
         ));
     }
+    // GNU `Fdelete_other_windows_internal` (`src/window.c:3672-3673`):
+    // assign new total sizes for both axes after replacing ROOT.
+    resize_planner::reconcile_frame_pixel_to_total(
+        eval,
+        fid,
+        resize_planner::ResizeDimension::Height,
+    )?;
+    resize_planner::reconcile_frame_pixel_to_total(
+        eval,
+        fid,
+        resize_planner::ResizeDimension::Width,
+    )?;
     adjust_frame_glyph_matrices(eval, fid);
     eval.gnu_mark_frame_redisplay(fid);
     eval.gnu_mark_frame_window_change(fid);
@@ -5876,25 +5957,118 @@ pub fn builtin_other_window_for_scrolling(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_args("other-window-for-scrolling", &args, 0)?;
-    let fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("No selected frame")]))?;
-    let windows = frame.window_list();
-    if windows.len() <= 1 {
+
+    let (selected_wid, selected_is_mini) = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        let fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
+        let frame = frames
+            .get(fid)
+            .ok_or_else(|| signal("error", vec![Value::string("No selected frame")]))?;
+        let sel = frame.selected_window;
+        (sel, frame.minibuffer_window == Some(sel))
+    };
+    let selected_window = window_value(selected_wid);
+
+    // GNU `Fother_window_for_scrolling` (`src/window.c:7067-7098`):
+    // 1. In minibuffer with `minibuffer-scroll-window` non-nil.
+    // 2. Live buffer in `other-window-scroll-buffer` (via `get-buffer-window`,
+    //    falling back to `display-buffer (buf, t, nil)`).
+    // 3. Callable `other-window-scroll-default`.
+    // 4. Neighboring window via `next-window` on this frame, then visible frames.
+    let minibuf_scroll_window = eval.visible_variable_value_or_nil("minibuffer-scroll-window");
+    let scroll_buffer = eval.visible_variable_value_or_nil("other-window-scroll-buffer");
+    let scroll_buffer_live = scroll_buffer
+        .as_buffer_id()
+        .is_some_and(|bid| eval.edit.buffers.get(bid).is_some());
+    let scroll_default = eval.visible_variable_value_or_nil("other-window-scroll-default");
+
+    let window = if selected_is_mini && !minibuf_scroll_window.is_nil() {
+        minibuf_scroll_window
+    } else if scroll_buffer_live {
+        let existing = builtin_get_buffer_window(eval, &[scroll_buffer, Value::NIL])?;
+        if existing.is_nil() {
+            eval.apply(
+                Value::symbol("display-buffer"),
+                vec![scroll_buffer, Value::T, Value::NIL],
+            )?
+        } else {
+            existing
+        }
+    } else if !scroll_default.is_nil() {
+        let root_scope = eval.save_specpdl_roots();
+        if scroll_default.is_heap_object() {
+            eval.push_specpdl_root(scroll_default);
+        }
+        let is_fn = eval
+            .apply(Value::symbol("functionp"), vec![scroll_default])
+            .map(|v| v.is_truthy());
+        let resolved = match is_fn {
+            Ok(true) => eval.apply(scroll_default, vec![]),
+            Ok(false) => {
+                let candidate = builtin_next_window(
+                    eval,
+                    &[selected_window, Value::symbol("lambda"), Value::NIL],
+                );
+                match candidate {
+                    Ok(c) if c.bits() == selected_window.bits() => builtin_next_window(
+                        eval,
+                        &[c, Value::symbol("lambda"), Value::symbol("visible")],
+                    ),
+                    other => other,
+                }
+            }
+            Err(flow) => Err(flow),
+        };
+        eval.restore_specpdl_roots(root_scope);
+        resolved?
+    } else {
+        let candidate = builtin_next_window(
+            eval,
+            &[selected_window, Value::symbol("lambda"), Value::NIL],
+        )?;
+        if candidate.bits() == selected_window.bits() {
+            builtin_next_window(
+                eval,
+                &[candidate, Value::symbol("lambda"), Value::symbol("visible")],
+            )?
+        } else {
+            candidate
+        }
+    };
+
+    // GNU `CHECK_LIVE_WINDOW (window)` (`src/window.c:7092`).
+    let is_live_window = window.as_window_id().is_some_and(|wid| {
+        let wid = WindowId(wid);
+        eval.frame_manager()
+            .find_window_frame_id(wid)
+            .and_then(|fid| eval.frame_manager().get(fid))
+            .and_then(|frame| frame.find_window(wid))
+            .is_some_and(Window::is_leaf)
+    });
+    if !is_live_window {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("window-live-p"), window],
+        ));
+    }
+
+    // GNU `src/window.c:7094` compares against the LIVE `selected_window`, not
+    // the pre-callback snapshot (callbacks like `other-window-scroll-default`
+    // or `display-buffer` may change the selected window).
+    let live_selected_window = eval
+        .frame_manager()
+        .selected_frame()
+        .map(|f| window_value(f.selected_window))
+        .unwrap_or(selected_window);
+    if window.bits() == live_selected_window.bits() {
         return Err(signal(
             "error",
             vec![Value::string("There is no other window")],
         ));
     }
-    let selected = frame.selected_window;
-    let other = windows
-        .into_iter()
-        .find(|wid| *wid != selected)
-        .unwrap_or(selected);
-    Ok(window_value(other))
+
+    Ok(window)
 }
 /// `(next-window &optional WINDOW MINIBUF ALL-FRAMES)` -> window object.
 #[doc(hidden)]
@@ -5975,9 +6149,14 @@ pub fn builtin_set_window_buffer(
 ) -> EvalResult {
     expect_min_args("set-window-buffer", &args, 2)?;
     expect_max_args("set-window-buffer", &args, 3)?;
-    let (fid, wid, buf_id, keep_margins, run_buffer_list_hook, display_effect) = {
-        let (frames, mut buffers, minibuffers) =
-            eval.frame_manager_buffer_view_and_minibuffers_mut();
+    let record_window_buffer_sym = neovm_value::intern::intern("record-window-buffer");
+    let use_lisp_record_window_buffer = eval.should_invoke_preloaded_lisp(record_window_buffer_sym);
+
+    // Phase 1: resolve window and buffer, check dedication, clear weak
+    // dedication, and decide whether GNU's `calln (Qrecord_window_buffer,
+    // window)` (`src/window.c:4475`) must run before `unshow_buffer`.
+    let (fid, wid, buf_id, keep_margins, needs_lisp_record_window_buffer) = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, args.first())?;
         let buf_id = match args[1].kind() {
             ValueKind::Veclike(VecLikeType::Buffer) => {
@@ -6008,21 +6187,22 @@ pub fn builtin_set_window_buffer(
         };
 
         let keep_margins = args.get(2).is_some_and(|arg| !arg.is_nil());
-        let selected_fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
-        let mut old_state = None;
-        if let Some(Window::Leaf {
-            buffer_id,
-            window_start,
-            point,
-            dedicated,
-            ..
-        }) = frames.get_mut(fid).and_then(|f| f.find_window_mut(wid))
+        let old_state = frames
+            .get(fid)
+            .and_then(|f| f.find_window(wid))
+            .and_then(|window| match window {
+                Window::Leaf {
+                    buffer_id,
+                    dedicated,
+                    ..
+                } => Some((*buffer_id, *dedicated)),
+                _ => None,
+            });
+        let mut needs_lisp_record = false;
+        if let Some((old_buffer_id, dedicated)) = old_state
+            && old_buffer_id != buf_id
         {
-            old_state = Some((*buffer_id, *window_start, *point, *dedicated));
-        }
-        let mut run_buffer_list_hook = false;
-        if let Some((old_buffer_id, old_window_start, old_point, dedicated)) = old_state {
-            if dedicated == Value::T && old_buffer_id != buf_id {
+            if dedicated == Value::T {
                 let old_buffer_name = buffers
                     .get(old_buffer_id)
                     .map(|buffer| buffer.name_runtime_string_owned())
@@ -6035,50 +6215,94 @@ pub fn builtin_set_window_buffer(
                 ));
             }
             // GNU `Fset_window_buffer` clears a weak (non-t) dedication
-            // BEFORE record-window-buffer runs the buffer-list-update hook
-            // (`src/window.c:4473-4475`), so the hook already sees it cleared.
-            if old_buffer_id != buf_id
-                && dedicated != Value::NIL
-                && dedicated != Value::T
+            // BEFORE `record-window-buffer` runs (`src/window.c:4473-4475`).
+            if dedicated != Value::NIL
                 && let Some(Window::Leaf { dedicated, .. }) = frames
                     .get_mut(fid)
                     .and_then(|frame| frame.find_window_mut(wid))
             {
                 *dedicated = Value::NIL;
             }
-            let _ = buffers.set_buffer_last_window_start(
-                old_buffer_id,
-                old_window_start.max(LispCharPos1::ONE),
-            );
-            let selected_buffer_id = frames
-                .get(selected_fid)
-                .and_then(|frame| frame.find_window(frame.selected_window))
-                .and_then(Window::buffer_id);
-            let old_buffer_last_selected_window = buffers
+            needs_lisp_record = use_lisp_record_window_buffer;
+        }
+        (fid, wid, buf_id, keep_margins, needs_lisp_record)
+    };
+
+    if needs_lisp_record_window_buffer {
+        // GNU `Fset_window_buffer` (`src/window.c:4475`): invoke Lisp
+        // `record-window-buffer` while the window still displays the outgoing
+        // buffer, preserving `window-point-insertion-type` and running
+        // `buffer-list-update-hook`.
+        eval.apply(
+            Value::from_sym_id(record_window_buffer_sym),
+            vec![window_value(wid)],
+        )?;
+    }
+
+    let (run_buffer_list_hook, display_effect) = {
+        let (frames, mut buffers, minibuffers) =
+            eval.frame_manager_buffer_view_and_minibuffers_mut();
+        if buffers.get(buf_id).is_none() {
+            return Err(signal(
+                "error",
+                vec![Value::string("Attempt to display deleted buffer")],
+            ));
+        }
+        let selected_fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
+        let old_state = frames
+            .get(fid)
+            .and_then(|f| f.find_window(wid))
+            .and_then(|window| match window {
+                Window::Leaf {
+                    buffer_id,
+                    window_start,
+                    point,
+                    dedicated,
+                    ..
+                } => Some((*buffer_id, *window_start, *point, *dedicated)),
+                _ => None,
+            });
+        let Some((old_buffer_id, old_window_start, old_point, _dedicated)) = old_state else {
+            return Err(signal("error", vec![Value::string("Window is deleted")]));
+        };
+        let mut run_buffer_list_hook = false;
+        let _ = buffers
+            .set_buffer_last_window_start(old_buffer_id, old_window_start.max(LispCharPos1::ONE));
+        let selected_buffer_id = frames
+            .get(selected_fid)
+            .and_then(|frame| frame.find_window(frame.selected_window))
+            .and_then(Window::buffer_id);
+        let old_buffer_last_selected_window = buffers
+            .get(old_buffer_id)
+            .and_then(|buffer| buffer.last_selected_window());
+        let preserve_old_buffer_point = selected_buffer_id == Some(old_buffer_id)
+            || old_buffer_last_selected_window.is_some_and(|last_selected_window| {
+                last_selected_window != wid
+                    && window_displays_buffer(frames, last_selected_window, old_buffer_id)
+            });
+        if !preserve_old_buffer_point {
+            let old_point_byte_pos = buffers
                 .get(old_buffer_id)
-                .and_then(|buffer| buffer.last_selected_window());
-            let preserve_old_buffer_point = selected_buffer_id == Some(old_buffer_id)
-                || old_buffer_last_selected_window.is_some_and(|last_selected_window| {
-                    last_selected_window != wid
-                        && window_displays_buffer(frames, last_selected_window, old_buffer_id)
-                });
-            if !preserve_old_buffer_point {
-                let old_point_byte_pos = buffers.get(old_buffer_id).map(|buffer| {
-                    buffer.lisp_pos_to_emacs_byte_pos(old_point.max(LispCharPos1::ONE))
-                });
-                if let Some(old_point_byte_pos) = old_point_byte_pos {
-                    let _ = buffers.goto_buffer_emacs_byte_pos(old_buffer_id, old_point_byte_pos);
-                }
+                .map(|buffer| buffer.lisp_pos_to_emacs_byte_pos(old_point.max(LispCharPos1::ONE)));
+            if let Some(old_point_byte_pos) = old_point_byte_pos {
+                let _ = buffers.goto_buffer_emacs_byte_pos(old_buffer_id, old_point_byte_pos);
             }
-            if old_buffer_id != buf_id
-                && buffers
-                    .get(old_buffer_id)
-                    .and_then(|buffer| buffer.last_selected_window())
-                    == Some(wid)
-            {
-                let _ = buffers.set_buffer_last_selected_window(old_buffer_id, None);
-            }
-            if old_buffer_id != buf_id {
+        }
+        if old_buffer_id != buf_id
+            && buffers
+                .get(old_buffer_id)
+                .and_then(|buffer| buffer.last_selected_window())
+                == Some(wid)
+        {
+            let _ = buffers.set_buffer_last_selected_window(old_buffer_id, None);
+        }
+        if old_buffer_id != buf_id {
+            if needs_lisp_record_window_buffer {
+                // `record-window-buffer` already pushed the outgoing buffer and
+                // ran `buffer-list-update-hook`; still discard the incoming
+                // buffer from prev/next lists as GNU `set_window_buffer` does.
+                discard_buffers_from_window_history(frames, wid, &[Value::make_buffer(buf_id)])?;
+            } else {
                 run_buffer_list_hook = record_window_buffer_change_history_in_state(
                     frames,
                     minibuffers,
@@ -6092,23 +6316,16 @@ pub fn builtin_set_window_buffer(
                         outgoing_window_point: old_point,
                     },
                 )?;
-            } else {
-                discard_buffers_from_window_history(frames, wid, &[Value::make_buffer(buf_id)])?;
             }
+        } else {
+            discard_buffers_from_window_history(frames, wid, &[Value::make_buffer(buf_id)])?;
         }
-        let changed = old_state.is_some_and(|(old_buffer_id, _, _, _)| old_buffer_id != buf_id);
+        let changed = old_buffer_id != buf_id;
         let minibuffer_window = frames
             .get(fid)
             .is_some_and(|frame| frame.minibuffer_window == Some(wid));
         let display_effect = WindowBufferDisplayEffect::classify(wid, changed, minibuffer_window);
-        (
-            fid,
-            wid,
-            buf_id,
-            keep_margins,
-            run_buffer_list_hook,
-            display_effect,
-        )
+        (run_buffer_list_hook, display_effect)
     };
     if run_buffer_list_hook {
         neovm_eval::emacs_core::builtins::run_buffer_list_update_hook(eval)?;

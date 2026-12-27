@@ -1614,17 +1614,48 @@ pub fn builtin_set_frame_size(
         let text_lines = ((text_height_px as f32) / char_height.max(1.0))
             .floor()
             .max(1.0) as i64;
-        let frame = ctx
-            .frame_manager_mut()
-            .get_mut(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
         tracing::debug!(
             "set-frame-size: batch tty fid={:?} cols={} text_lines={}",
             fid,
             cols,
             text_lines
         );
-        frame.set_window_layout_text_size(cols, text_lines);
+        let target_root_bounds = ctx.frame_manager().get(fid).map(|frame| {
+            let cw = frame.char_width.max(1.0);
+            let ch = frame.char_height.max(1.0);
+            let top_margin = frame.frame_top_margin();
+            let minibuffer_lines = i64::from(frame.minibuffer_leaf.is_some());
+            let root_lines = (text_lines - minibuffer_lines).max(1);
+            neovm_edit::emacs_core::display_metrics::Rect::new(
+                0.0,
+                top_margin as f32 * ch,
+                cols.max(1) as f32 * cw,
+                root_lines as f32 * ch,
+            )
+        });
+        // GNU `adjust_frame_size` -> `resize_frame_windows`
+        // (`src/window.c:5087-5117`) resizes a combination root window through
+        // `window--resize-root-window` + `window--pixel-to-total` on both axes.
+        let planned = if let Some(target_bounds) = target_root_bounds {
+            super::window_cmds::resize_planner::reconcile_root_window_to_bounds(
+                ctx,
+                fid,
+                target_bounds,
+                super::window_cmds::resize_planner::UnchangedAxisPolicy::ResizeBothAxes,
+            )?
+        } else {
+            false
+        };
+        let frame = ctx
+            .frame_manager_mut()
+            .get_mut(fid)
+            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+        if planned {
+            frame.clear_pending_delayed_size_change();
+            frame.reposition_minibuffer_below_root();
+        } else {
+            frame.set_window_layout_text_size(cols, text_lines);
+        }
         sync_batch_non_window_frame_totals(frame, cols, text_lines);
     }
     if ctx

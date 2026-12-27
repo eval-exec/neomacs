@@ -368,3 +368,150 @@ fn oracle_lock_file_signals_when_make_lock_file_name_is_unbound() {
     let expect = expect_test::expect![[r#""OK void-function""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `Fother_window_for_scrolling` (`src/window.c:7071-7076`) uses
+/// `other-window-scroll-buffer`, displaying that buffer when needed.
+#[test]
+fn oracle_other_window_for_scrolling_honors_scroll_buffer() {
+    let form = r#"(progn
+  (split-window)
+  (let* ((log nil)
+         (other-window-scroll-buffer (get-buffer-create "osb")))
+    (advice-add 'display-buffer :before
+                (lambda (&rest a) (push (cdr a) log)))
+    (list (buffer-name (window-buffer (other-window-for-scrolling)))
+          log)))"#;
+    let expect = expect_test::expect![[r#""OK (\"osb\" ((t nil)))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `set_window_buffer` (`src/window.c:4475`) calls
+/// `record-window-buffer` after switching the window's buffer.
+#[test]
+fn oracle_set_window_buffer_calls_record_window_buffer() {
+    let form = r#"(let ((n 0))
+  (advice-add 'record-window-buffer :before
+              (lambda (&rest _) (setq n (1+ n))))
+  (set-window-buffer nil (get-buffer-create "rb"))
+  n)"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `record-window-buffer` (`lisp/window.el:4631-4633`) copies the
+/// window-point marker with `window-point-insertion-type`.
+#[test]
+fn oracle_record_window_buffer_preserves_point_insertion_type() {
+    let form = r#"(with-current-buffer "*scratch*"
+  (set-window-buffer nil (current-buffer))
+  (setq-local window-point-insertion-type t)
+  (set-window-buffer nil (get-buffer-create "rb"))
+  (marker-insertion-type (nth 2 (car (window-prev-buffers)))))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fkill_buffer` (`src/buffer.c:2031`) always calls
+/// `replace_buffer_in_windows`, which calls the Lisp function when it is
+/// bound (`src/window.c:3722-3727`). `kill-buffer-quit-windows` does not
+/// skip that call.
+#[test]
+fn oracle_kill_buffer_quit_windows_still_replaces_buffer_in_windows() {
+    let form = r#"(let ((kill-buffer-quit-windows t)
+      (n 0))
+  (advice-add 'replace-buffer-in-windows :before
+              (lambda (&rest _) (setq n (1+ n))))
+  (kill-buffer (get-buffer-create "kq"))
+  n)"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdelete_other_windows_internal` (`src/window.c:3672-3673`)
+/// calls `window--pixel-to-total` for both axes after replacing the
+/// root.
+#[test]
+fn oracle_delete_other_windows_internal_calls_pixel_to_total() {
+    let form = r#"(progn
+  (split-window)
+  (let ((n 0))
+    (advice-add 'window--pixel-to-total :before
+                (lambda (&rest _) (setq n (1+ n))))
+    (delete-other-windows-internal)
+    n))"#;
+    let expect = expect_test::expect![[r#""OK 2""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdelete_other_windows_internal` with an explicit ROOT
+/// (`src/window.c:3595-3624`) calls `window--resize-root-window` for
+/// both axes.
+#[test]
+fn oracle_delete_other_windows_internal_root_calls_resize_root_window() {
+    let form = r#"(progn
+  (split-window)
+  (split-window nil nil t)
+  (let ((n 0))
+    (advice-add 'window--resize-root-window :before
+                (lambda (&rest _) (setq n (1+ n))))
+    (delete-other-windows-internal (window-parent (selected-window)))
+    n))"#;
+    let expect = expect_test::expect![[r#""OK 2""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_frame_size` (`src/frame.c:4639`) goes through
+/// `adjust_frame_size`, which resizes the root window by calling
+/// `window--resize-root-window` (`src/window.c:5097-5099`).
+#[test]
+fn oracle_set_frame_size_calls_resize_root_window() {
+    let form = r#"(progn
+  (split-window)
+  (let ((n 0))
+    (advice-add 'window--resize-root-window :before
+                (lambda (&rest _) (setq n (1+ n))))
+    (set-frame-size nil 100 40)
+    n))"#;
+    let expect = expect_test::expect![[r#""OK 2""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fother_window_for_scrolling` (`src/window.c:7094`) compares the
+/// resolved window against the LIVE `selected_window` after calling
+/// `other-window-scroll-default`, so a callback that selects and returns
+/// another window signals "There is no other window".
+#[test]
+fn oracle_other_window_for_scrolling_checks_live_selected_window() {
+    let form = r#"(let* ((w2 (split-window))
+       (other-window-scroll-default
+        (lambda ()
+          (select-window w2)
+          w2)))
+  (condition-case e
+      (other-window-for-scrolling)
+    (error e)))"#;
+    let expect = expect_test::expect![[r#""OK (error \"There is no other window\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_window_configuration` (`src/window.c:8049-8053`) deletes a
+/// restored window whose dedicated buffer was killed, through
+/// `window-deletable-p` (`src/window.c:2682-2683`).
+#[test]
+fn oracle_set_window_configuration_deletes_dead_dedicated_window() {
+    let form = r#"(let* ((b (get-buffer-create "dw"))
+       (w2 (split-window))
+       cfg
+       (n 0))
+  (set-window-buffer w2 b)
+  (set-window-dedicated-p w2 t)
+  (setq cfg (current-window-configuration))
+  (delete-window w2)
+  (kill-buffer b)
+  (advice-add 'window-deletable-p :before
+              (lambda (&rest _) (setq n (1+ n))))
+  (set-window-configuration cfg)
+  (list n (length (window-list))))"#;
+    let expect = expect_test::expect![[r#""OK (1 1)""#]];
+    assert_oracle_parity_expect(form, expect);
+}

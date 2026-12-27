@@ -232,30 +232,28 @@ pub(crate) fn builtin_kill_buffer(
         return Ok(Value::NIL);
     }
 
-    if eval
+    // GNU `Fkill_buffer` (`src/buffer.c:2031`) always calls
+    // `replace_buffer_in_windows`, which invokes the Lisp function
+    // `replace-buffer-in-windows` whenever fbound (`src/window.c:3722-3727`).
+    // `lisp/window.el`'s `replace-buffer-in-windows` handles both
+    // `kill-buffer-quit-windows` = nil and non-nil itself (`quit-restore-window`
+    // vs `switch-to-prev-buffer` / `delete-window`). Only fall back to the
+    // native popup cleanup in bare primitive-only contexts before `window.el`
+    // is loaded.
+    if eval.obarray().fboundp("replace-buffer-in-windows") {
+        eval.funcall_general(
+            Value::symbol("replace-buffer-in-windows"),
+            vec![Value::make_buffer(id)],
+        )?;
+        if eval.edit.buffers.get(id).is_none() {
+            return Ok(Value::T);
+        }
+    } else if eval
         .visible_variable_value_or_nil("kill-buffer-quit-windows")
         .is_truthy()
     {
         if delete_quit_restore_popup_windows_showing_buffer(eval.frame_manager_mut(), id) {
             sync_current_buffer_to_selected_window(eval);
-        }
-    } else {
-        // GNU `Fkill_buffer` (buffer.c:2030) calls `replace-buffer-in-windows`
-        // (window.el) while the buffer is still live.  For the default
-        // `kill-buffer-quit-windows` = nil path that function deletes a
-        // dedicated window showing the buffer when no previous buffer is
-        // available (and deletes side windows likewise), rather than leaving
-        // it live showing `*scratch*`.  Delegate to the Lisp function instead
-        // of reimplementing it; the `*scratch*` swap below remains as the
-        // safety fallback (GNU `replace_buffer_in_windows_safely`).
-        if eval.obarray().fboundp("replace-buffer-in-windows") {
-            eval.funcall_general(
-                Value::symbol("replace-buffer-in-windows"),
-                vec![Value::make_buffer(id)],
-            )?;
-        }
-        if eval.edit.buffers.get(id).is_none() {
-            return Ok(Value::T);
         }
     }
 
