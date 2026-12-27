@@ -8129,3 +8129,98 @@ fn shape_run_for_realized_face_with_px_tracks_actual_shaping_size() {
     let fallback_run = svc_no_primary.shape_run_for_realized_face_with_px("AV", missing_sel);
     assert!((fallback_run.shaped_px - 15.0).abs() < 0.01);
 }
+
+#[test]
+fn face_zero_primary_and_char_publication_both_use_opened_frame_size_under_rescale() {
+    use neomacs_display_protocol::face::Face;
+    use neomacs_display_protocol::glyph_matrix::{
+        FrameDisplayState, Glyph, GlyphArea, GlyphMatrix, WindowMatrixEntry,
+    };
+    use neomacs_display_protocol::types::{DisplayWindowId, FaceId, Rect};
+    use neovm_core::emacs_core::fontset::{FontRescaleMatcher, FontRescaleRule, FontRescaleRules};
+    use std::sync::Arc;
+
+    let mut svc = make_svc();
+    let probe = svc
+        .materialized_font_for_face("Monospace", 400, false, 16.0)
+        .expect("fixture Monospace font");
+    // Fresh cold service with a 2x rescale rule matching the default family.
+    let mut svc = make_svc();
+    svc.set_face_font_rescale_rules(Arc::new(FontRescaleRules::new(vec![FontRescaleRule {
+        matcher: FontRescaleMatcher::Pattern {
+            bytes: probe.font.family.as_bytes().to_vec(),
+            multibyte: true,
+        },
+        ratio: 2.0,
+    }])));
+
+    let face0_id = FaceId::new(0);
+    let face1_id = FaceId::new(1);
+    let mut face0 = Face::new(face0_id);
+    face0.font_family = Arc::from("Monospace");
+    face0.font_size = 16.0;
+    let mut face1 = Face::new(face1_id);
+    face1.font_family = Arc::from("Monospace");
+    face1.font_size = 16.0;
+
+    let mut matrix = GlyphMatrix::new(1, 80);
+    let row = neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[0]);
+    row.enabled = true;
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char('A', face0_id, 0));
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char('B', face1_id, 1));
+
+    let mut state = FrameDisplayState::new(80, 24, 8.0, 16.0);
+    state.faces.insert(face0_id, face0);
+    state.faces.insert(face1_id, face1);
+    state.window_matrices.push(WindowMatrixEntry {
+        window_id: DisplayWindowId::new(1),
+        matrix,
+        pixel_bounds: Rect::new(0.0, 0.0, 640.0, 384.0),
+        text_pixel_bounds: Rect::new(0.0, 0.0, 640.0, 384.0),
+        text_clip_bounds: None,
+        selected: true,
+    });
+
+    let mut service = Some(svc);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
+
+    let primary0_id = state.faces[&face0_id]
+        .default_resolved_font_id
+        .expect("face 0 primary font");
+    let primary1_id = state.faces[&face1_id]
+        .default_resolved_font_id
+        .expect("face 1 primary font");
+    let char0_id = state
+        .char_fonts
+        .get(&face0_id)
+        .and_then(|m| m.get(&'A'))
+        .expect("face 0 ASCII glyph")
+        .resolved_font_id;
+    let char1_id = state
+        .char_fonts
+        .get(&face1_id)
+        .and_then(|m| m.get(&'B'))
+        .expect("face 1 ASCII glyph")
+        .resolved_font_id;
+
+    assert!(
+        (state.fonts[&primary0_id].pixel_size - 16.0).abs() < 0.01,
+        "face 0 primary publication must keep opened 16px frame size, got {}",
+        state.fonts[&primary0_id].pixel_size
+    );
+    assert!(
+        (state.fonts[&char0_id].pixel_size - 16.0).abs() < 0.01,
+        "face 0 char publication must keep opened 16px frame size, got {}",
+        state.fonts[&char0_id].pixel_size
+    );
+    assert!(
+        (state.fonts[&primary1_id].pixel_size - 32.0).abs() < 0.01,
+        "face 1 primary publication must apply 2x rescale to 32px, got {}",
+        state.fonts[&primary1_id].pixel_size
+    );
+    assert!(
+        (state.fonts[&char1_id].pixel_size - 32.0).abs() < 0.01,
+        "face 1 char publication must apply 2x rescale to 32px, got {}",
+        state.fonts[&char1_id].pixel_size
+    );
+}

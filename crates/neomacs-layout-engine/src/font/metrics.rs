@@ -6618,6 +6618,7 @@ impl FontMetricsService {
     /// clones when hitting `face_metrics_mru` / `resolved_face_font_cache`.
     fn realize_face_primary_font_into_frame(
         &mut self,
+        face_id: neomacs_display_protocol::types::FaceId,
         face: &mut neomacs_display_protocol::face::Face,
         frame_fonts: &mut neomacs_display_protocol::font::ResolvedFontTable,
     ) -> bool {
@@ -6639,56 +6640,59 @@ impl FontMetricsService {
             .and_then(FontWidth::from_gnu_numeric)
             .unwrap_or(FontWidth::Normal);
         let font_size = face.font_size.max(1.0);
+        let face_px = protocol_face_px(face_id, font_size);
         let foundry = face.font_foundry.as_deref();
         let generation = self.font_resolver.active_fontset_generation();
-        let style_selection = RealizedFaceFontSelection {
-            family: primary_family,
-            foundry,
-            fontset_name: None,
-            weight: face.font_weight,
-            italic: slant.is_italic(),
-            slant,
-            width,
-            size: FacePx::Requested(RequestedPx::new(font_size)),
-            fontset: crate::font::fallback_order::FaceFontsetId::default(),
-            preferred_charset: None,
-        };
-        if let Some(idx) = self.face_metrics_mru.iter().position(|slot| {
-            slot.key
-                .matches_realized_selection(style_selection, self.device_scale, generation)
-        }) {
-            if idx > 0 {
-                self.face_metrics_mru[..=idx].rotate_right(1);
-            }
-            if let Some(cached) = self
-                .resolved_face_font_cache
-                .get(&self.face_metrics_mru[0].key)
-            {
-                let Some(handle) = cached.as_ref() else {
-                    return false;
-                };
-                face.default_resolved_font_id = Some(handle.font.id);
-                if face.font_file_path.is_none() {
-                    face.font_file_path = handle
-                        .font
-                        .identity
-                        .file_path
-                        .as_deref()
-                        .map(std::sync::Arc::from);
+        if face_px.is_primary_opened() || self.rescale_rules.is_empty() {
+            let style_selection = RealizedFaceFontSelection {
+                family: primary_family,
+                foundry,
+                fontset_name: None,
+                weight: face.font_weight,
+                italic: slant.is_italic(),
+                slant,
+                width,
+                size: face_px,
+                fontset: crate::font::fallback_order::FaceFontsetId::default(),
+                preferred_charset: None,
+            };
+            if let Some(idx) = self.face_metrics_mru.iter().position(|slot| {
+                slot.key
+                    .matches_realized_selection(style_selection, self.device_scale, generation)
+            }) {
+                if idx > 0 {
+                    self.face_metrics_mru[..=idx].rotate_right(1);
                 }
-                if !frame_fonts.contains_key(&handle.font.id) {
-                    frame_fonts.insert(handle.font.id, handle.font.clone());
+                if let Some(cached) = self
+                    .resolved_face_font_cache
+                    .get(&self.face_metrics_mru[0].key)
+                {
+                    let Some(handle) = cached.as_ref() else {
+                        return false;
+                    };
+                    face.default_resolved_font_id = Some(handle.font.id);
+                    if face.font_file_path.is_none() {
+                        face.font_file_path = handle
+                            .font
+                            .identity
+                            .file_path
+                            .as_deref()
+                            .map(std::sync::Arc::from);
+                    }
+                    if !frame_fonts.contains_key(&handle.font.id) {
+                        frame_fonts.insert(handle.font.id, handle.font.clone());
+                    }
+                    return true;
                 }
-                return true;
             }
         }
-        let Some(handle) = self.materialized_font_for_face_style(
+        let Some(handle) = self.materialized_font_for_face_style_with_sizing(
             primary_family,
             foundry,
             face.font_weight,
             slant,
             width,
-            font_size,
+            face_px,
         ) else {
             return false;
         };
@@ -7088,7 +7092,7 @@ pub(crate) fn realize_frame_fonts_with_body_cache(
             uncached_face_ids.sort_unstable();
             for face_id in uncached_face_ids {
                 if let Some(face) = state.faces.get_mut(&face_id) {
-                    if !svc.realize_face_primary_font_into_frame(face, &mut state.fonts) {
+                    if !svc.realize_face_primary_font_into_frame(face_id, face, &mut state.fonts) {
                         tracing::warn!(
                             target: "font_boundary",
                             face_id = face_id.get(),
@@ -7128,7 +7132,7 @@ pub(crate) fn realize_frame_fonts_with_body_cache(
         let Some(face) = state.faces.get_mut(&face_id) else {
             continue;
         };
-        if svc.realize_face_primary_font_into_frame(face, &mut state.fonts) {
+        if svc.realize_face_primary_font_into_frame(face_id, face, &mut state.fonts) {
             if let Some(font_id) = face.default_resolved_font_id
                 && let Some(font) = state.fonts.get(&font_id)
             {
@@ -7233,7 +7237,7 @@ pub(crate) fn realize_frame_fonts(
         let Some(face) = state.faces.get_mut(&face_id) else {
             continue;
         };
-        if !svc.realize_face_primary_font_into_frame(face, &mut state.fonts) {
+        if !svc.realize_face_primary_font_into_frame(face_id, face, &mut state.fonts) {
             // Phase 0 divergence instrumentation: this face will reach
             // the render thread without a resolved identity and trigger
             // its independent semantic fallback.
@@ -7291,6 +7295,18 @@ pub(crate) fn realize_face_font(
     Some(font)
 }
 
+/// Shared sizing rule for protocol faces: face 0 (`BasicFaceId::DEFAULT`)
+/// carries the already-opened `FRAME_FONT` pixel size, while every non-default
+/// face opens fresh through `font_open_for_lface` (applying
+/// `face-font-rescale-alist`).
+fn protocol_face_px(face_id: neomacs_display_protocol::types::FaceId, font_size: f32) -> FacePx {
+    if face_id == neomacs_display_protocol::types::FaceId::new(0) {
+        FacePx::OpenedFrameFont(OpenedPx::from_opened_object(font_size))
+    } else {
+        FacePx::Requested(RequestedPx::new(font_size))
+    }
+}
+
 fn protocol_face_font_selection<'a>(
     service: &FontMetricsService,
     face_id: neomacs_display_protocol::types::FaceId,
@@ -7314,11 +7330,12 @@ fn protocol_face_font_selection<'a>(
         .and_then(FontWidth::from_gnu_numeric)
         .unwrap_or(FontWidth::Normal);
     let (frame, face_epoch) = service.realized_fontset_context();
+    let font_size = face.font_size.max(1.0);
     let selection = RealizedFaceFontSelection::new(
         primary_family,
         face.font_weight,
         slant.is_italic(),
-        face.font_size.max(1.0),
+        font_size,
     )
     .with_foundry(face.font_foundry.as_deref())
     .with_fontset_name(face.font_fontset.as_deref())
@@ -7330,13 +7347,10 @@ fn protocol_face_font_selection<'a>(
     .with_slant(slant)
     .with_width(width)
     .with_fontset(frame, face_id.get(), face_epoch);
-    if face_id == neomacs_display_protocol::types::FaceId::new(0) {
-        // Match `ResolvedFace::font_selection`: face 0 carries the already-
-        // opened `FRAME_FONT` pixel size, while fontset fallbacks still open
-        // fresh through `font_open_for_lface`.
-        selection.with_opened_frame_font_px(OpenedPx::from_opened_object(face.font_size.max(1.0)))
-    } else {
-        selection
+    match protocol_face_px(face_id, font_size) {
+        FacePx::OpenedFrameFont(opened) => selection.with_opened_frame_font_px(opened),
+        FacePx::OpenedFontObject(opened) => selection.with_opened_font_object_px(opened),
+        FacePx::Requested(_) => selection,
     }
 }
 
