@@ -55,6 +55,10 @@ visibility = { version = "0.1.1", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb.workspace = true
 
+# GNU's NS `x-server-version` (`src/nsfns.m:1970-1982`).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { workspace = true, features = ["NSApplication"] }
+
 [dev-dependencies]
 # The A' gate on fence-routed items is cfg(any(test, feature = "test-support"))
 # to match the fence module's cfg; the optional `visibility` dependency is

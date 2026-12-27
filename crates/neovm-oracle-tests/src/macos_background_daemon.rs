@@ -14,29 +14,41 @@ fn daemon_report(options: &str) -> String {
         r#"(let* ((dir (file-name-as-directory (make-temp-file "nvd" t)))
                   (name (file-name-nondirectory (directory-file-name dir)))
                   (report (concat dir "report"))
+                  (pid-file (concat dir "pid"))
                   (default-directory dir)
                   (probe
-                   `(run-with-timer
-                     0.05 0.05
-                     (lambda ()
-                       (when (file-exists-p ,(concat dir "go"))
-                         (with-temp-file ,(concat dir "partial")
-                           (prin1
-                            (list (equal (daemonp) ,name)
-                                  noninteractive
-                                  (file-relative-name default-directory
-                                                      ,(file-truename dir))
-                                  (= (emacs-pid)
-                                     (alist-get 'pgrp (process-attributes
-                                                       (emacs-pid))))
-                                  (cdr command-line-args)
-                                  (seq-filter
-                                   (lambda (entry)
-                                     (string-match-p "\\`[A-Z_]*DAEMON" entry))
-                                   process-environment))
-                            (current-buffer)))
-                         (rename-file ,(concat dir "partial") ,report)
-                         (kill-emacs)))))
+                   `(progn
+                      (let ((attrs (process-attributes (emacs-pid))))
+                        (with-temp-file ,(concat dir "pid.partial")
+                          (prin1 (list (emacs-pid)
+                                       (alist-get 'start attrs)
+                                       (alist-get 'comm attrs))
+                                 (current-buffer)))
+                        (rename-file ,(concat dir "pid.partial") ,pid-file t))
+                      (run-with-timer
+                       0.05 0.05
+                       (lambda ()
+                         (cond
+                          ((not (file-directory-p ,dir))
+                           (kill-emacs))
+                          ((file-exists-p ,(concat dir "go"))
+                           (with-temp-file ,(concat dir "partial")
+                             (prin1
+                              (list (equal (daemonp) ,name)
+                                    noninteractive
+                                    (file-relative-name default-directory
+                                                        ,(file-truename dir))
+                                    (= (emacs-pid)
+                                       (alist-get 'pgrp (process-attributes
+                                                         (emacs-pid))))
+                                    (cdr command-line-args)
+                                    (seq-filter
+                                     (lambda (entry)
+                                       (string-match-p "\\`[A-Z_]*DAEMON" entry))
+                                     process-environment))
+                              (current-buffer)))
+                           (rename-file ,(concat dir "partial") ,report)
+                           (kill-emacs)))))))
                   status)
              (make-directory (concat dir "sub"))
              (unwind-protect
@@ -65,6 +77,30 @@ fn daemon_report(options: &str) -> String {
                                       (delete (prin1-to-string probe)
                                               (nth 4 value)))
                                 value))))
+               (unless (file-exists-p report)
+                 (when (file-exists-p pid-file)
+                   (let* ((identity (ignore-errors
+                                      (with-temp-buffer
+                                        (insert-file-contents pid-file)
+                                        (read (current-buffer)))))
+                          (daemon-pid (and (consp identity) (nth 0 identity)))
+                          (daemon-start (and (consp identity) (nth 1 identity)))
+                          (daemon-comm (and (consp identity) (nth 2 identity)))
+                          (same-daemon-p
+                           (lambda ()
+                             (let ((attrs (and (integerp daemon-pid)
+                                               daemon-start
+                                               (process-attributes daemon-pid))))
+                               (and attrs
+                                    (equal (alist-get 'start attrs) daemon-start)
+                                    (equal (alist-get 'comm attrs) daemon-comm))))))
+                     (when (funcall same-daemon-p)
+                       (ignore-errors (signal-process daemon-pid 'SIGTERM))
+                       (with-timeout (5 nil)
+                         (while (funcall same-daemon-p)
+                           (sleep-for 0.05)))
+                       (when (funcall same-daemon-p)
+                         (ignore-errors (signal-process daemon-pid 'SIGKILL)))))))
                (delete-directory dir t)))"#
     )
 }

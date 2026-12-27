@@ -75,6 +75,14 @@
 (defvaralias 'mac-right-option-modifier 'ns-right-option-modifier)
 (defvaralias 'mac-function-modifier 'ns-function-modifier)
 
+;;;; Trackpad and mouse wheel scrolling (GNU ns-win.el:727-745).
+
+(defvar mouse-wheel-progressive-speed)
+;; GNU tests for macOS 10.7 or later, which Neomacs requires anyway.
+(setq mouse-wheel-progressive-speed nil)
+(put 'mouse-wheel-progressive-speed 'customized-value
+     (list (custom-quote (symbol-value 'mouse-wheel-progressive-speed))))
+
 ;;;; Coding systems (GNU ns-win.el:380-382).
 
 ;; Used prior to Emacs 25.

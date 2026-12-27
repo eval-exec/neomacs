@@ -59,6 +59,17 @@ fn oracle_macos_modifier_aliases_exist_at_startup() {
     );
 }
 
+/// `lisp/term/ns-win.el:727-745` turns wheel acceleration off, because macOS
+/// accelerates scrolling itself.
+#[test]
+fn oracle_macos_wheel_does_not_accelerate() {
+    assert_oracle_parity_expect(
+        r#"(list mouse-wheel-progressive-speed
+                 (get 'mouse-wheel-progressive-speed 'customized-value))"#,
+        expect![[r#""OK (nil (nil))""#]],
+    );
+}
+
 /// `src/nsfns.m:2574-2608`: argument checks, and the operation and file name
 /// passed to a file name handler.  Nothing is trashed.
 #[test]

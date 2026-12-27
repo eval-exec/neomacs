@@ -102,6 +102,32 @@ pub(super) struct DesktopMmExtent {
 }
 
 impl DesktopMmExtent {
+    /// The physical size of the desktop by the platform's GNU rule.
+    pub(crate) fn current(monitors: &[NeomacsMonitorInfo]) -> Option<Self> {
+        if cfg!(target_os = "macos") {
+            Self::from_main_monitor(monitors)
+        } else {
+            Self::from_monitors(monitors)
+        }
+    }
+
+    /// GNU NS (`src/nsfns.m:1994-2033`): the desktop's size in points times
+    /// the main display's millimeters per point, truncated.  The snapshot
+    /// lists the main display first and holds whole millimeters, so a desktop
+    /// of several monitors can differ from GNU by the rounding.
+    fn from_main_monitor(monitors: &[NeomacsMonitorInfo]) -> Option<Self> {
+        let desktop = DesktopExtent::from_monitors(monitors).ok()?;
+        let main = monitors.first()?;
+        let (_, _, width, height) = DisplayPixelConvention::current().rect(main).ok()?;
+        let scaled = |points: i64, main_mm: i32, main_points: f64| {
+            (main_mm > 0).then(|| (points as f64 * f64::from(main_mm) / main_points) as i64)
+        };
+        Some(Self {
+            width: scaled(desktop.width, main.width_mm, width),
+            height: scaled(desktop.height, main.height_mm, height),
+        })
+    }
+
     pub(crate) fn from_monitors(monitors: &[NeomacsMonitorInfo]) -> Option<Self> {
         let min_x = monitors.iter().map(|monitor| monitor.x).min()?;
         let min_y = monitors.iter().map(|monitor| monitor.y).min()?;

@@ -813,7 +813,6 @@ impl Context {
             "enable-character-translation",
             "focus-follows-mouse",
             "line-number-display-limit",
-            "make-pointer-invisible",
             "menu-bar-mode",
             "mode-line-compact",
             "mouse-autoselect-window",
@@ -840,6 +839,9 @@ impl Context {
             obarray.seed_value(name, Value::NIL);
             obarray.make_special(name);
         }
+        // GNU `src/frame.c:7495-7501`.
+        obarray.seed_value("make-pointer-invisible", Value::T);
+        obarray.make_special("make-pointer-invisible");
         // GNU `src/treesit.c:5431-5442`: `treesit-language-remap-alist` is
         // `DEFVAR_LISP` + `Fmake_variable_buffer_local`, default nil.
         {
