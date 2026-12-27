@@ -4,10 +4,11 @@
 //! libX11 1.8.13 for a keysym with the vendor bit (bit 28) that
 //! `keysymdefs` 0.2.0 has no entry for.  Most of it is the evdev block of
 //! `XF86keysym.h` (0x10081000-0x10081fff); the rest is the HP, DEC, OSF and
-//! Sun vendor blocks and the newer end of 0x1008ff00.  To regenerate, call
-//! `XKeysymToString` on every value in 0x10000000-0x1fffffff and keep the
-//! rows where it returns a name and `keysymdefs::get_item_by_keysym` returns
-//! `None`.  Rows are sorted by keysym for the binary search.
+//! Sun vendor blocks and the newer end of 0x1008ff00.  To regenerate, run
+//! `scripts/extract_libx11_vendor_keysyms.py`, which calls
+//! `XKeysymToString` on every value in 0x10000000-0x1fffffff and keeps the
+//! rows where it returns a name and `keysymdefs` has no constant.
+//! Rows are sorted by keysym for the binary search.
 
 pub(super) const X11_VENDOR_NAMES: &[(u32, &str)] = &[
     (0x100000a8, "hpmute_acute"),
