@@ -414,3 +414,85 @@ fn oracle_ns_pop_up_frames_is_not_interned_on_linux_gtk3() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// --- Round 6 Cases (41–48) ---
+
+/// GNU `lisp/x-dnd.el:518` maps OffiX type 5 to `DndTypeDir`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.  The name is
+/// built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_dnd_type_dir_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "DndType" "Dir")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1120` maps Motif message 2 to `XmDRAG_MOTION`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.  The name is
+/// built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_xm_drag_motion_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "XmDRAG_" "MOTION")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `down-mouse-5` at startup.  The name
+/// is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_down_mouse_5_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "down-mouse-" "5")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `drag-mouse-4` at startup.  The name
+/// is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_drag_mouse_4_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "drag-mouse-" "4")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU loads `lisp/term/ns-win.el` only under `featurep 'ns`
+/// (`lisp/loadup.el:347-356`).  That file defines `ns-print-buffer`
+/// (`lisp/term/ns-win.el:626`).  The linux-gtk3 oracle does not intern
+/// the name.  The name is built with `concat` so the reader cannot
+/// intern it first.
+#[test]
+fn oracle_ns_print_buffer_is_not_interned_on_linux_gtk3() {
+    let form = r#"(and (intern-soft (concat "ns-print-" "buffer")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU loads `lisp/term/ns-win.el` only under `featurep 'ns`
+/// (`lisp/loadup.el:347-356`).  That file defines `ns-find-file`
+/// (`lisp/term/ns-win.el:498`).  The linux-gtk3 oracle does not intern
+/// the name.  The name is built with `concat` so the reader cannot
+/// intern it first.
+#[test]
+fn oracle_ns_find_file_is_not_interned_on_linux_gtk3() {
+    let form = r#"(and (intern-soft (concat "ns-find-" "file")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:401` defines `x-dnd-choose-type`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_choose_type_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-choose-type)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `s-left` at startup.  The name is
+/// built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_s_left_is_not_interned_at_batch_startup() {
+    let form = r#"(and (intern-soft (concat "s-" "left")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
