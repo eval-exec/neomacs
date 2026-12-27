@@ -89,7 +89,12 @@ assert_contains 'alt="Arch Linux logo"> <strong>ArchLinux</strong></td>'
 assert_contains 'href="https://aur.archlinux.org/packages/neomacs-bin"><code>neomacs-bin</code></a>'
 assert_contains 'alt="Gentoo logo"> <strong>Gentoo</strong></td>'
 assert_contains 'href="https://github.com/xz-dev/neomacs-gentoo">Community overlay</a>'
-assert_contains '<code>emerge app-editors/emacs:31-neomacs</code>'
+assert_contains '<code>emerge --ask app-editors/neomacs::neomacs-gentoo</code>'
+gentoo_row="$(sed -n '/alt="Gentoo logo"/,/<\/tr>/p' "$output")"
+if [[ "$gentoo_row" != *'<code>amd64</code>'*'<code>arm64</code>'* ]]; then
+  echo "Gentoo installation should list both amd64 and arm64" >&2
+  exit 1
+fi
 assert_contains 'https://github.com/eval-exec/neomacs/releases/download/v9.8.7/SHA256SUMS'
 assert_contains '<details>'
 assert_contains "<summary><strong>What's Changed</strong></summary>"

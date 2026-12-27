@@ -202,25 +202,22 @@ cask selects the Apple Silicon or Intel build automatically and puts
 brew install --cask neomacs-core/tap/neomacs
 ```
 
-On Gentoo (amd64), the community-maintained
+On Gentoo, the community-maintained
 [`neomacs-gentoo` overlay](https://github.com/xz-dev/neomacs-gentoo) builds
-Neomacs from source as `app-editors/emacs:31-neomacs`, in a separate slot
-alongside GNU Emacs. It requires `app-eselect/eselect-repository`; the ebuild
-is currently keyworded `~amd64`, so accept that keyword for this package if
-needed before emerging:
+Neomacs from source for amd64 and arm64. The commands below require
+`app-eselect/eselect-repository`. On stable Gentoo, accept the testing keyword
+for `app-editors/neomacs` (`~amd64` or `~arm64`).
 
 ```bash
 sudo eselect repository add neomacs-gentoo git https://github.com/xz-dev/neomacs-gentoo.git
 sudo emaint sync -r neomacs-gentoo
-sudo emerge --ask app-editors/emacs:31-neomacs
-sudo eselect emacs set emacs-31-neomacs
+sudo emerge --ask app-editors/neomacs::neomacs-gentoo
 ```
 
-The overlay maintains its own snapshots, independently of upstream release tags.
-Keep GNU Emacs installed for rollback; use `eselect emacs list` to find its
-selector and `sudo eselect emacs set <selector>` to switch back. See the
-[overlay documentation](https://github.com/xz-dev/neomacs-gentoo#known-gaps)
-for current limitations, including the lack of `emacsclient`.
+This installs `neomacs` without changing `/usr/bin/emacs`. To use Neomacs
+as `emacs` or to satisfy Emacs package dependencies, see the overlay's
+[Emacs compatibility instructions](https://github.com/xz-dev/neomacs-gentoo#install-with-emacs-compatibility)
+and [known limitations](https://github.com/xz-dev/neomacs-gentoo#known-gaps).
 
 On Windows, launch `runneomacs.exe` for the GUI without a console window.
 Installer shortcuts use this launcher. Use `neomacs.exe` from a terminal for
