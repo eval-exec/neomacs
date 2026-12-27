@@ -8718,7 +8718,10 @@ fn invocation_name_from_argv0(argv0: Option<&str>) -> String {
 /// falls back to a PATH search; a relative directory is made absolute
 /// against the directory the editor was launched from, before `--chdir`.
 /// Never canonicalized: the as-invoked path is the observable contract.
-fn invocation_directory_from_argv0(argv0: Option<&str>, launch_directory: &Path) -> PathBuf {
+fn invocation_directory_from_argv0(
+    argv0: Option<&str>,
+    launch_directory: Option<&Path>,
+) -> PathBuf {
     let raw = argv0
         .map(PathBuf::from)
         .or_else(|| std::env::args_os().next().map(PathBuf::from))
@@ -8728,16 +8731,15 @@ fn invocation_directory_from_argv0(argv0: Option<&str>, launch_directory: &Path)
             if raw.is_absolute() {
                 Some(parent.to_path_buf())
             } else {
-                Some(platform_startup::expand_relative_path(
-                    launch_directory,
-                    parent,
-                ))
+                launch_directory.map(|base| platform_startup::expand_relative_path(base, parent))
             }
         }
         // No directory component: search the PATH for the invoked name,
         // mirroring GNU's `openp' fallback (src/emacs.c:521-549). Relative and
         // empty PATH entries are expanded against the launch directory so
-        // `invocation-directory` is always absolute and survives `--chdir`.
+        // `invocation-directory` is always absolute and survives `--chdir`;
+        // when no launch directory pathname is available, skip relative/empty
+        // entries rather than falsely probing against `/`.
         _ => {
             let name = raw
                 .file_name()
@@ -8753,15 +8755,15 @@ fn invocation_directory_from_argv0(argv0: Option<&str>, launch_directory: &Path)
 fn resolve_invocation_dir_from_path(
     name: &str,
     path_var: &std::ffi::OsStr,
-    launch_directory: &Path,
+    launch_directory: Option<&Path>,
 ) -> Option<PathBuf> {
     std::env::split_paths(path_var).find_map(|dir| {
         let candidate_dir = if dir.as_os_str().is_empty() {
-            launch_directory.to_path_buf()
+            launch_directory?.to_path_buf()
         } else if dir.is_absolute() {
             dir
         } else {
-            platform_startup::expand_relative_path(launch_directory, &dir)
+            platform_startup::expand_relative_path(launch_directory?, &dir)
         };
         candidate_dir.join(name).is_file().then_some(candidate_dir)
     })
@@ -8848,10 +8850,7 @@ fn configure_gnu_startup_state(eval: &mut Context, frame_id: FrameId, startup: &
     let invocation_name = invocation_name_from_argv0(argv0);
     let invocation_directory = ensure_dir_string(&invocation_directory_from_argv0(
         argv0,
-        startup
-            .launch_directory
-            .as_deref()
-            .unwrap_or(Path::new("/")),
+        startup.launch_directory.as_deref(),
     ));
 
     eval.set_variable("command-line-args", Value::list(argv));

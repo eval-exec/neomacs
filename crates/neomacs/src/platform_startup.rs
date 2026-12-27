@@ -243,8 +243,10 @@ pub(super) fn expand_relative_path(
 }
 
 /// Absolutize a startup path override (`--dump-file` or `NEOMACS_RUNTIME_ROOT`)
-/// before switching directories. Returns `Err(())` if `path` is relative and no
-/// base directory is available, signaling the caller not to change directories.
+/// before switching directories, preserving `..` components so filesystem
+/// traversal across symlinks matches opening the relative path directly.
+/// Returns `Err(())` if `path` is relative and no base directory is available,
+/// signaling the caller not to change directories.
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn resolve_relative_override(
     path: &std::path::Path,
@@ -254,7 +256,7 @@ pub(super) fn resolve_relative_override(
         return Ok(path.to_path_buf());
     }
     let base = base.ok_or(())?;
-    Ok(expand_relative_path(base, path))
+    Ok(base.join(path))
 }
 
 /// Which directory the editor starts in, decided by the command line.
