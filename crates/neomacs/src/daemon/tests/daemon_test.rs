@@ -16,13 +16,13 @@ fn daemon_options_use_optional_inline_names_and_gnu_prefixes() {
         "--daemon=",
     ] {
         let options = parse_option(flag).unwrap();
-        assert!(options.background, "{flag}");
+        assert_eq!(options.mode, DaemonMode::Background, "{flag}");
         assert_eq!(options.name, None);
     }
     assert_eq!(
         parse_option("--fg-daemon=work"),
         Some(Options {
-            background: false,
+            mode: DaemonMode::Foreground,
             name: Some("work".into())
         })
     );
@@ -47,7 +47,7 @@ fn daemon_startup_keeps_action_operands_and_normal_modes_distinct() {
     assert_eq!(
         startup.daemon,
         Some(Options {
-            background: false,
+            mode: DaemonMode::Foreground,
             name: Some("work".into())
         })
     );
@@ -143,10 +143,7 @@ fn daemon_prepare_and_startup_run_require_unsafe_single_threaded_contract() {
     // Fails to compile if either `daemon::prepare` or `startup::run` reverts to
     // a safe fn despite mutating the process environment / calling `fork()`.
     // SAFETY: `prepare(None)` returns immediately without touching env or fork.
-    let invocation = Invocation {
-        args: &[],
-        directory: None,
-    };
+    let invocation = Invocation::empty(&[]);
     assert!(
         unsafe { prepare(None, &invocation) }
             .expect("None options")
@@ -158,4 +155,55 @@ fn daemon_prepare_and_startup_run_require_unsafe_single_threaded_contract() {
             super::super::run(super::super::RuntimeMode::Raw);
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_standard_fd_rejects_standard_and_malformed_descriptors() {
+    use std::ffi::OsStr;
+
+    for raw in ["", "abc", "-1", "0", "1", "2"] {
+        assert!(
+            NonStandardFd::parse(OsStr::new(raw), "test fd").is_err(),
+            "expected rejection for {raw:?}"
+        );
+    }
+    assert_eq!(
+        NonStandardFd::parse(OsStr::new("3"), "test fd").unwrap(),
+        NonStandardFd(3)
+    );
+    assert_eq!(
+        NonStandardFd::parse(OsStr::new("42"), "test fd").unwrap(),
+        NonStandardFd(42)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn duplicate_fd_above_stderr_relocates_standard_fd_with_cloexec() {
+    let duplicated =
+        duplicate_fd_above_stderr(libc::STDERR_FILENO, "stderr duplicate").expect("dup stderr");
+    assert!(
+        duplicated.as_raw_fd() > libc::STDERR_FILENO,
+        "duplicated fd {} must exceed STDERR_FILENO",
+        duplicated.as_raw_fd()
+    );
+    let flags = unsafe { libc::fcntl(duplicated.as_raw_fd(), libc::F_GETFD) };
+    assert!(flags >= 0, "F_GETFD failed");
+    assert_ne!(flags & libc::FD_CLOEXEC, 0, "duplicate must set FD_CLOEXEC");
+}
+
+#[cfg(unix)]
+#[test]
+fn above_stderr_socket_preserves_socketpair_communication() {
+    use std::io::{Read, Write};
+
+    let (mut parent, child_stream) = UnixStream::pair().expect("socketpair");
+    let child = AboveStderrSocket::from_stream(child_stream).expect("above stderr socket");
+    let mut stream = child.into_stream();
+    assert!(stream.as_raw_fd() > libc::STDERR_FILENO);
+    stream.write_all(b"\n").expect("write ready byte");
+    let mut buf = [0u8; 1];
+    parent.read_exact(&mut buf).expect("read ready byte");
+    assert_eq!(&buf, b"\n");
 }
