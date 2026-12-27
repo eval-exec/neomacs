@@ -231,6 +231,9 @@ fn gnu_simple_command_execute_eval() -> Context {
         (defalias 'autoloadp #'(lambda (object) (eq 'autoload (car-safe object))))
         (fset 'prefix-command-update (lambda () nil))
         (fset 'add-to-history (lambda (&rest _args) nil))
+        ;; GNU defines `format-prompt' in minibuffer.el (not loaded here);
+        ;; `read-buffer' calls it through the cell (minibuf.c:1565).
+        (fset 'format-prompt (lambda (prompt default &rest _) (concat prompt (if default (format " (default %s)" (if (consp default) (car default) default))) ": ")))
         ;; GNU defines `read-file-name' in minibuffer.el (not loaded here);
         ;; `read-file-name-default' ends in this `completing-read' call, so
         ;; in --batch the file codes signal the same end-of-file as the

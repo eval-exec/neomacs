@@ -262,81 +262,23 @@ fn normalize_symbol_reader_default_uses_list_head_and_symbol_name() {
     );
 }
 
+/// GNU `Fread_buffer` (minibuf.c:1536-1537) converts only a buffer DEF to
+/// its name; a list DEF is passed on unchanged.
 #[test]
-fn normalize_buffer_reader_default_uses_list_head_and_live_buffer_name() {
+fn normalize_buffer_reader_default_converts_only_a_buffer() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let buf_id = eval.edit.buffers.create_buffer(" minibuffer-default ");
 
+    let list = Value::list(vec![Value::make_buffer(buf_id), Value::string("fallback")]);
     assert_eq!(
-        normalize_buffer_reader_default(
-            &eval.edit.buffers,
-            Value::list(vec![Value::make_buffer(buf_id), Value::string("fallback")]),
-        ),
-        Value::string(" minibuffer-default ")
+        normalize_buffer_reader_default(&eval.edit.buffers, list),
+        list
     );
     assert_eq!(
         normalize_buffer_reader_default(&eval.edit.buffers, Value::make_buffer(buf_id)),
         Value::string(" minibuffer-default ")
     );
-}
-
-#[test]
-fn read_buffer_completing_args_use_live_buffer_names_and_normalized_default() {
-    crate::test_utils::init_test_tracing();
-    let mut eval = crate::test_utils::new_context();
-    let buf_id = eval.edit.buffers.create_buffer(" target-buffer ");
-    let args = read_buffer_completing_args(
-        eval.variables(),
-        &eval.edit.buffers,
-        &[
-            Value::string("Buffer: "),
-            Value::list(vec![Value::make_buffer(buf_id), Value::string("fallback")]),
-            Value::T,
-            Value::symbol("predicate"),
-        ],
-    );
-    assert_eq!(args[0], Value::string("Buffer (default  target-buffer ): "));
-    assert_eq!(args[2], Value::symbol("predicate"));
-    assert_eq!(args[3], Value::T);
-    assert_eq!(args[6], Value::string(" target-buffer "));
-    let names = super::value_to_string_list(&args[1]);
-    assert!(names.contains(&" target-buffer ".to_string()));
-}
-
-#[test]
-fn read_buffer_completing_args_formats_default_prompt_like_gnu() {
-    crate::test_utils::init_test_tracing();
-    let mut eval = crate::test_utils::new_context();
-    eval.obarray_mut()
-        .set_symbol_value("minibuffer-default-prompt-format", Value::string(" [%s]"));
-
-    let with_default = read_buffer_completing_args(
-        eval.variables(),
-        &eval.edit.buffers,
-        &[
-            Value::string("Switch to buffer: "),
-            Value::string("*Messages*"),
-        ],
-    );
-    assert_eq!(
-        with_default[0],
-        Value::string("Switch to buffer [*Messages*]: ")
-    );
-
-    let without_default = read_buffer_completing_args(
-        eval.variables(),
-        &eval.edit.buffers,
-        &[Value::string("Switch to buffer: "), Value::NIL],
-    );
-    assert_eq!(without_default[0], Value::string("Switch to buffer: "));
-
-    let empty_default = read_buffer_completing_args(
-        eval.variables(),
-        &eval.edit.buffers,
-        &[Value::string("Switch to buffer: "), Value::string("")],
-    );
-    assert_eq!(empty_default[0], Value::string("Switch to buffer: "));
 }
 
 #[test]
@@ -1796,6 +1738,10 @@ fn builtin_abort_recursive_edit_rejects_args() {
 fn builtin_read_buffer_signals_end_of_file() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
+    // GNU defines `format-prompt' in minibuffer.el, which a bare Context does
+    // not load; `read-buffer' calls it through the cell (minibuf.c:1565).
+    eval.eval_str(r#"(fset 'format-prompt (lambda (prompt default &rest _) (concat prompt (if default (format " (default %s)" (if (consp default) (car default) default))) ": ")))"#)
+        .expect("format-prompt stub");
     let result = builtin_read_buffer(
         &mut eval,
         &[Value::string("Buffer: "), Value::string("*scratch*")],

@@ -541,6 +541,16 @@ pub(crate) fn help_event_echo_suffix() -> LispString {
     suffix.with_text_properties(properties)
 }
 
+/// The lengths of one terminal board's translated and raw command keys at
+/// one point of a key sequence; only `KeyboardRuntime::command_key_mark`
+/// makes one, and it rewinds the board it was taken from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CommandKeyMark {
+    terminal_id: u64,
+    translated: usize,
+    raw: usize,
+}
+
 /// Keyboard-local state owned by the active terminal/keyboard.
 ///
 /// GNU Emacs keeps unread events, command-key history, translation maps, and
@@ -1408,6 +1418,32 @@ impl KeyboardRuntime {
 
     pub fn set_mouse_pixel_position(&mut self, frame_id: Option<FrameId>, x: i64, y: i64) {
         self.kboard.set_mouse_pixel_position(frame_id, x, y);
+    }
+
+    /// GNU `keys_local_start`: where the active board's command keys stand
+    /// before one key of a key sequence is read (src/keyboard.c:11139).
+    pub(crate) fn command_key_mark(&self) -> CommandKeyMark {
+        CommandKeyMark {
+            terminal_id: self.active_terminal_id,
+            translated: self.kboard.command_keys.len(),
+            raw: self.kboard.raw_command_keys.len(),
+        }
+    }
+
+    /// GNU `replay_key`'s `this_command_key_count = keys_local_start`
+    /// (src/keyboard.c:11185): drop the command keys published since MARK on
+    /// the board MARK was taken from, even if a nested read selected another
+    /// terminal meanwhile.  A board whose terminal was deleted is gone.
+    pub(crate) fn rewind_command_keys(&mut self, mark: CommandKeyMark) {
+        let board = if self.active_terminal_id == mark.terminal_id {
+            Some(&mut self.kboard)
+        } else {
+            self.parked_kboards.get_mut(&mark.terminal_id)
+        };
+        if let Some(board) = board {
+            board.command_keys.truncate(mark.translated);
+            board.raw_command_keys.truncate(mark.raw);
+        }
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

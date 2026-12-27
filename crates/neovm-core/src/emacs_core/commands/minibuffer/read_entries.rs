@@ -22,14 +22,14 @@ use strum::{EnumString, IntoStaticStr};
 use super::window_state::{
     acquire_minibuffer_in_state, activate_minibuffer_window,
     install_minibuffer_ambient_directory_in_state, minibuffer_ambient_directory_in_state,
-    record_active_minibuffer_selection, run_minibuffer_mode_if_bound,
+    record_active_minibuffer_selection, run_minibuffer_mode_if_bound, set_inactive_minibuffer_mode,
 };
 use crate::emacs_core::reader::{
     CallingFrame, KeyboardInputRuntime, MinibufferBufferUnwind, MinibufferExitDisposition,
     MinibufferInputSource, MinibufferSessionUnwind, ReadSourceObject,
     add_minibuffer_history_after_unwind, current_read_symbol_shorthands, expect_lisp_string,
     finish_minibuffer_result_after_unwind, history_add_new_input_enabled,
-    initialize_unbound_minibuffer_history, minibuffer_history_entry, minibuffer_history_spec,
+    initialize_unbound_minibuffer_history, minibuffer_history_spec, minibuffer_history_string,
     read_from_active_load_cursor, read_from_callable, read_from_string_impl_inner,
     signal_reader_error_from_buffer, signal_reader_error_from_string, stdin_end_of_file_error,
 };
@@ -1049,6 +1049,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     let read_arg = args.get(3).copied().unwrap_or(Value::NIL);
     let history_spec = minibuffer_history_spec(args.get(4));
     let default_val = args.get(5).copied().unwrap_or(Value::NIL);
+    let inherit_input_method = args.get(6).is_some_and(|value| value.is_truthy());
 
     let result = shared.with_unwind_scope(|shared| {
         // Root every Lisp argument through both lifecycle unwind and the
@@ -1138,10 +1139,53 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     // hands out (`src/minibuf.c:1043`), before any hook can run.
     let command_loop_level = shared.command_loop_level();
 
+    // `record-window-buffer`, the history watchers and the minibuffer's
+    // setup below run Lisp, which may collect, before the session unwind
+    // owns these saved values; GNU keeps them in `minibuf_save_list`, a Lisp
+    // list, from the start (minibuf.c:725-740).
+    for saved in [
+        saved_current_prefix_arg,
+        saved_minibuffer_history_variable,
+        saved_minibuffer_history_position,
+    ]
+    .into_iter()
+    .chain(saved_command_keys.iter().copied())
+    .chain(saved_raw_command_keys.iter().copied())
+    {
+        shared.push_specpdl_root(saved);
+    }
+
+    // GNU `read_minibuf` (minibuf.c:692) calls `record-window-buffer` on
+    // the chosen minibuffer window, through the function cell, before the
+    // history and input-method steps and before the minibuffer buffer
+    // exists, while that window still shows its previous buffer.
+    if let Some(minibuffer_window) = shared
+        .frame_manager()
+        .selected_frame()
+        .and_then(|frame| frame.minibuffer_window)
+    {
+        shared.apply(
+            Value::symbol("record-window-buffer"),
+            vec![Value::make_window(minibuffer_window.0)],
+        )?;
+    }
+
+
     // GNU read_minibuf initializes an unbound requested history in the
     // caller's runtime environment before switching to the minibuffer and
     // before any mode/setup hook can inspect it (minibuf.c:765-772).
     initialize_unbound_minibuffer_history(shared, history_spec)?;
+
+    // GNU `read_minibuf` (minibuf.c:772-777): `current-input-method` is
+    // buffer-local, so with INHERIT-INPUT-METHOD it is read here, in the
+    // caller's buffer, after the history is initialized (whose watchers may
+    // change it) and before the switch to the minibuffer.
+    let input_method = if inherit_input_method {
+        shared.visible_variable_value_or_nil("current-input-method")
+    } else {
+        Value::NIL
+    };
+    shared.push_specpdl_root(input_method);
 
     // GNU `read_minibuf` captures the caller's directory before switching to
     // *Minibuf-N*, then installs it after minibuffer-mode has reset locals.
@@ -1234,6 +1278,20 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         history_spec.history_name,
     );
 
+    // GNU `read_minibuf` (minibuf.c:822-823) resets ` *Minibuf-0*`, the
+    // buffer every inactive mini-window shows, with
+    // `set_minibuffer_mode (empty_minibuf, 0)` on each read.  It runs once
+    // the new level is entered, so `(minibuffer-depth)` there is the new
+    // depth, as in GNU.
+    if let Some(empty_minibuffer) = shared
+        .edit
+        .buffers
+        .minibuffer_at(crate::buffer::MinibufferDepth::new(0))
+        .map(|minibuffer| minibuffer.buffer())
+    {
+        set_inactive_minibuffer_mode(shared, empty_minibuffer)?;
+    }
+
     // GNU `read_minibuf' clears the echo area HERE -- `clear_message (1, 1)'
     // at src/minibuf.c:894, after the prompt and any initial input are in the
     // buffer and immediately before `bset_keymap (current_buffer, map)'
@@ -1256,6 +1314,11 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     let _ = shared.edit.buffers.set_current_local_map(minibuf_keymap);
     shared.store_variable_by_name("minibuffer-prompt", Value::heap_string(prompt.clone()));
     shared.store_variable_by_name("minibuffer-depth", Value::fixnum(minibuf_depth as i64));
+    // GNU minibuf.c:897-899: turn on the inherited input method, through
+    // the function cell, after the keymap and before `minibuffer-setup-hook`.
+    if input_method.is_string() && shared.obarray().fboundp("activate-input-method") {
+        shared.apply(Value::symbol("activate-input-method"), vec![input_method])?;
+    }
     run_before_setup_hook(shared)?;
     shared.run_hook_if_bound("minibuffer-setup-hook")?;
 
@@ -1302,23 +1365,20 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         // otherwise-unreachable Lisp objects through an untraced Rust value.
         let result_value = lifecycle_result?;
         redirect_result?;
-        let result_text = result_value
-            .as_lisp_string()
-            .expect("an accepted minibuffer command must return its contents")
-            .clone();
         // `add-to-history` runs Lisp, and a nested read there would replace
         // `last_minibuf_string`, so the result keeps its own root until it
         // is returned.
         let roots = shared.save_specpdl_roots();
         shared.push_specpdl_root(result_value);
+        // GNU minibuf.c:973-974 records the result object itself (or the
+        // default it fell back to) for any history variable, `t` included.
         let history = if history_add_new_input_enabled(
             shared.variables(),
             shared.edit.buffers.current_buffer(),
         )
-            && let Some(history_name) = history_spec.history_name
-            && let Some(history_entry) = minibuffer_history_entry(&result_text, default_val)
+            && let Some(history_entry) = minibuffer_history_string(result_value, default_val)
         {
-            add_minibuffer_history_after_unwind(shared, history_name, &history_entry).map(drop)
+            add_minibuffer_history_after_unwind(shared, history_spec, history_entry).map(drop)
         } else {
             Ok(())
         };
@@ -1328,6 +1388,14 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
                 // `last_minibuf_string` (src/minibuf.c:979).
                 Ok(result_value)
             } else {
+                // GNU parses that same object after `add-to-history`
+                // (minibuf.c:973-978), so the text is taken only now: a
+                // history function that changed the string changes what
+                // is read.
+                let result_text = result_value
+                    .as_lisp_string()
+                    .expect("an accepted minibuffer command must return its contents")
+                    .clone();
                 finish_minibuffer_result_after_unwind(shared, result_text, read_arg, default_val)
             }
         });

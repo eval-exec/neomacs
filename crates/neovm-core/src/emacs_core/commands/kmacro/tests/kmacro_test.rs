@@ -741,6 +741,10 @@ fn execute_kbd_macro_continues_in_recursive_minibuffer_command_loop() {
         r#"(progn
              (setq kmacro-minibuffer-events nil
                    kmacro-minibuffer-result 'unset)
+             ;; GNU defines `record-window-buffer' in window.el, which a
+             ;; bare Context does not load; `read_minibuf' calls it through
+             ;; the cell (minibuf.c:692).
+             (fset 'record-window-buffer (lambda (&rest _) nil))
              (fset 'command-execute
                    (lambda (command &optional _record _keys _special)
                      (funcall command)))

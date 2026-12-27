@@ -494,6 +494,7 @@ impl Context {
                     }
                     NativeUnwindAction::RestoreEvalDepth { .. }
                     | NativeUnwindAction::RestoreWindowConfiguration { .. }
+                    | NativeUnwindAction::HelpFormWindows { .. }
                     | NativeUnwindAction::MinibufferSession { .. }
                     | NativeUnwindAction::MinibufferBuffer { .. }
                     | NativeUnwindAction::BacktraceEvalRewind { .. } => {}

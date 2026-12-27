@@ -1740,6 +1740,23 @@ pub enum NativeUnwindAction {
     /// (src/window.c:3767): `Fselect_window (WINDOW, Qt)` if WINDOW is
     /// still live.
     SelectWindowNorecord { window: Value },
+    /// GNU `read_char_help_form_unwind` (src/keyboard.c:2304-2311): restore
+    /// the window configuration `read_char` saved before `help-form-show`,
+    /// unless a mouse click while the help was up cleared it
+    /// (keyboard.c:3405-3406).
+    HelpFormWindows { saved: HelpFormSavedWindows },
+}
+
+/// The window configuration one `help-form-show` call saved, GNU's car of
+/// `help_form_saved_window_configs` (src/keyboard.c:3393-3395).
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub enum HelpFormSavedWindows {
+    /// `Fset_window_configuration (CONFIG, Qnil, Qnil)` when the help ends.
+    Restore(super::builtins::SavedWindowConfiguration),
+    /// A mouse click arrived while the help was shown, so its window layout
+    /// stays (`XSETCAR (help_form_saved_window_configs, Qnil)`).
+    Keep,
 }
 
 impl NativeUnwindAction {
@@ -1759,6 +1776,10 @@ impl NativeUnwindAction {
             Self::KeyboardBinding(binding) => visit(binding.old_value),
             Self::RestoreBuffer { buffer } => visit(*buffer),
             Self::SelectWindowNorecord { window } => visit(*window),
+            Self::HelpFormWindows { saved } => match saved {
+                HelpFormSavedWindows::Restore(configuration) => visit(configuration.trace_value()),
+                HelpFormSavedWindows::Keep => {}
+            },
         }
     }
 
@@ -1807,6 +1828,12 @@ impl NativeUnwindAction {
                 neovm_edit::emacs_core::buffer::builtin_set_buffer_1(context, buffer)
             }
             Self::SelectWindowNorecord { window } => context.select_window_norecord(window),
+            Self::HelpFormWindows { saved } => match saved {
+                HelpFormSavedWindows::Restore(configuration) => {
+                    configuration.restore(context, Default::default())
+                }
+                HelpFormSavedWindows::Keep => Ok(Value::NIL),
+            },
         };
         context.restore_vm_roots(root_scope);
         result
@@ -6604,15 +6631,21 @@ impl Context {
     pub fn pop_unread_command_event(&mut self) -> Option<Value> {
         use neovm_value::system_vocab::input::UnreadCommandEvent;
         let unread = self.take_unread_command_event()?;
+        // GNU `read_char` undoes a `(EVENT . disabled)` menu wrapper on a
+        // queued event before recording it (src/keyboard.c:2621-2629).
+        let queued = unread.event();
+        let event = self
+            .unwrap_disabled_menu_event(queued, self.symbol_mode())
+            .unwrap_or(queued);
         match unread {
-            UnreadCommandEvent::Fresh(event) | UnreadCommandEvent::Reread(event) => {
+            UnreadCommandEvent::Fresh(_) | UnreadCommandEvent::Reread(_) => {
                 self.record_input_event(event);
             }
-            UnreadCommandEvent::AlreadyRecorded(event) => {
+            UnreadCommandEvent::AlreadyRecorded(_) => {
                 self.assign("last-input-event", event);
             }
         }
-        Some(unread.event())
+        Some(event)
     }
 
     #[doc(hidden)]
