@@ -4954,3 +4954,162 @@ fn top_level_command_loop_resets_inhibit_quit_after_user_error_and_keyboard_quit
         "((after-error nil nil nil) (after-quit nil nil nil))"
     );
 }
+
+#[test]
+fn pointer_hide_retries_after_host_refusal_and_syncs_child_frame_mouse_moves() {
+    use crate::emacs_core::display_host::DisplayHost;
+    use crate::emacs_core::eval::GuiFrameHostRequest;
+    use crate::window::FrameId;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct PointerVisibilityHost {
+        calls: Rc<RefCell<Vec<(FrameId, bool)>>>,
+        fail_next_hide: Rc<RefCell<bool>>,
+        fail_next_restore: Rc<RefCell<bool>>,
+    }
+
+    impl DisplayHost for PointerVisibilityHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn set_gui_frame_pointer_visible(
+            &mut self,
+            frame_id: FrameId,
+            visible: bool,
+        ) -> Result<(), String> {
+            self.calls.borrow_mut().push((frame_id, visible));
+            if !visible && *self.fail_next_hide.borrow() {
+                *self.fail_next_hide.borrow_mut() = false;
+                return Err("transient host hide refusal".to_string());
+            }
+            if visible && *self.fail_next_restore.borrow() {
+                *self.fail_next_restore.borrow_mut() = false;
+                return Err("transient host restore refusal".to_string());
+            }
+            Ok(())
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let fail_next_hide = Rc::new(RefCell::new(true));
+    let fail_next_restore = Rc::new(RefCell::new(true));
+    eval.set_display_host(Box::new(PointerVisibilityHost {
+        calls: Rc::clone(&calls),
+        fail_next_hide: Rc::clone(&fail_next_hide),
+        fail_next_restore: Rc::clone(&fail_next_restore),
+    }));
+
+    let buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    let root_id = eval.frame_manager_mut().create_frame("root", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(root_id);
+    let child_id = eval
+        .frame_manager_mut()
+        .create_frame("child", 200, 100, buf);
+    eval.frame_manager_mut()
+        .get_mut(root_id)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    {
+        let child = eval.frame_manager_mut().get_mut(child_id).unwrap();
+        child.set_window_system(Some(Value::symbol("neo")));
+        child.parent_frame = Value::make_frame(root_id.0);
+    }
+
+    eval.set_variable("test-root-frame", Value::make_frame(root_id.0));
+    eval.set_variable("test-child-frame", Value::make_frame(child_id.0));
+
+    // 1. Default `make-pointer-invisible` is `t`. When the host refuses the
+    //    first hide request, Lisp state stays visible so the next keypress retries.
+    eval.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p)").unwrap(),
+        Value::T
+    );
+    assert_eq!(*calls.borrow(), vec![(root_id, false)]);
+
+    // 2. Retry succeeds and marks both root and child as sharing the hidden pointer.
+    eval.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p)").unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p test-child-frame)")
+            .unwrap(),
+        Value::NIL
+    );
+    assert_eq!(*calls.borrow(), vec![(root_id, false), (root_id, false)]);
+
+    // 3. When the host refuses a child-frame mouse-move restore, root stays
+    //    hidden so the next mouse move retries and restores both root & child.
+    eval.note_mouse_move_for_frame(Some(child_id), 10, 10);
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p)").unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p test-child-frame)")
+            .unwrap(),
+        Value::NIL
+    );
+
+    eval.note_mouse_move_for_frame(Some(root_id), 20, 20);
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p)").unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p test-child-frame)")
+            .unwrap(),
+        Value::T
+    );
+
+    // 4. Typing while the child frame is selected resolves to `root_id`,
+    //    hiding the shared native pointer and reporting `nil` for both frames.
+    eval.frame_manager_mut().select_frame(child_id);
+    eval.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p)").unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p test-root-frame)")
+            .unwrap(),
+        Value::NIL
+    );
+
+    // 5. Accepted mouse move over the child frame restores the shared root state.
+    eval.note_mouse_move_for_frame(Some(child_id), 15, 15);
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p)").unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        eval.eval_str("(frame-pointer-visible-p test-root-frame)")
+            .unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        *calls.borrow(),
+        vec![
+            (root_id, false),
+            (root_id, false),
+            (root_id, true),
+            (root_id, true),
+            (root_id, false),
+            (root_id, true),
+        ]
+    );
+}
