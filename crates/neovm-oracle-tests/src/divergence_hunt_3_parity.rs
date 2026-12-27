@@ -247,3 +247,82 @@ fn oracle_x_dnd_save_direct_immediately_is_fbound_at_startup() {
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `lisp/x-dnd.el:73` registers the OffiX type name `DndTypeFile`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.  The name is
+/// built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_dnd_type_file_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "DndType" "File")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1125` maps Motif message 7 to `XmDRAG_DROP_FINISH`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_xm_drag_drop_finish_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "XmDRAG_DROP_" "FINISH")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1536` registers the XDS selection type
+/// `application/octet-stream`.  `lisp/loadup.el:304-309` loads `x-dnd`
+/// on an X build.
+#[test]
+fn oracle_application_octet_stream_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "application/" "octet-stream")) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:168` defines `x-dnd-debug-errors` as nil.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_debug_errors_defaults_to_nil() {
+    let form = r#"(let ((s (intern-soft (concat "x-dnd-debug-" "errors"))))
+  (list (and s t) (and s (boundp s)) (and s (boundp s) (symbol-value s))))"#;
+    let expect = expect_test::expect![[r#""OK (t t nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1500` defines
+/// `x-display-cursor-at-start-of-preedit-string` as nil.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_display_cursor_at_start_of_preedit_string_defaults_to_nil() {
+    let form = r#"(let ((s (intern-soft (concat "x-display-cursor-at-start-of-" "preedit-string"))))
+  (list (and s t) (and s (boundp s)) (and s (boundp s) (symbol-value s))))"#;
+    let expect = expect_test::expect![[r#""OK (t t nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `down-mouse-4` at startup.  The name
+/// is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_down_mouse_4_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "down-mouse-" "4")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU loads `lisp/term/ns-win.el` only under `featurep 'ns`
+/// (`lisp/loadup.el:347-356`).  That file declares `ns-input-file`
+/// (`lisp/term/ns-win.el:66`).  The linux-gtk3 oracle does not intern
+/// the name.
+#[test]
+fn oracle_ns_input_file_is_not_interned_on_linux_gtk3() {
+    let form = r#"(and (intern-soft (concat "ns-input-" "file")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/pixel-scroll.el:677` defines `pixel-scroll-precision`, but
+/// batch `-Q` does not load `pixel-scroll`, so the name stays uninterned.
+#[test]
+fn oracle_pixel_scroll_precision_is_not_interned_at_batch_startup() {
+    let form = r#"(and (intern-soft (concat "pixel-scroll-" "precision")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
