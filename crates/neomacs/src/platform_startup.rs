@@ -168,6 +168,94 @@ pub(super) unsafe fn apply_explicit_display_before_threads(
     }
 }
 
+/// Working directory captured once at process startup before `--chdir` or
+/// platform home-directory switching can change it (GNU `original_pwd`).
+#[derive(Debug)]
+pub(super) enum LaunchDirectory {
+    Path(std::path::PathBuf),
+    /// Fallback `O_DIRECTORY | O_CLOEXEC` descriptor on macOS when `getcwd`
+    /// fails (for example, an execute-only ancestor directory).
+    #[cfg(target_os = "macos")]
+    Fd(std::os::fd::OwnedFd),
+    Unavailable,
+}
+
+impl LaunchDirectory {
+    pub(super) fn capture() -> Self {
+        match std::env::current_dir() {
+            Ok(path) => Self::Path(path),
+            Err(_) => Self::capture_fd_fallback(),
+        }
+    }
+
+    pub(super) fn as_path(&self) -> Option<&std::path::Path> {
+        match self {
+            Self::Path(path) => Some(path.as_path()),
+            #[cfg(target_os = "macos")]
+            Self::Fd(_) => None,
+            Self::Unavailable => None,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn capture_fd_fallback() -> Self {
+        use std::os::fd::FromRawFd;
+
+        // SAFETY: `c"."` is a valid NUL-terminated path; `O_CLOEXEC` ensures
+        // the directory descriptor never leaks into exec'd children.
+        let fd = unsafe {
+            libc::open(
+                c".".as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            Self::Unavailable
+        } else {
+            // SAFETY: `open` returned a fresh descriptor owned exclusively here.
+            Self::Fd(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn capture_fd_fallback() -> Self {
+        Self::Unavailable
+    }
+}
+
+/// Resolve `name` relative to `base` lexically (eliminating `.` and `..`),
+/// mirroring GNU `expand-file-name` without touching the filesystem.
+pub(super) fn expand_relative_path(
+    base: &std::path::Path,
+    name: &std::path::Path,
+) -> std::path::PathBuf {
+    let mut expanded = base.to_path_buf();
+    for component in name.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                expanded.pop();
+            }
+            other => expanded.push(other),
+        }
+    }
+    expanded
+}
+
+/// Absolutize a startup path override (`--dump-file` or `NEOMACS_RUNTIME_ROOT`)
+/// before switching directories. Returns `Err(())` if `path` is relative and no
+/// base directory is available, signaling the caller not to change directories.
+pub(super) fn resolve_relative_override(
+    path: &std::path::Path,
+    base: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf, ()> {
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    let base = base.ok_or(())?;
+    Ok(expand_relative_path(base, path))
+}
+
 /// Which directory the editor starts in, decided by the command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartDirectory {
@@ -184,10 +272,18 @@ pub(super) enum StartDirectory {
 /// GNU's `get_homedir` runs there before Lisp has an environment, so it does
 /// not see `HOME` and takes the directory from the user database.
 ///
-/// `dump_file` was named relative to the original directory, so it becomes
-/// absolute first; GNU has loaded its dump by then.
-pub(super) fn enter_start_directory(
+/// Relative `--dump-file` and `NEOMACS_RUNTIME_ROOT` overrides were named
+/// relative to the launch directory, so both are absolutized before moving
+/// home; if either cannot be resolved, startup stays in the inherited
+/// directory rather than loading from the wrong location.
+///
+/// # Safety
+/// The caller must ensure no other threads exist in the current process
+/// (required by `std::env::set_var` when absolutizing a relative
+/// `NEOMACS_RUNTIME_ROOT`).
+pub(super) unsafe fn enter_start_directory(
     start: StartDirectory,
+    launch_directory: &LaunchDirectory,
     dump_file: Option<&mut std::path::PathBuf>,
 ) {
     std::cfg_select! {
@@ -202,16 +298,38 @@ pub(super) fn enter_start_directory(
             let Some(home) = neovm_value::system_vocab::posix_lookup::lookup_user_home(uid) else {
                 return;
             };
-            if let Some(dump_file) = dump_file
-                && let Ok(absolute) = std::path::absolute(&*dump_file)
-            {
-                *dump_file = absolute;
+            let current = std::env::current_dir().ok();
+            let base = current.as_deref().or_else(|| launch_directory.as_path());
+
+            let resolved_dump = match dump_file.as_deref() {
+                Some(path) => match resolve_relative_override(path, base) {
+                    Ok(abs) => Some(abs),
+                    Err(()) => return,
+                },
+                None => None,
+            };
+            let resolved_runtime_root = match std::env::var_os("NEOMACS_RUNTIME_ROOT") {
+                Some(raw) if !raw.is_empty() && std::path::Path::new(&raw).is_relative() => {
+                    match resolve_relative_override(std::path::Path::new(&raw), base) {
+                        Ok(abs) => Some(abs),
+                        Err(()) => return,
+                    }
+                }
+                _ => None,
+            };
+
+            if let (Some(slot), Some(abs)) = (dump_file, resolved_dump) {
+                *slot = abs;
+            }
+            if let Some(abs_root) = resolved_runtime_root {
+                // SAFETY: caller guarantees this process is single-threaded.
+                unsafe { std::env::set_var("NEOMACS_RUNTIME_ROOT", abs_root) };
             }
             // GNU also stays where it is when this fails.
             let _ = std::env::set_current_dir(&home);
         }
         _ => {
-            let _ = (start, dump_file);
+            let _ = (start, launch_directory, dump_file);
         }
     }
 }

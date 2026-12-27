@@ -3072,6 +3072,66 @@ fn only_an_interactive_window_system_start_may_change_directory() {
 }
 
 #[test]
+fn invocation_directory_resolves_relative_and_empty_path_entries_against_launch_dir() {
+    use super::super::resolve_invocation_dir_from_path;
+    use std::path::Path;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let launch_dir = temp.path().to_path_buf();
+    let bin_dir = launch_dir.join("bin");
+    let sub_dir = launch_dir.join("sub");
+    std::fs::create_dir_all(&bin_dir).expect("create bin");
+    std::fs::create_dir_all(&sub_dir).expect("create sub");
+    std::fs::write(bin_dir.join("neomacs-bin"), b"").expect("create bin executable");
+    std::fs::write(launch_dir.join("neomacs-root"), b"").expect("create root executable");
+
+    let relative_path =
+        std::env::join_paths([Path::new("bin"), Path::new("/nonexistent")]).expect("join PATH");
+    assert_eq!(
+        resolve_invocation_dir_from_path("neomacs-bin", &relative_path, &launch_dir),
+        Some(bin_dir.clone())
+    );
+
+    let dotdot_path = std::env::join_paths([Path::new("sub/../bin")]).expect("join PATH");
+    assert_eq!(
+        resolve_invocation_dir_from_path("neomacs-bin", &dotdot_path, &launch_dir),
+        Some(bin_dir)
+    );
+
+    // An empty PATH entry denotes the launch directory itself (POSIX).
+    let empty_entry_path =
+        std::env::join_paths([Path::new(""), Path::new("/nonexistent")]).expect("join PATH");
+    assert_eq!(
+        resolve_invocation_dir_from_path("neomacs-root", &empty_entry_path, &launch_dir),
+        Some(launch_dir)
+    );
+}
+
+#[test]
+fn relative_startup_overrides_absolutize_or_refuse_home_switch_without_base() {
+    use super::super::platform_startup::resolve_relative_override;
+    use std::path::{Path, PathBuf};
+
+    let base = Path::new("/tmp/neomacs-launch");
+    assert_eq!(
+        resolve_relative_override(Path::new("/abs/neomacs.pdump"), None),
+        Ok(PathBuf::from("/abs/neomacs.pdump"))
+    );
+    assert_eq!(
+        resolve_relative_override(Path::new("./runtime"), Some(base)),
+        Ok(PathBuf::from("/tmp/neomacs-launch/runtime"))
+    );
+    assert_eq!(
+        resolve_relative_override(Path::new("../shared/neomacs.pdump"), Some(base)),
+        Ok(PathBuf::from("/tmp/shared/neomacs.pdump"))
+    );
+    assert_eq!(
+        resolve_relative_override(Path::new("./neomacs.pdump"), None),
+        Err(())
+    );
+}
+
+#[test]
 fn parse_startup_options_accepts_gnu_temacs_modes() {
     let startup = parse_startup_options([
         "neomacs-temacs".to_string(),

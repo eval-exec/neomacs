@@ -1,6 +1,7 @@
 //! Display-free daemon process lifecycle. Lisp startup.el remains responsible
 //! for loading init files, starting the ordinary server and announcing readiness.
 
+use super::platform_startup::LaunchDirectory;
 use neovm_core::emacs_core::eval::DaemonNotifier;
 use std::ffi::OsString;
 #[cfg(unix)]
@@ -8,8 +9,6 @@ use std::os::{
     fd::{AsRawFd, OwnedFd},
     unix::net::UnixStream,
 };
-#[cfg(target_os = "macos")]
-use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DaemonMode {
@@ -44,86 +43,38 @@ pub(super) fn parse_option(arg: &str) -> Option<Options> {
     None
 }
 
-/// Original working directory captured before `--chdir` option parsing so a
-/// macOS background re-exec starts in the caller's original directory.
-#[cfg(target_os = "macos")]
-#[derive(Debug)]
-enum OriginalDirectory {
-    Path(PathBuf),
-    /// Fallback `O_DIRECTORY | O_CLOEXEC` descriptor when `getcwd` fails
-    /// (for example, an execute-only ancestor directory).
-    Fd(OwnedFd),
-    Unavailable,
-}
-
 /// The command that started this process, captured before option parsing.
 /// `--chdir` changes the directory while parsing, so running the same
-/// arguments again on macOS needs the original directory.
+/// arguments again on macOS needs the original launch directory.
 #[derive(Debug)]
 pub(super) struct Invocation<'a> {
     #[cfg(target_os = "macos")]
     args: &'a [OsString],
     #[cfg(target_os = "macos")]
-    directory: OriginalDirectory,
+    directory: &'a LaunchDirectory,
     #[cfg(not(target_os = "macos"))]
     _marker: std::marker::PhantomData<&'a [OsString]>,
 }
 
 impl<'a> Invocation<'a> {
-    pub(super) fn capture(args: &'a [OsString]) -> Self {
+    pub(super) fn new(args: &'a [OsString], directory: &'a LaunchDirectory) -> Self {
         #[cfg(target_os = "macos")]
         {
-            let directory = match std::env::current_dir() {
-                Ok(path) => OriginalDirectory::Path(path),
-                Err(_) => Self::capture_directory_fd(),
-            };
             Self { args, directory }
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = args;
+            let _ = (args, directory);
             Self {
                 _marker: std::marker::PhantomData,
             }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn capture_directory_fd() -> OriginalDirectory {
-        use std::os::fd::FromRawFd;
-
-        // SAFETY: `c"."` is a valid NUL-terminated path; `O_CLOEXEC` ensures
-        // the directory descriptor never leaks into exec'd children.
-        let fd = unsafe {
-            libc::open(
-                c".".as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
-            OriginalDirectory::Unavailable
-        } else {
-            // SAFETY: `open` returned a fresh descriptor owned exclusively here.
-            OriginalDirectory::Fd(unsafe { OwnedFd::from_raw_fd(fd) })
         }
     }
 
     #[cfg(test)]
     fn empty(args: &'a [OsString]) -> Self {
-        #[cfg(target_os = "macos")]
-        {
-            Self {
-                args,
-                directory: OriginalDirectory::Unavailable,
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = args;
-            Self {
-                _marker: std::marker::PhantomData,
-            }
-        }
+        static UNAVAILABLE: LaunchDirectory = LaunchDirectory::Unavailable;
+        Self::new(args, &UNAVAILABLE)
     }
 }
 
@@ -392,13 +343,13 @@ unsafe fn detach_background(
     if let Some((arg0, args)) = invocation.args.split_first() {
         command.arg0(arg0).args(args);
     }
-    let fallback_dir_fd = match &invocation.directory {
-        OriginalDirectory::Path(directory) => {
+    let fallback_dir_fd = match invocation.directory {
+        LaunchDirectory::Path(directory) => {
             command.current_dir(directory);
             None
         }
-        OriginalDirectory::Fd(dir_fd) => Some(dir_fd.as_raw_fd()),
-        OriginalDirectory::Unavailable => None,
+        LaunchDirectory::Fd(dir_fd) => Some(dir_fd.as_raw_fd()),
+        LaunchDirectory::Unavailable => None,
     };
     command.env(
         ReadinessChannel::BackgroundReexec.env_var(),

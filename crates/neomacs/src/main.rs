@@ -631,6 +631,13 @@ fn render_startup_image_error(err: &neovm_core::emacs_core::error::EvalError) ->
 }
 
 fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<StartupOptions, String> {
+    parse_startup_options_with_launch_dir(args, std::env::current_dir().ok())
+}
+
+fn parse_startup_options_with_launch_dir(
+    args: impl IntoIterator<Item = String>,
+    launch_directory: Option<PathBuf>,
+) -> Result<StartupOptions, String> {
     use args::{ArgMatch, argmatch, sort_args};
 
     // GNU `argmatch` works on a `(argc, argv)` pair plus a `*skipptr`
@@ -659,7 +666,6 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
     let mut terminal_device = None;
     let mut noninteractive = false;
     let mut start_directory = platform_startup::StartDirectory::PlatformDefault;
-    let launch_directory = std::env::current_dir().ok();
     let mut script_rewritten = false;
     let mut daemon = None;
     let mut temacs_mode = None;
@@ -7147,8 +7153,13 @@ pub unsafe fn run(mode: RuntimeMode) {
     // any tracing output would smash the alt-screen redisplay engine).
     // `parse_startup_options` emits no tracing events, so delaying init
     // past it costs no diagnostics.
-    let invocation = daemon::Invocation::capture(&process_args);
-    let mut startup = parse_startup_options(std::env::args()).unwrap_or_else(|message| {
+    let launch_directory = platform_startup::LaunchDirectory::capture();
+    let invocation = daemon::Invocation::new(&process_args, &launch_directory);
+    let mut startup = parse_startup_options_with_launch_dir(
+        std::env::args(),
+        launch_directory.as_path().map(Path::to_path_buf),
+    )
+    .unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(1);
     });
@@ -7191,12 +7202,18 @@ pub unsafe fn run(mode: RuntimeMode) {
         });
 
     // After `daemon::prepare`, so a re-executed command starts where the
-    // original one did.
+    // original one did, and before any background threads spawn (required by
+    // `enter_start_directory` absolutizing a relative `NEOMACS_RUNTIME_ROOT`).
     if mode == RuntimeMode::FinalRun {
-        platform_startup::enter_start_directory(
-            startup.start_directory,
-            startup.dump_file_override.as_mut(),
-        );
+        // SAFETY: `run`'s caller guarantees the process is single-threaded, and
+        // no threads have been spawned in `run` yet.
+        unsafe {
+            platform_startup::enter_start_directory(
+                startup.start_directory,
+                &launch_directory,
+                startup.dump_file_override.as_mut(),
+            );
+        }
     }
 
     // Collapse after daemon::prepare so the post-fork serving process benefits;
@@ -8711,39 +8728,43 @@ fn invocation_directory_from_argv0(argv0: Option<&str>, launch_directory: &Path)
             if raw.is_absolute() {
                 Some(parent.to_path_buf())
             } else {
-                Some(expand_directory(launch_directory, parent))
+                Some(platform_startup::expand_relative_path(
+                    launch_directory,
+                    parent,
+                ))
             }
         }
         // No directory component: search the PATH for the invoked name,
-        // mirroring GNU's `openp' fallback (src/emacs.c:521-537).
+        // mirroring GNU's `openp' fallback (src/emacs.c:521-549). Relative and
+        // empty PATH entries are expanded against the launch directory so
+        // `invocation-directory` is always absolute and survives `--chdir`.
         _ => {
             let name = raw
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "neomacs".to_string());
-            let path_var = std::env::var("PATH").unwrap_or_default();
-            std::env::split_paths(&path_var)
-                .find(|dir| dir.join(&name).is_file())
-                .map(PathBuf::from)
+            let path_var = std::env::var_os("PATH").unwrap_or_default();
+            resolve_invocation_dir_from_path(&name, &path_var, launch_directory)
         }
     };
     directory.unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// NAME relative to BASE without `.` and `..`, resolved by name only, like
-/// `expand-file-name`.
-fn expand_directory(base: &Path, name: &Path) -> PathBuf {
-    let mut expanded = base.to_path_buf();
-    for component in name.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                expanded.pop();
-            }
-            other => expanded.push(other),
-        }
-    }
-    expanded
+fn resolve_invocation_dir_from_path(
+    name: &str,
+    path_var: &std::ffi::OsStr,
+    launch_directory: &Path,
+) -> Option<PathBuf> {
+    std::env::split_paths(path_var).find_map(|dir| {
+        let candidate_dir = if dir.as_os_str().is_empty() {
+            launch_directory.to_path_buf()
+        } else if dir.is_absolute() {
+            dir
+        } else {
+            platform_startup::expand_relative_path(launch_directory, &dir)
+        };
+        candidate_dir.join(name).is_file().then_some(candidate_dir)
+    })
 }
 
 /// GNU starts even a graphical session with only its initial terminal frame.
