@@ -14,6 +14,9 @@
 //!
 //! `XK_VoidSymbol` (0xffffff) is "no key" and is never named.
 
+mod x11_vendor_names;
+use x11_vendor_names::X11_VENDOR_NAMES;
+
 /// The F-key block, which is exactly F1..F35: XK_F1 is 0xffbe and XK_F35 is
 /// 0xffe0, so `keysym - 0xffbe + 1` is the function-key number.
 pub(crate) const FUNCTION_KEY_BASE: u32 = 0xffbe;
@@ -215,7 +218,8 @@ fn lispy_function_key_name(keysym: u32) -> Option<&'static str> {
 /// `modify_event_symbol`'s (`src/keyboard.c:7742-7823`), in order: the ISO
 /// block, GNU's own table for the 0xff00 block, the reserved bands for keys
 /// that never had a keysym, and finally the toolkit's keysym name — here the
-/// X11 registry, the one `XKeysymToString` searches — taken **verbatim**,
+/// X11 registry, the one `XKeysymToString` searches, with libX11's own names
+/// for the vendor keysyms the registry crate lacks — taken **verbatim**,
 /// which is what keeps `XF86Back`, `Scroll_Lock` and `3270_Attn` spelled the
 /// way GNU spells them.  (`XF86AudioRaiseVolume` and `Scroll_Lock` were both
 /// confirmed against the pinned GNU Emacs.)
@@ -241,11 +245,18 @@ pub(crate) fn function_key_name(keysym: u32) -> Option<String> {
     if let Some(name) = lispy_function_key_name(keysym) {
         return Some(name.to_owned());
     }
-    let item = keysymdefs::get_item_by_keysym(keysym)?;
-    // `XK_F13` names the key `F13` and `XF86XK_Back` names it `XF86Back`:
-    // X drops the `XK_` infix, keeping the vendor prefix intact.
-    let name = item.name().replace("XK_", "");
-    (!name.is_empty()).then_some(name)
+    if let Some(item) = keysymdefs::get_item_by_keysym(keysym) {
+        // `XK_F13` names the key `F13` and `XF86XK_Back` names it `XF86Back`:
+        // X drops the `XK_` infix, keeping the vendor prefix intact.
+        let name = item.name().replace("XK_", "");
+        return (!name.is_empty()).then_some(name);
+    }
+    // The registry crate predates part of libX11's vendor table, the evdev
+    // block of `XF86keysym.h` (0x10081000-0x10081fff) above all.
+    X11_VENDOR_NAMES
+        .binary_search_by_key(&keysym, |&(keysym, _)| keysym)
+        .ok()
+        .map(|index| X11_VENDOR_NAMES[index].1.to_owned())
 }
 
 #[cfg(test)]

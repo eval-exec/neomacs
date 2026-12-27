@@ -28,7 +28,7 @@
                 (key-description (this-command-keys-vector)))
         extended-keysyms-observations)
   (insert (format "%s\n" last-command-event))
-  (when (= (length extended-keysyms-observations) 32)
+  (when (= (length extended-keysyms-observations) 33)
     (run-at-time 0.3 nil #'extended-keysyms-finish)))
 
 ;; Configure bindings during startup, as user init files do. Installing a
@@ -36,7 +36,8 @@
 ;; while the command reader is already waiting, which is a separate contract.
 (dolist (event (append (mapcar (lambda (n) (intern (format "f%d" n)))
                              (number-sequence 13 35))
-                      '(undo redo menu XF86Back XF86Forward XF86Copy XF86Cut XF86Paste C-S-f20)))
+                      '(undo redo menu XF86Back XF86Forward XF86Copy XF86Cut XF86Paste XF86Assistant
+                        C-S-f20)))
   (global-set-key (vector event) #'extended-keysyms-record))
 
 (defun extended-keysyms-publish-ready ()
