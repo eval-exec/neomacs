@@ -20,7 +20,7 @@ use super::{
     BufferReadcharOffsetOrigin, CharacterReadRange, LispReadSource, LispReaderRange,
     LiveBufferSource, ReadError, ReadErrorKind, ReadLabels, ReadSymbolShorthands, Reader,
     ReaderEnvironment, ReaderObarrayBinding, ReaderShorthands, ReaderSource, ReaderSourceSemantics,
-    SavedDocBlocks, SymbolPositionMode, finalize_user_hash_table_literals,
+    SavedDocBlocks, SymbolPositionMode,
 };
 use crate::emacs_core::doc::DocBytePosition;
 use crate::emacs_core::eval::{Context, LoadReadCursorSource, push_scratch_gc_root};
@@ -305,19 +305,29 @@ impl<'a> LiveEvalHost<'a> {
             })
     }
 
-    pub(super) fn finalize_user_hash_table_literal(
+    /// Run `call` at the reader's current parse boundary, the way GNU's
+    /// reader calls Lisp in the middle of a form (`Fputhash` for a
+    /// `#s(hash-table ...)` literal, `char-from-name` for `\N{NAME}`,
+    /// lread.c:2587).  GNU reads a buffer or marker stream by moving its
+    /// point or marker character by character (lread.c:331-408), so Lisp run
+    /// mid-form sees the stream at the parse position, and the reader resumes
+    /// wherever that Lisp leaves it.
+    ///
+    /// The stream is synchronized before `call` and read back after it.  A
+    /// signal from `call` is kept as this host's failure and surfaces as the
+    /// read's error, after the parser unwinds.
+    pub(super) fn call_at_parse_boundary<T>(
         &self,
-        table: Value,
-        entries: Vec<(Value, Value)>,
         current_pos: usize,
         open_delimiters: usize,
         saved_doc_blocks: &mut Option<&mut SavedDocBlocks>,
-    ) -> Result<Option<LiveCursorUpdate>, ReadError> {
+        call: impl FnOnce(&mut Context) -> Result<T, Flow>,
+    ) -> Result<(T, Option<LiveCursorUpdate>), ReadError> {
         let mut guard = self.ctx.borrow_mut();
 
         // 1. Sync external stream position and encoded saved doc blocks BEFORE
-        //    invoking Lisp callbacks so `(read)` inside a callback observes the
-        //    exact parse boundary (matching GNU `lread.c`).
+        //    invoking Lisp so `(read)` inside the call observes the exact
+        //    parse boundary (matching GNU `lread.c`).
         let cursor_index = match self.stream_sync {
             LiveStreamSync::None => None,
             LiveStreamSync::ActiveLoadCursor => {
@@ -346,28 +356,22 @@ impl<'a> LiveEvalHost<'a> {
             }
             LiveStreamSync::Marker { .. } => {
                 // Marker `(bytepos, charpos)` was already synchronized via
-                // `sync_marker_to` before entering `finalize_user_hash_table_literal`.
+                // `sync_marker_to` before entering this boundary.
                 None
             }
         };
 
-        // 2. Replay all original `(key, val)` pairs through `puthash`, rooting
-        //    the table, every entry, and any synced marker value across GC.
-        let replay_result = match self.stream_sync {
-            LiveStreamSync::Marker { marker } => finalize_user_hash_table_literals(
-                &mut guard,
-                &[table, marker],
-                vec![(table, entries)],
-            ),
-            LiveStreamSync::None
-            | LiveStreamSync::ActiveLoadCursor
-            | LiveStreamSync::BufferPoint(_) => {
-                finalize_user_hash_table_literals(&mut guard, &[table], vec![(table, entries)])
-            }
-        };
+        // 2. Run the Lisp call, keeping a synced marker stream rooted across
+        //    any GC it triggers.
+        let roots = guard.save_specpdl_roots();
+        if let LiveStreamSync::Marker { marker } = self.stream_sync {
+            guard.push_specpdl_root(marker);
+        }
+        let call_result = call(&mut guard);
+        guard.restore_specpdl_roots(roots);
 
         // 3. Always restore encoded `saved_doc_blocks` back to the reader's
-        //    slot, even if the callback signalled.
+        //    slot, even if the call signalled.
         if let Some(idx) = cursor_index
             && let Some(blocks) = saved_doc_blocks.as_deref_mut()
             && let Some(cursor) = guard.load_read_cursors.get_mut(idx)
@@ -379,22 +383,25 @@ impl<'a> LiveEvalHost<'a> {
             *blocks = std::mem::replace(cursor_blocks, SavedDocBlocks::new());
         }
 
-        if let Err(flow) = replay_result {
-            *self.failed.borrow_mut() = Some(LiveCallbackFailure {
-                flow,
-                resumable_pos: (open_delimiters == 0).then_some(current_pos),
-            });
-            return Err(ReadError {
-                position: current_pos,
-                message: "user hash table callback signalled".to_string(),
-                kind: ReadErrorKind::Error,
-                signal_symbol: None,
-                signal_data: Vec::new(),
-            });
-        }
+        let value = match call_result {
+            Ok(value) => value,
+            Err(flow) => {
+                *self.failed.borrow_mut() = Some(LiveCallbackFailure {
+                    flow,
+                    resumable_pos: (open_delimiters == 0).then_some(current_pos),
+                });
+                return Err(ReadError {
+                    position: current_pos,
+                    message: "reader callback signalled".to_string(),
+                    kind: ReadErrorKind::Error,
+                    signal_symbol: None,
+                    signal_data: Vec::new(),
+                });
+            }
+        };
 
         // 4. Read back any stream progress, cross-buffer marker hops, or buffer
-        //    edits made by callbacks.
+        //    edits made by the call.
         let update = match self.stream_sync {
             LiveStreamSync::None => None,
             LiveStreamSync::ActiveLoadCursor => cursor_index
@@ -449,7 +456,7 @@ impl<'a> LiveEvalHost<'a> {
             }
         };
 
-        Ok(update)
+        Ok((value, update))
     }
 
     fn map_error(&self, error: ReadError) -> LiveReadError {

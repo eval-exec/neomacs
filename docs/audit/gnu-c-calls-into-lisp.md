@@ -105,15 +105,28 @@ or the network.  Its GNU result is UNATTESTED.
 
 ### 2. Reader
 
-- **read-minibuffer, lread.c:2481, 2508** (INLINE). [a13, a20]  `(read t)` and
+- Fixed: **read-minibuffer, lread.c:2481, 2508**. [a13, a20]  The
+  appendix records the build before the fix, where `(read t)` and
   `(read-positioning-symbols t)` read stdin through a Rust path.  GNU calls
   `read-minibuffer` with the prompt "Lisp expression: ".
   - With the cell rebound, GNU: `(cell (("Lisp expression: ")))`.
-    Neomacs: end-of-file from stdin.
-- **char-from-name, lread.c:2587** (INLINE). [a14]  `\N{NAME}` uses Rust
-  Unicode tables, not the cell.
+    That build: end-of-file from stdin.
+  - Now both call the `read-minibuffer` cell for a `t` or `read-char`
+    stream.
+- Fixed: **char-from-name, lread.c:2587**. [a14]  That build resolved
+  `\N{NAME}` with Rust Unicode tables, not the cell.
   - With the cell rebound to return ?Z, `(read "?\\N{NOT A REAL NAME}")`.
-    GNU: `90`.  Neomacs: invalid-read-syntax.
+    GNU: `90`.  That build: invalid-read-syntax.
+  - Now every reader with an evaluator calls the cell mid-form, through
+    the same parse-boundary call as a `#s(hash-table ...)` literal with a
+    user test, so the call sees a buffer or marker stream at the parse
+    position.  Readers with no evaluator keep the tables: the bootstrap
+    scans of our own Lisp tree, and the parse of a file's
+    `read-symbol-shorthands:` value, which GNU leaves to the Lisp in
+    `hack-read-symbol-shorthands-function` (a call through a variable,
+    outside this census).
+  - The oracle tests for both entries are in
+    `crates/neovm-oracle-tests/src/read/reader_calls_into_lisp.rs`.
 
 ### 3. Minibuffer
 

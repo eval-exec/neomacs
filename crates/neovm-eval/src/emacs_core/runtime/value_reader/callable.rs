@@ -209,25 +209,26 @@ impl CallableSource<'_> {
         Ok(())
     }
 
-    pub(super) fn finalize_user_hash_table_literal(
+    /// Run `call` at the current parse boundary (see
+    /// `LiveEvalHost::call_at_parse_boundary`).  A READCHARFUN stream has no
+    /// position to synchronize: GNU calls the function for each character.
+    /// A signal from `call` is kept as the source's failure and surfaces as
+    /// the read's error.
+    pub(super) fn call_at_parse_boundary<T>(
         &self,
-        table: Value,
-        entries: Vec<(Value, Value)>,
-    ) -> Result<(), super::ReadError> {
-        let mut guard = self.ctx.borrow_mut();
-        if let Err(flow) =
-            super::finalize_user_hash_table_literals(&mut guard, &[table], vec![(table, entries)])
-        {
+        call: impl FnOnce(&mut Context) -> Result<T, Flow>,
+    ) -> Result<T, super::ReadError> {
+        let result = call(&mut self.ctx.borrow_mut());
+        result.map_err(|flow| {
             *self.state.borrow_mut() = InputState::Failed(flow);
-            return Err(super::ReadError {
+            super::ReadError {
                 position: 0,
-                message: "user hash table callback signalled".to_string(),
+                message: "reader callback signalled".to_string(),
                 kind: super::ReadErrorKind::Error,
                 signal_symbol: None,
                 signal_data: Vec::new(),
-            });
-        }
-        Ok(())
+            }
+        })
     }
 
     #[doc(hidden)]

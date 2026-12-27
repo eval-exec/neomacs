@@ -540,31 +540,18 @@ pub fn builtin_read_impl(
             read_from_callable(ctx, stream, symbol_position_mode)
         }
         ResolvedReadStream::Minibuffer => {
-            // GNU `Fread` (lread.c): a `t` stream -- including the batch default
-            // `standard-input` = t reached by `(read)` with no argument -- maps
-            // to `(read-minibuffer "Lisp expression: ")`: read one line (from the
-            // minibuffer interactively, or from stdin in `--batch`, prompt and
-            // all) and parse it as a single Lisp expression. neomacs previously
-            // signaled `end-of-file` outright, so a piped `echo '(+ 1 2)' |
-            // neomacs --batch --eval '(print (read))'` couldn't read its input.
-            let shorthands = current_read_symbol_shorthands(ctx);
-            let prompt = Value::string("Lisp expression: ");
-            let input = builtin_read_from_minibuffer(ctx, &[prompt])?;
-            let result = read_from_string_impl_inner(
-                ctx,
-                &vec![input],
-                symbol_position_mode,
-                shorthands.as_ref(),
-                ctx.symbol_mode(),
-            )?;
-            match result.kind() {
-                ValueKind::Cons => {
-                    let pair_car = result.cons_car();
-                    crate::emacs_core::reader::publish_read_symbols(ctx, pair_car);
-                    Ok(pair_car)
-                }
-                _ => Ok(result),
-            }
+            // GNU `Fread` and `Fread_positioning_symbols` (lread.c:2474-2481,
+            // 2503-2508): a `t` stream, including the batch default
+            // `standard-input` = t that `(read)` reaches with no argument,
+            // returns `(read-minibuffer "Lisp expression: ")` through the
+            // function cell.  The Lisp definition (simple.el:1984) reads with
+            // `read-from-minibuffer`, READ=t and `minibuffer-history`, which in
+            // `--batch` reads one line from stdin.  Neither entry passes
+            // symbol positions to it.
+            ctx.apply(
+                Value::symbol("read-minibuffer"),
+                vec![Value::string("Lisp expression: ")],
+            )
         }
     }
 }
