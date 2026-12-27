@@ -649,7 +649,10 @@ impl WindowsWebView {
                 });
             }
             let last_successful = completions.iter().rev().find(|c| c.success).copied();
-            if uri_changed || last_successful.is_some() {
+            let same_document_uri_change = uri_changed
+                && last_successful.is_none()
+                && self.started_navigations.borrow().is_empty();
+            if last_successful.is_some() || same_document_uri_change {
                 let (commit_kind, bound_offset) = last_successful
                     .map_or((NavigationCommitKind::NewDocument, None), |c| {
                         (c.kind, c.bound_relative_offset)
