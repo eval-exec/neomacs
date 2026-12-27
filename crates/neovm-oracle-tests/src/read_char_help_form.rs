@@ -80,6 +80,23 @@ fn oracle_read_key_sequence_calls_help_form_show() {
     assert_oracle_parity_expect(&form, expect);
 }
 
+/// A selection event read after the help is deferred like any other in
+/// `read-key-sequence`, and the key read after it enters the sequence once.
+#[test]
+fn oracle_read_key_sequence_defers_a_selection_event_after_help() {
+    let form = format!(
+        "(let (log) {})",
+        with_help_form_show(
+            "(lambda () (push last-input-event log))",
+            "(let ((help-form t)
+                   (unread-command-events (list help-char (list 'switch-frame (selected-frame)) ?c)))
+               (list (read-key-sequence nil) (this-command-keys-vector) log))",
+        )
+    );
+    let expect = expect_test::expect![[r#""OK (\"c\" [99] (8))""#]];
+    assert_oracle_parity_expect(&form, expect);
+}
+
 /// A signal from `help-form-show` propagates out of the read, and the window
 /// configuration is still restored.
 #[test]

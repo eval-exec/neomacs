@@ -5166,11 +5166,7 @@ impl KeyboardInputRuntime for BlockingKeySequenceRuntime {
         Ok((self.blocking_keys.clone(), Value::NIL))
     }
 
-    fn read_char_help_form(
-        &mut self,
-        event: Value,
-        _tty_input_decoding: TtyInputDecoding,
-    ) -> Result<Value, Flow> {
+    fn read_char_help_form(&mut self, event: Value) -> Result<Value, Flow> {
         Ok(event)
     }
 

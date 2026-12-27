@@ -322,7 +322,7 @@ pub(crate) fn builtin_read_char_in_runtime(
     let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
 
     if let Some(event) = runtime.pop_unread_command_event() {
-        let event = runtime.read_char_help_form(event, tty_input_decoding_from_read_args(args))?;
+        let event = runtime.read_char_help_form(event)?;
         if let Some(n) = event_to_int(&event) {
             if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
                 runtime.set_read_command_keys(vec![event]);
@@ -698,7 +698,7 @@ pub(crate) fn builtin_read_event_in_runtime(
     let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
 
     if let Some(event) = runtime.pop_unread_command_event() {
-        let event = runtime.read_char_help_form(event, tty_input_decoding_from_read_args(args))?;
+        let event = runtime.read_char_help_form(event)?;
         if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
             runtime.set_read_command_keys(vec![event]);
         }
@@ -728,7 +728,7 @@ pub(crate) fn builtin_read_char_exclusive_in_runtime(
     let seconds_is_nil_or_omitted = args.get(2).is_none_or(|v| v.is_nil());
 
     while let Some(event) = runtime.pop_unread_command_event() {
-        let event = runtime.read_char_help_form(event, tty_input_decoding_from_read_args(args))?;
+        let event = runtime.read_char_help_form(event)?;
         if let Some(n) = event_to_int(&event) {
             if runtime.read_command_keys().is_empty() && seconds_is_nil_or_omitted {
                 runtime.set_read_command_keys(vec![event]);

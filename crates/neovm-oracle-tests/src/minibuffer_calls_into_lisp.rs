@@ -64,6 +64,19 @@ fn oracle_read_from_minibuffer_calls_add_to_history() {
     assert_oracle_parity_expect(form, expect);
 }
 
+/// With READ non-nil, the string is parsed after `add-to-history`, so a
+/// history function that changes the string object changes what is read.
+#[test]
+fn oracle_read_from_minibuffer_reads_the_string_after_add_to_history() {
+    let form = r#"(let (r)
+  (advice-add 'add-to-history :before (lambda (_var entry) (aset entry 0 ?4)))
+  (global-set-key [f5] (lambda () (interactive) (setq r (read-from-minibuffer "x: " nil nil t))))
+  (execute-kbd-macro [f5 ?1 ?2 ?3 return])
+  (list r (car minibuffer-history)))"#;
+    let expect = expect_test::expect![[r#""OK (423 \"423\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
 /// ` *Minibuf-0*` is in `minibuffer-inactive-mode` from startup.
 #[test]
 fn oracle_initial_minibuffer_is_inactive_mode() {
@@ -82,8 +95,7 @@ fn oracle_read_from_minibuffer_resets_the_depth_zero_minibuffer() {
   (global-set-key [f5] (lambda () (interactive) (read-from-minibuffer "x: ")))
   (execute-kbd-macro [f5 ?a return])
   (nreverse calls))"#;
-    let expect =
-        expect_test::expect![[r#""OK ((1 \" *Minibuf-0*\") (0 \" *Minibuf-1*\"))""#]];
+    let expect = expect_test::expect![[r#""OK ((1 \" *Minibuf-0*\") (0 \" *Minibuf-1*\"))""#]];
     assert_oracle_parity_expect(form, expect);
 }
 

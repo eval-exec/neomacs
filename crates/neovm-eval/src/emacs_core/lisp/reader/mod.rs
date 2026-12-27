@@ -997,11 +997,7 @@ pub trait KeyboardInputRuntime {
     /// GNU `read_char`'s help-character step for an event already taken
     /// from the input (src/keyboard.c:3388-3420): the event to return in
     /// its place.
-    fn read_char_help_form(
-        &mut self,
-        event: Value,
-        tty_input_decoding: neovm_value::system_vocab::input::TtyInputDecoding,
-    ) -> Result<Value, Flow>;
+    fn read_char_help_form(&mut self, event: Value) -> Result<Value, Flow>;
     fn symbol_value_or_nil(&self, name: &str) -> Value;
 }
 
@@ -1072,12 +1068,8 @@ impl KeyboardInputRuntime for super::eval::Context {
         Ok((keys, binding.executed()))
     }
 
-    fn read_char_help_form(
-        &mut self,
-        event: Value,
-        tty_input_decoding: neovm_value::system_vocab::input::TtyInputDecoding,
-    ) -> Result<Value, Flow> {
-        super::eval::Context::read_char_help_form(self, event, tty_input_decoding)
+    fn read_char_help_form(&mut self, event: Value) -> Result<Value, Flow> {
+        super::eval::Context::read_char_help_form(self, event)
     }
 
     fn symbol_value_or_nil(&self, name: &str) -> Value {

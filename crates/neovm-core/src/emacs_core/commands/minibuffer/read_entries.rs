@@ -1347,10 +1347,6 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         // otherwise-unreachable Lisp objects through an untraced Rust value.
         let result_value = lifecycle_result?;
         redirect_result?;
-        let result_text = result_value
-            .as_lisp_string()
-            .expect("an accepted minibuffer command must return its contents")
-            .clone();
         // `add-to-history` runs Lisp, and a nested read there would replace
         // `last_minibuf_string`, so the result keeps its own root until it
         // is returned.
@@ -1374,6 +1370,14 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
                 // `last_minibuf_string` (src/minibuf.c:979).
                 Ok(result_value)
             } else {
+                // GNU parses that same object after `add-to-history`
+                // (minibuf.c:973-978), so the text is taken only now: a
+                // history function that changed the string changes what
+                // is read.
+                let result_text = result_value
+                    .as_lisp_string()
+                    .expect("an accepted minibuffer command must return its contents")
+                    .clone();
                 finish_minibuffer_result_after_unwind(shared, result_text, read_arg, default_val)
             }
         });
