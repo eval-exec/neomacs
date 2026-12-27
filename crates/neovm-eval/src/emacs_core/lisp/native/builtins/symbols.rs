@@ -2791,7 +2791,13 @@ pub fn builtin_rename_buffer(eval: &mut super::eval::Context, args: &[Value]) ->
         // after updating the buffer's name in `Vbuffer_alist', unless the buffer
         // has hooks inhibited.  This also makes `set-visited-file-name' (which
         // renames the buffer via `rename-buffer') fire the hook like GNU.
-        if !eval.edit.buffers.buffer_hooks_inhibited(current_id) {
+        // GNU passes `current_buffer` as it stands after `rename-auto-save-file`.
+        if eval
+            .edit
+            .buffers
+            .current_buffer_id()
+            .is_some_and(|current| !eval.edit.buffers.buffer_hooks_inhibited(current))
+        {
             neovm_edit::emacs_core::buffer::run_buffer_list_update_hook(eval)?;
         }
 
@@ -2810,12 +2816,13 @@ pub fn builtin_rename_buffer(eval: &mut super::eval::Context, args: &[Value]) ->
     eval.restore_specpdl_roots(root_scope);
     hooks_result?;
 
-    // Hooks may themselves rename the buffer. GNU refetches the slot after
-    // running them rather than returning a stale local copy.
+    // GNU returns `BVAR (current_buffer, name)` (buffer.c:1731-1732): the name
+    // of whatever buffer is current once the hooks return, which a hook may
+    // have renamed or replaced.
     Ok(eval
         .edit
         .buffers
-        .get(current_id)
+        .current_buffer()
         .map(|buffer| buffer.name_value())
         .unwrap_or(Value::NIL))
 }

@@ -5771,12 +5771,22 @@ pub fn record_buffer_in_state(
     fid: FrameId,
 ) -> EvalResult {
     // Move to front of global buffer order (Vbuffer_alist equivalent).
-    buffers.note_buffer_display(buffer_id);
-    // Update frame buffer lists (GNU record_buffer, buffer.c:2223-2225).
-    if let Some(frame) = frames.get_mut(fid) {
-        frame.buffer_list.retain(|bid| *bid != buffer_id);
-        frame.buffer_list.insert(0, buffer_id);
-        frame.buried_buffer_list.retain(|bid| *bid != buffer_id);
+    match buffers.note_buffer_display(buffer_id) {
+        Some(neovm_edit::buffer::BufferListing::Listed) => {
+            // Update frame buffer lists (GNU record_buffer, buffer.c:2224-2226).
+            if let Some(frame) = frames.get_mut(fid) {
+                frame.buffer_list.retain(|bid| *bid != buffer_id);
+                frame.buffer_list.insert(0, buffer_id);
+                frame.buried_buffer_list.retain(|bid| *bid != buffer_id);
+            }
+        }
+        // `kill-buffer` took this buffer off the frames' lists and the buffer
+        // list before its window repair, and a signal there left it live.
+        // GNU's `record_buffer` assumes the buffer is on `Vbuffer_alist`
+        // (buffer.c:2212-2221) and crashes on such a buffer, so there is no
+        // GNU result to match; Neomacs keeps it off every list, as the kill
+        // left it.  A dead buffer is recorded nowhere.
+        Some(neovm_edit::buffer::BufferListing::DelistedForKill) | None => {}
     }
     Ok(Value::NIL)
 }
@@ -8748,7 +8758,7 @@ impl NewFrameRootBuffer {
         let hidden = neovm_edit::emacs_core::buffer::is_hidden_buffer(buffers, current);
         Self(match (hidden, policy) {
             (true, HiddenBufferPolicy::Avoid) => {
-                neovm_edit::emacs_core::buffer::other_candidate_buffer(buffers, Some(current))
+                neovm_edit::emacs_core::buffer::other_candidate_buffer(buffers, &[current])
                     .unwrap_or_else(|| {
                         buffers
                             .find_buffer_by_name("*scratch*")

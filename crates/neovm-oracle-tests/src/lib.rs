@@ -38,6 +38,7 @@ mod boolean_helper_semantics;
 mod bootstrap_library_require;
 mod bootstrap_runtime_surface;
 mod buffer;
+mod buffer_calls_into_lisp;
 mod bufferp_semantics;
 mod button_semantics;
 mod byte_operations_comprehensive;

@@ -31,9 +31,9 @@ use neovm_value::tagged::header::MarkerObj;
 use neovm_value::value::{RuntimeBindingValue, Value};
 
 use super::buffer::{
-    AccessibleBufferRegionSnapshot, BUFFER_SLOT_COUNT, Buffer, BufferId, BufferManager, BufferSlot,
-    BufferSlotInfo, InsertionType, MarkerRef, OutermostRestrictionResetState,
-    SavedRestrictionState, UndoBoundaryOutcome,
+    AccessibleBufferRegionSnapshot, BUFFER_SLOT_COUNT, Buffer, BufferId, BufferListing,
+    BufferManager, BufferSlot, BufferSlotInfo, InsertionType, MarkerRef,
+    OutermostRestrictionResetState, SavedRestrictionState, UndoBoundaryOutcome,
 };
 use super::edit_runtime::EditRuntime;
 use super::edit_transaction::TranspositionAnchorPolicy;
@@ -183,7 +183,7 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
-    pub fn note_buffer_display(&mut self, id: BufferId) {
+    pub fn note_buffer_display(&mut self, id: BufferId) -> Option<BufferListing> {
         self.manager.note_buffer_display(id)
     }
 

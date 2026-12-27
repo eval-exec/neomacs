@@ -777,6 +777,18 @@ pub(crate) fn builtin_other_buffer(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
+    other_buffer(eval, args)
+}
+
+/// GNU `Fother_buffer` (`src/buffer.c:1745-1799`): search the buffer lists
+/// and, when nothing qualifies, return what `get-scratch-buffer-create`
+/// returns, called through its cell under `safe_calln`, so an error yields
+/// nil.  Every Rust caller that needs GNU's `Fother_buffer` goes through
+/// here, so none can skip the Lisp step.
+pub(crate) fn other_buffer(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
     let lookup = {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         find_other_buffer_in_state(frames, &mut buffers, args)?
@@ -799,6 +811,94 @@ pub(crate) fn builtin_other_buffer(
             Ok(Value::make_buffer(scratch))
         }
     }
+}
+
+/// GNU `other_buffer_safely` (`src/buffer.c:1807-1828`): the first live
+/// buffer not in AVOID that is not hidden, ignoring frame buffer lists,
+/// window visibility and frame predicates.  With none,
+/// `get-scratch-buffer-create` is called through its cell under
+/// `safe_calln`; if that yields no live buffer, `*scratch*` is made directly
+/// with `get-buffer-create` and `set-buffer-major-mode`, since a buffer must
+/// come back.
+///
+/// A non-local exit comes back as [`OtherBufferSafelyExit`], which names a
+/// live buffer a caller that has already detached windows can show first.
+pub(crate) fn other_buffer_safely(
+    eval: &mut crate::emacs_core::eval::Context,
+    avoid: &[crate::buffer::BufferId],
+) -> Result<crate::buffer::BufferId, OtherBufferSafelyExit> {
+    other_buffer_safely_or_flow(eval, avoid).map_err(|flow| OtherBufferSafelyExit {
+        live_fallback: eval
+            .edit
+            .buffers
+            .find_buffer_by_name("*scratch*")
+            .or_else(|| eval.edit.buffers.current_buffer_id())
+            .filter(|&id| eval.edit.buffers.get(id).is_some()),
+        flow,
+    })
+}
+
+/// A non-local exit out of [`other_buffer_safely`]: `get-scratch-buffer-create`
+/// threw, or `*scratch*`'s major mode signalled.  GNU propagates it, and when
+/// the major mode signalled it has already made `*scratch*` live
+/// (`src/buffer.c:1821-1825`).
+#[must_use]
+pub(crate) struct OtherBufferSafelyExit {
+    /// The exit to propagate.
+    pub(crate) flow: crate::emacs_core::error::Flow,
+    /// A live buffer for windows that would otherwise show a dead one: the
+    /// `*scratch*` made on the way when it survived, else the current buffer.
+    /// `None` only when no buffer is live.
+    pub(crate) live_fallback: Option<crate::buffer::BufferId>,
+}
+
+impl From<OtherBufferSafelyExit> for crate::emacs_core::error::Flow {
+    fn from(exit: OtherBufferSafelyExit) -> Self {
+        exit.flow
+    }
+}
+
+fn other_buffer_safely_or_flow(
+    eval: &mut crate::emacs_core::eval::Context,
+    avoid: &[crate::buffer::BufferId],
+) -> Result<crate::buffer::BufferId, crate::emacs_core::error::Flow> {
+    if let Some(other) =
+        neovm_edit::emacs_core::buffer::other_candidate_buffer(&eval.edit.buffers, avoid)
+    {
+        return Ok(other);
+    }
+    let sym = neovm_value::intern::intern("get-scratch-buffer-create");
+    if eval.should_invoke_preloaded_lisp(sym) {
+        let scratch = eval.safe_funcall(Value::from_sym_id(sym), Vec::new())?;
+        // GNU takes `get-scratch-buffer-create`'s result even when it is in
+        // AVOID (`set-window-configuration` passes the current buffer, which
+        // may be `*scratch*` itself).  Only a dead result is refused here;
+        // `kill-buffer` checks its own dying buffers.
+        if let Some(scratch) = scratch
+            .as_buffer_id()
+            .filter(|&id| eval.edit.buffers.get(id).is_some())
+        {
+            return Ok(scratch);
+        }
+    }
+    let scratch = neovm_edit::emacs_core::buffer::builtin_get_buffer_create(
+        eval,
+        &[Value::string("*scratch*")],
+    )?;
+    crate::emacs_core::builtins::symbols::builtin_set_buffer_major_mode(eval, &[scratch])?;
+    // GNU returns the buffer even if its major mode killed it.  Neomacs must
+    // not hand a dead buffer to a window, so that case signals instead.
+    scratch
+        .as_buffer_id()
+        .filter(|&id| eval.edit.buffers.get(id).is_some())
+        .ok_or_else(|| {
+            crate::emacs_core::error::signal(
+                "error",
+                vec![Value::string(
+                    "*scratch* was killed while its major mode was set",
+                )],
+            )
+        })
 }
 
 fn buffer_visible_in_visible_frame(
@@ -837,22 +937,6 @@ fn other_buffer_candidate(
             *notsogood = Some(buffer_id);
         }
         None
-    }
-}
-
-pub(crate) fn other_buffer_impl_in_state(
-    frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    args: &[Value],
-) -> EvalResult {
-    match find_other_buffer_in_state(frames, buffers, args)? {
-        OtherBufferLookup::Found(id) => Ok(Value::make_buffer(id)),
-        OtherBufferLookup::NeedScratchBuffer => {
-            let scratch = buffers
-                .find_buffer_by_name("*scratch*")
-                .unwrap_or_else(|| buffers.create_buffer("*scratch*"));
-            Ok(Value::make_buffer(scratch))
-        }
     }
 }
 

@@ -608,3 +608,81 @@ fn fast_point_motion_and_char_reads_cover_ascii_multibyte_unibyte_narrow_and_fal
     );
     assert_eq!(rbuf.point_anchor(), saved);
 }
+
+/// GNU `Fkill_buffer` delists a buffer (`src/buffer.c:2093`) while it is
+/// still live: name lookup, `buffer-list`, and every reorder skip it, and
+/// retirement with an active buffer-list cursor sends the cursor no second
+/// removal.
+#[test]
+fn delisted_for_kill_buffer_is_live_but_off_the_buffer_list() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = BufferManager::new();
+    let dying = mgr.create_buffer("dying");
+    let other = mgr.create_buffer("other");
+    let cursor = mgr.buffer_list_cursor();
+
+    mgr.delist_for_kill(&[dying]);
+    mgr.delist_for_kill(&[dying]);
+    assert_eq!(
+        mgr.buffer_listing(dying),
+        Some(BufferListing::DelistedForKill)
+    );
+    assert_eq!(mgr.buffer_listing(other), Some(BufferListing::Listed));
+    assert!(mgr.get(dying).is_some());
+    assert_eq!(mgr.find_buffer_by_name("dying"), None);
+    assert!(!mgr.buffer_list().contains(&dying));
+    assert_eq!(mgr.find_live_buffer_in_order(|b| b.id == dying), None);
+
+    // GNU `record_buffer` and `bury-buffer-internal` never re-list it, and
+    // the listing tells a frame-list caller to leave it off too.
+    assert_eq!(
+        mgr.note_buffer_display(dying),
+        Some(BufferListing::DelistedForKill)
+    );
+    assert_eq!(mgr.note_buffer_display(other), Some(BufferListing::Listed));
+    assert_eq!(mgr.buffer_list().first(), Some(&other));
+    assert!(!mgr.note_buffer_order_tail(dying));
+    assert!(!mgr.note_buffer_order_after(dying, other));
+    assert!(!mgr.buffer_list().contains(&dying));
+
+    // A second buffer may take the dying one's name.
+    let fresh = mgr.create_buffer("dying");
+    assert_eq!(mgr.find_buffer_by_name("dying"), Some(fresh));
+
+    assert_eq!(mgr.kill_buffer_collect(dying), Some(vec![dying]));
+    assert_eq!(mgr.buffer_listing(dying), None);
+    assert_eq!(mgr.note_buffer_display(dying), None);
+    assert_eq!(mgr.find_buffer_by_name("dying"), Some(fresh));
+    drop(cursor);
+}
+
+/// The dumped order is GNU's `Vbuffer_alist`: a live buffer absent from it
+/// is reloaded delisted, not appended to the list again.
+#[test]
+fn from_dump_keeps_a_delisted_buffer_off_the_buffer_list() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = BufferManager::new();
+    let delisted = mgr.create_buffer("delisted");
+    let listed = mgr.create_buffer("listed");
+    mgr.delist_for_kill(&[delisted]);
+
+    let restored = BufferManager::from_dump(
+        mgr.dump_buffers()
+            .map(|(id, buffer)| (id, buffer.clone()))
+            .collect(),
+        mgr.current_buffer_id(),
+        mgr.dump_next_id(),
+        Some(mgr.dump_buffer_order()),
+        Some(&mgr.buffer_defaults),
+        mgr.implemented_default_text_backend_kind(),
+        crate::buffer::shared::SavedPointBeforeCommand::new_editor_global(),
+    );
+
+    assert_eq!(
+        restored.buffer_listing(delisted),
+        Some(BufferListing::DelistedForKill)
+    );
+    assert_eq!(restored.buffer_listing(listed), Some(BufferListing::Listed));
+    assert!(!restored.buffer_list().contains(&delisted));
+    assert_eq!(restored.find_buffer_by_name("delisted"), None);
+}

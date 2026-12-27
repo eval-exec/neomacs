@@ -567,32 +567,19 @@ pub fn builtin_get_file_buffer<H: EditHost>(host: &mut H, args: &[Value]) -> Eva
 
 /// What `kill-buffer`'s hooks decided.
 
-/// GNU `other_buffer_safely` (buffer.c:1802): the first live, non-hidden
-/// buffer other than `avoid_id`, ignoring frame-local buffer lists, window
-/// visibility and frame predicates.  Only when no other live buffer exists
-/// does it fall back to `*scratch*`, matching GNU's
-/// `get-scratch-buffer-create` fallback.
-#[doc(hidden)]
-pub fn other_buffer_safely_in_state(
-    buffers: &mut crate::buffer::BufferManager,
-    avoid_id: Option<crate::buffer::BufferId>,
-) -> crate::buffer::BufferId {
-    other_candidate_buffer(buffers, avoid_id)
-        .unwrap_or_else(|| buffers.get_or_create_buffer("*scratch*"))
-}
-
 /// GNU `other_buffer_safely`'s search (buffer.c:1811-1813): the first live
-/// buffer in the buffer list that is not AVOID_ID and not hidden
-/// (`candidate_buffer`).  `None` means the caller falls back to
-/// `*scratch*`.
+/// buffer in the buffer list that is not in AVOID and not hidden
+/// (`candidate_buffer`).  GNU avoids one buffer; a caller passes every buffer
+/// that is about to die.  `None` means the caller falls back to
+/// `get-scratch-buffer-create`.
 pub fn other_candidate_buffer(
     buffers: &crate::buffer::BufferManager,
-    avoid_id: Option<crate::buffer::BufferId>,
+    avoid: &[crate::buffer::BufferId],
 ) -> Option<crate::buffer::BufferId> {
     buffers
         .buffer_list()
         .into_iter()
-        .find(|&id| Some(id) != avoid_id && !is_hidden_buffer(buffers, id))
+        .find(|id| !avoid.contains(id) && !is_hidden_buffer(buffers, *id))
 }
 
 /// `set-buffer` as registered: fixed arity 1, called straight off the bytecode

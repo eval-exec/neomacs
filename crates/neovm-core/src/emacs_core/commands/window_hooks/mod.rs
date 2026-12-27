@@ -33,6 +33,10 @@ mod redisplay_gnu;
 mod window_configuration_geometry;
 mod window_configuration_redisplay;
 
+#[cfg(test)]
+#[path = "tests/window_configuration_killed_buffer_test.rs"]
+mod window_configuration_killed_buffer_tests;
+
 fn expect_optional_live_frame_designator(
     value: &Value,
     eval: &crate::emacs_core::eval::Context,
@@ -1325,21 +1329,24 @@ pub(crate) fn set_window_configuration_with_options(
                 .map(|(wid, _, was_dedicated)| (wid, was_dedicated))
                 .collect();
         let mut deletable_dead_windows = Vec::new();
+        let mut substitute_exit = None;
         if !dead_leaf_windows.is_empty() {
-            let avoid = eval
-                .edit
-                .buffers
-                .current_buffer_id()
-                .map(Value::make_buffer)
-                .unwrap_or(Value::NIL);
-            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            let substitute = crate::emacs_core::buffer_ops::other_buffer_impl_in_state(
-                frames,
-                &mut buffers,
-                &[avoid, Value::NIL, Value::NIL],
-            )
-            .ok()
-            .and_then(|value| value.as_buffer_id());
+            // GNU gives such a window `other_buffer_safely (Fcurrent_buffer ())`
+            // (window.c:7971), which always returns a live buffer.
+            let current = eval.edit.buffers.current_buffer_id();
+            let substitute = match crate::emacs_core::buffer_ops::other_buffer_safely(
+                eval,
+                current.as_slice(),
+            ) {
+                Ok(substitute) => Some(substitute),
+                // The saved tree is installed already.  GNU signals out of
+                // the middle of its restore loop; Neomacs first gives these
+                // windows a live buffer, so none is left on a dead one.
+                Err(exit) => {
+                    substitute_exit = Some(exit.flow);
+                    exit.live_fallback
+                }
+            };
             if let Some(substitute) = substitute {
                 let substitute_point = eval
                     .edit
@@ -1391,6 +1398,9 @@ pub(crate) fn set_window_configuration_with_options(
                     }
                 }
             }
+        }
+        if let Some(flow) = substitute_exit {
+            return Err(flow);
         }
         // GNU: "Arrange *not* to restore point in the buffer that was current
         // when the window configuration was saved" (`src/window.c:7978-7984`),

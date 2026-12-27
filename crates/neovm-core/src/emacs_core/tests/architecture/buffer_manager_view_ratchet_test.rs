@@ -143,6 +143,9 @@ const ALLOWED_SAFE_VIEW_RETURN_TYPES: &[&str] = &[
     // no borrow, Deref or interior mutability reaches a `&mut Buffer`.
     "PooledMinibuffer",
     "MinibufferAcquisition",
+    // Fieldless `Copy` enum `{Listed, DelistedForKill}`: a buffer's place on
+    // the buffer list, with no handle to the buffer.
+    "BufferListing",
 ];
 
 /// Test-only / harness / tooling workspace crates excluded from production
