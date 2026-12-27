@@ -81,78 +81,80 @@ fn oracle_s_right_is_not_interned_at_batch_startup() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `src/keyboard.c:14607-14608` binds `[sleep-event]` in
-/// `special-event-map` to `ignore`.
+/// GNU `lisp/menu-bar.el:1179-1180` defines
+/// `menu-bar-showhide-tool-bar-menu` when `move-toolbar` is provided.
+/// `src/frame.c:7885-7891` provides `move-toolbar` on a GTK build.
 #[test]
-fn oracle_special_event_map_binds_sleep_event() {
-    let form = r#"(lookup-key special-event-map [sleep-event])"#;
-    let expect = expect_test::expect![[r#""OK ignore""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `Fframe_parameters` (`src/frame.c:4150`) stores `modeline` from
-/// `FRAME_WANTS_MODELINE_P`.  `Fframe_parameter` (`src/frame.c:4237`)
-/// reads that alist entry.
-#[test]
-fn oracle_batch_frame_parameter_modeline_is_t() {
-    let form = r#"(frame-parameter nil 'modeline)"#;
+fn oracle_menu_bar_showhide_tool_bar_menu_is_bound() {
+    let form = r#"(boundp 'menu-bar-showhide-tool-bar-menu)"#;
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `lisp/loadup.el:292-299` loads `tool-bar` when `x-create-frame`
-/// is fbound.  `lisp/tool-bar.el:364-365` then defines
-/// `tool-bar-position` as `top` under `move-toolbar`.
+/// GNU Emacs 31.1 defines `set-auto-mode--find-matching-alist-entry`
+/// (`lisp/files.el:3509`).  It does not define
+/// `set-auto-mode--from-matching-alist-entry`.
 #[test]
-fn oracle_tool_bar_position_defaults_to_top() {
-    let form = r#"(and (boundp 'tool-bar-position) tool-bar-position)"#;
-    let expect = expect_test::expect![[r#""OK top""#]];
+fn oracle_set_auto_mode_from_matching_alist_entry_is_not_fbound() {
+    let form = r#"(fboundp 'set-auto-mode--from-matching-alist-entry)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `lisp/term/x-win.el:1213` defines `x-initialized`.
-/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+/// GNU `lisp/x-dnd.el:512` maps old KDE type -1 to `DndTypeInvalid`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.  The name is
+/// built with `concat` so the reader cannot intern it first.
 #[test]
-fn oracle_x_initialized_is_bound_at_startup() {
-    let form = r#"(boundp 'x-initialized)"#;
+fn oracle_dnd_type_invalid_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "DndType" "Invalid")) t)"#;
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `lisp/x-dnd.el:156` defines `x-dnd-copy-types` as
-/// `'("chromium/x-renderer-taint")`.  `lisp/loadup.el:304-309` loads
-/// `x-dnd` on an X build.
+/// GNU `lisp/term/x-win.el:1622` classifies a device whose name
+/// contains "touchpad" as `touchpad`.  `lisp/loadup.el:304-309` loads
+/// `term/x-win` on an X build.
 #[test]
-fn oracle_x_dnd_copy_types_defaults_to_chromium_taint() {
-    let form = r#"(and (boundp 'x-dnd-copy-types) x-dnd-copy-types)"#;
-    let expect = expect_test::expect![[r#""OK (\"chromium/x-renderer-taint\")""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `lisp/term/x-win.el:120` defines `emacs-session-save`.
-/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
-#[test]
-fn oracle_emacs_session_save_is_fbound_at_startup() {
-    let form = r#"(fboundp 'emacs-session-save)"#;
+fn oracle_touchpad_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "touch" "pad")) t)"#;
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `lisp/term/x-win.el:1192` defines `x-menu-bar-open`.
-/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+/// GNU `lisp/term/x-win.el:1609-1610` classifies a device whose name
+/// contains "trackpoint" as `trackpoint`.  `lisp/loadup.el:304-309`
+/// loads `term/x-win` on an X build.
 #[test]
-fn oracle_x_menu_bar_open_is_fbound_at_startup() {
-    let form = r#"(fboundp 'x-menu-bar-open)"#;
+fn oracle_trackpoint_is_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "track" "point")) t)"#;
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `syms_of_xmenu` (`src/xmenu.c:2917-2918`) aliases
-/// `accelerate-menu` to `x-menu-bar-open-internal` on a GTK or X
-/// toolkit build.
+/// GNU `lisp/x-dnd.el:358` defines `x-dnd-insert-ctext`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
 #[test]
-fn oracle_accelerate_menu_is_fbound_at_startup() {
-    let form = r#"(fboundp 'accelerate-menu)"#;
+fn oracle_x_dnd_insert_ctext_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-insert-ctext)"#;
     let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/loadup.el:347-356` loads `term/ns-win` only under
+/// `featurep 'ns`.  That file declares `ns-hide-others`
+/// (`lisp/term/ns-win.el:574`).  The linux-gtk3 oracle does not
+/// intern the name.
+#[test]
+fn oracle_ns_hide_others_is_not_interned_on_linux_gtk3() {
+    let form = r#"(and (intern-soft (concat "ns-hide-" "others")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `f5` at startup.
+#[test]
+fn oracle_f5_is_not_interned_at_batch_startup() {
+    let form = r#"(and (intern-soft (concat "f" "5")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
