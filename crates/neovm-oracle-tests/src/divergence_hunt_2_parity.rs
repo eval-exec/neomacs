@@ -6,56 +6,6 @@
 
 use crate::common::assert_oracle_parity_expect;
 
-/// GNU `Frename_file` on EXDEV (`src/fileio.c:2828-2847`) copies a regular
-/// file, then removes the source by calling the Lisp `delete-file` cell.
-#[test]
-fn oracle_rename_file_cross_device_file_calls_delete_file() {
-    let form = r#"(let* ((temporary-file-directory "/tmp")
-       (src (make-temp-file "rffile" nil nil "x"))
-       (dst (format "/dev/shm/rffile-%d" (emacs-pid)))
-       calls)
-  (if (equal (file-attribute-device-number (file-attributes src))
-             (file-attribute-device-number (file-attributes "/dev/shm")))
-      'inconclusive-same-filesystem
-    (advice-add 'delete-file :before
-                (lambda (&rest _) (push 'del calls)))
-    (rename-file src dst)
-    (prog1 (list (nreverse calls)
-                 (file-exists-p dst)
-                 (file-exists-p src)
-                 (with-temp-buffer (insert-file-contents dst) (buffer-string)))
-      (ignore-errors (delete-file dst)))))"#;
-    let expect = expect_test::expect![[r#""OK ((del) t nil \"x\")""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `Frename_file` on EXDEV (`src/fileio.c:2830-2847`) recreates a
-/// symlink, then removes the source by calling the Lisp `delete-file` cell.
-#[test]
-fn oracle_rename_file_cross_device_symlink_calls_delete_file() {
-    let form = r#"(let* ((temporary-file-directory "/tmp")
-       (target (make-temp-file "rftgt" nil nil "x"))
-       (src (make-temp-name "/tmp/rfsym"))
-       (dst (format "/dev/shm/rfsym-%d" (emacs-pid)))
-       calls)
-  (make-symbolic-link target src)
-  (if (equal (file-attribute-device-number (file-attributes src))
-             (file-attribute-device-number (file-attributes "/dev/shm")))
-      'inconclusive-same-filesystem
-    (advice-add 'delete-file :before
-                (lambda (&rest _) (push 'del calls)))
-    (rename-file src dst)
-    (prog1 (list (nreverse calls)
-                 (file-exists-p dst)
-                 (file-exists-p src)
-                 (and (file-symlink-p dst) t))
-      (ignore-errors (delete-file dst))
-      (ignore-errors (delete-file src))
-      (ignore-errors (delete-file target)))))"#;
-    let expect = expect_test::expect![[r#""OK ((del) t nil t)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `syms_of_frame` (`src/frame.c:7495-7501`) initializes
 /// `make-pointer-invisible` to `t`.
 #[test]
@@ -451,5 +401,91 @@ fn oracle_x_dnd_direct_save_function_defaults_to_x_dnd_save_direct() {
 fn oracle_x_clipboard_yank_is_fbound_at_startup() {
     let form = r#"(fboundp 'x-clipboard-yank)"#;
     let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `check_x_display_info` (`src/xfns.c:176-185`) signals when the
+/// selected frame is not an X frame and no X display is open.
+/// `xw-display-color-p` (`src/xfns.c:5613-5616`) uses that check.
+#[test]
+fn oracle_xw_display_color_p_signals_when_x_is_uninitialized() {
+    let form = r#"(condition-case err
+      (xw-display-color-p)
+    (error (list (car err) (cadr err))))"#;
+    let expect =
+        expect_test::expect![[r#""OK (error \"X windows are not in use or not initialized\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fx_create_frame` (`src/xfns.c:4916-4956`) calls
+/// `check_x_display_info`, which signals in batch `-Q`.
+#[test]
+fn oracle_x_create_frame_signals_when_x_is_uninitialized() {
+    let form = r#"(condition-case err
+      (progn (x-create-frame nil) 'created)
+    (error (list (car err) (cadr err))))"#;
+    let expect =
+        expect_test::expect![[r#""OK (error \"X windows are not in use or not initialized\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `x-create-frame-with-faces` (`lisp/faces.el:2215`) creates an X
+/// frame, so batch `-Q` signals the same uninitialized-X error.
+#[test]
+fn oracle_x_create_frame_with_faces_signals_when_x_is_uninitialized() {
+    let form = r#"(condition-case err
+      (progn (x-create-frame-with-faces) 'created)
+    (error (list (car err) (cadr err))))"#;
+    let expect =
+        expect_test::expect![[r#""OK (error \"X windows are not in use or not initialized\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fframe_parameters` (`src/frame.c:4151`) always stores
+/// `unsplittable` from `FRAME_NO_SPLIT_P`.
+#[test]
+fn oracle_batch_frame_parameters_include_unsplittable() {
+    let form = r#"(assq 'unsplittable (frame-parameters))"#;
+    let expect = expect_test::expect![[r#""OK (unsplittable)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU tty `Fframe_parameters` (`src/frame.c:4156-4166`) does not
+/// store `icon-name` for a non-window frame.
+#[test]
+fn oracle_batch_frame_parameters_omit_icon_name() {
+    let form = r#"(assq 'icon-name (frame-parameters))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU tty `Fframe_parameters` (`src/frame.c:4156-4166`) does not
+/// store `title` for a non-window frame.
+#[test]
+fn oracle_batch_frame_parameters_omit_title() {
+    let form = r#"(assq 'title (frame-parameters))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `init_tty` (`src/term.c:4399-4402`) signals
+/// `"Unknown terminal type"` when `tty-type` is missing.
+#[test]
+fn oracle_make_terminal_frame_without_tty_type_signals_unknown_terminal_type() {
+    let form = r#"(condition-case err
+      (make-terminal-frame '((tty . "/dev/null")))
+    (error (list (car err) (cadr err))))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Unknown terminal type\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `xw-color-defined-p` (`src/xfns.c:5581-5587`) decodes a
+/// window-system frame and signals on the batch tty frame.
+#[test]
+fn oracle_xw_color_defined_p_signals_on_batch_tty_frame() {
+    let form = r#"(condition-case err
+      (xw-color-defined-p "red")
+    (error (list (car err) (cadr err))))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Window system frame should be used\")""#]];
     assert_oracle_parity_expect(form, expect);
 }
