@@ -95,3 +95,82 @@ fn oracle_x_menu_bar_open_is_fbound_at_startup() {
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `lisp/term/x-win.el:150` defines `emacs-session-restore`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_emacs_session_restore_is_fbound_at_startup() {
+    let form = r#"(fboundp 'emacs-session-restore)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:106` defines `x-handle-smid`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_handle_smid_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-handle-smid)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1437` declares `x-dnd-native-test-function`, and
+/// `:1451` sets it to `x-dnd-handle-native-drop`.  `lisp/loadup.el:304-309`
+/// loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_native_test_function_defaults_to_handle_native_drop() {
+    let form = r#"(list (boundp 'x-dnd-native-test-function)
+      (and (boundp 'x-dnd-native-test-function)
+           x-dnd-native-test-function))"#;
+    let expect = expect_test::expect![[r#""OK (t x-dnd-handle-native-drop)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:95` defines `x-handle-parent-id`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_handle_parent_id_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-handle-parent-id)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/xmenu.c:2916-2918` aliases `accelerate-menu` to
+/// `x-menu-bar-open-internal` on a GTK or X toolkit build.
+#[test]
+fn oracle_accelerate_menu_is_fbound_on_gtk_build() {
+    let form = r#"(fboundp 'accelerate-menu)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1543` defines `x-clear-preedit-text`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_clear_preedit_text_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-clear-preedit-text)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/loadup.el:212` loads `international/charprop.el`, which
+/// registers `special-lowercase` from `uni-special-lowercase.el`
+/// (`charprop.el:87`).  The attested dump records that file in
+/// `preloaded-file-list`.
+#[test]
+fn oracle_preloaded_file_list_includes_uni_special_lowercase() {
+    let form = r#"(and (member "uni-special-lowercase.el"
+                    (mapcar #'file-name-nondirectory preloaded-file-list))
+               t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fframe_parameters` (`src/frame.c:4150`) stores `modeline` from
+/// `FRAME_WANTS_MODELINE_P`.  The batch startup frame wants a mode line.
+#[test]
+fn oracle_batch_frame_parameter_modeline_is_t() {
+    let form = r#"(frame-parameter nil 'modeline)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
