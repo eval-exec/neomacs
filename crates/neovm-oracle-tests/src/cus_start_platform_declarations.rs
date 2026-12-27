@@ -183,3 +183,15 @@ fn oracle_x_platform_defaults_have_gnus_types_not_just_gnus_printed_form() {
     let expect = expect_test::expect![[r#""OK (t t t t SECONDARY CLIPBOARD)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+/// `src/frame.c:7501` turns this on for every platform, and `cus-start`
+/// records that as the standard value.
+#[test]
+fn oracle_pointer_hides_while_typing_by_default() {
+    crate::common::assert_oracle_parity_expect(
+        r#"(list make-pointer-invisible
+                 (get 'make-pointer-invisible 'standard-value)
+                 (special-variable-p 'make-pointer-invisible))"#,
+        expect_test::expect![[r#""OK (t (t) t)""#]],
+    );
+}
