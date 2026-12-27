@@ -228,6 +228,8 @@ mod intern_concat_strict_edge_semantics;
 mod intern_soft_advanced;
 mod internal_event_symbol_advanced;
 mod invisibility_spec_semantics;
+#[cfg(unix)]
+mod invocation_directory_chdir;
 mod iso8601_semantics;
 mod jit_builtin_leaves;
 mod jit_call_frames;

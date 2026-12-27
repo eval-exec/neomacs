@@ -168,6 +168,54 @@ pub(super) unsafe fn apply_explicit_display_before_threads(
     }
 }
 
+/// Which directory the editor starts in, decided by the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartDirectory {
+    /// Stay in the current directory.
+    Inherited,
+    /// The platform may choose another one.
+    PlatformDefault,
+}
+
+/// Move to the directory the editor starts in, before Lisp reads it.
+///
+/// On macOS, an interactive start whose standard input is not a terminal, such
+/// as one from Finder, starts in the home directory (GNU `src/emacs.c:2052-2078`).
+/// GNU's `get_homedir` runs there before Lisp has an environment, so it does
+/// not see `HOME` and takes the directory from the user database.
+///
+/// `dump_file` was named relative to the original directory, so it becomes
+/// absolute first; GNU has loaded its dump by then.
+pub(super) fn enter_start_directory(
+    start: StartDirectory,
+    dump_file: Option<&mut std::path::PathBuf>,
+) {
+    std::cfg_select! {
+        target_os = "macos" => {
+            use std::io::IsTerminal;
+
+            if start == StartDirectory::Inherited || std::io::stdin().is_terminal() {
+                return;
+            }
+            // SAFETY: `getuid` has no preconditions and cannot fail.
+            let uid = unsafe { libc::getuid() };
+            let Some(home) = neovm_value::system_vocab::posix_lookup::lookup_user_home(uid) else {
+                return;
+            };
+            if let Some(dump_file) = dump_file
+                && let Ok(absolute) = std::path::absolute(&*dump_file)
+            {
+                *dump_file = absolute;
+            }
+            // GNU also stays where it is when this fails.
+            let _ = std::env::set_current_dir(&home);
+        }
+        _ => {
+            let _ = (start, dump_file);
+        }
+    }
+}
+
 /// Collapse the text segment onto transparent huge pages in a background
 /// thread on Linux (no-op elsewhere).
 pub(super) fn start_text_huge_pages_collapse() {

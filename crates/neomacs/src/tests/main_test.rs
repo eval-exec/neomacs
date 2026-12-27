@@ -4,6 +4,7 @@ use super::super::frame_layout::{
     current_layout_frame_id, install_tty_redisplay_callback as maybe_install_tty_redisplay_callback,
 };
 use super::super::image_catalog::{AsyncImageCatalog, wait_for_image_metadata};
+use super::super::platform_startup::StartDirectory;
 use super::super::tty_frontend::{TtyPopupDisplayHost, TtyTerminalHost};
 use super::super::tty_init::{
     default_controlling_tty_name, detect_tty_background_mode, initial_tty_fatal_checks_apply,
@@ -2887,6 +2888,8 @@ fn gui_startup() -> StartupOptions {
         explicit_display: None,
         terminal_device: None,
         noninteractive: false,
+        start_directory: StartDirectory::Inherited,
+        launch_directory: None,
         daemon: None,
         temacs_mode: None,
         dump_file_override: None,
@@ -3014,6 +3017,8 @@ fn gui_startup_with_args(args: &[&str]) -> StartupOptions {
         explicit_display: None,
         terminal_device: None,
         noninteractive: false,
+        start_directory: StartDirectory::Inherited,
+        launch_directory: None,
         daemon: None,
         temacs_mode: None,
         dump_file_override: None,
@@ -3034,6 +3039,8 @@ fn tty_batch_startup_with_args(args: &[&str]) -> StartupOptions {
         explicit_display: None,
         terminal_device: None,
         noninteractive: true,
+        start_directory: StartDirectory::Inherited,
+        launch_directory: None,
         daemon: None,
         temacs_mode: None,
         dump_file_override: None,
@@ -3041,6 +3048,26 @@ fn tty_batch_startup_with_args(args: &[&str]) -> StartupOptions {
         no_loadup: false,
         no_build_details: false,
         rows_query_admission: neomacs_layout_engine::RowsQueryAdmission::Off,
+    }
+}
+
+/// GNU `src/emacs.c:2052-2078` leaves the home directory to interactive
+/// window-system starts without `--chdir`.
+#[test]
+fn only_an_interactive_window_system_start_may_change_directory() {
+    for (options, expected) in [
+        (&["-Q"][..], StartDirectory::PlatformDefault),
+        (&["--daemon"], StartDirectory::PlatformDefault),
+        (&["--daemon", "-nw"], StartDirectory::Inherited),
+        (&["--no-windows"], StartDirectory::Inherited),
+        (&["-t", "/dev/tty"], StartDirectory::Inherited),
+        (&["--chdir", "."], StartDirectory::Inherited),
+        (&["--batch"], StartDirectory::Inherited),
+        (&["-x", "file"], StartDirectory::Inherited),
+    ] {
+        let args = std::iter::once("neomacs").chain(options.iter().copied());
+        let startup = parse_startup_options(args.map(str::to_owned)).unwrap();
+        assert_eq!(startup.start_directory, expected, "{options:?}");
     }
 }
 
@@ -9183,6 +9210,8 @@ fn configure_gnu_startup_state_clears_window_system_for_tty_boots() {
         explicit_display: None,
         terminal_device: Some("/dev/tty".to_string()),
         noninteractive: false,
+        start_directory: StartDirectory::Inherited,
+        launch_directory: None,
         daemon: None,
         temacs_mode: None,
         dump_file_override: None,
@@ -9289,6 +9318,8 @@ fn live_tty_defface_keeps_dark_color_parent_attributes_through_inverse_video() {
         explicit_display: None,
         terminal_device: None,
         noninteractive: false,
+        start_directory: StartDirectory::Inherited,
+        launch_directory: None,
         daemon: None,
         temacs_mode: None,
         dump_file_override: None,
@@ -9374,6 +9405,8 @@ fn configure_gnu_startup_state_marks_batch_mode_noninteractive() {
         explicit_display: None,
         terminal_device: None,
         noninteractive: true,
+        start_directory: StartDirectory::Inherited,
+        launch_directory: None,
         daemon: None,
         temacs_mode: None,
         dump_file_override: None,

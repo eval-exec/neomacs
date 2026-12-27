@@ -124,6 +124,7 @@ tikv-jemalloc-sys = { version = "0.7", optional = true, default-features = false
 
 # GNU `ns_init_locale` (`src/nsterm.m:569-600`) reads the system locale.
 [target.'cfg(target_os = "macos")'.dependencies]
+neovm-value.workspace = true
 objc2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["NSLocale", "NSString"] }
 
