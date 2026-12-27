@@ -1469,3 +1469,38 @@ mod syntax_compat;
 
 #[cfg(test)]
 mod symbol_contract;
+
+/// `eval_str_each` may skip past Lisp that failed mid-read only when the call
+/// ran just after a complete top-level datum.  A `char-from-name` failure
+/// inside a string leaves the rest of the string unread, and that text must
+/// not run as code.  A failing user hash-table test after a complete
+/// top-level literal stays resumable.
+#[test]
+fn eval_str_each_resumes_only_after_a_complete_datum() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+
+    let in_string = ctx.eval_str_each(
+        r#"(fset 'char-from-name (function (lambda (&rest _) (signal 'error (list "no name")))))
+"\N{SNOWMAN}(setq neovm--reader-side-effect t)" 42"#,
+    );
+    assert_eq!(in_string.len(), 2, "the read stops at the failed string");
+    assert!(in_string[0].is_ok());
+    assert!(in_string[1].is_err());
+    let touched = ctx.eval_str_each("(boundp 'neovm--reader-side-effect)");
+    assert!(
+        matches!(touched.as_slice(), [Ok(value)] if value.is_nil()),
+        "text inside the failed string ran as code"
+    );
+
+    let after_literal = ctx.eval_str_each(
+        r#"(define-hash-table-test 'neovm--failing-hash
+  (function (lambda (_a _b) t))
+  (function (lambda (_k) (signal 'error (list "no hash")))))
+#s(hash-table test neovm--failing-hash data (k v)) 42"#,
+    );
+    assert_eq!(after_literal.len(), 3);
+    assert!(after_literal[0].is_ok());
+    assert!(after_literal[1].is_err());
+    assert!(matches!(&after_literal[2], Ok(value) if value.as_fixnum() == Some(42)));
+}

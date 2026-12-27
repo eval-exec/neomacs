@@ -2811,8 +2811,30 @@ impl<'a> Reader<'a> {
             return Err(self.escape_error(CharacterEscapeError::EmptyName));
         }
 
-        character_name_to_code(&name)
-            .ok_or_else(|| self.escape_error(CharacterEscapeError::UnknownName { name }))
+        self.character_name_to_code(name)
+    }
+
+    /// GNU `character_name_to_code` (lread.c:2578-2595).  A `U+XXXX` name
+    /// is parsed as hex.  Any other name goes to `char-from-name` with
+    /// IGNORE-CASE `t`, through its function cell, so a rebinding or advice
+    /// applies and the function's own errors propagate.  A result that is not
+    /// a Unicode scalar value is invalid read syntax `\N{NAME}`.
+    fn character_name_to_code(&mut self, name: String) -> Result<u32, ReadError> {
+        let code = match name.strip_prefix("U+") {
+            Some(hex) => parse_unicode_codepoint(hex),
+            None => {
+                match self.call_lisp_at_parse_boundary(BoundaryPosition::InsideToken, |ctx| {
+                    ctx.funcall_general(
+                        Value::symbol("char-from-name"),
+                        vec![Value::unibyte_string(name.as_str()), Value::T],
+                    )
+                })? {
+                    ParseBoundaryCall::Ran(code) => unicode_scalar_from_lisp(code),
+                    ParseBoundaryCall::NoEvaluator => lookup_character_name_without_lisp(&name),
+                }
+            }
+        };
+        code.ok_or_else(|| self.escape_error(CharacterEscapeError::UnknownName { name }))
     }
 
     // -- Character literals ?a -----------------------------------------------
@@ -3777,84 +3799,117 @@ impl<'a> Reader<'a> {
             initial_entries,
         );
         if !replay_entries.is_empty() {
-            match self.environment {
-                ReaderEnvironment::Callable(source) => {
-                    // Callable reads can invoke Lisp and trigger GC before the
-                    // enclosing form finishes parsing, so populate the table
-                    // immediately while it is rooted (matching GNU `lread.c`).
-                    source.finalize_user_hash_table_literal(table, replay_entries)?;
-                }
-                ReaderEnvironment::LiveEval(host) => {
-                    // Sync attached marker `(bytepos, charpos)` before running
-                    // user callbacks, advancing both coordinates independently
-                    // according to the stream's initial encoding.
-                    let marker_consumed = self.marker_segment_consumed_chars(host, self.pos);
-                    host.sync_marker_to(self.pos, marker_consumed);
-
-                    // Only scan for accumulated readchar count when symbol
-                    // positions are requested AND the source can reposition or
-                    // mutate across callbacks (avoiding O(prefix) scans for
-                    // `SymbolPositionMode::Bare` and immutable inputs).
-                    // Capturing `self.symbol_position(self.pos)` handles both
-                    // `RelativeToSourceByte` (marker/string/load streams) and
-                    // `AbsoluteBufferPosition` (buffer streams, converting them
-                    // to `RelativeToSourceByte` after callback updates to keep
-                    // GNU's monotonic `readchar_count` across `goto-char`).
-                    let pre_callback_readchar_count =
-                        (self.symbol_position_scope.enclosing_is_positioned()
-                            && (host.can_reposition_stream()
-                                || matches!(self.source, ReaderSource::LiveLispString(_))))
-                        .then(|| self.symbol_position(self.pos));
-                    // Evaluator-backed reads populate each user-defined literal
-                    // immediately at its parse boundary (matching GNU `lread.c`),
-                    // so callback side effects (e.g. `define-hash-table-test`,
-                    // `obarray` mutation, or `(read)` on the active stream)
-                    // take effect before subsequent tokens are parsed.
-                    if let Some(update) = host.finalize_user_hash_table_literal(
-                        table,
-                        replay_entries,
-                        self.pos,
-                        self.open_delimiters,
-                        &mut self.saved_doc_blocks,
-                    )? {
-                        self.apply_live_cursor_update(update, pre_callback_readchar_count);
-                    }
-                    if let ReaderSource::LiveLispString(string_val) = self.source {
-                        let (new_limit, multibyte, remapped_pos) =
-                            self.with_live_lisp_string(string_val, |s| {
-                                let limit = s.sbytes();
-                                let pos = self
-                                    .character_cursor
-                                    .position()
-                                    .map(|char_pos| {
-                                        neovm_value::string_pos_cache::string_char_to_byte(
-                                            string_val,
-                                            s,
-                                            char_pos.get().min(s.schars()),
-                                        )
-                                    })
-                                    .unwrap_or(self.pos);
-                                (limit, s.is_multibyte(), pos)
-                            });
-                        self.limit = new_limit;
-                        self.source_semantics = ReaderSourceSemantics::for_lisp_object(multibyte);
-                        self.pos = remapped_pos.min(self.limit);
-                        self.rebase_readchar_origin(pre_callback_readchar_count);
-                        self.character_cursor = self.character_cursor.after_unread_at(
-                            EmacsBytePos::new(self.pos),
-                            EmacsBytePos::new(self.limit),
-                        );
-                        self.step_cache.set(None);
-                        self.dot_syntax.set(None);
-                        self.dot_unread.set(None);
-                    }
-                }
-                ReaderEnvironment::Variables(_) => {
+            // Evaluator-backed reads populate each user-defined literal
+            // immediately at its parse boundary (matching GNU `lread.c`), so
+            // callback side effects (e.g. `define-hash-table-test`, `obarray`
+            // mutation, or `(read)` on the active stream) take effect before
+            // subsequent tokens are parsed.
+            match self.call_lisp_at_parse_boundary(BoundaryPosition::AfterDatum, |ctx| {
+                finalize_user_hash_table_literals(ctx, &[], vec![(table, replay_entries)])
+            })? {
+                ParseBoundaryCall::Ran(()) => {}
+                ParseBoundaryCall::NoEvaluator => {
                     unreachable!("Variables environment builds entries directly without replay")
                 }
             }
         }
         Ok(table)
+    }
+
+    /// Call Lisp in the middle of a form, at the current parse boundary.
+    ///
+    /// GNU's reader calls Lisp mid-form in two places: `Fputhash` for each
+    /// pair of a `#s(hash-table ...)` literal with a user-defined test, and
+    /// `char-from-name` for `\N{NAME}` (lread.c:2587).  The Lisp sees the
+    /// stream at the parse position and may move it; the parse resumes from
+    /// wherever the stream is afterwards.  This is the one place a reader
+    /// runs Lisp mid-form, so every such call gets the same stream
+    /// synchronization and the same error routing.
+    ///
+    /// An evaluator-less reader (`ReaderEnvironment::Variables`, used for
+    /// bootstrap scans) cannot run Lisp and returns `NoEvaluator`.
+    fn call_lisp_at_parse_boundary<T>(
+        &mut self,
+        position: BoundaryPosition,
+        call: impl FnOnce(&mut crate::emacs_core::eval::Context) -> Result<T, Flow>,
+    ) -> Result<ParseBoundaryCall<T>, ReadError> {
+        match self.environment {
+            ReaderEnvironment::Variables(_) => Ok(ParseBoundaryCall::NoEvaluator),
+            ReaderEnvironment::Callable(source) => source
+                .call_at_parse_boundary(call)
+                .map(ParseBoundaryCall::Ran),
+            ReaderEnvironment::LiveEval(host) => {
+                // Sync attached marker `(bytepos, charpos)` before running
+                // Lisp, advancing both coordinates independently according to
+                // the stream's initial encoding.
+                let marker_consumed = self.marker_segment_consumed_chars(host, self.pos);
+                host.sync_marker_to(self.pos, marker_consumed);
+
+                // Only scan for accumulated readchar count when symbol
+                // positions are requested AND the source can reposition or
+                // mutate across the call (avoiding O(prefix) scans for
+                // `SymbolPositionMode::Bare` and immutable inputs).
+                // Capturing `self.symbol_position(self.pos)` handles both
+                // `RelativeToSourceByte` (marker/string/load streams) and
+                // `AbsoluteBufferPosition` (buffer streams, converting them
+                // to `RelativeToSourceByte` after the update to keep GNU's
+                // monotonic `readchar_count` across `goto-char`).
+                let pre_callback_readchar_count =
+                    (self.symbol_position_scope.enclosing_is_positioned()
+                        && (host.can_reposition_stream()
+                            || matches!(self.source, ReaderSource::LiveLispString(_))))
+                    .then(|| self.symbol_position(self.pos));
+                let (value, update) = host.call_at_parse_boundary(
+                    position,
+                    self.pos,
+                    self.open_delimiters,
+                    &mut self.saved_doc_blocks,
+                    call,
+                )?;
+                if let Some(update) = update {
+                    self.apply_live_cursor_update(update, pre_callback_readchar_count);
+                }
+                if let ReaderSource::LiveLispString(string_val) = self.source {
+                    self.resync_live_lisp_string(string_val, pre_callback_readchar_count);
+                }
+                Ok(ParseBoundaryCall::Ran(value))
+            }
+        }
+    }
+
+    /// Re-read a live `read-from-string` source after Lisp ran mid-form.  An
+    /// `aset` on the string may have changed its byte length, its
+    /// multibyteness, or the byte offset of the current character.
+    fn resync_live_lisp_string(
+        &mut self,
+        string_val: Value,
+        pre_callback_readchar_count: Option<usize>,
+    ) {
+        let (new_limit, multibyte, remapped_pos) = self.with_live_lisp_string(string_val, |s| {
+            let limit = s.sbytes();
+            let pos = self
+                .character_cursor
+                .position()
+                .map(|char_pos| {
+                    neovm_value::string_pos_cache::string_char_to_byte(
+                        string_val,
+                        s,
+                        char_pos.get().min(s.schars()),
+                    )
+                })
+                .unwrap_or(self.pos);
+            (limit, s.is_multibyte(), pos)
+        });
+        self.limit = new_limit;
+        self.source_semantics = ReaderSourceSemantics::for_lisp_object(multibyte);
+        self.pos = remapped_pos.min(self.limit);
+        self.rebase_readchar_origin(pre_callback_readchar_count);
+        self.character_cursor = self
+            .character_cursor
+            .after_unread_at(EmacsBytePos::new(self.pos), EmacsBytePos::new(self.limit));
+        self.step_cache.set(None);
+        self.dot_syntax.set(None);
+        self.dot_unread.set(None);
     }
 
     fn rebase_readchar_origin(&mut self, pre_callback_readchar_count: Option<usize>) {
@@ -5219,11 +5274,40 @@ impl From<DecodedCharacter> for u32 {
     }
 }
 
-fn character_name_to_code(name: &str) -> Option<u32> {
-    if let Some(hex) = name.strip_prefix("U+") {
-        return parse_unicode_codepoint(hex);
-    }
+/// Where in the input a parse-boundary call runs.  It decides whether a
+/// caller reading form after form may skip past the call's failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BoundaryPosition {
+    /// Just after a complete datum: a `#s(hash-table ...)` literal's closing
+    /// parenthesis.  At top level the next text starts a new form.
+    AfterDatum,
+    /// Inside a token: a `\N{NAME}` in a character or string.  The text that
+    /// follows belongs to the unfinished token, so a failure is never
+    /// resumable.
+    InsideToken,
+}
 
+/// What `Reader::call_lisp_at_parse_boundary` did.
+#[must_use]
+enum ParseBoundaryCall<T> {
+    /// The Lisp call ran and returned this value.
+    Ran(T),
+    /// The reader has no evaluator (a bootstrap scan), so nothing ran.
+    NoEvaluator,
+}
+
+/// GNU's check on `char-from-name`'s result, `RANGED_FIXNUMP (0, code,
+/// MAX_UNICODE_CHAR)` and not a surrogate (lread.c:2589-2591).
+fn unicode_scalar_from_lisp(code: Value) -> Option<u32> {
+    let code = u32::try_from(code.as_fixnum()?).ok()?;
+    valid_unicode_scalar(code).then_some(code)
+}
+
+/// `\N{NAME}` for a reader that cannot run Lisp.  These tables reproduce
+/// GNU's `char-from-name` (mule-cmds.el:3188-3207) for the bootstrap scans
+/// that read our own Lisp tree before any Lisp is loaded.  A reader with an
+/// evaluator calls the function cell instead.
+fn lookup_character_name_without_lisp(name: &str) -> Option<u32> {
     lookup_algorithmic_unicode_name(name)
         .or_else(|| lookup_primary_unicode_name(name))
         .or_else(|| lookup_gnu_cached_name_alias(name))
