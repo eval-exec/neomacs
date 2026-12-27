@@ -23,7 +23,9 @@ use super::fallback_order::{
     FaceFontsetId, FallbackAnswerStamp, FallbackEntryKey, FallbackOrderKey, order_fallback_group,
     promote_fallback_with_font,
 };
-use super::policy::{CapturedFontFamilyPolicy, FontPolicySpec, GnuFontPolicy};
+use super::policy::{
+    CapturedFontFamilyPolicy, FontPolicySpec, FontsetSpecQueryPolicy, GnuFontPolicy,
+};
 use super::resolver::{
     CapturedCharacterPolicy, CatalogPass, CharacterResolution, FontResolver,
     fontset_entry_open_size,
@@ -754,13 +756,30 @@ impl FontResolver {
         let spec_open_layout_px = (open_size != realized_key.size).then_some(open_size.layout_px());
 
         let state = self.realized_fontsets.state(realized_key, &def_key);
+        if matches!(state, RealizedFontDefState::Unavailable) {
+            return None;
+        }
+        let policy_spec = FontPolicySpec::from(spec);
+        let constraints = match GnuFontPolicy::constraints_for_fontset_spec(&policy_spec) {
+            FontsetSpecQueryPolicy::UnsupportedRegistry => {
+                // GNU `ftfont_spec_pattern` (`src/ftfont.c:723-725`),
+                // `macfont_create_attributes_with_spec` (`src/macfont.m:2008-2010`),
+                // and `w32font_list_internal` (`src/w32font.c:923-933`) return
+                // zero candidates for unsupported legacy registries (such as
+                // `ethiopic-unicode`, `ksc5601.1987-0`, `iso10646.indian-1`,
+                // `muletibetan-2`), marking the `RFONT-DEF` unavailable instead
+                // of running an unconstrained catalog search.
+                self.realized_fontsets
+                    .record_unavailable(realized_key, def_key);
+                return None;
+            }
+            FontsetSpecQueryPolicy::Constraints(constraints) => constraints,
+        };
         let build_policy = || {
             let families = match &spec.family {
                 Some(family) => CapturedFontFamilyPolicy::Explicit(family.to_string()),
                 None => inherited_families.clone(),
             };
-            let policy_spec = FontPolicySpec::from(spec);
-            let constraints = GnuFontPolicy::constraints_for_fontset_spec(&policy_spec);
             CapturedCharacterPolicy {
                 requested_family: realized_key.family.clone(),
                 foundry: realized_key.foundry.clone(),

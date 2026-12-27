@@ -988,27 +988,12 @@ impl RedisplayRuntime {
         font: neovm_core::Value,
         ch: u32,
     ) -> Option<neovm_core::display_vocab::GlyphTextMetrics> {
-        let (family, pixel_size) =
-            neovm_core::emacs_core::font::font_object_family_and_pixel_size(&font)?;
+        let desc = neovm_core::emacs_core::font::font_object_descriptor(&font)?;
         let ch = char::from_u32(ch)?;
-        let selection = neomacs_layout_engine::font::metrics::RealizedFaceFontSelection::new(
-            &family,
-            400,
-            false,
-            pixel_size as f32,
-        )
-        // The font object was opened through `font_open_for_lface`, which
-        // already applied `face-font-rescale-alist`; this re-resolution must
-        // not scale the opened pixel size again.
-        .with_opened_font_object_px(
-            neomacs_layout_engine::font::metrics::OpenedPx::from_opened_font_object_px(
-                pixel_size.round().max(1.0) as u32,
-            ),
-        );
         let metrics = self
             .shaping_metrics
             .borrow_mut()
-            .gstring_glyph_metrics_for_realized_face_char(ch, selection)?;
+            .gstring_glyph_metrics_for_opened_font(&desc, ch)?;
         Some(neovm_core::display_vocab::GlyphTextMetrics {
             code: metrics.code,
             width: metrics.extents.advance_px as i64,

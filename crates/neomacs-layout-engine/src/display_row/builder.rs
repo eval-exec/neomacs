@@ -2641,7 +2641,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         match run.composition {
             DisplayTextComposition::UnicodeFallback => {
                 let first = run.text.chars().next()?;
-                if self.writer.text_char_state(first).kind()
+                if self.writer.text_char_state(first, face_id).kind()
                     != DisplayRowTextCharState::independent(first).kind()
                 {
                     return None;
@@ -3477,7 +3477,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         let mut byte_offset = 0usize;
         for (char_offset, ch) in text.chars().enumerate() {
             let char_state = match clustering {
-                DisplayTextClustering::UnicodeFallback => self.writer.text_char_state(ch),
+                DisplayTextClustering::UnicodeFallback => self.writer.text_char_state(ch, face_id),
                 DisplayTextClustering::Independent => DisplayRowTextCharState::independent(ch),
             };
             let advance_request = DisplayRowTextCharAdvanceRequest::new(
@@ -4092,7 +4092,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         let mut byte_offset = 0usize;
         for (char_offset, ch) in text.chars().enumerate() {
             let char_state = match clustering {
-                DisplayTextClustering::UnicodeFallback => self.text_char_state(ch),
+                DisplayTextClustering::UnicodeFallback => self.text_char_state(ch, face_id),
                 DisplayTextClustering::Independent => DisplayRowTextCharState::independent(ch),
             };
             self.push_text_char_with_measurement(
@@ -4195,7 +4195,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
     }
 
     fn push_text_char(&mut self, ch: char, face_id: FaceId, provenance: GlyphProvenance) {
-        let char_state = self.text_char_state(ch);
+        let char_state = self.text_char_state(ch, face_id);
         self.push_text_char_state_at_position(
             char_state,
             face_id,
@@ -4481,8 +4481,12 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         .horizontal_advance_px(ch, natural_advance_px)
     }
 
-    fn text_char_state(&self, ch: char) -> DisplayRowTextCharState {
-        DisplayRowTextCharState::for_glyphs(ch, &self.row.glyphs[self.area_index()])
+    fn text_char_state(&self, ch: char, face_id: FaceId) -> DisplayRowTextCharState {
+        DisplayRowTextCharState::for_glyphs_with_face(
+            ch,
+            face_id,
+            &self.row.glyphs[self.area_index()],
+        )
     }
 
     fn text_run_measurement(&mut self, text: &str, face_id: FaceId) -> DisplayTextRunMeasurement {

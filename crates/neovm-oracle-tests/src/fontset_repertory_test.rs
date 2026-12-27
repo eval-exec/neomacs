@@ -126,3 +126,56 @@ fn oracle_fontset_multi_range_targets_keep_add_mode_order() {
     ]];
     assert_oracle_parity_expect(form, expected);
 }
+
+/// GNU `font_parse_fcname` (`src/font.c:1866-1906`) parses integer `:size=13`
+/// and `:pixelsize=13` as pixel fixnum `13`, whereas `-13` is point float `13.0`.
+#[test]
+fn oracle_font_fcname_size_keyval_matches_gnu() {
+    let form = r#"
+(list
+ (font-get (font-spec :name "Monospace:size=13") :size)
+ (font-get (font-spec :name "Monospace:pixelsize=13") :size)
+ (font-get (font-spec :name "Monospace-13") :size))
+"#;
+    let expected = expect_test::expect![[r#""OK (13 13 13.0)""#]];
+    assert_oracle_parity_expect(form, expected);
+}
+
+/// GNU `Ffontset_font` (`src/fontset.c:2038-2080`) + `fontset_ref`
+/// (`src/fontset.c:300-311`): a base fontset inherits `fontset-default`'s
+/// character-specific slot when it has none of its own, walks its fallback,
+/// and continues into `fontset-default`; `nil` (`ExplicitNone`) aborts and
+/// returns `nil`.
+#[test]
+fn oracle_fontset_font_non_default_base_inherits_and_appends_default() {
+    let form = r#"
+(let ((font-encoding-alist '(("-iso10646-1\\'" . unicode))))
+  (set-fontset-font t '(#x0e00 . #x0e7f)
+                    (font-spec :family "Default Thai" :registry "iso10646-1"))
+  (set-fontset-font t nil
+                    (font-spec :family "Default Fallback" :registry "iso10646-1"))
+  (let ((fs1 (create-fontset-from-fontset-spec
+              "-*-test1-*-*-*-*-13-*-*-*-*-*-fontset-issue1483a"))
+        (fs2 (create-fontset-from-fontset-spec
+              "-*-test2-*-*-*-*-13-*-*-*-*-*-fontset-issue1483b"))
+        (fs3 (create-fontset-from-fontset-spec
+              "-*-test3-*-*-*-*-13-*-*-*-*-*-fontset-issue1483c")))
+    (set-fontset-font fs1 nil
+                      (font-spec :family "Base1 Fallback" :registry "iso10646-1"))
+    (set-fontset-font fs2 '(#x0e00 . #x0e7f)
+                      (font-spec :family "Base2 Thai" :registry "iso10646-1"))
+    (set-fontset-font fs2 nil
+                      (font-spec :family "Base2 Fallback" :registry "iso10646-1"))
+    (set-fontset-font fs3 '(#x0e00 . #x0e7f)
+                      (font-spec :family "Base3 Thai" :registry "iso10646-1"))
+    (set-fontset-font fs3 '(#x0e00 . #x0e7f) nil nil 'append)
+    (list
+     (list 'case1 (fontset-font fs1 #x0e2a) (fontset-font fs1 #x0e2a t))
+     (list 'case2 (fontset-font fs2 #x0e2a) (fontset-font fs2 #x0e2a t))
+     (list 'case3 (fontset-font fs3 #x0e2a) (fontset-font fs3 #x0e2a t)))))
+"#;
+    let expected = expect_test::expect![[
+        r#""OK ((case1 (\"Default Thai\" . \"iso10646-1\") ((\"Default Thai\" . \"iso10646-1\") (\"Base1 Fallback\" . \"iso10646-1\") (\"Default Thai\" . \"iso10646-1\") (\"Default Fallback\" . \"iso10646-1\"))) (case2 (\"Base2 Thai\" . \"iso10646-1\") ((\"Base2 Thai\" . \"iso10646-1\") (\"Base2 Fallback\" . \"iso10646-1\") (\"Default Thai\" . \"iso10646-1\") (\"Default Fallback\" . \"iso10646-1\"))) (case3 (\"Base3 Thai\" . \"iso10646-1\") nil))""#
+    ]];
+    assert_oracle_parity_expect(form, expected);
+}

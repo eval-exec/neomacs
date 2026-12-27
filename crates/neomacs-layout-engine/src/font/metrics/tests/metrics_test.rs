@@ -7853,3 +7853,374 @@ fn resolved_face_printable_ascii_advances_reuses_advances_and_refreshes_vertical
         CachedAsciiVerticalMetrics::Resolved(Some(expected_vertical))
     );
 }
+
+#[derive(Clone, Debug, PartialEq)]
+struct RecordedShapeCall {
+    family: String,
+    weight: u16,
+    style: cosmic_text::Style,
+    stretch: cosmic_text::Stretch,
+    font_size: f32,
+}
+
+struct RecordingShapeCallShaper {
+    observed: std::sync::Arc<std::sync::Mutex<Option<RecordedShapeCall>>>,
+}
+
+impl crate::text_shaper::TextShaper for RecordingShapeCallShaper {
+    fn shape_run(
+        &mut self,
+        _font_system: &mut cosmic_text::FontSystem,
+        _text: &str,
+        attrs: &cosmic_text::Attrs<'_>,
+        font_size: f32,
+        _line_height: f32,
+    ) -> Vec<ShapedGlyph> {
+        let family = match attrs.family {
+            cosmic_text::Family::Name(name) => name.to_string(),
+            cosmic_text::Family::Serif => "serif".to_string(),
+            cosmic_text::Family::SansSerif => "sans-serif".to_string(),
+            cosmic_text::Family::Cursive => "cursive".to_string(),
+            cosmic_text::Family::Fantasy => "fantasy".to_string(),
+            cosmic_text::Family::Monospace => "monospace".to_string(),
+        };
+        *self.observed.lock().unwrap() = Some(RecordedShapeCall {
+            family,
+            weight: attrs.weight.0,
+            style: attrs.style,
+            stretch: attrs.stretch,
+            font_size,
+        });
+        Vec::new()
+    }
+}
+
+#[test]
+fn shape_run_for_realized_face_shapes_at_rescaled_materialized_pixel_size() {
+    use neovm_core::emacs_core::fontset::{FontRescaleMatcher, FontRescaleRule, FontRescaleRules};
+    use std::sync::Arc;
+
+    let mut svc = make_svc();
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 14.0);
+    let baseline = svc
+        .materialized_font_for_realized_face_char('A', selection)
+        .expect("baseline primary font");
+
+    // Apply a 2x rescale rule to the materialized primary family.
+    let rules = Arc::new(FontRescaleRules::new(vec![FontRescaleRule {
+        matcher: FontRescaleMatcher::Pattern {
+            bytes: baseline.font.family.as_bytes().to_vec(),
+            multibyte: true,
+        },
+        ratio: 2.0,
+    }]));
+    svc.set_face_font_rescale_rules(rules);
+
+    let rescaled = svc
+        .materialized_font_for_realized_face_char('A', selection)
+        .expect("rescaled primary font");
+    assert!(
+        rescaled.font.pixel_size > baseline.font.pixel_size * 1.5,
+        "expected rescaled pixel_size > 1.5x baseline ({} vs {})",
+        rescaled.font.pixel_size,
+        baseline.font.pixel_size
+    );
+
+    let observed = Arc::new(std::sync::Mutex::new(None));
+    svc.shaper = Box::new(RecordingShapeCallShaper {
+        observed: Arc::clone(&observed),
+    });
+    svc.shape_run_for_realized_face("AV", selection);
+
+    let call = observed
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("shaper must be invoked for ASCII run");
+    assert!(
+        (call.font_size - rescaled.font.pixel_size).abs() < 0.01,
+        "shape_run_for_realized_face must shape ASCII runs at rescaled materialized pixel_size ({}) instead of requested face size ({})",
+        rescaled.font.pixel_size,
+        call.font_size
+    );
+
+    // Also verify a non-ASCII complex run (fontset fallback) shapes at its
+    // own rescaled materialized pixel_size.
+    let mut svc_complex_baseline = make_svc();
+    let baseline_deva = svc_complex_baseline
+        .materialized_font_for_realized_face_char('क', selection)
+        .expect("baseline Devanagari font");
+    let mut svc_complex = make_svc();
+    let deva_rules = Arc::new(FontRescaleRules::new(vec![FontRescaleRule {
+        matcher: FontRescaleMatcher::Pattern {
+            bytes: baseline_deva.font.family.as_bytes().to_vec(),
+            multibyte: true,
+        },
+        ratio: 2.0,
+    }]));
+    svc_complex.set_face_font_rescale_rules(deva_rules);
+    let rescaled_deva = svc_complex
+        .materialized_font_for_realized_face_char('क', selection)
+        .expect("rescaled Devanagari font");
+    assert!(
+        rescaled_deva.font.pixel_size > baseline_deva.font.pixel_size * 1.5,
+        "expected rescaled Devanagari pixel_size > 1.5x baseline ({} vs {})",
+        rescaled_deva.font.pixel_size,
+        baseline_deva.font.pixel_size
+    );
+    let observed_deva = Arc::new(std::sync::Mutex::new(None));
+    svc_complex.shaper = Box::new(RecordingShapeCallShaper {
+        observed: Arc::clone(&observed_deva),
+    });
+    svc_complex.shape_run_for_realized_face("क्", selection);
+    let deva_call = observed_deva
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("shaper must be invoked for complex run");
+    assert!(
+        (deva_call.font_size - rescaled_deva.font.pixel_size).abs() < 0.01,
+        "shape_run_for_realized_face must shape complex runs at rescaled materialized pixel_size ({}) instead of requested face size ({})",
+        rescaled_deva.font.pixel_size,
+        deva_call.font_size
+    );
+}
+
+#[test]
+fn shape_gstring_through_font_preserves_opened_font_identity_weight_and_slant() {
+    use neovm_core::Value;
+    use neovm_value::tagged::header::{FontObjectData, FontObjectMetrics};
+    use std::num::NonZeroU32;
+    use std::sync::Arc;
+
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut svc = make_svc();
+    let materialized = svc
+        .materialized_font_for_face("Monospace", 400, false, 14.0)
+        .expect("fixture monospace font");
+    let expected_asset = materialized
+        .font
+        .replay
+        .outline_asset()
+        .expect("fixture outline asset")
+        .clone();
+    let expected_synthetic = svc
+        .pin_outline_as_family(&expected_asset)
+        .expect("pin fixture outline asset")
+        .to_string();
+
+    let fields = vec![
+        Value::keyword("font-object"),
+        Value::keyword("family"),
+        Value::from_sym_id(neovm_core::emacs_core::intern::intern(
+            &materialized.font.family,
+        )),
+        Value::keyword("weight"),
+        Value::symbol("bold"),
+        Value::keyword("slant"),
+        Value::symbol("italic"),
+        Value::keyword("width"),
+        Value::symbol("condensed"),
+        Value::keyword("size"),
+        Value::fixnum(18),
+    ];
+    let font_obj = Value::make_font(FontObjectData::new(
+        fields.into(),
+        FontObjectMetrics {
+            pixel_size: 18,
+            height: 22,
+            max_width: 11,
+            ascent: 17,
+            descent: 5,
+            space_width: 11,
+            average_width: 11,
+        },
+        NonZeroU32::new(18).unwrap(),
+        None,
+        materialized.font.identity.clone(),
+    ));
+
+    let header = Value::vector(vec![
+        font_obj,
+        Value::fixnum('A' as i64),
+        Value::fixnum('V' as i64),
+    ]);
+    let mut gstring = Value::vector(vec![header, Value::NIL, Value::NIL, Value::NIL]);
+
+    let observed = Arc::new(std::sync::Mutex::new(None));
+    svc.shaper = Box::new(RecordingShapeCallShaper {
+        observed: Arc::clone(&observed),
+    });
+    let _ = svc.shape_gstring_through_font(&mut gstring, Value::NIL);
+
+    let call = observed
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("shaper must be invoked for opened font object");
+    assert_eq!(call.family, expected_synthetic);
+    assert_eq!(call.weight, 700);
+    assert_eq!(call.style, cosmic_text::Style::Italic);
+    assert_eq!(call.stretch, cosmic_text::Stretch::Condensed);
+    assert!((call.font_size - 18.0).abs() < 0.01);
+}
+
+#[test]
+fn gstring_glyph_metrics_for_opened_font_measures_exact_identity_without_fontset_fallback() {
+    use neomacs_display_protocol::font::FontBackendKind;
+    use neovm_core::emacs_core::font::FontObjectDescriptor;
+    use std::num::NonZeroU32;
+
+    let mut svc = make_svc();
+    let file = neomacs_test_fonts::jetbrains_mono_regular_2_304();
+    #[cfg(target_os = "macos")]
+    let backend = FontBackendKind::CoreText;
+    #[cfg(windows)]
+    let backend = FontBackendKind::DirectWrite;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let backend = FontBackendKind::Fontconfig;
+    let identity = ResolvedFontIdentity::from_platform_file_with_variations(
+        backend,
+        file.to_str().expect("UTF-8 fixture font path"),
+        0,
+        None,
+        Vec::new(),
+    );
+    let desc = FontObjectDescriptor {
+        family: "JetBrains Mono".to_owned(),
+        weight: 400,
+        slant: FontSlant::Normal,
+        width: FontWidth::Normal,
+        pixel_size: NonZeroU32::new(14).unwrap(),
+        identity,
+    };
+
+    let ascii = svc
+        .gstring_glyph_metrics_for_opened_font(&desc, 'A')
+        .expect("opened JetBrains Mono covers ASCII 'A'");
+    assert_ne!(ascii.code, 0);
+    assert!(ascii.extents.advance_px > 0.0);
+
+    // JetBrains Mono does not cover Devanagari U+0915 ('क'). Measuring in the
+    // opened font's exact identity must report None instead of falling back
+    // through fontset-default to Noto Sans Devanagari.
+    assert!(
+        svc.gstring_glyph_metrics_for_opened_font(&desc, 'क')
+            .is_none(),
+        "opened font text_extents must not fall back to a different fontset font"
+    );
+}
+
+#[test]
+fn shape_run_for_realized_face_with_px_tracks_actual_shaping_size() {
+    let mut svc = make_svc();
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 13.0);
+    let outline_run = svc.shape_run_for_realized_face_with_px("AV", selection);
+    assert!((outline_run.shaped_px - 13.0).abs() < 0.01);
+
+    // When no font can be materialized for the primary face, fallback shaping
+    // runs at `selection.font_size()` and reports that exact size.
+    let mut svc_no_primary = make_svc();
+    svc_no_primary
+        .font_resolver
+        .replace_backend(Box::new(NoCandidateFontBackend));
+    let missing_sel =
+        RealizedFaceFontSelection::new("NonexistentFamilyForShapePxTest", 400, false, 15.0);
+    let fallback_run = svc_no_primary.shape_run_for_realized_face_with_px("AV", missing_sel);
+    assert!((fallback_run.shaped_px - 15.0).abs() < 0.01);
+}
+
+#[test]
+fn face_zero_primary_and_char_publication_both_use_opened_frame_size_under_rescale() {
+    use neomacs_display_protocol::face::Face;
+    use neomacs_display_protocol::glyph_matrix::{
+        FrameDisplayState, Glyph, GlyphArea, GlyphMatrix, WindowMatrixEntry,
+    };
+    use neomacs_display_protocol::types::{DisplayWindowId, FaceId, Rect};
+    use neovm_core::emacs_core::fontset::{FontRescaleMatcher, FontRescaleRule, FontRescaleRules};
+    use std::sync::Arc;
+
+    let mut svc = make_svc();
+    let probe = svc
+        .materialized_font_for_face("Monospace", 400, false, 16.0)
+        .expect("fixture Monospace font");
+    // Fresh cold service with a 2x rescale rule matching the default family.
+    let mut svc = make_svc();
+    svc.set_face_font_rescale_rules(Arc::new(FontRescaleRules::new(vec![FontRescaleRule {
+        matcher: FontRescaleMatcher::Pattern {
+            bytes: probe.font.family.as_bytes().to_vec(),
+            multibyte: true,
+        },
+        ratio: 2.0,
+    }])));
+
+    let face0_id = FaceId::new(0);
+    let face1_id = FaceId::new(1);
+    let mut face0 = Face::new(face0_id);
+    face0.font_family = Arc::from("Monospace");
+    face0.font_size = 16.0;
+    let mut face1 = Face::new(face1_id);
+    face1.font_family = Arc::from("Monospace");
+    face1.font_size = 16.0;
+
+    let mut matrix = GlyphMatrix::new(1, 80);
+    let row = neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[0]);
+    row.enabled = true;
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char('A', face0_id, 0));
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char('B', face1_id, 1));
+
+    let mut state = FrameDisplayState::new(80, 24, 8.0, 16.0);
+    state.faces.insert(face0_id, face0);
+    state.faces.insert(face1_id, face1);
+    state.window_matrices.push(WindowMatrixEntry {
+        window_id: DisplayWindowId::new(1),
+        matrix,
+        pixel_bounds: Rect::new(0.0, 0.0, 640.0, 384.0),
+        text_pixel_bounds: Rect::new(0.0, 0.0, 640.0, 384.0),
+        text_clip_bounds: None,
+        selected: true,
+    });
+
+    let mut service = Some(svc);
+    realize_frame_fonts(&mut state, FrameFonts::of_optional(&mut service));
+
+    let primary0_id = state.faces[&face0_id]
+        .default_resolved_font_id
+        .expect("face 0 primary font");
+    let primary1_id = state.faces[&face1_id]
+        .default_resolved_font_id
+        .expect("face 1 primary font");
+    let char0_id = state
+        .char_fonts
+        .get(&face0_id)
+        .and_then(|m| m.get(&'A'))
+        .expect("face 0 ASCII glyph")
+        .resolved_font_id;
+    let char1_id = state
+        .char_fonts
+        .get(&face1_id)
+        .and_then(|m| m.get(&'B'))
+        .expect("face 1 ASCII glyph")
+        .resolved_font_id;
+
+    assert!(
+        (state.fonts[&primary0_id].pixel_size - 16.0).abs() < 0.01,
+        "face 0 primary publication must keep opened 16px frame size, got {}",
+        state.fonts[&primary0_id].pixel_size
+    );
+    assert!(
+        (state.fonts[&char0_id].pixel_size - 16.0).abs() < 0.01,
+        "face 0 char publication must keep opened 16px frame size, got {}",
+        state.fonts[&char0_id].pixel_size
+    );
+    assert!(
+        (state.fonts[&primary1_id].pixel_size - 32.0).abs() < 0.01,
+        "face 1 primary publication must apply 2x rescale to 32px, got {}",
+        state.fonts[&primary1_id].pixel_size
+    );
+    assert!(
+        (state.fonts[&char1_id].pixel_size - 32.0).abs() < 0.01,
+        "face 1 char publication must apply 2x rescale to 32px, got {}",
+        state.fonts[&char1_id].pixel_size
+    );
+}

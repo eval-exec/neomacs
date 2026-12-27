@@ -76,13 +76,40 @@ pub(crate) fn last_text_cluster_tail_in_row(row: &GlyphRow) -> Option<(char, boo
     last_text_cluster_tail_in_glyphs(area)
 }
 
-pub(crate) fn last_text_cluster_tail_in_glyphs(area: &[Glyph]) -> Option<(char, bool)> {
-    let glyph = area.iter().rev().find(|g| !g.padding)?;
-    match &glyph.glyph_type {
-        GlyphType::Char { ch } => Some((*ch, is_regional_indicator(*ch as u32))),
-        GlyphType::Composite { text } => text.chars().last().map(|ch| (ch, false)),
-        _ => None,
+/// Tail of the last non-padding text glyph in a row area, including its face
+/// so contextual-shaping runs split cleanly at face boundaries instead of
+/// absorbing a following letter's face into padding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextClusterTail {
+    pub(crate) ch: char,
+    pub(crate) is_lone_regional_indicator: bool,
+    pub(crate) face_id: neomacs_display_protocol::types::FaceId,
+}
+
+impl TextClusterTail {
+    pub(crate) fn char_tail(self) -> (char, bool) {
+        (self.ch, self.is_lone_regional_indicator)
     }
+}
+
+pub(crate) fn last_text_cluster_tail_with_face_in_glyphs(
+    area: &[Glyph],
+) -> Option<TextClusterTail> {
+    let glyph = area.iter().rev().find(|g| !g.padding)?;
+    let (ch, is_lone_regional_indicator) = match &glyph.glyph_type {
+        GlyphType::Char { ch } => (*ch, is_regional_indicator(*ch as u32)),
+        GlyphType::Composite { text } => (text.chars().last()?, false),
+        _ => return None,
+    };
+    Some(TextClusterTail {
+        ch,
+        is_lone_regional_indicator,
+        face_id: glyph.face_id,
+    })
+}
+
+pub(crate) fn last_text_cluster_tail_in_glyphs(area: &[Glyph]) -> Option<(char, bool)> {
+    last_text_cluster_tail_with_face_in_glyphs(area).map(TextClusterTail::char_tail)
 }
 
 /// A zero-width *composition joiner / selector*: a format character that the
@@ -161,10 +188,26 @@ pub(crate) enum ComplexScript {
     Telugu,
     Kannada,
     Malayalam,
+    Sinhala,
     Thai,
     Lao,
     Tibetan,
     Myanmar,
+    Hanunoo,
+    Khmer,
+    Mongolian,
+    Buginese,
+    TaiTham,
+    Balinese,
+    Batak,
+    Javanese,
+    Cham,
+    TaiViet,
+    Kharoshthi,
+    HanifiRohingya,
+    Brahmi,
+    Kaithi,
+    Grantha,
 }
 
 /// Identify the contextual-shaping script of `ch`, if any. Scripts not listed
@@ -175,11 +218,14 @@ pub(crate) fn complex_script(ch: char) -> Option<ComplexScript> {
     use ComplexScript::*;
     let cp = ch as u32;
     Some(match cp {
-        0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => {
-            Arabic
-        }
-        0x0700..=0x074F => Syriac,
-        0x0900..=0x097F => Devanagari,
+        0x0600..=0x06FF
+        | 0x0750..=0x077F
+        | 0x0870..=0x089F
+        | 0x08A0..=0x08FF
+        | 0xFB50..=0xFDFF
+        | 0xFE70..=0xFEFF => Arabic,
+        0x0700..=0x074F | 0x0860..=0x086F => Syriac,
+        0x0900..=0x097F | 0xA8E0..=0xA8FF => Devanagari,
         0x0980..=0x09FF => Bengali,
         0x0A00..=0x0A7F => Gurmukhi,
         0x0A80..=0x0AFF => Gujarati,
@@ -188,10 +234,26 @@ pub(crate) fn complex_script(ch: char) -> Option<ComplexScript> {
         0x0C00..=0x0C7F => Telugu,
         0x0C80..=0x0CFF => Kannada,
         0x0D00..=0x0D7F => Malayalam,
+        0x0D80..=0x0DFF => Sinhala,
         0x0E00..=0x0E7F => Thai,
         0x0E80..=0x0EFF => Lao,
         0x0F00..=0x0FFF => Tibetan,
-        0x1000..=0x109F => Myanmar,
+        0x1000..=0x109F | 0xA9E0..=0xA9FF | 0xAA60..=0xAA7F => Myanmar,
+        0x1720..=0x173F => Hanunoo,
+        0x1780..=0x17FF | 0x19E0..=0x19FF => Khmer,
+        0x1800..=0x18AF => Mongolian,
+        0x1A00..=0x1A1F => Buginese,
+        0x1A20..=0x1AAF => TaiTham,
+        0x1B00..=0x1B7F => Balinese,
+        0x1BC0..=0x1BFF => Batak,
+        0xA980..=0xA9DF => Javanese,
+        0xAA00..=0xAA5F => Cham,
+        0xAA80..=0xAADF => TaiViet,
+        0x10A00..=0x10A5F => Kharoshthi,
+        0x10D00..=0x10D3F => HanifiRohingya,
+        0x11000..=0x1107F => Brahmi,
+        0x11080..=0x110CF => Kaithi,
+        0x11300..=0x1137F => Grantha,
         _ => return None,
     })
 }

@@ -5139,3 +5139,126 @@ fn realized_fontset_keeps_opened_font_history_separate_for_repertory_distinct_fa
         "repertory-distinct fallback defs must not share opened-font history"
     );
 }
+
+#[test]
+fn realized_fontset_skips_unsupported_legacy_registry_promoted_by_preferred_charset() {
+    struct EthiopicCharsetBackend {
+        unconstrained_queries: Arc<AtomicUsize>,
+    }
+
+    impl FontBackend for EthiopicCharsetBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::Full
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("Unifont-JP").expect("family"),
+                FontFamilyName::new("Noto Serif Ethiopic").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let make = |family: &str, path: &str| {
+                let mut c = candidate(family, 400, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            if matches!(query.scope, FontCandidateScope::Family(_)) {
+                return Vec::new();
+            }
+            if query.charset_ranges.is_empty() {
+                self.unconstrained_queries.fetch_add(1, Ordering::Relaxed);
+                // If an unsupported registry (`ethiopic-unicode`) leaks into an
+                // unconstrained query, Unifont-JP would be returned first.
+                return vec![
+                    make("Unifont-JP", "/fonts/UnifontJP.ttf"),
+                    make("Noto Serif Ethiopic", "/fonts/NotoSerifEthiopic.ttf"),
+                ];
+            }
+            // `:script ethiopic` asks for representative U+1208 (ለ), which only
+            // Noto Serif Ethiopic satisfies in this catalog.
+            if query
+                .charset_ranges
+                .iter()
+                .any(|&(from, to)| from <= 0x1208 && 0x1208 <= to)
+            {
+                return vec![make("Noto Serif Ethiopic", "/fonts/NotoSerifEthiopic.ttf")];
+            }
+            Vec::new()
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            match matched.file_path() {
+                Some("/fonts/UnifontJP.ttf") => ch == 'ሠ',
+                Some("/fonts/NotoSerifEthiopic.ttf") => matches!(ch, 'ለ' | 'ሠ'),
+                _ => false,
+            }
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Mirror GNU `fontset.el` for `ethiopic`:
+    //   (:registry "iso10646-1" :script ethiopic)
+    //   (:registry "ethiopic-unicode")  <-- repertory = ethiopic
+    // When `charset=ethiopic` text property promotes `ethiopic-unicode` ahead
+    // of `:script ethiopic`, GNU `ftfont_spec_pattern` rejects `ethiopic-unicode`
+    // (`fc_charset_idx < 0`) so `:script ethiopic` selects Noto Serif Ethiopic
+    // instead of running an unconstrained query that picks Unifont-JP.
+    let _eval = hold_fontset(
+        r#"(progn
+             (let ((script-table (make-char-table 'script))
+                   (script-representative-chars '((ethiopic #x1208)))
+                   (font-encoding-alist '(("ethiopic-unicode" . (unicode-bmp . ethiopic))
+                                          ("iso10646-1" . unicode))))
+               (set-char-table-range script-table '(#x1200 . #x137f) 'ethiopic)
+               (let ((char-script-table script-table))
+                 (set-fontset-font t '(#x1200 . #x137f)
+                                   (font-spec :registry "iso10646-1" :script 'ethiopic))
+                 (set-fontset-font t '(#x1200 . #x137f)
+                                   (font-spec :registry "ethiopic-unicode")
+                                   nil 'append))))"#,
+    );
+    let unconstrained_queries = Arc::new(AtomicUsize::new(0));
+    let resolver = FontResolver::new(Box::new(EthiopicCharsetBackend {
+        unconstrained_queries: Arc::clone(&unconstrained_queries),
+    }));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 92,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    let res = resolver
+        .resolve_character_with_charset(
+            "JetBrainsMono Nerd Font",
+            None,
+            None,
+            'ሠ',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("ethiopic")),
+        )
+        .font
+        .expect("ethiopic font should resolve through :script ethiopic");
+    assert_eq!(res.family(), "Noto Serif Ethiopic");
+    assert_eq!(
+        unconstrained_queries.load(Ordering::Relaxed),
+        0,
+        "unsupported registry ethiopic-unicode must not issue an unconstrained catalog query"
+    );
+}
