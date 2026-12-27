@@ -369,4 +369,7 @@ fn resolved_font_raster_px_enforces_one_device_pixel_floor_on_hidpi() {
     // 0.25 logical px at 2x = 0.5 device px: must clamp to 0.5 logical px (1 device px).
     font.pixel_size = 0.25;
     assert!((resolved_font_raster_px(&font, 1.0, 2.0) - 0.5).abs() < 1e-6);
+    // 1.0 logical px at 0.5x = 0.5 device px: must clamp to 2.0 logical px (1 device px).
+    font.pixel_size = 1.0;
+    assert!((resolved_font_raster_px(&font, 1.0, 0.5) - 2.0).abs() < 1e-6);
 }

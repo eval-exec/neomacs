@@ -3972,10 +3972,11 @@ impl FontMetricsService {
     }
 
     /// Minimum representable logical pixel size for the active device scale
-    /// (1 device pixel, matching `rescale::rescaled_layout_px_with_ratio`).
+    /// (1 device pixel, matching `rescale::rescaled_layout_px_with_ratio`),
+    /// including sub-1x scales (`DeviceScale` guarantees finite `> 0.0`).
     #[inline]
     fn min_logical_font_px(&self) -> f32 {
-        1.0 / self.device_scale.get().max(1.0)
+        1.0 / self.device_scale.get()
     }
 
     #[inline]

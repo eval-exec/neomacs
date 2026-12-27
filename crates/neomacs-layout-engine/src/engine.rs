@@ -2462,6 +2462,7 @@ struct RetainedCompositionAdvances {
     body_redisplay: neovm_core::window::BodyRedisplayRevision,
     fontset_generation: u64,
     window_parameters_generation: u64,
+    function_epoch: u64,
     char_width_bits: u32,
     advances:
         rustc_hash::FxHashMap<(usize, usize), crate::neovm_bridge::AutomaticCompositionResolution>,
@@ -2490,7 +2491,12 @@ impl RetainedCompositionAdvances {
     ///   evicting unrelated windows' shaped compositions;
     /// - `body_redisplay` moves on `force-window-update`, which must re-derive
     ///   the body even when no buffer/face/font tick moved
-    ///   (src/window.c:4492).
+    ///   (src/window.c:4492);
+    /// - `function_epoch` moves whenever a symbol's function cell changes
+    ///   (`fset`/`defun`/`advice-add`), so redefining a named
+    ///   `auto-composition-function` invalidates retained acceptances and
+    ///   rejections.
+    #[allow(clippy::too_many_arguments)]
     fn is_current_for(
         &self,
         buffer_id: neovm_core::buffer::BufferId,
@@ -2502,6 +2508,7 @@ impl RetainedCompositionAdvances {
         body_redisplay: neovm_core::window::BodyRedisplayRevision,
         fontset_generation: u64,
         window_parameters_generation: u64,
+        function_epoch: u64,
         char_width_bits: u32,
     ) -> bool {
         self.buffer_id == buffer_id
@@ -2513,6 +2520,7 @@ impl RetainedCompositionAdvances {
             && self.body_redisplay == body_redisplay
             && self.fontset_generation == fontset_generation
             && self.window_parameters_generation == window_parameters_generation
+            && self.function_epoch == function_epoch
             && self.char_width_bits == char_width_bits
     }
 }
@@ -11657,6 +11665,7 @@ impl LayoutEngine {
                 .and_then(|frame| frame.window_layout_inputs(window_id))
                 .map(|inputs| inputs.window_parameters_generation)
                 .unwrap_or(0);
+            let composition_function_epoch = evaluator.obarray().function_epoch();
             let composition_char_width_bits = params.char_width.to_bits();
             let composition_window = DisplayWindowId::new(params.window_id);
             // The rejection dump costs a cache lookup even when nobody is
@@ -11706,6 +11715,7 @@ impl LayoutEngine {
                     composition_body_redisplay,
                     composition_fontset_generation,
                     composition_window_parameters_generation,
+                    composition_function_epoch,
                     composition_char_width_bits,
                 )
             });
@@ -11789,6 +11799,7 @@ impl LayoutEngine {
                         body_redisplay: composition_body_redisplay,
                         fontset_generation: composition_fontset_generation,
                         window_parameters_generation: composition_window_parameters_generation,
+                        function_epoch: composition_function_epoch,
                         char_width_bits: composition_char_width_bits,
                         advances: retained_advances,
                     },

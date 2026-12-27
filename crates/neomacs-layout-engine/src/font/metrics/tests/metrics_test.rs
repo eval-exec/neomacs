@@ -8555,4 +8555,31 @@ fn shape_run_for_realized_face_honors_sub_one_logical_px_at_hidpi() {
         "TextShaper must receive 0.5 logical px (1 device px), got {}",
         call.font_size
     );
+
+    // Below 1x scale (0.5x): a 1.0 logical px font is only 0.5 device px, so
+    // the 1-device-pixel floor clamps it to 2.0 logical px (= 1.0 device px).
+    let mut svc_low = make_svc();
+    svc_low.set_device_scale(
+        neomacs_display_protocol::geometry::DeviceScale::new(0.5).expect("valid sub-1x scale"),
+    );
+    let observed_low = Arc::new(std::sync::Mutex::new(None));
+    svc_low.shaper = Box::new(RecordingShapeCallShaper {
+        observed: Arc::clone(&observed_low),
+    });
+    let low_run = svc_low.shape_run_for_realized_face_with_px("AV", selection);
+    assert!(
+        (low_run.shaped_px - 2.0).abs() < 0.01,
+        "1px face at 0.5x scale must clamp to 2.0 logical px (1 device px), got {}",
+        low_run.shaped_px
+    );
+    let low_call = observed_low
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("shaper must be called at 0.5x scale");
+    assert!(
+        (low_call.font_size - 2.0).abs() < 0.01,
+        "TextShaper must receive 2.0 logical px (1 device px) at 0.5x scale, got {}",
+        low_call.font_size
+    );
 }

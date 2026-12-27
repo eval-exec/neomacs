@@ -197,12 +197,18 @@ pub struct ResolvedGlyphStreamIdentity(u64);
 ///
 /// Layout shapes clusters and measures characters at `font.pixel_size` (which
 /// incorporates `face-font-rescale-alist` and fontset `:size` overrides), with
-/// a minimum of 1 device pixel (`1.0 / scale_factor.max(1.0)` logical px). The
-/// GPU atlas applies the exact same floor so shaping, resolved-font
-/// publication, and rasterization never diverge on sub-1px logical HiDPI faces.
+/// a minimum of 1 device pixel (`1.0 / effective_scale` logical px for any
+/// finite positive `scale_factor`, including sub-1x scales). The GPU atlas
+/// applies the exact same floor so shaping, resolved-font publication, and
+/// rasterization never diverge.
 #[inline]
 fn resolved_font_raster_px(font: &ResolvedFont, fallback_px: f32, scale_factor: f32) -> f32 {
-    let min_logical_px = 1.0 / scale_factor.max(1.0);
+    let effective_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let min_logical_px = 1.0 / effective_scale;
     let raw = if font.pixel_size.is_finite() && font.pixel_size > 0.0 {
         font.pixel_size
     } else {
