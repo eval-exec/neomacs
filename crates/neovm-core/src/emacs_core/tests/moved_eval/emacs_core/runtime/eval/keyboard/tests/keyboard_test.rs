@@ -3147,6 +3147,18 @@ fn system_key_alist_overrides_system_keysyms_and_skips_fixed_tables() {
         dremove.to_emacs_event_value_with_system_key_alist(long_alist),
         Value::symbol("remove")
     );
+    // Repeated equal entries in a finite alist must NOT trip cycle detection
+    // (cycle detection compares cons cell identity, not structural equality).
+    let repeated_alist = Value::list(vec![
+        Value::cons(Value::fixnum(1), Value::symbol("other")),
+        Value::cons(Value::fixnum(1), Value::symbol("other")),
+        Value::cons(Value::fixnum(1), Value::symbol("other")),
+        Value::cons(Value::fixnum(0x00ff00), Value::symbol("remove")),
+    ]);
+    assert_eq!(
+        dremove.to_emacs_event_value_with_system_key_alist(repeated_alist),
+        Value::symbol("remove")
+    );
     let cyclic_alist = Value::cons(
         Value::cons(Value::fixnum(1), Value::symbol("other")),
         Value::NIL,

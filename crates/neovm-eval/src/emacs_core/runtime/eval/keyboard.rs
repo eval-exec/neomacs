@@ -1493,13 +1493,13 @@ pub(crate) fn keysym_to_key_event(keysym: u32, modifiers: u32) -> Option<KeyEven
 /// Traverses the full finite alist and exits cleanly on circular lists via
 /// Floyd's tortoise-and-hare cycle detection (mirroring GNU `FOR_EACH_TAIL_SAFE`).
 fn lookup_system_key_alist(alist: Value, keysym: u32) -> Option<neovm_value::intern::SymId> {
-    let target = Value::fixnum(keysym::system_key_alist_code(keysym));
+    let target_bits = Value::fixnum(keysym::system_key_alist_code(keysym)).bits();
     let mut hare = alist;
     let mut tortoise = alist;
     let mut advance_tortoise = false;
     while hare.is_cons() {
         let entry = hare.cons_car();
-        if entry.is_cons() && entry.cons_car() == target {
+        if entry.is_cons() && entry.cons_car().bits() == target_bits {
             let mapped = entry.cons_cdr();
             if !mapped.is_nil() {
                 return mapped.as_bare_symbol_id();
@@ -1509,7 +1509,7 @@ fn lookup_system_key_alist(alist: Value, keysym: u32) -> Option<neovm_value::int
         hare = hare.cons_cdr();
         if advance_tortoise && tortoise.is_cons() {
             tortoise = tortoise.cons_cdr();
-            if hare == tortoise {
+            if hare.bits() == tortoise.bits() {
                 return None;
             }
         }
