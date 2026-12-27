@@ -320,9 +320,11 @@ fn oracle_rename_file_cross_device_directory_calls_copy_and_delete() {
         return;
     }
 
-    let form = r#"(let* ((temporary-file-directory "/tmp")
-       (src (make-temp-file "rfsrc" t))
-       (dst (format "/dev/shm/rfdst-%d" (emacs-pid)))
+    let form = r#"(let* ((src (let ((temporary-file-directory "/tmp"))
+                  (make-temp-file "rfsrc-" t)))
+       (dst-parent (let ((temporary-file-directory "/dev/shm"))
+                     (make-temp-file "rfdst-parent-" t)))
+       (dst (expand-file-name "dst" dst-parent))
        calls)
   (unwind-protect
       (progn
@@ -333,7 +335,7 @@ fn oracle_rename_file_cross_device_directory_calls_copy_and_delete() {
         (rename-file src dst)
         (nreverse calls))
     (ignore-errors (when (file-exists-p src) (delete-directory src t)))
-    (ignore-errors (when (file-exists-p dst) (delete-directory dst t)))))"#;
+    (ignore-errors (when (file-exists-p dst-parent) (delete-directory dst-parent t)))))"#;
     let expect = expect_test::expect![[r#""OK (copy del)""#]];
     assert_oracle_parity_expect(form, expect);
 }
