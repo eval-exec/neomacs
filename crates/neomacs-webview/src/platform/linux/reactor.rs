@@ -9,10 +9,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::thread::JoinHandle;
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::time::Duration;
 
-use super::engine::WpeBackend;
+use super::engine::{ThreadMainContext, WpeBackend};
 use super::sys::{self, GMainContext};
 use super::view::{
     CapturedFrame, DmaBufData, NativeWpeBufferLease, RenderedWpeBuffer, WpeFrameTransport,
@@ -29,6 +29,25 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct FrameLeaseId(u64);
+
+/// Monotonic identifier for one [`WpeReactorHandle`] session multiplexed onto
+/// the process-lifetime WPE reactor thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SessionId(u64);
+
+/// Upper bound on waiting for the reactor thread to finish synchronous session
+/// teardown during [`WpeReactorHandle::drop`].
+///
+/// Normal teardown drops views, leases, network sessions, display, and the
+/// profile slot in a few milliseconds without terminating the reactor thread.
+/// Bounding the wait ensures a wedged graphics driver inside display
+/// finalization cannot freeze process exit indefinitely.
+const SESSION_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Maximum non-blocking `g_main_context_iteration(ctx, FALSE)` pumps executed
+/// per teardown phase to flush `WebPageProxy::close()`'s next-tick
+/// `ProcessToClose` closures cleanly outside `RunLoop::m_nextIterationLock`.
+const MAX_TEARDOWN_DRAIN_ITERATIONS: usize = 64;
 
 enum WpeCommand {
     ImportFormats(neomacs_display_protocol::DmaBufImportFormats),
@@ -97,7 +116,38 @@ enum WpeCommand {
     },
     ReleaseFrame(FrameLeaseId),
     RequestPixels(FrameLeaseId),
-    Shutdown,
+}
+
+enum ReactorMessage {
+    BeginSession {
+        id: SessionId,
+        config: WebViewSystemConfig,
+        mailbox: Arc<ReactorMailbox>,
+        wake: WebViewWake,
+    },
+    Command {
+        id: SessionId,
+        command: WpeCommand,
+    },
+    EndSession {
+        id: SessionId,
+        ack: mpsc::SyncSender<()>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShutdownAck {
+    Completed,
+    TimedOut,
+    ReactorDisconnected,
+}
+
+fn wait_for_shutdown_ack(ack: mpsc::Receiver<()>, timeout: Duration) -> ShutdownAck {
+    match ack.recv_timeout(timeout) {
+        Ok(()) => ShutdownAck::Completed,
+        Err(mpsc::RecvTimeoutError::Timeout) => ShutdownAck::TimedOut,
+        Err(mpsc::RecvTimeoutError::Disconnected) => ShutdownAck::ReactorDisconnected,
+    }
 }
 
 /// Thread-safe wake access to the reactor's GLib context.
@@ -142,17 +192,100 @@ impl ReactorSignal {
 
 #[derive(Clone)]
 struct ReactorSender {
-    commands: mpsc::Sender<WpeCommand>,
+    session_id: SessionId,
+    commands: mpsc::Sender<ReactorMessage>,
     signal: Arc<ReactorSignal>,
 }
 
 impl ReactorSender {
     fn send(&self, command: WpeCommand) -> Result<(), String> {
         self.commands
-            .send(command)
+            .send(ReactorMessage::Command {
+                id: self.session_id,
+                command,
+            })
             .map_err(|_| "WPE reactor has stopped".to_owned())?;
         self.signal.wake();
         Ok(())
+    }
+
+    fn end_session(&self, timeout: Duration) -> ShutdownAck {
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        if self
+            .commands
+            .send(ReactorMessage::EndSession {
+                id: self.session_id,
+                ack: ack_tx,
+            })
+            .is_err()
+        {
+            return ShutdownAck::ReactorDisconnected;
+        }
+        self.signal.wake();
+        wait_for_shutdown_ack(ack_rx, timeout)
+    }
+}
+
+/// Process-lifetime owner of the dedicated `"neomacs-wpe-reactor"` thread.
+///
+/// WebKit's `WebKit::webkitInitialize()` runs once per process and binds the
+/// global `WTF::RunLoop::s_mainRunLoop` pointer to the calling thread's
+/// `ThreadSpecific<RunLoop::Holder>`. Exiting that thread triggers glibc's TLS
+/// destructor `RunLoop::threadWillExit()`, which calls
+/// `m_nextIteration.clear()` while holding `m_nextIterationLock` and deadlocks
+/// with `IPC::Connection`'s `ReceiveQueue` threads (issue #1507), and leaves
+/// `s_mainRunLoop` dangling for any later session.
+///
+/// Keeping one lazily-spawned reactor thread alive for the lifetime of the
+/// process eliminates `RunLoop::threadWillExit()` completely while letting each
+/// [`WpeReactorHandle`] create and cleanly tear down its own scoped session.
+struct ProcessWpeReactor {
+    commands: mpsc::Sender<ReactorMessage>,
+    signal: Arc<ReactorSignal>,
+    next_session_id: AtomicU64,
+}
+
+impl ProcessWpeReactor {
+    fn global() -> &'static Self {
+        static REACTOR: OnceLock<ProcessWpeReactor> = OnceLock::new();
+        REACTOR.get_or_init(|| {
+            let (commands, receiver) = mpsc::channel();
+            let signal = Arc::new(ReactorSignal::default());
+            let thread_commands = commands.clone();
+            let thread_signal = Arc::clone(&signal);
+            std::thread::Builder::new()
+                .name("neomacs-wpe-reactor".to_owned())
+                .spawn(move || {
+                    run_process_reactor(receiver, thread_commands, thread_signal);
+                })
+                .expect("failed to spawn WPE reactor thread");
+            Self {
+                commands,
+                signal,
+                next_session_id: AtomicU64::new(1),
+            }
+        })
+    }
+
+    fn open_session(
+        &self,
+        config: WebViewSystemConfig,
+        mailbox: Arc<ReactorMailbox>,
+        wake: WebViewWake,
+    ) -> ReactorSender {
+        let session_id = SessionId(self.next_session_id.fetch_add(1, Ordering::Relaxed));
+        let _ = self.commands.send(ReactorMessage::BeginSession {
+            id: session_id,
+            config,
+            mailbox,
+            wake,
+        });
+        self.signal.wake();
+        ReactorSender {
+            session_id,
+            commands: self.commands.clone(),
+            signal: Arc::clone(&self.signal),
+        }
     }
 }
 
@@ -263,7 +396,6 @@ impl ReactorMailbox {
 pub(super) struct WpeReactorHandle {
     sender: ReactorSender,
     mailbox: Arc<ReactorMailbox>,
-    thread: Option<JoinHandle<()>>,
 }
 
 impl WpeReactorHandle {
@@ -275,33 +407,9 @@ impl WpeReactorHandle {
     }
 
     pub(super) fn spawn(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
-        let (commands, receiver) = mpsc::channel();
-        let signal = Arc::new(ReactorSignal::default());
         let mailbox = Arc::new(ReactorMailbox::default());
-        let sender = ReactorSender {
-            commands,
-            signal: Arc::clone(&signal),
-        };
-        let thread_mailbox = Arc::clone(&mailbox);
-        let thread_sender = sender.clone();
-        let thread = std::thread::Builder::new()
-            .name("neomacs-wpe-reactor".to_owned())
-            .spawn(move || {
-                run_reactor(
-                    config,
-                    receiver,
-                    thread_sender,
-                    signal,
-                    thread_mailbox,
-                    wake,
-                );
-            })
-            .expect("failed to spawn WPE reactor thread");
-        Self {
-            sender,
-            mailbox,
-            thread: Some(thread),
-        }
+        let sender = ProcessWpeReactor::global().open_session(config, Arc::clone(&mailbox), wake);
+        Self { sender, mailbox }
     }
 
     pub(super) fn create(&self, request: PlatformCreateRequest) -> Result<(), String> {
@@ -414,11 +522,21 @@ impl WpeReactorHandle {
 
 impl Drop for WpeReactorHandle {
     fn drop(&mut self) {
-        let _ = self.sender.send(WpeCommand::Shutdown);
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            tracing::error!("WPE reactor thread panicked during shutdown");
+        match self.sender.end_session(SESSION_SHUTDOWN_TIMEOUT) {
+            ShutdownAck::Completed => {}
+            ShutdownAck::TimedOut => {
+                tracing::warn!(
+                    session = self.sender.session_id.0,
+                    timeout_ms = SESSION_SHUTDOWN_TIMEOUT.as_millis(),
+                    "timed out waiting for WPE reactor session teardown; continuing shutdown"
+                );
+            }
+            ShutdownAck::ReactorDisconnected => {
+                tracing::error!(
+                    session = self.sender.session_id.0,
+                    "WPE reactor thread disconnected before acknowledging session teardown"
+                );
+            }
         }
     }
 }
@@ -612,19 +730,21 @@ struct WpeRuntime {
     profile_root: Option<std::path::PathBuf>,
     transport_preference: crate::WebViewFrameTransport,
     frame_transport: WpeFrameTransport,
-    profiles: HashMap<LinuxProfileKey, NetworkSession>,
+    // Field drop order enforces strict WPE/GObject teardown order even on an
+    // implicit drop: views -> native leases & recovery frames -> network
+    // sessions -> display backend -> exclusive profile slot.
     views: HashMap<WebViewId, WpeWebView>,
     frame_leases: FrameLeaseTable<RenderedWpeBuffer, NativeWpeBufferLease>,
     recovery_frames: RecoveryFrames,
+    profiles: HashMap<LinuxProfileKey, NetworkSession>,
     next_frame_lease: AtomicU64,
     sender: ReactorSender,
     mailbox: Arc<ReactorMailbox>,
     wake: WebViewWake,
-    // Must drop after views, profiles, and native leases so the thread-default
-    // GLib context remains alive for all WPE/GObject destruction.
     backend: WpeBackend,
-    /// Released after every view and website-data session has dropped, so the
-    /// next instance can lease this slot only once our tree is gone.
+    /// Released after every view, website-data session, and display has
+    /// dropped, so the next instance can lease this slot only once our tree is
+    /// gone.
     profile_slot: Option<crate::profile_slot::ProfileSlot>,
 }
 
@@ -759,15 +879,24 @@ impl WpeRuntime {
     }
 
     unsafe fn new(
+        context: &ThreadMainContext,
         config: WebViewSystemConfig,
         sender: ReactorSender,
         mailbox: Arc<ReactorMailbox>,
         wake: WebViewWake,
     ) -> Result<Self, String> {
-        Self::new_with_device_selector(config, sender, mailbox, wake, select_wpe_device)
+        Self::new_with_device_selector(
+            Some(context),
+            config,
+            sender,
+            mailbox,
+            wake,
+            select_wpe_device,
+        )
     }
 
     unsafe fn new_with_device_selector(
+        context: Option<&ThreadMainContext>,
         config: WebViewSystemConfig,
         sender: ReactorSender,
         mailbox: Arc<ReactorMailbox>,
@@ -783,17 +912,18 @@ impl WpeRuntime {
         // via `configure_before_threads` so WebKit's child process inherits
         // the same node without mutating the environment from this thread.
         let selected_device = device_selector();
+        let context = context.ok_or_else(|| "WPE GLib main context is unavailable".to_owned())?;
         let backend = match &selected_device {
             Some(path) => {
                 tracing::info!("WpeRuntime: WPE DRM device = {path}");
-                WpeBackend::new_with_device(std::ptr::null_mut(), Some(path))
+                WpeBackend::new_on_context(context, Some(path))
             }
             None => {
                 tracing::warn!(
                     "WpeRuntime: no DRM render node selected; WebKit will infer \
                      one and may crash on multi-GPU machines"
                 );
-                WpeBackend::new(std::ptr::null_mut())
+                WpeBackend::new_on_context(context, None)
             }
         }
         .map_err(|error| error.to_string())?;
@@ -817,10 +947,10 @@ impl WpeRuntime {
             profile_root,
             transport_preference: config.frame_transport,
             frame_transport,
-            profiles: HashMap::new(),
             views: HashMap::new(),
             frame_leases: FrameLeaseTable::new(MAX_OUTSTANDING_LEASES_PER_VIEW),
             recovery_frames: RecoveryFrames::default(),
+            profiles: HashMap::new(),
             next_frame_lease: AtomicU64::new(1),
             sender,
             mailbox,
@@ -830,8 +960,23 @@ impl WpeRuntime {
         })
     }
 
-    fn context(&self) -> *mut GMainContext {
-        self.backend.main_context()
+    /// Deterministically tear down every session-scoped WPE/GObject resource
+    /// and flush ready `RunLoop::mainSingleton()` teardown work (including
+    /// `WebPageProxy::close()`'s next-tick `ProcessToClose` closure) while the
+    /// process-lifetime `ThreadMainContext` remains alive.
+    fn teardown(mut self, main_context: Option<&ThreadMainContext>) {
+        self.views.clear();
+        self.frame_leases.clear();
+        self.recovery_frames.0.clear();
+        self.profiles.clear();
+        if let Some(ctx) = main_context {
+            ctx.drain_pending(MAX_TEARDOWN_DRAIN_ITERATIONS);
+        }
+        drop(self.backend);
+        if let Some(ctx) = main_context {
+            ctx.drain_pending(MAX_TEARDOWN_DRAIN_ITERATIONS);
+        }
+        drop(self.profile_slot);
     }
 
     fn ensure_session(
@@ -909,7 +1054,7 @@ impl WpeRuntime {
         operation(view)
     }
 
-    fn handle_command(&mut self, command: WpeCommand) -> bool {
+    fn handle_command(&mut self, command: WpeCommand) {
         match command {
             WpeCommand::Create(request) => {
                 let id = request.id();
@@ -1124,9 +1269,7 @@ impl WpeRuntime {
                         .acknowledge_backpressured(owner, NativeWpeBufferLease::into_rendered);
                 }
             }
-            WpeCommand::Shutdown => return false,
         }
-        true
     }
 
     fn publish_command_failure(
@@ -1286,66 +1429,176 @@ impl WpeRuntime {
     }
 }
 
-fn run_reactor(
-    config: WebViewSystemConfig,
-    receiver: mpsc::Receiver<WpeCommand>,
-    sender: ReactorSender,
-    signal: Arc<ReactorSignal>,
-    mailbox: Arc<ReactorMailbox>,
-    wake: WebViewWake,
-) {
-    // SAFETY: this thread is the sole owner of every WPE object and of the
-    // thread-default GLib context for their complete lifetime.
-    let mut runtime =
-        match unsafe { WpeRuntime::new(config, sender, mailbox.clone(), wake.clone()) } {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                run_failed_reactor(error, receiver, mailbox, wake);
-                return;
-            }
-        };
-    let context = runtime.context();
-    signal.install_context(context);
-
-    'reactor: loop {
-        while let Ok(command) = receiver.try_recv() {
-            if !runtime.handle_command(command) {
-                break 'reactor;
-            }
-        }
-        runtime.service_views();
-        runtime.refresh_profile_heartbeat();
-        // SAFETY: `context` is owned by this thread. A command calls
-        // `g_main_context_wakeup`, so this blocks only until real WebKit/GLib
-        // work or a typed reactor command exists. Per-frame retirement never
-        // pauses unrelated native sources.
-        unsafe { (sys::loaded_api().g_main_context_iteration)(context, 1) };
-    }
-
-    runtime.views.clear();
-    runtime.frame_leases.clear();
-    runtime.recovery_frames.0.clear();
-    signal.clear_context();
+/// Process-lifetime GLib context state on the `"neomacs-wpe-reactor"` thread.
+///
+/// Stays [`Uninitialized`](Self::Uninitialized) until `libWPEWebKit-2.0.so.1`
+/// loads successfully, so WPE-disabled/WPE-absent hosts never touch GLib. Once
+/// [`Active`](Self::Active), the context lives for the remainder of the process
+/// so WebKit's `RunLoop::mainSingleton()` never tears down.
+enum ReactorContextState {
+    Uninitialized,
+    Active(ThreadMainContext),
 }
 
-fn run_failed_reactor(
-    error: String,
-    receiver: mpsc::Receiver<WpeCommand>,
-    mailbox: Arc<ReactorMailbox>,
-    wake: WebViewWake,
+impl ReactorContextState {
+    fn as_active(&self) -> Option<&ThreadMainContext> {
+        match self {
+            Self::Uninitialized => None,
+            Self::Active(ctx) => Some(ctx),
+        }
+    }
+
+    fn ensure_active(&mut self, signal: &ReactorSignal) -> Result<&ThreadMainContext, String> {
+        if matches!(self, Self::Uninitialized) {
+            let api = sys::api().map_err(|err| err.to_string())?;
+            // SAFETY: this thread is the sole owner of the process-lifetime
+            // WebKit GLib context.
+            let ctx = unsafe { ThreadMainContext::new(api) }.map_err(|err| err.to_string())?;
+            signal.install_context(ctx.as_ptr());
+            *self = Self::Active(ctx);
+        }
+        match self {
+            Self::Active(ctx) => Ok(ctx),
+            Self::Uninitialized => unreachable!(),
+        }
+    }
+}
+
+enum SessionEntry {
+    Active(Box<WpeRuntime>),
+    Failed {
+        error: String,
+        mailbox: Arc<ReactorMailbox>,
+        wake: WebViewWake,
+    },
+}
+
+/// Panic-safety guard ensuring `ReactorSignal` drops its raw `GMainContext`
+/// pointer before `ReactorContextState` could ever unwind and unref it.
+struct ReactorSignalClearGuard<'a>(&'a ReactorSignal);
+
+impl Drop for ReactorSignalClearGuard<'_> {
+    fn drop(&mut self) {
+        self.0.clear_context();
+    }
+}
+
+fn handle_reactor_message(
+    message: ReactorMessage,
+    context: &mut ReactorContextState,
+    sessions: &mut HashMap<SessionId, SessionEntry>,
+    commands: &mpsc::Sender<ReactorMessage>,
+    signal: &Arc<ReactorSignal>,
 ) {
-    while let Ok(command) = receiver.recv() {
-        match command {
-            WpeCommand::Create(request) => {
-                mailbox.publish_event(ReactorEvent::CreateFinished {
-                    id: request.id(),
-                    generation: request.generation(),
-                    result: Err(error.clone()),
-                });
-                wake.notify();
+    match message {
+        ReactorMessage::BeginSession {
+            id,
+            config,
+            mailbox,
+            wake,
+        } => {
+            let sender = ReactorSender {
+                session_id: id,
+                commands: commands.clone(),
+                signal: Arc::clone(signal),
+            };
+            let entry = match context.ensure_active(signal) {
+                Ok(main_context) => {
+                    // SAFETY: this thread owns `main_context` and every WPE
+                    // object created within this session.
+                    match unsafe {
+                        WpeRuntime::new(main_context, config, sender, mailbox.clone(), wake.clone())
+                    } {
+                        Ok(runtime) => SessionEntry::Active(Box::new(runtime)),
+                        Err(error) => SessionEntry::Failed {
+                            error,
+                            mailbox,
+                            wake,
+                        },
+                    }
+                }
+                Err(error) => SessionEntry::Failed {
+                    error,
+                    mailbox,
+                    wake,
+                },
+            };
+            sessions.insert(id, entry);
+        }
+        ReactorMessage::Command { id, command } => match sessions.get_mut(&id) {
+            Some(SessionEntry::Active(runtime)) => runtime.handle_command(command),
+            Some(SessionEntry::Failed {
+                error,
+                mailbox,
+                wake,
+            }) => {
+                if let WpeCommand::Create(request) = command {
+                    mailbox.publish_event(ReactorEvent::CreateFinished {
+                        id: request.id(),
+                        generation: request.generation(),
+                        result: Err(error.clone()),
+                    });
+                    wake.notify();
+                }
             }
-            WpeCommand::Shutdown => return,
-            _ => {}
+            None => {}
+        },
+        ReactorMessage::EndSession { id, ack } => {
+            if let Some(SessionEntry::Active(runtime)) = sessions.remove(&id) {
+                runtime.teardown(context.as_active());
+            }
+            let _ = ack.send(());
+        }
+    }
+}
+
+fn run_process_reactor(
+    receiver: mpsc::Receiver<ReactorMessage>,
+    commands: mpsc::Sender<ReactorMessage>,
+    signal: Arc<ReactorSignal>,
+) {
+    // Declare `context` before `clear_guard` and `sessions` so even on an
+    // unexpected panic unwind Rust drops `sessions` first, clears `signal`'s
+    // raw pointer second, and only then unrefs `ThreadMainContext`.
+    let mut context = ReactorContextState::Uninitialized;
+    let _clear_guard = ReactorSignalClearGuard(&signal);
+    let mut sessions: HashMap<SessionId, SessionEntry> = HashMap::new();
+
+    loop {
+        let has_active_session = sessions
+            .values()
+            .any(|entry| matches!(entry, SessionEntry::Active(_)));
+        if !has_active_session {
+            // Park in pure Rust `mpsc::Receiver::recv()` whenever no session
+            // is active:
+            // - Avoids running WebKit/GLib/EGL callbacks concurrently with
+            //   process `exit()` / `_dl_fini` destructors after teardown.
+            // - Keeps the thread and its `ThreadMainContext` alive so WebKit's
+            //   `RunLoop::threadWillExit()` never executes.
+            let Ok(message) = receiver.recv() else {
+                return;
+            };
+            handle_reactor_message(message, &mut context, &mut sessions, &commands, &signal);
+            continue;
+        }
+
+        while let Ok(message) = receiver.try_recv() {
+            handle_reactor_message(message, &mut context, &mut sessions, &commands, &signal);
+        }
+        let has_active_session = sessions
+            .values()
+            .any(|entry| matches!(entry, SessionEntry::Active(_)));
+        if !has_active_session {
+            continue;
+        }
+        for entry in sessions.values_mut() {
+            if let SessionEntry::Active(runtime) = entry {
+                runtime.service_views();
+                runtime.refresh_profile_heartbeat();
+            }
+        }
+        if let ReactorContextState::Active(main_context) = &context {
+            main_context.iterate_blocking();
         }
     }
 }

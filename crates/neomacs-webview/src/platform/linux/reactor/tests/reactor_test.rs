@@ -1,10 +1,12 @@
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
+use super::super::engine::{ThreadMainContext, WpeBackend};
 use super::super::view::NativeWpeBufferLease;
 use super::{
-    FrameLeaseId, PendingFrames, ReactorMailbox, ReactorSender, ReactorSignal, RecoveryFrame,
-    RecoveryFrames, RenderedWpeBuffer, WpeRuntime, configure_before_threads_with, pick_render_node,
-    select_wpe_device_with,
+    FrameLeaseId, PendingFrames, ReactorMailbox, ReactorMessage, ReactorSender, ReactorSignal,
+    RecoveryFrame, RecoveryFrames, RenderedWpeBuffer, SessionId, ShutdownAck, WpeRuntime,
+    configure_before_threads_with, pick_render_node, select_wpe_device_with, wait_for_shutdown_ack,
 };
 use crate::{PixelFrame, WebViewFrame, WebViewFrameTransport, WebViewSystemConfig, WebViewWake};
 
@@ -66,6 +68,7 @@ fn superseding_mailbox_dmabuf_frame_immediately_queues_lease_release() {
 
     let (commands, receiver) = mpsc::channel();
     let sender = ReactorSender {
+        session_id: SessionId(1),
         commands,
         signal: Arc::new(ReactorSignal::default()),
     };
@@ -91,13 +94,19 @@ fn superseding_mailbox_dmabuf_frame_immediately_queues_lease_release() {
     frames.publish(make_dmabuf(2));
     assert!(matches!(
         receiver.try_recv(),
-        Ok(WpeCommand::ReleaseFrame(FrameLeaseId(1)))
+        Ok(ReactorMessage::Command {
+            id: SessionId(1),
+            command: WpeCommand::ReleaseFrame(FrameLeaseId(1)),
+        })
     ));
 
     drop(frames);
     assert!(matches!(
         receiver.try_recv(),
-        Ok(WpeCommand::ReleaseFrame(FrameLeaseId(2)))
+        Ok(ReactorMessage::Command {
+            id: SessionId(1),
+            command: WpeCommand::ReleaseFrame(FrameLeaseId(2)),
+        })
     ));
 }
 
@@ -164,6 +173,31 @@ fn recovery_never_replaces_newer_completed_or_queued_browser_content() {
 fn native_wpe_acknowledgement_cannot_cross_threads() {
     static_assertions::assert_not_impl_any!(NativeWpeBufferLease: Send, Sync);
     static_assertions::assert_not_impl_any!(RenderedWpeBuffer: Send, Sync);
+    static_assertions::assert_not_impl_any!(ThreadMainContext: Send, Sync);
+    static_assertions::assert_not_impl_any!(WpeBackend: Send, Sync);
+}
+
+#[test]
+fn shutdown_ack_distinguishes_completed_timeout_and_disconnected() {
+    let (tx, rx) = mpsc::sync_channel(1);
+    tx.send(()).unwrap();
+    assert_eq!(
+        wait_for_shutdown_ack(rx, Duration::from_millis(50)),
+        ShutdownAck::Completed
+    );
+
+    let (_tx_held, rx_timeout) = mpsc::sync_channel(1);
+    assert_eq!(
+        wait_for_shutdown_ack(rx_timeout, Duration::from_millis(5)),
+        ShutdownAck::TimedOut
+    );
+
+    let (tx_dropped, rx_disconnected) = mpsc::sync_channel(1);
+    drop(tx_dropped);
+    assert_eq!(
+        wait_for_shutdown_ack(rx_disconnected, Duration::from_millis(50)),
+        ShutdownAck::ReactorDisconnected
+    );
 }
 
 #[test]
@@ -177,16 +211,21 @@ fn runtime_init_with_discovered_device_does_not_mutate_process_environment() {
 
     let (commands, _receiver) = mpsc::channel();
     let sender = ReactorSender {
+        session_id: SessionId(1),
         commands,
         signal: Arc::new(ReactorSignal::default()),
     };
     let mailbox = Arc::new(ReactorMailbox::default());
+    let local_context = super::super::sys::api()
+        .ok()
+        .and_then(|api| unsafe { ThreadMainContext::new(api) }.ok());
 
     // Inject a deterministic render-node list so this test exercises the
     // discovered-device path even on GPU-less CI runners where udev finds no
     // DRM render nodes.
     let _result = unsafe {
         WpeRuntime::new_with_device_selector(
+            local_context.as_ref(),
             WebViewSystemConfig {
                 profile_root: None,
                 profile_slot_policy: Default::default(),
