@@ -284,3 +284,90 @@ fn oracle_x_dnd_wheel_function_is_set_at_startup() {
     let expect = expect_test::expect![[r#""OK (t t)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `lisp/term/x-win.el:1631` sets `x-dnd-movement-function` to
+/// `x-dnd-movement`.  The C variable starts as nil
+/// (`src/xterm.c:32873-32878`).  `lisp/loadup.el:304-309` loads
+/// `term/x-win` on an X build.
+#[test]
+fn oracle_x_dnd_movement_function_defaults_to_x_dnd_movement() {
+    let form = r#"(list (boundp 'x-dnd-movement-function)
+      (and (boundp 'x-dnd-movement-function) x-dnd-movement-function))"#;
+    let expect = expect_test::expect![[r#""OK (t x-dnd-movement)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1654` sets `x-input-coding-function` to
+/// `x-get-input-coding-system`.  The C variable starts as nil
+/// (`src/xterm.c:32981-32986`).
+#[test]
+fn oracle_x_input_coding_function_is_set_at_startup() {
+    let form = r#"(list (boundp 'x-input-coding-function)
+      (and (boundp 'x-input-coding-function)
+           (functionp x-input-coding-function)))"#;
+    let expect = expect_test::expect![[r#""OK (t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1535` defines `x-preedit-overlay` as nil.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_preedit_overlay_is_bound_at_startup() {
+    let form = r#"(list (boundp 'x-preedit-overlay)
+      (and (boundp 'x-preedit-overlay) x-preedit-overlay))"#;
+    let expect = expect_test::expect![[r#""OK (t nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1506` defines `x-gtk-stock-cache` as a
+/// hash table.  `lisp/loadup.el:304-309` loads `term/x-win` on an
+/// X build.
+#[test]
+fn oracle_x_gtk_stock_cache_is_bound_at_startup() {
+    let form = r#"(list (boundp 'x-gtk-stock-cache)
+      (and (boundp 'x-gtk-stock-cache) (hash-table-p x-gtk-stock-cache)))"#;
+    let expect = expect_test::expect![[r#""OK (t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1476` defines `x-dnd-handle-direct-save`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_direct_save_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-direct-save)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1632` sets `x-dnd-unsupported-drop-function`
+/// to `x-dnd-handle-unsupported-drop`.
+#[test]
+fn oracle_x_dnd_unsupported_drop_function_is_set_at_startup() {
+    let form = r#"(list (boundp 'x-dnd-unsupported-drop-function)
+      (and (boundp 'x-dnd-unsupported-drop-function)
+           x-dnd-unsupported-drop-function))"#;
+    let expect = expect_test::expect![[r#""OK (t x-dnd-handle-unsupported-drop)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1508` defines `x-gtk-map-stock`,
+/// `:1631` uses `x-dnd-movement`, and `:1654` uses
+/// `x-get-input-coding-system`.  `lisp/loadup.el:304-309` loads
+/// `term/x-win` on an X build.
+#[test]
+fn oracle_x_win_defines_dnd_input_and_stock_helpers() {
+    let form = r#"(list (fboundp 'x-dnd-movement)
+      (fboundp 'x-get-input-coding-system)
+      (fboundp 'x-gtk-map-stock))"#;
+    let expect = expect_test::expect![[r#""OK (t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1377` defines `x-gtk-stock-map`.
+/// `lisp/loadup.el:304-309` loads `term/x-win` on an X build.
+#[test]
+fn oracle_x_gtk_stock_map_is_bound_at_startup() {
+    let form = r#"(boundp 'x-gtk-stock-map)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
