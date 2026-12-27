@@ -9252,15 +9252,16 @@ impl crate::emacs_core::eval::Context {
         if !event.is_cons() {
             return false;
         }
+        // `Fget` on the head symbol itself, and `EQ` against the interned
+        // `mouse-click`: an uninterned head or kind is a different symbol.
         let mode = self.symbol_mode();
         mode.unwrap(event.cons_car())
-            .as_symbol_name(mode)
-            .and_then(|name| {
-                self.obarray()
-                    .get_property_id(intern(name), intern("event-kind"))
+            .as_symbol_id(mode)
+            .and_then(|head| self.obarray().get_property_id(head, intern("event-kind")))
+            .is_some_and(|kind| {
+                mode.unwrap(kind)
+                    == Value::from_sym_id(intern(EventHeadKind::MouseClick.symbol_name()))
             })
-            .and_then(|kind| kind.as_symbol_name(mode))
-            .is_some_and(|kind| kind == EventHeadKind::MouseClick.symbol_name())
     }
 
     #[doc(hidden)]

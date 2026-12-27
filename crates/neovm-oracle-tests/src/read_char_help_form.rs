@@ -202,3 +202,24 @@ fn oracle_read_char_unwraps_disabled_menu_events() {
     let expect = expect_test::expect![[r#""OK (97 97 \"b\")""#]];
     assert_oracle_parity_expect(&form, expect);
 }
+
+/// The help keeps its window layout when the event read after it is a mouse
+/// click: `EVENT_HEAD_KIND` is `Fget` on the head symbol itself, compared
+/// with `EQ` (src/keyboard.c:3404-3406).  An uninterned head whose kind is
+/// `mouse-click` keeps it; a head whose kind is an uninterned `mouse-click`
+/// does not.
+#[test]
+fn oracle_help_mouse_click_test_uses_symbol_identity() {
+    let form = with_help_form_show(
+        "(lambda () (split-window))",
+        "(let ((help-form t) (h1 (make-symbol \"probe-click\")) (h2 'probe-click-2))
+           (put h1 'event-kind 'mouse-click)
+           (put h2 'event-kind (make-symbol \"mouse-click\"))
+           (list (let ((unread-command-events (list help-char (list h1))))
+                   (read-event) (prog1 (length (window-list)) (delete-other-windows)))
+                 (let ((unread-command-events (list help-char (list h2))))
+                   (read-event) (prog1 (length (window-list)) (delete-other-windows)))))",
+    );
+    let expect = expect_test::expect![[r#""OK (2 1)""#]];
+    assert_oracle_parity_expect(&form, expect);
+}
