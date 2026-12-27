@@ -249,6 +249,9 @@ struct TerminalRecord {
     /// `Fterminal_live_p` (src/terminal.c:443-480) answers it even when the
     /// terminal currently has no frame, which a frame-only derivation cannot.
     window_system: Option<neovm_value::display_vocab::WindowSystemKind>,
+    /// Validated graphical connection identity (e.g. X11 display name) owned
+    /// by this terminal independently of whether any frame is currently attached.
+    display_identity: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
     deleted: bool,
     host: Option<Box<dyn TerminalHost>>,
     /// This terminal's own winsize, installed once. `(0, 0)` is a failed
@@ -274,6 +277,7 @@ impl TerminalRecord {
             // record starts as that one until a display init re-describes it.
             output_method: TerminalOutputMethod::Initial,
             window_system: None,
+            display_identity: None,
             deleted: false,
             host: None,
             winsize_query: None,
@@ -289,6 +293,7 @@ impl TerminalRecord {
     fn mark_deleted(&mut self) {
         self.deleted = true;
         self.runtime = TerminalRuntime::inactive();
+        self.display_identity = None;
         self.host = None;
         self.opening_frame_id = None;
     }
@@ -403,6 +408,8 @@ impl TerminalManager {
                 // Re-created from nothing is re-created as GNU's
                 // `init_initial_terminal` terminal, whatever it drove before.
                 self.terminals[idx].output_method = TerminalOutputMethod::Initial;
+                self.terminals[idx].window_system = None;
+                self.terminals[idx].display_identity = None;
                 self.terminals[idx].host = None;
             }
             return &mut self.terminals[idx];
@@ -445,6 +452,7 @@ impl TerminalManager {
         runtime: TerminalRuntime,
         output_method: TerminalOutputMethod,
         window_system: Option<neovm_value::display_vocab::WindowSystemKind>,
+        display_identity: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
     ) -> &mut TerminalRecord {
         self.note_observed_id(id);
         self.note_output_method(output_method);
@@ -455,6 +463,7 @@ impl TerminalManager {
             terminal.runtime = runtime;
             terminal.output_method = output_method;
             terminal.window_system = window_system;
+            terminal.display_identity = display_identity;
             return terminal;
         }
         self.terminals.push(TerminalRecord {
@@ -463,6 +472,7 @@ impl TerminalManager {
             runtime,
             output_method,
             window_system,
+            display_identity,
             deleted: false,
             host: None,
             winsize_query: None,
@@ -476,7 +486,8 @@ impl TerminalManager {
 /// Install all primary-terminal facts together; graphical configuration always
 /// replaces the bootstrap name along with the output method.
 pub fn configure_terminal_runtime(config: impl Into<TerminalRuntimeConfig>) {
-    let (name, output_method, runtime, window_system) = terminal_configuration_parts(config.into());
+    let (name, output_method, runtime, window_system, display_identity) =
+        terminal_configuration_parts(config.into());
     with_terminal_manager(|slot| {
         let mut manager = slot.borrow_mut();
         manager.note_output_method(output_method);
@@ -485,6 +496,7 @@ pub fn configure_terminal_runtime(config: impl Into<TerminalRuntimeConfig>) {
         terminal.output_method = output_method;
         terminal.runtime = runtime;
         terminal.window_system = window_system;
+        terminal.display_identity = display_identity;
     });
     // A daemon can reopen this reserved slot after retiring its bootstrap
     // record. Publish it to the Context registry before a display callback
@@ -590,6 +602,7 @@ fn terminal_configuration_parts(
     TerminalOutputMethod,
     TerminalRuntime,
     Option<neovm_value::display_vocab::WindowSystemKind>,
+    Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
 ) {
     match config {
         TerminalRuntimeConfig::Bootstrap => (
@@ -597,13 +610,19 @@ fn terminal_configuration_parts(
             TerminalOutputMethod::Initial,
             TerminalRuntime::inactive(),
             None,
+            None,
         ),
-        TerminalRuntimeConfig::Graphical(identity) => (
-            identity.terminal_name().into(),
-            TerminalOutputMethod::WindowSystem,
-            TerminalRuntime::inactive(),
-            Some(window_system_kind_for_backend(identity.backend())),
-        ),
+        TerminalRuntimeConfig::Graphical(identity) => {
+            let name = identity.terminal_name().into();
+            let window_system = window_system_kind_for_backend(identity.backend());
+            (
+                name,
+                TerminalOutputMethod::WindowSystem,
+                TerminalRuntime::inactive(),
+                Some(window_system),
+                Some(identity),
+            )
+        }
         TerminalRuntimeConfig::Tty(config) => {
             let runtime = TerminalRuntime {
                 active: true,
@@ -620,6 +639,7 @@ fn terminal_configuration_parts(
                 TerminalOutputMethod::Termcap,
                 runtime,
                 None,
+                None,
             )
         }
     }
@@ -630,7 +650,7 @@ pub fn ensure_terminal_runtime_owner(
     name: impl Into<String>,
     config: impl Into<TerminalRuntimeConfig>,
 ) -> Value {
-    let (configured_name, output_method, runtime, window_system) =
+    let (configured_name, output_method, runtime, window_system, display_identity) =
         terminal_configuration_parts(config.into());
     // Explicit owner names describe bootstrap/TTY records. A graphical owner
     // takes its validated connection identity, never an independent override.
@@ -639,10 +659,29 @@ pub fn ensure_terminal_runtime_owner(
         TerminalOutputMethod::Initial | TerminalOutputMethod::Termcap => name.into(),
     };
     with_terminal_manager(|slot| {
-        slot.borrow_mut()
-            .ensure_terminal(id, name, runtime, output_method, window_system);
+        slot.borrow_mut().ensure_terminal(
+            id,
+            name,
+            runtime,
+            output_method,
+            window_system,
+            display_identity,
+        );
     });
     terminal_handle_for_id(id)
+}
+
+/// X11 display name owned by a live graphical terminal, independent of whether
+/// any frame is currently attached to it.
+pub(crate) fn terminal_x_display(id: u64) -> Option<String> {
+    with_terminal_manager(|slot| {
+        slot.borrow()
+            .get(id)
+            .filter(|terminal| terminal.is_live())
+            .and_then(|terminal| terminal.display_identity.as_ref())
+            .and_then(|identity| identity.x_display())
+            .map(str::to_owned)
+    })
 }
 
 /// GNU's window-system type symbol for a live graphical terminal, independent
@@ -709,6 +748,7 @@ pub(crate) fn install_opened_tty(
             runtime,
             TerminalOutputMethod::Termcap,
             None,
+            None,
         );
         terminal.host = Some(opened.host);
         terminal.opened_cells = Some((size.columns(), size.rows()));
@@ -743,6 +783,7 @@ pub fn reset_terminal_runtime() {
         terminal.output_method = TerminalOutputMethod::Initial;
         terminal.runtime = TerminalRuntime::inactive();
         terminal.window_system = None;
+        terminal.display_identity = None;
     });
 }
 

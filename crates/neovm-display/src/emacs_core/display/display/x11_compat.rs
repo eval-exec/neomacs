@@ -36,6 +36,7 @@ impl X11Error {
 }
 
 /// Server-wide facts from the X connection setup reply.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Clone, Debug)]
 pub(crate) struct XServerInfo {
     pub screens: usize,

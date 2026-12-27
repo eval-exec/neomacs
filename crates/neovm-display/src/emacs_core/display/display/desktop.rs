@@ -6,14 +6,14 @@
 
 use neovm_eval::emacs_core::builtins::NeomacsMonitorInfo;
 
-#[derive(Clone, Copy)]
-enum DisplayPixelConvention {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DisplayPixelConvention {
     DevicePixels,
     MacPoints,
 }
 
 impl DisplayPixelConvention {
-    fn current() -> Self {
+    const fn current() -> Self {
         if cfg!(target_os = "macos") {
             Self::MacPoints
         } else {
@@ -45,6 +45,28 @@ impl DisplayPixelConvention {
     }
 }
 
+/// Platform convention for aggregating physical desktop dimensions in
+/// millimeters across monitors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DisplayMmConvention {
+    /// GNU PGTK / X (`pgtkfns.c:2040-2105`, `xfns.c:5849-5887`): sum aligned
+    /// monitor millimeters.
+    SumAlignedMonitors,
+    /// GNU NS (`src/nsfns.m:1994-2033`): scale the desktop extent in points by
+    /// the main display's millimeters-per-point density, truncated.
+    MainDisplayDensity,
+}
+
+impl DisplayMmConvention {
+    pub(super) const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MainDisplayDensity
+        } else {
+            Self::SumAlignedMonitors
+        }
+    }
+}
+
 /// One monitor's `(x y width height)` in the same units as frame pixel
 /// sizes: points on macOS, device pixels elsewhere.  `None` when a macOS
 /// monitor has no usable scale factor.
@@ -66,7 +88,13 @@ impl DesktopExtent {
     pub(crate) fn from_monitors(
         monitors: &[NeomacsMonitorInfo],
     ) -> Result<Self, DesktopUnavailable> {
-        let convention = DisplayPixelConvention::current();
+        Self::from_monitors_with_convention(monitors, DisplayPixelConvention::current())
+    }
+
+    fn from_monitors_with_convention(
+        monitors: &[NeomacsMonitorInfo],
+        convention: DisplayPixelConvention,
+    ) -> Result<Self, DesktopUnavailable> {
         let mut bounds: Option<(f64, f64, f64, f64)> = None;
         for monitor in monitors {
             if monitor.width <= 0 || monitor.height <= 0 {
@@ -89,25 +117,29 @@ impl DesktopExtent {
 
 /// Display-wide physical dimensions in millimeters aggregated across monitors.
 ///
-/// Mirrors GNU `pgtkfns.c:2040-2105` / `xfns.c:5849-5887`:
-/// - `width`: widest monitor at the leftmost origin plus widths of monitors at
-///   other `x` positions.
-/// - `height`: tallest monitor at the topmost origin plus heights of monitors
-///   at other `y` positions.
+/// Mirrors GNU `pgtkfns.c:2040-2105` / `xfns.c:5849-5887` on X/PGTK and
+/// `src/nsfns.m:1994-2033` on macOS NS.
 ///
 /// Never invents a DPI when physical monitor dimensions are unavailable (`<= 0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DesktopMmExtent {
     pub width: Option<i64>,
     pub height: Option<i64>,
 }
 
 impl DesktopMmExtent {
-    /// The physical size of the desktop by the platform's GNU rule.
+    /// The physical size of the desktop by the current platform's GNU rule.
     pub(crate) fn current(monitors: &[NeomacsMonitorInfo]) -> Option<Self> {
-        if cfg!(target_os = "macos") {
-            Self::from_main_monitor(monitors)
-        } else {
-            Self::from_monitors(monitors)
+        Self::from_monitors_with_convention(monitors, DisplayMmConvention::current())
+    }
+
+    pub(super) fn from_monitors_with_convention(
+        monitors: &[NeomacsMonitorInfo],
+        convention: DisplayMmConvention,
+    ) -> Option<Self> {
+        match convention {
+            DisplayMmConvention::MainDisplayDensity => Self::from_main_monitor(monitors),
+            DisplayMmConvention::SumAlignedMonitors => Self::from_monitors(monitors),
         }
     }
 
@@ -116,9 +148,13 @@ impl DesktopMmExtent {
     /// lists the main display first and holds whole millimeters, so a desktop
     /// of several monitors can differ from GNU by the rounding.
     fn from_main_monitor(monitors: &[NeomacsMonitorInfo]) -> Option<Self> {
-        let desktop = DesktopExtent::from_monitors(monitors).ok()?;
+        let desktop = DesktopExtent::from_monitors_with_convention(
+            monitors,
+            DisplayPixelConvention::MacPoints,
+        )
+        .ok()?;
         let main = monitors.first()?;
-        let (_, _, width, height) = DisplayPixelConvention::current().rect(main).ok()?;
+        let (_, _, width, height) = DisplayPixelConvention::MacPoints.rect(main).ok()?;
         let scaled = |points: i64, main_mm: i32, main_points: f64| {
             (main_mm > 0).then(|| (points as f64 * f64::from(main_mm) / main_points) as i64)
         };
