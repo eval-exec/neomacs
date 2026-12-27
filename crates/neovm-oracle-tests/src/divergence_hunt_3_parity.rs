@@ -579,3 +579,80 @@ fn oracle_x_dnd_default_test_function_is_fbound_at_startup() {
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// --- Round 8 Cases (57–64) ---
+
+/// GNU `lisp/x-dnd.el:200` defines `x-dnd-empty-state` as a 7-element
+/// vector of nils.  `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_empty_state_defaults_to_seven_nils() {
+    let form = r#"(list (boundp 'x-dnd-empty-state)
+      (and (boundp 'x-dnd-empty-state) x-dnd-empty-state))"#;
+    let expect = expect_test::expect![[r#""OK (t [nil nil nil nil nil nil nil])""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:174` defines `x-dnd-current-state` as nil.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_current_state_defaults_to_nil() {
+    let form = r#"(list (boundp 'x-dnd-current-state)
+      (and (boundp 'x-dnd-current-state) x-dnd-current-state))"#;
+    let expect = expect_test::expect![[r#""OK (t nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:191-197` maps six XDND action names in
+/// `x-dnd-xdnd-to-action`.  `lisp/loadup.el:304-309` loads `x-dnd` on an
+/// X build.
+#[test]
+fn oracle_x_dnd_xdnd_to_action_has_six_entries() {
+    let form = r#"(and (boundp 'x-dnd-xdnd-to-action) (length x-dnd-xdnd-to-action))"#;
+    let expect = expect_test::expect![[r#""OK 6""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:60-87` defines a 15-entry `x-dnd-types-alist`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_types_alist_has_fifteen_entries() {
+    let form = r#"(and (boundp 'x-dnd-types-alist) (length x-dnd-types-alist))"#;
+    let expect = expect_test::expect![[r#""OK 15""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:92-107` defines a 15-entry `x-dnd-known-types`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_known_types_has_fifteen_entries() {
+    let form = r#"(and (boundp 'x-dnd-known-types) (length x-dnd-known-types))"#;
+    let expect = expect_test::expect![[r#""OK 15""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:847` defines `x-dnd-handle-xdnd`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_xdnd_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-xdnd)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1137` defines `x-dnd-handle-motif`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_motif_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-motif)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:585` defines `x-dnd-handle-offix`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_offix_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-offix)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
