@@ -489,3 +489,93 @@ fn oracle_xw_color_defined_p_signals_on_batch_tty_frame() {
     let expect = expect_test::expect![[r#""OK (error \"Window system frame should be used\")""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `emacs.c:2635` calls `set_initial_minibuffer_mode`, which runs
+/// `minibuffer-inactive-mode` on ` *Minibuf-0*` (`src/minibuf.c:1018-1019`,
+/// `:2248-2251`).  That mode's name is `"InactiveMinibuffer"`
+/// (`lisp/minibuffer.el:3441`).
+#[test]
+fn oracle_minibuf0_starts_in_minibuffer_inactive_mode() {
+    let form = r#"(with-current-buffer " *Minibuf-0*"
+  (list major-mode mode-name
+        (eq (current-local-map) minibuffer-inactive-mode-map)))"#;
+    let expect =
+        expect_test::expect![[r#""OK (minibuffer-inactive-mode \"InactiveMinibuffer\" t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU initializes these history variables to nil:
+/// `coding-system-history` (`src/coding.c:11766-11767`),
+/// `yes-or-no-p-history` (`src/fns.c:6798`, `:6815`), and
+/// `custom-variable-history` (`src/minibuf.c:2500-2501`).
+#[test]
+fn oracle_history_variables_are_bound_at_startup() {
+    let form = r#"(list (boundp 'coding-system-history)
+      (boundp 'yes-or-no-p-history)
+      (boundp 'custom-variable-history))"#;
+    let expect = expect_test::expect![[r#""OK (t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/help.el:1964-1968` and `:1981-1985` default
+/// `temp-buffer-max-height` and `temp-buffer-max-width` to functions.
+#[test]
+fn oracle_temp_buffer_max_height_and_width_are_functions() {
+    let form = r#"(list (functionp temp-buffer-max-height)
+      (functionp temp-buffer-max-width))"#;
+    let expect = expect_test::expect![[r#""OK (t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU's standard `obarray` is an obarray object, not a Lisp vector.
+/// `obarrayp` accepts it (`src/lread.c:5583`), while `vectorp` does not.
+#[test]
+fn oracle_standard_obarray_is_not_a_vector() {
+    let form = r#"(vectorp obarray)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `syms_of_gnutls` (`src/gnutls.c:3021-3030`) stores the linked
+/// GnuTLS version as a positive integer when the build has GnuTLS.
+#[test]
+fn oracle_libgnutls_version_is_positive_when_gnutls_is_linked() {
+    let form = r#"(and (integerp libgnutls-version) (> libgnutls-version 0))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU provides `xwidget-internal` only from `src/xwidget.c:4003`,
+/// which is compiled under `HAVE_XWIDGETS`.  The attested linux-gtk3
+/// oracle is built without xwidgets.
+#[test]
+fn oracle_xwidget_internal_is_not_provided_on_linux_gtk3() {
+    let form = r#"(featurep 'xwidget-internal)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/loadup.el:212` loads `international/charprop.el`, which
+/// registers the titlecase property from `uni-titlecase.el`
+/// (`charprop.el:72`).  The attested dump records that file in
+/// `preloaded-file-list`.
+#[test]
+fn oracle_preloaded_file_list_includes_uni_titlecase() {
+    let form = r#"(and (member "uni-titlecase.el"
+                    (mapcar #'file-name-nondirectory preloaded-file-list))
+               t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/files.el:1198-1199` defines
+/// `locate-dominating-stop-dir-regexp` with single backslashes before
+/// each slash in the UNC alternative.
+#[test]
+fn oracle_locate_dominating_stop_dir_regexp_default() {
+    let form = r#"locate-dominating-stop-dir-regexp"#;
+    let expect = expect_test::expect![[
+        r#""OK \"\\\\`\\\\(?:[\\\\/][\\\\/][^\\\\/]+[\\\\/]\\\\|/\\\\(?:net\\\\|afs\\\\|\\\\.\\\\.\\\\.\\\\)/\\\\)\\\\'\"""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
