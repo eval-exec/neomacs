@@ -7133,6 +7133,10 @@ pub unsafe fn run(mode: RuntimeMode) {
     // any tracing output would smash the alt-screen redisplay engine).
     // `parse_startup_options` emits no tracing events, so delaying init
     // past it costs no diagnostics.
+    let invocation = daemon::Invocation {
+        args: &process_args,
+        directory: std::env::current_dir().ok(),
+    };
     let startup = parse_startup_options(std::env::args()).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(1);
@@ -7169,8 +7173,8 @@ pub unsafe fn run(mode: RuntimeMode) {
     // original invocation exits only when Lisp calls daemon-initialized.
     // SAFETY: `run`'s caller guarantees the process is single-threaded, and no
     // threads have been spawned in `run` yet.
-    let daemon_notifier =
-        unsafe { daemon::prepare(startup.daemon.as_ref()) }.unwrap_or_else(|error| {
+    let daemon_notifier = unsafe { daemon::prepare(startup.daemon.as_ref(), &invocation) }
+        .unwrap_or_else(|error| {
             eprintln!("neomacs: {error}");
             std::process::exit(1);
         });

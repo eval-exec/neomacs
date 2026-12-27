@@ -32,6 +32,8 @@ neomacsclient -s development -e '(kill-emacs)'
 process succeeds only after initialization, command-line actions and the normal
 Lisp `server-start` have completed. Startup failure returns a nonzero status;
 background startup waits without a deadline, as in GNU Emacs.
+On macOS the background process is a fresh execution of the same command, because
+Apple's frameworks abort in a process that forked without `exec`.
 `--fg-daemon[=NAME]` stays in the foreground and retains its standard streams,
 which is useful under a supervisor or when debugging startup.
 
