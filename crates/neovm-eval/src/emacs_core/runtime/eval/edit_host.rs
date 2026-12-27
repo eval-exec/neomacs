@@ -103,6 +103,10 @@ impl EditHost for Context {
             })
     }
 
+    fn should_invoke_preloaded_lisp(&self, sym: SymId) -> bool {
+        Context::should_invoke_preloaded_lisp(self, sym)
+    }
+
     fn hook_symbol_by_id(&self, hook_sym: SymId) -> SymId {
         hook_runtime::hook_symbol_by_id(self, hook_sym)
     }

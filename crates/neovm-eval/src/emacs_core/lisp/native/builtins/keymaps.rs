@@ -960,6 +960,13 @@ pub(crate) fn execute_keymap_iteration_callbacks(
 pub fn builtin_map_keymap(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("map-keymap", &args, 2)?;
     expect_max_args("map-keymap", &args, 3)?;
+    // GNU `Fmap_keymap` (`src/keymap.c:639-641`): when SORT-FIRST is non-nil,
+    // delegate directly to `map-keymap-sorted` before `get_keymap`.
+    if args.get(2).is_some_and(|v| !v.is_nil())
+        && eval.should_invoke_preloaded_lisp(intern("map-keymap-sorted"))
+    {
+        return eval.apply(Value::symbol("map-keymap-sorted"), vec![args[0], args[1]]);
+    }
     let function = args[0];
     // Root `function` (e.g. an inline closure) across `expect_keymap` (which
     // may autoload and trigger GC) as well as the callback walk.

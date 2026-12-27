@@ -2214,12 +2214,8 @@ pub(crate) fn builtin_self_insert_command_2(
         c_arg
     };
 
-    if repeats == 0 {
-        return Ok(Value::NIL);
-    }
-
     // GNU cmds.c:Fself_insert_command calls `undo-auto-amalgamate`
-    // for single-char interactive insertions so repeated typing groups
+    // for `n < 2` (including `n == 0`) so repeated typing groups
     // correctly while still leaving command boundaries for `undo`.
     if repeats < 2 {
         eval.apply(Value::symbol(&UNDO_AUTO_AMALGAMATE), vec![])?;
@@ -2245,12 +2241,14 @@ pub(crate) fn builtin_self_insert_command_2(
         }
     };
 
-    // GNU `internal_self_insert` (cmds.c) implements overwrite-mode by deleting
-    // (and, where a wider char would shift text, padding) the characters that C
-    // overwrites, then inserting C.  Compute how many following characters to
-    // delete and how many trailing spaces to insert, mirroring GNU exactly,
-    // before building the inserted text.
-    let (chars_to_delete, spaces_to_insert) = self_insert_overwrite_plan(eval, ch, repeats)?;
+    // GNU `internal_self_insert` (cmds.c:344-408) implements overwrite-mode by
+    // deleting (and, where a wider char would shift text, padding) the
+    // characters that C overwrites, then inserting C.  Compute how many
+    // following characters to delete and how many trailing spaces to insert,
+    // mirroring GNU exactly, before building the inserted text.
+    let overwrite_plan = self_insert_overwrite_plan(eval, ch, repeats)?;
+    let chars_to_delete = overwrite_plan.chars_to_delete;
+    let spaces_to_insert = overwrite_plan.spaces_to_insert;
 
     let abbrev = self_insert_expand_abbrev_at_word_boundary(eval, ch)?;
     if abbrev.suppress_self_insert {
@@ -2267,116 +2265,120 @@ pub(crate) fn builtin_self_insert_command_2(
     // a string allocation failure uses memory-signal-data, not buffer_overflow.
     let length =
         crate::emacs_core::alloc::StringByteLen::repeated(ch.len_utf8(), count, spaces_to_insert)?;
-    if let Some(current_id) = eval.edit.buffers.current_buffer_id() {
-        if chars_to_delete > 0 || spaces_to_insert > 0 {
-            let mut text = length.reserved_text()?;
-            for _ in 0..repeat_count {
-                text.push(ch);
-            }
-            for _ in 0..spaces_to_insert {
-                text.push(' ');
-            }
-            if chars_to_delete > 0 {
-                // GNU `replace_range (PT, PT + chars_to_delete, string)` followed by
-                // `Fforward_char (n)`: replace the overwritten run with the inserted
-                // characters (plus any padding spaces), then move point past the
-                // inserted characters so the cursor lands after C.
-                let (point_pos, accessible_end) = eval
-                    .edit
-                    .buffers
-                    .get(current_id)
-                    .map(|b| {
-                        (
-                            b.point_emacs_byte_pos(),
-                            b.accessible_emacs_byte_region().end(),
-                        )
-                    })
-                    .unwrap_or((EmacsBytePos::ZERO, EmacsBytePos::ZERO));
-                let mut del_end = point_pos;
-                for _ in 0..chars_to_delete {
-                    if del_end >= accessible_end {
-                        break;
-                    }
-                    match eval
+    if chars_to_delete > 0 || spaces_to_insert > 0 || repeat_count > 0 {
+        if let Some(current_id) = eval.edit.buffers.current_buffer_id() {
+            if chars_to_delete > 0 || spaces_to_insert > 0 {
+                let mut text = length.reserved_text()?;
+                for _ in 0..repeat_count {
+                    text.push(ch);
+                }
+                for _ in 0..spaces_to_insert {
+                    text.push(' ');
+                }
+                if chars_to_delete > 0 {
+                    // GNU `replace_range (PT, PT + chars_to_delete, string)` followed by
+                    // `Fforward_char (n)`: replace the overwritten run with the inserted
+                    // characters (plus any padding spaces), then move point past the
+                    // inserted characters so the cursor lands after C.
+                    let (point_pos, accessible_end) = eval
                         .edit
                         .buffers
                         .get(current_id)
-                        .and_then(|b| b.char_after_emacs_byte_len(del_end))
-                    {
-                        Some(len) => del_end = del_end.add_len(len),
-                        None => break,
+                        .map(|b| {
+                            (
+                                b.point_emacs_byte_pos(),
+                                b.accessible_emacs_byte_region().end(),
+                            )
+                        })
+                        .unwrap_or((EmacsBytePos::ZERO, EmacsBytePos::ZERO));
+                    let mut del_end = point_pos;
+                    for _ in 0..chars_to_delete {
+                        if del_end >= accessible_end {
+                            break;
+                        }
+                        match eval
+                            .edit
+                            .buffers
+                            .get(current_id)
+                            .and_then(|b| b.char_after_emacs_byte_len(del_end))
+                        {
+                            Some(len) => del_end = del_end.add_len(len),
+                            None => break,
+                        }
                     }
+                    let start_char = eval
+                        .edit
+                        .buffers
+                        .get(current_id)
+                        .map(|b| b.emacs_byte_pos_to_lisp_char_pos(point_pos).as_i64())
+                        .unwrap_or(1);
+                    let end_char = eval
+                        .edit
+                        .buffers
+                        .get(current_id)
+                        .map(|b| b.emacs_byte_pos_to_lisp_char_pos(del_end).as_i64())
+                        .unwrap_or(start_char);
+                    // delete-region followed by insert reproduces replace_range's net
+                    // effect; both route through signal_before/after_change like GNU.
+                    // GNU's `replace_range' leaves point at the replacement start and
+                    // then `Fforward_char (n)' advances it past the n inserted copies of
+                    // C (but not the trailing padding spaces).  neomacs `insert' instead
+                    // advances point past the whole inserted string, so set point
+                    // explicitly to start + n to match GNU.
+                    super::editfns::builtin_delete_region_2(
+                        eval,
+                        Value::fixnum(start_char),
+                        Value::fixnum(end_char),
+                    )?;
+                    // GNU `internal_self_insert' uses `replace_range (..., inherit=t)'
+                    // in overwrite mode (cmds.c), so the replacement inherits text
+                    // properties from the surrounding text.
+                    eval.apply(
+                        Value::symbol(crate::emacs_core::intern::WellKnown::InsertAndInherit),
+                        vec![Value::string(text)],
+                    )?;
+                    eval.apply(
+                        Value::symbol(crate::emacs_core::intern::WellKnown::GotoChar),
+                        vec![Value::fixnum(start_char + repeats)],
+                    )?;
+                } else {
+                    eval.apply(
+                        Value::symbol(crate::emacs_core::intern::WellKnown::InsertAndInherit),
+                        vec![Value::string(text)],
+                    )?;
                 }
-                let start_char = eval
-                    .edit
-                    .buffers
-                    .get(current_id)
-                    .map(|b| b.emacs_byte_pos_to_lisp_char_pos(point_pos).as_i64())
-                    .unwrap_or(1);
-                let end_char = eval
-                    .edit
-                    .buffers
-                    .get(current_id)
-                    .map(|b| b.emacs_byte_pos_to_lisp_char_pos(del_end).as_i64())
-                    .unwrap_or(start_char);
-                // delete-region followed by insert reproduces replace_range's net
-                // effect; both route through signal_before/after_change like GNU.
-                // GNU's `replace_range' leaves point at the replacement start and
-                // then `Fforward_char (n)' advances it past the n inserted copies of
-                // C (but not the trailing padding spaces).  neomacs `insert' instead
-                // advances point past the whole inserted string, so set point
-                // explicitly to start + n to match GNU.
-                super::editfns::builtin_delete_region_2(
-                    eval,
-                    Value::fixnum(start_char),
-                    Value::fixnum(end_char),
-                )?;
-                // GNU `internal_self_insert' uses `replace_range (..., inherit=t)'
-                // in overwrite mode (cmds.c), so the replacement inherits text
-                // properties from the surrounding text.
-                eval.apply(
-                    Value::symbol(crate::emacs_core::intern::WellKnown::InsertAndInherit),
-                    vec![Value::string(text)],
-                )?;
-                eval.apply(
-                    Value::symbol(crate::emacs_core::intern::WellKnown::GotoChar),
-                    vec![Value::fixnum(start_char + repeats)],
-                )?;
             } else {
-                eval.apply(
-                    Value::symbol(crate::emacs_core::intern::WellKnown::InsertAndInherit),
-                    vec![Value::string(text)],
+                // GNU `internal_self_insert` (`src/cmds.c:464-475`) encodes directly
+                // onto the stack and calls `insert_and_inherit` with zero GC/heap
+                // string allocations and no Lisp symbol dispatch.
+                neovm_edit::emacs_core::buffer::insert_repeated_char_and_inherit(
+                    eval,
+                    ch as u32,
+                    repeat_count,
                 )?;
             }
         } else {
-            // GNU `internal_self_insert` (`src/cmds.c:464-475`) encodes directly
-            // onto the stack and calls `insert_and_inherit` with zero GC/heap
-            // string allocations and no Lisp symbol dispatch.
-            neovm_edit::emacs_core::buffer::insert_repeated_char_and_inherit(
-                eval,
-                ch as u32,
-                repeat_count,
-            )?;
+            tracing::warn!("self-insert-command: no current buffer");
         }
-    } else {
-        tracing::warn!("self-insert-command: no current buffer");
     }
+    let mut auto_filled = false;
     if !dynamic_or_global_symbol_value_by_id(eval, *AUTO_FILL_FUNCTION)
         .unwrap_or(Value::NIL)
         .is_nil()
         && self_insert_should_auto_fill(eval, ch)
     {
-        // GNU `internal_self_insert' (src/cmds.c:484-492) straddles the filler
+        // GNU `internal_self_insert' (src/cmds.c:484-494) straddles the filler
         // call with a one-character point step when the self-inserted character
         // was a newline: the filler has to see the line the newline just
         // terminated, not the empty line it opened.
         let straddle = NewlineFillStraddle::for_self_inserted_char(ch);
         straddle.step(eval, NewlineFillStep::BeforeFill)?;
-        eval.apply(
+        let auto_fill_result = eval.apply(
             Value::symbol(crate::emacs_core::intern::WellKnown::InternalAutoFill),
             vec![],
         )?;
         straddle.step(eval, NewlineFillStep::AfterFill)?;
+        auto_filled = !auto_fill_result.is_nil();
     }
     // GNU `internal_self_insert` (`src/cmds.c:498`) calls `run_hook (Qpost_self_insert_hook)`
     // directly, returning immediately with zero allocation when the hook is nil.
@@ -2396,9 +2398,16 @@ pub(crate) fn builtin_self_insert_command_2(
             true,
         )?;
     }
-    if abbrev.expanded {
-        // GNU returns the "needs undo boundary" result from
-        // `internal_self_insert` when `expand-abbrev` changed the buffer.
+    // GNU `internal_self_insert` (`src/cmds.c:297-299, 407, 439-440, 493-494`)
+    // returns `hairy == 2` whenever overwrite-mode ran at `PT < ZV`, abbrev
+    // expansion modified the buffer, or `internal-auto-fill` returned non-nil,
+    // which clears `undo-auto--this-command-amalgamating`.
+    let undo_boundary = if overwrite_plan.active || abbrev.expanded || auto_filled {
+        SelfInsertUndoBoundary::BreakAmalgamating
+    } else {
+        SelfInsertUndoBoundary::KeepAmalgamating
+    };
+    if undo_boundary == SelfInsertUndoBoundary::BreakAmalgamating {
         eval.assign_by_id(
             crate::emacs_core::intern::WellKnown::UndoAutoThisCommandAmalgamating.id(),
             Value::NIL,
@@ -2408,6 +2417,19 @@ pub(crate) fn builtin_self_insert_command_2(
     // on the selected graphical frame when `make-pointer-invisible` is non-nil.
     eval.make_selected_frame_pointer_invisible();
     Ok(Value::NIL)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelfInsertUndoBoundary {
+    KeepAmalgamating,
+    BreakAmalgamating,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct SelfInsertOverwritePlan {
+    active: bool,
+    chars_to_delete: usize,
+    spaces_to_insert: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -2487,21 +2509,25 @@ fn self_insert_expand_abbrev_at_word_boundary(
 /// remaining text from shifting.  Returns `(0, 0)` when not in overwrite mode,
 /// at end of buffer, or for the special cases (newline) GNU leaves alone, in
 /// which case the caller inserts C normally.
-fn self_insert_overwrite_plan(eval: &mut Context, c: char, n: i64) -> Result<(usize, usize), Flow> {
+fn self_insert_overwrite_plan(
+    eval: &mut Context,
+    c: char,
+    n: i64,
+) -> Result<SelfInsertOverwritePlan, Flow> {
     // overwrite = BVAR (current_buffer, overwrite_mode)
     let overwrite = eval
         .eval_symbol_by_id(OVERWRITE_MODE.id())
         .unwrap_or(Value::NIL);
     if overwrite.is_nil() {
-        return Ok((0, 0));
+        return Ok(SelfInsertOverwritePlan::default());
     }
     let Some(current_id) = eval.edit.buffers.current_buffer_id() else {
-        return Ok((0, 0));
+        return Ok(SelfInsertOverwritePlan::default());
     };
     // Require PT < ZV (there must be a character to overwrite).
     let (point_pos, accessible_end, c2) = {
         let Some(buf) = eval.edit.buffers.get(current_id) else {
-            return Ok((0, 0));
+            return Ok(SelfInsertOverwritePlan::default());
         };
         let pt = buf.point_emacs_byte_pos();
         let zv = buf.accessible_emacs_byte_region().end();
@@ -2509,21 +2535,31 @@ fn self_insert_overwrite_plan(eval: &mut Context, c: char, n: i64) -> Result<(us
         (pt, zv, c2)
     };
     if point_pos >= accessible_end {
-        return Ok((0, 0));
+        return Ok(SelfInsertOverwritePlan::default());
     }
     let Some(c2) = c2 else {
-        return Ok((0, 0));
+        return Ok(SelfInsertOverwritePlan::default());
+    };
+
+    let active_noop = SelfInsertOverwritePlan {
+        active: true,
+        chars_to_delete: 0,
+        spaces_to_insert: 0,
     };
 
     let binary = overwrite == Value::symbol(&OVERWRITE_MODE_BINARY);
     if binary {
         // chars_to_delete = min (n, PTRDIFF_MAX)
-        return Ok((n.max(0) as usize, 0));
+        return Ok(SelfInsertOverwritePlan {
+            active: true,
+            chars_to_delete: n.max(0) as usize,
+            spaces_to_insert: 0,
+        });
     }
 
     // Textual overwrite: newlines are inserted in the usual way.
     if c == '\n' || c2 == '\n' {
-        return Ok((0, 0));
+        return Ok(active_noop);
     }
 
     // cwidth = char-width (c); a zero-width char is inserted normally.
@@ -2532,7 +2568,7 @@ fn self_insert_overwrite_plan(eval: &mut Context, c: char, n: i64) -> Result<(us
         .as_fixnum()
         .unwrap_or(0);
     if cwidth == 0 {
-        return Ok((0, 0));
+        return Ok(active_noop);
     }
 
     // pos = PT; curcol = current_column (); target_clm = curcol + n*cwidth.
@@ -2555,7 +2591,7 @@ fn self_insert_overwrite_plan(eval: &mut Context, c: char, n: i64) -> Result<(us
     // column-target point).
     let (new_point, prev_is_tab) = {
         let Some(buf) = eval.edit.buffers.get(current_id) else {
-            return Ok((0, 0));
+            return Ok(active_noop);
         };
         let np = buf.point_emacs_byte_pos();
         // The character immediately before the new point (used only when we
@@ -2593,7 +2629,11 @@ fn self_insert_overwrite_plan(eval: &mut Context, c: char, n: i64) -> Result<(us
         .goto_buffer_emacs_byte_pos(current_id, point_pos);
     let _ = start_char;
 
-    Ok((chars_to_delete, spaces_to_insert))
+    Ok(SelfInsertOverwritePlan {
+        active: true,
+        chars_to_delete,
+        spaces_to_insert,
+    })
 }
 
 /// Number of characters between two byte positions in BUF (BEG <= END).

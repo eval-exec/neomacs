@@ -6352,6 +6352,7 @@ fn finish_cached_bootstrap_eval_env(
     // are re-applied.  See emacs_core::post_image_init for the table and the
     // GNU citation behind every row.
     crate::emacs_core::eval::lifecycle::apply_post_image_init(eval);
+    eval.mark_preloaded_lisp_loaded();
     eval.processes.ensure_wait_backend();
     eval.clear_top_level_eval_state();
     // Post-image activation re-materializes core subrs, BUFFER_OBJFWD
@@ -7130,6 +7131,7 @@ pub fn bootstrap_evaluator_for_loadup(
         eval.assign_by_id(neovm_value::intern::intern("inhibit-redisplay"), Value::NIL);
 
         tracing::info!("\n=== LOADUP BOOTSTRAP COMPLETE ===");
+        eval.mark_preloaded_lisp_loaded();
 
         // Modern Emacs (27+) defaults to lexical-binding: t for *scratch*
         // and interactive evaluation. Match this for oracle test parity.

@@ -492,25 +492,51 @@ pub(crate) fn defvaralias_impl(
         return Err(make_alias_error_signal(error, &new_name, args[1]));
     }
     let previous_target_id = resolve_variable_alias_id_in_obarray(&ctx.obarray, new_symbol)?;
-    // GNU's `if (NILP (Fboundp (base_variable)))` migration arm
-    // (`src/eval.c:679-685`).  Its `else if` twin -- the "Overwriting value of
-    // X by aliasing to Y" warning (`:686-701`) -- is measured missing and
-    // recorded in ledger 183 rather than added: it calls `display-warning`,
-    // which is Lisp, and 141 unit tests reach this primitive on a bare
-    // `Context` where no Lisp is loaded.
+    // GNU's `if (NILP (Fboundp (base_variable)))` migration arm and its
+    // `else if` "Overwriting value of `%s' by aliasing to `%s'" warning arm
+    // (`src/eval.c:685-701`).
     // GNU's `Fboundp (base_variable)` and `find_symbol_value (new_alias)`
-    // (`src/eval.c:679-690`) are VISIBLE reads: Fboundp counts a
+    // (`src/eval.c:685-690`) are VISIBLE reads: Fboundp counts a
     // buffer-local binding even when the default is void, and
-    // find_symbol_value sees the live dynamic binding. The buffer-blind
-    // default read made a base with a buffer-local binding but a void
-    // default look unbound, so the value was wrongly migrated into its
-    // default (GNU leaves it void).
-    if ctx.builtin_var_value(old_symbol).is_none()
-        && let Some(alias_value) = ctx.builtin_var_value(new_symbol)
-    {
-        let target = resolve_variable_alias_id_in_obarray(&ctx.obarray, old_symbol)?;
-        ctx.store_variable(target, alias_value);
-        ctx.publish_runtime_binding_write_by_resolved_id(target, alias_value);
+    // find_symbol_value sees the live dynamic binding.
+    match (
+        ctx.builtin_var_value(old_symbol),
+        ctx.builtin_var_value(new_symbol),
+    ) {
+        (None, Some(alias_value)) => {
+            let target = resolve_variable_alias_id_in_obarray(&ctx.obarray, old_symbol)?;
+            ctx.store_variable(target, alias_value);
+            ctx.publish_runtime_binding_write_by_resolved_id(target, alias_value);
+        }
+        (Some(base_value), Some(alias_value)) if alias_value.bits() != base_value.bits() => {
+            let display_warning = intern("display-warning");
+            if ctx.should_invoke_preloaded_lisp(display_warning) {
+                let root_scope = ctx.save_specpdl_roots();
+                for arg in args {
+                    if arg.is_heap_object() {
+                        ctx.push_specpdl_root(*arg);
+                    }
+                }
+                let warn_result = (|| -> Result<(), Flow> {
+                    let message = Value::string("Overwriting value of `%s' by aliasing to `%s'");
+                    let formatted =
+                        super::strings::builtin_format_message(ctx, &[message, args[0], args[1]])?;
+                    let warning_type = Value::list(vec![
+                        Value::symbol("defvaralias"),
+                        Value::symbol("losing-value"),
+                        args[0],
+                    ]);
+                    ctx.apply(
+                        Value::from_sym_id(display_warning),
+                        vec![warning_type, formatted],
+                    )?;
+                    Ok(())
+                })();
+                ctx.restore_specpdl_roots(root_scope);
+                warn_result?;
+            }
+        }
+        _ => {}
     }
     // GNU's fifth refusal, and it is deliberately down here: the specpdl scan
     // runs AFTER the value migration above and after the "Overwriting value"
@@ -4688,17 +4714,16 @@ pub fn builtin_interactive_form(eval: &mut super::eval::Context, args: &[Value])
             }
 
             // Fall through to genfun check below
-            if genfun {
-                // GNU (data.c:1203-1206): Call (oclosure-interactive-form fun)
-                // if available (avoid burping during bootstrap).
-                // GNU (data.c:1205): "Avoid burping during bootstrap"
-                if !eval
+            if genfun
+                && !eval
                     .obarray
                     .is_function_unbound("oclosure-interactive-form")
-                    && let Ok(result) =
-                        eval.apply(Value::symbol("oclosure-interactive-form"), vec![fun])
-                    && !result.is_nil()
-                {
+            {
+                // GNU (data.c:1205-1213): Call (oclosure-interactive-form fun)
+                // when bound ("Avoid burping during bootstrap") and let errors
+                // propagate.
+                let result = eval.apply(Value::symbol("oclosure-interactive-form"), vec![fun])?;
+                if !result.is_nil() {
                     return Ok(result);
                 }
             }
@@ -4729,11 +4754,11 @@ pub fn builtin_interactive_form(eval: &mut super::eval::Context, args: &[Value])
                 && !eval
                     .obarray
                     .is_function_unbound("oclosure-interactive-form")
-                && let Ok(result) =
-                    eval.apply(Value::symbol("oclosure-interactive-form"), vec![fun])
-                && !result.is_nil()
             {
-                return Ok(result);
+                let result = eval.apply(Value::symbol("oclosure-interactive-form"), vec![fun])?;
+                if !result.is_nil() {
+                    return Ok(result);
+                }
             }
             Ok(Value::NIL)
         }

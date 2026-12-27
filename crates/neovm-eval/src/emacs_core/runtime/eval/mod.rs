@@ -3905,6 +3905,49 @@ impl ContextRole {
     }
 }
 
+/// Whether GNU's preloaded Lisp surface (`loadup.el` / pdump) has finished
+/// loading into this [`Context`].
+///
+/// Bare unit-test `Context`s stay in [`Self::BarePrimitivesOnly`] so C
+/// primitives that call preloaded Lisp helpers (`display-warning`,
+/// `function-documentation`, `substitute-command-keys`,
+/// `undo-auto--undoable-change`, `undo-auto--add-boundary`,
+/// `make-lock-file-name`, etc.) still fall back when no Lisp library was
+/// loaded. Once bootstrap finishes (or a pdump is restored), the state
+/// transitions to [`Self::Loaded`] and those primitives invoke the Lisp
+/// function cell unconditionally, matching GNU Emacs (including signalling
+/// `void-function` if user code `fmakunbound`s them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum PreloadedLispSurface {
+    /// Only Rust primitives (plus whatever a unit test or in-progress
+    /// `loadup.el` has bound so far) are present.
+    #[default]
+    BarePrimitivesOnly,
+    /// Full preloaded Lisp surface has been loaded or restored from pdump.
+    Loaded,
+}
+
+impl Context {
+    /// Mark GNU's preloaded Lisp surface as loaded on this World.
+    #[doc(hidden)]
+    pub fn mark_preloaded_lisp_loaded(&mut self) {
+        self.global_state_mut().preloaded_lisp_surface = PreloadedLispSurface::Loaded;
+    }
+
+    /// Whether a C primitive should invoke a preloaded Lisp helper symbol.
+    ///
+    /// Returns `true` unconditionally once the preloaded Lisp surface is
+    /// loaded in this World (so `fmakunbound` surfaces `void-function`,
+    /// matching GNU, on Main and every spawned worker thread alike), and falls
+    /// back to `fboundp` in bare primitive-only unit-test contexts.
+    #[inline]
+    pub fn should_invoke_preloaded_lisp(&self, sym: SymId) -> bool {
+        self.global_state().preloaded_lisp_surface == PreloadedLispSurface::Loaded
+            || self.obarray.fboundp_id(sym)
+    }
+}
+
 /// The evaluator state owned by the mutator thread that constructs it.
 ///
 /// Host hooks, Rc leases and active TLS registry views remain on that thread.

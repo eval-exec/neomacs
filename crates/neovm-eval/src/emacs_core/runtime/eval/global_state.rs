@@ -16,6 +16,11 @@ macro_rules! global_state {
         /// field's GNU anchor is on it).
         pub(crate) struct GlobalState {
             $($(#[$doc])* pub(crate) $field: $ty,)*
+            /// Whether GNU's preloaded Lisp surface (`loadup.el` / pdump) has
+            /// finished loading in this World. Stored on World `GlobalState`
+            /// so every owner/worker `Context` sharing the World observes the
+            /// same state and `Context`'s pinned layout is untouched.
+            pub(crate) preloaded_lisp_surface: super::PreloadedLispSurface,
             /// xdisp.c `message_log_need_newline`.
             pub(crate) message_log_need_newline: bool,
             /// xdisp.c `noninteractive_need_newline` (set by print.c `printchar`/`strout`
@@ -315,6 +320,7 @@ impl GlobalState {
             native_tool_bar_dispatch:
                 crate::emacs_core::eval::keyboard::NativeToolBarDispatchTable::default(),
             print_state: super::print_buffer::WorldPrintState::new(),
+            preloaded_lisp_surface: super::PreloadedLispSurface::BarePrimitivesOnly,
             message_log_need_newline: false,
             noninteractive_need_newline: false,
             message_buf_print: false,
@@ -408,6 +414,7 @@ impl GlobalState {
             visual_config: _,
             native_menu_bar_refresh_fn: _,
             print_state: _,
+            preloaded_lisp_surface: _,
         } = self;
 
         if INCLUDE_INLINE_SLOTS {

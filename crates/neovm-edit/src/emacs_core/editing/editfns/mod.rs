@@ -705,8 +705,7 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
             .get(current_id)
             .is_some_and(|buf| !buf.get_undo_list().is_t());
         let undoable_change = undo_auto_undoable_change_symbol();
-        let undoable_hook_bound = host.edit_and_vars().1.obarray().fboundp_id(undoable_change);
-        if undo_enabled && undoable_hook_bound {
+        if undo_enabled && host.should_invoke_preloaded_lisp(undoable_change) {
             live.capture_for_callbacks(&host.edit_and_vars().0.buffers);
             host.apply(Value::from_sym_id(undoable_change), &[])?;
             range = live.refresh(&host.edit_and_vars().0.buffers);

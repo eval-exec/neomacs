@@ -463,30 +463,60 @@ fn describe_buffer_binding_sections(
         });
     }
 
-    // GNU prefers `overriding-terminal-local-map`, falls back to
-    // `overriding-local-map`, and when either is in force describes ONLY it.
-    // The terminal-local map is the current keyboard's
-    // (`KVAR (current_kboard, ...)`, `src/keymap.c:2900`).
-    let overriding = eval
+    // GNU `Fdescribe_buffer_bindings` (`src/keymap.c:2900-3002`) handles the
+    // two overriding maps differently:
+    // - `overriding-terminal-local-map`: describes it as `Overriding Bindings`
+    //   and clears `start1 = Qnil`, so the `keymap` property, minor-mode maps,
+    //   and major-mode / `local-map` bindings are STILL described afterwards.
+    // - `overriding-local-map` (when terminal-local is nil): describes it as
+    //   `Overriding Bindings` and skips the buffer keymap/minor/major sections.
+    enum OverridingMapMode {
+        TerminalLocal(Value),
+        BufferLocal(Value),
+        None,
+    }
+    let overriding_mode = if let Some(map) = eval
         .kvar(
             eval.current_kboard(),
             neovm_value::forward::KeyboardVariable::OverridingTerminalLocalMap,
         )
         .filter(|map| !map.is_nil())
-        .or_else(|| {
-            super::KeymapBufferVariable::OverridingLocalMap
-                .value_in_current_buffer(eval)
-                .filter(|map| !map.is_nil())
-        });
-    if let Some(overriding) = overriding {
-        sections.push(BindingSection {
-            title: "\u{c}\nOverriding Bindings".to_string(),
-            map: overriding,
-            kind: BindingSectionKind::Bindings {
-                always_title: false,
-            },
-        });
+    {
+        OverridingMapMode::TerminalLocal(map)
+    } else if let Some(map) = super::KeymapBufferVariable::OverridingLocalMap
+        .value_in_current_buffer(eval)
+        .filter(|map| !map.is_nil())
+    {
+        OverridingMapMode::BufferLocal(map)
     } else {
+        OverridingMapMode::None
+    };
+
+    let describe_buffer_maps = match overriding_mode {
+        OverridingMapMode::TerminalLocal(overriding) => {
+            sections.push(BindingSection {
+                title: "\u{c}\nOverriding Bindings".to_string(),
+                map: overriding,
+                kind: BindingSectionKind::Bindings {
+                    always_title: false,
+                },
+            });
+            true
+        }
+        OverridingMapMode::BufferLocal(overriding) => {
+            sections.push(BindingSection {
+                title: "\u{c}\nOverriding Bindings".to_string(),
+                map: overriding,
+                kind: BindingSectionKind::Bindings {
+                    always_title: false,
+                },
+            });
+            false
+        }
+        OverridingMapMode::None => true,
+    };
+
+    if describe_buffer_maps {
         let keymap_property = super::local_map_property_at_buffer_point(
             eval.variables(),
             &eval.edit.buffers,
