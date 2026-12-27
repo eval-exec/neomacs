@@ -238,8 +238,9 @@ type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 ///   (for [`LogTarget::File`]).
 ///
 /// Legacy: `NEOMACS_LOG_TO_FILE=1` is still accepted and is equivalent
-/// to setting `NEOMACS_LOG_FILE=neomacs-{pid}.log` in the current
-/// directory. New call sites should prefer `NEOMACS_LOG_FILE`.
+/// to setting `NEOMACS_LOG_FILE=neomacs-{pid}.log`. A relative name is in
+/// the current directory; see [`init_with_log_directory`] for a process
+/// that has left it. New call sites should prefer `NEOMACS_LOG_FILE`.
 pub fn init(target: LogTarget) -> LoggingGuard {
     init_with_log_directory(target, None)
 }
@@ -418,7 +419,7 @@ fn make_env_filter() -> EnvFilter {
 ///
 /// - `NEOMACS_LOG_FILE=<path>` is the canonical way to set it.
 /// - `NEOMACS_LOG_TO_FILE=1` is a legacy alias that maps to
-///   `neomacs-{pid}.log` in the current directory.
+///   `neomacs-{pid}.log`.
 /// - Returns `None` when neither env var is set.
 fn resolve_env_log_file() -> Option<std::path::PathBuf> {
     if let Some(path) = std::env::var_os("NEOMACS_LOG_FILE") {
@@ -436,6 +437,11 @@ fn resolve_env_log_file() -> Option<std::path::PathBuf> {
         return Some(std::path::PathBuf::from(format!("neomacs-{pid}.log")));
     }
     None
+}
+
+/// Whether the environment names a log file relative to a directory.
+pub fn env_log_file_is_relative() -> bool {
+    resolve_env_log_file().is_some_and(|path| path.is_relative())
 }
 
 fn default_layer(target: LogTarget) -> Option<BoxedLayer> {

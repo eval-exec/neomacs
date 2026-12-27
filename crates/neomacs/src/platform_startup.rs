@@ -278,7 +278,8 @@ pub(super) enum StartDirectory {
 /// Relative `--dump-file` and `NEOMACS_RUNTIME_ROOT` overrides were named
 /// relative to the launch directory, so both are absolutized before moving
 /// home; if either cannot be resolved, startup stays in the inherited
-/// directory rather than loading from the wrong location.
+/// directory rather than loading from the wrong location. It also stays when
+/// a relative log file would lose its directory.
 ///
 /// Returns the directory it left, for relative names that are resolved later,
 /// or `None` when it stayed.
@@ -306,6 +307,10 @@ pub(super) unsafe fn enter_start_directory(
             };
             let current = std::env::current_dir().ok();
             let base = current.as_deref().or_else(|| launch_directory.as_path());
+
+            if base.is_none() && neovm_core::logging::env_log_file_is_relative() {
+                return None;
+            }
 
             let resolved_dump = match dump_file.as_deref() {
                 Some(path) => match resolve_relative_override(path, base) {
