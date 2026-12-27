@@ -38,6 +38,7 @@ neomacs-font-materializer.workspace = true
 neovm-core.workspace = true
 neovm-value.workspace = true
 cosmic-text.workspace = true
+unicode-bidi.workspace = true
 fontdb.workspace = true
 tracing.workspace = true
 once_cell.workspace = true

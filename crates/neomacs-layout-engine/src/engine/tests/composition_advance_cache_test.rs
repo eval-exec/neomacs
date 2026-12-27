@@ -280,19 +280,47 @@ fn retained_composition_advances_reject_each_moved_input() {
 /// anything outside the current spans is dropped.
 #[test]
 fn retained_advances_keep_seeded_widths_only_for_current_spans() {
+    use crate::neovm_bridge::AutomaticCompositionResolution;
+
     let mut resolved = rustc_hash::FxHashMap::default();
-    resolved.insert(0usize, 7.0f32);
-    resolved.insert(20usize, 9.0f32);
-    resolved.insert(40usize, 11.0f32); // no longer in the snapshot
+    resolved.insert(
+        (0usize, 2usize),
+        AutomaticCompositionResolution::Accepted(7.0),
+    );
+    resolved.insert((20usize, 22usize), AutomaticCompositionResolution::Rejected);
     let mut seeded = rustc_hash::FxHashMap::default();
-    seeded.insert((0usize, 2usize), 1.0f32); // resolution wins
-    seeded.insert((10usize, 14usize), 3.0f32); // seeded, unresolved this pass
-    seeded.insert((40usize, 44usize), 5.0f32); // outside the snapshot
+    seeded.insert(
+        (0usize, 2usize),
+        AutomaticCompositionResolution::Accepted(1.0),
+    ); // resolution wins
+    seeded.insert(
+        (10usize, 14usize),
+        AutomaticCompositionResolution::Accepted(3.0),
+    ); // seeded, unresolved this pass
+    seeded.insert(
+        (40usize, 44usize),
+        AutomaticCompositionResolution::Accepted(5.0),
+    ); // outside the snapshot
     let spans = [(0usize, 2usize), (10usize, 14usize)];
     let retained = retained_composition_advances_for_spans(spans.into_iter(), &resolved, &seeded);
-    assert_eq!(retained.get(&(0, 2)), Some(&7.0));
-    assert_eq!(retained.get(&(10, 14)), Some(&3.0));
-    assert_eq!(retained.len(), 2, "spans outside the snapshot are dropped");
+    assert_eq!(
+        retained.get(&(0, 2)),
+        Some(&AutomaticCompositionResolution::Accepted(7.0))
+    );
+    assert_eq!(
+        retained.get(&(10, 14)),
+        Some(&AutomaticCompositionResolution::Accepted(3.0))
+    );
+    assert_eq!(
+        retained.get(&(20, 22)),
+        Some(&AutomaticCompositionResolution::Rejected),
+        "rejected resolutions from this pass must be retained"
+    );
+    assert_eq!(
+        retained.len(),
+        3,
+        "stale seeded spans outside the snapshot are dropped"
+    );
 }
 
 /// The accepted break drops parked advances for windows this frame no longer
@@ -785,17 +813,25 @@ fn narrow_query_seeded_composition_advances_invalidate_on_edit_face_and_text_sca
 
 #[test]
 fn merge_query_composition_advances_evicts_distant_entries_instead_of_starving_new_spans() {
+    use crate::neovm_bridge::AutomaticCompositionResolution;
+
     let mut retained = rustc_hash::FxHashMap::default();
     let viewport_anchor = 100usize;
     // Seed 50 hot viewport spans near `viewport_anchor` and distant spans to
     // reach the 4096 cap.
     for i in 0..50usize {
-        retained.insert((viewport_anchor + i * 2, viewport_anchor + i * 2 + 2), 10.0);
+        retained.insert(
+            (viewport_anchor + i * 2, viewport_anchor + i * 2 + 2),
+            AutomaticCompositionResolution::Accepted(10.0),
+        );
     }
     let remaining = MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES - retained.len();
     for i in 0..remaining {
         let pos = 200_000 + i * 2;
-        retained.insert((pos, pos + 2), 11.0);
+        retained.insert(
+            (pos, pos + 2),
+            AutomaticCompositionResolution::Accepted(11.0),
+        );
     }
     assert_eq!(
         retained.len(),
@@ -805,17 +841,15 @@ fn merge_query_composition_advances_evicts_distant_entries_instead_of_starving_n
     // Merging a brand-new span at 50_000 when already at capacity must evict
     // distant entries and retain BOTH the new span AND hot viewport spans.
     let mut resolved = rustc_hash::FxHashMap::default();
-    resolved.insert(50_000usize, 12.5f32);
-    merge_query_composition_advances_in_place(
-        &mut retained,
-        std::iter::once((50_000, 50_002)),
-        &resolved,
-        viewport_anchor,
+    resolved.insert(
+        (50_000usize, 50_002usize),
+        AutomaticCompositionResolution::Accepted(12.5),
     );
+    merge_query_composition_advances_in_place(&mut retained, &resolved, viewport_anchor);
 
     assert_eq!(
         retained.get(&(50_000, 50_002)),
-        Some(&12.5),
+        Some(&AutomaticCompositionResolution::Accepted(12.5)),
         "new query span must not be starved at the 4096 cap"
     );
     assert!(
@@ -826,7 +860,7 @@ fn merge_query_composition_advances_evicts_distant_entries_instead_of_starving_n
     for i in 0..50usize {
         assert_eq!(
             retained.get(&(viewport_anchor + i * 2, viewport_anchor + i * 2 + 2)),
-            Some(&10.0),
+            Some(&AutomaticCompositionResolution::Accepted(10.0)),
             "viewport span {i} near anchor must survive distant eviction"
         );
     }
@@ -1294,4 +1328,102 @@ fn batched_line_composition_resolution_matches_per_target_find_composition_inter
             "resolved gstring at {act_start} must be `equal` to per-target find-composition-internal"
         );
     }
+}
+
+#[test]
+fn rejected_auto_composition_candidate_is_pruned_and_preserves_face_boundary() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.eval_str(
+        "(progn
+           (fset 'test-reject-auto-composer (lambda (&rest _args) nil))
+           (erase-buffer)
+           (insert \"xy\\n\")
+           (put-text-property 2 3 'face 'bold)
+           (set (make-local-variable 'auto-composition-mode) t)
+           (set (make-local-variable 'auto-composition-function) (lambda (&rest _args) nil))
+           (let ((tbl (make-char-table 'composition-function-table)))
+             (set-char-table-range tbl ?x (list (vector \"xy\" 0 'compose-gstring-for-graphic)))
+             (set (make-local-variable 'composition-function-table) tbl))
+           (goto-char (point-min)))",
+    )
+    .expect("seed rejected custom auto-composition buffer");
+
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("rejected-auto-comp-face-boundary", 640, 240, buf_id);
+    let win_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    realize_test_gui_frame(&mut eval, frame_id);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    let assert_distinct_xy_faces = |engine: &LayoutEngine| {
+        let matrix = engine
+            .retained_window_matrices
+            .get(&DisplayWindowId::new(win_id.0 as i64))
+            .expect("retained window matrix");
+        let first_row = matrix.matrix.rows.first().expect("first laid-out row");
+        let glyphs: Vec<(char, FaceId)> = first_row.glyphs
+            [neomacs_display_protocol::glyph_matrix::GlyphArea::Text as usize]
+            .iter()
+            .filter_map(|g| match &g.glyph_type {
+                neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch } => {
+                    Some((*ch, g.face_id))
+                }
+                neomacs_display_protocol::glyph_matrix::GlyphType::Composite { text }
+                | neomacs_display_protocol::glyph_matrix::GlyphType::AutomaticComposite {
+                    text,
+                    ..
+                } => text.chars().next().map(|ch| (ch, g.face_id)),
+                _ => None,
+            })
+            .collect();
+        let x_face = glyphs
+            .iter()
+            .find(|(ch, _)| *ch == 'x')
+            .map(|(_, face)| *face)
+            .expect("row must contain 'x'");
+        let y_face = glyphs
+            .iter()
+            .find(|(ch, _)| *ch == 'y')
+            .map(|(_, face)| *face)
+            .expect(
+                "row must contain 'y' as its own glyph, not swallowed into rejected composition",
+            );
+        assert_ne!(
+            x_face, y_face,
+            "rejected automatic composition candidate must be pruned so 'y' keeps its bold face (glyphs={glyphs:?})"
+        );
+    };
+
+    // 1. Rejecting lambda closure preserves the face boundary between 'x' and 'y'.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_distinct_xy_faces(&engine);
+
+    // 2. Named rejecting composer also preserves the face boundary and caches
+    //    the rejection across unchanged frames (0 new misses on frame 2).
+    eval.eval_str(
+        "(set (make-local-variable 'auto-composition-function) 'test-reject-auto-composer)",
+    )
+    .expect("switch to named rejecting composer");
+    engine.retained_window_matrices.clear();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_distinct_xy_faces(&engine);
+
+    let misses_before = engine.composition_resolve_misses;
+    engine.retained_window_matrices.clear();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_distinct_xy_faces(&engine);
+    assert_eq!(
+        engine.composition_resolve_misses, misses_before,
+        "retained rejection must avoid re-running auto-composition-function on unchanged frame"
+    );
 }

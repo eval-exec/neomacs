@@ -1104,6 +1104,7 @@ impl crate::text_shaper::TextShaper for RecordingFamilyShaper {
         attrs: &cosmic_text::Attrs<'_>,
         _font_size: f32,
         _line_height: f32,
+        _direction: crate::text_shaper::TextShapeDirection,
     ) -> Vec<ShapedGlyph> {
         let family = match attrs.family {
             cosmic_text::Family::Name(name) => name.to_string(),
@@ -5613,6 +5614,7 @@ impl crate::text_shaper::TextShaper for PositionedClusterShaper {
         _: &cosmic_text::Attrs<'_>,
         _: f32,
         _: f32,
+        _: crate::text_shaper::TextShapeDirection,
     ) -> Vec<ShapedGlyph> {
         self.0.clone()
     }
@@ -7875,6 +7877,7 @@ impl crate::text_shaper::TextShaper for RecordingShapeCallShaper {
         attrs: &cosmic_text::Attrs<'_>,
         font_size: f32,
         _line_height: f32,
+        _direction: crate::text_shaper::TextShapeDirection,
     ) -> Vec<ShapedGlyph> {
         let family = match attrs.family {
             cosmic_text::Family::Name(name) => name.to_string(),
@@ -8346,6 +8349,7 @@ fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
             _attrs: &Attrs<'_>,
             _font_size: f32,
             _line_height: f32,
+            _direction: crate::text_shaper::TextShapeDirection,
         ) -> Vec<ShapedGlyph> {
             // Single 2-char cluster with two glyphs: second glyph carries
             // a non-zero x_offset, y_offset, and shaped advance != unshaped width.
@@ -8414,4 +8418,141 @@ fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
         .expect("glyph with non-zero xoff/wadjust must populate slot 9 adjustment vector");
     assert_eq!(adj.at(0).as_int(), Some(2), "xoff");
     assert_eq!(adj.at(2).as_int(), Some(0), "wadjust");
+}
+
+#[test]
+fn shape_gstring_through_font_forwards_explicit_direction_and_keys_cache() {
+    use neovm_core::Value;
+    use neovm_core::tagged::header::{FontObjectData, FontObjectMetrics};
+    use std::num::NonZeroU32;
+
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut svc = make_svc();
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 16.0);
+    let materialized = svc
+        .materialized_font_for_realized_face_char('(', selection)
+        .expect("materialize outline fixture font");
+    let font_id = match materialized.source {
+        LayoutFontSource::Swash(id) => id,
+        _ => panic!("expected outline fixture font"),
+    };
+    let swash_font = svc
+        .font_system
+        .get_font(font_id, cosmic_text::fontdb::Weight::NORMAL)
+        .expect("fixture swash font");
+    let lparen_gid = swash_font.as_swash().charmap().map('(');
+    let rparen_gid = swash_font.as_swash().charmap().map(')');
+    assert_ne!(lparen_gid, 0);
+    assert_ne!(rparen_gid, 0);
+    assert_ne!(lparen_gid, rparen_gid);
+
+    let fields = vec![
+        Value::keyword("font-object"),
+        Value::keyword("family"),
+        Value::from_sym_id(neovm_core::emacs_core::intern::intern(
+            &materialized.font.family,
+        )),
+        Value::keyword("weight"),
+        Value::symbol("normal"),
+        Value::keyword("slant"),
+        Value::symbol("normal"),
+        Value::keyword("size"),
+        Value::fixnum(16),
+    ];
+    let font_obj = Value::make_font(FontObjectData::new(
+        fields.into(),
+        FontObjectMetrics {
+            pixel_size: 16,
+            height: 20,
+            max_width: 10,
+            ascent: 15,
+            descent: 5,
+            space_width: 10,
+            average_width: 10,
+        },
+        NonZeroU32::new(16).unwrap(),
+        None,
+        materialized.font.identity.clone(),
+    ));
+
+    let shape_one = |svc: &mut FontMetricsService, ch: char, dir: Value| -> i64 {
+        let header = Value::vector(vec![font_obj, Value::fixnum(ch as i64)]);
+        let mut gstring = Value::vector(vec![header, Value::NIL, Value::NIL, Value::NIL]);
+        let outcome = svc.shape_gstring_through_font(&mut gstring, dir);
+        assert_eq!(
+            outcome,
+            neovm_core::emacs_core::font::GstringShapeOutcome::Shaped(1)
+        );
+        let slots = gstring.as_vector_data().expect("shaped gstring");
+        let glyph_val = slots.at(2);
+        let glyph = glyph_val.as_vector_data().expect("lglyph 0");
+        glyph.at(3).as_int().expect("glyph code")
+    };
+
+    let ltr_lparen = shape_one(&mut svc, '(', Value::symbol("L2R"));
+    let rtl_lparen = shape_one(&mut svc, '(', Value::symbol("R2L"));
+    let ltr_lparen_again = shape_one(&mut svc, '(', Value::symbol("L2R"));
+    let ltr_rparen = shape_one(&mut svc, ')', Value::symbol("L2R"));
+
+    assert_eq!(ltr_lparen, i64::from(lparen_gid), "L2R '(' must stay '('");
+    assert_eq!(
+        rtl_lparen,
+        i64::from(rparen_gid),
+        "R2L '(' must mirror to ')' during HarfBuzz shaping, not reuse L2R cache"
+    );
+    assert_eq!(
+        ltr_lparen_again,
+        i64::from(lparen_gid),
+        "subsequent L2R '(' must not collide with R2L cache entry"
+    );
+    assert_eq!(ltr_rparen, i64::from(rparen_gid));
+}
+
+#[test]
+fn shape_run_for_realized_face_honors_sub_one_logical_px_at_hidpi() {
+    use neovm_core::emacs_core::fontset::{FontRescaleMatcher, FontRescaleRule, FontRescaleRules};
+    use std::sync::Arc;
+
+    let mut svc = make_svc();
+    svc.set_device_scale(
+        neomacs_display_protocol::geometry::DeviceScale::new(2.0).expect("valid device scale"),
+    );
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 1.0);
+    let baseline = svc
+        .materialized_font_for_realized_face_char('A', selection)
+        .expect("baseline primary font");
+
+    let rules = Arc::new(FontRescaleRules::new(vec![FontRescaleRule {
+        matcher: FontRescaleMatcher::Pattern {
+            bytes: baseline.font.family.as_bytes().to_vec(),
+            multibyte: true,
+        },
+        ratio: 0.5,
+    }]));
+    svc.set_face_font_rescale_rules(rules);
+
+    let observed = Arc::new(std::sync::Mutex::new(None));
+    svc.shaper = Box::new(RecordingShapeCallShaper {
+        observed: Arc::clone(&observed),
+    });
+
+    // 1.0 logical px * 2.0 device scale = 2 device px; * 0.5 rescale = 1 device px
+    // = 0.5 logical px. Shaping and resolved-font publication must both use 0.5
+    // logical px (1 device px) rather than clamping up to 1.0 logical px (2 device px).
+    let run = svc.shape_run_for_realized_face_with_px("AV", selection);
+    assert!(
+        (run.shaped_px - 0.5).abs() < 0.01,
+        "1px face rescaled 0.5x at 2x HiDPI must shape at 0.5 logical px (1 device px), got {}",
+        run.shaped_px
+    );
+    let call = observed
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("shaper must be called for AV");
+    assert!(
+        (call.font_size - 0.5).abs() < 0.01,
+        "TextShaper must receive 0.5 logical px (1 device px), got {}",
+        call.font_size
+    );
 }

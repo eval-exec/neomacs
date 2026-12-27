@@ -2463,7 +2463,8 @@ struct RetainedCompositionAdvances {
     fontset_generation: u64,
     window_parameters_generation: u64,
     char_width_bits: u32,
-    advances: rustc_hash::FxHashMap<(usize, usize), f32>,
+    advances:
+        rustc_hash::FxHashMap<(usize, usize), crate::neovm_bridge::AutomaticCompositionResolution>,
 }
 
 impl RetainedCompositionAdvances {
@@ -2525,17 +2526,25 @@ impl RetainedCompositionAdvances {
 /// has are dropped, so the map stays bounded by the snapshot.
 fn retained_composition_advances_for_spans(
     spans: impl Iterator<Item = (usize, usize)>,
-    resolved: &rustc_hash::FxHashMap<usize, f32>,
-    seeded: &rustc_hash::FxHashMap<(usize, usize), f32>,
-) -> rustc_hash::FxHashMap<(usize, usize), f32> {
+    resolved: &rustc_hash::FxHashMap<
+        (usize, usize),
+        crate::neovm_bridge::AutomaticCompositionResolution,
+    >,
+    seeded: &rustc_hash::FxHashMap<
+        (usize, usize),
+        crate::neovm_bridge::AutomaticCompositionResolution,
+    >,
+) -> rustc_hash::FxHashMap<(usize, usize), crate::neovm_bridge::AutomaticCompositionResolution> {
     let mut retained = rustc_hash::FxHashMap::default();
+    for (&span, &outcome) in resolved {
+        retained.insert(span, outcome);
+    }
     for (start, end) in spans {
-        let width = resolved
-            .get(&start)
-            .copied()
-            .or_else(|| seeded.get(&(start, end)).copied());
-        if let Some(width) = width {
-            retained.insert((start, end), width);
+        if retained.contains_key(&(start, end)) {
+            continue;
+        }
+        if let Some(&outcome) = seeded.get(&(start, end)) {
+            retained.insert((start, end), outcome);
         }
     }
     retained
@@ -2546,7 +2555,10 @@ const TRANSIENT_QUERY_EVICT_TARGET: usize =
     MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES * 3 / 4;
 
 fn evict_farthest_composition_advances(
-    retained: &mut rustc_hash::FxHashMap<(usize, usize), f32>,
+    retained: &mut rustc_hash::FxHashMap<
+        (usize, usize),
+        crate::neovm_bridge::AutomaticCompositionResolution,
+    >,
     viewport_anchor: usize,
     target_len: usize,
 ) {
@@ -2564,24 +2576,26 @@ fn evict_farthest_composition_advances(
     }
 }
 
-/// Merge newly resolved automatic-composition widths from a transient
+/// Merge newly resolved automatic-composition outcomes from a transient
 /// synchronous query (`vertical-motion`, `window-end`, `posn-at-point`, etc.)
 /// into the displayed viewport's already-validated map in place without
 /// cloning or evicting cached viewport spans. When at capacity, evicts the
 /// entries farthest from `viewport_anchor` down to `TRANSIENT_QUERY_EVICT_TARGET`
 /// so later query spans are never starved.
 fn merge_query_composition_advances_in_place(
-    retained: &mut rustc_hash::FxHashMap<(usize, usize), f32>,
-    spans: impl Iterator<Item = (usize, usize)>,
-    resolved: &rustc_hash::FxHashMap<usize, f32>,
+    retained: &mut rustc_hash::FxHashMap<
+        (usize, usize),
+        crate::neovm_bridge::AutomaticCompositionResolution,
+    >,
+    resolved: &rustc_hash::FxHashMap<
+        (usize, usize),
+        crate::neovm_bridge::AutomaticCompositionResolution,
+    >,
     viewport_anchor: usize,
 ) {
-    for (start, end) in spans {
-        let Some(&width) = resolved.get(&start) else {
-            continue;
-        };
+    for (&span, &outcome) in resolved {
         if retained.len() >= MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES
-            && !retained.contains_key(&(start, end))
+            && !retained.contains_key(&span)
         {
             evict_farthest_composition_advances(
                 retained,
@@ -2589,7 +2603,7 @@ fn merge_query_composition_advances_in_place(
                 TRANSIENT_QUERY_EVICT_TARGET,
             );
         }
-        retained.insert((start, end), width);
+        retained.insert(span, outcome);
     }
 }
 
@@ -11723,7 +11737,7 @@ impl LayoutEngine {
                 resolve_end,
                 "composition resolve timing"
             );
-            let resolved_advances = layout_buffer.resolved_automatic_composition_advances();
+            let resolved_resolutions = layout_buffer.resolved_automatic_composition_resolutions();
             let displayed_window = evaluator
                 .frame_manager()
                 .get(frame_id)
@@ -11751,8 +11765,7 @@ impl LayoutEngine {
                 if let Some(mut existing) = existing_cache.take() {
                     merge_query_composition_advances_in_place(
                         &mut existing.advances,
-                        layout_buffer.automatic_composition_span_ranges(),
-                        &resolved_advances,
+                        resolved_resolutions,
                         eviction_viewport_anchor,
                     );
                     self.retained_composition_advances
@@ -11761,7 +11774,7 @@ impl LayoutEngine {
             } else {
                 let retained_advances = retained_composition_advances_for_spans(
                     layout_buffer.automatic_composition_span_ranges(),
-                    &resolved_advances,
+                    resolved_resolutions,
                     seeded_ref,
                 );
                 self.retained_composition_advances.insert(

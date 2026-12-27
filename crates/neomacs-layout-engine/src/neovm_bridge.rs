@@ -34,7 +34,8 @@ pub(crate) use buffer_snapshot::CATEGORY_PLIST_SCANS;
 use buffer_snapshot::capture_string_composition_rules;
 pub(crate) use buffer_snapshot::resolve_single_layout_var;
 pub(crate) use buffer_snapshot::{
-    AutoCompositionPolicy, LayoutBufferSnapshot, OverlaySourceMode, overlay_source_mode,
+    AutoCompositionPolicy, AutomaticCompositionResolution, LayoutBufferSnapshot, OverlaySourceMode,
+    overlay_source_mode,
 };
 
 #[cfg(test)]

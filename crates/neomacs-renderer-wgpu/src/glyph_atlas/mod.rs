@@ -196,16 +196,22 @@ pub struct ResolvedGlyphStreamIdentity(u64);
 /// Effective logical pixel size for rasterizing one layout-resolved font.
 ///
 /// Layout shapes clusters and measures characters at `font.pixel_size` (which
-/// incorporates `face-font-rescale-alist` and fontset `:size` overrides); the
-/// GPU atlas must rasterize at that exact realized size rather than the face's
-/// unrescaled request size. Synthetic test records with `pixel_size <= 0.0`
-/// retain the caller's fallback face size.
+/// incorporates `face-font-rescale-alist` and fontset `:size` overrides), with
+/// a minimum of 1 device pixel (`1.0 / scale_factor.max(1.0)` logical px). The
+/// GPU atlas applies the exact same floor so shaping, resolved-font
+/// publication, and rasterization never diverge on sub-1px logical HiDPI faces.
 #[inline]
-fn resolved_font_raster_px(font: &ResolvedFont, fallback_px: f32) -> f32 {
-    if font.pixel_size.is_finite() && font.pixel_size > 0.0 {
+fn resolved_font_raster_px(font: &ResolvedFont, fallback_px: f32, scale_factor: f32) -> f32 {
+    let min_logical_px = 1.0 / scale_factor.max(1.0);
+    let raw = if font.pixel_size.is_finite() && font.pixel_size > 0.0 {
         font.pixel_size
     } else {
         fallback_px
+    };
+    if raw.is_finite() && raw > 0.0 {
+        raw.max(min_logical_px)
+    } else {
+        min_logical_px
     }
 }
 
@@ -1633,6 +1639,7 @@ impl WgpuGlyphAtlas {
         let resolved_px = resolved_font_raster_px(
             resolved_font,
             effective_font_size(Some(face.font_size), self.default_font_size),
+            self.scale_factor,
         );
         let font_id = self.local_fontdb_id_for(resolved_font_id)?;
         // Use the exact font instance `render_cache_key_image` will rasterize
@@ -2807,7 +2814,7 @@ impl WgpuGlyphAtlas {
                 };
                 match &font.replay {
                     FontReplay::Swash { .. } => {
-                        let resolved_px = resolved_font_raster_px(&font, font_size);
+                        let resolved_px = resolved_font_raster_px(&font, font_size, scale);
                         let font_id = self
                             .local_fontdb_id_for(glyph.resolved_font_id)
                             .ok_or(GlyphAtlasError::RasterizeFailed)?;

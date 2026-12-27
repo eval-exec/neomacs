@@ -357,3 +357,16 @@ fn rasterize_resolved_cluster_honors_rescaled_resolved_font_pixel_size() {
         parts_24[0].height,
     );
 }
+
+#[test]
+fn resolved_font_raster_px_enforces_one_device_pixel_floor_on_hidpi() {
+    let mut font = super::raster_outcome_tests::blank_font();
+    // 0.5 logical px at 2x HiDPI = 1.0 device px: must stay 0.5 logical px.
+    font.pixel_size = 0.5;
+    assert!((resolved_font_raster_px(&font, 1.0, 2.0) - 0.5).abs() < 1e-6);
+    // 0.5 logical px at 1x = 0.5 device px: must clamp to 1.0 logical px (1 device px).
+    assert!((resolved_font_raster_px(&font, 1.0, 1.0) - 1.0).abs() < 1e-6);
+    // 0.25 logical px at 2x = 0.5 device px: must clamp to 0.5 logical px (1 device px).
+    font.pixel_size = 0.25;
+    assert!((resolved_font_raster_px(&font, 1.0, 2.0) - 0.5).abs() < 1e-6);
+}

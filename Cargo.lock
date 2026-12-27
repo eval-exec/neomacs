@@ -4066,6 +4066,7 @@ dependencies = [
  "tracing",
  "tracing-test",
  "ttf-parser",
+ "unicode-bidi",
  "winapi",
  "windows-sys 0.61.2",
  "wio",

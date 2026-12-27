@@ -1601,7 +1601,14 @@ pub struct FontMetricsService {
     /// Do NOT thread the cached glyph ids into rasterization without adding
     /// fontdb-generation keying (cf. `font_match::resolve_weight_in_family`,
     /// which folds `db().len()` into its key for exactly this reason).
-    shaped_run_cache: HashMap<(MetricsCacheKey, String), Vec<ShapedGlyph>>,
+    shaped_run_cache: HashMap<
+        (
+            MetricsCacheKey,
+            crate::text_shaper::TextShapeDirection,
+            String,
+        ),
+        Vec<ShapedGlyph>,
+    >,
     /// Entry cap for `shaped_run_cache` before clear-on-overflow. Defaults to
     /// `SHAPED_RUN_CACHE_CAP`; lowered by tests to exercise the overflow path.
     shaped_run_cache_cap: usize,
@@ -1870,32 +1877,25 @@ pub(crate) fn notdef_shortcut_eligible_char(ch: char) -> bool {
 /// size actually handed to the shaper alongside the produced glyphs so cluster
 /// publication cannot drift from the shaped advances (for instance when a
 /// bitmap primary falls back to outline shaping at `selection.font_size()`).
-/// Direction operand passed to `font-shape-gstring` (GNU `hbfont_shape`,
+/// Parse the direction operand passed to `font-shape-gstring` (GNU `hbfont_shape`,
 /// `src/hbfont.c:442-454`): explicit `L2R` / `R2L` overrides character-based
 /// inference; `nil` (or any unrecognized value) lets the shaper infer direction
 /// from the run's characters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GstringShapeDirection {
-    Ltr,
-    Rtl,
-    Auto,
+fn gstring_shape_direction_from_lisp(
+    direction: neovm_core::Value,
+) -> crate::text_shaper::TextShapeDirection {
+    match direction.as_symbol_name(neovm_core::tagged::SymbolMode::Positioned) {
+        Some("L2R") => crate::text_shaper::TextShapeDirection::Ltr,
+        Some("R2L") => crate::text_shaper::TextShapeDirection::Rtl,
+        _ => crate::text_shaper::TextShapeDirection::Auto,
+    }
 }
 
-impl GstringShapeDirection {
-    fn from_lisp(direction: neovm_core::Value) -> Self {
-        match direction.as_symbol_name(neovm_core::tagged::SymbolMode::Positioned) {
-            Some("L2R") => Self::Ltr,
-            Some("R2L") => Self::Rtl,
-            _ => Self::Auto,
-        }
-    }
-
-    fn is_rtl(self, text: &str) -> bool {
-        match self {
-            Self::Ltr => false,
-            Self::Rtl => true,
-            Self::Auto => gstring_text_is_rtl(text),
-        }
+fn gstring_direction_is_rtl(direction: crate::text_shaper::TextShapeDirection, text: &str) -> bool {
+    match direction {
+        crate::text_shaper::TextShapeDirection::Ltr => false,
+        crate::text_shaper::TextShapeDirection::Rtl => true,
+        crate::text_shaper::TextShapeDirection::Auto => gstring_text_is_rtl(text),
     }
 }
 
@@ -1975,6 +1975,7 @@ impl FontMetricsService {
         }
         let text: String = chars.iter().collect();
         let pixel_size = desc.pixel_size.get() as f32;
+        let shape_direction = gstring_shape_direction_from_lisp(direction);
 
         // Replay the exact opened font object when its outline asset is known
         // (file face or native CoreText/DirectWrite memory asset), preserving
@@ -2005,14 +2006,21 @@ impl FontMetricsService {
                 self.font_resolver.active_fontset_generation(),
             )
             .with_face_style(None, desc.slant, desc.width);
-            self.shape_run_with_attrs(&text, key, AttrsOwned::new(&attrs), pixel_size)
+            self.shape_run_with_attrs_and_direction(
+                &text,
+                key,
+                AttrsOwned::new(&attrs),
+                pixel_size,
+                shape_direction,
+            )
         } else {
-            self.shape_run(
+            self.shape_run_with_direction(
                 &text,
                 &desc.family,
                 desc.weight,
                 desc.slant.is_italic(),
                 pixel_size,
+                shape_direction,
             )
         };
         if shaped.is_empty() {
@@ -2038,7 +2046,7 @@ impl FontMetricsService {
             }
             text[..byte].chars().count()
         };
-        let rtl = GstringShapeDirection::from_lisp(direction).is_rtl(&text);
+        let rtl = gstring_direction_is_rtl(shape_direction, &text);
         let last_char_idx = chars.len().saturating_sub(1);
         let mut cluster_first_glyph = 0usize;
         let mut slot_index = 0usize;
@@ -3927,6 +3935,25 @@ impl FontMetricsService {
         italic: bool,
         font_size: f32,
     ) -> Vec<ShapedGlyph> {
+        self.shape_run_with_direction(
+            text,
+            family,
+            weight,
+            italic,
+            font_size,
+            crate::text_shaper::TextShapeDirection::Auto,
+        )
+    }
+
+    fn shape_run_with_direction(
+        &mut self,
+        text: &str,
+        family: &str,
+        weight: u16,
+        italic: bool,
+        font_size: f32,
+        direction: crate::text_shaper::TextShapeDirection,
+    ) -> Vec<ShapedGlyph> {
         if text.is_empty() {
             return Vec::new();
         }
@@ -3941,7 +3968,24 @@ impl FontMetricsService {
             },
             font_size,
         );
-        self.shape_run_with_attrs(text, metrics_key, attrs, font_size)
+        self.shape_run_with_attrs_and_direction(text, metrics_key, attrs, font_size, direction)
+    }
+
+    /// Minimum representable logical pixel size for the active device scale
+    /// (1 device pixel, matching `rescale::rescaled_layout_px_with_ratio`).
+    #[inline]
+    fn min_logical_font_px(&self) -> f32 {
+        1.0 / self.device_scale.get().max(1.0)
+    }
+
+    #[inline]
+    fn clamp_logical_font_px(&self, logical_px: f32) -> f32 {
+        let min_px = self.min_logical_font_px();
+        if logical_px.is_finite() && logical_px > 0.0 {
+            logical_px.max(min_px)
+        } else {
+            min_px
+        }
     }
 
     /// Shape a run through the fontset attached to one realized face.
@@ -3966,7 +4010,7 @@ impl FontMetricsService {
         text: &str,
         selection: RealizedFaceFontSelection<'_>,
     ) -> ShapedRealizedRun {
-        let fallback_px = selection.font_size().max(1.0);
+        let fallback_px = self.clamp_logical_font_px(selection.font_size());
         if text.is_empty() {
             return ShapedRealizedRun {
                 glyphs: Vec::new(),
@@ -4019,8 +4063,10 @@ impl FontMetricsService {
         // `text_extents_cache`) carry the fallback-front stamp instead.
         // Shape at the materialized font's opened/rescaled pixel size rather
         // than the face's unrescaled request so `face-font-rescale-alist` and
-        // fontset `:size` overrides apply identically to clusters and scalars.
-        let shaped_px = materialized.font.pixel_size.max(1.0);
+        // fontset `:size` overrides apply identically to clusters and scalars,
+        // using the device-pixel floor (1 device px) rather than a 1 logical px
+        // floor that would diverge from rasterization on HiDPI.
+        let shaped_px = self.clamp_logical_font_px(materialized.font.pixel_size);
         let materialized_width =
             FontWidth::from_gnu_numeric(materialized.font.width).unwrap_or(selection.width);
         let key = MetricsCacheKey::new_at_fontset_generation(
@@ -4045,17 +4091,36 @@ impl FontMetricsService {
         attrs: AttrsOwned,
         font_size: f32,
     ) -> Vec<ShapedGlyph> {
-        let key = (metrics_key, text.to_string());
+        self.shape_run_with_attrs_and_direction(
+            text,
+            metrics_key,
+            attrs,
+            font_size,
+            crate::text_shaper::TextShapeDirection::Auto,
+        )
+    }
+
+    fn shape_run_with_attrs_and_direction(
+        &mut self,
+        text: &str,
+        metrics_key: MetricsCacheKey,
+        attrs: AttrsOwned,
+        font_size: f32,
+        direction: crate::text_shaper::TextShapeDirection,
+    ) -> Vec<ShapedGlyph> {
+        let key = (metrics_key, direction, text.to_string());
         if let Some(cached) = self.shaped_run_cache.get(&key) {
             return cached.clone();
         }
         self.n_shape_calls += 1;
+        let shaped_size = self.clamp_logical_font_px(font_size);
         let mut glyphs = self.shaper.shape_run(
             &mut self.font_system,
             text,
             &attrs.as_attrs(),
-            font_size.max(1.0),
-            font_size.max(1.0) * 1.3,
+            shaped_size,
+            shaped_size * 1.3,
+            direction,
         );
         let mut policies = HashMap::default();
         for glyph in &glyphs {
@@ -5592,7 +5657,7 @@ impl FontMetricsService {
                     // identity here, immediately, in the same generation
                     // that shaped it — the conversion the ShapedGlyph docs
                     // require before any glyph id reaches rasterization.
-                    let font = match selected_font {
+                    let mut font = match selected_font {
                         Some((fontdb_id, font)) if fontdb_id == shaped_glyph.font_id => {
                             font.clone()
                         }
@@ -5603,6 +5668,7 @@ impl FontMetricsService {
                             None => return (None, Vec::new()),
                         },
                     };
+                    font.pixel_size = self.clamp_logical_font_px(font.pixel_size);
                     let id = font.id;
                     by_fontdb.insert(shaped_glyph.font_id, id);
                     if !fonts.iter().any(|f| f.id == id) {

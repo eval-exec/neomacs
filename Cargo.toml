@@ -343,6 +343,7 @@ tiny-skia = "0.12"
 svgtypes = "0.16.1"
 simplecss = "0.2.2"
 cosmic-text = "0.18.2"
+unicode-bidi = "0.3.18"
 # >=0.2.9 required: 0.2.7 rebuilt the TrueType hinting instance for every
 # rasterized glyph (dfrg/swash#114 -- default-weight variation coords made the
 # hinting-cache key never match, ~7.7% of our redisplay CPU); 0.2.8 fixed that
