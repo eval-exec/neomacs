@@ -9695,28 +9695,35 @@ impl crate::emacs_core::eval::Context {
         // so normalize to the owning root frame as the single source of truth.
         let target_fid = frame_id.or_else(|| self.frames.selected_frame().map(|f| f.id));
         let root_fid = target_fid.and_then(|fid| self.frames.root_frame_id(fid));
-        let restored_frame = root_fid.and_then(|fid| {
-            let frame = self.frames.get_mut(fid)?;
-            if frame.pointer_visibility != FramePointerVisibility::Visible {
-                frame.pointer_visibility = FramePointerVisibility::Visible;
-                frame.effective_window_system().is_some().then_some(fid)
-            } else {
-                None
-            }
+        let needs_restore = root_fid.and_then(|fid| {
+            let frame = self.frames.get(fid)?;
+            (frame.pointer_visibility != FramePointerVisibility::Visible)
+                .then(|| (fid, frame.effective_window_system().is_some()))
         });
-        if let Some(fid) = restored_frame
-            && let Err(error) = self.frame_host(
-                crate::emacs_core::eval::frame_host::FrameHostRequest::PointerVisible {
-                    frame: fid.0,
-                    visible: true,
-                },
-            )
-        {
-            tracing::debug!(
-                frame = fid.0,
-                ?error,
-                "display host refused restoring pointer visibility on mouse move"
-            );
+        if let Some((fid, is_gui)) = needs_restore {
+            let accepted = if is_gui {
+                match self.frame_host(
+                    crate::emacs_core::eval::frame_host::FrameHostRequest::PointerVisible {
+                        frame: fid.0,
+                        visible: true,
+                    },
+                ) {
+                    Ok(_) => true,
+                    Err(error) => {
+                        tracing::debug!(
+                            frame = fid.0,
+                            ?error,
+                            "display host refused restoring pointer visibility on mouse move; will retry"
+                        );
+                        false
+                    }
+                }
+            } else {
+                true
+            };
+            if accepted && let Some(frame) = self.frames.get_mut(fid) {
+                frame.pointer_visibility = FramePointerVisibility::Visible;
+            }
         }
         self.record_mouse_pixel_position(frame_id, x, y);
         self.queue_mouse_help_echo_update(frame_id, x, y);
