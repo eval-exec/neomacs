@@ -117,3 +117,82 @@ fn oracle_mode_name_default_value_is_nil() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `lisp/x-dnd.el:625` adds `x-dnd-after-move-frame` to
+/// `move-frame-functions`.  `lisp/loadup.el:304-309` loads `x-dnd` on an
+/// X build, including batch `-Q`.
+#[test]
+fn oracle_move_frame_functions_includes_x_dnd_after_move_frame() {
+    let form = r#"move-frame-functions"#;
+    let expect = expect_test::expect![[r#""OK (x-dnd-after-move-frame)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1473` defines `icon-map-list` as
+/// `'(x-gtk-stock-map)`.  The X build loads that file from
+/// `lisp/loadup.el:304-309`.
+#[test]
+fn oracle_icon_map_list_defaults_to_x_gtk_stock_map() {
+    let form = r#"(list (boundp 'icon-map-list)
+      (and (boundp 'icon-map-list) icon-map-list))"#;
+    let expect = expect_test::expect![[r#""OK (t (x-gtk-stock-map))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/xfns.c:10498` provides `x`, `:10539-10540` provides
+/// `x-toolkit` and `gtk` on a GTK build, and `:10553` provides `cairo`.
+#[test]
+fn oracle_batch_featurep_reports_gtk_cairo_x_and_x_toolkit() {
+    let form = r#"(list (featurep 'gtk) (featurep 'cairo) (featurep 'x) (featurep 'x-toolkit))"#;
+    let expect = expect_test::expect![[r#""OK (t t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/vc/vc-hooks.el:1015` adds `vc-refresh-state` to
+/// `find-file-hook`, and `lisp/epa-hook.el:114` adds
+/// `epa-file-find-file-hook` while Auto Encryption mode is on.
+#[test]
+fn oracle_find_file_hook_defaults() {
+    let form = r#"find-file-hook"#;
+    let expect = expect_test::expect![[r#""OK (vc-refresh-state epa-file-find-file-hook)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `internal-subr-documentation` (`src/doc.c:392-393`) returns the
+/// DOC-file offset of a C primitive as a fixnum.  `function-documentation`
+/// (`lisp/simple.el:2762-2765`) returns that raw offset.
+#[test]
+fn oracle_function_documentation_car_is_fixnum_doc_offset() {
+    let form = r#"(integerp (function-documentation 'car))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/loadup.el:304-309` loads `x-dnd` and `term/x-win` on an X
+/// build.  Those files provide `x-dnd` (`lisp/x-dnd.el:1743`) and
+/// `x-win` / `term/x-win` (`lisp/term/x-win.el:1656-1657`).
+#[test]
+fn oracle_x_win_and_x_dnd_are_provided_at_startup() {
+    let form = r#"(list (featurep 'x-win) (featurep 'x-dnd) (featurep 'term/x-win))"#;
+    let expect = expect_test::expect![[r#""OK (t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/term/x-win.el:1375` binds `[drag-n-drop]` in
+/// `special-event-map` to `x-dnd-handle-drag-n-drop-event`.
+#[test]
+fn oracle_special_event_map_binds_drag_n_drop() {
+    let form = r#"(lookup-key special-event-map [drag-n-drop])"#;
+    let expect = expect_test::expect![[r#""OK x-dnd-handle-drag-n-drop-event""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/keyboard.c:14562-14565` binds `[iconify-frame]` and
+/// `[make-frame-visible]` in `special-event-map` to `ignore`.
+#[test]
+fn oracle_special_event_map_binds_iconify_and_make_frame_visible() {
+    let form = r#"(list (lookup-key special-event-map [iconify-frame])
+      (lookup-key special-event-map [make-frame-visible]))"#;
+    let expect = expect_test::expect![[r#""OK (ignore ignore)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
