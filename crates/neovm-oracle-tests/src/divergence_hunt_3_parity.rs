@@ -656,3 +656,80 @@ fn oracle_x_dnd_handle_offix_is_fbound_at_startup() {
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// --- Round 9 Cases (65–72) ---
+
+/// GNU `lisp/x-dnd.el:156` defaults `x-dnd-copy-types` to
+/// `("chromium/x-renderer-taint")`.  `lisp/loadup.el:304-309` loads
+/// `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_copy_types_defaults_to_chromium_taint() {
+    let form = r#"(list (boundp 'x-dnd-copy-types)
+      (and (boundp 'x-dnd-copy-types) x-dnd-copy-types))"#;
+    let expect = expect_test::expect![[r#""OK (t (\"chromium/x-renderer-taint\"))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:774` defines `x-dnd-click-count` as nil.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_click_count_defaults_to_nil() {
+    let form = r#"(list (boundp 'x-dnd-click-count)
+      (and (boundp 'x-dnd-click-count) x-dnd-click-count))"#;
+    let expect = expect_test::expect![[r#""OK (t nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:1117-1126` maps nine Motif DND message types.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_motif_message_types_has_nine_entries() {
+    let form = r#"(and (boundp 'x-dnd-motif-message-types) (length x-dnd-motif-message-types))"#;
+    let expect = expect_test::expect![[r#""OK 9""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:329` defines `x-dnd-handle-moz-url`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_moz_url_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-moz-url)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:346` defines `x-dnd-insert-utf8-text`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_insert_utf8_text_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-insert-utf8-text)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:376` defines `x-dnd-handle-file-name`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_handle_file_name_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-handle-file-name)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:259` defines `x-dnd-forget-drop`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_forget_drop_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-forget-drop)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/x-dnd.el:278` defines `x-dnd-maybe-call-test-function`.
+/// `lisp/loadup.el:304-309` loads `x-dnd` on an X build.
+#[test]
+fn oracle_x_dnd_maybe_call_test_function_is_fbound_at_startup() {
+    let form = r#"(fboundp 'x-dnd-maybe-call-test-function)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
