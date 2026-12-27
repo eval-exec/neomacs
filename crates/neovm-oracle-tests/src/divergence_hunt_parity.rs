@@ -310,14 +310,22 @@ fn oracle_insert_file_contents_replace_lists_buffer_windows() {
 #[cfg(target_os = "linux")]
 #[test]
 fn oracle_rename_file_cross_device_directory_calls_copy_and_delete() {
+    use std::os::unix::fs::MetadataExt;
+
+    let (Ok(tmp_meta), Ok(shm_meta)) = (std::fs::metadata("/tmp"), std::fs::metadata("/dev/shm"))
+    else {
+        return;
+    };
+    if tmp_meta.dev() == shm_meta.dev() {
+        return;
+    }
+
     let form = r#"(let* ((temporary-file-directory "/tmp")
        (src (make-temp-file "rfsrc" t))
        (dst (format "/dev/shm/rfdst-%d" (emacs-pid)))
        calls)
   (unwind-protect
-      (if (equal (file-attribute-device-number (file-attributes src))
-                 (file-attribute-device-number (file-attributes "/dev/shm")))
-          'inconclusive-same-filesystem
+      (progn
         (advice-add 'copy-directory :before
                     (lambda (&rest _) (push 'copy calls)))
         (advice-add 'delete-directory :before

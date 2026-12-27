@@ -165,7 +165,7 @@ fn message_dolog(
     ctx: &mut super::eval::Context,
     msg: &neovm_value::heap_types::LispString,
     termination: MessageLogTermination,
-) {
+) -> Result<(), Flow> {
     // GNU reads the DEFVAR_LISP `message-log-max` and `messages-buffer-name`;
     // `message` runs on ordinary command output, so the by-name spellings
     // re-interned both at every message.
@@ -174,7 +174,7 @@ fn message_dolog(
     // GNU: check message-log-max; if nil, don't log
     let log_max = ctx.visible_variable_value_or_nil_by_id(MESSAGE_LOG_MAX.id());
     if log_max.is_nil() {
-        return;
+        return Ok(());
     }
 
     // GNU's `message3` passes the message to `message_dolog` as raw bytes
@@ -217,20 +217,27 @@ fn message_dolog(
     if matches!(creation, MessagesBufferCreation::NewlyCreated(_)) {
         let mode_sym = neovm_value::intern::intern("messages-buffer-mode");
         if ctx.obarray().fboundp_id(mode_sym) {
-            // GNU `message_dolog` (`src/xdisp.c:12334, 12441`) preserves
-            // `deactivate-mark` across `*Messages*` setup and logging.
+            // GNU `message_dolog` (`src/xdisp.c:12334, 12347, 12441`) preserves
+            // `deactivate-mark` and `oldbuf` even if `messages-buffer-mode`
+            // signals an error or throws, while letting that exit propagate.
             let old_deactivate_mark = ctx.visible_variable_value_or_nil("deactivate-mark");
             let root_scope = ctx.save_specpdl_roots();
             if old_deactivate_mark.is_heap_object() {
                 ctx.push_specpdl_root(old_deactivate_mark);
             }
-            let _ = ctx.apply(Value::from_sym_id(mode_sym), vec![]);
+            let mode_result = ctx.apply(Value::from_sym_id(mode_sym), vec![]);
             ctx.restore_specpdl_roots(root_scope);
             let _ = ctx.set_internal_after_watchers(
                 neovm_value::intern::intern("deactivate-mark"),
                 old_deactivate_mark,
                 neovm_value::symbol::SetInternalBind::Unbind,
             );
+            if let Err(flow) = mode_result {
+                if let Some(old) = old_buf {
+                    ctx.restore_current_buffer_if_live(old);
+                }
+                return Err(flow);
+            }
             let _ = ctx.set_current_buffer_unrecorded(buf_id);
         }
     }
@@ -256,7 +263,7 @@ fn message_dolog(
         if let Some(old) = old_buf {
             ctx.restore_current_buffer_if_live(old);
         }
-        return;
+        return Ok(());
     };
     // Logging is a continuation of `message`, which already decided the
     // *Messages* buffer. Each storage edit seals that skip inside the buffer
@@ -365,6 +372,7 @@ fn message_dolog(
         ctx.restore_current_buffer_if_live(old);
     }
     ctx.set_message_log_need_newline(termination == MessageLogTermination::Fragment);
+    Ok(())
 }
 
 impl super::eval::Context {
@@ -375,7 +383,7 @@ impl super::eval::Context {
     /// and other native subsystems use it for diagnostics that belong in
     /// `*Messages*`, but must not become the current echo-area message.
     pub fn add_to_log(&mut self, message: &str) {
-        message_dolog(
+        let _ = message_dolog(
             self,
             &neovm_value::heap_types::LispString::from_utf8(message),
             MessageLogTermination::Line,
@@ -390,7 +398,7 @@ impl super::eval::Context {
     /// for callers that already hold the Lisp string (a printed error datum
     /// can carry raw bytes a `&str` conversion would drop).
     pub fn add_to_log_lisp_string(&mut self, message: &neovm_value::heap_types::LispString) {
-        message_dolog(self, message, MessageLogTermination::Line);
+        let _ = message_dolog(self, message, MessageLogTermination::Line);
     }
 
     /// Append printer output to `*Messages*` without terminating its line.
@@ -398,7 +406,7 @@ impl super::eval::Context {
     /// is the interactive echo area.
     #[doc(hidden)]
     pub fn append_to_log_fragment(&mut self, message: &neovm_value::heap_types::LispString) {
-        message_dolog(self, message, MessageLogTermination::Fragment);
+        let _ = message_dolog(self, message, MessageLogTermination::Fragment);
     }
 }
 
@@ -626,7 +634,7 @@ pub fn builtin_message(ctx: &mut super::eval::Context, args: &[Value]) -> EvalRe
     let side_effects = (|| {
         // GNU xdisp.c `message3` logs to *Messages* (`log_message`) FIRST and
         // unconditionally (independent of `inhibit-message`).
-        message_dolog(ctx, &msg, MessageLogTermination::Line);
+        message_dolog(ctx, &msg, MessageLogTermination::Line)?;
         tracing::info!(msg = %neovm_value::emacs_char::to_utf8_lossy(msg.as_bytes()));
         display_message_nolog(ctx, formatted)
     })();
@@ -645,7 +653,7 @@ fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalR
         ctx,
         &neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
         MessageLogTermination::FlushPendingFragment,
-    );
+    )?;
     let cleared = ctx.clear_echo_area_message()?;
     match message_output_target(ctx) {
         MessageOutputTarget::EchoArea => {

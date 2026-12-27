@@ -4712,11 +4712,16 @@ impl ReplaceWindowPoints {
                 let Some(fid) = eval.frame_manager().find_window_frame_id(wid) else {
                     continue;
                 };
-                if let Some(frame) = eval.frame_manager_mut().get_mut(fid)
+                let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+                if let Some(frame) = frames.get_mut(fid)
                     && let Some(win) = frame.find_window_mut(wid)
                     && win.buffer_id() == Some(edited_buf)
                 {
-                    win.set_point(neovm_edit::buffer::LispCharPos1::new(new_pos));
+                    neovm_eval::emacs_core::eval::data::window_markers::set_window_point_with_marker(
+                        &mut buffers,
+                        win,
+                        neovm_edit::buffer::LispCharPos1::new(new_pos),
+                    );
                 }
             }
         }
