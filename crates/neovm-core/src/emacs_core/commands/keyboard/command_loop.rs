@@ -898,7 +898,7 @@ impl CommandLoopHost for Context {
             // Re-resolve `this-command` after `pre-command-hook` so any
             // hook mutation (including clearing it to nil) takes effect
             // before undo boundary handling and execution (`src/keyboard.c:1512-1546`).
-            let effective_cmd = self
+            let pre_boundary_cmd = self
                 .eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
                 .unwrap_or(remapped);
 
@@ -906,7 +906,9 @@ impl CommandLoopHost for Context {
             // `undefined` directly without adding an undo boundary; otherwise
             // call `undo-auto--add-boundary` (propagating errors) and record
             // the pre-command undo point before `command-execute`.
-            if !effective_cmd.is_nil() {
+            let dispatch_cmd = if pre_boundary_cmd.is_nil() {
+                Value::NIL
+            } else {
                 if self.should_invoke_preloaded_lisp(CommandLoopSymbol::UndoAutoAddBoundary.id()) {
                     self.apply(
                         Value::from_sym_id(CommandLoopSymbol::UndoAutoAddBoundary.id()),
@@ -919,7 +921,11 @@ impl CommandLoopHost for Context {
                         .buffers
                         .record_undo_point_before_command(current_id);
                 }
-            }
+                // Re-read `this-command` after `undo-auto--add-boundary` in
+                // case the helper mutated it (`src/keyboard.c:1545`).
+                self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
+                    .unwrap_or(pre_boundary_cmd)
+            };
 
             // GNU `keyboard.c:1477-1486` snapshots prev-buffer/modiff and
             // `last_point_position = PT` here, then resets
@@ -939,7 +945,7 @@ impl CommandLoopHost for Context {
                 .as_ref()
                 .map(UserCommandObservation::begin_execution);
             input_measurement.start(|frame| self.input_latency_viewport(frame));
-            let exec_result = self.dispatch_command_in_loop(effective_cmd);
+            let exec_result = self.dispatch_command_in_loop(dispatch_cmd);
             if let (Some(observation), Some(start)) =
                 (command_observation.as_mut(), command_execution_start)
             {
@@ -981,10 +987,30 @@ impl CommandLoopHost for Context {
             self.echo_area_resize_exact_pending =
                 self.current_message().is_some() && self.active_minibuffer_window_id().is_none();
 
+            // GNU updates the command-history variables after
+            // post-command-hook and BEFORE `deactivate-mark`
+            // (`src/keyboard.c:1579-1582`), so a signal from
+            // `deactivate-mark` preserves `last-command` /
+            // `real-last-command` / `last-repeatable-command`.
+            let kb = self.current_kboard();
+            if let Ok(this_cmd) = self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id()) {
+                self.kset(kb, KeyboardVariable::LastCommand, this_cmd);
+            }
+            let real_this = self
+                .eval_symbol_by_id(CommandLoopSymbol::RealThisCommand.id())
+                .unwrap_or(Value::NIL);
+            self.kset(kb, KeyboardVariable::RealLastCommand, real_this);
+            let last_event = self
+                .eval_symbol_by_id(CommandLoopSymbol::LastCommandEvent.id())
+                .unwrap_or(Value::NIL);
+            if !last_event.is_cons() {
+                self.kset(kb, KeyboardVariable::LastRepeatableCommand, real_this);
+            }
+
             // GNU runs the deactivate-mark / select-active-regions block
-            // strictly AFTER post-command-hook: keyboard.c:1597-1648, with
-            // `call0 (Qdeactivate_mark)` at 1611 (propagating any error to
-            // `command_loop_2`).
+            // strictly AFTER post-command-hook and command-history updates:
+            // keyboard.c:1597-1648, with `call0 (Qdeactivate_mark)` at 1611
+            // (propagating any error to `command_loop_2`).
             self.update_active_region_selection_after_command()?;
 
             // GNU `keyboard.c:1650-1671` finalize block: adjust point out of
@@ -1022,31 +1048,6 @@ impl CommandLoopHost for Context {
                     // Re-align the selected window with the adjusted point.
                     sync_current_buffer_to_selected_window(self);
                 }
-            }
-
-            // GNU updates the command-history variables after
-            // post-command-hook (`keyboard.c`: kset_last_command and
-            // kset_real_last_command near the bottom of command_loop_1).
-            // Undo uses `last-command` to decide whether a following undo
-            // continues the same undo chain or starts a redo.
-            // They are the current keyboard's (`kset_* (current_kboard, ...)`,
-            // `src/keyboard.c:1579-1582`).
-            let kb = self.current_kboard();
-            if let Ok(this_cmd) = self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id()) {
-                self.kset(kb, KeyboardVariable::LastCommand, this_cmd);
-            }
-            let real_this = self
-                .eval_symbol_by_id(CommandLoopSymbol::RealThisCommand.id())
-                .unwrap_or(Value::NIL);
-            self.kset(kb, KeyboardVariable::RealLastCommand, real_this);
-
-            // GNU records the real command as last-repeatable-command for
-            // ordinary key events.
-            let last_event = self
-                .eval_symbol_by_id(CommandLoopSymbol::LastCommandEvent.id())
-                .unwrap_or(Value::NIL);
-            if !last_event.is_cons() {
-                self.kset(kb, KeyboardVariable::LastRepeatableCommand, real_this);
             }
 
             // Reset this-original-command for the next iteration so

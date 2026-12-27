@@ -5480,12 +5480,11 @@ pub fn maybe_syntax_propertize_for_scan_with_scope<H: TextHost, G>(
         Value::from_sym_id(internal_syntax_propertize_sym()),
         &[Value::fixnum(clamped_target)],
     )?;
-    let Some((after_modiff, zv_after)) = eval.buffers().current_buffer().map(|buf| {
-        (
-            buf.chars_modified_tick(),
-            buf.accessible_char_region().end_lisp().as_i64(),
-        )
-    }) else {
+    let Some(after_modiff) = eval
+        .buffers()
+        .current_buffer()
+        .map(|buf| buf.chars_modified_tick())
+    else {
         return Ok(Value::NIL);
     };
     if after_modiff != before_modiff {
@@ -5499,7 +5498,10 @@ pub fn maybe_syntax_propertize_for_scan_with_scope<H: TextHost, G>(
     let done_after = syntax_propertize_done_value(eval)
         .unwrap_or(Value::fixnum(-1))
         .as_fixnum();
-    if done_after.is_some_and(|done| done < clamped_target && done < zv_after) {
+    // GNU `parse_sexp_propertize` (`src/syntax.c:482, 491-494`) compares
+    // against the pre-call `zv`, so narrowing inside the callback cannot mask
+    // a stuck `syntax-propertize--done`.
+    if done_after.is_some_and(|done| done < clamped_target && done < zv) {
         return Err(signal(
             "error",
             vec![Value::string(
@@ -6330,6 +6332,9 @@ pub fn resolve_backward_comment_lossage_from_start(
 ) -> Option<EmacsBytePos> {
     let begv = buf.accessible_char_region().start_lisp().as_i64();
     let to = lossage.comment_end_lisp;
+    if begv >= to {
+        return None;
+    }
     let mut defun_start = match defun_start_lisp {
         Some(boc) => boc.clamp(begv, to),
         None => to,
