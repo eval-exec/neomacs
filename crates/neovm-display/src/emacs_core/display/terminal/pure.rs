@@ -783,6 +783,7 @@ pub fn reset_terminal_runtime() {
         terminal.output_method = TerminalOutputMethod::Initial;
         terminal.runtime = TerminalRuntime::inactive();
         terminal.window_system = None;
+        terminal.display_identity = None;
     });
 }
 
