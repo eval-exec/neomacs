@@ -160,3 +160,65 @@ fn oracle_macos_move_file_to_trash_on_a_temporary_volume() {
         ]],
     );
 }
+
+/// `src/emacs.c:2052-2078`: an interactive start goes to the home directory
+/// when standard input is not a terminal and no `--chdir`, `-nw` or batch
+/// option is given.  The directory comes from the user database: `HOME` is
+/// different here, and GNU does not see it that early.
+#[test]
+fn oracle_macos_start_without_a_terminal_begins_in_the_home_directory() {
+    assert_oracle_parity_expect(
+        r#"(let* ((dir (file-name-as-directory
+                         (file-truename (make-temp-file "nvh" t))))
+                  (default-directory dir)
+                  (report (concat dir "report"))
+                  (editor (expand-file-name invocation-name invocation-directory))
+                  (homes (list (file-truename (concat "~" (user-real-login-name) "/"))))
+                  (daemon (concat "--fg-daemon="
+                                  (file-name-nondirectory (directory-file-name dir))))
+                  (probe (prin1-to-string
+                          `(progn
+                             (write-region
+                              (prin1-to-string
+                               (list default-directory
+                                     command-line-default-directory
+                                     (with-current-buffer "*scratch*"
+                                       default-directory)))
+                              nil ,report nil 'silent)
+                             (kill-emacs))))
+                  (place (lambda (name)
+                           (let ((name (file-truename name)))
+                             (cond ((member name homes) 'home)
+                                   ((equal name dir) 'inherited)
+                                   (t (file-relative-name name dir))))))
+                  (start (lambda (terminal &rest options)
+                           (ignore-errors (delete-file report))
+                           (let ((args (append '("-Q") options (list "--eval" probe))))
+                             (if terminal
+                                 (let ((process (make-process
+                                                 :name "nvh" :buffer nil
+                                                 :command (cons editor args)
+                                                 :connection-type 'pty)))
+                                   (with-timeout (30 (delete-process process))
+                                     (while (process-live-p process)
+                                       (accept-process-output process 0.05))))
+                               (apply #'call-process editor nil nil nil args)))
+                           (and (file-exists-p report)
+                                (mapcar place
+                                        (with-temp-buffer
+                                          (insert-file-contents report)
+                                          (read (current-buffer))))))))
+             (make-directory "sub")
+             (unwind-protect
+                 (list (equal (file-truename "~/") (car homes))
+                       (funcall start nil daemon)
+                       (funcall start t daemon)
+                       (funcall start nil daemon "--chdir" (concat dir "sub"))
+                       (funcall start nil daemon "-nw")
+                       (funcall start nil "--batch"))
+               (delete-directory dir t)))"#,
+        expect![[
+            r#""OK (nil (home home home) (inherited inherited inherited) (\"sub/\" \"sub/\" \"sub/\") (inherited inherited inherited) (inherited inherited inherited))""#
+        ]],
+    );
+}

@@ -92,6 +92,32 @@ pub fn lookup_user_name(_uid: u32) -> Option<String> {
     None
 }
 
+/// Thread-safe `getpwuid_r` lookup returning `pw_dir`, the home directory in
+/// the user database, whatever `HOME` says.
+#[cfg(all(unix, not(miri)))]
+pub fn lookup_user_home(uid: u32) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
+    // SAFETY: as for `lookup_user_name`, with `pw_dir` in place of `pw_name`.
+    unsafe {
+        retry_erange_lookup::<libc::passwd, std::path::PathBuf>(
+            |entry, buf, len, result| libc::getpwuid_r(uid as libc::uid_t, entry, buf, len, result),
+            |pwd| {
+                if pwd.pw_dir.is_null() {
+                    return None;
+                }
+                let dir = CStr::from_ptr(pwd.pw_dir).to_bytes();
+                (!dir.is_empty()).then(|| std::ffi::OsStr::from_bytes(dir).into())
+            },
+        )
+    }
+}
+
+#[cfg(any(not(unix), miri))]
+pub fn lookup_user_home(_uid: u32) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Thread-safe `getgrgid_r` lookup returning `gr_name` as a UTF-8 lossy
 /// `String`.
 ///

@@ -339,6 +339,9 @@ pub(crate) struct StartupOptions {
     explicit_display: Option<String>,
     terminal_device: Option<String>,
     noninteractive: bool,
+    start_directory: platform_startup::StartDirectory,
+    /// The current directory before `--chdir`, GNU's `original_pwd`.
+    launch_directory: Option<PathBuf>,
     daemon: Option<daemon::Options>,
     temacs_mode: Option<LoadupDumpMode>,
     dump_file_override: Option<PathBuf>,
@@ -655,6 +658,8 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
     let mut explicit_display = None;
     let mut terminal_device = None;
     let mut noninteractive = false;
+    let mut start_directory = platform_startup::StartDirectory::PlatformDefault;
+    let launch_directory = std::env::current_dir().ok();
     let mut script_rewritten = false;
     let mut daemon = None;
     let mut temacs_mode = None;
@@ -720,6 +725,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
                 if let Err(e) = std::env::set_current_dir(&dir) {
                     return Err(format!("neomacs: Can't chdir to {dir}: {e}"));
                 }
+                start_directory = platform_startup::StartDirectory::Inherited;
                 continue;
             }
             ArgMatch::MissingValue => {
@@ -741,6 +747,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
             false,
         ) {
             ArgMatch::Bare => {
+                start_directory = platform_startup::StartDirectory::Inherited;
                 frontend = FrontendKind::Tty;
                 continue;
             }
@@ -749,6 +756,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         }
         match argmatch(&parsed, &mut idx, "-nw", Some("--no-windows"), 6, false) {
             ArgMatch::Bare => {
+                start_directory = platform_startup::StartDirectory::Inherited;
                 frontend = FrontendKind::Tty;
                 continue;
             }
@@ -902,6 +910,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         match argmatch(&parsed, &mut idx, "-t", Some("--terminal"), 4, true) {
             ArgMatch::Value(device) => {
                 frontend = FrontendKind::Tty;
+                start_directory = platform_startup::StartDirectory::Inherited;
                 terminal_device = Some(device);
                 continue;
             }
@@ -975,6 +984,9 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
     if daemon.is_some() {
         frontend = FrontendKind::Tty;
     }
+    if noninteractive {
+        start_directory = platform_startup::StartDirectory::Inherited;
+    }
     if frontend == FrontendKind::Tty {
         explicit_display = None;
         // A TTY/batch session never opens the X display: GNU -batch/-nw do
@@ -1029,6 +1041,8 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         explicit_display,
         terminal_device,
         noninteractive,
+        start_directory,
+        launch_directory,
         daemon,
         temacs_mode,
         dump_file_override,
@@ -7134,7 +7148,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // `parse_startup_options` emits no tracing events, so delaying init
     // past it costs no diagnostics.
     let invocation = daemon::Invocation::capture(&process_args);
-    let startup = parse_startup_options(std::env::args()).unwrap_or_else(|message| {
+    let mut startup = parse_startup_options(std::env::args()).unwrap_or_else(|message| {
         eprintln!("{message}");
         std::process::exit(1);
     });
@@ -7175,6 +7189,15 @@ pub unsafe fn run(mode: RuntimeMode) {
             eprintln!("neomacs: {error}");
             std::process::exit(1);
         });
+
+    // After `daemon::prepare`, so a re-executed command starts where the
+    // original one did.
+    if mode == RuntimeMode::FinalRun {
+        platform_startup::enter_start_directory(
+            startup.start_directory,
+            startup.dump_file_override.as_mut(),
+        );
+    }
 
     // Collapse after daemon::prepare so the post-fork serving process benefits;
     // the pre-fork parent would waste it. --help/--version already exited, so
@@ -8676,9 +8699,9 @@ fn invocation_name_from_argv0(argv0: Option<&str>) -> String {
 /// GNU `init_cmdargs` (src/emacs.c:518-549): `invocation-directory' is the
 /// directory part of argv[0] as invoked; a bare argv[0] (no directory)
 /// falls back to a PATH search; a relative directory is made absolute
-/// against the startup working directory.  Never canonicalized: the
-/// as-invoked path is the observable contract.
-fn invocation_directory_from_argv0(argv0: Option<&str>) -> PathBuf {
+/// against the directory the editor was launched from, before `--chdir`.
+/// Never canonicalized: the as-invoked path is the observable contract.
+fn invocation_directory_from_argv0(argv0: Option<&str>, launch_directory: &Path) -> PathBuf {
     let raw = argv0
         .map(PathBuf::from)
         .or_else(|| std::env::args_os().next().map(PathBuf::from))
@@ -8688,7 +8711,7 @@ fn invocation_directory_from_argv0(argv0: Option<&str>) -> PathBuf {
             if raw.is_absolute() {
                 Some(parent.to_path_buf())
             } else {
-                std::env::current_dir().ok().map(|cwd| cwd.join(parent))
+                Some(expand_directory(launch_directory, parent))
             }
         }
         // No directory component: search the PATH for the invoked name,
@@ -8705,6 +8728,22 @@ fn invocation_directory_from_argv0(argv0: Option<&str>) -> PathBuf {
         }
     };
     directory.unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// NAME relative to BASE without `.` and `..`, resolved by name only, like
+/// `expand-file-name`.
+fn expand_directory(base: &Path, name: &Path) -> PathBuf {
+    let mut expanded = base.to_path_buf();
+    for component in name.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                expanded.pop();
+            }
+            other => expanded.push(other),
+        }
+    }
+    expanded
 }
 
 /// GNU starts even a graphical session with only its initial terminal frame.
@@ -8786,7 +8825,13 @@ fn configure_gnu_startup_state(eval: &mut Context, frame_id: FrameId, startup: &
         .collect::<Vec<_>>();
     let argv0 = argv_strings.first().map(String::as_str);
     let invocation_name = invocation_name_from_argv0(argv0);
-    let invocation_directory = ensure_dir_string(&invocation_directory_from_argv0(argv0));
+    let invocation_directory = ensure_dir_string(&invocation_directory_from_argv0(
+        argv0,
+        startup
+            .launch_directory
+            .as_deref()
+            .unwrap_or(Path::new("/")),
+    ));
 
     eval.set_variable("command-line-args", Value::list(argv));
     eval.set_variable("command-line-args-left", Value::list(argv_left));

@@ -105,9 +105,8 @@ fn daemon_report(options: &str) -> String {
     )
 }
 
-/// The form passes `--chdir` because GNU otherwise starts in the home
-/// directory when standard input is not a terminal (`src/emacs.c:2050-2078`),
-/// a separate rule that Neomacs does not have.
+/// The form passes `--chdir` because the daemon otherwise starts in the home
+/// directory (`macos_startup_surface` tests that rule).
 #[test]
 fn oracle_macos_background_daemon_starts_and_detaches() {
     assert_oracle_parity_expect(
