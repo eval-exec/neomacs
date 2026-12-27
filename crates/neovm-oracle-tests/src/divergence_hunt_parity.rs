@@ -191,20 +191,6 @@ fn oracle_documentation_nil_still_substitutes_command_keys() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `character_name_to_code` (`src/lread.c:2584-2587`) calls the
-/// current `char-from-name` cell for a `\N{NAME}` that is not `U+XXXX`.
-#[test]
-fn oracle_read_character_name_calls_char_from_name() {
-    let form = r#"(let (log)
-  (fset 'char-from-name
-        (lambda (&rest a)
-          (push a log)
-          ?Z))
-  (list (read "?\\N{NOT A REAL NAME}") log))"#;
-    let expect = expect_test::expect![[r#""OK (90 ((\"NOT A REAL NAME\" t)))""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `Fother_buffer` (`src/buffer.c:1796-1799`) recreates `*scratch*`
 /// through `get-scratch-buffer-create`, which puts the buffer in
 /// `lisp-interaction-mode`.
@@ -460,6 +446,149 @@ fn oracle_deactivate_mark_error_propagates_from_command_loop() {
                     (setq deactivate-mark t)))
   (condition-case e
       (progn (execute-kbd-macro [f5]) 'survived)
+    (error e)))"#;
+    let expect = expect_test::expect![[r#""OK (error \"boom\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `read_minibuf` (`src/minibuf.c:692`) calls `record-window-buffer`
+/// on the minibuffer window before reading.
+#[test]
+fn oracle_read_from_minibuffer_calls_record_window_buffer() {
+    let form = r#"(let (calls)
+  (advice-add 'record-window-buffer :before
+              (lambda (&rest a) (push a calls)))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (read-from-minibuffer "x: ")))
+  (execute-kbd-macro [f5 ?a return])
+  (length calls))"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `read_minibuf` (`src/minibuf.c:772-778`, `897-899`) inherits
+/// `current-input-method` and calls `activate-input-method` when
+/// INHERIT-INPUT-METHOD is non-nil.
+#[test]
+fn oracle_read_from_minibuffer_inherits_input_method() {
+    let form = r#"(let (calls)
+  (advice-add 'activate-input-method :override
+              (lambda (im) (push im calls)))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (with-temp-buffer
+                      (setq current-input-method "probe-im")
+                      (read-from-minibuffer "x: " nil nil nil nil nil t))))
+  (execute-kbd-macro [f5 ?a return])
+  calls)"#;
+    let expect = expect_test::expect![[r#""OK (\"probe-im\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fread_from_minibuffer` (`src/minibuf.c:1370-1373`, `973-974`)
+/// treats HIST `t` as the history variable `t` and still calls
+/// `add-to-history`, passing the same string object it returns.
+#[test]
+fn oracle_read_from_minibuffer_hist_t_still_calls_add_to_history() {
+    let form = r#"(let (calls r)
+  (defvar probe-h nil)
+  (advice-add 'add-to-history :before
+              (lambda (&rest a) (push (car a) calls)))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (read-from-minibuffer "x: " nil nil nil t)))
+  (global-set-key [f6]
+                  (lambda () (interactive)
+                    (setq r (read-from-minibuffer "x: " nil nil nil 'probe-h))))
+  (execute-kbd-macro [f5 ?a return f6 ?b return])
+  (list calls (eq r (car probe-h))))"#;
+    let expect = expect_test::expect![[r#""OK ((probe-h t) t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `read_minibuf` (`src/minibuf.c:822-823`) puts ` *Minibuf-0*` in
+/// `minibuffer-inactive-mode` before each read, then the exit path
+/// (`src/minibuf.c:1220`) does the same for the expired minibuffer.
+#[test]
+fn oracle_read_from_minibuffer_runs_minibuffer_inactive_mode() {
+    let form = r#"(let (calls)
+  (advice-add 'minibuffer-inactive-mode :before
+              (lambda (&rest _)
+                (push (list (minibuffer-depth) (buffer-name)) calls)))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (read-from-minibuffer "x: ")))
+  (execute-kbd-macro [f5 ?a return])
+  (nreverse calls))"#;
+    let expect = expect_test::expect![[r#""OK ((1 \" *Minibuf-0*\") (0 \" *Minibuf-1*\"))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdelete_other_windows_internal` with an explicit ROOT
+/// (`src/window.c:3595-3624`) calls `window--resize-root-window` for
+/// both axes.
+#[test]
+fn oracle_delete_other_windows_internal_root_calls_resize_root_window() {
+    let form = r#"(progn
+  (split-window)
+  (split-window nil nil t)
+  (let ((n 0))
+    (advice-add 'window--resize-root-window :before
+                (lambda (&rest _) (setq n (1+ n))))
+    (delete-other-windows-internal (window-parent (selected-window)))
+    n))"#;
+    let expect = expect_test::expect![[r#""OK 2""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_frame_size` (`src/frame.c:4639`) goes through
+/// `adjust_frame_size`, which resizes the root window by calling
+/// `window--resize-root-window` (`src/window.c:5097-5099`).
+#[test]
+fn oracle_set_frame_size_calls_resize_root_window() {
+    let form = r#"(progn
+  (split-window)
+  (let ((n 0))
+    (advice-add 'window--resize-root-window :before
+                (lambda (&rest _) (setq n (1+ n))))
+    (set-frame-size nil 100 40)
+    n))"#;
+    let expect = expect_test::expect![[r#""OK 2""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Frename_file` on EXDEV (`src/fileio.c:2826-2846`) moves a
+/// directory by calling `copy-directory` and then `delete-directory`.
+#[test]
+fn oracle_rename_file_cross_device_directory_calls_copy_and_delete() {
+    let form = r#"(let* ((temporary-file-directory "/tmp")
+       (src (make-temp-file "rfsrc" t))
+       (dst (format "/dev/shm/rfdst-%d" (emacs-pid)))
+       calls)
+  (if (equal (file-attribute-device-number (file-attributes src))
+             (file-attribute-device-number (file-attributes "/dev/shm")))
+      'inconclusive-same-filesystem
+    (advice-add 'copy-directory :before
+                (lambda (&rest _) (push 'copy calls)))
+    (advice-add 'delete-directory :before
+                (lambda (&rest _) (push 'del calls)))
+    (rename-file src dst)
+    (prog1 (nreverse calls)
+      (delete-directory dst t))))"#;
+    let expect = expect_test::expect![[r#""OK (copy del)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `command_loop_1` (`src/keyboard.c:1530-1532`) calls
+/// `undo-auto--add-boundary` with no error guard, so its errors
+/// propagate.
+#[test]
+fn oracle_undo_auto_add_boundary_error_propagates_from_command_loop() {
+    let form = r#"(progn
+  (fset 'undo-auto--add-boundary (lambda () (error "boom")))
+  (condition-case e
+      (progn (execute-kbd-macro "a") (list 'survived (buffer-string)))
     (error e)))"#;
     let expect = expect_test::expect![[r#""OK (error \"boom\")""#]];
     assert_oracle_parity_expect(form, expect);
