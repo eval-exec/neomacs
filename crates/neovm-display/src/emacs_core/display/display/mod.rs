@@ -3991,12 +3991,31 @@ pub fn builtin_x_window_property_attributes(args: &[Value]) -> EvalResult {
     Err(x_window_system_frame_error())
 }
 
+/// What GNU's NS build reports about the window server (`src/nsfns.m:1957-1982`).
+#[cfg(target_os = "macos")]
+mod ns_server {
+    pub(super) const VENDOR: &str = "Apple";
+
+    /// GNU always reports protocol 10.3; the release is the AppKit version.
+    pub(super) fn version() -> [i64; 3] {
+        // SAFETY: AppKit defines this constant and never changes it.
+        let app_kit = unsafe { objc2_app_kit::NSAppKitVersionNumber };
+        [10, 3, app_kit as i64]
+    }
+}
+
 /// Context-aware variant of `x-server-version`.
 #[doc(hidden)]
 pub fn builtin_x_server_version(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
+    #[cfg(target_os = "macos")]
+    if gui_x_query_target_eval(eval, "x-server-version", args)? {
+        return Ok(Value::list(
+            ns_server::version().map(Value::fixnum).to_vec(),
+        ));
+    }
     if gui_x_query_target_eval(eval, "x-server-version", &args)?
         && let Some(display) = gui_x_display_for_frame(eval, args.first())
     {
@@ -4021,6 +4040,12 @@ pub fn builtin_x_server_max_request_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
+    // GNU NS has no equivalent and returns nil (`src/nsfns.m:1944-1954`).
+    if cfg!(target_os = "macos")
+        && gui_x_query_target_eval(eval, "x-server-max-request-size", args)?
+    {
+        return Ok(Value::NIL);
+    }
     x_optional_display_query_error_eval(eval, "x-server-max-request-size", args)
 }
 
@@ -4075,7 +4100,7 @@ pub fn builtin_x_display_mm_height(
     args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-mm-height", &args)? {
-        return Ok(desktop::DesktopMmExtent::from_monitors(
+        return Ok(desktop::DesktopMmExtent::current(
             &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
         )
         .and_then(|extent| extent.height)
@@ -4091,7 +4116,7 @@ pub fn builtin_x_display_mm_width(
     args: &[Value],
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-mm-width", &args)? {
-        return Ok(desktop::DesktopMmExtent::from_monitors(
+        return Ok(desktop::DesktopMmExtent::current(
             &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
         )
         .and_then(|extent| extent.width)
@@ -4199,6 +4224,10 @@ pub fn builtin_x_server_vendor(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
+    #[cfg(target_os = "macos")]
+    if gui_x_query_target_eval(eval, "x-server-vendor", args)? {
+        return Ok(Value::string(ns_server::VENDOR));
+    }
     if gui_x_query_target_eval(eval, "x-server-vendor", &args)?
         && let Some(display) = gui_x_display_for_frame(eval, args.first())
     {

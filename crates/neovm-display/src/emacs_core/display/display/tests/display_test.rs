@@ -4974,6 +4974,34 @@ fn eval_x_display_mm_queries_accept_selected_gui_display() {
     }
 }
 
+/// GNU `src/nsfns.m:1944-1982`.
+#[cfg(target_os = "macos")]
+#[test]
+fn graphical_server_queries_describe_the_ns_window_server() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    assert!(builtin_x_server_vendor(&mut eval, &[]).is_err());
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+
+    for designator in [vec![], vec![Value::make_frame(frame_id.0)]] {
+        let vendor = builtin_x_server_vendor(&mut eval, &designator).unwrap();
+        assert_eq!(vendor.as_lisp_string().unwrap().as_bytes(), b"Apple");
+        let version = builtin_x_server_version(&mut eval, &designator).unwrap();
+        let version = neovm_value::value::list_to_vec(&version).unwrap();
+        assert_eq!(version[..2], [Value::fixnum(10), Value::fixnum(3)]);
+        // AppKit 1138 is macOS 10.7.
+        assert!(version[2].as_fixnum().unwrap() > 1138);
+        assert_eq!(
+            builtin_x_server_max_request_size(&mut eval, &designator).unwrap(),
+            Value::NIL
+        );
+    }
+}
+
 #[test]
 fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
     crate::test_utils::init_test_tracing();
@@ -5007,6 +5035,7 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
     );
 
     // Side-by-side monitors (same y = 0): widths sum, height takes max (GNU pgtkfns.c:2040-2105).
+    // GNU NS scales the desktop by the main display's density (nsfns.m:1994-2033).
     set_neomacs_monitor_info(vec![
         NeomacsMonitorInfo {
             x: 0,
@@ -5033,11 +5062,19 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
     ]);
     assert_eq!(
         builtin_x_display_mm_width(&mut eval, &[]).unwrap(),
-        Value::fixnum(527 + 597)
+        Value::fixnum(if cfg!(target_os = "macos") {
+            (1920 + 2560) * 527 / 1920
+        } else {
+            527 + 597
+        })
     );
     assert_eq!(
         builtin_x_display_mm_height(&mut eval, &[]).unwrap(),
-        Value::fixnum(336)
+        Value::fixnum(if cfg!(target_os = "macos") {
+            1440 * 296 / 1080
+        } else {
+            336
+        })
     );
 
     // Vertically stacked monitors (same x = 0): heights sum, width takes max.
@@ -5071,7 +5108,11 @@ fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
     );
     assert_eq!(
         builtin_x_display_mm_height(&mut eval, &[]).unwrap(),
-        Value::fixnum(296 + 215)
+        Value::fixnum(if cfg!(target_os = "macos") {
+            (1080 + 800) * 296 / 1080
+        } else {
+            296 + 215
+        })
     );
 
     // Unknown / zero physical dimensions must return nil rather than invent a DPI.
