@@ -6407,6 +6407,10 @@ impl crate::emacs_core::eval::Context {
                             return Err(err);
                         }
                     }
+                    // GNU's `Vquit_flag = Qnil` after `read_char` returns
+                    // (src/keyboard.c:11349) applies to the event read in the
+                    // help character's place.
+                    self.clear_quit_flag_after_read_key_sequence_event(&emacs_event);
                     if self.key_sequence_defers_selection_event(&emacs_event, options) {
                         // GNU `goto replay_key` drops the command keys the
                         // nested `read_char` published for it.

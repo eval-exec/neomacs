@@ -168,3 +168,20 @@ fn oracle_read_after_help_applies_the_input_method_before_the_space_test() {
     ]];
     assert_oracle_parity_expect(&form, expect);
 }
+
+/// `read-key-sequence` clears `quit-flag` after `read_char` returns
+/// (src/keyboard.c:11349), and with a help character that is the event
+/// read in its place.  `read-char` has no such step.
+#[test]
+fn oracle_read_key_sequence_clears_quit_flag_after_help() {
+    let form = with_help_form_show(
+        "(lambda () (setq quit-flag t))",
+        "(let ((inhibit-quit t) (help-form t))
+           (list (let ((unread-command-events (list help-char ?a))) (read-key-sequence nil))
+                 (prog1 quit-flag (setq quit-flag nil))
+                 (let ((unread-command-events (list help-char ?b))) (read-char))
+                 (prog1 quit-flag (setq quit-flag nil))))",
+    );
+    let expect = expect_test::expect![[r#""OK (\"a\" nil 98 t)""#]];
+    assert_oracle_parity_expect(&form, expect);
+}
