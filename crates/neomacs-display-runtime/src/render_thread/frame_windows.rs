@@ -4676,6 +4676,10 @@ impl GuiFrameWindowManager {
         let mut created = Vec::new();
         #[cfg(target_os = "macos")]
         let refresh_views = !pending.is_empty();
+        #[cfg(target_os = "macos")]
+        if refresh_views {
+            super::macos_app_presence::show();
+        }
         for req in pending {
             if self
                 .windows
@@ -4981,8 +4985,18 @@ impl GuiFrameWindowManager {
         #[cfg(target_os = "macos")]
         if !destroyed.is_empty() {
             super::macos_quit_redirect::refresh_frame_views(self);
+            self.hide_application_without_windows();
         }
         destroyed
+    }
+
+    /// Leave the Dock once a daemon's last window is gone.
+    #[cfg(target_os = "macos")]
+    pub(super) fn hide_application_without_windows(&self) {
+        let has_window = self.windows.values().any(|state| state.window().is_some());
+        if !has_window && self.pending_creates.is_empty() {
+            super::macos_app_presence::hide();
+        }
     }
 
     /// Drop all windows and their wgpu surfaces (for clean shutdown).

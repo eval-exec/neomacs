@@ -909,6 +909,39 @@ mod main_thread_trampoline_tests {
         assert!(!in_main_thread_proxy_session_for_test());
     }
 
+    /// A macOS daemon runs Lisp on a worker before it has a display host.
+    #[test]
+    fn main_thread_modules_reach_the_main_thread_without_a_display_host() {
+        let runtime = MockMainThreadRuntime::spawn();
+        let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+        crate::emacs_core::dynamic_module::install_hostless_main_thread_executor(Arc::new(
+            MockMainExecutor {
+                cmd_tx: runtime.cmd_tx.clone(),
+            },
+        ));
+
+        unsafe extern "C-unwind" fn record_thread(
+            env: *mut emacs_env,
+            _nargs: isize,
+            _args: *mut emacs_value,
+            data: *mut c_void,
+        ) -> emacs_value {
+            let observed = unsafe { &*(data as *const std::sync::Mutex<Option<ThreadId>>) };
+            *observed.lock().unwrap() = Some(std::thread::current().id());
+            unsafe { ((*env).make_integer.unwrap())(env, 1) }
+        }
+
+        let observed = std::sync::Mutex::new(None);
+        let func = alloc_test_module_fn(
+            record_thread,
+            std::ptr::from_ref(&observed) as *mut c_void,
+            ModuleThreadAffinity::MainThreadCooperative,
+        );
+        let result = apply_module_function(&mut ctx, func, vec![]).expect("module call succeeds");
+        assert_eq!(result, Value::fixnum(1));
+        assert_eq!(*observed.lock().unwrap(), Some(runtime.main_thread_id));
+    }
+
     #[test]
     fn main_thread_trampoline_reentrant_display_host_and_nested_module_calls_do_not_deadlock() {
         let runtime = MockMainThreadRuntime::spawn();

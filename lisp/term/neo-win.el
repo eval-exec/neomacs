@@ -295,6 +295,9 @@ DISPLAY is the name of the display Emacs should connect to."
   ;; not invent a display name for a later direct make-frame request.
   (x-open-connection (or display
                         (and (not (daemonp)) x-display-name)
+                        ;; macOS has one window server, which no environment
+                        ;; variable names (GNU `lisp/term/ns-win.el:825').
+                        (and (eq system-type 'darwin) (system-name))
                         (setq x-display-name
                               (if (daemonp)
                                   (or (cl-loop

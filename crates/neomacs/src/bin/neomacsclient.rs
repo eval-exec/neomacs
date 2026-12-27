@@ -882,7 +882,10 @@ fn effective_display(options: &Options) -> Option<String> {
                 env::var("DISPLAY")
                     .ok()
                     .filter(|display| !display.is_empty())
-            });
+            })
+            // GNU `lib-src/emacsclient.c:625`: macOS has a display that no
+            // environment variable names, and the Nextstep port calls it "ns".
+            .or_else(|| cfg!(target_os = "macos").then(|| "ns".to_owned()));
     }
     None
 }

@@ -298,22 +298,24 @@ pub unsafe fn apply_explicit_display_before_threads(
 pub enum DaemonGuiHostingPlan {
     /// Retain a native graphical host on the OS main thread at startup.
     ///
-    /// Used on platforms without late graphical connections when a startup
-    /// display is configured, and on Linux when an inherited `WAYLAND_SOCKET`
-    /// descriptor is valid and must be consumed on startup.
+    /// Used on Windows when a startup display is configured, and on Linux when
+    /// an inherited `WAYLAND_SOCKET` descriptor is valid and must be consumed
+    /// on startup.
     OpenAtStartup,
     /// Start unhosted and open a graphical connection lazily when the first
     /// graphical frame is requested.
     ///
     /// Used on Linux daemons without an inherited `WAYLAND_SOCKET` so the
     /// process's single winit event loop is not committed before a frame asks
-    /// for a display.
+    /// for a display, and on every macOS daemon: the window server needs no
+    /// environment to be reachable, and GNU's Nextstep port first contacts it
+    /// from `window-system-initialization` (`lisp/term/ns-win.el:807`).
     OpenOnFirstGraphicalFrame,
     /// Do not host native graphical frames for this daemon.
     ///
-    /// Used on non-Linux platforms without a startup display, or on Linux when
-    /// an inherited `WAYLAND_SOCKET` is not a valid open socket descriptor
-    /// (refused for the life of the daemon without consuming it).
+    /// Used on Windows without a startup display, or on Linux when an inherited
+    /// `WAYLAND_SOCKET` is not a valid open socket descriptor (refused for the
+    /// life of the daemon without consuming it).
     HeadlessOnly,
 }
 
@@ -345,7 +347,11 @@ pub fn plan_linux_daemon_gui_hosting(
 /// before winit can consume it; refusal leaves it and its environment entry
 /// available to the daemon and its children.
 pub fn plan_daemon_gui_hosting() -> DaemonGuiHostingPlan {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         if ["WAYLAND_DISPLAY", "DISPLAY"]
             .iter()
@@ -479,7 +485,14 @@ pub fn plan_late_daemon_display(
 /// Evaluate [`plan_late_daemon_display`] against the current process
 /// environment.
 pub fn plan_late_daemon_display_from_env(requested: Option<&str>) -> LateDaemonDisplayPlan {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        // One window server serves the login session, and GNU's Nextstep port
+        // accepts any name for it (`src/nsterm.m:5940`, `ns_term_init`).
+        let _ = requested;
+        LateDaemonDisplayPlan::Ready(None)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = requested;
         LateDaemonDisplayPlan::NoDisplayAvailable

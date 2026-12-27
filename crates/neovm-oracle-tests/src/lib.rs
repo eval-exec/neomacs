@@ -277,6 +277,8 @@ mod lookup_key_advanced;
 mod lsh_semantics;
 #[cfg(all(test, target_os = "macos"))]
 mod macos_background_daemon;
+#[cfg(all(test, target_os = "macos"))]
+mod macos_daemon_windows;
 #[cfg(target_os = "macos")]
 mod macos_locale_environment;
 #[cfg(target_os = "macos")]

@@ -236,6 +236,66 @@ fn neomacsclient_parent_id_implies_a_new_graphical_frame() {
     assert!(!request.contains(" -current-frame "));
 }
 
+/// The flag that asks for a terminal frame when no display is configured.
+/// macOS always has a display, so there `--create-frame` opens a window
+/// (GNU `lib-src/emacsclient.c:625`).
+#[cfg(unix)]
+const TERMINAL_FRAME_FLAG: &str = if cfg!(target_os = "macos") {
+    "--tty"
+} else {
+    "--create-frame"
+};
+
+#[cfg(target_os = "macos")]
+#[test]
+fn neomacsclient_create_frame_uses_the_macos_display_when_none_is_configured() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    // An empty DISPLAY is no display (GNU lib-src/emacsclient.c:655).
+    for (environment, display) in [
+        (None, "ns"),
+        (Some(""), "ns"),
+        (
+            Some("/tmp/launch/org.xquartz:0"),
+            "/tmp/launch/org.xquartz:0",
+        ),
+    ] {
+        let (_dir, socket) = socket_tempdir("neomacsclient-ns-display-");
+        let listener = UnixListener::bind(&socket).expect("bind local socket");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept client");
+            let mut request = String::new();
+            BufReader::new(stream.try_clone().expect("clone stream"))
+                .read_line(&mut request)
+                .expect("read request");
+            stream.write_all(b"-emacs-pid 1 \n").expect("respond");
+            request
+        });
+
+        let mut client = Command::new(neomacs_cli_tests::neomacsclient_binary());
+        client
+            .arg("--socket-name")
+            .arg(&socket)
+            .args(["--create-frame", "--no-wait"])
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY");
+        if let Some(value) = environment {
+            client.env("DISPLAY", value);
+        }
+        let output = client.output().expect("neomacsclient should run");
+        assert!(output.status.success(), "{output:?}");
+
+        let request = server.join().expect("server thread should finish");
+        assert!(
+            request.contains(&format!(" -display {display} ")),
+            "{request}"
+        );
+        assert!(request.contains(" -window-system "), "{request}");
+        assert!(!request.contains(" -tty "), "{request}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn neomacsclient_create_frame_requests_window_system_without_display_arg() {
@@ -292,25 +352,25 @@ fn neomacsclient_create_frame_requests_window_system_without_display_arg() {
     let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--socket-name")
         .arg(&socket)
-        .arg("--create-frame")
+        .arg(TERMINAL_FRAME_FLAG)
         .arg("--no-wait")
         .arg("file.txt")
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env("TERM", "xterm")
-        .stdout(Stdio::from(slave))
+        .stdout(Stdio::from(slave.try_clone().expect("clone PTY slave")))
         .output()
         .expect("neomacsclient should run");
 
     let request = server.join().expect("server thread should finish");
     // GNU writes the server's `-print' reply to the client's stdout; with
     // stdout bound to the PTY slave, read the reply back from the master.
-    // The master is non-blocking and the child has exited, so this drains
-    // the buffered output and stops at EOF, EAGAIN, or the closed-slave EIO.
+    // This test keeps the slave open until then, because macOS discards the
+    // unread output when the last slave closes.
     let mut reply = Vec::new();
     let mut buf = [0u8; 256];
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
+    while !reply.ends_with(b"\n") {
         match master.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => reply.extend_from_slice(&buf[..n]),
@@ -324,7 +384,7 @@ fn neomacsclient_create_frame_requests_window_system_without_display_arg() {
             Err(error) => panic!("read the PTY master: {error}"),
         }
     }
-    drop(master);
+    drop((slave, master));
     assert!(output.status.success(), "{output:?}");
     // GNU's EOF newline passes through the PTY's output LF-to-CRLF mapping.
     assert_eq!(
@@ -411,7 +471,7 @@ fn neomacsclient_fatal_tty_error_matches_gnu_when_stdout_is_not_a_terminal() {
     let output = Command::new(&client)
         .arg("--socket-name")
         .arg(&socket)
-        .arg("--create-frame")
+        .arg(TERMINAL_FRAME_FLAG)
         .arg("--no-wait")
         .arg("file.txt")
         .env_remove("DISPLAY")
@@ -450,7 +510,7 @@ fn neomacsclient_fatal_tty_checks_the_terminal_name_before_term() {
     let output = Command::new(&client)
         .arg("--socket-name")
         .arg(&socket)
-        .arg("--create-frame")
+        .arg(TERMINAL_FRAME_FLAG)
         .arg("--no-wait")
         .arg("file.txt")
         .env_remove("DISPLAY")
@@ -505,7 +565,7 @@ fn neomacsclient_tty_requires_term_when_stdout_is_a_terminal() {
     let output = Command::new(&client)
         .arg("--socket-name")
         .arg(&socket)
-        .arg("--create-frame")
+        .arg(TERMINAL_FRAME_FLAG)
         .arg("--no-wait")
         .arg("file.txt")
         .env_remove("DISPLAY")
@@ -581,7 +641,7 @@ fn neomacsclient_tty_accepts_an_empty_term() {
     let output = Command::new(neomacs_cli_tests::neomacsclient_binary())
         .arg("--socket-name")
         .arg(&socket)
-        .arg("--create-frame")
+        .arg(TERMINAL_FRAME_FLAG)
         .arg("--no-wait")
         .arg("file.txt")
         .env_remove("DISPLAY")
@@ -639,7 +699,7 @@ fn neomacsclient_term_buffer_tty_is_rejected_like_gnu() {
     let output = Command::new(&client)
         .arg("--socket-name")
         .arg(&socket)
-        .arg("--create-frame")
+        .arg(TERMINAL_FRAME_FLAG)
         .arg("--no-wait")
         .arg("file.txt")
         .env_remove("DISPLAY")

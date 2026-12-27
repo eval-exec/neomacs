@@ -392,6 +392,7 @@ thread_local! {
 }
 
 mod main_thread;
+pub use main_thread::install_hostless_main_thread_executor;
 mod source_scope;
 
 #[doc(hidden)]
@@ -2687,10 +2688,7 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
     // `+load` methods in AppKit/WebKit modules also run on OS Thread 0.
     let affinity = main_thread::classify_module_affinity(ctx, &path, &path_str);
     let main_executor = (affinity == ModuleThreadAffinity::MainThreadCooperative)
-        .then(|| {
-            ctx.local_display_host_ref()
-                .and_then(|host| host.main_thread_executor())
-        })
+        .then(|| main_thread::main_thread_executor(ctx))
         .flatten();
     let open_result = if let Some(executor) = main_executor.as_ref() {
         let open_path = path.clone();
@@ -2920,10 +2918,7 @@ pub fn apply_module_function(ctx: &mut Context, func: Value, args: Vec<Value>) -
     let data = mf.data;
     let affinity = mf.thread_affinity;
     let main_executor = (affinity == ModuleThreadAffinity::MainThreadCooperative)
-        .then(|| {
-            ctx.local_display_host_ref()
-                .and_then(|host| host.main_thread_executor())
-        })
+        .then(|| main_thread::main_thread_executor(ctx))
         .flatten();
 
     let mut env_priv = emacs_env_private::new_boxed_with_affinity(affinity);
