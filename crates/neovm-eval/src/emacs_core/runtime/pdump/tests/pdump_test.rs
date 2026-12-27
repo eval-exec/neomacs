@@ -864,6 +864,47 @@ fn pdump_round_trip_handles_a_list_longer_than_the_native_stack() {
     );
 }
 
+/// Dumping arbitrarily deep left-leaning cons (`car`) chains and nested vectors
+/// must not recurse on the native stack either.
+#[test]
+fn pdump_round_trip_handles_deep_car_chains_and_nested_vectors() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.eval_str(
+        "(let ((left 'leaf)
+               (vec 'leaf)
+               (i 0))
+           (while (< i 200000)
+             (setq left (cons left i)
+                   vec (vector vec i)
+                   i (1+ i)))
+           (setq pdump-deep-left left
+                 pdump-deep-vec vec))",
+    )
+    .expect("build deep left-leaning cons and nested vector chains");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("deep-graphs.pdump");
+    dump_to_file(&eval, &path).expect("dump deep graphs");
+    let _proof = eval.hooks_installed();
+    drop(eval);
+
+    let mut restored = load_from_dump_with_proof(&path, crate::test_utils::unit_runtime())
+        .expect("load deep graphs");
+    let result = restored.eval_str(
+        "(let ((l pdump-deep-left)
+               (v pdump-deep-vec)
+               (ldepth 0)
+               (vdepth 0))
+           (while (consp l)
+             (setq l (car l) ldepth (1+ ldepth)))
+           (while (vectorp v)
+             (setq v (aref v 0) vdepth (1+ vdepth)))
+           (list ldepth l vdepth v))",
+    );
+    assert_eq!(format_eval_result(&result), "OK (200000 leaf 200000 leaf)");
+}
+
 #[test]
 fn pdump_round_trip_preserves_last_window_start_lisp_position() {
     crate::test_utils::init_test_tracing();
