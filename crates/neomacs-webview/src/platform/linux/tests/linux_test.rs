@@ -600,3 +600,309 @@ fn linux_wpe_history_zoom_find_stop_cookies_and_synthetic_keys_work_live() {
         }
     }
 }
+
+/// Dropping a `WebViewSystem` and creating a second one in the same process
+/// must reuse WebKit's process-lifetime `RunLoop::mainSingleton()` thread
+/// instead of exiting it (which invokes `RunLoop::threadWillExit()` and leaves
+/// `s_mainRunLoop` dangling).
+#[test]
+fn sequential_webview_systems_in_same_process_render_and_drop_cleanly() {
+    if super::sys::require_wpe_for_test().is_none() {
+        return;
+    }
+
+    for cycle in 1..=2 {
+        let (mut system, id) = create_pixel_view();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut saw_frame = false;
+        let mut saw_failure = None;
+        while Instant::now() < deadline {
+            system.service();
+            for event in system.drain_events() {
+                if let crate::WebViewEvent::Failed { error, .. } = event {
+                    saw_failure = Some(error);
+                }
+            }
+            if system.take_frame(id).is_some() {
+                saw_frame = true;
+                break;
+            }
+            if saw_failure.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            saw_failure.is_none(),
+            "cycle {cycle}: webview failed: {saw_failure:?}"
+        );
+        assert!(saw_frame, "cycle {cycle}: webview produced no frame");
+        drop(system);
+    }
+}
+
+/// Issue #1507: dropping `WebViewSystem` while the NetworkProcess `ReceiveQueue`
+/// is actively delivering IPC messages must never deadlock in
+/// `WpeReactorHandle::drop` / `WTF::RunLoop::threadWillExit()`.
+#[test]
+fn drop_during_active_network_ipc_completes_without_hanging() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    if super::sys::require_wpe_for_test().is_none() {
+        return;
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test HTTP server");
+    let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let server_stop = Arc::clone(&stop);
+    let server_ticks = Arc::clone(&ticks);
+    listener.set_nonblocking(true).unwrap();
+
+    let server = std::thread::spawn(move || {
+        let page = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
+            <html><body><script>\
+            for (let k = 0; k < 6; k++) {\
+              (async function loop() {\
+                for (;;) {\
+                  try { await fetch('/tick?r=' + Math.random()); } catch (_) {}\
+                }\
+              })();\
+            }\
+            </script></body></html>";
+        let tick = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
+        while !server_stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                    let mut buf = [0_u8; 512];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.starts_with("GET /tick") {
+                        server_ticks.fetch_add(1, Ordering::Relaxed);
+                        let _ = stream.write_all(tick.as_bytes());
+                    } else {
+                        let _ = stream.write_all(page.as_bytes());
+                    }
+                    let _ = stream.flush();
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let mut system = WebViewSystem::new(
+        WebViewSystemConfig {
+            profile_root: None,
+            profile_slot_policy: Default::default(),
+            frame_transport: WebViewFrameTransport::SoftwarePixels,
+            dma_buf_import_formats: Default::default(),
+        },
+        WebViewWake::noop(),
+    )
+    .expect("WPE webview system");
+
+    let id = WebViewId::new(1);
+    system
+        .command(WebViewCommand::Create(WebViewCreate {
+            id,
+            storage: StoragePartition::Ephemeral(WebProfileId::new(1)),
+            relationship: BrowsingRelationship::Independent,
+            initial_size: WebContentSize::new(64, 64).expect("nonzero size"),
+            policy: WebViewPolicy::default(),
+            initial_navigation: Some(NavigationTarget::Uri(format!("http://127.0.0.1:{port}/"))),
+        }))
+        .expect("submit webview create");
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && ticks.load(Ordering::Relaxed) < 10 {
+        system.service();
+        let _ = system.drain_events();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        ticks.load(Ordering::Relaxed) >= 10,
+        "page never started active network fetches (ticks={})",
+        ticks.load(Ordering::Relaxed)
+    );
+
+    let drop_start = Instant::now();
+    drop(system);
+    let elapsed = drop_start.elapsed();
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = server.join();
+
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "WebViewSystem::drop took {elapsed:?} during active network IPC"
+    );
+}
+
+/// Dropping a `WebViewSystem` must synchronously release its exclusive
+/// `ProfileSlot` before `drop` returns so a successor in the same process can
+/// immediately acquire the same slot on the shared process-lifetime reactor.
+#[test]
+fn exclusive_profile_slot_is_released_synchronously_when_system_drops() {
+    if super::sys::require_wpe_for_test().is_none() {
+        return;
+    }
+
+    let scratch = neomacs_test_env::TestScratchDir::new("wpe-exclusive-slot-reacquire").unwrap();
+    let profile_root = scratch.join("profiles");
+
+    for cycle in 1..=2 {
+        let mut system = WebViewSystem::new(
+            WebViewSystemConfig {
+                profile_root: Some(profile_root.clone()),
+                profile_slot_policy: crate::ProfileSlotPolicy::Exclusive,
+                frame_transport: WebViewFrameTransport::SoftwarePixels,
+                dma_buf_import_formats: Default::default(),
+            },
+            WebViewWake::noop(),
+        )
+        .expect("WPE webview system");
+
+        let id = WebViewId::new(cycle);
+        system
+            .command(WebViewCommand::Create(WebViewCreate {
+                id,
+                storage: StoragePartition::Persistent(WebProfileId::new(1)),
+                relationship: BrowsingRelationship::Independent,
+                initial_size: WebContentSize::new(64, 64).expect("nonzero size"),
+                policy: WebViewPolicy::default(),
+                initial_navigation: Some(NavigationTarget::Html {
+                    contents: "<html><body style='background:#00ff00'>ok</body></html>".to_owned(),
+                    base_uri: None,
+                }),
+            }))
+            .expect("submit webview create");
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut saw_frame = false;
+        let mut saw_failure = None;
+        while Instant::now() < deadline {
+            system.service();
+            for event in system.drain_events() {
+                if let crate::WebViewEvent::Failed { error, .. } = event {
+                    saw_failure = Some(error);
+                }
+            }
+            if system.take_frame(id).is_some() {
+                saw_frame = true;
+                break;
+            }
+            if saw_failure.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            saw_failure.is_none(),
+            "cycle {cycle}: exclusive profile webview failed: {saw_failure:?}"
+        );
+        assert!(
+            saw_frame,
+            "cycle {cycle}: exclusive profile webview produced no frame"
+        );
+        drop(system);
+        assert!(
+            !profile_root.join(".neomacs-profile.owner").exists(),
+            "cycle {cycle}: owner record must be removed before WebViewSystem::drop returns"
+        );
+    }
+}
+
+/// Two concurrent `WebViewSystem` instances in the same process multiplex onto
+/// the single process-lifetime WPE reactor thread cleanly; dropping one does
+/// not disrupt the other.
+#[test]
+fn concurrent_webview_systems_in_same_process_share_reactor_cleanly() {
+    if super::sys::require_wpe_for_test().is_none() {
+        return;
+    }
+
+    let (mut system_a, id_a) = create_pixel_view();
+    let (mut system_b, id_b) = create_pixel_view();
+
+    let wait_for_frame = |system: &mut WebViewSystem, id: WebViewId, label: &str| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            system.service();
+            for event in system.drain_events() {
+                if let crate::WebViewEvent::Failed { error, .. } = event {
+                    panic!("{label}: webview failed: {error}");
+                }
+            }
+            if system.take_frame(id).is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{label}: no frame produced within 15s");
+    };
+
+    wait_for_frame(&mut system_a, id_a, "system_a initial");
+    wait_for_frame(&mut system_b, id_b, "system_b initial");
+
+    // End session A while session B remains live and continues navigating.
+    drop(system_a);
+
+    system_b
+        .command(WebViewCommand::Navigate {
+            id: id_b,
+            target: NavigationTarget::Html {
+                contents: "<title>still-alive</title><html><body style='margin:0;background:#0000ff'></body></html>"
+                    .to_owned(),
+                base_uri: None,
+            },
+        })
+        .expect("navigate system_b after system_a drop");
+
+    // Wait specifically for both the new title and a blue pixel frame (BGRA:
+    // [255, 0, 0, 255]) so any trailing magenta frame from the initial page
+    // cannot satisfy this assertion.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut saw_title = false;
+    let mut saw_blue_frame = false;
+    while Instant::now() < deadline && !(saw_title && saw_blue_frame) {
+        system_b.service();
+        for event in system_b.drain_events() {
+            match event {
+                crate::WebViewEvent::Failed { error, .. } => {
+                    panic!("system_b failed after system_a drop: {error}");
+                }
+                crate::WebViewEvent::TitleChanged { title, .. } if title == "still-alive" => {
+                    saw_title = true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(crate::WebViewFrame::Pixels(frame)) = system_b.take_frame(id_b)
+            && frame
+                .pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|bgra| bgra[0] > 200 && bgra[1] < 50 && bgra[2] < 50 && bgra[3] == 255)
+        {
+            saw_blue_frame = true;
+        }
+        if !(saw_title && saw_blue_frame) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert!(
+        saw_title && saw_blue_frame,
+        "system_b did not complete blue navigation after system_a drop (saw_title={saw_title}, saw_blue_frame={saw_blue_frame})"
+    );
+
+    drop(system_b);
+}
