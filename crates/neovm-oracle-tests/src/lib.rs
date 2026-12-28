@@ -396,6 +396,7 @@ mod readable_function_alias_semantics;
 mod rectangle_semantics;
 mod recursion;
 mod redirect_debugging_output_semantics;
+mod redisplay_error_trace;
 mod regex_macroexpand_via_binary_semantics;
 mod regex_parity_proptest;
 mod regexp;
