@@ -46,7 +46,6 @@ threading.Thread(target=lifeline, daemon=True).start()
 with open(receipt, "w") as output:
     json.dump({"pid": os.getpid(),
                "stdin_is_pipe": stat.S_ISFIFO(os.fstat(0).st_mode),
-               "watch": os.environ.get("NEOMACS_ZYGOTE_WATCH_PID"),
                "log_file": os.environ.get("NEOMACS_LOG_FILE"),
                "args": [os.fsencode(x).hex() for x in sys.argv[3:]]}, output)
 while True:
@@ -580,7 +579,6 @@ while True:
                 with self.assertRaises(ProcessLookupError):
                     os.kill(value["service"]["pid"], 0)
                 self.assertTrue(value["service"]["stdin_is_pipe"])
-                self.assertIsNone(value["service"]["watch"])
                 self.assertIsNone(value["service"]["log_file"])
                 self.assertEqual(value["service"]["args"], [b"two words".hex(), "ff"])
                 self.assertEqual(receipt.stat().st_mode & 0o777, 0o644)

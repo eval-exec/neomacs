@@ -52,7 +52,7 @@ mod unix_impl {
     use std::collections::HashMap;
     use std::ffi::{CString, OsStr, OsString};
     use std::io::{self, Read, Write};
-    use std::os::fd::{AsRawFd, RawFd};
+    use std::os::fd::{AsFd, AsRawFd, RawFd};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -477,79 +477,124 @@ mod unix_impl {
     /// an owner that dies by SIGKILL too, so no zygote outlives its owner,
     /// and nothing is polled on a timer.  Each forked worker gets
     /// `/dev/null` on stdin instead (`run_child`).
-    struct OwnerLifeline {
-        fd: RawFd,
+    struct OwnerLifeline<F> {
+        read_end: F,
     }
 
-    impl OwnerLifeline {
+    /// What the lifeline says about the zygote's owner.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum OwnerState {
+        /// The owner still holds the write end.
+        Alive,
+        /// Nobody holds the write end any more: the zygote must stop.
+        Gone,
+    }
+
+    impl OwnerLifeline<io::Stdin> {
         /// Stdin, which must be a pipe or a socket: a terminal or a file has
         /// no writer whose exit the zygote could see.
         fn from_stdin() -> Result<Self, String> {
-            let fd = libc::STDIN_FILENO;
+            let read_end = io::stdin();
             // SAFETY: `stat` is plain data, and `fstat` only writes it.
             let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-            // SAFETY: `fd` is a descriptor number and `stat` is valid storage.
-            if unsafe { libc::fstat(fd, &mut stat) } != 0 {
+            // SAFETY: `read_end` keeps the descriptor and `stat` is valid storage.
+            if unsafe { libc::fstat(read_end.as_fd().as_raw_fd(), &mut stat) } != 0 {
                 return Err(format!("cannot stat stdin: {}", io::Error::last_os_error()));
             }
             match stat.st_mode & libc::S_IFMT {
-                libc::S_IFIFO | libc::S_IFSOCK => Ok(Self { fd }),
+                libc::S_IFIFO | libc::S_IFSOCK => Ok(Self { read_end }),
                 _ => {
                     Err("stdin must be a pipe whose write end the zygote's owner holds".to_string())
                 }
             }
         }
+    }
 
+    impl<F: AsFd> OwnerLifeline<F> {
         fn pollfd(&self) -> libc::pollfd {
             libc::pollfd {
-                fd: self.fd,
+                fd: self.read_end.as_fd().as_raw_fd(),
                 events: libc::POLLIN,
                 revents: 0,
             }
         }
 
-        /// Whether REVENTS, from polling [`Self::pollfd`], says the owner is
-        /// gone.  Stray bytes are drained and ignored.
-        fn owner_gone(&self, revents: libc::c_short) -> bool {
+        /// The owner's state according to REVENTS, from polling
+        /// [`Self::pollfd`].  Stray bytes are drained and ignored.
+        fn owner_state(&self, revents: libc::c_short) -> OwnerState {
             if (revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 {
-                return true;
+                return OwnerState::Gone;
             }
             if (revents & libc::POLLIN) == 0 {
-                return false;
+                return OwnerState::Alive;
             }
             let mut buf = [0u8; 64];
-            // SAFETY: `buf` is valid for `buf.len()` bytes, and POLLIN says
-            // this read does not block.
-            let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
-            n == 0
-                || (n < 0
-                    && !matches!(
-                        io::Error::last_os_error().kind(),
-                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
-                    ))
+            // SAFETY: `buf` is valid for `buf.len()` bytes, `read_end` keeps
+            // the descriptor open, and POLLIN says this read does not block.
+            let read = unsafe {
+                libc::read(
+                    self.read_end.as_fd().as_raw_fd(),
+                    buf.as_mut_ptr().cast(),
+                    buf.len(),
+                )
+            };
+            match read {
+                0 => OwnerState::Gone,
+                1.. => OwnerState::Alive,
+                _ => match io::Error::last_os_error().kind() {
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock => OwnerState::Alive,
+                    _ => OwnerState::Gone,
+                },
+            }
         }
     }
 
-    /// The socket file this server published, by identity, so that exiting
-    /// never unlinks a socket another server published at the same path.
+    /// Which file a path names, independent of the path.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    struct PublishedSocket {
+    struct FileIdentity {
         dev: u64,
         ino: u64,
     }
 
-    impl PublishedSocket {
-        fn read(path: &Path) -> Option<Self> {
+    impl FileIdentity {
+        fn of(path: &Path) -> io::Result<Self> {
             use std::os::unix::fs::MetadataExt;
-            std::fs::symlink_metadata(path).ok().map(|meta| Self {
+            let meta = std::fs::symlink_metadata(path)?;
+            Ok(Self {
                 dev: meta.dev(),
                 ino: meta.ino(),
             })
         }
+    }
 
-        fn withdraw(self, path: &Path) {
-            if Self::read(path) == Some(self) {
-                let _ = std::fs::remove_file(path);
+    /// The socket file this server published.  Dropping it withdraws the
+    /// socket, unless another server has published its own at the same path.
+    ///
+    /// `fork()` copies this value into every worker, and a worker must never
+    /// withdraw the server's socket, so only the publishing process does.
+    struct PublishedSocket {
+        path: PathBuf,
+        identity: FileIdentity,
+        publisher: u32,
+    }
+
+    impl PublishedSocket {
+        /// Take charge of the socket this process has just published at PATH.
+        fn adopt(path: &Path) -> io::Result<Self> {
+            Ok(Self {
+                path: path.to_path_buf(),
+                identity: FileIdentity::of(path)?,
+                publisher: std::process::id(),
+            })
+        }
+    }
+
+    impl Drop for PublishedSocket {
+        fn drop(&mut self) {
+            if self.publisher == std::process::id()
+                && FileIdentity::of(&self.path).is_ok_and(|now| now == self.identity)
+            {
+                let _ = std::fs::remove_file(&self.path);
             }
         }
     }
@@ -958,7 +1003,13 @@ mod unix_impl {
             std::process::exit(1);
         }
         let _ = listener.set_nonblocking(true);
-        let published = PublishedSocket::read(socket_path);
+        let published = PublishedSocket::adopt(socket_path).unwrap_or_else(|err| {
+            eprintln!(
+                "neomacs zygote: published socket {} is gone: {err}",
+                socket_path.display()
+            );
+            std::process::exit(1);
+        });
 
         let listener_fd = listener.as_raw_fd();
         // SAFETY: prevent children from accidentally inheriting the listener if exec occurs.
@@ -1042,8 +1093,9 @@ mod unix_impl {
                 }
 
                 // 0. The owner is gone: stop as on SIGTERM.
-                if lifeline.owner_gone(pollfds[lifeline_idx].revents) {
-                    break;
+                match lifeline.owner_state(pollfds[lifeline_idx].revents) {
+                    OwnerState::Alive => {}
+                    OwnerState::Gone => break,
                 }
 
                 // 1. Reap exited children.
@@ -1130,11 +1182,10 @@ mod unix_impl {
         }
 
         // A signal or the owner's exit ends the server: stop and reap every
-        // worker, then withdraw the socket.
+        // worker, then withdraw the socket.  `_exit` below runs no
+        // destructors, so drop it here.
         terminate_and_reap_workers(children.keys().copied());
-        if let Some(published) = published {
-            published.withdraw(socket_path);
-        }
+        drop(published);
         std::mem::forget(evaluator);
         unsafe { libc::_exit(0) };
     }
@@ -1255,40 +1306,51 @@ mod unix_impl {
             }
         }
 
-        fn pipe_pair() -> (RawFd, RawFd) {
-            let mut fds = [0 as RawFd; 2];
-            // SAFETY: `fds` is valid storage for two descriptors.
-            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-            (fds[0], fds[1])
-        }
-
-        fn poll_revents(fd: RawFd) -> libc::c_short {
-            let mut pfd = OwnerLifeline { fd }.pollfd();
+        fn poll_owner<F: AsFd>(lifeline: &OwnerLifeline<F>) -> OwnerState {
+            let mut pfd = lifeline.pollfd();
             // SAFETY: one valid `pollfd`; a zero timeout never blocks.
             assert!(unsafe { libc::poll(&mut pfd, 1, 0) } >= 0);
-            pfd.revents
+            lifeline.owner_state(pfd.revents)
         }
 
         #[test]
         fn owner_lifeline_ends_only_when_the_owner_closes_its_end() {
-            let (read_end, write_end) = pipe_pair();
-            let lifeline = OwnerLifeline { fd: read_end };
-            assert!(!lifeline.owner_gone(poll_revents(read_end)));
+            let (read_end, mut write_end) = io::pipe().expect("pipe");
+            let lifeline = OwnerLifeline { read_end };
+            assert_eq!(poll_owner(&lifeline), OwnerState::Alive);
 
             // A stray byte is drained, not taken for the owner's exit.
-            // SAFETY: `write_end` is open and the buffer is one valid byte.
-            assert_eq!(
-                unsafe { libc::write(write_end, b"x".as_ptr().cast(), 1) },
-                1
-            );
-            assert!(!lifeline.owner_gone(poll_revents(read_end)));
-            assert!(!lifeline.owner_gone(poll_revents(read_end)));
+            write_end.write_all(b"x").expect("write a stray byte");
+            assert_eq!(poll_owner(&lifeline), OwnerState::Alive);
+            assert_eq!(poll_owner(&lifeline), OwnerState::Alive);
 
-            // SAFETY: closes this test's own descriptor once.
-            unsafe { libc::close(write_end) };
-            assert!(lifeline.owner_gone(poll_revents(read_end)));
-            // SAFETY: closes this test's own descriptor once.
-            unsafe { libc::close(read_end) };
+            drop(write_end);
+            assert_eq!(poll_owner(&lifeline), OwnerState::Gone);
+        }
+
+        #[test]
+        fn a_published_socket_is_withdrawn_only_by_its_publisher_and_only_if_still_its_own() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("z.sock");
+
+            std::fs::write(&path, b"").expect("publish");
+            drop(PublishedSocket::adopt(&path).expect("adopt"));
+            assert!(!path.exists(), "the publisher withdraws its socket");
+
+            // A forked worker's copy, which another process published.
+            std::fs::write(&path, b"").expect("publish");
+            let mut copy = PublishedSocket::adopt(&path).expect("adopt");
+            copy.publisher = copy.publisher.wrapping_add(1);
+            drop(copy);
+            assert!(path.exists(), "a worker leaves the server's socket");
+
+            // Another server's socket at the same path.  The first file stays
+            // linked, so its inode number cannot be reused.
+            let published = PublishedSocket::adopt(&path).expect("adopt");
+            std::fs::rename(&path, dir.path().join("old.sock")).expect("move the first aside");
+            std::fs::write(&path, b"").expect("publish a replacement");
+            drop(published);
+            assert!(path.exists(), "a replacement socket is not removed");
         }
 
         #[test]
