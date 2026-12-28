@@ -1,0 +1,230 @@
+name: ecosystem tests
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        description: Closed lane selector (linux-melpa|linux-doom|macos-doom|windows-melpa).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # ============================================================================
+  # Linux
+  # ============================================================================
+
+  linux-melpa:
+    # The batch entry expands to four identically named jobs, one per hash
+    # partition; the matrix's `partition` value identifies a shard in the UI.
+    name: MELPA ${{ matrix.suite }} compatibility and GNU parity (linux x86_64)
+    if: ${{ inputs.lane == 'linux-melpa' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: batch
+            partition: "hash:1/4"
+            filter: package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))
+          - suite: batch
+            partition: "hash:2/4"
+            filter: package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))
+          - suite: batch
+            partition: "hash:3/4"
+            filter: package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))
+          - suite: batch
+            partition: "hash:4/4"
+            filter: package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))
+          - suite: gui
+            partition: "hash:1/1"
+            filter: package(neomacs-melpa-tests) and test(~gui_parity_tests::)
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEXTEST_FILTER: ${{ matrix.filter }}
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
+      GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
+      NEOMACS_GUI_TEST_BACKEND: x11
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - name: Restore pinned MELPA source cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/melpa/source-package-cache
+            target/melpa/source-build-tools
+          key: melpa-source-packages-${{ hashFiles('crates/neomacs-infra/src/packages/melpa-package-lock.tsv') }}
+          restore-keys: |
+            melpa-source-packages-
+      - name: Configure fast APT mirror
+        uses: ./.github/actions/configure-apt-mirror
+      - name: Install Linux ecosystem dependencies
+        run: scripts/ci/setup-linux.sh ecosystem
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-melpa-${{ matrix.suite }}
+          cache: "false"
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+      - name: Download shared test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-linux-x86_64
+          path: .
+      - name: Unpack shared test runtime
+        run: |
+          tar xzf neomacs-test-runtime-linux-x86_64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+      - name: Download workspace test archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-workspace-tests-nextest-archive-linux-x86_64
+          path: .
+
+      - name: Install Nix for exact MELPA test runtimes
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v31
+
+      # After the MELPA Nix install so the action reuses that Nix instead of
+      # provisioning its own.
+      - name: Set up GNU Emacs oracle
+        uses: ./.github/actions/setup-gnu-emacs
+
+      - name: Set up pinned font fixtures
+        if: ${{ matrix.suite == 'gui' }}
+        uses: ./.github/actions/setup-font-fixtures
+
+      - name: Run deterministic package ecosystem compatibility tests
+        run: |
+          cargo nextest run \
+            --archive-file neomacs-workspace-tests.tar.zst \
+            --extract-to "$TMPDIR/nextest" \
+            -E "$NEXTEST_FILTER" \
+            --partition "${{ matrix.partition }}" \
+            --workspace-remap "$GITHUB_WORKSPACE" \
+            --test-threads 2 \
+            --success-output immediate \
+            --no-fail-fast
+
+  linux-doom:
+    name: doom install compatibility (linux x86_64)
+    if: ${{ inputs.lane == 'linux-doom' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+      - name: Download shared test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-linux-x86_64
+          path: .
+      - name: Unpack shared test runtime
+        run: |
+          tar xzf neomacs-test-runtime-linux-x86_64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+
+      - name: Install unmodified Doom with Neomacs
+        run: ./scripts/test-doom-install.sh
+
+  # ============================================================================
+  # macOS
+  # ============================================================================
+
+  # Reuses neomacs-macos-test-build's packaged release-fast runtime instead of
+  # compiling a second macOS fresh-build from scratch.
+  macos-doom:
+    name: doom install compatibility (macos aarch64)
+    if: ${{ inputs.lane == 'macos-doom' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+      - name: Download the macOS test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-macos-aarch64
+          path: .
+      - name: Unpack the macOS test runtime
+        run: |
+          tar xzf neomacs-test-runtime-macos-aarch64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+
+      - name: Install unmodified Doom with Neomacs
+        run: ./scripts/test-doom-install.sh
+
+  # ============================================================================
+  # Windows
+  # ============================================================================
+
+  windows-melpa-direct:
+    name: MELPA direct adapter Job Object contracts (windows x86_64)
+    if: ${{ inputs.lane == 'windows-melpa' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Prepare workspace temp directory
+        shell: pwsh
+        run: |
+          $taskTmp = Join-Path $env:GITHUB_WORKSPACE 'tmp'
+          New-Item -ItemType Directory -Force -Path $taskTmp | Out-Null
+          "TMPDIR=$taskTmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TMP=$taskTmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TEMP=$taskTmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          # Same workspace, dev profile, and native x86_64 target as the build
+          # gate's windows-msvc-x86_64 check job.
+          cache-key: ci-windows-direct-adapter-x86_64
+          cache-shared-key: windows-msvc-x86_64-dev
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+
+      - name: Run native Windows direct adapter contracts
+        run: >-
+          cargo nextest run
+          -p neomacs-melpa-tests
+          -E 'test(/direct_windows_/)'
+          --success-output immediate
+          --no-fail-fast

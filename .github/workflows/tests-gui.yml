@@ -1,0 +1,392 @@
+name: gui tests
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        description: Closed lane selector (linux-display|linux|linux-xwidget|macos).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # ============================================================================
+  # Linux
+  # ============================================================================
+
+  linux-display:
+    name: display stack tests (linux x86_64)
+    if: ${{ inputs.lane == 'linux-display' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
+      NEXTEST_FILTER: "package(neomacs-display-protocol)|package(neomacs-display-runtime)|package(neomacs-layout-engine)|package(neomacs-renderer-wgpu)"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+      # The font tests resolve their families through the system fontconfig;
+      # the build profile installs no fonts, so 18 CJK tests degraded to the
+      # primary font's .notdef advance (8.428711 px for every CJK scalar).
+      - name: Install display test fonts
+        run: scripts/ci/setup-linux.sh fonts
+      # monitor_mm_tests::x11_monitor_mm_query_reads_real_xvfb_physical_dimensions
+      # owns a private X server through neomacs_infra::display::
+      # start_xvfb_with_dpi, which spawns xauth, Xvfb, and xdpyinfo.
+      # The Wayland monitor tracker test also owns a private headless Weston.
+      - name: Install private display servers for the monitor tests
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils weston
+          for program in Xvfb xauth xdpyinfo weston; do
+            command -v "$program"
+          done
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-display-tests
+          # Runs prebuilt binaries out of the downloaded nextest archive and
+          # never invokes rustc.
+          cache: "false"
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+      # cursor_seam_compile_contracts drives trybuild, which resolves this
+      # workspace's locked git forks from an offline scratch project. Fetch
+      # them into CARGO_HOME before the shard starts, as the core shards do.
+      - name: Fetch locked crates for trybuild's offline builds
+        run: cargo fetch --locked
+      - name: Download shared test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-linux-x86_64
+          path: .
+      - name: Unpack shared test runtime
+        run: |
+          tar xzf neomacs-test-runtime-linux-x86_64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+      - name: Download workspace test archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-workspace-tests-nextest-archive-linux-x86_64
+          path: .
+
+      # The archive binaries read the live remapped workspace, not the
+      # --extract-to tree. Prepare the pinned image without compiling Rust.
+      - name: Prepare pinned image fixtures
+        run: python3 scripts/ci/prefetch-image-fixtures.py --workspace "$GITHUB_WORKSPACE"
+
+      # Restore, verify, and (on miss) materialize every pinned neomacs-test-fonts
+      # asset without compiling Rust, then lock tests to CacheOnly offline mode.
+      - name: Self-test font fixture provisioner
+        run: python3 -I -m unittest discover -s scripts/ci/tests -p 'test_prefetch_font_fixtures.py' -v
+
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
+
+      - name: Install software OpenGL runtime
+        run: sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
+
+      - name: Run display stack tests
+        run: |
+          cargo nextest run \
+            --archive-file neomacs-workspace-tests.tar.zst \
+            --extract-to "$TMPDIR/nextest" \
+            -E "$NEXTEST_FILTER" \
+            --workspace-remap "$GITHUB_WORKSPACE" \
+            --no-fail-fast
+
+  linux-gui:
+    name: real GUI tests (linux x86_64, X11 + Wayland)
+    if: ${{ inputs.lane == 'linux' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_GUI_TEST_BACKEND: x11
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      # display_line_numbers::native_line_number_gui_matrix_capacity_matches_attested_gnu
+      # compares live X11 getters with the attested GNU GUI oracle.
+      NEOVM_ORACLE_MODE: verify
+      GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - name: Configure fast APT mirror
+        uses: ./.github/actions/configure-apt-mirror
+      - name: Install Linux ecosystem dependencies
+        run: scripts/ci/setup-linux.sh ecosystem
+      - name: Set up the Weston test compositor
+        run: bash scripts/ci/setup-weston.sh
+      # labwc 0.9+ is the only provisioned compositor that advertises
+      # xdg-toplevel-icon-v1; setup-labwc.sh installs 0.9.7 from the
+      # flake-locked nixpkgs revision.
+      - name: Set up Nix for the labwc test compositor
+        uses: ./.github/actions/setup-nix
+      - name: Set up the labwc test compositor
+        run: bash scripts/ci/setup-labwc.sh
+      - name: Set up GNU Emacs oracle
+        uses: ./.github/actions/setup-gnu-emacs
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-real-gui-tests
+          cache: "false"
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+      - name: Download shared test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-linux-x86_64
+          path: .
+      - name: Unpack shared test runtime
+        run: |
+          tar xzf neomacs-test-runtime-linux-x86_64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+      - name: Download workspace test archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-workspace-tests-nextest-archive-linux-x86_64
+          path: .
+
+      - name: Prepare pinned GUI package fixtures
+        run: bash scripts/ci/setup-gui-test-packages.sh
+
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
+
+      # Single parallel pass over the GUI test archive.  Excludes calibrated
+      # 120 Hz latency gates (scroll120-cohort) and GPU-only rows (no hardware
+      # GPU/EGL on hosted runners).
+      - name: Run real GUI tests
+        if: ${{ !cancelled() }}
+        run: |
+          cargo nextest run \
+            --archive-file neomacs-workspace-tests.tar.zst \
+            --extract-to "$TMPDIR/nextest" \
+            -E 'package(neomacs-gui-tests) and not test(~continuous_120hz_) and not test(~gpu_only_)' \
+            --workspace-remap "$GITHUB_WORKSPACE" \
+            --test-threads 4 \
+            --no-fail-fast
+
+      - name: Run live Wayland menu tests (Weston 16 headless)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/wayland-menu.log"
+          if ! cargo nextest run -p neomacs-display-runtime \
+                 --features wayland-live-tests --test-threads num-cpus --color never \
+                 -E 'test(linux_wayland_native_menu_smoke) or test(linux_wayland_native_menu_tooltip_smoke) or test(linux_wayland_native_menu_replacement_stress) or test(linux_wayland_deferred_menu_replacement_stress)' \
+                 >"$LOG" 2>&1; then
+            cat "$LOG"; exit 1
+          fi
+          grep -Eq 'Summary \[[^]]*\] 4 tests run: 4 passed' "$LOG" || { cat "$LOG"; exit 1; }
+
+      - name: Run live xdg-toplevel-icon test (labwc headless)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/wayland-icon.log"
+          if ! cargo nextest run -p neomacs-display-runtime \
+                 --features wayland-live-tests --test-threads num-cpus --color never \
+                 -E 'test(private_wayland_compositor_accepts_native_toplevel_icon)' \
+                 >"$LOG" 2>&1; then
+            cat "$LOG"; exit 1
+          fi
+          grep -Eq 'Summary \[[^]]*\] 1 test run: 1 passed' "$LOG" || { cat "$LOG"; exit 1; }
+
+      - name: Upload GUI diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neomacs-gui-tests-linux-${{ github.run_id }}
+          path: |
+            target/neomacs-gui-tests
+            tmp/neomacs-gui-tests
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The default Linux build enables `webview` and loads `libWPEWebKit-2.0.so.1`
+  # dynamically at runtime via `dlopen` (zero DT_NEEDED linkage). Standard
+  # Ubuntu 24.04 runners do not package `libwpewebkit-2.0-1`, so this job runs
+  # inside a Debian testing container where `apt` installs `libwpewebkit-2.0-1`
+  # directly.
+  linux-xwidget-webview:
+    name: xwidget webview page composition (linux x86_64, X11)
+    if: ${{ inputs.lane == 'linux-xwidget' }}
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:testing
+      options: --shm-size=2g
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_GUI_TEST_BACKEND: x11
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_GUI_TEST_WEBVIEW: "1"
+      # Unprivileged Docker containers lack user-namespace support for bwrap.
+      WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
+      WEBKIT_USE_SINGLE_WEB_PROCESS: "1"
+    steps:
+      - name: Install container bootstrap tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          mkdir -p "$TMPDIR"
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - name: Install Debian testing build, X11, and WPE WebKit dependencies
+        run: scripts/ci/setup-linux-wpe.sh
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-xwidget-webview-gui-debian
+          # Separate from Ubuntu 24.04 host release caches because Debian
+          # testing ships different shared-library SONAMEs.
+          cache-shared-key: debian-testing-x86_64-release-fast-wpe
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+      - name: Build the webview runtime
+        id: build-webview
+        run: cargo xtask fresh-build --profile release-fast
+      - name: Run the xwidget page-composition regression
+        run: |
+          cargo nextest run -p neomacs-gui-tests \
+            -E 'test(~oversized_xwidget_) or test(~static_xwidget_) or test(~xwidget_webkit_wheel_)' \
+            --no-fail-fast
+      - name: Run neomacs-webview lib tests with the webview feature
+        if: ${{ !cancelled() && steps.build-webview.outcome == 'success' }}
+        run: NEOMACS_REQUIRE_WPE_TESTS=1 cargo nextest run -p neomacs-webview --features webview --lib
+
+      - name: Upload xwidget GUI artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xwidget-webview-linux-x11-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/neomacs-gui-tests/linux-x11/
+          if-no-files-found: warn
+          retention-days: 3
+
+  # ============================================================================
+  # macOS
+  # ============================================================================
+
+  # Reuses neomacs-macos-test-build's packaged runtime for the scenario tier
+  # (eliminating a duplicate macOS fresh-build and cache race), then builds
+  # only the incremental `--features gui-test-control` delta for the native
+  # AppKit menu-bar / tool-bar oracle suite.
+  macos-gui:
+    name: real GUI tests (macos aarch64, scenario + AppKit)
+    if: ${{ inputs.lane == 'macos' }}
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_GUI_TEST_BACKEND: macos
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
+      NEOVM_ORACLE_MODE: verify
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+
+      # Restore the macOS release cache neomacs-macos-test-build saved (read-only).
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: macos-gui-tests
+          cache-shared-key: macos-aarch64-release-fast-ws
+          cache-workspace-crates: "true"
+          cache-save-if: "false"
+          install-nextest: true
+          target: aarch64-apple-darwin
+
+      - name: Download the macOS test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-macos-aarch64
+          path: .
+
+      - name: Unpack the macOS test runtime
+        run: |
+          tar xzf neomacs-test-runtime-macos-aarch64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+
+      - name: Set up the pinned GNU macOS reference
+        uses: ./.github/actions/setup-gnu-emacs-macos
+
+      - name: Materialize the Doom config fixture
+        run: cargo run -p xtask -- infra materialize doom
+
+      - name: Require the macOS package identity pin
+        run: cargo run -p xtask -- infra status --require-host-pin
+
+      - name: Report the desktop session state
+        run: |
+          launchctl managername || true
+          ioreg -n Root -d1 -a | grep -A1 -E 'IOConsoleLocked|CGSSessionScreenIsLocked' || true
+          system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Display Asleep|Online' || true
+
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
+
+      - name: Run the scenario-tier GUI tests
+        run: |
+          cargo nextest run -p neomacs-gui-tests --test gui \
+            -E 'test(~real_gui_smoke_generates_surface_readback_png) | test(~child_frame_position) | test(~child_frame_sizing) | test(~compact_frame_geometry) | test(~display_window_geometry::pixelwise_window_resize) | test(~integer_width) | test(~doom_gui_boot_renders_on_the_host_backend) | test(~fill_column_stipple) | test(~startup_user_settings) | test(~frame_bar_parameters) | test(~macos_move_frame_functions_oracle) | test(~macos_startup_geometry_oracle::) | test(~macos_daemon_gui_oracle::)' \
+            --test-threads num-cpus --no-fail-fast --success-output final
+
+      - name: Build the gui-test-control runtime for native macOS AppKit tests
+        run: cargo xtask fresh-build --profile release-fast --features gui-test-control
+
+      - name: Run native macOS AppKit oracle and gui-test-control tests
+        run: |
+          cargo nextest run -p neomacs-gui-tests --features gui-test-control --test gui \
+            -E 'test(~macos_menu_bar_oracle::) | test(~macos_tool_bar_oracle::) | test(~macos_frame_bar_parameters_drive_native_nsmenu_bar)' \
+            --test-threads num-cpus --no-fail-fast --success-output final
+
+      - name: Upload GUI artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neomacs-gui-tests-macos-${{ github.run_id }}
+          path: target/neomacs-gui-tests
+          if-no-files-found: ignore
+          retention-days: 14
