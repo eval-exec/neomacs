@@ -228,3 +228,110 @@ fn recenter_with_its_target_row_inside_a_before_string_keeps_gnus_start() {
         "point must stay in the window: {neo}"
     );
 }
+
+fn wrapped_scroll_trace(
+    scroll_conservatively: i64,
+    scroll_margin: i64,
+    scroll_step: i64,
+    word_wrap: bool,
+    backward: bool,
+) -> (String, String) {
+    let (mut gnu, mut neo) = boot_pair("");
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let gnu_out = dir.path().join("wrapped-scroll-gnu.out");
+    let neo_out = dir.path().join("wrapped-scroll-neomacs.out");
+    let insert_expr = if word_wrap {
+        r#"(insert (format "L%03d " i) (mapconcat #'identity (make-list 30 "word123") " ") "\n")"#
+    } else {
+        r#"(insert (format "L%03d " i) (make-string 180 ?x) "\n")"#
+    };
+    let word_wrap_val = if word_wrap { "t" } else { "nil" };
+    let (setup_motion, step_count, step_delta) = if backward {
+        (
+            "(goto-char (point-min)) (forward-line 30) (set-window-start nil (point) t) (forward-line 2)",
+            12,
+            -1,
+        )
+    } else {
+        (
+            "(goto-char (point-min)) (set-window-start nil (point) t)",
+            30,
+            1,
+        )
+    };
+    let form = |path: &Path| {
+        let staging = path.with_extension("part");
+        format!(
+            r##"(let ((buffer (get-buffer-create "*wrapped-scroll*")))
+  (unwind-protect
+      (progn
+        (switch-to-buffer buffer)
+        (erase-buffer)
+        (dotimes (i 60) {insert_expr})
+        (setq-local truncate-lines nil)
+        (setq-local word-wrap {word_wrap_val})
+        (setq-local scroll-conservatively {scroll_conservatively})
+        (setq-local scroll-margin {scroll_margin})
+        (setq-local scroll-step {scroll_step})
+        {setup_motion}
+        (redisplay t)
+        (let (trace)
+          (dotimes (step {step_count})
+            (push (list step (point) (window-start)) trace)
+            (vertical-motion {step_delta})
+            (redisplay t))
+          (with-temp-file {staging:?}
+            (prin1 (nreverse trace) (current-buffer)))
+          (rename-file {staging:?} {path:?} t)))
+    (kill-buffer buffer)))"##,
+            insert_expr = insert_expr,
+            word_wrap_val = word_wrap_val,
+            scroll_conservatively = scroll_conservatively,
+            scroll_margin = scroll_margin,
+            scroll_step = scroll_step,
+            setup_motion = setup_motion,
+            step_count = step_count,
+            step_delta = step_delta,
+            staging = staging,
+            path = path,
+        )
+    };
+    eval_expression_one(&mut gnu, &form(&gnu_out));
+    eval_expression_one(&mut neo, &form(&neo_out));
+    (
+        published_result(&mut gnu, &gnu_out, "GNU"),
+        published_result(&mut neo, &neo_out, "Neomacs"),
+    )
+}
+
+#[test]
+fn backward_scroll_through_wrapped_lines_matches_gnu() {
+    for (label, sc, sm, ss, word_wrap) in [
+        ("conservative", 10, 0, 0, false),
+        ("scroll-margin", 101, 3, 0, false),
+        ("scroll-step", 0, 0, 2, false),
+        ("word-wrap+margin", 10, 2, 0, true),
+    ] {
+        let (gnu, neo) = wrapped_scroll_trace(sc, sm, ss, word_wrap, true);
+        assert_eq!(
+            neo, gnu,
+            "backward wrapped-line scrolling ({label}: sc={sc}, sm={sm}, ss={ss}, word_wrap={word_wrap}) diverged from GNU"
+        );
+    }
+}
+
+#[test]
+fn forward_scroll_through_wrapped_lines_matches_gnu() {
+    for (label, sc, sm, ss, word_wrap) in [
+        ("conservative", 10, 0, 0, false),
+        ("scroll-margin", 101, 3, 0, false),
+        ("scroll-step", 0, 0, 2, false),
+        ("word-wrap", 10, 0, 0, true),
+    ] {
+        let (gnu, neo) = wrapped_scroll_trace(sc, sm, ss, word_wrap, false);
+        assert_eq!(
+            neo, gnu,
+            "forward wrapped-line scrolling ({label}: sc={sc}, sm={sm}, ss={ss}, word_wrap={word_wrap}) diverged from GNU"
+        );
+    }
+}
