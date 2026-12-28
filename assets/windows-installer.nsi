@@ -25,6 +25,7 @@
 !endif
 
 !define PRODUCT_NAME "NEO Emacs"
+!define PRODUCT_APP_USER_MODEL_ID "com.neomacs.Neomacs"
 !define PRODUCT_REGISTRATION_NAME "${PRODUCT_NAME} (User)"
 !define PRODUCT_PUBLISHER "eval-exec"
 !define PRODUCT_WEB_SITE "https://github.com/eval-exec/neomacs"
@@ -44,6 +45,8 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
+!include "Win\COM.nsh"
+!include "Win\Propkey.nsh"
 !include "x64.nsh"
 
 ; A silent install must never wait on a modal dialog: an unattended caller
@@ -87,6 +90,49 @@ SetCompressor /SOLID lzma
       DeleteRegValue HKCU "${KEY}" "Path"
     ${EndIf}
     DeleteRegKey /ifempty HKCU "${KEY}"
+  ${EndIf}
+!macroend
+
+; Assign Neomacs's explicit AppUserModelID to a Start Menu shortcut (.lnk) so
+; Windows groups running neomacs.exe windows under a pinned runneomacs.exe
+; taskbar icon instead of creating a duplicate taskbar button (issue #1517).
+!macro SetShortcutAppUserModelId SHORTCUT_PATH APP_ID
+  StrCpy $R9 1
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${SHORTCUT_PATH}",${STGM_READWRITE}).r6'
+      ${If} $6 = 0
+        ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
+        ${If} $2 P<> 0
+          System::Call 'Oleaut32::SysAllocString(w "${APP_ID}") p.r3'
+          ${If} $3 P<> 0
+            System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r4'
+            System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,p r3)p.r5'
+            ${IPropertyStore::SetValue} $2 '($4,$5).r6'
+            System::Call 'Oleaut32::SysFreeString(p r3)'
+            System::Free $4
+            System::Free $5
+            ${If} $6 = 0
+              ${IPropertyStore::Commit} $2 '.r6'
+            ${EndIf}
+          ${EndIf}
+          ${IUnknown::Release} $2 ""
+          ${If} $6 = 0
+            ${IPersistFile::Save} $1 '("${SHORTCUT_PATH}",1).r6'
+            ${If} $6 = 0
+              StrCpy $R9 0
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+  ${If} $R9 != 0
+    !insertmacro FailInstall 7 "Could not set AppUserModelID on ${SHORTCUT_PATH}."
   ${EndIf}
 !macroend
 
@@ -169,6 +215,7 @@ Section "!${PRODUCT_NAME}" SEC_MAIN
 
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\bin\runneomacs.exe"
+  !insertmacro SetShortcutAppUserModelId "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "${PRODUCT_APP_USER_MODEL_ID}"
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall ${PRODUCT_NAME}.lnk" "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayName" "${PRODUCT_REGISTRATION_NAME}"

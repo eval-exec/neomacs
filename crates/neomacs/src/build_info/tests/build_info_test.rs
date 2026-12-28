@@ -649,3 +649,92 @@ fn windows_manifest_link_args_embed_only_for_windows_msvc() {
         .is_err()
     );
 }
+
+#[test]
+fn windows_icon_res_encodes_canonical_ico_and_targets_both_exes() {
+    use std::path::Path;
+
+    let ico = include_bytes!("../../../../../assets/neomacs.ico");
+    let res = build_support::ico_to_win32_res(ico).expect("encode canonical neomacs.ico to .res");
+
+    // Verify 32-byte Win32 .res sentinel header at offset 0.
+    assert!(res.len() > 32);
+    assert_eq!(res.len() % 4, 0);
+    assert_eq!(u32::from_le_bytes(res[0..4].try_into().unwrap()), 0);
+    assert_eq!(u32::from_le_bytes(res[4..8].try_into().unwrap()), 32);
+    assert_eq!(u16::from_le_bytes(res[8..10].try_into().unwrap()), 0xFFFF);
+    assert_eq!(u16::from_le_bytes(res[10..12].try_into().unwrap()), 0);
+
+    // Walk every resource record and verify RT_ICON ordinals 1..=6 + RT_GROUP_ICON 1.
+    let mut offset = 32usize;
+    let mut rt_icon_ids = Vec::new();
+    let mut group_icon_payloads = Vec::new();
+    while offset < res.len() {
+        let data_size = u32::from_le_bytes(res[offset..offset + 4].try_into().unwrap()) as usize;
+        let header_size =
+            u32::from_le_bytes(res[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        assert_eq!(header_size, 32);
+        assert_eq!(
+            u16::from_le_bytes(res[offset + 8..offset + 10].try_into().unwrap()),
+            0xFFFF
+        );
+        let type_id = u16::from_le_bytes(res[offset + 10..offset + 12].try_into().unwrap());
+        assert_eq!(
+            u16::from_le_bytes(res[offset + 12..offset + 14].try_into().unwrap()),
+            0xFFFF
+        );
+        let name_id = u16::from_le_bytes(res[offset + 14..offset + 16].try_into().unwrap());
+        let data = &res[offset + header_size..offset + header_size + data_size];
+        match type_id {
+            3 => rt_icon_ids.push(name_id),
+            14 => {
+                assert_eq!(name_id, 1);
+                group_icon_payloads.push(data.to_vec());
+            }
+            other => panic!("unexpected Win32 resource type {other}"),
+        }
+        offset += header_size + data_size;
+        while offset % 4 != 0 {
+            offset += 1;
+        }
+    }
+    assert_eq!(rt_icon_ids, vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(group_icon_payloads.len(), 1);
+    assert_eq!(group_icon_payloads[0].len(), 6 + 6 * 14);
+    assert_eq!(
+        u16::from_le_bytes(group_icon_payloads[0][4..6].try_into().unwrap()),
+        6
+    );
+
+    // Reject truncated or invalid ICO bytes cleanly without panicking.
+    assert!(build_support::ico_to_win32_res(&[]).is_err());
+    assert!(build_support::ico_to_win32_res(&[0, 0, 2, 0, 1, 0]).is_err());
+
+    // Link directives attach only on Windows MSVC, and include runneomacs only
+    // when windows-tools is enabled.
+    let res_path = Path::new(r"C:\repo\target\release\build\neomacs\out\neomacs-icon.res");
+    assert_eq!(
+        build_support::windows_icon_link_args("windows", "msvc", false, res_path).unwrap(),
+        vec![format!(
+            "cargo:rustc-link-arg-bin=neomacs={}",
+            res_path.display()
+        )]
+    );
+    assert_eq!(
+        build_support::windows_icon_link_args("windows", "msvc", true, res_path).unwrap(),
+        vec![
+            format!("cargo:rustc-link-arg-bin=neomacs={}", res_path.display()),
+            format!("cargo:rustc-link-arg-bin=runneomacs={}", res_path.display()),
+        ]
+    );
+    assert!(
+        build_support::windows_icon_link_args("windows", "gnu", true, res_path)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        build_support::windows_icon_link_args("linux", "gnu", true, res_path)
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -368,11 +368,93 @@ try {
   }
 
   $shell = New-Object -ComObject WScript.Shell
-  $editorShortcut = $shell.CreateShortcut((Join-Path $startMenuDir "$productName.lnk"))
+  $editorShortcutPath = Join-Path $startMenuDir "$productName.lnk"
+  $editorShortcut = $shell.CreateShortcut($editorShortcutPath)
   Assert-Equal $editorShortcut.TargetPath (Join-Path $binDir "runneomacs.exe") "GUI shortcut must target the Windows launcher"
   if (-not (Test-Path $editorShortcut.TargetPath -PathType Leaf)) {
     throw "installed GUI launcher is missing"
   }
+
+  # Issue #1517: the Start Menu shortcut must carry Neomacs's explicit
+  # AppUserModelID so pinning it to the taskbar groups running neomacs.exe
+  # windows under the pinned runneomacs.exe icon instead of spawning a second
+  # taskbar button.
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class ShortcutAppIdReader {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PROPERTYKEY {
+        public Guid fmtid;
+        public uint pid;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PROPVARIANT {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr pwszVal;
+    }
+
+    [ComImport]
+    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore {
+        [PreserveSig]
+        int GetCount(out uint cProps);
+        [PreserveSig]
+        int GetAt(uint iProp, out PROPERTYKEY pkey);
+        [PreserveSig]
+        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        [PreserveSig]
+        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        [PreserveSig]
+        int Commit();
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetPropertyStoreFromParsingName(
+        string pszPath,
+        IntPtr pbc,
+        uint flags,
+        ref Guid riid,
+        out IPropertyStore ppv
+    );
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+    public static string ReadAppUserModelId(string shortcutPath) {
+        Guid iid = typeof(IPropertyStore).GUID;
+        IPropertyStore store;
+        int hr = SHGetPropertyStoreFromParsingName(shortcutPath, IntPtr.Zero, 0, ref iid, out store);
+        Marshal.ThrowExceptionForHR(hr);
+        try {
+            PROPERTYKEY key = new PROPERTYKEY {
+                fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
+                pid = 5
+            };
+            PROPVARIANT pv = default(PROPVARIANT);
+            hr = store.GetValue(ref key, out pv);
+            Marshal.ThrowExceptionForHR(hr);
+            try {
+                if (pv.vt != 31 || pv.pwszVal == IntPtr.Zero) {
+                    return null;
+                }
+                return Marshal.PtrToStringUni(pv.pwszVal);
+            } finally {
+                PropVariantClear(ref pv);
+            }
+        } finally {
+            Marshal.ReleaseComObject(store);
+        }
+    }
+}
+"@
+  Assert-Equal `
+    -Actual ([ShortcutAppIdReader]::ReadAppUserModelId($editorShortcutPath)) `
+    -Expected "com.neomacs.Neomacs" `
+    -Message "Start Menu shortcut must carry Neomacs's explicit System.AppUserModel.ID"
 
   # If another program takes ownership of an App Paths key after install, the
   # Neomacs uninstaller must leave that changed key intact.

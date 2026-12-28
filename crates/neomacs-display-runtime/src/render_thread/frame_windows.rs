@@ -621,6 +621,11 @@ pub(super) enum SurfaceConfigSync {
 pub(crate) struct GuiFrameNativeWindowState {
     pub(super) window_chrome: crate::window_chrome::WindowChromeController,
     pub(super) content_insets: neomacs_display_protocol::ContentInsets,
+    /// Must stay declared BEFORE `window` and `surface` so Rust drops this
+    /// RAII guard and clears the Win32 Shell property store before `DestroyWindow`.
+    #[cfg(target_os = "windows")]
+    pub(super) windows_taskbar_identity:
+        Option<crate::window_identity::WindowsTaskbarIdentityGuard>,
     pub window: Arc<dyn Window>,
     pub surface: wgpu::Surface<'static>,
     pub surface_generation: u64,
@@ -4257,6 +4262,24 @@ impl GuiFrameWindowManager {
                 } => (None, applied_geometry_hints),
             };
             let winit_id = native.window.id();
+            #[cfg(target_os = "windows")]
+            {
+                let reused_guard = match &mut window_state.lifecycle {
+                    FrameLifecycle::Active {
+                        native: existing, ..
+                    } if existing.window.id() == winit_id => {
+                        existing.windows_taskbar_identity.take()
+                    }
+                    _ => None,
+                };
+                if native.windows_taskbar_identity.is_none() {
+                    native.windows_taskbar_identity = reused_guard.or_else(|| {
+                        crate::window_identity::WindowsTaskbarIdentityGuard::apply_to_window(
+                            native.window.as_ref(),
+                        )
+                    });
+                }
+            }
             let os_focused = native.window.has_focus();
             let surface_state = native.surface_state();
             self.primary_winit_id = Some(winit_id);
@@ -4848,6 +4871,11 @@ impl GuiFrameWindowManager {
                                 native: GuiFrameNativeWindowState {
                                     window_chrome: Default::default(),
                                     content_insets: Default::default(),
+                                    #[cfg(target_os = "windows")]
+                                    windows_taskbar_identity:
+                                        crate::window_identity::WindowsTaskbarIdentityGuard::apply_to_window(
+                                            window.as_ref(),
+                                        ),
                                     window,
                                     surface,
                                     surface_generation: next_surface_generation(),

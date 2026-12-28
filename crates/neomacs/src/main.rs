@@ -123,6 +123,8 @@ mod platform_host;
 mod platform_startup;
 mod render_loop_host;
 mod video_host;
+#[cfg(windows)]
+mod windows_app_id;
 mod zygote;
 use chrome_sync::{
     note_redisplayed_linux_scroll_bars, note_redisplayed_linux_tool_bar,
@@ -8392,6 +8394,8 @@ fn register_workspace_carrier_tls() {
 }
 
 pub fn main() {
+    #[cfg(windows)]
+    windows_app_id::apply_neomacs_process_identity();
     // SAFETY: first statement at process entry before any runtime threads are
     // spawned (required by `std::env::set_var` in macOS bundle init).
     unsafe {
