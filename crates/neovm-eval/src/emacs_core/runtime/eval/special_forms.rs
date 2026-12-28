@@ -2014,48 +2014,51 @@ impl Context {
             v.as_lisp_string()
                 .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
         });
-        match plan_require_in_context(self, feature, filename, noerror) {
-            Err(e) => {
-                let rendered = crate::emacs_core::print::format_flow_with_eval(self, &e);
-                tracing::error!(
-                    feature = ?feature_name,
-                    filename = ?filename_str,
-                    "require plan failed: {}", rendered
-                );
-                return Err(e);
-            }
-            Ok(plan) => {
-                self.record_load_history_entry(LoadHistoryEntry::RequiredFeature(feature));
-                match plan {
-                    RequirePlan::Return(value) => Ok(value),
-                    RequirePlan::Load {
-                        sym_id,
-                        name,
-                        requested,
-                        found,
-                        path,
-                        missing_file,
-                    } => {
-                        // The nesting entry rides the specpdl (GNU fns.c
-                        // Frequire: record_unwind_protect (require_unwind,
-                        // ...)), so a panic contained at a module/JIT
-                        // boundary inside the load pops it via the boundary
-                        // unwind instead of leaking a spurious "Recursive
-                        // require" entry.
-                        let spec_entry = self.specpdl.len();
-                        let saved = (*self.require_stack).clone();
-                        self.push_specpdl_with(|| SpecBinding::RequireStack { saved });
-                        self.require_stack.push(sym_id);
-                        let result =
-                            super::super::autoload::with_implicit_load_state(self, |eval| {
-                                // GNU's `Frequire` calls `Fload` with the
-                                // bare feature name, so the loader sees a
-                                // REQUESTED name distinct from what `openp`
-                                // found (`src/fns.c`).  Passing only the
-                                // resolved path collapsed the two and made
-                                // `load-history`/`preloaded-file-list` record
-                                // an absolute path under `purify-flag`, where
-                                // GNU records "rx"/"rx.elc".
+        // Preserve caller match data across BOTH filename resolution (which may
+        // run `file-name-coding-system` Lisp hooks) and file loading, mirroring
+        // GNU `Frequire` -> `load_with_autoload_queue` -> `save_match_data_load`.
+        super::super::autoload::with_implicit_load_state(self, |eval| {
+            match plan_require_in_context(eval, feature, filename, noerror) {
+                Err(e) => {
+                    let rendered = crate::emacs_core::print::format_flow_with_eval(eval, &e);
+                    tracing::error!(
+                        feature = ?feature_name,
+                        filename = ?filename_str,
+                        "require plan failed: {}", rendered
+                    );
+                    Err(e)
+                }
+                Ok(plan) => {
+                    eval.record_load_history_entry(LoadHistoryEntry::RequiredFeature(feature));
+                    match plan {
+                        RequirePlan::Return(value) => Ok(value),
+                        RequirePlan::Load {
+                            sym_id,
+                            name,
+                            requested,
+                            found,
+                            path,
+                            missing_file,
+                        } => {
+                            // The nesting entry rides the specpdl (GNU fns.c
+                            // Frequire: record_unwind_protect (require_unwind,
+                            // ...)), so a panic contained at a module/JIT
+                            // boundary inside the load pops it via the boundary
+                            // unwind instead of leaking a spurious "Recursive
+                            // require" entry.
+                            let spec_entry = eval.specpdl.len();
+                            let saved = (*eval.require_stack).clone();
+                            eval.push_specpdl_with(|| SpecBinding::RequireStack { saved });
+                            eval.require_stack.push(sym_id);
+                            // GNU's `Frequire` calls `Fload` with the
+                            // bare feature name, so the loader sees a
+                            // REQUESTED name distinct from what `openp`
+                            // found (`src/fns.c`).  Passing only the
+                            // resolved path collapsed the two and made
+                            // `load-history`/`preloaded-file-list` record
+                            // an absolute path under `purify-flag`, where
+                            // GNU records "rx"/"rx.elc".
+                            let load_res =
                                 super::super::load::load_file_with_requested_and_found_options(
                                     eval,
                                     turn,
@@ -2066,31 +2069,39 @@ impl Context {
                                         missing_file,
                                     ),
                                 )
-                                .map_err(neovm_value::error::flow_from_eval_error)?;
-                                eval.refresh_features_from_variable();
-                                finish_require_in_state(&eval.features, sym_id, &name, Some(&path))
+                                .map_err(neovm_value::error::flow_from_eval_error)
+                                .and_then(|_| {
+                                    eval.refresh_features_from_variable();
+                                    finish_require_in_state(
+                                        &eval.features,
+                                        sym_id,
+                                        &name,
+                                        Some(&path),
+                                    )
                                     .map(|_| feature)
-                            });
-                        let result = self.unbind_to_with_result(spec_entry, result);
-                        if let Err(ref e) = result
-                            && !self.flow_has_active_handler(e)
-                        {
-                            let noerror_val =
-                                noerror.as_ref().map(|v| !v.is_nil()).unwrap_or(false);
-                            let path_str = path.display().to_string();
-                            let rendered = crate::emacs_core::print::format_flow_with_eval(self, e);
-                            tracing::error!(
-                                feature_name = ?feature_name,
-                                path = %path_str,
-                                noerror = noerror_val,
-                                "require failed: {}", rendered
-                            );
+                                });
+                            let result = eval.unbind_to_with_result(spec_entry, load_res);
+                            if let Err(ref e) = result
+                                && !eval.flow_has_active_handler(e)
+                            {
+                                let noerror_val =
+                                    noerror.as_ref().map(|v| !v.is_nil()).unwrap_or(false);
+                                let path_str = path.display().to_string();
+                                let rendered =
+                                    crate::emacs_core::print::format_flow_with_eval(eval, e);
+                                tracing::error!(
+                                    feature_name = ?feature_name,
+                                    path = %path_str,
+                                    noerror = noerror_val,
+                                    "require failed: {}", rendered
+                                );
+                            }
+                            result
                         }
-                        result
                     }
                 }
             }
-        }
+        })
     }
 
     #[doc(hidden)]

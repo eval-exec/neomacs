@@ -761,8 +761,8 @@ fn candidate_mtime(path: &Path) -> Option<std::time::SystemTime> {
 /// plan, so validation, cross-product ordering, and representation handling
 /// cannot drift between the two paths.
 pub(crate) struct LoadSuffixPlan {
-    required: Vec<Vec<u8>>,
-    representations: Vec<Vec<u8>>,
+    required: Vec<LispString>,
+    representations: Vec<LispString>,
 }
 
 impl LoadSuffixPlan {
@@ -774,13 +774,18 @@ impl LoadSuffixPlan {
         let suffixes = strict_load_suffix_list(
             vars.value_in_buffer(buf, intern("load-suffixes")).as_ref(),
             "load-suffixes",
-            Some(default_load_suffixes()),
+            Some(
+                default_load_suffixes()
+                    .into_iter()
+                    .map(LispString::from_unibyte)
+                    .collect(),
+            ),
         )?;
         let representations = strict_load_suffix_list(
             vars.value_in_buffer(buf, intern("load-file-rep-suffixes"))
                 .as_ref(),
             "load-file-rep-suffixes",
-            Some(vec![Vec::new()]),
+            Some(vec![LispString::from_unibyte(Vec::new())]),
         )?;
         // GNU only reads `jka-compr-load-suffixes` while considering a
         // non-empty representation of a dynamic module.  Keep the raw Lisp
@@ -799,18 +804,16 @@ impl LoadSuffixPlan {
                 // GNU Fget_load_suffixes does not try compressed dynamic
                 // modules when the representation comes from jka-compr.
                 if !representation.is_empty()
-                    && module_suffixes.matches(suffix)
+                    && module_suffixes.matches(suffix.as_bytes())
                     && super::builtins::builtin_member(&[
-                        Value::heap_string(LispString::from_unibyte(representation.clone())),
+                        Value::heap_string(representation.clone()),
                         compressed_representations,
                     ])?
                     .is_truthy()
                 {
                     continue;
                 }
-                let mut combined = suffix.clone();
-                combined.extend_from_slice(representation);
-                required.push(combined);
+                required.push(suffix.concat(representation));
             }
         }
 
@@ -825,12 +828,12 @@ impl LoadSuffixPlan {
         self.required
             .iter()
             .cloned()
-            .map(|bytes| Value::heap_string(LispString::from_unibyte(bytes)))
+            .map(Value::heap_string)
             .collect()
     }
 
     #[doc(hidden)]
-    pub fn search_suffixes(&self, include_representation_fallbacks: bool) -> Vec<Vec<u8>> {
+    pub fn search_suffixes(&self, include_representation_fallbacks: bool) -> Vec<LispString> {
         let mut suffixes = self.required.clone();
         if include_representation_fallbacks {
             suffixes.extend(self.representations.iter().cloned());
@@ -842,8 +845,8 @@ impl LoadSuffixPlan {
 fn strict_load_suffix_list(
     value: Option<&Value>,
     name: &str,
-    unbound_default: Option<Vec<Vec<u8>>>,
-) -> Result<Vec<Vec<u8>>, Flow> {
+    unbound_default: Option<Vec<LispString>>,
+) -> Result<Vec<LispString>, Flow> {
     let Some(value) = value else {
         return Ok(unbound_default.unwrap_or_default());
     };
@@ -856,14 +859,12 @@ fn strict_load_suffix_list(
     items
         .into_iter()
         .map(|item| {
-            item.as_lisp_string()
-                .map(|suffix| suffix.as_bytes().to_vec())
-                .ok_or_else(|| {
-                    signal(
-                        LispCondition::WrongTypeArgument,
-                        vec![Value::symbol("stringp"), item],
-                    )
-                })
+            item.as_lisp_string().cloned().ok_or_else(|| {
+                signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("stringp"), item],
+                )
+            })
         })
         .collect::<Result<Vec<_>, _>>()
         .inspect_err(|_flow| {
@@ -942,26 +943,25 @@ pub(crate) struct ResolvedLoadFile {
     pub(crate) os_path: PathBuf,
 }
 
-fn append_lisp_load_suffix(base: &LispString, suffix: &[u8]) -> LispString {
-    let mut bytes = base.as_bytes().to_vec();
-    bytes.extend_from_slice(suffix);
-    if base.is_multibyte() {
-        LispString::from_emacs_bytes(bytes)
-    } else {
-        LispString::from_unibyte(bytes)
-    }
+fn append_lisp_load_suffix(base: &LispString, suffix: &LispString) -> LispString {
+    // Representation-aware concatenation: raw unibyte suffix bytes (e.g.
+    // `(unibyte-string 128)`) are converted to Emacs multibyte byte8 sequences
+    // when concatenated onto a multibyte base instead of producing invalid
+    // multibyte bytes.
+    base.concat(suffix)
 }
 
 fn pick_suffixed_in_context(
     eval: &mut super::eval::Context,
     base: &LispString,
     prefer_newer: bool,
-    suffixes: &[Vec<u8>],
+    suffixes: &[LispString],
 ) -> Result<Option<ResolvedLoadFile>, Flow> {
     let skip_elc = prefer_el_only();
     let mut best: Option<(SystemTime, ResolvedLoadFile)> = None;
     for suffix in suffixes {
-        if suffix.ends_with(b".gz") || (skip_elc && suffix.ends_with(b".elc")) {
+        let suffix_bytes = suffix.as_bytes();
+        if suffix_bytes.ends_with(b".gz") || (skip_elc && suffix_bytes.ends_with(b".elc")) {
             continue;
         }
         let candidate = append_lisp_load_suffix(base, suffix);
@@ -993,7 +993,7 @@ fn find_for_base_in_context(
     base: &LispString,
     no_suffix: bool,
     prefer_newer: bool,
-    suffixes: &[Vec<u8>],
+    suffixes: &[LispString],
 ) -> Result<Option<ResolvedLoadFile>, Flow> {
     if no_suffix {
         let os_path = crate::emacs_core::eval::data::file_coding::encode_file_path(eval, base)?;
@@ -1011,7 +1011,7 @@ fn find_for_base_in_context(
     }
 
     // Surface unsupported compressed compiled artifacts explicitly.
-    let compiled = append_lisp_load_suffix(base, b".elc.gz");
+    let compiled = append_lisp_load_suffix(base, &LispString::from_unibyte(b".elc.gz".to_vec()));
     let os_path = crate::emacs_core::eval::data::file_coding::encode_file_path(eval, &compiled)?;
     if os_path.exists() {
         return Ok(Some(ResolvedLoadFile {
@@ -1111,7 +1111,7 @@ impl LoadSuffixRequirement {
 /// suffix search can legitimately produce an empty list.
 enum LoadCandidates {
     ExactName,
-    AppendSuffixes(Vec<Vec<u8>>),
+    AppendSuffixes(Vec<LispString>),
 }
 
 /// Search for a file in the load path.
@@ -1223,7 +1223,7 @@ fn find_lisp_file_in_load_path_in_context(
     home_dir: Option<&[u8]>,
     no_suffix: bool,
     prefer_newer: bool,
-    suffixes: &[Vec<u8>],
+    suffixes: &[LispString],
 ) -> Result<Option<ResolvedLoadFile>, Flow> {
     if neovm_value::system_vocab::file_names::file_name_absolute_bytes_p(name.as_bytes()) {
         let expanded =
@@ -1299,7 +1299,13 @@ pub(crate) fn resolve_load_path_file_in_state(
     let candidates = requirement.candidates(vars, buf, file)?;
     let (exact_name_only, suffixes) = match candidates {
         LoadCandidates::ExactName => (true, Vec::new()),
-        LoadCandidates::AppendSuffixes(suffixes) => (false, suffixes),
+        LoadCandidates::AppendSuffixes(suffixes) => (
+            false,
+            suffixes
+                .into_iter()
+                .map(|s| s.as_bytes().to_vec())
+                .collect(),
+        ),
     };
     let prefer_newer = vars
         .value_in_buffer(buf, intern("load-prefer-newer"))

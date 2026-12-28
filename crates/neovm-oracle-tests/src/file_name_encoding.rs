@@ -175,3 +175,80 @@ fn oracle_call_process_propertized_destinations_survive_gc_during_encoding() {
         ]],
     );
 }
+
+/// GNU `Fmake_temp_file_internal` (`src/fileio.c:795-805`) runs `DECODE_FILE`
+/// before writing `TEXT`, closing the file descriptor via `close_file_unwind`
+/// without unlinking the file. When `:post-read-conversion` throws, the
+/// newly created file remains on disk and empty (0 bytes).
+#[cfg(unix)]
+#[test]
+fn oracle_make_temp_file_internal_decodes_before_writing_text() {
+    assert_oracle_parity_expect(
+        r#"(progn
+             (defun fne-throw-decode (_len) (throw 'fne-bail 'decoded-threw))
+             (define-coding-system 'fne-throw-decode-utf-8
+               "Throw on decode"
+               :coding-type 'utf-8
+               :mnemonic ?T
+               :post-read-conversion 'fne-throw-decode)
+             (let* ((dir (file-truename (make-temp-file "fne-tmp-" t)))
+                    (prefix (expand-file-name "caf\u00e9-" dir)))
+               (unwind-protect
+                   (let* ((caught (catch 'fne-bail
+                                    (let ((file-name-coding-system 'fne-throw-decode-utf-8))
+                                      (make-temp-file-internal prefix nil ".tmp" "should-not-be-written"))))
+                          (files (directory-files dir nil "^caf"))
+                          (sizes (mapcar (lambda (f)
+                                           (file-attribute-size
+                                            (file-attributes (expand-file-name f dir))))
+                                         files)))
+                     (list caught (length files) sizes))
+                 (delete-directory dir t))))"#,
+        expect![[r#""OK (decoded-threw 1 (0))""#]],
+    );
+}
+
+/// `require` preserves caller match data across `file-name-coding-system`
+/// `:pre-write-conversion` hooks (on both successful loads and `noerror`
+/// misses), and `load` safely concatenates raw unibyte `load-suffixes` entries
+/// onto multibyte file names without corrupting multibyte representation.
+#[cfg(unix)]
+#[test]
+fn oracle_require_preserves_match_data_across_coding_hooks_and_raw_load_suffix() {
+    assert_oracle_parity_expect(
+        r#"(progn
+             (defun fne-match-pre-write (_from _to)
+               (string-match "xyz" "abcxyzdef")
+               nil)
+             (define-coding-system 'fne-match-utf-8
+               "UTF-8 with string-match in pre-write-conversion"
+               :coding-type 'utf-8
+               :mnemonic ?M
+               :pre-write-conversion 'fne-match-pre-write)
+             (let* ((base (file-truename (make-temp-file "fne-md-" t)))
+                    (load-path (cons base load-path))
+                    (feat (intern "na\u00efve-md"))
+                    (missing (intern "missing-na\u00efve-md")))
+               (unwind-protect
+                   (let ((file-name-coding-system 'fne-match-utf-8))
+                     (write-region
+                      ";;; -*- lexical-binding: t; -*-\n(provide (intern \"na\\u00efve-md\"))\n"
+                      nil (expand-file-name "na\u00efve-md.el" base) nil 0)
+                     (string-match "bar" "foobarbaz")
+                     (let* ((before (match-data))
+                            (req-ok (require feat))
+                            (after-ok (match-data))
+                            (req-miss (require missing nil t))
+                            (after-miss (match-data))
+                            (raw-suffix-res (let ((load-suffixes (list (unibyte-string 128)))
+                                                  (load-file-rep-suffixes (list "")))
+                                              (load "caf\u00e9" t t))))
+                       (list (eq req-ok feat)
+                             (equal before after-ok)
+                             req-miss
+                             (equal before after-miss)
+                             raw-suffix-res)))
+                 (delete-directory base t))))"#,
+        expect![[r#""OK (t t nil t nil)""#]],
+    );
+}
