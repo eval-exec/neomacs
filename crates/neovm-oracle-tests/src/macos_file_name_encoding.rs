@@ -200,7 +200,9 @@ fn oracle_macos_file_names_in_plain_utf_8() {
                    (let ((name (make-temp-name "\u00e8")))
                      (list (multibyte-string-p name) (length name)
                            (substring name 0 1)))))"#,
-        expect![[r#""OK (((nil (108)) (nil (122)) (nil (195 169))) ((nil (108)) (nil (122)) (t (233))) (t (233)) (t (233)) ((t (233))) (t 7 \"è\"))""#]],
+        expect![[
+            r#""OK (((nil (108)) (nil (122)) (nil (195 169))) ((nil (108)) (nil (122)) (t (233))) (t (233)) (t (233)) ((t (233))) (t 7 \"è\"))""#
+        ]],
     );
 }
 
@@ -264,7 +266,9 @@ fn oracle_macos_refused_names_have_no_effect() {
                                 (list nil (expand-file-name "\u00e9" base))
                                 nil (expand-file-name "ran" base))))))
             (directory-files "." nil "[^.]"))"#,
-        expect![[r#""OK ((wrong-type-argument wrong-type-argument wrong-type-argument) (\"new\"))""#]],
+        expect![[
+            r#""OK ((wrong-type-argument wrong-type-argument wrong-type-argument) (\"new\"))""#
+        ]],
     );
 }
 
