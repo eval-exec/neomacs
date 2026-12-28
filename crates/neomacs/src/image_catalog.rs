@@ -1314,35 +1314,45 @@ impl AsyncImageCatalog {
             }
         }
 
-        if let Some((stored_key, CatalogEntry::Evicted(_))) = entries.get_key_value(&canonical) {
-            if canonical.file_plan.is_none() {
-                canonical.file_plan = stored_key.file_plan.clone();
-            }
-            if canonical.encoded_base_uri.is_none() {
-                canonical.encoded_base_uri = stored_key.encoded_base_uri.clone();
-            }
-        }
-        let request = &canonical;
-        let state = entries
-            .get_mut(request)
-            .expect("image catalog entry inserted above");
-        if let CatalogEntry::Evicted(placement) = state {
+        if matches!(entries.get(&canonical), Some(CatalogEntry::Evicted(_))) {
+            let (mut stored_key, CatalogEntry::Evicted(placement)) = entries
+                .remove_entry(&canonical)
+                .expect("evicted entry verified above")
+            else {
+                unreachable!("evicted entry verified above");
+            };
+            // Save the latest reload recipe on the stored key so a subsequent
+            // eviction or GPU device reset reuses the reloaded path/base-uri
+            // rather than reverting to an older recipe.
             let resolution = raw_request
                 .file_plan
                 .clone()
-                .or_else(|| request.file_plan.clone())
+                .or_else(|| stored_key.file_plan.clone())
                 .or_else(|| self.resolve_file_plan(raw_request));
+            stored_key.file_plan = resolution.clone();
+            if raw_request.encoded_base_uri.is_some() {
+                stored_key.encoded_base_uri = raw_request.encoded_base_uri.clone();
+            } else if stored_key.encoded_base_uri.is_none()
+                && let ImageResolveSource::Data(ImageDataSource::WithBaseUri { base_uri, .. }) =
+                    &raw_request.source
+            {
+                stored_key.encoded_base_uri = encode_image_base_uri_with_env(
+                    &base_uri.to_lisp_string(),
+                    &self.path_env.borrow(),
+                );
+            }
             let load = self.next_load(placement.image_id());
             let pending = PendingImage::resolved(load, placement.layout());
             let command = image_load_command(
-                request,
+                &stored_key,
                 resolution.as_ref(),
                 &self.path_env.borrow(),
                 load,
-                self.sequence_id(&request.source),
+                self.sequence_id(&stored_key.source),
                 limit,
             );
-            *state = match self.schedule_image_command_ordered(command, resolution.as_ref()) {
+            let new_state = match self.schedule_image_command_ordered(command, resolution.as_ref())
+            {
                 Ok(()) => CatalogEntry::Pending(pending),
                 Err(error) => {
                     // Not a decode failure: the render thread could not be
@@ -1351,13 +1361,18 @@ impl AsyncImageCatalog {
                     tracing::warn!(%error, "image load command could not be scheduled");
                     CatalogEntry::Failed(pending.failed_with(
                         ImageDiagnostic::NotDrawable,
-                        request.failed_extent,
+                        stored_key.failed_extent,
                         neomacs_display_protocol::ImageEmbeddedMetadata::EMPTY,
                     ))
                 }
             };
-            self.schedule_header_probe(request, resolution.as_ref(), load);
+            self.schedule_header_probe(&stored_key, resolution.as_ref(), load);
+            entries.insert(stored_key, new_state);
         }
+        let request = &canonical;
+        let state = entries
+            .get_mut(request)
+            .expect("image catalog entry inserted above");
         let CatalogEntry::Pending(pending) = state else {
             return state
                 .as_lookup()
