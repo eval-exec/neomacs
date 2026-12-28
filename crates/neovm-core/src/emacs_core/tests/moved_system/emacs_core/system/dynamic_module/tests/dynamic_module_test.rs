@@ -545,6 +545,7 @@ fn module_open_failed_reports_os_loader_diagnostic() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn module_load_exposes_symbols_globally_to_subsequent_modules() {
     // Issue #1441 / GNU src/dynlib.c:279 (`dlopen (path, RTLD_LAZY | RTLD_GLOBAL)`):
     // preloading a shared library (like `libswipl.so`, which is not itself a

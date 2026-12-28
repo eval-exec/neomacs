@@ -1966,6 +1966,7 @@ fn func_arity_autoload_object_signals_wrong_type_argument_symbolp() {
 }
 
 #[test]
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn func_arity_loads_autoloaded_function_macro_and_alias_symbols() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());

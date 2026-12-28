@@ -1329,6 +1329,7 @@ mod unix_impl {
         }
 
         #[test]
+        #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
         fn a_published_socket_is_withdrawn_only_by_its_publisher_and_only_if_still_its_own() {
             let dir = tempfile::tempdir().expect("tempdir");
             let path = dir.path().join("z.sock");
