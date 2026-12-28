@@ -59,7 +59,9 @@ use neovm_value::value::text_props::BorrowedIntervalPlist;
 pub fn mode_line_flow_enabled() -> bool {
     mode_line_flow_policy::enabled()
 }
+mod measure_fontification;
 mod text_measurement;
+use measure_fontification::{AnchoredPositions, MeasureFontification, StopVisit};
 use neovm_eval::emacs_core::eval::VariableView;
 use text_measurement::TextMeasurement;
 mod fontification_boundary;
@@ -1550,10 +1552,10 @@ pub(crate) fn region_text_metrics_with_display(
         let Some(buf) = eval.edit.buffers.get(buffer_id) else {
             return Ok(RegionTextMetrics::EMPTY);
         };
-
         // The GNU `TO == t` semantics measure through the line ending the last
         // non-empty line, not through trailing blank lines.  We reuse the existing
         // byte-level trimmer to find the trimmed end, then scan with display props.
+        // GNU computes it before `start_display`, so before any hook runs.
         let scan_end = if apply_trim {
             let mut bytes = Vec::new();
             buf.copy_emacs_byte_range_to(EmacsByteRange::new(range.from, range.to), &mut bytes);
@@ -1561,6 +1563,37 @@ pub(crate) fn region_text_metrics_with_display(
             EmacsBytePos::new(range.from.get() + trimmed_len)
         } else {
             range.to
+        };
+
+        let (Some(starts), Some(to)) = (
+            AnchoredPositions::capture(eval, buffer_id, [range.line_start, range.from]),
+            AnchoredPositions::capture(eval, buffer_id, [scan_end.max(range.from)]),
+        ) else {
+            return Ok(RegionTextMetrics::EMPTY);
+        };
+        let (mut fontification, visit) =
+            MeasureFontification::begin(eval, window, buffer_id, range.from)?;
+        let range = match visit {
+            StopVisit::Quiet => range,
+            StopVisit::RanLisp => {
+                let (Some([line_start, from]), Some([to])) =
+                    (starts.resolve(eval), to.resolve(eval))
+                else {
+                    return Ok(RegionTextMetrics::EMPTY);
+                };
+                MeasuredRange {
+                    line_start,
+                    from,
+                    to,
+                }
+            }
+        };
+        let scan_end = match visit {
+            StopVisit::Quiet => scan_end,
+            StopVisit::RanLisp => range.to,
+        };
+        let Some(buf) = eval.edit.buffers.get(buffer_id) else {
+            return Ok(RegionTextMetrics::EMPTY);
         };
 
         // GNU's `FETCH_BYTE (start_bpos) == '\n'`: a newline at FROM takes no place
@@ -1617,7 +1650,7 @@ pub(crate) fn region_text_metrics_with_display(
             // FROM, so the prefix is walked even when the measured range is empty:
             // FROM == TO still reports the row FROM sits on.
             let mut scan = range.line_start.get().min(range.from.get());
-            let end = scan_end.get().max(range.from.get());
+            let mut end = scan_end.get().max(range.from.get());
             // Byte horizon up to which an overlay-free buffer has no `display` /
             // `invisible` (nor `category` / alias / default fallback), turning
             // plain or font-lock-only spans into O(1) / O(intervals) scans instead
@@ -1638,6 +1671,32 @@ pub(crate) fn region_text_metrics_with_display(
             while scan < end {
                 if from_rewind == FromRewindState::None && state.y_limit_reached() {
                     break;
+                }
+
+                // GNU handles `fontified` first at a stop, so the properties
+                // read below are the ones the hook left.
+                if fontification.is_due(EmacsBytePos::new(scan)) {
+                    let here = EmacsBytePos::new(scan);
+                    let Some(anchor) = AnchoredPositions::capture(eval, buffer_id, [here]) else {
+                        break;
+                    };
+                    match fontification.visit(eval, here)? {
+                        StopVisit::Quiet => {}
+                        StopVisit::RanLisp => {
+                            let (Some([moved]), Some([moved_end])) =
+                                (anchor.resolve(eval), to.resolve(eval))
+                            else {
+                                break;
+                            };
+                            scan = moved.get();
+                            end = moved_end.get();
+                            prop_env.refresh(eval, buffer_id);
+                            next_prop_check_byte = 0;
+                            if scan >= end {
+                                break;
+                            }
+                        }
+                    }
                 }
 
                 if scan > range.from.get() {
@@ -1986,6 +2045,16 @@ pub(crate) fn region_text_metrics_with_display(
             // laying out both kinds before stopping, so we must too.  The main loop only
             // visits positions `scan < end`, so `end` itself is processed exactly once
             // here with the same full `before = true` collection used in the loop body.
+            if !state.y_limit_reached() && fontification.is_due(EmacsBytePos::new(end)) {
+                // The iterator loads the element at TO before it stops there.
+                if fontification.visit(eval, EmacsBytePos::new(end))? == StopVisit::RanLisp {
+                    let Some([moved]) = to.resolve(eval) else {
+                        return Ok(RegionTextMetrics::EMPTY);
+                    };
+                    end = moved.get();
+                    prop_env.refresh(eval, buffer_id);
+                }
+            }
             if !state.y_limit_reached() && skip_overlay_strings_at_byte != Some(end) {
                 let at_end_origin_rewind =
                     end == range.from.get() && origin_not_after_buffer_newline;
@@ -2024,6 +2093,9 @@ pub(crate) fn region_text_metrics_with_display(
                 }
             }
 
+            if to.last_is_past_buffer_end(eval) {
+                state.walk_end = WalkEnd::BufferEnd;
+            }
             Ok(state.finish())
         })();
         if let Some(scope) = display_table_root_scope {
@@ -2274,6 +2346,16 @@ struct ScanState {
     /// Active GNU `(min-width WIDTH-SPEC)` run (`it->min_width_property` /
     /// `it->min_width_start`, `src/dispextern.h:2920-2921`).
     active_min_width: Option<ActiveMeasureMinWidth>,
+    walk_end: WalkEnd,
+}
+
+/// Where the walk ran out of text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WalkEnd {
+    /// At GNU's TO.
+    To,
+    /// At ZV with TO still ahead: a hook shrank the buffer.
+    BufferEnd,
 }
 
 impl ScanState {
@@ -2314,6 +2396,7 @@ impl ScanState {
             line_breaks: 0,
             glyphs_after_last_break: false,
             active_min_width: None,
+            walk_end: WalkEnd::To,
         }
     }
 
@@ -3047,6 +3130,16 @@ impl ScanState {
         false
     }
 
+    /// The x at which the walk entered the current row: `start_x` on FROM's
+    /// row, unless FROM is a newline and the walk started over at zero.
+    fn row_origin_x(&self) -> f32 {
+        if self.crossed_display_line || self.origin_is_newline {
+            0.0
+        } else {
+            self.origin_x
+        }
+    }
+
     /// GNU's returned width: the widest display line walked, minus `start_x`
     /// unless the walk crossed a display-line boundary.
     fn measurement_width(&self) -> f32 {
@@ -3060,6 +3153,11 @@ impl ScanState {
             // `max_current_x = max(it->current_x, max_current_x)`
             // (`src/xdisp.c:11088`) before stopping.
             self.max_width
+        } else if self.walk_end == WalkEnd::BufferEnd && !self.explicit_x_limit {
+            // Without X-LIMIT, a walk that meets ZV before TO also goes back to
+            // `it_backup`, the origin of the last row (`reached = 7`,
+            // src/xdisp.c:11032-11057). The row keeps its height.
+            self.max_width.max(self.row_origin_x())
         } else {
             self.max_width.max(self.line_width())
         };
