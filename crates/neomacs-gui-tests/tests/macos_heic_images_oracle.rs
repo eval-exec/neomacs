@@ -195,6 +195,8 @@ fn visited_heic_files_are_painted() {
         )
         .unwrap();
     assert_eq!(result.status, GuiRunStatus::Passed, "{result:#?}");
+    assert!(!result.timed_out, "{result:#?}");
+    assert_eq!(result.exit_code, Some(0), "{result:#?}");
     let state: serde_json::Value =
         serde_json::from_slice(&fs::read(&result.artifacts.gui_state).unwrap()).unwrap();
     assert_eq!(
