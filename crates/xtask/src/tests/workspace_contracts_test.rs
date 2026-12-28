@@ -81,8 +81,51 @@ fn linux_desktop_assets_install_the_runtime_window_identity() {
         fs::read_to_string(repo_root.join("crates/neomacs-display-runtime/assets/neomacs.desktop"))
             .unwrap();
     assert_eq!(installed_desktop, canonical_desktop);
+    assert!(installed_desktop.contains("\nGenericName=Text Editor\n"));
     assert!(installed_desktop.contains("\nExec=neomacs %F\n"));
     assert!(installed_desktop.contains("\nIcon=neomacs\n"));
+
+    let parse_mime_types = |contents: &str, label: &str| -> Vec<String> {
+        let line = contents
+            .lines()
+            .find_map(|line| line.strip_prefix("MimeType="))
+            .unwrap_or_else(|| panic!("{label} must define MimeType="));
+        assert!(
+            line.ends_with(';'),
+            "{label} MimeType= must terminate with ';': {line:?}"
+        );
+        let items: Vec<String> = line
+            .strip_suffix(';')
+            .unwrap()
+            .split(';')
+            .map(str::to_owned)
+            .collect();
+        let unique: std::collections::BTreeSet<&str> = items.iter().map(String::as_str).collect();
+        assert_eq!(
+            unique.len(),
+            items.len(),
+            "{label} MimeType= must not contain duplicates: {items:?}"
+        );
+        assert!(
+            items.iter().all(|item| {
+                item.split_once('/')
+                    .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+                    && !item.chars().any(char::is_whitespace)
+            }),
+            "{label} MimeType= contains malformed entry: {items:?}"
+        );
+        items
+    };
+
+    let gnu_desktop = fs::read_to_string(repo_root.join("etc/emacs.desktop")).unwrap();
+    let gnu_mimes = parse_mime_types(&gnu_desktop, "etc/emacs.desktop");
+    let neomacs_mimes = parse_mime_types(&installed_desktop, "neomacs.desktop");
+    for mime in &gnu_mimes {
+        assert!(
+            neomacs_mimes.contains(mime),
+            "neomacs.desktop must register GNU Emacs MIME type {mime:?} (found {neomacs_mimes:?})"
+        );
+    }
 
     let installed_icon =
         fs::read(fixture.join("share/icons/hicolor/scalable/apps/neomacs.svg")).unwrap();

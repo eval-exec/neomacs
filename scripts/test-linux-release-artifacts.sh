@@ -149,6 +149,10 @@ audit_desktop_identity() {
   cmp "$icon" "$repo_root/crates/neomacs-display-runtime/assets/window-icon.svg"
   grep -Fxq 'Exec=neomacs %F' "$desktop"
   grep -Fxq 'Icon=neomacs' "$desktop"
+  grep -Eq '^MimeType=.*text/plain;' "$desktop"
+  if command -v desktop-file-validate >/dev/null 2>&1; then
+    desktop-file-validate "$desktop"
+  fi
 }
 
 smoke_binary() {
