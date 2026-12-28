@@ -912,3 +912,137 @@ fn reentrant_default_global_merge_in_color_callback_rejects_stale_default() {
         Some(FontWeight::BOLD)
     );
 }
+
+#[test]
+fn reentrant_in_place_default_color_mutation_in_callback_rejects_stale_default() {
+    if !crate::face::realization::enabled() {
+        return;
+    }
+    use crate::emacs_core::terminal::pure::{self, TerminalRuntimeConfig};
+    use crate::face::BasicFace;
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            pure::reset_terminal_host();
+            pure::reset_terminal_runtime();
+        }
+    }
+    let mut context = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let _restore = Restore;
+    pure::reset_terminal_runtime();
+    let frame = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut context);
+    let frame_val = Value::make_frame(frame.0);
+    pure::configure_terminal_runtime(TerminalRuntimeConfig::interactive(
+        Some("xterm-256color".to_owned()),
+        neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::full_with_color_cells(
+            256,
+        ),
+    ));
+    assert!(context.frame_is_tty_face_target(frame));
+
+    context
+        .eval_str(
+            r##"(progn
+  (defvar test-inplace-armed nil)
+  (defvar test-inplace-mutated nil)
+  (fset 'tty-color-desc
+        (lambda (color &optional frame)
+          (if (and test-inplace-armed (null test-inplace-mutated) (equal color "#112233"))
+              (progn
+                (setq test-inplace-mutated t)
+                (aset (internal-get-lisp-face-attribute 'default :foreground frame) 1 ?2)
+                (internal-merge-in-global-face 'default frame)))
+          (if (equal color "#212233")
+              (list color 2 0 65535 0)
+            (list color 1 65535 0 0)))))"##,
+        )
+        .expect("install in-place mutating tty-color-desc");
+
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":foreground"),
+            Value::string("#112233"),
+            frame_val,
+        ],
+    )
+    .expect("set local default foreground");
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":background"),
+            Value::string("#445566"),
+            frame_val,
+        ],
+    )
+    .expect("set local default background");
+    prepare_runtime_faces_result(&mut context, frame).expect("initial warm realization");
+
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":foreground"),
+            Value::symbol("unspecified"),
+            Value::T,
+        ],
+    )
+    .expect("unset global default foreground");
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":background"),
+            Value::symbol("unspecified"),
+            Value::T,
+        ],
+    )
+    .expect("unset global default background");
+
+    context
+        .eval_str("(setq test-inplace-armed t)")
+        .expect("arm callback");
+    super::builtin_internal_merge_in_global_face(
+        &mut context,
+        &[Value::symbol("default"), frame_val],
+    )
+    .expect("outer global merge succeeds");
+    assert!(
+        context
+            .eval_str("test-inplace-mutated")
+            .expect("read mutated flag")
+            .is_truthy(),
+        "in-place mutation callback must have executed"
+    );
+
+    // Even though the string handle was mutated in place, the stale "#112233"
+    // realization must NOT be published.
+    assert!(
+        context
+            .frame_manager()
+            .get(frame)
+            .unwrap()
+            .face_realization
+            .basic(BasicFace::Default)
+            .is_none(),
+        "stale default face must not be published after in-place string mutation"
+    );
+
+    // The next prepare realizes the mutated "#212233" foreground (index 2, green: 0, 255, 0).
+    prepare_runtime_faces_result(&mut context, frame).expect("fresh realization after mutation");
+    let realized_fg = context
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .face_realization
+        .basic(BasicFace::Default)
+        .and_then(|(_, realized)| realized.foreground)
+        .expect("fresh default foreground realized");
+    assert_eq!(
+        realized_fg,
+        crate::face::Color::rgb(0, 255, 0)
+            .with_terminal(neomacs_display_protocol::TerminalColor::Indexed(2))
+    );
+}

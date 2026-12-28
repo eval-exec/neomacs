@@ -605,22 +605,79 @@ impl XfacesRealizationInternalExt for neovm_eval::emacs_core::eval::Context {
     }
 }
 
-fn default_lface_matches_current(
+/// Immutable, value-copied snapshot of a Lisp face attribute slot.
+///
+/// Copying string bytes, cons cells, and vectors instead of `Value` handles
+/// ensures in-place Lisp mutations (`aset`, `setcar`, `setcdr`) inside a
+/// `tty-color-desc` callback cannot silently alias both sides of the
+/// pre/post-callback drift check.
+#[derive(PartialEq, Eq)]
+enum LfaceSnapshotValue {
+    Nil,
+    T,
+    Fixnum(i64),
+    Symbol(neovm_value::intern::SymId),
+    FloatBits(u64),
+    String { bytes: Vec<u8>, multibyte: bool },
+    Cons(Box<(Self, Self)>),
+    Vector(Vec<Self>),
+    OtherBits(usize),
+}
+
+impl LfaceSnapshotValue {
+    const MAX_DEPTH: usize = 32;
+
+    fn capture(value: Value, depth: usize) -> Self {
+        if depth >= Self::MAX_DEPTH {
+            return Self::OtherBits(value.bits());
+        }
+        match value.kind() {
+            ValueKind::Nil => Self::Nil,
+            ValueKind::T => Self::T,
+            ValueKind::Fixnum(n) => Self::Fixnum(n),
+            ValueKind::Symbol(id) => Self::Symbol(id),
+            ValueKind::Float => Self::FloatBits(value.xfloat().to_bits()),
+            ValueKind::String => value.as_lisp_string().map_or_else(
+                || Self::OtherBits(value.bits()),
+                |s| Self::String {
+                    bytes: s.as_bytes().to_vec(),
+                    multibyte: s.is_multibyte(),
+                },
+            ),
+            ValueKind::Cons => Self::Cons(Box::new((
+                Self::capture(value.cons_car(), depth + 1),
+                Self::capture(value.cons_cdr(), depth + 1),
+            ))),
+            ValueKind::Veclike(neovm_value::value::VecLikeType::Vector) => {
+                value.as_vector_data().map_or_else(
+                    || Self::OtherBits(value.bits()),
+                    |slots| {
+                        Self::Vector(
+                            slots
+                                .iter()
+                                .map(|slot| Self::capture(slot, depth + 1))
+                                .collect(),
+                        )
+                    },
+                )
+            }
+            _ => Self::OtherBits(value.bits()),
+        }
+    }
+}
+
+fn capture_default_lface_snapshot(
     eval: &neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
-    snapshot: Value,
-) -> bool {
-    let Some(current) = lookup_frame_lisp_face_vector(eval, frame, "default") else {
-        return false;
-    };
-    let (Some(before), Some(after)) = (snapshot.as_vector_data(), current.as_vector_data()) else {
-        return false;
-    };
-    before.len() == after.len()
-        && before
+) -> Option<Vec<LfaceSnapshotValue>> {
+    let vector = lookup_frame_lisp_face_vector(eval, frame, "default")?;
+    let slots = vector.as_vector_data()?;
+    Some(
+        slots
             .iter()
-            .zip(after.iter())
-            .all(|(lhs, rhs)| neovm_value::value::equal_value(&lhs, &rhs, 0))
+            .map(|slot| LfaceSnapshotValue::capture(slot, 0))
+            .collect(),
+    )
 }
 
 impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
@@ -644,17 +701,22 @@ impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
         {
             return Ok(realized.clone());
         }
-        // Keep the full default lface before invoking user Lisp. Snapshot
-        // publication shares the role result's epoch/generation guard below.
-        let default_lface = if matches!(lookup, RealizationLookup::Basic(BasicFace::Default)) {
-            lookup_frame_lisp_face_vector(self, frame, "default").and_then(|vector| {
-                vector
-                    .as_vector_data()
-                    .map(|slots| Value::vector(slots.clone()))
-            })
-        } else {
-            None
-        };
+        // Keep the full default lface and an immutable value snapshot before
+        // invoking user Lisp. Snapshot publication shares the role result's
+        // epoch/generation guard below.
+        let (default_lface, default_lface_snapshot) =
+            if matches!(lookup, RealizationLookup::Basic(BasicFace::Default)) {
+                (
+                    lookup_frame_lisp_face_vector(self, frame, "default").and_then(|vector| {
+                        vector
+                            .as_vector_data()
+                            .map(|slots| Value::vector(slots.clone()))
+                    }),
+                    capture_default_lface_snapshot(self, frame),
+                )
+            } else {
+                (None, None)
+            };
         let _default_source_root = RealizationRoots::from_values(default_lface);
         let realization_epoch = self
             .frame_manager()
@@ -692,14 +754,18 @@ impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
             realized.background = map_color(self, frame, spec)?;
         }
         let current = self.face_change_count();
-        let default_superseded = matches!(lookup, RealizationLookup::Basic(BasicFace::Default))
-            && default_lface
-                .is_some_and(|snapshot| !default_lface_matches_current(self, frame, snapshot));
+        let default_content_drifted =
+            matches!(lookup, RealizationLookup::Basic(BasicFace::Default))
+                && default_lface_snapshot.as_ref().is_some_and(|before| {
+                    capture_default_lface_snapshot(self, frame).as_ref() != Some(before)
+                });
         if let Some(epoch) = &realization_epoch
             && let Some(owner) = self.frame_manager_mut().get_mut(frame)
             && owner.face_realization.generation_matches(current)
             && owner.face_realization.retains_epoch(epoch)
         {
+            let default_superseded = matches!(lookup, RealizationLookup::Basic(BasicFace::Default))
+                && (default_content_drifted || owner.face_realization.default_definition_dirty());
             if default_superseded {
                 // A re-entrant callback (for example a nested
                 // `internal-merge-in-global-face` with definitions-only
