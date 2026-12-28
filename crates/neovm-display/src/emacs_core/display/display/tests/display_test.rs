@@ -4983,6 +4983,20 @@ fn graphical_server_queries_describe_the_ns_window_server() {
     }
 
     impl neovm_eval::emacs_core::eval::DisplayHost for NsServerTestHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
         fn ns_app_kit_version(&self) -> Option<i64> {
             Some(self.app_kit_version)
         }
