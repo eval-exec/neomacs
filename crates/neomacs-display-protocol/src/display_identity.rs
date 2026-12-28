@@ -232,6 +232,28 @@ impl GraphicalDisplayIdentity {
             | GraphicalBackend::Web => None,
         }
     }
+
+    /// The value `DISPLAY` takes for a frame on this connection when
+    /// `process-environment` has no entry for it.
+    ///
+    /// GNU's `getenv_internal` and `make_environment_block` (`src/callproc.c`)
+    /// use the frame's `display` parameter whatever the window system, so the
+    /// Nextstep port reports the host name. Only the PGTK port withholds a
+    /// display that is not an X11 one. The remaining backends keep reporting
+    /// nothing: their GNU counterparts have not been compared.
+    pub fn environment_display(&self) -> Option<&str> {
+        match self.connection.backend {
+            GraphicalBackend::X11 => self.x_display(),
+            GraphicalBackend::Cocoa => match &self.connection.name {
+                DisplayName::Connection(name) => Some(name),
+                DisplayName::BackendLabel => None,
+            },
+            GraphicalBackend::Wayland
+            | GraphicalBackend::Windows
+            | GraphicalBackend::Android
+            | GraphicalBackend::Web => None,
+        }
+    }
 }
 
 #[cfg(test)]
