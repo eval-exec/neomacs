@@ -107,14 +107,34 @@ mod frame_snapshot_policy;
 /// `display` parameter, the Lisp `DISPLAY` environment and the native host's
 /// connection identity must all agree with it.
 fn gui_display_identity() -> neomacs_display_protocol::GraphicalDisplayIdentity {
-    neomacs_display_protocol::GraphicalDisplayIdentity::named(
-        neomacs_display_protocol::GraphicalBackend::X11,
-        ":42",
-    )
-    .expect("constant synthetic display name")
+    synthetic_display_identity(neomacs_display_protocol::GraphicalBackend::X11)
+}
+
+fn synthetic_display_identity(
+    backend: neomacs_display_protocol::GraphicalBackend,
+) -> neomacs_display_protocol::GraphicalDisplayIdentity {
+    neomacs_display_protocol::GraphicalDisplayIdentity::named(backend, ":42")
+        .expect("constant synthetic display name")
+}
+
+/// A backend this host can have. Lisp reaches native queries through the
+/// window system: an `x` frame calls `x-display-monitor-attributes-list`,
+/// which macOS builds leave void, as GNU's NS build does.
+fn host_graphical_backend() -> neomacs_display_protocol::GraphicalBackend {
+    if cfg!(target_os = "macos") {
+        neomacs_display_protocol::GraphicalBackend::Cocoa
+    } else {
+        neomacs_display_protocol::GraphicalBackend::X11
+    }
 }
 
 fn gui_display() -> BootstrapDisplayConfig {
+    gui_display_for(gui_display_identity())
+}
+
+fn gui_display_for(
+    identity: neomacs_display_protocol::GraphicalDisplayIdentity,
+) -> BootstrapDisplayConfig {
     let observation = neomacs_display_protocol::DisplayObservation::X11(
         neomacs_display_protocol::X11DisplayObservation::new(
             neomacs_display_protocol::XServerKind::Unknown,
@@ -125,7 +145,7 @@ fn gui_display() -> BootstrapDisplayConfig {
     bootstrap_gui_display_config(
         Interactivity::Interactive,
         gui_frame_font_scale_from_observation(observation),
-        gui_display_identity(),
+        identity,
     )
 }
 
@@ -3985,8 +4005,10 @@ impl DisplayHost for RecordingResizeHost {
 }
 
 /// Give a GUI startup fixture the display connection its bootstrap declares.
-fn install_synthetic_startup_display(eval: &mut Context) {
-    let identity = gui_display_identity();
+fn install_synthetic_startup_display(
+    eval: &mut Context,
+    identity: neomacs_display_protocol::GraphicalDisplayIdentity,
+) {
     // GNU resolves DISPLAY from `process-environment` first
     // (src/callproc.c:1716-1746), so the ambient value would otherwise win
     // over the frame's synthetic display and x-open-connection would ask for
@@ -3999,7 +4021,11 @@ fn install_synthetic_startup_display(eval: &mut Context) {
     eval.set_variable("x-display-name", Value::string(identity.terminal_name()));
     eval.set_variable(
         "neomacs--native-window-system",
-        Value::symbol(gui_display().window_system_symbol().unwrap_or("neo")),
+        Value::symbol(
+            gui_display_for(identity.clone())
+                .window_system_symbol()
+                .unwrap_or("neo"),
+        ),
     );
     eval.set_display_host(Box::new(StartupGuiDisplayHost {
         identity,
@@ -4022,9 +4048,16 @@ fn startup_state_test_frame(eval: &mut Context) -> FrameId {
 }
 
 fn bootstrap_runtime_gui_frame(eval: &mut Context) -> FrameId {
-    install_synthetic_startup_display(eval);
+    bootstrap_runtime_gui_frame_on(eval, gui_display_identity())
+}
+
+fn bootstrap_runtime_gui_frame_on(
+    eval: &mut Context,
+    identity: neomacs_display_protocol::GraphicalDisplayIdentity,
+) -> FrameId {
+    install_synthetic_startup_display(eval, identity.clone());
     load_neomacs_gui_term_layer(eval);
-    let _bootstrap = bootstrap_buffers(eval, 960, 640, gui_display());
+    let _bootstrap = bootstrap_buffers(eval, 960, 640, gui_display_for(identity));
     eval.frame_manager()
         .selected_frame()
         .expect("selected frame after bootstrap")
@@ -4033,6 +4066,14 @@ fn bootstrap_runtime_gui_frame(eval: &mut Context) -> FrameId {
 
 fn bootstrap_runtime_gui_startup(eval: &mut Context) -> FrameId {
     let frame_id = bootstrap_runtime_gui_frame(eval);
+    configure_gnu_startup_state(eval, frame_id, &gui_startup());
+    frame_id
+}
+
+/// [`bootstrap_runtime_gui_startup`] on a display this host can have.
+fn bootstrap_runtime_host_gui_startup(eval: &mut Context) -> FrameId {
+    let identity = synthetic_display_identity(host_graphical_backend());
+    let frame_id = bootstrap_runtime_gui_frame_on(eval, identity);
     configure_gnu_startup_state(eval, frame_id, &gui_startup());
     frame_id
 }
@@ -7086,7 +7127,7 @@ fn frame_monitor_workarea_selects_monitor_containing_frame() {
     // not unconditionally monitor 0.
     let mut eval = create_bootstrap_evaluator_cached_with_features(BOOTSTRAP_CORE_FEATURES)
         .expect("cached bootstrap evaluator");
-    let _frame_id = bootstrap_runtime_gui_startup(&mut eval);
+    let _frame_id = bootstrap_runtime_host_gui_startup(&mut eval);
     neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![
         neovm_core::emacs_core::builtins::NeomacsMonitorInfo {
             x: 0,
@@ -7161,7 +7202,7 @@ fn published_monitor_list_reaches_monitor_attributes_workarea_mm_and_display_pix
     // `display-pixel-width`/`height`, and `display-mm-width`/`height`.
     let mut eval = create_bootstrap_evaluator_cached_with_features(BOOTSTRAP_CORE_FEATURES)
         .expect("cached bootstrap evaluator");
-    let _frame_id = bootstrap_runtime_gui_startup(&mut eval);
+    let _frame_id = bootstrap_runtime_host_gui_startup(&mut eval);
     neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![
         neovm_core::emacs_core::builtins::NeomacsMonitorInfo {
             x: 0,
@@ -7227,7 +7268,7 @@ fn gui_startup_display_mm_width_accepts_selected_frame() {
 fn gui_startup_display_queries_and_tetris_use_monitor_mm_dimensions() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(BOOTSTRAP_CORE_FEATURES)
         .expect("cached bootstrap evaluator");
-    let _frame_id = bootstrap_runtime_gui_startup(&mut eval);
+    let _frame_id = bootstrap_runtime_host_gui_startup(&mut eval);
     neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![
         neovm_core::emacs_core::builtins::NeomacsMonitorInfo {
             x: 0,
@@ -7334,7 +7375,7 @@ fn cl_generic_context_dispatch_uses_neo_window_system_method() {
 fn pdump_preserves_neo_term_generic_methods() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
-    install_synthetic_startup_display(&mut eval);
+    install_synthetic_startup_display(&mut eval, gui_display_identity());
     load_neomacs_gui_term_layer(&mut eval);
 
     let pre = eval
@@ -8461,7 +8502,7 @@ fn neo_win_registers_neo_display_format() {
 fn neo_window_system_initialization_preserves_gnu_clipboard_policy_and_user_customization() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
-    install_synthetic_startup_display(&mut eval);
+    install_synthetic_startup_display(&mut eval, gui_display_identity());
 
     let rendered = eval
         .eval_str(
@@ -8511,7 +8552,7 @@ fn neo_window_system_initialization_preserves_gnu_clipboard_policy_and_user_cust
 fn x11_window_setup_does_not_focus_initial_frame_like_gnu() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
-    install_synthetic_startup_display(&mut eval);
+    install_synthetic_startup_display(&mut eval, gui_display_identity());
 
     // GNU Emacs 31.1 does not call `x-focus-frame' during initial frame setup
     // (`src/xterm.c` leaves an X11 frame unfocused on a WM-less display until a
@@ -9367,7 +9408,7 @@ fn startup_gui_selection_host_keeps_offers_per_selection_name() {
 fn neo_selection_backend_routes_x11_frames_to_native_clipboard() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
-    install_synthetic_startup_display(&mut eval);
+    install_synthetic_startup_display(&mut eval, gui_display_identity());
     let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
 
     let rendered = eval
@@ -10224,7 +10265,7 @@ fn gnu_startup_keeps_bootstrap_gui_frame_instead_of_creating_replacement_frame()
 fn x11_neo_window_system_initialization_reports_x_and_marks_both_names_initialized() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
-    install_synthetic_startup_display(&mut eval);
+    install_synthetic_startup_display(&mut eval, gui_display_identity());
     load_neomacs_gui_term_layer(&mut eval);
 
     let result = eval
@@ -14234,9 +14275,11 @@ fn minibuffer_read_from_fontification_paints_prompt_during_outer_redisplay() {
 
     // Bare unit evaluator does not load `minibuffer.el` / `simple.el`, so bind
     // minimal `command-execute`, `exit-minibuffer`, and `abort-recursive-edit`
-    // in `minibuffer-local-map`.
+    // in `minibuffer-local-map`.  Nor does it load `window.el`, whose
+    // `record-window-buffer` GNU `read_minibuf` calls (minibuf.c:692).
     eval.eval_str(
         "(progn
+           (fset 'record-window-buffer (lambda (&optional _window) nil))
            (fset 'command-execute (lambda (cmd &rest _rest) (funcall cmd)))
            (fset 'exit-minibuffer (lambda () (interactive) (throw 'exit nil)))
            (fset 'abort-recursive-edit (lambda () (interactive) (throw 'exit t)))
@@ -14338,9 +14381,13 @@ fn minibuffer_read_from_fontification_paints_prompt_during_outer_redisplay() {
     test_done.store(true, std::sync::atomic::Ordering::Release);
     let _ = fallback_thread.join();
 
+    // Redisplay mutes the hook's errors and logs them in *Messages*.
+    let messages = eval
+        .eval_str("(save-current-buffer (set-buffer \"*Messages*\") (buffer-string))")
+        .map(|value| print_value_with_eval(&eval, &value));
     assert!(
         prompt_painted.load(std::sync::atomic::Ordering::Acquire),
-        "nested minibuffer prompt must be painted BEFORE waiting input is answered; painted frames: {:?}",
+        "nested minibuffer prompt must be painted BEFORE waiting input is answered; painted frames: {:?}; messages: {messages:?}",
         painted_frames.borrow()
     );
     assert!(
