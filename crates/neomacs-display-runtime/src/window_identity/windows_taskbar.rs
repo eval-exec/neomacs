@@ -16,7 +16,6 @@
 //! `GuiFrameNativeWindowState` so its `Drop` runs before the native `HWND`
 //! is destroyed.
 
-use std::mem::ManuallyDrop;
 use std::num::NonZeroIsize;
 
 use enumset::{EnumSet, EnumSetType};
@@ -27,14 +26,10 @@ use windows::Win32::Storage::EnhancedStorage::{
     PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand,
     PKEY_AppUserModel_RelaunchDisplayNameResource, PKEY_AppUserModel_RelaunchIconResource,
 };
-use windows::Win32::System::Com::StructuredStorage::{
-    PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
-};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
-use windows::core::PWSTR;
 use winit::window::Window;
 
 /// Closed set of per-window `AppUserModel` properties written to an `HWND`.
@@ -87,31 +82,18 @@ impl Drop for ComApartmentGuard {
     }
 }
 
-/// Write a UTF-16 string property into `store` using a borrowed `VT_LPWSTR`
-/// `PROPVARIANT` (COM `[in]` semantics: `IPropertyStore::SetValue` copies the
-/// string synchronously, so no `CoTaskMemAlloc`/`PropVariantClear` is needed).
-fn set_wide_string_property(
+/// Write a string property into `store` using an owned `PROPVARIANT` whose
+/// `Drop` releases the COM string allocation cleanly via `PropVariantClear`.
+fn set_string_property(
     store: &IPropertyStore,
     key: TaskbarPropertyKey,
     value: &str,
 ) -> windows::core::Result<()> {
-    let mut wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
-    let propvar = PROPVARIANT {
-        Anonymous: PROPVARIANT_0 {
-            Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
-                vt: VT_LPWSTR,
-                wReserved1: 0,
-                wReserved2: 0,
-                wReserved3: 0,
-                Anonymous: PROPVARIANT_0_0_0 {
-                    pwszVal: PWSTR(wide.as_mut_ptr()),
-                },
-            }),
-        },
-    };
+    let propvar = PROPVARIANT::from(value);
     let pkey = key.property_key();
-    // SAFETY: `pkey` and `propvar` (and its backing `wide` buffer) remain live
-    // and valid for the entire synchronous `IPropertyStore::SetValue` call.
+    // SAFETY: `pkey` and `propvar` remain live for the synchronous COM call;
+    // `PROPVARIANT::from(&str)` allocates a COM-owned `VT_BSTR` that
+    // `PROPVARIANT::drop` frees via `PropVariantClear`.
     unsafe { store.SetValue(&pkey, &propvar) }
 }
 
@@ -176,7 +158,7 @@ impl WindowsTaskbarIdentityGuard {
         ];
 
         for (key, value) in entries {
-            match set_wide_string_property(&store, key, value) {
+            match set_string_property(&store, key, value) {
                 Ok(()) => {
                     written_keys.insert(key);
                 }
@@ -234,8 +216,6 @@ impl Drop for WindowsTaskbarIdentityGuard {
 mod tests {
     use std::path::Path;
 
-    use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
-    use windows::Win32::System::Variant::VT_EMPTY;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
     };
@@ -243,28 +223,15 @@ mod tests {
 
     use super::*;
 
-    struct OwnedPropVariant(PROPVARIANT);
-
-    impl Drop for OwnedPropVariant {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` was returned by `IPropertyStore::GetValue`.
-            let _ = unsafe { PropVariantClear(&mut self.0) };
-        }
-    }
-
-    fn read_wide_property(store: &IPropertyStore, key: TaskbarPropertyKey) -> Option<String> {
+    fn read_string_property(store: &IPropertyStore, key: TaskbarPropertyKey) -> Option<String> {
         let pkey = key.property_key();
-        // SAFETY: `store` is a valid `IPropertyStore` and `pkey` is initialized.
-        let owned = OwnedPropVariant(unsafe { store.GetValue(&pkey) }.ok()?);
-        // SAFETY: inspect `vt` discriminant before reading `pwszVal`.
-        unsafe {
-            let inner = &owned.0.Anonymous.Anonymous;
-            if inner.vt == VT_EMPTY {
-                return None;
-            }
-            assert_eq!(inner.vt, VT_LPWSTR);
-            inner.Anonymous.pwszVal.to_string().ok()
+        // SAFETY: `store` is a valid `IPropertyStore` and `pkey` is initialized;
+        // `PROPVARIANT::drop` releases the returned variant via `PropVariantClear`.
+        let propvar = unsafe { store.GetValue(&pkey) }.ok()?;
+        if propvar.is_empty() {
+            return None;
         }
+        Some(propvar.to_string())
     }
 
     #[test]
@@ -311,19 +278,19 @@ mod tests {
         let store: IPropertyStore =
             unsafe { SHGetPropertyStoreForWindow(hwnd) }.expect("open window property store");
         assert_eq!(
-            read_wide_property(&store, TaskbarPropertyKey::AppUserModelId).as_deref(),
+            read_string_property(&store, TaskbarPropertyKey::AppUserModelId).as_deref(),
             Some("com.neomacs.Neomacs")
         );
         assert_eq!(
-            read_wide_property(&store, TaskbarPropertyKey::RelaunchCommand).as_deref(),
+            read_string_property(&store, TaskbarPropertyKey::RelaunchCommand).as_deref(),
             Some(spec.relaunch_command())
         );
         assert_eq!(
-            read_wide_property(&store, TaskbarPropertyKey::RelaunchDisplayName).as_deref(),
+            read_string_property(&store, TaskbarPropertyKey::RelaunchDisplayName).as_deref(),
             Some("NEO Emacs")
         );
         assert_eq!(
-            read_wide_property(&store, TaskbarPropertyKey::RelaunchIcon).as_deref(),
+            read_string_property(&store, TaskbarPropertyKey::RelaunchIcon).as_deref(),
             Some(spec.icon_resource())
         );
 
@@ -336,7 +303,7 @@ mod tests {
             TaskbarPropertyKey::RelaunchIcon,
         ] {
             assert_eq!(
-                read_wide_property(&store, key),
+                read_string_property(&store, key),
                 None,
                 "property {key:?} must be cleared to VT_EMPTY on Drop"
             );
