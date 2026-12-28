@@ -327,19 +327,39 @@ impl DaemonSession {
     fn query_gui_frame_snapshot(&self) -> DaemonGuiFrameSnapshot {
         let expr = concat!(
             "(let ((f (car (seq-filter (function window-system) (frame-list))))) ",
-            "  (let ((v (x-server-version f))) ",
-            "    (format \"%s|%d|%d|%d|%s|%d|%d|%d|%d|%d|%d|%s|%s\" ",
+            "  (let* ((v (x-server-version f)) ",
+            "         (g (frame-geometry f)) ",
+            "         (tb (or (cdr (assq (quote tool-bar-size) g)) (cons 0 0)))) ",
+            "    (format \"%s|%d|%d|%d|%s|%d|%d|%d|%d|%d|%d|%d|%s|%s\" ",
             "            (x-server-vendor f) ",
             "            (nth 0 v) (nth 1 v) (nth 2 v) ",
             "            (if (null (x-server-max-request-size f)) \"nil\" \"non-nil\") ",
             "            (frame-width f) (frame-height f) ",
             "            (frame-native-width f) (frame-native-height f) ",
             "            (frame-outer-width f) (frame-outer-height f) ",
+            "            (cdr tb) ",
             "            (if (equal (frame-parameter f (quote display)) (system-name)) \"t\" \"nil\") ",
             "            (if (equal (terminal-name f) (system-name)) \"t\" \"nil\"))))",
         );
         let raw = self.eval_string(expr);
         DaemonGuiFrameSnapshot::parse_elisp_printed_string(&raw)
+    }
+
+    /// Wait until the native macOS window and default NSToolbar have finished
+    /// realizing and reporting their outer/toolbar geometry back to Lisp.
+    fn wait_for_realized_gui_frame_snapshot(&self, stage: &str) -> DaemonGuiFrameSnapshot {
+        let cap = HangCap::new(STATE_TIMEOUT);
+        let mut snapshot = self.query_gui_frame_snapshot();
+        while snapshot.tool_bar_height <= 0 {
+            assert!(
+                !cap.is_expired(),
+                "{}: timed out waiting for native toolbar geometry at {stage}; last snapshot: {snapshot:?}",
+                self.editor.label(),
+            );
+            std::thread::sleep(POLL_INTERVAL);
+            snapshot = self.query_gui_frame_snapshot();
+        }
+        snapshot
     }
 
     fn shutdown_cleanly(mut self) -> i32 {
@@ -428,6 +448,7 @@ struct DaemonGuiFrameSnapshot {
     native_height: i64,
     outer_width: i64,
     outer_height: i64,
+    tool_bar_height: i64,
     display_matches_system_name: bool,
     terminal_matches_system_name: bool,
 }
@@ -442,7 +463,7 @@ impl DaemonGuiFrameSnapshot {
         let parts: Vec<&str> = inner.split('|').collect();
         assert_eq!(
             parts.len(),
-            13,
+            14,
             "malformed daemon GUI snapshot ({raw:?}): {parts:?}"
         );
         let int = |idx: usize| {
@@ -460,8 +481,9 @@ impl DaemonGuiFrameSnapshot {
             native_height: int(8),
             outer_width: int(9),
             outer_height: int(10),
-            display_matches_system_name: parts[11] == "t",
-            terminal_matches_system_name: parts[12] == "t",
+            tool_bar_height: int(11),
+            display_matches_system_name: parts[12] == "t",
+            terminal_matches_system_name: parts[13] == "t",
         }
     }
 }
@@ -500,7 +522,7 @@ fn observe_daemon_gui_lifecycle(
         LaunchServicesPresence::Foreground,
         "after opening two GUI frames",
     );
-    let initial_snapshot = session.query_gui_frame_snapshot();
+    let initial_snapshot = session.wait_for_realized_gui_frame_snapshot("initial open");
     assert_eq!(initial_snapshot.vendor, "Apple");
     assert_eq!(initial_snapshot.version[0], 10);
     assert_eq!(initial_snapshot.version[1], 3);
@@ -548,7 +570,7 @@ fn observe_daemon_gui_lifecycle(
         LaunchServicesPresence::Foreground,
         "after reopening a GUI frame",
     );
-    let reopened_snapshot = session.query_gui_frame_snapshot();
+    let reopened_snapshot = session.wait_for_realized_gui_frame_snapshot("reopen");
 
     // 6. Clean daemon shutdown.
     assert_eq!(
