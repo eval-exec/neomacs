@@ -255,6 +255,29 @@ fn oracle_an_error_from_the_logging_escapes_safe_call() {
     assert_oracle_parity_expect(form, expect);
 }
 
+/// `dsafe_eval_handler` logs with its own prefix (src/xdisp.c:3098-3104).
+#[test]
+fn oracle_redisplay_logs_a_failing_fontification_function() {
+    let form = r#"(progn
+  (defun mu-log (thunk)
+    (with-current-buffer (messages-buffer)
+      (let ((inhibit-read-only t)) (erase-buffer)))
+    (let ((value (condition-case err (funcall thunk)
+                   ((error quit) (list 'escaped err)))))
+      (list value
+            (with-current-buffer (messages-buffer)
+              (replace-regexp-in-string " \\[[0-9]+ times\\]" "" (buffer-string))))))
+  (defun mu-fontify (position) (error "font %S" position))
+  (switch-to-buffer "fontify")
+  (insert "hello")
+  (setq-local fontification-functions '(mu-fontify))
+  (mu-log (lambda () (window-text-pixel-size))))"#;
+    let expect = expect_test::expect![[
+        r##""OK ((5 . 1) \"Error during redisplay: (mu-fontify 1) signaled (error \\\"font 1\\\")\\n\")""##
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
 /// A `(when FORM . SPEC)` condition is evaluated by `eval` with lexical
 /// argument t, and that call is what the log shows (src/xdisp.c:3169-3173).
 #[test]

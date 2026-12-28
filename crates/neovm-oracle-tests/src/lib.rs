@@ -308,6 +308,7 @@ mod max;
 mod max_char_operations;
 mod md5_list_error_parity;
 mod md5_semantics;
+mod measure_fontification;
 mod member;
 mod member_alist_semantics;
 mod memory_info_parity;

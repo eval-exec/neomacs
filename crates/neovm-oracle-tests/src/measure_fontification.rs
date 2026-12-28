@@ -1,0 +1,386 @@
+//! Oracle parity for fontification during offscreen measurement
+//! (emacs-31.1, a360712c9d272d950d8d8255ef74570f7e90b7d9, src/xdisp.c
+//! `window_text_pixel_size`).
+//!
+//! Each row returns the measured size and the distinct positions given to
+//! the hook: how often a declining function is retried is not compared.
+
+use crate::common::assert_oracle_parity_expect;
+
+/// The measuring iterator enters `fontification-functions` at each
+/// unfontified stop (src/xdisp.c:4660-4790).
+#[test]
+fn oracle_window_text_pixel_size_fontifies_what_it_measures() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "hello world\nab\ncd" 'mf-mark #'window-text-pixel-size))"##;
+    let expect = expect_test::expect![[r##""OK ((11 . 3) (1 4 7 10 13 16))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// Text the hook hides takes no columns.
+#[test]
+fn oracle_window_text_pixel_size_measures_the_fontified_text() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "hello world\nab\ncd" 'mf-hide #'window-text-pixel-size))"##;
+    let expect = expect_test::expect![[r##""OK ((8 . 3) (1))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// `start_display` fontifies at FROM, and the walk then rewinds to the line
+/// start and stops after loading the element at TO (src/xdisp.c:11811-11936).
+#[test]
+fn oracle_window_text_pixel_size_fontifies_from_then_the_line_start() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "hello world\nab\ncd" 'mf-mark (lambda () (window-text-pixel-size nil 3 6))))"##;
+    let expect = expect_test::expect![[r##""OK ((3 . 1) (3 1 6))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// The same rule for a range that starts inside a line.
+#[test]
+fn oracle_window_text_pixel_size_range_measures_the_fontified_text() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "hello world\nab\ncd" 'mf-hide (lambda () (window-text-pixel-size nil 3 8))))"##;
+    let expect = expect_test::expect![[r##""OK ((3 . 1) (3))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// The walk stops at Y-LIMIT, so later text is never fontified.
+#[test]
+fn oracle_window_text_pixel_size_fontifies_no_text_past_y_limit() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure (apply #'concat (make-list 50 "line\n")) 'mf-mark-line
+              (lambda () (window-text-pixel-size nil nil nil nil 3))))"##;
+    let expect = expect_test::expect![[r##""OK ((4 . 3) (1 6 11 16))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// `buffer-text-pixel-size` shares the walk (src/xdisp.c `Fbuffer_text_pixel_size`).
+#[test]
+fn oracle_buffer_text_pixel_size_measures_the_fontified_text() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "hello world\nab\ncd" 'mf-hide #'buffer-text-pixel-size))"##;
+    let expect = expect_test::expect![[r##""OK ((8 . 3) (1))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// A function that marks nothing does not stop the measurement.
+#[test]
+fn oracle_window_text_pixel_size_calls_a_declining_function() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "hello world\nab\ncd" (lambda (pos) (push pos mf-calls)) #'window-text-pixel-size))"##;
+    let expect = expect_test::expect![[r##""OK ((11 . 3) (1))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// Stops are characters, not bytes.
+#[test]
+fn oracle_window_text_pixel_size_measures_multibyte_text_after_the_hook() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "\u00e9\u00e9\u6f22\u5b57 abc\n\u00e9" 'mf-mark #'window-text-pixel-size))"##;
+    let expect = expect_test::expect![[r##""OK ((10 . 2) (1 4 7 10))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// `dsafe_call1` mutes errors, not throws, and the buffer is restored.
+#[test]
+fn oracle_window_text_pixel_size_throw_from_the_hook_escapes() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (list (catch 'out (mf-measure "hello world\nab\ncd" (lambda (_) (throw 'out 'thrown)) #'window-text-pixel-size))
+        (buffer-name)))"##;
+    let expect = expect_test::expect![[r##""OK (thrown \"measured\")""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// A walk that meets ZV before TO goes back to the last row origin, so that
+/// row adds height and no width (`move_it_to`, src/xdisp.c:11032-11057).
+/// With X-LIMIT it does not go back.
+#[test]
+fn oracle_window_text_pixel_size_drops_the_last_row_width_when_the_hook_shortens_the_text() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (defvar mf-keep nil)
+  (defun mf-shorten (_)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (when (> (point-max) mf-keep) (delete-region mf-keep (point-max))))
+  (mapcar (lambda (args)
+            (with-temp-buffer
+              (setq mf-keep (car args))
+              (car (mf-measure "hello\nab\ncd\nefghijk\nx" 'mf-shorten
+                               (lambda ()
+                                 (apply #'window-text-pixel-size nil (cdr args)))))))
+          '((4) (4 3) (4 nil nil 40) (4 3 nil 40) (7) (8) (8 6) (12) (17) (17 nil nil 40))))"##;
+    let expect = expect_test::expect![[
+        r##""OK ((0 . 1) (0 . 1) (3 . 1) (1 . 1) (5 . 1) (5 . 2) (0 . 2) (5 . 3) (5 . 4) (5 . 4))""##
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// TO = t is resolved before `start_display`, then kept as a character
+/// position.
+#[test]
+fn oracle_window_text_pixel_size_finds_to_before_the_hook_runs() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "ab\ncd\n\n\n"
+              (lambda (_)
+                (put-text-property (point-min) (point-max) 'fontified t)
+                (when (= (buffer-size) 8)
+                  (save-excursion (goto-char 1) (insert (propertize "wxyz\n" 'fontified t)))))
+              (lambda () (window-text-pixel-size nil nil t))))"##;
+    let expect = expect_test::expect![[r##""OK ((4 . 2) nil)""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// Text inserted before TO moves other characters into the range.
+#[test]
+fn oracle_window_text_pixel_size_counts_characters_when_the_hook_inserts() {
+    let form = r##"(progn
+  (defvar mf-calls nil)
+  (defun mf-measure (text function measure)
+    (switch-to-buffer "measured")
+    (insert text)
+    (goto-char (point-min))
+    (setq-local fontification-functions (list function))
+    (setq mf-calls nil)
+    (list (funcall measure) (delete-dups (reverse mf-calls))))
+  (defun mf-mark (pos)
+    (push pos mf-calls)
+    (put-text-property pos (min (point-max) (+ pos 3)) 'fontified t))
+  (defun mf-mark-line (pos)
+    (push pos mf-calls)
+    (save-excursion
+      (goto-char pos)
+      (put-text-property pos (min (point-max) (1+ (line-end-position))) 'fontified t)))
+  (defun mf-hide (pos)
+    (push pos mf-calls)
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (put-text-property 2 5 'invisible t))
+  (mf-measure "hello world\nab\ncd"
+              (lambda (pos)
+                (push pos mf-calls)
+                (put-text-property (point-min) (point-max) 'fontified t)
+                (goto-char 1)
+                (insert (propertize "\u6f22\u6f22" 'fontified t)))
+              #'window-text-pixel-size))"##;
+    let expect = expect_test::expect![[r##""OK ((15 . 2) (1))""##]];
+    assert_oracle_parity_expect(form, expect);
+}
