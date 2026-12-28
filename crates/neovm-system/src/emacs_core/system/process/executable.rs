@@ -46,12 +46,13 @@ impl ResolvedExecutable {
     }
 }
 
-/// Frozen Lisp-visible inputs consumed by GNU `openp`, with text properties
-/// stripped so no untraced GC values survive across `ENCODE_FILE` hooks.
+/// Frozen Lisp-visible search inputs consumed by GNU `openp`, with text
+/// properties stripped and all list elements copied into plain `LispString`s
+/// so no untraced GC `Value`s exist across `ENCODE_FILE` hooks.
 #[derive(Clone, Debug)]
 pub(crate) struct ExecutableSearch {
-    exec_path: Value,
-    exec_suffixes: Value,
+    bases: Vec<SearchBase>,
+    suffixes: Vec<LispString>,
     default_directory: Option<LispString>,
     home_directory: Option<Vec<u8>>,
 }
@@ -74,6 +75,7 @@ impl<'a> ProgramLocation<'a> {
     }
 }
 
+#[derive(Clone, Debug)]
 enum SearchBase {
     DefaultDirectory,
     ExecPath(LispString),
@@ -91,14 +93,16 @@ fn plain_lisp_name(text: &LispString) -> LispString {
 }
 
 impl ExecutableSearch {
-    fn capture(eval: &Context) -> Self {
-        Self {
-            exec_path: eval.visible_variable_value_or_nil("exec-path"),
-            exec_suffixes: eval.visible_variable_value_or_nil("exec-suffixes"),
+    fn capture_search_plan(eval: &Context, program: &LispString) -> Result<Self, Flow> {
+        let suffixes = parse_exec_suffixes(eval.visible_variable_value_or_nil("exec-suffixes"))?;
+        let bases = parse_search_bases(eval.visible_variable_value_or_nil("exec-path"), program)?;
+        Ok(Self {
+            bases,
+            suffixes,
             default_directory: super::visible_default_directory_lisp(eval)
                 .map(|dir| plain_lisp_name(&dir)),
             home_directory: super::super::fileio::home_directory_for_expand_file_name(eval),
-        }
+        })
     }
 
     /// Resolve `program` using GNU `openp` semantics, encoding every candidate
@@ -109,7 +113,6 @@ impl ExecutableSearch {
         program: &LispString,
         mode: ExecutableLookupMode,
     ) -> Result<ResolvedExecutable, Flow> {
-        let search = Self::capture(eval);
         let mut roots = super::super::fileio::NativeFileRoots::enter(eval);
         roots.root_string_properties(program);
 
@@ -135,12 +138,11 @@ impl ExecutableSearch {
             (_, ProgramLocation::SearchPath(program)) => program,
         };
 
-        let suffixes = search.exec_suffixes()?;
-        let bases = search.search_bases(program)?;
+        let search = Self::capture_search_plan(roots.context(), program)?;
         let mut last_errno = libc::ENOENT;
 
-        for base in bases {
-            let default_directory = match &base {
+        for base in &search.bases {
+            let default_directory = match base {
                 SearchBase::DefaultDirectory => search.default_directory.as_ref(),
                 SearchBase::ExecPath(directory) => Some(directory),
             };
@@ -154,7 +156,7 @@ impl ExecutableSearch {
                 search.home_directory.as_deref(),
             );
             let expanded = strip_slash_colon(&expanded);
-            for suffix in &suffixes {
+            for suffix in &search.suffixes {
                 let candidate_lisp = expanded.concat(suffix);
                 let candidate_path =
                     super::super::fileio::encode_file_path(roots.context(), &candidate_lisp)?;
@@ -171,40 +173,39 @@ impl ExecutableSearch {
 
         Err(lookup_error(program, last_errno))
     }
+}
 
-    fn exec_suffixes(&self) -> Result<Vec<LispString>, Flow> {
-        if self.exec_suffixes.is_nil() {
-            return Ok(vec![LispString::from_unibyte(Vec::new())]);
-        }
-
-        let suffix_values = list_to_vec(&self.exec_suffixes)
-            .ok_or_else(|| signal_wrong_type_string(self.exec_suffixes))?;
-        suffix_values
-            .iter()
-            .map(|value| {
-                neovm_eval::emacs_core::builtins::expect_lisp_string(value).map(plain_lisp_name)
-            })
-            .collect()
+fn parse_exec_suffixes(exec_suffixes: Value) -> Result<Vec<LispString>, Flow> {
+    if exec_suffixes.is_nil() {
+        return Ok(vec![LispString::from_unibyte(Vec::new())]);
     }
 
-    fn search_bases(&self, program: &LispString) -> Result<Vec<SearchBase>, Flow> {
-        if self.exec_path.is_nil() {
-            return Ok(vec![SearchBase::DefaultDirectory]);
-        }
+    let suffix_values =
+        list_to_vec(&exec_suffixes).ok_or_else(|| signal_wrong_type_string(exec_suffixes))?;
+    suffix_values
+        .iter()
+        .map(|value| {
+            neovm_eval::emacs_core::builtins::expect_lisp_string(value).map(plain_lisp_name)
+        })
+        .collect()
+}
 
-        let entries =
-            list_to_vec(&self.exec_path).ok_or_else(|| lookup_error(program, libc::ENOENT))?;
-        Ok(entries
-            .iter()
-            .filter_map(|entry| match entry.kind() {
-                ValueKind::Nil => Some(SearchBase::DefaultDirectory),
-                ValueKind::String => entry
-                    .as_lisp_string()
-                    .map(|dir| SearchBase::ExecPath(plain_lisp_name(dir))),
-                _ => None,
-            })
-            .collect())
+fn parse_search_bases(exec_path: Value, program: &LispString) -> Result<Vec<SearchBase>, Flow> {
+    if exec_path.is_nil() {
+        return Ok(vec![SearchBase::DefaultDirectory]);
     }
+
+    let entries = list_to_vec(&exec_path).ok_or_else(|| lookup_error(program, libc::ENOENT))?;
+    Ok(entries
+        .iter()
+        .filter_map(|entry| match entry.kind() {
+            ValueKind::Nil => Some(SearchBase::DefaultDirectory),
+            ValueKind::String => entry
+                .as_lisp_string()
+                .map(|dir| SearchBase::ExecPath(plain_lisp_name(dir))),
+            _ => None,
+        })
+        .collect())
 }
 
 fn strip_slash_colon(name: &LispString) -> LispString {
