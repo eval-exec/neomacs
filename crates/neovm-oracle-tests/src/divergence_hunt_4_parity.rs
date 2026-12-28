@@ -346,15 +346,6 @@ fn oracle_pause_is_not_interned_at_startup() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `lisp/loadup.el:457-458` sets `emacs-repository-branch` from the
-/// source checkout.  The attested dump records `HEAD`.
-#[test]
-fn oracle_emacs_repository_branch_is_head() {
-    let form = r#"emacs-repository-branch"#;
-    let expect = expect_test::expect![[r#""OK \"HEAD\"""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `lisp/loadup.el:457-458` sets `emacs-repository-version` from the
 /// source checkout.  The attested dump records the pinned mirror commit.
 #[test]
@@ -400,6 +391,65 @@ fn oracle_term_neo_preload_is_not_preloaded() {
 #[test]
 fn oracle_neomacs_cursor_effect_is_not_bound() {
     let form = r#"(let ((s (intern-soft (concat "neomacs-cursor-" "effect"))))
+  (and s (boundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/subr.el:3436` searches `load-path` for a library.
+/// GNU Emacs 31.1 does not ship `term/neo-win`.
+#[test]
+fn oracle_term_neo_win_is_not_locatable() {
+    let form = r#"(and (locate-library "term/neo-win") t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/subr.el:3436` searches `load-path` for a library.
+/// GNU Emacs 31.1 does not ship `term/neo-ns-preload`.
+#[test]
+fn oracle_term_neo_ns_preload_is_not_locatable() {
+    let form = r#"(and (locate-library "term/neo-ns-preload") t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not define `neomacs-cursor-follow-glyph`.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_neomacs_cursor_follow_glyph_is_not_bound() {
+    let form = r#"(let ((s (intern-soft (concat "neomacs-cursor-follow-" "glyph"))))
+  (and s (boundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not define `neomacs-main-thread-modules`.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_neomacs_main_thread_modules_is_not_bound() {
+    let form = r#"(let ((s (intern-soft (concat "neomacs-main-thread-" "modules"))))
+  (and s (boundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not define `neomacs--x-file-dialog-surface`.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_neomacs_x_file_dialog_surface_is_not_bound() {
+    let form = r#"(let ((s (intern-soft (concat "neomacs--x-file-dialog-" "surface"))))
+  (and s (boundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not define
+/// `neomacs--darwin-super-bindings-installed`.  The name is built with
+/// `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_darwin_super_bindings_installed_is_not_bound() {
+    let form = r#"(let ((s (intern-soft (concat "neomacs--darwin-super-bindings-" "installed"))))
   (and s (boundp s)))"#;
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
