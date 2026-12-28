@@ -1981,9 +1981,6 @@ pub fn count_screen_lines_between_bounded<H: EditHost>(
     let limit = limit.max(0);
 
     while cursor < target {
-        if rows >= limit {
-            return Ok(DisplayRowDistance::ExceedsLimit);
-        }
         let Some(step) = (match first_step.take() {
             Some(step) => Some(step),
             None => next_visible_line_start(host, current_buffer, cursor, screen_width, wrap)?,
@@ -1993,7 +1990,20 @@ pub fn count_screen_lines_between_bounded<H: EditHost>(
         if step.next <= cursor {
             break;
         }
+        // If `target` falls strictly before `step.next`, it lies on the
+        // current row (`cursor..step.next`), so no additional row boundary is
+        // crossed to reach it.
+        if step.next > target {
+            cursor = step.next;
+            break;
+        }
         cursor = step.next;
+        if !step.counts_forward_line(engine) {
+            break;
+        }
+        if rows >= limit {
+            return Ok(DisplayRowDistance::ExceedsLimit);
+        }
         rows += 1;
     }
 
