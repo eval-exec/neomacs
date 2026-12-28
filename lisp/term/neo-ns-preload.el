@@ -18,8 +18,8 @@
 ;; commands.
 ;;
 ;; Not ported from `ns-win' because Neomacs implements them differently or
-;; not at all: the scroll-bar and `drag-n-drop' bindings, the Services and
-;; AppleScript commands, and `frame-title-format'.
+;; not at all: the scroll-bar and `drag-n-drop' bindings, the Services
+;; commands, and `frame-title-format'.
 
 ;;; Code:
 
@@ -58,7 +58,7 @@
   (interactive)
   (other-frame 1))
 
-;;;; Modifier variables (GNU ns-win.el:208-215, 560-568).
+;;;; Carbon port aliases (GNU ns-win.el:208-218, 560-568).
 
 ;; `term/neo-win' repeats the aliases at GUI startup, when it also ships the
 ;; modifier policy to the display.
@@ -72,6 +72,8 @@
 (defvaralias 'mac-option-modifier 'ns-option-modifier)
 (defvaralias 'mac-right-option-modifier 'ns-right-option-modifier)
 (defvaralias 'mac-function-modifier 'ns-function-modifier)
+(declare-function ns-do-applescript "nsfns.m" (script))
+(defalias 'do-applescript 'ns-do-applescript)
 
 ;;;; Trackpad and mouse wheel scrolling (GNU ns-win.el:727-745).
 

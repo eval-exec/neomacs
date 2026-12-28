@@ -274,6 +274,13 @@ impl PreparingCommands {
                     CommandFlow::Continue(())
                 }
             }
+            // The evaluator waits for the script before it can create the
+            // first window, so the script cannot wait for that window.
+            #[cfg(target_os = "macos")]
+            RenderCommand::Window(WindowCommand::NsRunAppleScript { source, reply }) => {
+                super::macos_applescript::serve(&source, &reply);
+                CommandFlow::Continue(())
+            }
             RenderCommand::Window(WindowCommand::RefreshFrameOpacity)
                 if matches!(
                     self.0.back(),

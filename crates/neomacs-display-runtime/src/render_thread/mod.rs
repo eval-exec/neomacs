@@ -30,6 +30,8 @@ mod lifecycle;
 #[cfg(target_os = "macos")]
 mod macos_app_presence;
 #[cfg(target_os = "macos")]
+mod macos_applescript;
+#[cfg(target_os = "macos")]
 mod macos_dock;
 #[cfg(target_os = "macos")]
 pub mod macos_main_thread;

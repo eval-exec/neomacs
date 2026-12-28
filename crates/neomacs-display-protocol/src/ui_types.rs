@@ -193,3 +193,19 @@ pub enum NsDockRequest {
     /// indicator.
     Progress(Option<f64>),
 }
+
+/// GNU's message for a script that failed to compile or run. It discards the
+/// reason AppleScript gives (`src/nsfns.m:2435-2439, 2508`).
+pub const NS_APPLESCRIPT_ERROR: &str = "AppleScript error 1";
+
+/// Result of a script run by `ns-do-applescript` (GNU `src/nsfns.m:2384-2441`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum NsAppleScriptValue {
+    /// The script returned nothing.
+    Nothing,
+    Text(String),
+    /// The integer value of a result that AppleScript can express as text.
+    Number(i32),
+    /// A result with no text form.
+    Other,
+}

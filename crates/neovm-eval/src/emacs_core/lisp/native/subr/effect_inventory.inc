@@ -358,6 +358,7 @@ pub(super) static INVENTORY: &[InventoryEntry] = &[
     InventoryEntry { kind: CatalogKind::Primitive, name: "ns-badge", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "ns-request-user-attention", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "ns-progress-indicator", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
+    InventoryEntry { kind: CatalogKind::Primitive, name: "ns-do-applescript", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "x-list-fonts", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "window-system", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "x-server-version", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
@@ -1778,6 +1779,7 @@ pub(super) static INVENTORY: &[InventoryEntry] = &[
 /// E4-T is dormant: no serial dispatcher reads this table.
 #[allow(dead_code)]
 pub(crate) static PARALLEL_CLASSES: &[ParallelClass] = &[
+    ParallelClass::World,
     ParallelClass::World,
     ParallelClass::World,
     ParallelClass::World,
@@ -4538,6 +4540,7 @@ pub(crate) static PARALLEL_VARIANTS: &[Option<ParallelVariant>] = &[
     None,
     None,
     None,
+    None,
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
@@ -5502,6 +5505,7 @@ pub(crate) static PARALLEL_DISPATCH: &[DispatchSlot] = &[
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Arith(ArithOperands::Numeric)), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Arith(ArithOperands::Numeric)), reentry: FastPathReentry::CannotReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Arith(ArithOperands::Numeric)), reentry: FastPathReentry::MayReenter },
+    DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },

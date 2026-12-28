@@ -1692,6 +1692,11 @@ fn handle_held_gpu_startup_command(
                 StartupHold::Drained
             }
         }
+        #[cfg(target_os = "macos")]
+        HeldCommandClass::NsRunAppleScript { source, reply } => {
+            super::macos_applescript::serve(&source, &reply);
+            StartupHold::Drained
+        }
         HeldCommandClass::WakePump => StartupHold::Drained,
         HeldCommandClass::Deferred(command) => {
             deferred.push_back(command);

@@ -170,6 +170,8 @@ objc2-core-foundation = { workspace = true, features = [
     "CFRunLoop",
 ] }
 objc2-foundation = { workspace = true, features = [
+    "NSAppleEventDescriptor",
+    "NSAppleScript",
     "NSArray",
     "NSData",
     "NSDate",
