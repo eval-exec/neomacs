@@ -1616,6 +1616,43 @@ pub fn window_resize_check(
     axis: SplitDirection,
     cells: body::WindowBodyCellSize,
 ) -> bool {
+    staged_sizes_fit(tree, id, axis, cells, None)
+}
+
+/// Whether the staged sizes fill the frame once DELETED is out of the tree.
+///
+/// GNU `Fdelete_window_internal` (`src/window.c:5723-5747`) unlinks the window,
+/// runs `window_resize_check` on the root and links the window back when that
+/// fails. Asking first leaves nothing to undo.
+pub(crate) fn staged_deletion_fits(
+    tree: &WindowTree,
+    deleted: WindowId,
+    cells: body::WindowBodyCellSize,
+) -> bool {
+    let Some(Window::Internal { direction, .. }) =
+        tree.parent_of(deleted).and_then(|parent| tree.find(parent))
+    else {
+        return false;
+    };
+    let axis = *direction;
+    let Some(root) = tree.find(tree.root_id()) else {
+        return false;
+    };
+    let current = match axis {
+        SplitDirection::Horizontal => root.bounds().width,
+        SplitDirection::Vertical => root.bounds().height,
+    };
+    root.new_pixel() == Some(current.round() as i64)
+        && staged_sizes_fit(tree, tree.root_id(), axis, cells, Some(deleted))
+}
+
+fn staged_sizes_fit(
+    tree: &WindowTree,
+    id: WindowId,
+    axis: SplitDirection,
+    cells: body::WindowBodyCellSize,
+    without: Option<WindowId>,
+) -> bool {
     let Some(window) = tree.find(id) else {
         return false;
     };
@@ -1647,14 +1684,14 @@ pub fn window_resize_check(
                 return false;
             }
             let mut remaining = staged;
-            for child in children {
+            for child in children.iter().filter(|child| Some(**child) != without) {
                 let Some(child_window) = tree.find(*child) else {
                     return false;
                 };
                 let Some(child_staged) = child_window.new_pixel() else {
                     return false;
                 };
-                if !window_resize_check(tree, *child, axis, cells) {
+                if !staged_sizes_fit(tree, *child, axis, cells, without) {
                     return false;
                 }
                 if *direction == axis {

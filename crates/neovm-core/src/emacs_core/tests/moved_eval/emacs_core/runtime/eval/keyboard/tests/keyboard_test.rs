@@ -4785,8 +4785,11 @@ fn deleted_window_in_active_presentation_never_leaks_to_mouse_edge_help_or_glyph
         .expect("divider hit");
 
     // Delete the right window WITHOUT activating a new presentation (inhibit-redisplay).
-    eval.apply(Value::symbol("delete-window-internal"), vec![split_val])
-        .expect("delete right window");
+    neovm_display::test_support::window_deletion::delete_window_with_staged_sizes(
+        &mut eval,
+        deleted_wid,
+    )
+    .expect("delete right window");
     assert!(
         eval.frame_manager()
             .get(frame_id)

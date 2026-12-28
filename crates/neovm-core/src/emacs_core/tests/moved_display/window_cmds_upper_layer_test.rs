@@ -227,6 +227,7 @@ fn frame_selected_window_accepts_any_valid_window_as_its_own_frame() {
     // deleted window falls through to the frame type check.
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    neovm_display::test_support::window_deletion::define_test_delete_window(&mut ev);
     let out = ev
         .eval_str_each(
             "(progn ((lambda (old size side normal)
@@ -248,7 +249,7 @@ fn frame_selected_window_accepts_any_valid_window_as_its_own_frame() {
                             (window-pixel-width old)
                           (window-pixel-height old)) size))
                    (split-window-internal old size side normal)) (selected-window) (/ (window-pixel-height (selected-window)) 2) nil nil)))
-           (delete-window-internal doomed)
+           (test-delete-window doomed)
            (list (window-valid-p doomed)
                  (condition-case err (frame-selected-window doomed) (error (car err)))))",
         )
@@ -293,6 +294,7 @@ fn window_new_size_slots_decode_a_valid_window_and_default_to_the_selected_one()
     // these slots with an omitted WINDOW constantly.
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    neovm_display::test_support::window_deletion::define_test_delete_window(&mut ev);
     let out = ev
         .eval_str_each(
             "(progn ((lambda (old size side normal)
@@ -311,7 +313,7 @@ fn window_new_size_slots_decode_a_valid_window_and_default_to_the_selected_one()
                             (window-pixel-width old)
                           (window-pixel-height old)) size))
                    (split-window-internal old size side normal)) (selected-window) (/ (window-pixel-height (selected-window)) 2) nil nil)))
-           (delete-window-internal doomed)
+           (test-delete-window doomed)
            (condition-case err (window-new-pixel doomed) (error (car (cdr err)))))
          (condition-case err (window-new-pixel 'foo) (error (car (cdr err))))",
         )
@@ -360,6 +362,7 @@ fn window_old_buffer_decodes_any_window_including_internal_and_deleted_ones() {
     // while the state behind it stayed missing.
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    neovm_display::test_support::window_deletion::define_test_delete_window(&mut ev);
     let out = ev
         .eval_str_each(
             "(progn ((lambda (old size side normal)
@@ -379,7 +382,7 @@ fn window_old_buffer_decodes_any_window_including_internal_and_deleted_ones() {
                             (window-pixel-width old)
                           (window-pixel-height old)) size))
                    (split-window-internal old size side normal)) (selected-window) (/ (window-pixel-height (selected-window)) 2) nil nil)))
-           (delete-window-internal doomed)
+           (test-delete-window doomed)
            (condition-case err (progn (window-old-buffer doomed) 'ok) (error (car (cdr err)))))
          (condition-case err (window-old-buffer 'foo) (error (car (cdr err))))
          (condition-case err (window-old-buffer (current-buffer)) (error (car (cdr err))))",
@@ -422,6 +425,7 @@ fn coordinates_in_window_p_decodes_a_live_window_before_its_coordinates() {
     // window was ACCEPTED and everything else reported the wrong predicate.
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    neovm_display::test_support::window_deletion::define_test_delete_window(&mut ev);
     let out = ev
         .eval_str_each(
             "(progn ((lambda (old size side normal)
@@ -440,7 +444,7 @@ fn coordinates_in_window_p_decodes_a_live_window_before_its_coordinates() {
                             (window-pixel-width old)
                           (window-pixel-height old)) size))
                    (split-window-internal old size side normal)) (selected-window) (/ (window-pixel-height (selected-window)) 2) nil nil)))
-           (delete-window-internal doomed)
+           (test-delete-window doomed)
            (condition-case err (coordinates-in-window-p '(0 . 0) doomed) (error (car (cdr err)))))
          (condition-case err (coordinates-in-window-p '(0 . 0) (selected-frame))
            (error (car (cdr err))))
@@ -522,6 +526,7 @@ fn window_old_buffer_reports_a_deleted_window_as_a_stale_epoch() {
     // stamps would answer with the buffer here and diverge.
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    neovm_display::test_support::window_deletion::define_test_delete_window(&mut ev);
     let out = ev
         .eval_str_each(
             "(let ((w ((lambda (old size side normal)
@@ -531,7 +536,7 @@ fn window_old_buffer_reports_a_deleted_window_as_a_stale_epoch() {
                           (window-pixel-height old)) size))
                    (split-window-internal old size side normal)) (selected-window) (/ (window-pixel-height (selected-window)) 2) nil nil)))
            (list (window-old-buffer w)
-                 (progn (delete-window-internal w) (window-old-buffer w))))",
+                 (progn (test-delete-window w) (window-old-buffer w))))",
         )
         .iter()
         .map(format_eval_result)
@@ -1907,9 +1912,9 @@ fn deleting_a_window_crosses_the_menu_bar_rebuild_boundary() {
         .expect("second live window");
 
     let initial = ev.menu_bar_rebuild_generation();
-    crate::emacs_core::window_cmds::builtin_delete_window_internal(
+    neovm_display::test_support::window_deletion::delete_window_with_staged_sizes(
         &mut ev,
-        &[crate::emacs_core::window_cmds::window_value(deleted_window)],
+        deleted_window,
     )
     .expect("delete second window");
 

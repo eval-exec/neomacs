@@ -186,3 +186,66 @@ fn oracle_delete_window_internal_selected_switches_buffer_without_recording() {
 "#;
     assert_oracle_parity_expect(form, expect_test::expect![[r#""OK (t \"*dwi-b2*\" 0 0)""#]]);
 }
+
+/// GNU `Fdelete_window_internal` (`src/window.c:5745-5747`, `:5830-5845`)
+/// signals and leaves the tree alone unless the staged sizes fill the frame.
+#[test]
+fn oracle_delete_window_internal_refuses_staged_sizes_that_do_not_fit() {
+    let form = r#"
+(let* ((b (with-current-buffer (get-buffer-create "*dwi-fit*")
+            (insert "one\ntwo\nthree\n") (goto-char 1) (current-buffer)))
+       (w1 (selected-window))
+       (w2 (split-window w1))
+       (full (window-pixel-height (window-parent w1)))
+       (try (lambda ()
+              (list (condition-case e (delete-window-internal w2) (error e))
+                    (window-live-p w2) (length (window-list))
+                    (window-pixel-height w1)
+                    (with-current-buffer b (point))))))
+  (set-window-buffer w2 b)
+  (set-window-point w2 5)
+  (list (funcall try)
+        (progn (window--resize-reset (selected-frame)) (funcall try))
+        (progn (window--resize-reset (selected-frame))
+               (set-window-new-pixel w1 (1- full))
+               (funcall try))
+        (progn (window--resize-reset (selected-frame))
+               (set-window-new-pixel w1 (1- full))
+               (set-window-new-pixel (window-parent w1) (1- full))
+               (funcall try))
+        (progn (window--resize-reset (selected-frame))
+               (set-window-new-pixel w1 full)
+               (funcall try))))
+"#;
+    assert_oracle_parity_expect(
+        form,
+        expect_test::expect![[
+            r#""OK (((error \"Deletion failed\") t 2 12 1) ((error \"Deletion failed\") t 2 12 1) ((error \"Deletion failed\") t 2 12 1) ((error \"Deletion failed\") t 2 12 1) (nil nil 1 24 5))""#
+        ]],
+    );
+}
+
+/// The same check covers the whole frame, not only the window's own siblings.
+#[test]
+fn oracle_delete_window_internal_checks_the_whole_frame() {
+    let form = r#"
+(let* ((w1 (selected-window))
+       (w2 (split-window w1 nil 'right))
+       (w3 (split-window w2 nil 'below))
+       (try (lambda ()
+              (list (condition-case e (delete-window-internal w3) (error e))
+                    (length (window-list))
+                    (window-pixel-height w1) (window-pixel-height w2)))))
+  (list (progn (window--resize-reset (selected-frame))
+               (window--resize-this-window w2 (window-pixel-height w3) nil nil t)
+               (set-window-new-pixel w1 3)
+               (funcall try))
+        (progn (window--resize-reset (selected-frame))
+               (window--resize-this-window w2 (window-pixel-height w3) nil nil t)
+               (funcall try))))
+"#;
+    assert_oracle_parity_expect(
+        form,
+        expect_test::expect![[r#""OK (((error \"Deletion failed\") 3 24 12) (nil 2 24 24))""#]],
+    );
+}

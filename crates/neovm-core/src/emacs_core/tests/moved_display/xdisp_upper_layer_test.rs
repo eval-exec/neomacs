@@ -1320,6 +1320,7 @@ fn posn_at_x_y_decodes_frame_or_window_the_way_gnu_dispatches_it() {
     // passes on both the correct and the broken implementation.
     crate::test_utils::init_test_tracing();
     let mut eval = interactive_context(crate::test_utils::new_context);
+    neovm_display::test_support::window_deletion::define_test_delete_window(&mut eval);
     let out = eval
         .eval_str_each(
             "(progn ((lambda (old size side normal) (set-window-new-pixel old (- (if (memq side '(t left right)) (window-pixel-width old) (window-pixel-height old)) size)) (split-window-internal old size side normal)) (selected-window) (/ (window-pixel-height (selected-window)) 2) nil nil) t)
@@ -1330,7 +1331,7 @@ fn posn_at_x_y_decodes_frame_or_window_the_way_gnu_dispatches_it() {
          (condition-case err (posn-at-x-y 0 0 (window-parent (selected-window)))
            (error (car (cdr err))))
          (let ((doomed ((lambda (old size side normal) (set-window-new-pixel old (- (if (memq side '(t left right)) (window-pixel-width old) (window-pixel-height old)) size)) (split-window-internal old size side normal)) (selected-window) (/ (window-pixel-height (selected-window)) 2) nil nil)))
-           (delete-window-internal doomed)
+           (test-delete-window doomed)
            (condition-case err (posn-at-x-y 0 0 doomed) (error (car (cdr err)))))
          (condition-case err (posn-at-x-y 0 0 'foo) (error (car (cdr err))))
          (condition-case err (posn-at-x-y 0 0 (current-buffer)) (error (car (cdr err))))",

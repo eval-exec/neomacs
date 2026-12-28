@@ -5378,6 +5378,14 @@ pub fn builtin_delete_window_internal(
     // `delete-window` staged in `new_pixel` (`window_resize_apply`), rather
     // than laying the surviving windows out afresh.  The Lisp layer is what
     // decides which sibling absorbs the deleted window's space.
+    // It refuses sizes that do not fill the frame before anything changes.
+    let staged_fits = frames.get(fid).is_some_and(|frame| {
+        let cells = WindowBodyCellSize::new(frame.char_width, frame.char_height);
+        crate::window::staged_deletion_fits(frame.tree(), wid, cells)
+    });
+    if !staged_fits {
+        return Err(signal("error", vec![Value::string("Deletion failed")]));
+    }
     unshow::unshow_subtree_buffers(frames, &mut buffers, fid, wid, None);
     if frames.delete_window_with_resize(fid, wid, DeleteResize::ApplyStaged) {
         let new_selected = if deleted_global_selected {

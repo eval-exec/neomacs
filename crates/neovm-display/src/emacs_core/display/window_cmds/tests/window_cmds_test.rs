@@ -8134,7 +8134,7 @@ fn delete_window_internal_switches_current_buffer_only_on_selected_frame_without
             crate::window::SplitPlacement::AfterTarget,
         )
         .expect("split f2");
-    super::builtin_delete_window_internal(&mut ev, &[super::window_value(w2a)])
+    crate::test_support::window_deletion::delete_window_with_staged_sizes(&mut ev, w2a)
         .expect("delete selected window on non-selected frame");
     assert_eq!(ev.frame_manager().selected_frame().map(|f| f.id), Some(f1));
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b1));
@@ -8158,7 +8158,7 @@ fn delete_window_internal_switches_current_buffer_only_on_selected_frame_without
             crate::window::SplitPlacement::AfterTarget,
         )
         .expect("split f1");
-    super::builtin_delete_window_internal(&mut ev, &[super::window_value(w1a)])
+    crate::test_support::window_deletion::delete_window_with_staged_sizes(&mut ev, w1a)
         .expect("delete globally selected window");
     assert_eq!(ev.frame_manager().get(f1).expect("f1").selected_window, w1b);
     assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b2));

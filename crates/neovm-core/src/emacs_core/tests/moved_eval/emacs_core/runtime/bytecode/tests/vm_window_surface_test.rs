@@ -251,7 +251,8 @@ fn vm_window_deletion_and_frame_builtins_use_shared_runtime_state() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         vm_eval_with_init_str(
-            r#"(let* ((w1 (selected-window))
+            &neovm_display::test_support::window_deletion::with_test_delete_window(
+                r#"(let* ((w1 (selected-window))
                       (w2 (next-window w1))
                       (b1 (get-buffer-create "vm-del-1"))
                       (b2 (get-buffer-create "vm-del-2"))
@@ -265,7 +266,7 @@ fn vm_window_deletion_and_frame_builtins_use_shared_runtime_state() {
                  (select-window w2)
                  (list (framep f2)
                        (frame-live-p f2)
-                       (delete-window-internal w2)
+                       (test-delete-window w2)
                        ;; GNU's `Fdelete_window_internal' ends with
                        ;; `Fselect_window (new_selected_window, Qt)'
                        ;; (src/window.c:4986-4989). and `select_window' makes the new
@@ -277,7 +278,8 @@ fn vm_window_deletion_and_frame_builtins_use_shared_runtime_state() {
                        (progn (delete-other-windows-internal w1)
                               (length (window-list)))
                        (delete-frame f2)
-                       (frame-live-p f2)))"#,
+                       (frame-live-p f2)))"#
+            ),
             |eval| {
                 crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(eval);
                 let fid = crate::emacs_core::window_cmds::ensure_selected_frame_id(eval);

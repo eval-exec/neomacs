@@ -9,6 +9,7 @@
 fn set_window_configuration_leaves_no_window_on_a_dead_buffer_when_the_substitute_signals() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
+    neovm_display::test_support::window_deletion::define_test_delete_window(&mut eval);
     let result = eval.eval_str(
         r#"(progn
   (setq wk-keep (get-buffer-create "wk-keep"))
@@ -29,7 +30,7 @@ fn set_window_configuration_leaves_no_window_on_a_dead_buffer_when_the_substitut
                 (split-window-internal old size nil nil)))
   (set-window-buffer wk-w2 wk-gone)
   (setq wk-cfg (current-window-configuration))
-  (delete-window-internal wk-w2)
+  (test-delete-window wk-w2)
   (kill-buffer wk-gone)
   (fset 'get-scratch-buffer-create (lambda () nil))
   (setq initial-major-mode (lambda () (signal 'error '("mode-boom"))))
