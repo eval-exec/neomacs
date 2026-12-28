@@ -183,6 +183,21 @@ impl EncodedImagePath {
     }
 }
 
+/// Which off-thread home lookup to perform when `~` / `~user` could not be
+/// resolved purely from Lisp's in-memory `process-environment`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum DeferredHomeLookup {
+    /// Current account home (`~`), resolved directly from OS account lookup
+    /// (`getpwuid` / `current_user_home_bytes`) without consulting the host
+    /// process's `HOME` env var (because Lisp's `process-environment`
+    /// explicitly omitted or unset `HOME`).
+    CurrentAccount,
+    /// Named user home (`~user`), resolved via `getpwnam` off-thread.
+    NamedUser(Vec<u8>),
+}
+
+static_assertions::assert_impl_all!(DeferredHomeLookup: Send, Sync, Clone, std::fmt::Debug, Eq, std::hash::Hash);
+
 /// One pre-encoded filesystem candidate inside [`EncodedImageFilePlan`].
 ///
 /// Any candidate starting with `~user` (or `~/...` when `HOME` is unset) is
@@ -196,7 +211,7 @@ pub enum EncodedImageCandidate {
     /// Starts with `~` or `~user` whose home directory must be looked up
     /// off-thread and combined with `encoded_tail` (already `ENCODE_FILE`'d).
     ExpandHome {
-        tilde_prefix: Vec<u8>,
+        lookup: DeferredHomeLookup,
         encoded_tail: Option<EncodedImagePath>,
     },
 }
@@ -210,24 +225,34 @@ impl EncodedImageCandidate {
         match self {
             Self::Direct(path) => path.to_path_buf(),
             Self::ExpandHome {
-                tilde_prefix,
+                lookup,
                 encoded_tail,
-            } => resolve_tilde_candidate(tilde_prefix, encoded_tail.as_ref()),
+            } => resolve_tilde_candidate(lookup, encoded_tail.as_ref()),
         }
     }
 }
 
 fn resolve_tilde_candidate(
-    tilde_prefix: &[u8],
+    lookup: &DeferredHomeLookup,
     encoded_tail: Option<&EncodedImagePath>,
 ) -> std::path::PathBuf {
-    let expanded_home =
-        crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
-            tilde_prefix,
-            None,
-            None,
-            true,
-        );
+    let (expanded_home, account_home_missing) = match lookup {
+        DeferredHomeLookup::CurrentAccount => {
+            match crate::emacs_core::eval::data::file_name_expand::current_user_home_bytes() {
+                Some(home) => (home, false),
+                None => (b"~".to_vec(), true),
+            }
+        }
+        DeferredHomeLookup::NamedUser(tilde_prefix) => (
+            crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
+                tilde_prefix,
+                None,
+                None,
+                true,
+            ),
+            false,
+        ),
+    };
     let combined = match encoded_tail {
         Some(tail) if !tail.as_bytes().is_empty() => {
             let mut joined = expanded_home;
@@ -235,9 +260,13 @@ fn resolve_tilde_candidate(
                 joined.push(b'/');
             }
             joined.extend_from_slice(tail.as_bytes());
-            crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
-                &joined, None, None, true,
-            )
+            if account_home_missing {
+                joined
+            } else {
+                crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
+                    &joined, None, None, true,
+                )
+            }
         }
         _ => expanded_home,
     };
@@ -258,11 +287,10 @@ pub enum EncodedImageFilePlan {
     /// any leading `/:` quote prefix, and encoded through `ENCODE_FILE`.
     Direct(EncodedImagePath),
     /// A `~user` (or `~/...` without a cached `HOME`) path that requires
-    /// off-thread home-directory expansion. `tilde_prefix` (`~` or `~user`) is
-    /// expanded off-thread and combined with `encoded_tail` (already encoded
-    /// through `ENCODE_FILE`).
+    /// off-thread home-directory expansion combined with `encoded_tail`
+    /// (already encoded through `ENCODE_FILE`).
     ExpandHome {
-        tilde_prefix: Vec<u8>,
+        lookup: DeferredHomeLookup,
         encoded_tail: Option<EncodedImagePath>,
     },
     /// A relative `:file` expanded lexically against each element of
@@ -289,9 +317,9 @@ impl EncodedImageFilePlan {
         match self {
             Self::Direct(path) => Some(path.to_path_buf()),
             Self::ExpandHome {
-                tilde_prefix,
+                lookup,
                 encoded_tail,
-            } => Some(resolve_tilde_candidate(tilde_prefix, encoded_tail.as_ref())),
+            } => Some(resolve_tilde_candidate(lookup, encoded_tail.as_ref())),
             Self::SearchCandidates(candidates) => candidates
                 .iter()
                 .map(EncodedImageCandidate::resolve_path)

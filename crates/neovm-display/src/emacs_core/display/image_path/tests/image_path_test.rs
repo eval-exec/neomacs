@@ -517,7 +517,10 @@ fn capture_and_plan_defer_unset_home_and_tilde_user_search_paths_off_thread() {
                 .expect("tilde plan without HOME");
         assert!(matches!(
             tilde_plan,
-            EncodedImageFilePlan::ExpandHome { .. }
+            EncodedImageFilePlan::ExpandHome {
+                lookup: DeferredHomeLookup::CurrentAccount,
+                ..
+            }
         ));
         assert!(tilde_plan.needs_off_thread());
     }
@@ -527,15 +530,18 @@ fn capture_and_plan_defer_unset_home_and_tilde_user_search_paths_off_thread() {
     match rel_plan {
         EncodedImageFilePlan::SearchCandidates(candidates) => {
             assert!(
-                candidates.len() >= 2,
+                candidates.len() >= 3,
                 "expected data-directory and x-bitmap-file-path candidates, got {candidates:?}"
             );
             assert!(
                 matches!(
                     &candidates[0],
-                    EncodedImageCandidate::ExpandHome { tilde_prefix, encoded_tail }
-                        if tilde_prefix == b"~nonexistent-neomacs-user"
-                            && encoded_tail.as_ref().map(EncodedImagePath::as_bytes) == Some(b"share/images/icon.png".as_slice())
+                    EncodedImageCandidate::ExpandHome {
+                        lookup: DeferredHomeLookup::NamedUser(prefix),
+                        encoded_tail,
+                    } if prefix == b"~nonexistent-neomacs-user"
+                        && encoded_tail.as_ref().map(EncodedImagePath::as_bytes)
+                            == Some(b"share/images/icon.png".as_slice())
                 ),
                 "unexpected data-directory candidate: {:?}",
                 candidates[0]
@@ -543,11 +549,52 @@ fn capture_and_plan_defer_unset_home_and_tilde_user_search_paths_off_thread() {
             assert!(
                 matches!(
                     &candidates[1],
-                    EncodedImageCandidate::ExpandHome { tilde_prefix, encoded_tail }
-                        if tilde_prefix == b"~nonexistent-neomacs-user"
-                            && encoded_tail.as_ref().map(EncodedImagePath::as_bytes) == Some(b"bitmaps/icon.png".as_slice())
+                    EncodedImageCandidate::ExpandHome {
+                        lookup: DeferredHomeLookup::NamedUser(prefix),
+                        encoded_tail,
+                    } if prefix == b"~nonexistent-neomacs-user"
+                        && encoded_tail.as_ref().map(EncodedImagePath::as_bytes)
+                            == Some(b"bitmaps/icon.png".as_slice())
                 ),
                 "unexpected x-bitmap-file-path candidate: {:?}",
+                candidates[1]
+            );
+            #[cfg(not(windows))]
+            assert!(
+                matches!(
+                    &candidates[2],
+                    EncodedImageCandidate::ExpandHome {
+                        lookup: DeferredHomeLookup::CurrentAccount,
+                        encoded_tail,
+                    } if encoded_tail.as_ref().map(EncodedImagePath::as_bytes)
+                        == Some(b"local-bitmaps/icon.png".as_slice())
+                ),
+                "omitted HOME ~/ candidate must use CurrentAccount fallback: {:?}",
+                candidates[2]
+            );
+        }
+        other => panic!("expected SearchCandidates, got {other:?}"),
+    }
+
+    // Raw unibyte filename joined with a multibyte ~user search directory under
+    // iso-8859-1 must preserve raw bytes instead of promoting to multibyte.
+    eval.set_variable("file-name-coding-system", Value::symbol("iso-8859-1"));
+    let raw_rel = LispString::from_unibyte(b"caf\xc3\xa9.png".to_vec());
+    let raw_plan = encode_image_file_plan_in_context(&mut eval, &raw_rel)
+        .expect("relative raw unibyte plan under ~user search path");
+    match raw_plan {
+        EncodedImageFilePlan::SearchCandidates(candidates) => {
+            assert!(
+                matches!(
+                    &candidates[1],
+                    EncodedImageCandidate::ExpandHome {
+                        lookup: DeferredHomeLookup::NamedUser(prefix),
+                        encoded_tail,
+                    } if prefix == b"~nonexistent-neomacs-user"
+                        && encoded_tail.as_ref().map(EncodedImagePath::as_bytes)
+                            == Some(b"bitmaps/caf\xc3\xa9.png".as_slice())
+                ),
+                "raw unibyte filename bytes must survive multibyte ~user search dir: {:?}",
                 candidates[1]
             );
         }

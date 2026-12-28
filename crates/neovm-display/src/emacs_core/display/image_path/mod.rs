@@ -20,8 +20,8 @@ use neovm_eval::emacs_core::eval::data::file_name_expand::{
     expand_file_name_with_home, file_name_absolute_p, file_name_lisp_from_bytes,
 };
 use neovm_eval::emacs_core::eval::protocol::image_catalog::{
-    EncodedImageCandidate, EncodedImageFilePlan, EncodedImagePath, ImageDataSource, ImageFileName,
-    ImagePathEnvironment, ImageResolveRequest, ImageResolveSource,
+    DeferredHomeLookup, EncodedImageCandidate, EncodedImageFilePlan, EncodedImagePath,
+    ImageDataSource, ImageFileName, ImagePathEnvironment, ImageResolveRequest, ImageResolveSource,
 };
 use neovm_eval::emacs_core::load::image_data_directory;
 use neovm_text::encoding::FileNameCodecSnapshot;
@@ -369,6 +369,27 @@ fn expand_without_nss(
     file_name_lisp_from_bytes(bytes, multibyte)
 }
 
+/// Purely lexical join of `dir` and a relative child `file`, preserving any
+/// leading `~user` prefix without invoking NSS and choosing string mode via
+/// GNU's `expand-file-name` rule so unibyte raw filename bytes stay raw.
+fn join_relative_paths_lexical(dir: &LispString, file: &LispString) -> LispString {
+    let mut bytes = dir.as_bytes().to_vec();
+    if !bytes.is_empty() && !bytes.ends_with(b"/") && !(cfg!(windows) && bytes.ends_with(b"\\")) {
+        bytes.push(b'/');
+    }
+    bytes.extend_from_slice(file.as_bytes());
+    let multibyte = expand_file_name_result_multibyte(file, dir);
+    file_name_lisp_from_bytes(bytes, multibyte)
+}
+
+fn deferred_home_lookup(encoded_prefix: &EncodedImagePath) -> DeferredHomeLookup {
+    if encoded_prefix.as_bytes() == b"~" {
+        DeferredHomeLookup::CurrentAccount
+    } else {
+        DeferredHomeLookup::NamedUser(encoded_prefix.as_bytes().to_vec())
+    }
+}
+
 /// Combine a relative `file` with a `~user` (or `~`-without-HOME) base directory
 /// `dir` without ever consulting NSS, returning `(tilde_prefix, optional_tail)`.
 fn combine_tilde_dir_and_relative(
@@ -387,7 +408,9 @@ fn combine_tilde_dir_and_relative(
         _ => Vec::new(),
     };
     tail_bytes.extend_from_slice(file.as_bytes());
-    let multibyte = dir.is_multibyte() || file.is_multibyte();
+    // Follow GNU `expand-file-name` string-mode rules so raw unibyte bytes in
+    // `file` are never promoted to multibyte and re-encoded.
+    let multibyte = expand_file_name_result_multibyte(file, dir);
     let tail = (!tail_bytes.is_empty()).then(|| file_name_lisp_from_bytes(tail_bytes, multibyte));
     (prefix, tail)
 }
@@ -412,7 +435,7 @@ fn encode_search_candidate<E>(
             _ => None,
         };
         return Ok(Some(EncodedImageCandidate::ExpandHome {
-            tilde_prefix: encoded_prefix.as_bytes().to_vec(),
+            lookup: deferred_home_lookup(&encoded_prefix),
             encoded_tail,
         }));
     }
@@ -422,7 +445,7 @@ fn encode_search_candidate<E>(
     let dir_is_absolute_or_self_tilde = file_name_absolute_bytes_p(dir.as_bytes())
         || (has_home && is_tilde_home_self(dir.as_bytes()));
     if !dir_is_absolute_or_self_tilde && needs_off_thread_home(default_dir.as_bytes(), has_home) {
-        let joined_rel = join_relative_segment_lexical(dir, file.as_bytes());
+        let joined_rel = join_relative_paths_lexical(dir, file);
         let (prefix_lisp, tail_lisp) = combine_tilde_dir_and_relative(default_dir, &joined_rel);
         let encoded_prefix = encode(&prefix_lisp)?;
         let encoded_tail = match tail_lisp {
@@ -430,7 +453,7 @@ fn encode_search_candidate<E>(
             _ => None,
         };
         return Ok(Some(EncodedImageCandidate::ExpandHome {
-            tilde_prefix: encoded_prefix.as_bytes().to_vec(),
+            lookup: deferred_home_lookup(&encoded_prefix),
             encoded_tail,
         }));
     }
@@ -477,7 +500,7 @@ fn build_encoded_image_file_plan<E>(
             _ => None,
         };
         return Ok(EncodedImageFilePlan::ExpandHome {
-            tilde_prefix: encoded_prefix.as_bytes().to_vec(),
+            lookup: deferred_home_lookup(&encoded_prefix),
             encoded_tail,
         });
     }
