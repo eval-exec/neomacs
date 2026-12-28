@@ -118,6 +118,7 @@ mod delete;
 mod delq;
 mod derived_mode_semantics;
 mod directory;
+mod divergence_hunt_5_parity;
 mod divergence_hunt_parity;
 mod dlet_semantics;
 mod docstring_format_semantics;
