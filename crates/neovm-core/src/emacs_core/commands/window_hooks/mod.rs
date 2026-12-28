@@ -648,6 +648,41 @@ fn merge_live_window_histories(
     });
 }
 
+/// What the restore reads from the stored configuration before any Lisp
+/// runs.  It holds ids and positions only: the tree itself is copied after the
+/// pre-loop, when its markers' positions are final.
+struct RestorePrelude {
+    frame_id: neovm_value::display_vocab::FrameId,
+    live_current_buffer_point: Option<LiveCurrentBufferPoint>,
+    /// The saved leaves in saved order, each with the buffer it showed.
+    saved_leaves: Vec<(
+        neovm_edit::emacs_core::display_metrics::WindowId,
+        crate::buffer::BufferId,
+    )>,
+}
+
+impl RestorePrelude {
+    fn read(
+        eval: &crate::emacs_core::eval::Context,
+        snapshot: &WindowConfigurationSnapshot,
+    ) -> Self {
+        let saved_leaves = snapshot
+            .tree
+            .leaf_ids()
+            .into_iter()
+            .filter_map(|id| match snapshot.tree.find(id) {
+                Some(crate::window::Window::Leaf { buffer_id, .. }) => Some((id, *buffer_id)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            frame_id: snapshot.frame_id,
+            live_current_buffer_point: LiveCurrentBufferPoint::read(eval, snapshot),
+            saved_leaves,
+        }
+    }
+}
+
 /// GNU's pre-loop in `Fset_window_configuration` (`src/window.c:7754-7769`):
 /// before it touches the tree, record the outgoing buffer of every live
 /// window that the restore gives another live, non-minibuffer buffer, by
@@ -657,20 +692,14 @@ fn merge_live_window_histories(
 /// the live windows only after the loop.
 fn record_reused_window_buffers(
     eval: &mut crate::emacs_core::eval::Context,
-    snapshot: &WindowConfigurationSnapshot,
+    frame_id: neovm_value::display_vocab::FrameId,
+    saved_leaves: &[(
+        neovm_edit::emacs_core::display_metrics::WindowId,
+        crate::buffer::BufferId,
+    )],
 ) -> Result<(), Flow> {
-    let saved_leaves: Vec<_> = snapshot
-        .tree
-        .leaf_ids()
-        .into_iter()
-        .filter_map(|id| match snapshot.tree.find(id) {
-            Some(crate::window::Window::Leaf { buffer_id, .. }) => Some((id, *buffer_id)),
-            _ => None,
-        })
-        .collect();
-
-    for (window_id, saved_buffer_id) in saved_leaves {
-        match reused_window_transition(eval, snapshot.frame_id, window_id, saved_buffer_id) {
+    for &(window_id, saved_buffer_id) in saved_leaves {
+        match reused_window_transition(eval, frame_id, window_id, saved_buffer_id) {
             ReusedWindowHistoryTransition::PreserveLiveHistory => {}
             ReusedWindowHistoryTransition::RecordOutgoingBuffer {
                 outgoing,
@@ -693,7 +722,7 @@ fn record_reused_window_buffers(
                         frames,
                         minibuffers,
                         &buffers,
-                        snapshot.frame_id,
+                        frame_id,
                         outgoing.window_id,
                         crate::emacs_core::eval::data::window_state::WindowBufferHistoryChange {
                             outgoing_buffer_id: outgoing.buffer_id,
@@ -1400,40 +1429,49 @@ pub(crate) fn set_window_configuration_with_options(
     };
 
     let mut focus_redirect_result = Ok(Value::NIL);
-    let snapshot = crate::emacs_core::builtins::hooks::with_window_configuration_snapshot(
+    // Read the live point BEFORE anything is restored: GNU computes
+    // `old_point` at the very top of `Fset_window_configuration`, from the
+    // session as it stands (`src/window.c:7692-7733`).
+    let prelude = crate::emacs_core::builtins::hooks::with_window_configuration_snapshot(
         serial,
-        |snapshot| {
-            let mut buffer_view = eval.buffer_manager_view_mut();
-            snapshot.clone_for_restore(&mut buffer_view)
-        },
+        |snapshot| RestorePrelude::read(eval, snapshot),
     );
 
-    if let Some(snapshot) = snapshot {
+    'restore: {
+        // A configuration whose snapshot is gone restores nothing.
+        let Some(prelude) = prelude else {
+            break 'restore;
+        };
         let selected_frame_before_restore =
             eval.frame_manager().selected_frame().map(|frame| frame.id);
-        let mut snapshot = snapshot;
+        // Then `record-window-buffer` runs for the reused windows
+        // (`src/window.c:7754-7769`).  Everything below reads the live
+        // windows after that Lisp.
+        record_reused_window_buffers(eval, prelude.frame_id, &prelude.saved_leaves)?;
+        // Only now copy the saved tree.  GNU installs the saved markers'
+        // positions with `set_marker_restricted` after that Lisp, so the
+        // copy must see its edits and the narrowing it leaves, not the
+        // narrowing in force when the restore began.  The stored
+        // configuration's own markers stayed live meanwhile: the registry is
+        // traced, and the caller holds the configuration.
+        let Some(mut snapshot) =
+            crate::emacs_core::builtins::hooks::with_window_configuration_snapshot(
+                serial,
+                |snapshot| {
+                    let mut buffer_view = eval.buffer_manager_view_mut();
+                    snapshot.clone_for_restore(&mut buffer_view)
+                },
+            )
+        else {
+            break 'restore;
+        };
+        let live_current_buffer_point = prelude.live_current_buffer_point;
         // The clone's markers are new objects that only this Rust value
         // holds, and Lisp runs before the tree is installed: root them until
         // the restore ends.  A nonlocal exit leaves the roots to the handler's
         // `unbind_to`, like any specpdl entry.
         let roots = eval.save_specpdl_roots();
         eval.push_specpdl_root(window_configuration_snapshot_roots(&snapshot));
-        // Read the live point BEFORE anything is restored: GNU computes
-        // `old_point` at the very top of `Fset_window_configuration`, from the
-        // session as it stands (`src/window.c:7692-7733`).
-        let live_current_buffer_point = LiveCurrentBufferPoint::read(eval, &snapshot);
-        // Then `record-window-buffer` runs for the reused windows
-        // (`src/window.c:7754-7769`).  Everything below reads the live
-        // windows after that Lisp.
-        record_reused_window_buffers(eval, &snapshot)?;
-        // That Lisp may have edited the saved buffers.  GNU's saved markers
-        // followed those edits, and so did the clone's: read them again.
-        crate::window::window_markers::refresh_saved_window_positions_from_markers(
-            &mut snapshot.tree,
-        );
-        if let Some(minibuffer) = snapshot.minibuffer_leaf.as_mut() {
-            crate::window::window_markers::refresh_saved_leaf_positions_from_markers(minibuffer);
-        }
         let live_parameters = eval
             .frame_manager()
             .get(snapshot.frame_id)

@@ -52,6 +52,10 @@ fn restricted_marker_position(buffer: &Buffer, lisp_position: LispCharPos1) -> T
     TextPositionAnchor::new(char_pos, byte_pos)
 }
 
+fn anchor_lisp_position(anchor: TextPositionAnchor) -> LispCharPos1 {
+    LispCharPos1::from_one_based_usize(usize::from(anchor.char_pos()).saturating_add(1))
+}
+
 fn lisp_position_to_usize(lisp_position: LispCharPos1) -> usize {
     usize::try_from(lisp_position.as_i64().max(1)).expect("Lisp character position fits usize")
 }
@@ -141,11 +145,22 @@ pub fn attach_window_position_markers(bm: &mut BufferManagerMut<'_>, window: &mu
 
     let start = lisp_position_to_restricted_marker_position(bm, *buffer_id, *window_start);
     let start_marker = create_rooted_marker_at_anchor(bm, *buffer_id, start, START_INSERTION_TYPE);
-    let point = lisp_position_to_restricted_marker_position(bm, *buffer_id, *point);
-    let point_marker = create_rooted_marker_at_anchor(bm, *buffer_id, point, POINT_INSERTION_TYPE);
-    let old_point = lisp_position_to_restricted_marker_position(bm, *buffer_id, *old_point);
+    let point_anchor = lisp_position_to_restricted_marker_position(bm, *buffer_id, *point);
+    let point_marker =
+        create_rooted_marker_at_anchor(bm, *buffer_id, point_anchor, POINT_INSERTION_TYPE);
+    let old_point_anchor = lisp_position_to_restricted_marker_position(bm, *buffer_id, *old_point);
     let old_point_marker =
-        create_rooted_marker_at_anchor(bm, *buffer_id, old_point, OLD_POINT_INSERTION_TYPE);
+        create_rooted_marker_at_anchor(bm, *buffer_id, old_point_anchor, OLD_POINT_INSERTION_TYPE);
+    // GNU's window start and point ARE these markers, placed with
+    // `set_marker_restricted` (`src/window.c:7929-7931` on restore), so a
+    // position outside the narrowing lands on its edge.  The cached
+    // positions must read what the markers now hold, or `window-start` and
+    // `window-point` report a place the window does not show.
+    if bm.get(*buffer_id).is_some() {
+        *window_start = anchor_lisp_position(start);
+        *point = anchor_lisp_position(point_anchor);
+        *old_point = anchor_lisp_position(old_point_anchor);
+    }
 
     let old = std::mem::replace(
         position_markers,
@@ -347,21 +362,6 @@ pub fn clone_window_leaf_with_independent_position_markers(
     detach_cloned_leaf_marker_handles(&mut cloned);
     attach_cloned_leaf_independent_markers(&mut cloned, bm);
     cloned
-}
-
-/// Read a saved tree's cached start, point and old point again from its
-/// markers, which follow their buffer's edits (and keep their last position
-/// once it is killed).  A restore calls this after running Lisp that may
-/// have edited the saved buffers.
-pub fn refresh_saved_window_positions_from_markers(tree: &mut WindowTree) {
-    tree.for_each_leaf_mut(refresh_cloned_leaf_from_shared_markers);
-}
-
-/// The single-leaf counterpart of
-/// [`refresh_saved_window_positions_from_markers`], for a saved minibuffer
-/// window.
-pub fn refresh_saved_leaf_positions_from_markers(window: &mut Window) {
-    refresh_cloned_leaf_from_shared_markers(window);
 }
 
 fn refresh_cloned_leaf_from_shared_markers(window: &mut Window) {

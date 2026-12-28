@@ -355,3 +355,32 @@ fn oracle_set_window_configuration_follows_edits_made_by_record_window_buffer() 
     let expect = expect_test::expect![[r#""OK (5 7)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU copies a saved window's positions into the window with
+/// `set_marker_restricted` after the pre-loop's `record-window-buffer` calls
+/// (`src/window.c:7754-7769`, then the install at 7929-7931), so it clamps to
+/// the narrowing that Lisp leaves, not the narrowing in force when the
+/// restore began.
+#[test]
+fn oracle_set_window_configuration_clamps_to_the_narrowing_record_window_buffer_leaves() {
+    let form = r#"(let* ((a (get-buffer-create "na")) (b (get-buffer-create "nb"))
+       (w2 (split-window)) cfg widened)
+  (with-current-buffer a (insert "0123456789"))
+  (set-window-buffer w2 a)
+  (set-window-start w2 3)
+  (set-window-point w2 5)
+  (setq cfg (current-window-configuration))
+  (set-window-buffer w2 b)
+  (with-current-buffer a (narrow-to-region 8 11))
+  (let ((widen-a (lambda (&rest _) (with-current-buffer a (widen)))))
+    (advice-add 'record-window-buffer :before widen-a)
+    (set-window-configuration cfg)
+    (advice-remove 'record-window-buffer widen-a))
+  (setq widened (list (window-start w2) (window-point w2)))
+  (set-window-buffer w2 b)
+  (with-current-buffer a (narrow-to-region 8 11))
+  (set-window-configuration cfg)
+  (list widened (list (window-start w2) (window-point w2))))"#;
+    let expect = expect_test::expect![[r#""OK ((3 5) (8 8))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
