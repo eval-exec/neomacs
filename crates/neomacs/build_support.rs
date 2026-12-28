@@ -325,3 +325,172 @@ pub(crate) fn windows_manifest_link_args(
         format!("cargo:rustc-link-arg-bin=neomacs=/MANIFESTINPUT:{path}"),
     ])
 }
+
+/// Convert a standard Windows `.ico` file into a 32-bit Win32 `.res` resource
+/// file containing `RT_ICON` entries (`1..=N`) and a `RT_GROUP_ICON` (`1`).
+///
+/// MSVC `link.exe` accepts `.res` files directly on the command line (invoking
+/// `cvtres.exe` internally), avoiding any external `rc.exe`/`windres` tool
+/// dependency while embedding the canonical Neomacs icon into `neomacs.exe`
+/// and `runneomacs.exe` as icon resource index 0.
+pub(crate) fn ico_to_win32_res(ico: &[u8]) -> io::Result<Vec<u8>> {
+    const RT_ICON: u16 = 3;
+    const RT_GROUP_ICON: u16 = 14;
+    // MOVEABLE (0x0010) | PURE (0x0020) | DISCARDABLE (0x1000).
+    const ICON_MEMORY_FLAGS: u16 = 0x1030;
+    const LANG_NEUTRAL: u16 = 0x0000;
+
+    if ico.len() < 6 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ICO data is shorter than the 6-byte ICONDIR header",
+        ));
+    }
+    let reserved = u16::from_le_bytes([ico[0], ico[1]]);
+    let resource_type = u16::from_le_bytes([ico[2], ico[3]]);
+    let count = u16::from_le_bytes([ico[4], ico[5]]);
+    if reserved != 0 || resource_type != 1 || count == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid ICO header: reserved={reserved}, type={resource_type}, count={count}"),
+        ));
+    }
+
+    let dir_end = 6usize
+        .checked_add(usize::from(count) * 16)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "ICO directory overflow"))?;
+    if ico.len() < dir_end {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "ICO data truncated inside ICONDIRENTRY table",
+        ));
+    }
+
+    let mut res = Vec::with_capacity(ico.len() + 256);
+    // Mandatory 32-byte empty Win32 `.res` sentinel header.
+    append_win32_res_record(&mut res, 0, 0, 0, 0, &[])?;
+
+    // Build RT_GROUP_ICON payload (`GRPICONDIR` + `count` x 14-byte `GRPICONDIRENTRY`).
+    let mut group_icon = Vec::with_capacity(6 + usize::from(count) * 14);
+    group_icon.extend_from_slice(&0u16.to_le_bytes()); // idReserved
+    group_icon.extend_from_slice(&1u16.to_le_bytes()); // idType = 1 (ICO)
+    group_icon.extend_from_slice(&count.to_le_bytes()); // idCount
+
+    for index in 0..usize::from(count) {
+        let entry_start = 6 + index * 16;
+        let entry = &ico[entry_start..entry_start + 16];
+        let bytes_in_res = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+        let image_offset =
+            u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+        let image_end = image_offset.checked_add(bytes_in_res).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "ICO entry range overflow")
+        })?;
+        if bytes_in_res == 0 || image_end > ico.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("ICO entry {index} out of bounds"),
+            ));
+        }
+
+        let ordinal = u16::try_from(index + 1).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "ICO ordinal exceeds u16::MAX")
+        })?;
+        append_win32_res_record(
+            &mut res,
+            RT_ICON,
+            ordinal,
+            ICON_MEMORY_FLAGS,
+            LANG_NEUTRAL,
+            &ico[image_offset..image_end],
+        )?;
+
+        // GRPICONDIRENTRY copies the first 12 bytes of ICONDIRENTRY and
+        // replaces the 4-byte file offset with the 2-byte RT_ICON ordinal.
+        group_icon.extend_from_slice(&entry[..12]);
+        group_icon.extend_from_slice(&ordinal.to_le_bytes());
+    }
+
+    append_win32_res_record(
+        &mut res,
+        RT_GROUP_ICON,
+        1,
+        ICON_MEMORY_FLAGS,
+        LANG_NEUTRAL,
+        &group_icon,
+    )?;
+
+    Ok(res)
+}
+
+fn append_win32_res_record(
+    out: &mut Vec<u8>,
+    type_id: u16,
+    name_id: u16,
+    memory_flags: u16,
+    language_id: u16,
+    data: &[u8],
+) -> io::Result<()> {
+    let data_size = u32::try_from(data.len()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Win32 resource record exceeds u32::MAX bytes",
+        )
+    })?;
+    // Ordinal type (4 bytes) + ordinal name (4 bytes) + fixed fields (24 bytes) = 32 bytes.
+    const HEADER_SIZE: u32 = 32;
+
+    out.extend_from_slice(&data_size.to_le_bytes());
+    out.extend_from_slice(&HEADER_SIZE.to_le_bytes());
+    out.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    out.extend_from_slice(&type_id.to_le_bytes());
+    out.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    out.extend_from_slice(&name_id.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // DataVersion
+    out.extend_from_slice(&memory_flags.to_le_bytes());
+    out.extend_from_slice(&language_id.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // Version
+    out.extend_from_slice(&0u32.to_le_bytes()); // Characteristics
+    out.extend_from_slice(data);
+    while !out.len().is_multiple_of(4) {
+        out.push(0);
+    }
+    Ok(())
+}
+
+/// Linker directives that attach the compiled icon `.res` to `neomacs.exe`
+/// (and `runneomacs.exe` when `windows-tools` is enabled) on Windows MSVC.
+pub(crate) fn windows_icon_link_args(
+    target_os: &str,
+    target_env: &str,
+    windows_tools_enabled: bool,
+    res_path: &Path,
+) -> io::Result<Vec<String>> {
+    if target_os != "windows" || target_env != "msvc" {
+        return Ok(Vec::new());
+    }
+    let path = res_path.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Windows icon resource path is not UTF-8",
+        )
+    })?;
+    if path.contains(['\n', '\r']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Windows icon resource path {path:?} contains a line break"),
+        ));
+    }
+    if path.starts_with(r"\\?\") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Windows icon resource path {path:?} must not use an extended-length \\\\?\\ prefix"
+            ),
+        ));
+    }
+    let mut directives = vec![format!("cargo:rustc-link-arg-bin=neomacs={path}")];
+    if windows_tools_enabled {
+        directives.push(format!("cargo:rustc-link-arg-bin=runneomacs={path}"));
+    }
+    Ok(directives)
+}

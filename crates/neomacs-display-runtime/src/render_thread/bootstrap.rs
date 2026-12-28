@@ -283,6 +283,11 @@ impl RenderApp {
                     .take()
                     .unwrap_or_default(),
                 content_insets: Default::default(),
+                #[cfg(target_os = "windows")]
+                windows_taskbar_identity:
+                    crate::window_identity::WindowsTaskbarIdentityGuard::apply_to_window(
+                        window.as_ref(),
+                    ),
                 window,
                 surface,
                 surface_generation: super::frame_windows::next_surface_generation(),

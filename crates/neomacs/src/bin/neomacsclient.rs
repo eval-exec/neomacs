@@ -11,6 +11,9 @@ use neovm_core::GNU_EMACS_VERSION;
 
 #[path = "neomacsclient/platform/mod.rs"]
 mod platform;
+#[cfg(windows)]
+#[path = "../windows_app_id.rs"]
+mod windows_app_id;
 
 use platform::TtyLifecycle;
 
@@ -237,6 +240,8 @@ impl Options {
 const DEFAULT_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn main() {
+    #[cfg(windows)]
+    windows_app_id::apply_neomacs_process_identity();
     let argv: Vec<OsString> = env::args_os().collect();
     // GNU: `progname = argv[0] ? argv[0] : "emacsclient"`
     // (lib-src/emacsclient.c:1995); find_tty failures print it verbatim.

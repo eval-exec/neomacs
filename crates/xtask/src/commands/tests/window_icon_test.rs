@@ -203,4 +203,67 @@ fn render_window_icon_refuses_arguments_it_does_not_understand() {
     )
     .expect_err("missing --layout value must be refused");
     assert!(error.to_string().contains("--layout"), "{error}");
+
+    let error = run(
+        &repo_root,
+        [
+            std::ffi::OsString::from("--out-dir"),
+            out_dir.path().as_os_str().to_os_string(),
+            std::ffi::OsString::from("--out-ico"),
+            out_dir.path().join("icon.ico").into_os_string(),
+        ],
+    )
+    .expect_err("combining --out-dir and --out-ico must be refused");
+    assert!(error.to_string().contains("mutually exclusive"), "{error}");
+}
+
+#[test]
+fn committed_windows_ico_matches_canonical_svg_and_valid_structure() {
+    let repo_root = crate::repository_root();
+    let svg = fs::read(repo_root.join(CANONICAL_ICON)).expect("read canonical SVG");
+    let expected = render_windows_ico_bytes(&svg).expect("render Windows ICO");
+    let committed = fs::read(repo_root.join(CANONICAL_WINDOWS_ICO))
+        .expect("committed assets/neomacs.ico must exist (regenerate via `cargo xtask render-window-icon --out-ico assets/neomacs.ico`)");
+
+    assert_eq!(
+        committed, expected,
+        "assets/neomacs.ico drifted from {CANONICAL_ICON}; regenerate via `cargo xtask render-window-icon --out-ico assets/neomacs.ico`"
+    );
+
+    // Verify ICONDIR header and entry directory.
+    assert_eq!(u16::from_le_bytes([committed[0], committed[1]]), 0);
+    assert_eq!(u16::from_le_bytes([committed[2], committed[3]]), 1);
+    let count = u16::from_le_bytes([committed[4], committed[5]]) as usize;
+    assert_eq!(count, WINDOWS_ICO_SIZES.len());
+
+    for (index, &expected_size) in WINDOWS_ICO_SIZES.iter().enumerate() {
+        let entry = &committed[6 + index * 16..6 + (index + 1) * 16];
+        let dim = if expected_size >= 256 {
+            0u8
+        } else {
+            expected_size as u8
+        };
+        assert_eq!(entry[0], dim);
+        assert_eq!(entry[1], dim);
+        assert_eq!(u16::from_le_bytes([entry[4], entry[5]]), 1);
+        assert_eq!(u16::from_le_bytes([entry[6], entry[7]]), 32);
+        let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+        let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+        let payload = &committed[offset..offset + len];
+        if expected_size >= 256 {
+            assert_eq!(&payload[..8], b"\x89PNG\r\n\x1a\n");
+        } else {
+            // BITMAPINFOHEADER (40 bytes) with biWidth=size, biHeight=size*2, biBitCount=32.
+            assert_eq!(u32::from_le_bytes(payload[0..4].try_into().unwrap()), 40);
+            assert_eq!(
+                i32::from_le_bytes(payload[4..8].try_into().unwrap()),
+                expected_size as i32
+            );
+            assert_eq!(
+                i32::from_le_bytes(payload[8..12].try_into().unwrap()),
+                (expected_size * 2) as i32
+            );
+            assert_eq!(u16::from_le_bytes(payload[14..16].try_into().unwrap()), 32);
+        }
+    }
 }

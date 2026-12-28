@@ -919,6 +919,18 @@ fn windows_installer_owns_current_user_start_menu_shortcuts() {
     assert!(installer.contains(
         r#"CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\bin\runneomacs.exe""#
     ));
+    assert!(installer.contains(r#"!define PRODUCT_APP_USER_MODEL_ID "com.neomacs.Neomacs""#));
+    assert!(installer.contains(
+        r#"!insertmacro SetShortcutAppUserModelId "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "${PRODUCT_APP_USER_MODEL_ID}""#
+    ));
+    let windows_app_identity = include_str!(concat!(
+        env!("CARGO_WORKSPACE_DIR"),
+        "/crates/neomacs-display-protocol/src/windows_app_identity.rs"
+    ));
+    assert!(
+        windows_app_identity.contains(r#"pub const NEOMACS: Self = Self("com.neomacs.Neomacs");"#),
+        "Windows installer AppUserModelID must match WindowsAppUserModelId::NEOMACS"
+    );
     assert!(installer.contains(
         r#"CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall ${PRODUCT_NAME}.lnk" "$INSTDIR\uninstall.exe""#
     ));

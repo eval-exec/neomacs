@@ -24,6 +24,39 @@ fn launcher_is_gui_and_editor_remains_console() {
     assert_eq!(subsystem(&neomacs_cli_tests::neomacs_binary()), 3);
 }
 
+#[test]
+fn launcher_and_editor_embed_windows_icon_resource() {
+    use windows_sys::Win32::UI::Shell::ExtractIconExW;
+
+    for binary in [
+        neomacs_cli_tests::neomacs_binary(),
+        neomacs_cli_tests::runneomacs_binary(),
+    ] {
+        let wide: Vec<u16> = binary
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide` is NUL-terminated; passing nIconIndex = -1 and NULL
+        // output pointers queries the total number of embedded icon groups
+        // without allocating any HICON handles.
+        let count = unsafe {
+            ExtractIconExW(
+                wide.as_ptr(),
+                -1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        assert!(
+            count >= 1,
+            "{} must embed at least one Win32 icon group resource (found {count})",
+            binary.display()
+        );
+    }
+}
+
 // Reuse this test executable as a console-subsystem child. This observes the
 // launcher's public process boundary without linking editor initialization.
 #[test]

@@ -1,5 +1,11 @@
 //! Platform window identity helpers.
 
+#[cfg(target_os = "windows")]
+mod windows_taskbar;
+
+#[cfg(target_os = "windows")]
+pub(crate) use windows_taskbar::WindowsTaskbarIdentityGuard;
+
 use winit::window::WindowAttributes;
 
 /// Wayland application IDs and icon-theme names are both strings at the

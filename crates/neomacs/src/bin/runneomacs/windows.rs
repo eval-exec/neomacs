@@ -17,6 +17,9 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_HIDE},
 };
 
+#[path = "../../windows_app_id.rs"]
+mod windows_app_id;
+
 #[derive(Debug)]
 pub(super) enum LaunchError {
     LocateEditor(io::Error),
@@ -35,6 +38,7 @@ impl std::fmt::Display for LaunchError {
 }
 
 pub(super) fn run() -> Result<(), LaunchError> {
+    windows_app_id::apply_neomacs_process_identity();
     let path = std::env::current_exe()
         .map_err(LaunchError::LocateEditor)?
         .with_file_name("neomacs.exe");

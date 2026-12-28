@@ -9,8 +9,8 @@ mod build_support;
 
 use build_support::{
     CargoProfileName, HeadTarget, OwnedGitWorktree, PgoInstrumentation, git_output_line,
-    git_provenance_watches, rerun_if_changed_directive, tracked_file_paths,
-    windows_manifest_link_args,
+    git_provenance_watches, ico_to_win32_res, rerun_if_changed_directive, tracked_file_paths,
+    windows_icon_link_args, windows_manifest_link_args,
 };
 
 // The full `neovm_jit_*` runtime-shim set an AOT preload `.so` imports
@@ -273,16 +273,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "gnu" => println!("cargo:rustc-link-arg-bin=neomacs=-Wl,--stack,134217728"),
             _ => {}
         }
-        let manifest_path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or_else(|| {
+        let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 "Cargo did not provide CARGO_MANIFEST_DIR",
             )
-        })?)
-        .join("neomacs.manifest");
+        })?);
+        let manifest_path = manifest_dir.join("neomacs.manifest");
         println!("cargo:rerun-if-changed=neomacs.manifest");
         for directive in windows_manifest_link_args(&target_os, &target_env, &manifest_path)? {
             println!("{directive}");
+        }
+        let icon_path = manifest_dir.join("../../assets/neomacs.ico");
+        println!("cargo:rerun-if-changed=../../assets/neomacs.ico");
+        if target_env == "msvc" {
+            let out_dir = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "Cargo did not provide OUT_DIR")
+            })?);
+            let ico_bytes = std::fs::read(&icon_path)?;
+            let res_bytes = ico_to_win32_res(&ico_bytes)?;
+            let res_path = out_dir.join("neomacs-icon.res");
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "build script: writes generated Win32 icon .res file into Cargo OUT_DIR; not a published artifact."
+            )]
+            std::fs::write(&res_path, &res_bytes)?;
+            let windows_tools_enabled = env::var_os("CARGO_FEATURE_WINDOWS_TOOLS").is_some();
+            for directive in
+                windows_icon_link_args(&target_os, &target_env, windows_tools_enabled, &res_path)?
+            {
+                println!("{directive}");
+            }
         }
         return Ok(());
     }

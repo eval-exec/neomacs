@@ -621,6 +621,12 @@ pub(super) enum SurfaceConfigSync {
 pub(crate) struct GuiFrameNativeWindowState {
     pub(super) window_chrome: crate::window_chrome::WindowChromeController,
     pub(super) content_insets: neomacs_display_protocol::ContentInsets,
+    /// Must stay declared BEFORE `window` and `surface` so Rust drops this
+    /// RAII guard and clears the Win32 Shell property store before `DestroyWindow`.
+    #[cfg(target_os = "windows")]
+    #[allow(dead_code)]
+    pub(super) windows_taskbar_identity:
+        Option<crate::window_identity::WindowsTaskbarIdentityGuard>,
     pub window: Arc<dyn Window>,
     pub surface: wgpu::Surface<'static>,
     pub surface_generation: u64,
@@ -4848,6 +4854,11 @@ impl GuiFrameWindowManager {
                                 native: GuiFrameNativeWindowState {
                                     window_chrome: Default::default(),
                                     content_insets: Default::default(),
+                                    #[cfg(target_os = "windows")]
+                                    windows_taskbar_identity:
+                                        crate::window_identity::WindowsTaskbarIdentityGuard::apply_to_window(
+                                            window.as_ref(),
+                                        ),
                                     window,
                                     surface,
                                     surface_generation: next_surface_generation(),
