@@ -52,6 +52,10 @@ fn restricted_marker_position(buffer: &Buffer, lisp_position: LispCharPos1) -> T
     TextPositionAnchor::new(char_pos, byte_pos)
 }
 
+fn anchor_lisp_position(anchor: TextPositionAnchor) -> LispCharPos1 {
+    LispCharPos1::from_one_based_usize(usize::from(anchor.char_pos()).saturating_add(1))
+}
+
 fn lisp_position_to_usize(lisp_position: LispCharPos1) -> usize {
     usize::try_from(lisp_position.as_i64().max(1)).expect("Lisp character position fits usize")
 }
@@ -75,6 +79,22 @@ fn marker_lisp_position(marker: Value, buffer_id: BufferId) -> Option<LispCharPo
     let data = marker.as_marker_data()?;
     if data.buffer_id() != Some(buffer_id) {
         return None;
+    }
+    Some(LispCharPos1::from_one_based_usize(
+        data.charpos.get().saturating_add(1),
+    ))
+}
+
+/// Where a saved window's MARKER last pointed in BUFFER_ID: its position
+/// while it is still in that buffer, else its `marker-last-position` once the
+/// buffer was killed.  A window's markers only ever point into its own
+/// buffer, so a detached marker's last position is in BUFFER_ID.
+fn marker_saved_lisp_position(marker: Value, buffer_id: BufferId) -> Option<LispCharPos1> {
+    let data = marker.as_marker_data()?;
+    match data.buffer_id() {
+        Some(id) if id == buffer_id => {}
+        None if data.last_position_valid() => {}
+        _ => return None,
     }
     Some(LispCharPos1::from_one_based_usize(
         data.charpos.get().saturating_add(1),
@@ -125,11 +145,22 @@ pub fn attach_window_position_markers(bm: &mut BufferManagerMut<'_>, window: &mu
 
     let start = lisp_position_to_restricted_marker_position(bm, *buffer_id, *window_start);
     let start_marker = create_rooted_marker_at_anchor(bm, *buffer_id, start, START_INSERTION_TYPE);
-    let point = lisp_position_to_restricted_marker_position(bm, *buffer_id, *point);
-    let point_marker = create_rooted_marker_at_anchor(bm, *buffer_id, point, POINT_INSERTION_TYPE);
-    let old_point = lisp_position_to_restricted_marker_position(bm, *buffer_id, *old_point);
+    let point_anchor = lisp_position_to_restricted_marker_position(bm, *buffer_id, *point);
+    let point_marker =
+        create_rooted_marker_at_anchor(bm, *buffer_id, point_anchor, POINT_INSERTION_TYPE);
+    let old_point_anchor = lisp_position_to_restricted_marker_position(bm, *buffer_id, *old_point);
     let old_point_marker =
-        create_rooted_marker_at_anchor(bm, *buffer_id, old_point, OLD_POINT_INSERTION_TYPE);
+        create_rooted_marker_at_anchor(bm, *buffer_id, old_point_anchor, OLD_POINT_INSERTION_TYPE);
+    // GNU's window start and point ARE these markers, placed with
+    // `set_marker_restricted` (`src/window.c:7929-7931` on restore), so a
+    // position outside the narrowing lands on its edge.  The cached
+    // positions must read what the markers now hold, or `window-start` and
+    // `window-point` report a place the window does not show.
+    if bm.get(*buffer_id).is_some() {
+        *window_start = anchor_lisp_position(start);
+        *point = anchor_lisp_position(point_anchor);
+        *old_point = anchor_lisp_position(old_point_anchor);
+    }
 
     let old = std::mem::replace(
         position_markers,
@@ -348,13 +379,16 @@ fn refresh_cloned_leaf_from_shared_markers(window: &mut Window) {
     let Some(markers) = position_markers.attached() else {
         return;
     };
-    if let Some(position) = marker_lisp_position(markers.start().root(), *buffer_id) {
+    // A saved buffer may have been killed since: GNU's restore then reports
+    // `marker-last-position` of the saved markers (`src/window.c:7959-7960,
+    // 7984-7985`), which followed the buffer's edits until it died.
+    if let Some(position) = marker_saved_lisp_position(markers.start().root(), *buffer_id) {
         *window_start = position;
     }
-    if let Some(position) = marker_lisp_position(markers.point().root(), *buffer_id) {
+    if let Some(position) = marker_saved_lisp_position(markers.point().root(), *buffer_id) {
         *point = position;
     }
-    if let Some(position) = marker_lisp_position(markers.old_point().root(), *buffer_id) {
+    if let Some(position) = marker_saved_lisp_position(markers.old_point().root(), *buffer_id) {
         *old_point = position;
     }
 }
