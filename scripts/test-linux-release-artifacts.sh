@@ -143,15 +143,21 @@ audit_tree() {
 audit_desktop_identity() {
   local prefix="$1"
   local desktop="$prefix/share/applications/neomacs.desktop"
+  local client_desktop="$prefix/share/applications/neomacsclient.desktop"
   local icon="$prefix/share/icons/hicolor/scalable/apps/neomacs.svg"
 
   cmp "$desktop" "$repo_root/crates/neomacs-display-runtime/assets/neomacs.desktop"
+  cmp "$client_desktop" "$repo_root/crates/neomacs-display-runtime/assets/neomacsclient.desktop"
   cmp "$icon" "$repo_root/crates/neomacs-display-runtime/assets/window-icon.svg"
   grep -Fxq 'Exec=neomacs %F' "$desktop"
   grep -Fxq 'Icon=neomacs' "$desktop"
   grep -Eq '^MimeType=.*text/plain;' "$desktop"
+  grep -Fxq 'Icon=neomacs' "$client_desktop"
+  grep -Fxq 'StartupWMClass=neomacs' "$client_desktop"
+  grep -Eq '^MimeType=.*x-scheme-handler/org-protocol;' "$client_desktop"
   if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$desktop"
+    desktop-file-validate "$client_desktop"
   fi
 }
 

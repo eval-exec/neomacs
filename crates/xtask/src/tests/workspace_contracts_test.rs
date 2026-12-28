@@ -127,6 +127,33 @@ fn linux_desktop_assets_install_the_runtime_window_identity() {
         );
     }
 
+    let installed_client_desktop =
+        fs::read_to_string(fixture.join("share/applications/neomacsclient.desktop")).unwrap();
+    let canonical_client_desktop = fs::read_to_string(
+        repo_root.join("crates/neomacs-display-runtime/assets/neomacsclient.desktop"),
+    )
+    .unwrap();
+    assert_eq!(installed_client_desktop, canonical_client_desktop);
+    assert!(installed_client_desktop.contains("\nGenericName=Text Editor\n"));
+    assert!(installed_client_desktop.contains("\nIcon=neomacs\n"));
+    assert!(installed_client_desktop.contains("\nStartupWMClass=neomacs\n"));
+    assert!(installed_client_desktop.contains("\nActions=new-window;new-instance;\n"));
+    assert!(
+        installed_client_desktop
+            .contains("Exec=neomacsclient --alternate-editor= --create-frame %F")
+    );
+    assert!(installed_client_desktop.contains("Exec=neomacs %F"));
+
+    let gnu_client_desktop = fs::read_to_string(repo_root.join("etc/emacsclient.desktop")).unwrap();
+    let gnu_client_mimes = parse_mime_types(&gnu_client_desktop, "etc/emacsclient.desktop");
+    let neomacs_client_mimes = parse_mime_types(&installed_client_desktop, "neomacsclient.desktop");
+    for mime in &gnu_client_mimes {
+        assert!(
+            neomacs_client_mimes.contains(mime),
+            "neomacsclient.desktop must register GNU emacsclient MIME type {mime:?} (found {neomacs_client_mimes:?})"
+        );
+    }
+
     let installed_icon =
         fs::read(fixture.join("share/icons/hicolor/scalable/apps/neomacs.svg")).unwrap();
     let runtime_icon =
@@ -181,6 +208,12 @@ fn every_linux_package_uses_the_canonical_desktop_asset_installer() {
             !script.contains("[Desktop Entry]"),
             "{name} packaging duplicates the canonical desktop entry"
         );
+        if name == "RPM" {
+            assert!(
+                script.contains("/usr/share/applications/neomacsclient.desktop"),
+                "RPM packaging must list /usr/share/applications/neomacsclient.desktop in %files"
+            );
+        }
     }
 }
 

@@ -1,8 +1,15 @@
 //! Build-time application identity shared with the Linux desktop entry.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DesktopEntryRole {
+    Primary,
+    Client,
+}
 
 fn main() {
     let crate_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest directory"));
@@ -19,7 +26,9 @@ fn main() {
 
 fn emit_application_identity(crate_dir: &Path) {
     let desktop_entry = crate_dir.join("assets/neomacs.desktop");
+    let client_desktop_entry = crate_dir.join("assets/neomacsclient.desktop");
     println!("cargo:rerun-if-changed={}", desktop_entry.display());
+    println!("cargo:rerun-if-changed={}", client_desktop_entry.display());
 
     let desktop_file_id = desktop_entry
         .file_name()
@@ -29,15 +38,32 @@ fn emit_application_identity(crate_dir: &Path) {
         .file_stem()
         .and_then(|name| name.to_str())
         .expect("desktop entry must have a UTF-8 stem");
-    let contents = fs::read_to_string(&desktop_entry).expect("read canonical desktop entry");
-    let icon_name = desktop_entry_value(&contents, "Icon");
-    let startup_wm_class = desktop_entry_value(&contents, "StartupWMClass");
-    let mime_types = desktop_entry_value(&contents, "MimeType");
-    validate_desktop_mime_types(mime_types);
+    let primary_contents =
+        fs::read_to_string(&desktop_entry).expect("read canonical desktop entry");
+    let primary = parse_desktop_entry(&primary_contents, DesktopEntryRole::Primary);
+    let icon_name = primary.entry_value("Icon");
+    let startup_wm_class = primary.entry_value("StartupWMClass");
+    validate_desktop_mime_types(primary.entry_value("MimeType"), DesktopEntryRole::Primary);
     assert_eq!(
         startup_wm_class, app_id,
         "StartupWMClass must match the desktop file stem/application ID"
     );
+
+    let client_contents =
+        fs::read_to_string(&client_desktop_entry).expect("read canonical client desktop entry");
+    let client = parse_desktop_entry(&client_contents, DesktopEntryRole::Client);
+    assert_eq!(
+        client.entry_value("Icon"),
+        icon_name,
+        "neomacsclient.desktop Icon must match neomacs.desktop"
+    );
+    assert_eq!(
+        client.entry_value("StartupWMClass"),
+        app_id,
+        "neomacsclient.desktop StartupWMClass must match application ID"
+    );
+    validate_desktop_mime_types(client.entry_value("MimeType"), DesktopEntryRole::Client);
+    validate_desktop_actions(&client);
 
     for (name, value) in [
         ("NEOMACS_GENERATED_APP_ID", app_id),
@@ -52,47 +78,136 @@ fn emit_application_identity(crate_dir: &Path) {
     }
 }
 
-fn desktop_entry_value<'a>(contents: &'a str, key: &str) -> &'a str {
-    let prefix = format!("{key}=");
-    let mut matches = contents
-        .lines()
-        .filter_map(|line| line.strip_prefix(&prefix));
-    let value = matches
-        .next()
-        .unwrap_or_else(|| panic!("canonical desktop entry must define {key}"));
-    assert!(
-        matches.next().is_none(),
-        "canonical desktop entry must define {key} exactly once"
-    );
-    assert!(!value.is_empty(), "canonical desktop entry has empty {key}");
-    value
+struct ParsedDesktopEntry<'a> {
+    role: DesktopEntryRole,
+    groups: BTreeMap<&'a str, BTreeMap<&'a str, &'a str>>,
 }
 
-fn validate_desktop_mime_types(value: &str) {
+impl<'a> ParsedDesktopEntry<'a> {
+    fn entry_value(&self, key: &str) -> &'a str {
+        let group = self
+            .groups
+            .get("Desktop Entry")
+            .unwrap_or_else(|| panic!("{:?} desktop entry missing [Desktop Entry]", self.role));
+        let value = group
+            .get(key)
+            .copied()
+            .unwrap_or_else(|| panic!("{:?} desktop entry must define {key}", self.role));
+        assert!(
+            !value.is_empty(),
+            "{:?} desktop entry has empty {key}",
+            self.role
+        );
+        value
+    }
+}
+
+fn parse_desktop_entry<'a>(contents: &'a str, role: DesktopEntryRole) -> ParsedDesktopEntry<'a> {
+    let mut groups: BTreeMap<&'a str, BTreeMap<&'a str, &'a str>> = BTreeMap::new();
+    let mut current_group: Option<&'a str> = None;
+
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            assert!(
+                !header.is_empty(),
+                "{role:?} desktop entry has empty group header"
+            );
+            assert!(
+                !groups.contains_key(header),
+                "{role:?} desktop entry defines duplicate group [{header}]"
+            );
+            groups.insert(header, BTreeMap::new());
+            current_group = Some(header);
+            continue;
+        }
+        let group_name = current_group.unwrap_or_else(|| {
+            panic!(
+                "{role:?} desktop entry key-value line appears before any group header: {line:?}"
+            )
+        });
+        let (key, value) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("{role:?} desktop entry line is not key=value: {line:?}"));
+        let prev = groups
+            .get_mut(group_name)
+            .expect("current group exists")
+            .insert(key, value);
+        assert!(
+            prev.is_none(),
+            "{role:?} desktop entry defines duplicate key {key:?} in [{group_name}]"
+        );
+    }
+
+    ParsedDesktopEntry { role, groups }
+}
+
+fn validate_desktop_mime_types(value: &str, role: DesktopEntryRole) {
     assert!(
         value.ends_with(';'),
-        "canonical desktop entry MimeType list must terminate with ';': {value:?}"
+        "{role:?} desktop entry MimeType list must terminate with ';': {value:?}"
     );
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for entry in value.strip_suffix(';').unwrap().split(';') {
         assert!(
             !entry.is_empty(),
-            "canonical desktop entry MimeType list contains an empty item: {value:?}"
+            "{role:?} desktop entry MimeType list contains an empty item: {value:?}"
         );
         let (kind, subtype) = entry.split_once('/').unwrap_or_else(|| {
-            panic!("canonical desktop entry MimeType entry must be type/subtype: {entry:?}")
+            panic!("{role:?} desktop entry MimeType entry must be type/subtype: {entry:?}")
         });
         assert!(
             !kind.is_empty() && !subtype.is_empty() && !entry.chars().any(char::is_whitespace),
-            "canonical desktop entry MimeType entry is malformed: {entry:?}"
+            "{role:?} desktop entry MimeType entry is malformed: {entry:?}"
         );
         assert!(
             seen.insert(entry),
-            "canonical desktop entry MimeType list contains duplicate entry: {entry:?}"
+            "{role:?} desktop entry MimeType list contains duplicate entry: {entry:?}"
         );
     }
     assert!(
         seen.contains("text/plain"),
-        "canonical desktop entry MimeType list must register text/plain"
+        "{role:?} desktop entry MimeType list must register text/plain"
     );
+    if role == DesktopEntryRole::Client {
+        assert!(
+            seen.contains("x-scheme-handler/org-protocol"),
+            "neomacsclient.desktop MimeType list must register x-scheme-handler/org-protocol"
+        );
+    }
+}
+
+fn validate_desktop_actions(parsed: &ParsedDesktopEntry<'_>) {
+    let actions = parsed.entry_value("Actions");
+    assert!(
+        actions.ends_with(';'),
+        "neomacsclient.desktop Actions list must terminate with ';': {actions:?}"
+    );
+    let mut seen = BTreeSet::new();
+    for action in actions.strip_suffix(';').unwrap().split(';') {
+        assert!(
+            !action.is_empty(),
+            "neomacsclient.desktop Actions list contains an empty entry: {actions:?}"
+        );
+        assert!(
+            seen.insert(action),
+            "neomacsclient.desktop Actions list contains duplicate action {action:?}"
+        );
+        let group_name = format!("Desktop Action {action}");
+        let group = parsed
+            .groups
+            .get(group_name.as_str())
+            .unwrap_or_else(|| panic!("neomacsclient.desktop missing [{group_name}] section"));
+        assert!(
+            group.get("Name").is_some_and(|v| !v.is_empty()),
+            "neomacsclient.desktop [{group_name}] must define non-empty Name"
+        );
+        assert!(
+            group.get("Exec").is_some_and(|v| !v.is_empty()),
+            "neomacsclient.desktop [{group_name}] must define non-empty Exec"
+        );
+    }
 }

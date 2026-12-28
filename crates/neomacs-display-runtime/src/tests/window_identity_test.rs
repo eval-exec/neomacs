@@ -15,6 +15,15 @@ fn packaged_desktop_entry_matches_typed_runtime_identity() {
     assert!(desktop_entry.contains("text/plain;"));
     assert!(desktop_entry.contains("\nIcon=neomacs\n"));
     assert!(desktop_entry.contains("\nStartupWMClass=neomacs\n"));
+
+    let client_entry = include_str!("../../assets/neomacsclient.desktop");
+    assert!(client_entry.contains("\nGenericName=Text Editor\n"));
+    assert!(client_entry.contains("\nIcon=neomacs\n"));
+    assert!(client_entry.contains("\nStartupWMClass=neomacs\n"));
+    assert!(client_entry.contains("x-scheme-handler/org-protocol;"));
+    assert!(client_entry.contains("\nActions=new-window;new-instance;\n"));
+    assert!(client_entry.contains("\n[Desktop Action new-window]\n"));
+    assert!(client_entry.contains("\n[Desktop Action new-instance]\n"));
 }
 
 #[test]
