@@ -44,6 +44,7 @@ fn emit_application_identity(crate_dir: &Path) {
     let icon_name = primary.entry_value("Icon");
     let startup_wm_class = primary.entry_value("StartupWMClass");
     validate_desktop_mime_types(primary.entry_value("MimeType"), DesktopEntryRole::Primary);
+    validate_desktop_actions(&primary);
     assert_eq!(
         startup_wm_class, app_id,
         "StartupWMClass must match the desktop file stem/application ID"
@@ -181,33 +182,70 @@ fn validate_desktop_mime_types(value: &str, role: DesktopEntryRole) {
 }
 
 fn validate_desktop_actions(parsed: &ParsedDesktopEntry<'_>) {
-    let actions = parsed.entry_value("Actions");
+    let role = parsed.role;
     assert!(
-        actions.ends_with(';'),
-        "neomacsclient.desktop Actions list must terminate with ';': {actions:?}"
+        !parsed.groups.contains_key("Desktop Action"),
+        "{role:?} desktop entry contains nameless [Desktop Action] section"
     );
-    let mut seen = BTreeSet::new();
-    for action in actions.strip_suffix(';').unwrap().split(';') {
+    let action_sections: BTreeSet<&str> = parsed
+        .groups
+        .keys()
+        .filter_map(|group| group.strip_prefix("Desktop Action "))
+        .collect();
+    for section_id in &action_sections {
         assert!(
-            !action.is_empty(),
-            "neomacsclient.desktop Actions list contains an empty entry: {actions:?}"
+            !section_id.is_empty(),
+            "{role:?} desktop entry contains empty [Desktop Action ] section"
         );
-        assert!(
-            seen.insert(action),
-            "neomacsclient.desktop Actions list contains duplicate action {action:?}"
-        );
+    }
+
+    let listed_actions = parsed
+        .groups
+        .get("Desktop Entry")
+        .and_then(|group| group.get("Actions"))
+        .copied();
+    let mut declared = BTreeSet::new();
+    match (role, listed_actions) {
+        (DesktopEntryRole::Client, None) => {
+            panic!("{role:?} desktop entry must define Actions");
+        }
+        (DesktopEntryRole::Primary, None) => {}
+        (_, Some(actions)) => {
+            assert!(
+                !actions.is_empty() && actions.ends_with(';'),
+                "{role:?} desktop entry Actions list must be non-empty and terminate with ';': {actions:?}"
+            );
+            for action in actions.strip_suffix(';').unwrap().split(';') {
+                assert!(
+                    !action.is_empty(),
+                    "{role:?} desktop entry Actions list contains an empty entry: {actions:?}"
+                );
+                assert!(
+                    declared.insert(action),
+                    "{role:?} desktop entry Actions list contains duplicate action {action:?}"
+                );
+            }
+        }
+    }
+
+    assert_eq!(
+        declared, action_sections,
+        "{role:?} desktop entry Actions= entries must exactly match [Desktop Action <id>] sections"
+    );
+
+    for action in declared {
         let group_name = format!("Desktop Action {action}");
         let group = parsed
             .groups
             .get(group_name.as_str())
-            .unwrap_or_else(|| panic!("neomacsclient.desktop missing [{group_name}] section"));
+            .expect("bijection verified above");
         assert!(
             group.get("Name").is_some_and(|v| !v.is_empty()),
-            "neomacsclient.desktop [{group_name}] must define non-empty Name"
+            "{role:?} desktop entry [{group_name}] must define non-empty Name"
         );
         assert!(
             group.get("Exec").is_some_and(|v| !v.is_empty()),
-            "neomacsclient.desktop [{group_name}] must define non-empty Exec"
+            "{role:?} desktop entry [{group_name}] must define non-empty Exec"
         );
     }
 }

@@ -154,6 +154,60 @@ fn linux_desktop_assets_install_the_runtime_window_identity() {
         );
     }
 
+    let check_action_bijection = |contents: &str| -> std::result::Result<Vec<String>, String> {
+        let mut declared = Vec::new();
+        let mut sections = Vec::new();
+        let mut current_group = None;
+        for line in contents.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(group) = line
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+            {
+                current_group = Some(group);
+                if group == "Desktop Action" {
+                    return Err("nameless [Desktop Action] section".to_string());
+                }
+                if let Some(action_id) = group.strip_prefix("Desktop Action ") {
+                    sections.push(action_id.to_string());
+                }
+                continue;
+            }
+            if current_group == Some("Desktop Entry")
+                && let Some(actions) = line.strip_prefix("Actions=")
+            {
+                let Some(body) = actions.strip_suffix(';') else {
+                    return Err(format!("Actions= missing trailing semicolon: {actions:?}"));
+                };
+                declared.extend(body.split(';').map(str::to_string));
+            }
+        }
+        let mut sorted_declared = declared.clone();
+        sorted_declared.sort();
+        let mut sorted_sections = sections.clone();
+        sorted_sections.sort();
+        if sorted_declared != sorted_sections {
+            return Err(format!(
+                "Actions= {declared:?} does not match [Desktop Action ...] sections {sections:?}"
+            ));
+        }
+        Ok(declared)
+    };
+    assert_eq!(check_action_bijection(&installed_desktop), Ok(Vec::new()));
+    assert_eq!(
+        check_action_bijection(&installed_client_desktop),
+        Ok(vec!["new-window".to_string(), "new-instance".to_string()])
+    );
+    let with_unlisted_section = format!(
+        "{installed_client_desktop}\n[Desktop Action unlisted]\nName=Unlisted\nExec=neomacs %F\n"
+    );
+    assert!(
+        check_action_bijection(&with_unlisted_section).is_err(),
+        "an unlisted [Desktop Action ...] section must be rejected"
+    );
+
     let installed_icon =
         fs::read(fixture.join("share/icons/hicolor/scalable/apps/neomacs.svg")).unwrap();
     let runtime_icon =
