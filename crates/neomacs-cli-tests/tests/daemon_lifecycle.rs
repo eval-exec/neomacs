@@ -1,5 +1,5 @@
 #![cfg_attr(
-    unix,
+    target_os = "linux",
     expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
 )]
 //! Real display-free editor/client lifecycle regressions. No mock server and

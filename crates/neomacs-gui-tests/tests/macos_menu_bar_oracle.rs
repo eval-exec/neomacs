@@ -123,6 +123,7 @@ fn neo_binary(root: &Path) -> PathBuf {
     neomacs_test_env::neomacs_binary_path(root)
 }
 
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe_mb(root: &Path, artifacts: &Path, binary: &Path) -> (Vec<MbSnap>, String) {
     let dir = neomacs_test_env::TestScratchDir::new(&scratch_label(artifacts))
         .expect("create owned GUI scratch");

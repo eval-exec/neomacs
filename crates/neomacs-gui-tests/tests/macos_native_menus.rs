@@ -29,6 +29,7 @@ fn shared_desktop_menu_and_bottom_edge_contracts() {
     run("menu-driver.el", false);
     run("menu-driver-tall.el", true);
 }
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn run(fixture: &str, edges: bool) {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-macos-native-menus")

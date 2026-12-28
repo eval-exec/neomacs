@@ -106,6 +106,7 @@ fn parse(output: &str) -> Vec<MoveStep> {
         .collect()
 }
 
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe(
     root: &Path,
     artifacts: &neomacs_gui_tests::TestScratchDir,

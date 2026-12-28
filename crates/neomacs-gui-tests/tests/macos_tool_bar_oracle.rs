@@ -38,6 +38,7 @@ fn neo_binary(root: &Path) -> PathBuf {
     neomacs_test_env::neomacs_binary_path(root)
 }
 
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn run_emacs_probe(
     root: &Path,
     artifacts: &Path,
