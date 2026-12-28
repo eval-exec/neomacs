@@ -15,6 +15,7 @@ pub(crate) use glyph_metrics::exact_directwrite_face_opens;
 
 use super::candidate_cache::{CandidateCache, CandidateQueryKey};
 use super::native_asset_cache::NativeFontAssetCache;
+use super::win32_family_names::{Win32FaceSlot, Win32FamilyIndex, Win32FamilyNames};
 use super::{
     FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontCoveragePages,
     FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
@@ -51,6 +52,15 @@ use wio::com::ComPtr;
 /// variation coordinates).
 type DirectWriteCoverageKey = (Option<FontFilePath>, u32, Option<String>);
 
+/// Cached [`Win32FamilyIndex`] bound to the exact DirectWrite
+/// `IDWriteFontCollection` object whose family/font indices it recorded.
+#[derive(Debug)]
+struct CachedWin32FamilyIndex {
+    collection_ptr: usize,
+    family_count: u32,
+    index: Arc<Win32FamilyIndex>,
+}
+
 /// DirectWrite adapter for native Windows matching and system fallback.
 #[derive(Debug, Default)]
 pub struct DirectWriteBackend {
@@ -66,6 +76,10 @@ pub struct DirectWriteBackend {
     /// GDI's family order for whole-catalog searches, captured once per
     /// catalog generation.
     gdi_family_order: Mutex<Option<Arc<GdiFamilyOrder>>>,
+    /// Localized Win32/GDI family name index (including GDI subfamilies and
+    /// all locales of OpenType name ID 1), lazily built for the active
+    /// `IDWriteFontCollection` when `FindFamilyName` misses.
+    win32_family_index: Mutex<Option<CachedWin32FamilyIndex>>,
     /// Where the collection holds each matched face, for the current
     /// catalog generation.
     font_places: Mutex<FontPlaces>,
@@ -91,12 +105,137 @@ impl DirectWriteBackend {
         {
             return cached.to_vec();
         }
-        let candidates = enumerate_catalog_candidates(scope, query);
+        let candidates = self.enumerate_catalog_candidates(scope, query);
         self.candidate_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(key, Arc::from(candidates.as_slice()));
         candidates
+    }
+
+    /// Lazily-built Win32/GDI family index bound to `collection`.
+    ///
+    /// Rebuilds automatically if DirectWrite replaced the system
+    /// `IDWriteFontCollection` object before `advance_catalog_generation()`
+    /// ran, so stale slot indices are never applied to a different collection.
+    fn win32_family_index_for(&self, collection: &FontCollection) -> Arc<Win32FamilyIndex> {
+        // SAFETY: `collection` is a live `IDWriteFontCollection` wrapper; we
+        // only read its pointer address as an identity key.
+        let collection_ptr = unsafe { collection.as_ptr() } as usize;
+        let family_count = collection.get_font_family_count();
+        let mut guard = self
+            .win32_family_index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = guard.as_ref()
+            && cached.collection_ptr == collection_ptr
+            && cached.family_count == family_count
+        {
+            return Arc::clone(&cached.index);
+        }
+        let index = Arc::new(build_win32_family_index(collection));
+        *guard = Some(CachedWin32FamilyIndex {
+            collection_ptr,
+            family_count,
+            index: Arc::clone(&index),
+        });
+        index
+    }
+
+    fn rebuild_win32_family_index_for(&self, collection: &FontCollection) -> Arc<Win32FamilyIndex> {
+        // SAFETY: `collection` is a live `IDWriteFontCollection` wrapper; we
+        // only read its pointer address as an identity key.
+        let collection_ptr = unsafe { collection.as_ptr() } as usize;
+        let family_count = collection.get_font_family_count();
+        let index = Arc::new(build_win32_family_index(collection));
+        *self
+            .win32_family_index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedWin32FamilyIndex {
+            collection_ptr,
+            family_count,
+            index: Arc::clone(&index),
+        });
+        index
+    }
+
+    /// Resolve all installed DirectWrite faces whose Win32/GDI family name
+    /// (in any locale, or GDI `lfFaceName`) matches `requested`.
+    ///
+    /// Fast path: ask DirectWrite's typographic `FindFamilyName` first and
+    /// filter its faces by their Win32 family aliases (covering both `"LXGW
+    /// WenKai Mono"` / `"霞鹜文楷等宽"` and `"Microsoft YaHei"` / `"微软雅黑"`
+    /// on any Windows locale without scanning the full collection).
+    ///
+    /// Fallback path: consult the cached [`Win32FamilyIndex`] bound to this
+    /// exact `collection` for Win32 GDI subfamilies (`"Microsoft YaHei Light"`,
+    /// `"微软雅黑 Light"`, `"Segoe UI Semibold"`) and faces whose Win32 name
+    /// ID 1 differs from DirectWrite's typographic family name ID 16.
+    fn fonts_for_win32_family(&self, requested: &str) -> Vec<Font> {
+        let collection = FontCollection::system();
+        if let Some(dw_family) = collection.font_family_by_name(requested).ok().flatten() {
+            let direct: Vec<Font> = (0..dw_family.get_font_count())
+                .filter_map(|index| dw_family.font(index).ok())
+                .filter(|font| gdi_face_name_is(font, requested))
+                .collect();
+            if !direct.is_empty() {
+                return direct;
+            }
+        }
+        let resolve_slots = |index: &Win32FamilyIndex| -> Option<Vec<Font>> {
+            let slots = index.slots(requested);
+            let mut fonts = Vec::with_capacity(slots.len());
+            for slot in slots {
+                let font = collection
+                    .font_family(slot.dw_family_index)
+                    .ok()?
+                    .font(slot.dw_font_index)
+                    .ok()?;
+                if !gdi_face_name_is(&font, requested) {
+                    return None;
+                }
+                fonts.push(font);
+            }
+            Some(fonts)
+        };
+        let index = self.win32_family_index_for(&collection);
+        if let Some(fonts) = resolve_slots(&index) {
+            return fonts;
+        }
+        // Defense-in-depth: if COM reused an address after replacing the
+        // collection and any slot no longer matches `requested`, rebuild once.
+        let rebuilt = self.rebuild_win32_family_index_for(&collection);
+        resolve_slots(&rebuilt).unwrap_or_default()
+    }
+
+    /// Enumerate DirectWrite's system collection for a family or for every
+    /// family.
+    fn enumerate_catalog_candidates(
+        &self,
+        scope: CatalogScope<'_>,
+        query: &FontCandidateQuery,
+    ) -> Vec<FontCandidate> {
+        match scope {
+            CatalogScope::Family(family) => self
+                .fonts_for_win32_family(family.as_str())
+                .into_iter()
+                .filter(|font| font_supports_query(font, query))
+                .filter_map(font_candidate_from_font)
+                .collect(),
+            CatalogScope::All(order) => {
+                let mut candidates: Vec<FontCandidate> = FontCollection::system()
+                    .families_iter()
+                    .flat_map(|family| {
+                        (0..family.get_font_count())
+                            .filter_map(move |index| family.font(index).ok())
+                    })
+                    .filter(|font| font_supports_query(font, query))
+                    .filter_map(font_candidate_from_font)
+                    .collect();
+                order.sort(&mut candidates);
+                candidates
+            }
+        }
     }
 
     /// The collection font holding IDENTITY, looked for first in FAMILY
@@ -142,46 +281,27 @@ enum CatalogScope<'a> {
     All(&'a GdiFamilyOrder),
 }
 
-/// Enumerate DirectWrite's system collection for a family or for every
-/// family.
-fn enumerate_catalog_candidates(
-    scope: CatalogScope<'_>,
-    query: &FontCandidateQuery,
-) -> Vec<FontCandidate> {
-    match scope {
-        CatalogScope::Family(family) => {
-            let Some(dw_family) = FontCollection::system()
-                .font_family_by_name(family.as_str())
-                .ok()
-                .flatten()
-            else {
-                return Vec::new();
+fn build_win32_family_index(collection: &FontCollection) -> Win32FamilyIndex {
+    let mut index = Win32FamilyIndex::default();
+    for dw_family_index in 0..collection.get_font_family_count() {
+        let Ok(family) = collection.font_family(dw_family_index) else {
+            continue;
+        };
+        for dw_font_index in 0..family.get_font_count() {
+            let Ok(font) = family.font(dw_font_index) else {
+                continue;
             };
-            // DirectWrite's typographic family "Microsoft YaHei" also
-            // contains Light. GNU `EnumFontFamiliesEx` for lfFaceName
-            // "Microsoft YaHei" does not (`w32font.c`
-            // `w32_enumfont_pattern_entity`). Admit only faces whose
-            // LOGFONT name is the requested family.
-            (0..dw_family.get_font_count())
-                .filter_map(|index| dw_family.font(index).ok())
-                .filter(|font| font_supports_query(font, query))
-                .filter(|font| gdi_face_name_is(font, family.as_str()))
-                .filter_map(font_candidate_from_font)
-                .collect()
-        }
-        CatalogScope::All(order) => {
-            let mut candidates: Vec<FontCandidate> = FontCollection::system()
-                .families_iter()
-                .flat_map(|family| {
-                    (0..family.get_font_count()).filter_map(move |index| family.font(index).ok())
-                })
-                .filter(|font| font_supports_query(font, query))
-                .filter_map(font_candidate_from_font)
-                .collect();
-            order.sort(&mut candidates);
-            candidates
+            let names = win32_family_names_for_font(&font);
+            index.insert(
+                Win32FaceSlot {
+                    dw_family_index,
+                    dw_font_index,
+                },
+                &names,
+            );
         }
     }
+    index
 }
 
 impl FontBackend for DirectWriteBackend {
@@ -208,11 +328,10 @@ impl FontBackend for DirectWriteBackend {
     }
 
     fn family_prefers_monospace(&self, family: &str) -> bool {
-        FontCollection::system()
-            .font_family_by_name(&self.resolve_family(family))
-            .ok()
-            .flatten()
-            .and_then(|family| family.font(0).ok())
+        let resolved = self.resolve_family(family);
+        self.fonts_for_win32_family(&resolved)
+            .into_iter()
+            .next()
             .and_then(|font| font.is_monospace())
             .unwrap_or_default()
     }
@@ -428,6 +547,10 @@ impl FontBackend for DirectWriteBackend {
         self.native_assets.clear();
         *self
             .gdi_family_order
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        *self
+            .win32_family_index
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         self.candidate_cache
@@ -810,49 +933,68 @@ fn localized_family_names(family: FontFamily) -> Vec<String> {
 }
 
 /// All localized GDI-level family aliases for `font` (e.g., `"Microsoft YaHei"`
-/// and `"微软雅黑"`, or `"Microsoft YaHei Light"` and `"微软雅黑 Light"`).
+/// and `"微软雅黑"`, `"LXGW WenKai Mono"` and `"霞鹜文楷等宽"`, or
+/// `"Microsoft YaHei Light"` and `"微软雅黑 Light"`).
 ///
 /// Prefers `DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES` (OpenType name ID 1)
 /// so GDI subfamilies like `Light` do not falsely match the base typographic
 /// family, falling back to `IDWriteFontFamily::GetFamilyNames` only when Win32
 /// family strings are absent.
+fn win32_family_names_for_font(font: &Font) -> Win32FamilyNames {
+    let gdi_face = cell_metrics::gdi_family_name(font);
+    let win32_localized = LocalizedStrings::from_win32_family_names(font)
+        .map(|strings| strings.names())
+        .unwrap_or_default();
+    let typographic_fallback = if win32_localized.is_empty() {
+        LocalizedStrings::from_font_family(font)
+            .map(|strings| strings.names())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Win32FamilyNames::collect(gdi_face.as_deref(), &win32_localized, &typographic_fallback)
+}
+
 pub(super) fn localized_gdi_aliases_for_font(font: &Font) -> Vec<String> {
-    if let Some(names) = LocalizedStrings::from_win32_family_names(font)
-        .map(|strings| strings.names())
-        .filter(|names| !names.is_empty())
-    {
-        return names;
-    }
-    LocalizedStrings::from_font_family(font)
-        .map(|strings| strings.names())
-        .unwrap_or_default()
+    win32_family_names_for_font(font).into_aliases()
 }
 
 pub(super) fn localized_gdi_aliases_for_family_name(family_name: &str) -> Vec<String> {
-    let Some(family) = FontCollection::system()
-        .font_family_by_name(family_name)
-        .ok()
-        .flatten()
-    else {
-        return Vec::new();
-    };
+    let collection = FontCollection::system();
     let mut names = Vec::new();
-    for index in 0..family.get_font_count() {
-        let Ok(font) = family.font(index) else {
-            continue;
-        };
-        if gdi_face_name_is(&font, family_name) {
-            names.extend(localized_gdi_aliases_for_font(&font));
+    if let Some(family) = collection.font_family_by_name(family_name).ok().flatten() {
+        for index in 0..family.get_font_count() {
+            let Ok(font) = family.font(index) else {
+                continue;
+            };
+            if gdi_face_name_is(&font, family_name) {
+                names.extend(localized_gdi_aliases_for_font(&font));
+            }
         }
+        if names.is_empty() {
+            names.extend(localized_family_names(family));
+        }
+        return names;
     }
-    if names.is_empty() {
-        names.extend(localized_family_names(family));
+    for family in collection.families_iter() {
+        for index in 0..family.get_font_count() {
+            let Ok(font) = family.font(index) else {
+                continue;
+            };
+            let win32_names = win32_family_names_for_font(&font);
+            if win32_names.matches(family_name) {
+                names.extend(win32_names.into_aliases());
+            }
+        }
+        if !names.is_empty() {
+            break;
+        }
     }
     names
 }
 
 fn gdi_face_name_is(font: &Font, requested: &str) -> bool {
-    cell_metrics::gdi_family_name(font).is_some_and(|name| name.eq_ignore_ascii_case(requested))
+    win32_family_names_for_font(font).matches(requested)
 }
 
 fn font_candidate_from_font(font: Font) -> Option<FontCandidate> {

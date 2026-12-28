@@ -702,7 +702,8 @@ fn whole_catalog_families(order: &GdiFamilyOrder) -> Vec<String> {
         requested_width: FontWidth::Normal,
         direction: TextDirection::LeftToRight,
     };
-    enumerate_catalog_candidates(CatalogScope::All(order), &query)
+    DirectWriteBackend::default()
+        .enumerate_catalog_candidates(CatalogScope::All(order), &query)
         .into_iter()
         .map(|candidate| candidate.matched.family().to_owned())
         .collect()
@@ -1084,4 +1085,94 @@ fn a_windows_family_is_matched_as_written() {
         assert_eq!(backend.resolve_family(generic), generic);
         assert_eq!(resolve(&[generic]), unknown, "{generic}");
     }
+}
+
+/// Issue #1536: localized Win32 family names (both English `en-US` and
+/// localized CJK aliases) and Win32 GDI subfamilies (`Microsoft YaHei Light`,
+/// `Segoe UI Semibold`) must resolve to the same installed faces regardless of
+/// Windows UI locale, while preserving GDI subfamily boundaries.
+#[test]
+fn localized_win32_family_aliases_and_subfamilies_match_installed_faces() {
+    let backend = DirectWriteBackend::default();
+    let list = |family: &str| {
+        let name = FontFamilyName::new(family).expect("family name");
+        backend.list_candidates(&FontCandidateQuery {
+            scope: FontCandidateScope::Family(name),
+            required: RequiredFontCoverage::Any,
+            charset_ranges: Vec::new(),
+            any_of_chars: None,
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: FontSlant::Normal,
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::LeftToRight,
+        })
+    };
+
+    for (english, localized) in [
+        ("Microsoft YaHei", "微软雅黑"),
+        ("Microsoft YaHei Light", "微软雅黑 Light"),
+        ("SimSun", "宋体"),
+        ("SimHei", "黑体"),
+    ] {
+        let en_candidates = list(english);
+        let loc_candidates = list(localized);
+        assert!(
+            !en_candidates.is_empty(),
+            "{english} must resolve on stock Windows"
+        );
+        assert!(
+            !loc_candidates.is_empty(),
+            "{localized} (localized Win32 alias of {english}) must resolve on Windows"
+        );
+        let en_ids: Vec<_> = en_candidates
+            .iter()
+            .map(|candidate| candidate.matched.identity.clone())
+            .collect();
+        let loc_ids: Vec<_> = loc_candidates
+            .iter()
+            .map(|candidate| candidate.matched.identity.clone())
+            .collect();
+        assert_eq!(
+            en_ids, loc_ids,
+            "{english} and {localized} must resolve to the exact same DirectWrite faces"
+        );
+    }
+
+    // Subfamily separation: Microsoft YaHei / 微软雅黑 must never admit Light.
+    let base_ids: Vec<_> = list("Microsoft YaHei")
+        .into_iter()
+        .map(|candidate| candidate.matched.identity)
+        .collect();
+    let light_ids: Vec<_> = list("Microsoft YaHei Light")
+        .into_iter()
+        .map(|candidate| candidate.matched.identity)
+        .collect();
+    assert!(
+        light_ids.iter().all(|id| !base_ids.contains(id)),
+        "base Microsoft YaHei must not admit Microsoft YaHei Light faces"
+    );
+
+    // Win32 GDI subfamily absent from DirectWrite's typographic index.
+    let semibold = list("Segoe UI Semibold");
+    assert!(
+        !semibold.is_empty(),
+        "Segoe UI Semibold must resolve via Win32 family index"
+    );
+
+    // Replacing DirectWrite's system FontCollection before
+    // `advance_catalog_generation()` must not apply stale slot indices to the
+    // new collection object.
+    let _ = FontCollection::get_system(true);
+    let refreshed_semibold = backend.fonts_for_win32_family("Segoe UI Semibold");
+    assert!(
+        !refreshed_semibold.is_empty(),
+        "Segoe UI Semibold must still resolve after system FontCollection replacement"
+    );
+    assert!(
+        refreshed_semibold
+            .iter()
+            .all(|font| super::gdi_face_name_is(font, "Segoe UI Semibold")),
+        "every face returned after collection replacement must still belong to Segoe UI Semibold"
+    );
 }
