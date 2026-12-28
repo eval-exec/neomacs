@@ -3,6 +3,7 @@
 mod environment_semantics;
 mod feature_advertisement_semantics;
 mod lines_semantics;
+mod output_file_semantics;
 mod property_semantics;
 mod pty_output_vs_exit_semantics;
 mod sigttou_semantics;

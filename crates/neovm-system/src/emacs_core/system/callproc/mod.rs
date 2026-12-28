@@ -363,11 +363,23 @@ fn expand_subprocess_infile(
     let base = subprocess_curdir_lisp(eval)
         .map(Value::heap_string)
         .unwrap_or(Value::NIL);
+    expand_subprocess_file(eval, infile, base).map(Some)
+}
+
+/// Expand FILE against BASE (nil: `default-directory`) and drop a leading
+/// "/:", as GNU `call_process` does for each file it opens.
+fn expand_subprocess_file(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    file: LispString,
+    base: Value,
+) -> Result<LispString, Flow> {
     let expanded =
-        super::fileio::builtin_expand_file_name(eval, &[Value::heap_string(infile), base])?;
-    Ok(Some(
-        neovm_eval::emacs_core::builtins::expect_lisp_string(&expanded)?.clone(),
-    ))
+        super::fileio::builtin_expand_file_name(eval, &[Value::heap_string(file), base])?;
+    let expanded = neovm_eval::emacs_core::builtins::expect_lisp_string(&expanded)?;
+    Ok(
+        super::fileio::lisp_string_strip_ascii_prefix(expanded, b"/:")
+            .unwrap_or_else(|| expanded.clone()),
+    )
 }
 
 fn configure_subprocess_environment(
@@ -501,6 +513,23 @@ fn parse_call_process_destination(
         stderr_file: None,
         no_wait,
     })
+}
+
+/// The destination a process is about to run with. Its output files are
+/// relative to `default-directory` (callproc.c:463, 476), not to the
+/// directory the editor was started in.
+fn resolve_call_process_destination(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    destination: &Value,
+) -> Result<DestinationSpec, Flow> {
+    let mut spec = parse_call_process_destination(&eval.edit.buffers, destination)?;
+    if let Some(file) = spec.stderr_file.take() {
+        spec.stderr_file = Some(expand_subprocess_file(eval, file, Value::NIL)?);
+    }
+    if let OutputTarget::File(file) = spec.stdout {
+        spec.stdout = OutputTarget::File(expand_subprocess_file(eval, file, Value::NIL)?);
+    }
+    Ok(spec)
 }
 
 fn destination_writes_to_buffer_in_state(
@@ -813,7 +842,7 @@ fn run_process_command_in_state(
     cmd_args: &[LispString],
     operation_args: &[Value],
 ) -> EvalResult {
-    let destination_spec = parse_call_process_destination(&eval.edit.buffers, destination)?;
+    let destination_spec = resolve_call_process_destination(eval, destination)?;
     // GNU `Fcall_process`: validate the cwd via `get_current_directory` (signals
     // "Setting current directory" for an inaccessible local dir) and expand a
     // relative INFILE against `default-directory`, both *before* spawning. The cwd
@@ -1372,7 +1401,7 @@ fn builtin_call_process_region_impl(
     } else {
         &Value::NIL
     };
-    let destination_spec = parse_call_process_destination(&eval.edit.buffers, destination)?;
+    let destination_spec = resolve_call_process_destination(eval, destination)?;
 
     // GNU does NOT pipe the region into the child. `Fcall_process_region'
     // writes it to a temp file with `create_temp_file' and hands that to
