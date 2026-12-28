@@ -228,3 +228,74 @@ fn oracle_backdrop_blur_is_not_interned_at_startup() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `lisp/minibuffer.el:3986-3998` builds
+/// `minibuffer-local-filename-syntax` as its own table.  It is not
+/// `eq` to `standard-syntax-table`.
+#[test]
+fn oracle_minibuffer_filename_syntax_is_not_standard_table() {
+    let form = r#"(eq minibuffer-local-filename-syntax (standard-syntax-table))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/sysdep.c:3788` conses the `args` attribute last, so it is
+/// the first key of `(process-attributes PID)` on this GNU/Linux build.
+#[test]
+fn oracle_process_attributes_starts_with_args() {
+    let form = r#"(eq (car (mapcar #'car (process-attributes (emacs-pid)))) 'args)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/alloc.c:6062` reports `sizeof (struct buffer)` in the
+/// `buffers` row of `garbage-collect`.  On this attested linux-gtk3
+/// build that size is 1064.
+#[test]
+fn oracle_garbage_collect_buffer_size_is_1064() {
+    let form = r#"(nth 1 (assq 'buffers (garbage-collect)))"#;
+    let expect = expect_test::expect![[r#""OK 1064""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/emacs.c:3557-3559` sets `invocation-name` to the program
+/// name used to run Emacs, with directory names omitted.  The oracle
+/// harness launches the attested binary through its installed name
+/// `emacs-31.1`.
+#[test]
+fn oracle_invocation_name_is_emacs_31_1() {
+    let form = r#"invocation-name"#;
+    let expect = expect_test::expect![[r#""OK \"emacs-31.1\"""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not define
+/// `tab-bar--neomacs-navigation-direction`.  The name is built with
+/// `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_tab_bar_navigation_direction_is_not_bound() {
+    let form = r#"(let ((s (intern-soft (concat "tab-bar--neomacs-navigation-" "direction"))))
+  (and s (boundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern the `:animation` keyword at startup.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_animation_keyword_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat ":ani" "mation")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not define
+/// `neomacs--release-startup-gc-ceiling`.  The name is built with
+/// `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_startup_gc_ceiling_release_is_not_fbound() {
+    let form = r#"(let ((s (intern-soft (concat "neomacs--release-startup-gc-" "ceiling"))))
+  (and s (fboundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
