@@ -314,6 +314,8 @@ After you open a pull request, wait for review comments, respond to every commen
 
 Do not name an AI agent, model, or tool in a `Co-authored-by` trailer. That includes a squash commit. If a tool inserted such a trailer, remove it before the commit is published. A human co-author may still be named.
 
+Neomacs considers issue reporters contributors as well. When a pull request fixes or directly addresses a GitHub issue, include the human issue reporter in a `Co-authored-by: Name <email>` trailer on the commits and the squash merge commit (using their GitHub noreply address `<id>+<login>@users.noreply.github.com` when no public email is listed).
+
 AI-generated contributions must meet the same standards as human-written contributions, and must follow the workflow in §1–§10: read the relevant repository instructions and source code before editing, reproduce reported failures, establish root causes, add regression tests, preserve existing tests and functionality, run appropriate verification, and report failures and limitations honestly.
 
 Do not:
