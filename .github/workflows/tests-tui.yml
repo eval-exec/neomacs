@@ -3,8 +3,8 @@ name: tui tests
 on:
   workflow_call:
     inputs:
-      lane:
-        description: Closed lane selector (linux|linux-daemon).
+      platform:
+        description: Closed platform selector (linux).
         required: true
         type: string
 
@@ -17,14 +17,14 @@ jobs:
   # ============================================================================
 
   linux-tui-shards:
-    if: ${{ inputs.lane == 'linux' }}
+    if: ${{ inputs.platform == 'linux' }}
     uses: ./.github/workflows/nextest-shards.yml
     with:
       suite: tui
 
   linux-prefix-face-parity:
     name: GNU prefix face TUI parity (linux x86_64)
-    if: ${{ inputs.lane == 'linux' }}
+    if: ${{ inputs.platform == 'linux' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -88,40 +88,3 @@ jobs:
         uses: ./.github/actions/upload-tui-recordings
         with:
           artifact-name: neomacs-prefix-face-tui-recordings-${{ github.run_id }}
-
-  linux-daemon-lifecycle:
-    name: daemon lifecycle (linux, matching debug runtime)
-    if: ${{ inputs.lane == 'linux-daemon' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      CARGO_TERM_COLOR: always
-      CARGO_BUILD_JOBS: "4"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/daemon-lifecycle
-      TMPDIR: ${{ github.workspace }}/tmp
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Prepare workspace temp directory
-        run: mkdir -p "$TMPDIR/nextest"
-      - uses: ./.github/actions/install-build-deps
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ci-daemon-lifecycle-linux
-          cache-shared-key: linux-debug-daemon-lifecycle
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-          install-nextest: true
-      - name: Set up pinned GNU Emacs client for interoperability
-        uses: ./.github/actions/setup-gnu-emacs
-      - name: Require the installed GNU client
-        run: |
-          test -x /opt/gnu-emacs-oracle/bin/emacsclient
-          /opt/gnu-emacs-oracle/bin/emacsclient --version
-      - name: Build matching debug editor and client binaries
-        run: cargo build --locked -p neomacs --bin neomacs --bin neomacsclient
-      - name: Run all lifecycle cases (sized to runner CPUs)
-        env:
-          NEOMACS_BIN: ${{ github.workspace }}/target/daemon-lifecycle/debug/neomacs
-          NEOMACS_GNU_EMACSCLIENT: /opt/gnu-emacs-oracle/bin/emacsclient
-        run: cargo nextest run --locked -p neomacs-cli-tests --test daemon_lifecycle --test-threads num-cpus

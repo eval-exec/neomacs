@@ -377,12 +377,14 @@ class FontFixtureProvisionerTests(unittest.TestCase):
         )[0]
         self.assertIn('"display"', archive)
 
-        gui_wf = (WORKSPACE / ".github/workflows/tests-gui.yml").read_text()
-        display = gui_wf.split("  linux-display:", 1)[1].split("  linux-gui:", 1)[0]
+        unit_wf = (WORKSPACE / ".github/workflows/tests-unit.yml").read_text()
+        display = unit_wf.split("  linux-display:", 1)[1].split("  linux-tooling:", 1)[0]
         self.assertLess(
             display.index("uses: ./.github/actions/setup-font-fixtures"),
             display.index("- name: Run display stack tests"),
         )
+
+        gui_wf = (WORKSPACE / ".github/workflows/tests-gui.yml").read_text()
         gui = gui_wf.split("  linux-gui:", 1)[1].split("  linux-xwidget-webview:", 1)[0]
         self.assertLess(
             gui.index("uses: ./.github/actions/setup-font-fixtures"),

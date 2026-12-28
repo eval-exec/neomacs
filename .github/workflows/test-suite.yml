@@ -4,12 +4,13 @@ name: test suite
 # - Shared build/oracle producers run ONCE per OS per push so downstream suites
 #   reuse packaged runtimes and nextest archives instead of compiling N times.
 # - Category-owned reusable workflows keep Linux, macOS, and Windows lanes side
-#   by side per test domain:
-#     * tests-core.yml       (core shards, eval, doctests, compile contracts, loom)
+#   by side per test tier:
+#     * tests-unit.yml       (VM core shards, display stack, tooling crates, contracts, loom)
+#     * tests-cli.yml        (CLI, neomacsclient integration, daemon lifecycle)
 #     * tests-oracle.yml     (GNU 31.1 oracle shards on Linux + macOS families)
-#     * tests-tui.yml        (TUI shards, prefix-face parity, daemon lifecycle)
-#     * tests-gui.yml        (Linux display/X11/Wayland/WebView + macOS GUI/AppKit)
-#     * tests-ecosystem.yml  (MELPA Linux/Windows + Doom Linux/macOS)
+#     * tests-tui.yml        (TUI shards and prefix-face parity)
+#     * tests-gui.yml        (Linux X11/Wayland/WebView + macOS scenario/AppKit/daemon GUI)
+#     * tests-ecosystem.yml  (MELPA Linux/Windows + Doom Linux/macOS + Spacemacs)
 
 on:
   push:
@@ -19,14 +20,15 @@ on:
     inputs:
       suite:
         description: >-
-          Test category or targeted lane to run, or all. Selecting a category
-          starts only the shared build/oracle producers that category needs.
-          Push runs all; weekly schedule runs Loom bound-3 models only.
+          Test tier or targeted lane to run, or all. Selecting a tier starts
+          only the shared build/oracle producers that tier needs. Push runs
+          all; weekly schedule runs Loom bound-3 models only.
         type: choice
         default: all
         options:
           - all
-          - core
+          - unit
+          - cli
           - oracle
           - tui
           - gui
@@ -53,7 +55,7 @@ jobs:
 
   neomacs-workspace-test-archive:
     name: workspace test archive (linux x86_64)
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","core","oracle","tui","gui","ecosystem","display"]'), github.event.inputs.suite)) }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","unit","oracle","tui","gui","ecosystem","display"]'), github.event.inputs.suite)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -128,7 +130,7 @@ jobs:
 
   gnu-emacs-oracle:
     name: GNU Emacs oracle (linux x86_64)
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","core","oracle","tui","gui","ecosystem"]'), github.event.inputs.suite)) }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","unit","cli","oracle","tui","gui","ecosystem"]'), github.event.inputs.suite)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -140,7 +142,7 @@ jobs:
 
   neomacs-test-runtime:
     name: Packaged Neomacs Runtime (linux x86_64)
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","core","oracle","tui","gui","ecosystem","display"]'), github.event.inputs.suite)) }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","unit","cli","oracle","tui","gui","ecosystem","display"]'), github.event.inputs.suite)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -327,7 +329,7 @@ jobs:
 
   gnu-emacs-oracle-macos:
     name: GNU Emacs oracle (macos aarch64)
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","core","oracle","gui","macos-gui"]'), github.event.inputs.suite)) }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","unit","oracle","gui","macos-gui"]'), github.event.inputs.suite)) }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -337,7 +339,7 @@ jobs:
 
   neomacs-macos-test-build:
     name: macOS test build (macos aarch64)
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","core","oracle","gui","ecosystem","macos-gui"]'), github.event.inputs.suite)) }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","unit","cli","oracle","gui","ecosystem","macos-gui"]'), github.event.inputs.suite)) }}
     runs-on: macos-latest
     timeout-minutes: 120
     env:
@@ -409,40 +411,78 @@ jobs:
         run: cargo nextest run --locked -p neomacs --lib --test-threads num-cpus --no-fail-fast
 
   # ============================================================================
-  # Core Tests (tests-core.yml)
+  # Unit Tests (tests-unit.yml)
   # ============================================================================
 
-  core-linux-standalone:
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'core') }}
-    uses: ./.github/workflows/tests-core.yml
+  unit-linux-standalone:
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'unit') }}
+    uses: ./.github/workflows/tests-unit.yml
     with:
       lane: linux-standalone
 
-  core-linux-loom-schedule:
+  unit-linux-tooling:
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'unit') }}
+    uses: ./.github/workflows/tests-unit.yml
+    with:
+      lane: linux-tooling
+
+  unit-linux-loom-schedule:
     if: ${{ github.event_name == 'schedule' }}
-    uses: ./.github/workflows/tests-core.yml
+    uses: ./.github/workflows/tests-unit.yml
     with:
       lane: linux-loom-schedule
 
-  core-linux:
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'core') && needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success' }}
+  unit-linux:
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'unit') && needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success' }}
     needs: [neomacs-test-runtime, neomacs-workspace-test-archive, gnu-emacs-oracle]
-    uses: ./.github/workflows/tests-core.yml
+    uses: ./.github/workflows/tests-unit.yml
     with:
       lane: linux
 
-  core-macos-standalone:
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'core') }}
-    uses: ./.github/workflows/tests-core.yml
+  unit-linux-display:
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'unit' || github.event.inputs.suite == 'display') && needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' }}
+    needs: [neomacs-test-runtime, neomacs-workspace-test-archive]
+    uses: ./.github/workflows/tests-unit.yml
+    with:
+      lane: linux-display
+
+  unit-macos-standalone:
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'unit') }}
+    uses: ./.github/workflows/tests-unit.yml
     with:
       lane: macos-standalone
 
-  core-macos:
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'core') && needs.neomacs-macos-test-build.result == 'success' && needs.gnu-emacs-oracle-macos.result == 'success' }}
+  unit-macos:
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'unit') && needs.neomacs-macos-test-build.result == 'success' && needs.gnu-emacs-oracle-macos.result == 'success' }}
     needs: [neomacs-macos-test-build, gnu-emacs-oracle-macos]
-    uses: ./.github/workflows/tests-core.yml
+    uses: ./.github/workflows/tests-unit.yml
     with:
       lane: macos
+
+  # ============================================================================
+  # CLI Tests (tests-cli.yml)
+  # ============================================================================
+
+  cli-linux-integration:
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'cli') && needs.neomacs-test-runtime.result == 'success' }}
+    needs: [neomacs-test-runtime]
+    uses: ./.github/workflows/tests-cli.yml
+    with:
+      lane: linux-integration
+
+  cli-linux-daemon:
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'cli') && needs.gnu-emacs-oracle.result == 'success' }}
+    needs: [gnu-emacs-oracle]
+    uses: ./.github/workflows/tests-cli.yml
+    with:
+      lane: linux-daemon
+
+  cli-macos-integration:
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'cli') && needs.neomacs-macos-test-build.result == 'success' }}
+    needs: [neomacs-macos-test-build]
+    uses: ./.github/workflows/tests-cli.yml
+    with:
+      lane: macos-integration
 
   # ============================================================================
   # Oracle Tests (tests-oracle.yml)
@@ -466,30 +506,16 @@ jobs:
   # TUI Tests (tests-tui.yml)
   # ============================================================================
 
-  tui-linux-daemon:
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'tui') && needs.gnu-emacs-oracle.result == 'success' }}
-    needs: [gnu-emacs-oracle]
-    uses: ./.github/workflows/tests-tui.yml
-    with:
-      lane: linux-daemon
-
   tui-linux:
     if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'tui') && needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success' }}
     needs: [neomacs-test-runtime, neomacs-workspace-test-archive, gnu-emacs-oracle]
     uses: ./.github/workflows/tests-tui.yml
     with:
-      lane: linux
+      platform: linux
 
   # ============================================================================
   # GUI Tests (tests-gui.yml)
   # ============================================================================
-
-  gui-linux-display:
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'gui' || github.event.inputs.suite == 'display') && needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' }}
-    needs: [neomacs-test-runtime, neomacs-workspace-test-archive]
-    uses: ./.github/workflows/tests-gui.yml
-    with:
-      lane: linux-display
 
   gui-linux:
     if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'gui') && needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success' }}
@@ -550,13 +576,15 @@ jobs:
     name: gated suite skip summary
     if: ${{ !cancelled() }}
     needs:
-      - core-linux
-      - core-macos
+      - unit-linux
+      - unit-linux-display
+      - unit-macos
+      - cli-linux-integration
+      - cli-linux-daemon
+      - cli-macos-integration
       - oracle-linux
       - oracle-macos
-      - tui-linux-daemon
       - tui-linux
-      - gui-linux-display
       - gui-linux
       - gui-macos
       - ecosystem-linux-melpa
@@ -569,13 +597,15 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_SUITE: ${{ github.event.inputs.suite }}
-          R_CORE_LINUX: ${{ needs.core-linux.result }}
-          R_CORE_MACOS: ${{ needs.core-macos.result }}
+          R_UNIT_LINUX: ${{ needs.unit-linux.result }}
+          R_UNIT_DISPLAY: ${{ needs.unit-linux-display.result }}
+          R_UNIT_MACOS: ${{ needs.unit-macos.result }}
+          R_CLI_LINUX_INT: ${{ needs.cli-linux-integration.result }}
+          R_CLI_LINUX_DAEMON: ${{ needs.cli-linux-daemon.result }}
+          R_CLI_MACOS_INT: ${{ needs.cli-macos-integration.result }}
           R_ORACLE_LINUX: ${{ needs.oracle-linux.result }}
           R_ORACLE_MACOS: ${{ needs.oracle-macos.result }}
-          R_TUI_DAEMON: ${{ needs.tui-linux-daemon.result }}
           R_TUI_LINUX: ${{ needs.tui-linux.result }}
-          R_GUI_DISPLAY: ${{ needs.gui-linux-display.result }}
           R_GUI_LINUX: ${{ needs.gui-linux.result }}
           R_GUI_MACOS: ${{ needs.gui-macos.result }}
           R_ECO_MELPA: ${{ needs.ecosystem-linux-melpa.result }}
@@ -612,13 +642,15 @@ jobs:
               missing=1
             fi
           }
-          check_suite "core-linux" "${R_CORE_LINUX}" "core"
-          check_suite "core-macos" "${R_CORE_MACOS}" "core"
+          check_suite "unit-linux" "${R_UNIT_LINUX}" "unit"
+          check_suite "unit-linux-display" "${R_UNIT_DISPLAY}" "unit,display"
+          check_suite "unit-macos" "${R_UNIT_MACOS}" "unit"
+          check_suite "cli-linux-integration" "${R_CLI_LINUX_INT}" "cli"
+          check_suite "cli-linux-daemon" "${R_CLI_LINUX_DAEMON}" "cli"
+          check_suite "cli-macos-integration" "${R_CLI_MACOS_INT}" "cli"
           check_suite "oracle-linux" "${R_ORACLE_LINUX}" "oracle"
           check_suite "oracle-macos" "${R_ORACLE_MACOS}" "oracle"
-          check_suite "tui-linux-daemon" "${R_TUI_DAEMON}" "tui"
           check_suite "tui-linux" "${R_TUI_LINUX}" "tui"
-          check_suite "gui-linux-display" "${R_GUI_DISPLAY}" "gui,display"
           check_suite "gui-linux" "${R_GUI_LINUX}" "gui"
           check_suite "gui-macos" "${R_GUI_MACOS}" "gui,macos-gui"
           check_suite "ecosystem-linux-melpa" "${R_ECO_MELPA}" "ecosystem"

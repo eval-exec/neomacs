@@ -116,6 +116,11 @@ const EXCEPTIONS: &[Exception] = &[
         reason: "the campaign sandbox wraps the child test binary (module crash probe)",
     },
     Exception {
+        path_suffix: "emacs_core/system/dynamic_module/tests/dynamic_module_test.rs",
+        argument: "&cc",
+        reason: "host C compiler building synthetic shared-library module fixtures, not an editor",
+    },
+    Exception {
         path_suffix: "neomacs-melpa-tests/src/parity_tests/robe/mod.rs",
         argument: "program",
         reason: "Ruby/gem toolchain command prefix",

@@ -83,6 +83,7 @@ class ImageFixtureTests(unittest.TestCase):
         for path in [
             SCRIPT,
             WORKSPACE / ".github/workflows/test-suite.yml",
+            WORKSPACE / ".github/workflows/tests-unit.yml",
             WORKSPACE / ".github/workflows/tests-gui.yml",
         ]:
             self.assertNotIn(pin.url, path.read_text())
@@ -895,8 +896,8 @@ class ImageFixtureTests(unittest.TestCase):
             self.assertFalse((wt_b / "tmp").exists())
 
     def test_display_archive_prepares_live_remap_before_nextest(self):
-        workflow = (WORKSPACE / ".github/workflows/tests-gui.yml").read_text()
-        display = workflow.split("  linux-display:", 1)[1].split("  linux-gui:", 1)[0]
+        workflow = (WORKSPACE / ".github/workflows/tests-unit.yml").read_text()
+        display = workflow.split("  linux-display:", 1)[1].split("  linux-tooling:", 1)[0]
         preparation = 'python3 scripts/ci/prefetch-image-fixtures.py --workspace "$GITHUB_WORKSPACE"'
         self.assertLess(
             display.index(preparation), display.index("- name: Run display stack tests")
