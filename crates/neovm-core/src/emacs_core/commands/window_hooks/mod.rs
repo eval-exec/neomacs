@@ -1422,6 +1422,12 @@ pub(crate) fn set_window_configuration_with_options(
         let selected_frame_before_restore =
             eval.frame_manager().selected_frame().map(|frame| frame.id);
         let mut snapshot = snapshot;
+        // The clone's markers are new objects that only this Rust value
+        // holds, and Lisp runs before the tree is installed: root them until
+        // the restore ends.  A nonlocal exit leaves the roots to the handler's
+        // `unbind_to`, like any specpdl entry.
+        let roots = eval.save_specpdl_roots();
+        eval.push_specpdl_root(window_configuration_snapshot_roots(&snapshot));
         // Read the live point BEFORE anything is restored: GNU computes
         // `old_point` at the very top of `Fset_window_configuration`, from the
         // session as it stands (`src/window.c:7692-7733`).
@@ -1437,14 +1443,18 @@ pub(crate) fn set_window_configuration_with_options(
             .unwrap_or_default();
         merge_snapshot_window_parameters(&mut snapshot, &live_parameters, symbol_mode);
         let killed_buffer_policy = KilledBufferWindowPolicy::read(eval);
-        let restore_plan = prepare_saved_window_buffer_restoration(eval, &mut snapshot);
+        // GNU restores the tree only on a live frame (`src/window.c:7743`).
+        // On a dead one no window gets a buffer, so none is reported to the
+        // function, which is still called below with nil (8102-8104).
+        let restore_plan = if eval.frame_manager().get(snapshot.frame_id).is_some() {
+            prepare_saved_window_buffer_restoration(eval, &mut snapshot)
+        } else {
+            SavedWindowRestorePlan::default()
+        };
         merge_reused_window_histories(eval, &mut snapshot);
         // GNU conses an entry per killed-buffer window while it walks the saved
         // windows, so its list comes out in reverse walk order.  The list is
-        // rooted until the restore ends: Lisp runs before it is passed on.  A
-        // nonlocal exit leaves the slot to the handler's `unbind_to`, like any
-        // specpdl entry.
-        let roots = eval.save_specpdl_roots();
+        // rooted with the snapshot: Lisp runs before it is passed on.
         let reported_windows = eval.push_specpdl_root_slot(Value::NIL);
         if killed_buffer_policy == KilledBufferWindowPolicy::Report {
             let mut entries = Value::NIL;

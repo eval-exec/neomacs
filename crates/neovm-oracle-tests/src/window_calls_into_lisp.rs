@@ -269,3 +269,46 @@ fn oracle_read_from_minibuffer_calls_record_window_buffer() {
     let expect = expect_test::expect![[r#""OK (t)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// The entry's START and POINT are `marker-last-position` of the saved
+/// markers, which followed the buffer's edits until it was killed
+/// (src/window.c:7984-7985).
+#[test]
+fn oracle_window_restore_killed_buffer_windows_reports_the_markers_last_positions() {
+    let form = r#"(let* ((b (get-buffer-create "rkm")) (w2 (split-window)) cfg log)
+  (set-window-buffer w2 b)
+  (with-current-buffer b (insert "abcdefgh"))
+  (set-window-start w2 3)
+  (set-window-point w2 6)
+  (setq cfg (current-window-configuration))
+  (with-current-buffer b (goto-char 1) (insert "XYZ"))
+  (delete-window w2)
+  (kill-buffer b)
+  (let ((window-restore-killed-buffer-windows
+         (lambda (_f ws _how)
+           (setq log (mapcar (lambda (e) (list (nth 2 e) (nth 3 e))) ws)))))
+    (set-window-configuration cfg))
+  log)"#;
+    let expect = expect_test::expect![[r#""OK ((6 9))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// `record-window-buffer` runs before the saved tree is installed, so a
+/// collection there must not free the markers the restore installs
+/// (src/window.c:7754-7769).
+#[test]
+fn oracle_set_window_configuration_keeps_its_markers_across_a_collection_in_record_window_buffer() {
+    let form = r#"(let* ((a (get-buffer-create "gca")) (b (get-buffer-create "gcb"))
+       (w2 (split-window)) cfg)
+  (with-current-buffer a (insert "0123456789"))
+  (set-window-buffer w2 a)
+  (set-window-point w2 5)
+  (setq cfg (current-window-configuration))
+  (set-window-buffer w2 b)
+  (advice-add 'record-window-buffer :before (lambda (&rest _) (garbage-collect)))
+  (set-window-configuration cfg)
+  (with-current-buffer a (goto-char 1) (insert "XX"))
+  (list (eq (window-buffer w2) a) (window-point w2) (window-start w2)))"#;
+    let expect = expect_test::expect![[r#""OK (t 7 1)""#]];
+    assert_oracle_parity_expect(form, expect);
+}

@@ -81,6 +81,22 @@ fn marker_lisp_position(marker: Value, buffer_id: BufferId) -> Option<LispCharPo
     ))
 }
 
+/// Where a saved window's MARKER last pointed in BUFFER_ID: its position
+/// while it is still in that buffer, else its `marker-last-position` once the
+/// buffer was killed.  A window's markers only ever point into its own
+/// buffer, so a detached marker's last position is in BUFFER_ID.
+fn marker_saved_lisp_position(marker: Value, buffer_id: BufferId) -> Option<LispCharPos1> {
+    let data = marker.as_marker_data()?;
+    match data.buffer_id() {
+        Some(id) if id == buffer_id => {}
+        None if data.last_position_valid() => {}
+        _ => return None,
+    }
+    Some(LispCharPos1::from_one_based_usize(
+        data.charpos.get().saturating_add(1),
+    ))
+}
+
 /// Allocate one internal marker and retain its Lisp handle as the precise-GC
 /// root owned by the live window. The marker chain itself is weak.
 fn create_rooted_marker_at_anchor(
@@ -348,13 +364,16 @@ fn refresh_cloned_leaf_from_shared_markers(window: &mut Window) {
     let Some(markers) = position_markers.attached() else {
         return;
     };
-    if let Some(position) = marker_lisp_position(markers.start().root(), *buffer_id) {
+    // A saved buffer may have been killed since: GNU's restore then reports
+    // `marker-last-position` of the saved markers (`src/window.c:7959-7960,
+    // 7984-7985`), which followed the buffer's edits until it died.
+    if let Some(position) = marker_saved_lisp_position(markers.start().root(), *buffer_id) {
         *window_start = position;
     }
-    if let Some(position) = marker_lisp_position(markers.point().root(), *buffer_id) {
+    if let Some(position) = marker_saved_lisp_position(markers.point().root(), *buffer_id) {
         *point = position;
     }
-    if let Some(position) = marker_lisp_position(markers.old_point().root(), *buffer_id) {
+    if let Some(position) = marker_saved_lisp_position(markers.old_point().root(), *buffer_id) {
         *old_point = position;
     }
 }
