@@ -2645,6 +2645,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     #[cfg(target_os = "macos")]
+    fn ns_dock(&mut self, request: neomacs_display_protocol::NsDockRequest) {
+        if let Err(err) = self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsDock(request)),
+            "failed to change the Dock icon",
+        ) {
+            tracing::warn!("{err}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     fn ns_app_kit_version(&self) -> Option<i64> {
         Some(self.resources.ns_app_kit_version())
     }

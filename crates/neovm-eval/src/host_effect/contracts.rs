@@ -1176,6 +1176,24 @@ pub enum NsPanelKindRepr {
     CharacterPalette,
 }
 
+/// How insistently the Dock icon bounces, mirrored as plain data.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NsAttentionUrgencyRepr {
+    Informational,
+    Critical,
+}
+
+/// One change to the macOS Dock icon, mirrored as plain data.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NsDockRequestRepr {
+    Badge(Option<String>),
+    Attention(Option<NsAttentionUrgencyRepr>),
+    /// The bits of the `f64` fraction, which keeps the request `Eq`.
+    Progress(Option<u64>),
+}
+
 /// A platform resource or macOS AppKit query/action from a Green worker
 /// (S3b.1 class 6): plain owned data; the host runs the single platform method
 /// and nothing else.
@@ -1219,6 +1237,9 @@ pub enum PlatformHostRequest {
     /// `x-server-version` AppKit release number (`NSAppKitVersionNumber`, GNU `src/nsfns.m:1970-1982`).
     #[cfg(target_os = "macos")]
     NsAppKitVersion,
+    /// `ns-badge` / `ns-request-user-attention` / `ns-progress-indicator`.
+    #[cfg(target_os = "macos")]
+    NsDock(NsDockRequestRepr),
 }
 
 /// One macOS `NSColorList` row carried on the host-service hop.

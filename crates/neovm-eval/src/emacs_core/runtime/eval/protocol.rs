@@ -693,6 +693,10 @@ pub trait DisplayHost {
         None
     }
 
+    /// Change the application's Dock icon.
+    #[cfg(target_os = "macos")]
+    fn ns_dock(&mut self, _request: neomacs_display_protocol::NsDockRequest) {}
+
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
     /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).

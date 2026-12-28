@@ -558,6 +558,10 @@ pub enum WindowCommand {
     NsShowPanel {
         panel: neomacs_display_protocol::NsPanelKind,
     },
+    /// Change the Dock icon (`ns-badge`, `ns-request-user-attention` and
+    /// `ns-progress-indicator`, GNU `src/nsfns.m:3779-3903`).
+    #[cfg(target_os = "macos")]
+    NsDock(neomacs_display_protocol::NsDockRequest),
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame`'s display/screen (`(0, 0)` at top-left), matching GNU
     /// `x-mouse-absolute-pixel-position` (`src/xfns.c:7205-7228`),

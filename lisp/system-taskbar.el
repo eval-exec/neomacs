@@ -219,7 +219,7 @@ If PROGRESS is nil, remove the progress indicator."
   ;; Order matters to accommodate the cases where an NS or MS-Windows
   ;; build have the dbus feature.
   (setq system-taskbar--back-end
-        (cond ((boundp 'ns-version-string) 'ns)
+        (cond ((fboundp 'ns-badge) 'ns)
               ((bound-and-true-p w32-initialized) 'w32)
               ((and (featurep 'dbusbind)
                     (require 'dbus)
