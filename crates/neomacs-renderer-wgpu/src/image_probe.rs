@@ -123,6 +123,10 @@ fn probe_frame_intrinsic_extent(
         }
         ImageProbeSource::File(path) => {
             let mut reader = BufReader::new(File::open(path).ok()?);
+            #[cfg(target_os = "macos")]
+            if crate::heic::has_signature(reader.fill_buf().ok()?) {
+                return file_intrinsic_extent(path);
+            }
             if has_tiff_signature(reader.fill_buf().ok()?) {
                 let data = std::fs::read(path).ok()?;
                 crate::image_sequence::probe_tiff_frame(&data, frame).map(Into::into)
@@ -180,6 +184,14 @@ pub fn probe_image_layout_for_frame(
 fn file_intrinsic_extent(path: &Path) -> Option<ImageIntrinsicExtent> {
     let file = File::open(path).ok()?;
     let reader = BufReader::new(file);
+    #[cfg(target_os = "macos")]
+    let reader = {
+        let mut reader = reader;
+        if crate::heic::has_signature(reader.fill_buf().ok()?) {
+            return crate::heic::file_extent(path).map(Into::into);
+        }
+        reader
+    };
     let dimensions = image::ImageReader::new(reader)
         .with_guessed_format()
         .ok()?
@@ -190,6 +202,10 @@ fn file_intrinsic_extent(path: &Path) -> Option<ImageIntrinsicExtent> {
 
 /// Raster headers, then the byte-oriented formats `image` cannot read at all.
 fn data_intrinsic_extent(data: &[u8]) -> Option<ImageIntrinsicExtent> {
+    #[cfg(target_os = "macos")]
+    if crate::heic::has_signature(data) {
+        return crate::heic::extent(data).map(Into::into);
+    }
     let cursor = std::io::Cursor::new(data);
     if let Ok(dimensions) = image::ImageReader::new(BufReader::new(cursor))
         .with_guessed_format()

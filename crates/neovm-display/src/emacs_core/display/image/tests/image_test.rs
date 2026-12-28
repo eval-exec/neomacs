@@ -210,7 +210,10 @@ fn image_type_domain_matches_gnu_available_symbols() {
     assert_eq!(ImageType::from_symbol_name("bmp"), None);
     assert_eq!(ImageType::from_file_extension("bmp"), None);
     assert_eq!(ImageType::from_file_extension("ps"), None);
-    assert_eq!(ImageType::from_file_extension("heic"), None);
+    assert_eq!(
+        ImageType::from_file_extension("heic").is_some(),
+        cfg!(target_os = "macos")
+    );
 
     assert_eq!(normalize_image_type_name("JPG"), Some("jpeg"));
     assert_eq!(normalize_image_type_name("TIF"), Some("tiff"));
@@ -359,9 +362,17 @@ fn type_available_bmp_matches_gnu_linux_nil() {
 #[test]
 fn type_available_unknown() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_image_type_available_p(&[Value::symbol("heic")]);
+    let result = builtin_image_type_available_p(&[Value::symbol("no-such-type")]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
+}
+
+/// GNU adds `heic` where a native image API can load it (`src/image.c:13215`).
+#[test]
+fn type_available_heic_only_on_macos() {
+    crate::test_utils::init_test_tracing();
+    let result = builtin_image_type_available_p(&[Value::symbol("heic")]).unwrap();
+    assert_eq!(result.is_truthy(), cfg!(target_os = "macos"));
 }
 
 #[test]
@@ -2169,7 +2180,7 @@ fn image_spec_plist_bare() {
 }
 
 #[test]
-fn image_types_bootstrap_list_matches_gnu_linux_order() {
+fn image_types_bootstrap_list_matches_gnu_order() {
     crate::test_utils::init_test_tracing();
     let eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let image_types = eval
@@ -2179,6 +2190,8 @@ fn image_types_bootstrap_list_matches_gnu_linux_order() {
     assert_eq!(
         image_types,
         Value::list(vec![
+            #[cfg(target_os = "macos")]
+            Value::symbol("heic"),
             Value::symbol("svg"),
             Value::symbol("webp"),
             Value::symbol("png"),

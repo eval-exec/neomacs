@@ -13,7 +13,7 @@ pub use decoder::{DecodedTerminal, ImageAdmissionTicket, ImageDecodeClient, Imag
 
 use neomacs_display_protocol::image::EncodedBytes;
 use neomacs_display_protocol::image_diagnostic::{
-    ImageDecodeFailure, ImageDiagnostic, ImageLoadIdentity,
+    ImageDecodeFailure, ImageDiagnostic, ImageFormatName, ImageLoadIdentity,
 };
 use neomacs_display_protocol::{
     ImageAnimationPolicy, ImageCacheUsage, ImageColorContext, ImageEmbeddedMetadata,
@@ -389,6 +389,25 @@ impl NativePixels {
 
     fn from_raster_tuple((width, height, rgba): (u32, u32, Vec<u8>)) -> Self {
         Self::raster(width, height, rgba)
+    }
+
+    /// AppKit draws a HEIC image with its alpha channel, which GNU never
+    /// reports as a mask.
+    #[cfg(target_os = "macos")]
+    fn from_heic(data: &[u8]) -> Option<Self> {
+        let pixels = crate::heic::decode(data)?;
+        let (width, height) = pixels.dimensions();
+        let mask = if pixels.pixels().all(|pixel| pixel[3] == u8::MAX) {
+            ImageMaskKind::None
+        } else {
+            ImageMaskKind::AlphaChannel
+        };
+        Some(Self {
+            extent: ImageNativeExtent::new(width, height),
+            mask,
+            rgba: pixels.into_raw(),
+            embedded: ImageEmbeddedMetadata::EMPTY,
+        })
     }
 
     /// Resolve the spec's requested size against the decoded native size, then
@@ -948,6 +967,11 @@ impl DecodeFailureSource {
         // and no printed spec, so there is no GNU sentence that is true of it.
         if identity.is_unspecified() {
             return ImageDiagnostic::NotDrawable;
+        }
+        // GNU's native loader has one sentence for every failure, a missing
+        // file included (`src/nsimage.m:178`).
+        if matches!(identity.format(), ImageFormatName::Heic) {
+            return identity.unable_to_load();
         }
         match self {
             // GNU asks `emacs_open` first and only then checks the signature
@@ -1628,6 +1652,17 @@ impl ImageCache {
         mask_policy: ImageMaskPolicy,
         sink: Option<&mut dyn FnMut(DecodedBand)>,
     ) -> Option<DecodedPixels> {
+        // GNU's `setFrame:` (`src/nsimage.m:599`) accepts any `:index` for a
+        // format AppKit does not animate, and HEIC is one.
+        #[cfg(target_os = "macos")]
+        if crate::heic::has_signature(&data) {
+            return NativePixels::from_heic(&data)?.realize_bitmap(
+                size,
+                rotation,
+                realization,
+                mask_policy,
+            );
+        }
         match sequence_cache.resolve(sequence, &data, frame, colors) {
             ImageSequenceResolution::Frame(frame) => {
                 let (width, height) = frame.dimensions();

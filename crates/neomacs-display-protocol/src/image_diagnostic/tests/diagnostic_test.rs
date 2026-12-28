@@ -84,6 +84,7 @@ fn declared_types_map_to_gnus_spelling() {
         ("pbm", ImageFormatName::Pbm, "PBM"),
         ("webp", ImageFormatName::Webp, "WEBP"),
         ("svg", ImageFormatName::Svg, "SVG"),
+        ("heic", ImageFormatName::Heic, "HEIC"),
         ("imagemagick", ImageFormatName::Imagemagick, "IMAGEMAGICK"),
         ("postscript", ImageFormatName::Postscript, "POSTSCRIPT"),
         ("native-image", ImageFormatName::NativeImage, "NATIVE-IMAGE"),

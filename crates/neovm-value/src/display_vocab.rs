@@ -2072,6 +2072,9 @@ pub fn font_value_type_symbol(val: &Value) -> Option<&'static str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum ImageType {
+    /// Decoded by ImageIO, as GNU's NS build does through `NSImage`.
+    #[cfg(target_os = "macos")]
+    Heic,
     Svg,
     Webp,
     Png,
@@ -2084,7 +2087,9 @@ pub enum ImageType {
 }
 
 impl ImageType {
-    const AVAILABLE_IN_GNU_LIST_ORDER: [Self; 9] = [
+    const AVAILABLE_IN_GNU_LIST_ORDER: &[Self] = &[
+        #[cfg(target_os = "macos")]
+        Self::Heic,
         Self::Svg,
         Self::Webp,
         Self::Png,
@@ -2121,8 +2126,8 @@ impl ImageType {
 ///
 /// GNU `lisp/image.el:image-type-file-name-regexps` has a wider domain than
 /// `image-type-available-p`: unavailable loaders such as `bmp`, `postscript`,
-/// and `heic` can still be inferred from file names for diagnostics and later
-/// availability checks.
+/// and, except on macOS, `heic` can still be inferred from file names for
+/// diagnostics and later availability checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum ImageFilenameType {

@@ -402,15 +402,15 @@ pub fn image_load_identity(spec: &Value, items: &[Value]) -> ImageLoadIdentity {
         }
     }
     let subject = match file {
-        Some(path) => ImageDiagnosticSubject::File(path),
+        // The native loader names the specification even when it has a file
+        // (`src/nsimage.m:178`).
+        Some(path) if format != Some(ImageFormatName::Heic) => ImageDiagnosticSubject::File(path),
         // GNU reaches the specification through `%s`, which is `princ`: the
         // strings inside it lose their quotes (`:data x`, not `:data "x"`).
-        None => {
-            ImageDiagnosticSubject::Spec(neovm_eval::emacs_core::print::print_value_with_options(
-                spec,
-                neovm_eval::emacs_core::print::PrintOptions::princ(),
-            ))
-        }
+        _ => ImageDiagnosticSubject::Spec(neovm_eval::emacs_core::print::print_value_with_options(
+            spec,
+            neovm_eval::emacs_core::print::PrintOptions::princ(),
+        )),
     };
     ImageLoadIdentity::new(
         format.unwrap_or_else(|| ImageFormatName::Other(String::new())),
@@ -1052,6 +1052,21 @@ fn image_validation_keywords(kind: ImageType) -> &'static [&'static str] {
             ":mask",
             ":index",
             ":background",
+        ],
+        // GNU image.c:7904, native_image_format.
+        #[cfg(target_os = "macos")]
+        ImageType::Heic => &[
+            ":type",
+            ":data",
+            ":file",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":background",
+            ":index",
         ],
         // GNU image.c:7985, png_format.
         ImageType::Png => &[
