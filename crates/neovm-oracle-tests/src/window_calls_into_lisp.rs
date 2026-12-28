@@ -384,3 +384,27 @@ fn oracle_set_window_configuration_clamps_to_the_narrowing_record_window_buffer_
     let expect = expect_test::expect![[r#""OK ((3 5) (8 8))""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// The configuration being restored stays usable while the pre-loop's Lisp
+/// runs, however many configurations that Lisp saves.  GNU's configuration is
+/// an ordinary Lisp object, so nothing that Lisp does can discard the saved
+/// windows the restore is about to install.
+#[test]
+fn oracle_set_window_configuration_survives_record_window_buffer_saving_many_configurations() {
+    let form = r#"(let* ((a (get-buffer-create "ma")) (b (get-buffer-create "mb"))
+       (w2 (split-window)) (saving t) cfg)
+  (with-current-buffer a (insert "0123456789"))
+  (set-window-buffer w2 a)
+  (set-window-start w2 3)
+  (setq cfg (current-window-configuration))
+  (set-window-buffer w2 b)
+  (advice-add 'record-window-buffer :before
+              (lambda (&rest _)
+                (when saving
+                  (setq saving nil)
+                  (dotimes (_ 4097) (current-window-configuration)))))
+  (set-window-configuration cfg)
+  (list (eq (window-buffer w2) a) (window-start w2)))"#;
+    let expect = expect_test::expect![[r#""OK (t 3)""#]];
+    assert_oracle_parity_expect(form, expect);
+}

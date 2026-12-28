@@ -189,12 +189,58 @@ impl WindowConfigurationSnapshot {
         }
     }
 
+    /// A copy that keeps sharing this configuration's markers, for a restore
+    /// that runs Lisp before it can copy the tree with
+    /// [`Self::clone_for_restore`].  That Lisp can evict this configuration
+    /// from the bounded registry, so the restore holds the copy and roots
+    /// it instead of looking the configuration up again.
+    #[doc(hidden)]
+    pub fn share(&self) -> SharedWindowConfigurationSnapshot {
+        SharedWindowConfigurationSnapshot(Self {
+            frame_id: self.frame_id,
+            change_stamp: self.change_stamp,
+            tree: self.tree.clone(),
+            selected_window: self.selected_window,
+            current_buffer: self.current_buffer,
+            minibuffer_window: self.minibuffer_window,
+            minibuffer_leaf: self.minibuffer_leaf.clone(),
+        })
+    }
+
     #[doc(hidden)]
     pub fn trace_roots(&self, roots: &mut Vec<Value>) {
         self.tree.trace_roots(roots);
         if let Some(minibuffer) = &self.minibuffer_leaf {
             minibuffer.trace_roots(roots);
         }
+    }
+}
+
+/// A stored configuration's saved state, still holding that configuration's
+/// own markers.  Those markers are shared, so this copy can be read and copied
+/// again but never installed: the only way to a tree a frame can own is
+/// [`SharedWindowConfigurationSnapshot::clone_for_restore`], which gives the
+/// copy markers of its own.
+#[doc(hidden)]
+pub struct SharedWindowConfigurationSnapshot(WindowConfigurationSnapshot);
+
+impl SharedWindowConfigurationSnapshot {
+    #[doc(hidden)]
+    pub fn saved(&self) -> &WindowConfigurationSnapshot {
+        &self.0
+    }
+
+    #[doc(hidden)]
+    pub fn clone_for_restore(
+        &self,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    ) -> WindowConfigurationSnapshot {
+        self.0.clone_for_restore(buffers)
+    }
+
+    #[doc(hidden)]
+    pub fn trace_roots(&self, roots: &mut Vec<Value>) {
+        self.0.trace_roots(roots);
     }
 }
 

@@ -1429,19 +1429,30 @@ pub(crate) fn set_window_configuration_with_options(
     };
 
     let mut focus_redirect_result = Ok(Value::NIL);
-    // Read the live point BEFORE anything is restored: GNU computes
-    // `old_point` at the very top of `Fset_window_configuration`, from the
-    // session as it stands (`src/window.c:7692-7733`).
-    let prelude = crate::emacs_core::builtins::hooks::with_window_configuration_snapshot(
+    let saved = crate::emacs_core::builtins::hooks::with_window_configuration_snapshot(
         serial,
-        |snapshot| RestorePrelude::read(eval, snapshot),
+        WindowConfigurationSnapshot::share,
     );
 
     'restore: {
         // A configuration whose snapshot is gone restores nothing.
-        let Some(prelude) = prelude else {
+        let Some(saved) = saved else {
             break 'restore;
         };
+        // Lisp runs below, and it can evict this configuration from the
+        // bounded registry: root the saved state's markers through this copy
+        // until the restore ends.  A nonlocal exit leaves the roots to the
+        // handler's `unbind_to`, like any specpdl entry.
+        let roots = eval.save_specpdl_roots();
+        eval.push_specpdl_root({
+            let mut saved_roots = Vec::new();
+            saved.trace_roots(&mut saved_roots);
+            Value::vector(saved_roots)
+        });
+        // Read the live point BEFORE anything is restored: GNU computes
+        // `old_point` at the very top of `Fset_window_configuration`, from the
+        // session as it stands (`src/window.c:7692-7733`).
+        let prelude = RestorePrelude::read(eval, saved.saved());
         let selected_frame_before_restore =
             eval.frame_manager().selected_frame().map(|frame| frame.id);
         // Then `record-window-buffer` runs for the reused windows
@@ -1451,26 +1462,14 @@ pub(crate) fn set_window_configuration_with_options(
         // Only now copy the saved tree.  GNU installs the saved markers'
         // positions with `set_marker_restricted` after that Lisp, so the
         // copy must see its edits and the narrowing it leaves, not the
-        // narrowing in force when the restore began.  The stored
-        // configuration's own markers stayed live meanwhile: the registry is
-        // traced, and the caller holds the configuration.
-        let Some(mut snapshot) =
-            crate::emacs_core::builtins::hooks::with_window_configuration_snapshot(
-                serial,
-                |snapshot| {
-                    let mut buffer_view = eval.buffer_manager_view_mut();
-                    snapshot.clone_for_restore(&mut buffer_view)
-                },
-            )
-        else {
-            break 'restore;
+        // narrowing in force when the restore began.
+        let mut snapshot = {
+            let mut buffer_view = eval.buffer_manager_view_mut();
+            saved.clone_for_restore(&mut buffer_view)
         };
         let live_current_buffer_point = prelude.live_current_buffer_point;
-        // The clone's markers are new objects that only this Rust value
-        // holds, and Lisp runs before the tree is installed: root them until
-        // the restore ends.  A nonlocal exit leaves the roots to the handler's
-        // `unbind_to`, like any specpdl entry.
-        let roots = eval.save_specpdl_roots();
+        // The copy's markers are new objects that only this Rust value holds,
+        // and Lisp runs before the tree is installed: root them too.
         eval.push_specpdl_root(window_configuration_snapshot_roots(&snapshot));
         let live_parameters = eval
             .frame_manager()
@@ -1481,7 +1480,8 @@ pub(crate) fn set_window_configuration_with_options(
         let killed_buffer_policy = KilledBufferWindowPolicy::read(eval);
         // GNU restores the tree only on a live frame (`src/window.c:7743`).
         // On a dead one no window gets a buffer, so none is reported to the
-        // function, which is still called below with nil (8102-8104).
+        // function.  It is still called below, with the dead frame and an
+        // empty list (8102-8104; FRAME is the saved window's frame, 7738).
         let restore_plan = if eval.frame_manager().get(snapshot.frame_id).is_some() {
             prepare_saved_window_buffer_restoration(eval, &mut snapshot)
         } else {
