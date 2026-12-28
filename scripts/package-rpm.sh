@@ -208,6 +208,7 @@ cp -a %{_sourcedir}/neomacs-payload/. %{buildroot}/
 ${extra_bin_files}/usr/libexec/neomacs/
 /usr/share/neomacs/
 /usr/share/applications/neomacs.desktop
+/usr/share/applications/neomacsclient.desktop
 /usr/share/icons/hicolor/scalable/apps/neomacs.svg
 
 %post

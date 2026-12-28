@@ -1,0 +1,22 @@
+[Desktop Entry]
+Name=NEO Emacs (Client)
+GenericName=Text Editor
+Comment=Extensible text editor
+MimeType=text/english;text/plain;text/x-makefile;text/x-c++hdr;text/x-c++src;text/x-chdr;text/x-csrc;text/x-java;text/x-moc;text/x-pascal;text/x-tcl;text/x-tex;application/x-shellscript;text/x-c;text/x-c++;x-scheme-handler/org-protocol;
+Exec=sh -c "if [ -n \\"\\$*\\" ]; then exec neomacsclient --alternate-editor= --display=\\"\\$DISPLAY\\" \\"\\$@\\"; else exec neomacsclient --alternate-editor= --create-frame; fi" sh %F
+Icon=neomacs
+Type=Application
+Terminal=false
+Categories=Development;TextEditor;
+StartupNotify=true
+StartupWMClass=neomacs
+Keywords=neomacsclient;emacsclient;
+Actions=new-window;new-instance;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=neomacsclient --alternate-editor= --create-frame %F
+
+[Desktop Action new-instance]
+Name=New Instance
+Exec=neomacs %F

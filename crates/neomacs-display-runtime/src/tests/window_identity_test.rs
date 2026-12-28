@@ -1,8 +1,23 @@
 use super::*;
 
+#[path = "../desktop_entry_contract.rs"]
+mod desktop_entry_contract;
+
 #[test]
 fn packaged_desktop_entry_matches_typed_runtime_identity() {
     let desktop_entry = include_str!("../../assets/neomacs.desktop");
+    let client_entry = include_str!("../../assets/neomacsclient.desktop");
+
+    let validated = desktop_entry_contract::validate_desktop_pair(
+        NEOMACS_APPLICATION.app_id().as_str(),
+        desktop_entry,
+        client_entry,
+    )
+    .expect("canonical desktop entries must satisfy build-time contract");
+    assert_eq!(
+        validated.icon_name,
+        NEOMACS_APPLICATION.icon_name().as_str()
+    );
 
     assert_eq!(NEOMACS_APPLICATION.app_id().as_str(), "neomacs");
     assert_eq!(
@@ -15,6 +30,61 @@ fn packaged_desktop_entry_matches_typed_runtime_identity() {
     assert!(desktop_entry.contains("text/plain;"));
     assert!(desktop_entry.contains("\nIcon=neomacs\n"));
     assert!(desktop_entry.contains("\nStartupWMClass=neomacs\n"));
+
+    assert!(client_entry.contains("\nGenericName=Text Editor\n"));
+    assert!(client_entry.contains("\nIcon=neomacs\n"));
+    assert!(client_entry.contains("\nStartupWMClass=neomacs\n"));
+    assert!(client_entry.contains("x-scheme-handler/org-protocol;"));
+    assert!(client_entry.contains("\nActions=new-window;new-instance;\n"));
+    assert!(client_entry.contains("\n[Desktop Action new-window]\n"));
+    assert!(client_entry.contains("\n[Desktop Action new-instance]\n"));
+}
+
+#[test]
+fn desktop_entry_contract_rejects_unlisted_and_missing_desktop_actions() {
+    let primary = include_str!("../../assets/neomacs.desktop");
+    let client = include_str!("../../assets/neomacsclient.desktop");
+
+    let client_with_unlisted =
+        format!("{client}\n[Desktop Action unlisted]\nName=Unlisted\nExec=neomacs %F\n");
+    let err =
+        desktop_entry_contract::validate_desktop_pair("neomacs", primary, &client_with_unlisted)
+            .expect_err("unlisted [Desktop Action ...] section in client entry must be rejected");
+    assert!(
+        err.contains("unlisted"),
+        "expected unlisted action diagnostic, got: {err}"
+    );
+
+    let primary_with_unlisted =
+        format!("{primary}\n[Desktop Action stray]\nName=Stray\nExec=neomacs %F\n");
+    let err =
+        desktop_entry_contract::validate_desktop_pair("neomacs", &primary_with_unlisted, client)
+            .expect_err("unlisted [Desktop Action ...] section in primary entry must be rejected");
+    assert!(
+        err.contains("stray"),
+        "expected stray action diagnostic, got: {err}"
+    );
+
+    let client_with_nameless = format!("{client}\n[Desktop Action]\nName=Bad\nExec=neomacs %F\n");
+    let err =
+        desktop_entry_contract::validate_desktop_pair("neomacs", primary, &client_with_nameless)
+            .expect_err("nameless [Desktop Action] section must be rejected");
+    assert!(
+        err.contains("nameless [Desktop Action]"),
+        "expected nameless action diagnostic, got: {err}"
+    );
+
+    let client_missing_section = client.replace(
+        "Actions=new-window;new-instance;",
+        "Actions=new-window;new-instance;missing;",
+    );
+    let err =
+        desktop_entry_contract::validate_desktop_pair("neomacs", primary, &client_missing_section)
+            .expect_err("listed action without matching section must be rejected");
+    assert!(
+        err.contains("missing"),
+        "expected missing section diagnostic, got: {err}"
+    );
 }
 
 #[test]

@@ -1,5 +1,8 @@
 //! Build-time application identity shared with the Linux desktop entry.
 
+#[path = "src/desktop_entry_contract.rs"]
+mod desktop_entry_contract;
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +22,13 @@ fn main() {
 
 fn emit_application_identity(crate_dir: &Path) {
     let desktop_entry = crate_dir.join("assets/neomacs.desktop");
+    let client_desktop_entry = crate_dir.join("assets/neomacsclient.desktop");
     println!("cargo:rerun-if-changed={}", desktop_entry.display());
+    println!("cargo:rerun-if-changed={}", client_desktop_entry.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        crate_dir.join("src/desktop_entry_contract.rs").display()
+    );
 
     let desktop_file_id = desktop_entry
         .file_name()
@@ -29,20 +38,18 @@ fn emit_application_identity(crate_dir: &Path) {
         .file_stem()
         .and_then(|name| name.to_str())
         .expect("desktop entry must have a UTF-8 stem");
-    let contents = fs::read_to_string(&desktop_entry).expect("read canonical desktop entry");
-    let icon_name = desktop_entry_value(&contents, "Icon");
-    let startup_wm_class = desktop_entry_value(&contents, "StartupWMClass");
-    let mime_types = desktop_entry_value(&contents, "MimeType");
-    validate_desktop_mime_types(mime_types);
-    assert_eq!(
-        startup_wm_class, app_id,
-        "StartupWMClass must match the desktop file stem/application ID"
-    );
+    let primary_contents =
+        fs::read_to_string(&desktop_entry).expect("read canonical desktop entry");
+    let client_contents =
+        fs::read_to_string(&client_desktop_entry).expect("read canonical client desktop entry");
+    let validated =
+        desktop_entry_contract::validate_desktop_pair(app_id, &primary_contents, &client_contents)
+            .unwrap_or_else(|error| panic!("{error}"));
 
     for (name, value) in [
         ("NEOMACS_GENERATED_APP_ID", app_id),
         ("NEOMACS_GENERATED_DESKTOP_FILE_ID", desktop_file_id),
-        ("NEOMACS_GENERATED_ICON_NAME", icon_name),
+        ("NEOMACS_GENERATED_ICON_NAME", validated.icon_name),
     ] {
         assert!(
             !value.contains(['\n', '\r']),
@@ -50,49 +57,4 @@ fn emit_application_identity(crate_dir: &Path) {
         );
         println!("cargo:rustc-env={name}={value}");
     }
-}
-
-fn desktop_entry_value<'a>(contents: &'a str, key: &str) -> &'a str {
-    let prefix = format!("{key}=");
-    let mut matches = contents
-        .lines()
-        .filter_map(|line| line.strip_prefix(&prefix));
-    let value = matches
-        .next()
-        .unwrap_or_else(|| panic!("canonical desktop entry must define {key}"));
-    assert!(
-        matches.next().is_none(),
-        "canonical desktop entry must define {key} exactly once"
-    );
-    assert!(!value.is_empty(), "canonical desktop entry has empty {key}");
-    value
-}
-
-fn validate_desktop_mime_types(value: &str) {
-    assert!(
-        value.ends_with(';'),
-        "canonical desktop entry MimeType list must terminate with ';': {value:?}"
-    );
-    let mut seen = std::collections::BTreeSet::new();
-    for entry in value.strip_suffix(';').unwrap().split(';') {
-        assert!(
-            !entry.is_empty(),
-            "canonical desktop entry MimeType list contains an empty item: {value:?}"
-        );
-        let (kind, subtype) = entry.split_once('/').unwrap_or_else(|| {
-            panic!("canonical desktop entry MimeType entry must be type/subtype: {entry:?}")
-        });
-        assert!(
-            !kind.is_empty() && !subtype.is_empty() && !entry.chars().any(char::is_whitespace),
-            "canonical desktop entry MimeType entry is malformed: {entry:?}"
-        );
-        assert!(
-            seen.insert(entry),
-            "canonical desktop entry MimeType list contains duplicate entry: {entry:?}"
-        );
-    }
-    assert!(
-        seen.contains("text/plain"),
-        "canonical desktop entry MimeType list must register text/plain"
-    );
 }
