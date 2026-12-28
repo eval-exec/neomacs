@@ -1225,12 +1225,17 @@ fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let dir_str = tmp.path().to_str().expect("UTF-8 tempdir");
-    let latin1_dir = tmp.path().join(OsStr::from_bytes(b"dir\xe9"));
+    let tmp = neomacs_test_env::TestScratchDir::new("image-catalog-latin1").expect("scratch dir");
+    let dir_str = tmp.path().to_str().expect("UTF-8 scratch dir");
+    let latin1_dir_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"dir\xe9")).expect("rel dir");
+    let latin1_dir = tmp.path().join(latin1_dir_rel);
     std::fs::create_dir(&latin1_dir).expect("create Latin-1 dir");
     let fixture = neomacs_infra::workspace_root().join("test/data/image/blank-100x200.png");
-    let latin1_png = latin1_dir.join(OsStr::from_bytes(b"caf\xe9.png"));
+    let latin1_png_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"caf\xe9.png"))
+            .expect("rel png");
+    let latin1_png = latin1_dir.join(latin1_png_rel);
     std::fs::copy(&fixture, &latin1_png).expect("copy fixture PNG");
 
     let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();

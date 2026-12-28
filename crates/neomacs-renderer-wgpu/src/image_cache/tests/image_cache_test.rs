@@ -3232,13 +3232,18 @@ fn probe_and_decode_handle_non_utf8_unix_file_paths_and_svg_base_path() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    let latin1_dir = dir.path().join(OsStr::from_bytes(b"dir\xe9"));
+    let dir = neomacs_test_env::TestScratchDir::new("image-non-utf8").expect("scratch dir");
+    let latin1_dir_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"dir\xe9")).expect("rel dir");
+    let latin1_dir = dir.path().join(latin1_dir_rel);
     std::fs::create_dir(&latin1_dir).expect("create non-UTF-8 directory");
     let fixture_bytes =
         std::fs::read(neomacs_infra::workspace_root().join("test/data/image/blank-100x200.png"))
             .expect("read fixture PNG");
-    let latin1_png = latin1_dir.join(OsStr::from_bytes(b"caf\xe9.png"));
+    let latin1_png_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"caf\xe9.png"))
+            .expect("rel png");
+    let latin1_png = latin1_dir.join(latin1_png_rel);
     std::fs::write(&latin1_png, &fixture_bytes).expect("write non-UTF-8 PNG");
     assert!(
         latin1_png.to_str().is_none(),

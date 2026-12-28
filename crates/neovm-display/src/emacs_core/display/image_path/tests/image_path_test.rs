@@ -247,9 +247,11 @@ fn encode_image_file_plan_respects_file_name_coding_system_and_unibyte_bytes() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let tmp = tempdir().unwrap();
-    let dir_str = tmp.path().to_str().expect("UTF-8 tempdir");
-    let latin1_file = tmp.path().join(OsStr::from_bytes(b"caf\xe9.png"));
+    let tmp = neomacs_test_env::TestScratchDir::new("image-path-coding").unwrap();
+    let dir_str = tmp.path().to_str().expect("UTF-8 scratch dir");
+    let latin1_file_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"caf\xe9.png")).unwrap();
+    let latin1_file = tmp.path().join(latin1_file_rel);
     fs::write(&latin1_file, b"\x89PNG").unwrap();
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
@@ -294,26 +296,38 @@ fn encode_image_file_plan_searches_dynamic_data_dir_x_bitmap_home_and_quoted_pre
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let tmp = tempdir().unwrap();
-    let dir_str = tmp.path().to_str().expect("UTF-8 tempdir");
+    let tmp = neomacs_test_env::TestScratchDir::new("image-path-search").unwrap();
+    let dir_str = tmp.path().to_str().expect("UTF-8 scratch dir");
 
     // 1. Dynamic x-bitmap-file-path directory with Latin-1 byte.
-    let x_dir = tmp.path().join(OsStr::from_bytes(b"xdir\xe9"));
+    let x_dir_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"xdir\xe9")).unwrap();
+    let x_dir = tmp.path().join(x_dir_rel);
     fs::create_dir(&x_dir).unwrap();
-    let x_file = x_dir.join(OsStr::from_bytes(b"rel\xe9.png"));
+    let x_file_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"rel\xe9.png")).unwrap();
+    let x_file = x_dir.join(x_file_rel);
     fs::write(&x_file, b"\x89PNG").unwrap();
 
     // 2. Dynamic data-directory/images with Latin-1 byte.
-    let data_dir = tmp.path().join(OsStr::from_bytes(b"data\xe9"));
+    let data_dir_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"data\xe9")).unwrap();
+    let data_dir = tmp.path().join(data_dir_rel);
     let data_images = data_dir.join("images");
     fs::create_dir_all(&data_images).unwrap();
-    let data_file = data_images.join(OsStr::from_bytes(b"splash\xe9.png"));
+    let data_file_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"splash\xe9.png")).unwrap();
+    let data_file = data_images.join(data_file_rel);
     fs::write(&data_file, b"\x89PNG").unwrap();
 
     // 3. Dynamic HOME in process-environment with Latin-1 byte.
-    let home_dir = tmp.path().join(OsStr::from_bytes(b"home\xe9"));
+    let home_dir_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"home\xe9")).unwrap();
+    let home_dir = tmp.path().join(home_dir_rel);
     fs::create_dir(&home_dir).unwrap();
-    let home_file = home_dir.join(OsStr::from_bytes(b"pic\xe9.png"));
+    let home_file_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"pic\xe9.png")).unwrap();
+    let home_file = home_dir.join(home_file_rel);
     fs::write(&home_file, b"\x89PNG").unwrap();
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
@@ -435,9 +449,11 @@ fn capture_image_path_environment_for_buffer_reads_each_buffers_default_director
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let dir_a = tempdir().unwrap();
-    let dir_b = tempdir().unwrap();
-    let file_a = dir_a.path().join(OsStr::from_bytes(b"icon\xe9.png"));
+    let dir_a = neomacs_test_env::TestScratchDir::new("image-path-buf-a").unwrap();
+    let dir_b = neomacs_test_env::TestScratchDir::new("image-path-buf-b").unwrap();
+    let file_a_rel =
+        ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"icon\xe9.png")).unwrap();
+    let file_a = dir_a.path().join(file_a_rel);
     let file_b = dir_b.path().join("icon\u{00e9}.png");
     fs::write(&file_a, b"\x89PNG").unwrap();
     fs::write(&file_b, b"\x89PNG").unwrap();
