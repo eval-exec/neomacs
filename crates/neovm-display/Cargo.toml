@@ -70,6 +70,7 @@ neovm-value = { path = "../neovm-value", default-features = false, features = ["
 # fixtures) through lower-crate rows.
 neovm-eval = { path = "../neovm-eval", default-features = false, features = ["test-support", "redisplay-test-policy"] }
 # Display unit tests use GNU oracle and tempfile fixtures directly.
+neomacs-test-env.workspace = true
 tempfile.workspace = true
 libc.workspace = true
 malachite.workspace = true

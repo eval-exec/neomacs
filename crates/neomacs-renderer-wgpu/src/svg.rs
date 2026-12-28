@@ -826,6 +826,15 @@ fn strip_and_validate_non_unix_base_uri(raw: &str) -> Option<(&str, bool)> {
     Some((stripped, trailing))
 }
 
+fn canonicalize_base_directory(path: PathBuf, trailing_sep: bool) -> Option<PathBuf> {
+    let directory = if path.is_dir() || trailing_sep {
+        path
+    } else {
+        path.parent()?.to_path_buf()
+    };
+    directory.canonicalize().ok()
+}
+
 fn explicit_base_path(raw: &Path) -> Option<PathBuf> {
     #[cfg(unix)]
     let (path, trailing_sep) = {
@@ -849,24 +858,14 @@ fn explicit_base_path(raw: &Path) -> Option<PathBuf> {
         let (stripped, trailing) = strip_and_validate_non_unix_base_uri(&s)?;
         (PathBuf::from(stripped), trailing)
     };
-    let directory = if path.is_dir() || trailing_sep {
-        path
-    } else {
-        path.parent()?.to_path_buf()
-    };
-    directory.canonicalize().ok()
+    canonicalize_base_directory(path, trailing_sep)
 }
 
 fn explicit_base_directory(uri: &str) -> Option<PathBuf> {
     // Network base URIs are never fetched. `file://` and ordinary local paths
     // are the filesystem forms GNU packages use here.
     let path = PathBuf::from(uri.strip_prefix("file://").unwrap_or(uri));
-    let directory = if path.is_dir() || uri.ends_with(['/', '\\']) {
-        path
-    } else {
-        path.parent()?.to_path_buf()
-    };
-    directory.canonicalize().ok()
+    canonicalize_base_directory(path, uri.ends_with(['/', '\\']))
 }
 
 fn resolve_relative_raster(href: &str, base_directory: Option<&Path>) -> Option<usvg::ImageKind> {

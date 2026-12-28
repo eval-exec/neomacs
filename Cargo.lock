@@ -4444,6 +4444,7 @@ dependencies = [
  "libc",
  "malachite",
  "neomacs-display-protocol",
+ "neomacs-test-env",
  "neomacs-video-model",
  "neovm-edit",
  "neovm-eval",
