@@ -491,6 +491,7 @@ mod when;
 mod when_unless_comprehensive;
 mod where_is_nil_parity;
 mod r#while;
+mod window_calls_into_lisp;
 mod window_live_geometry;
 mod window_operations_comprehensive;
 mod window_recenter_scroll_margin;

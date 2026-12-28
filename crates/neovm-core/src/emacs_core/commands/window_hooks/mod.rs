@@ -230,6 +230,103 @@ enum SavedWindowBufferRestoration {
     FindSubstitute,
 }
 
+/// A restored window whose saved buffer was killed
+/// (`Fset_window_configuration`, `src/window.c:7939-7997`).  It records what
+/// the configuration saved, because the restore overwrites the leaf.
+#[derive(Clone, Copy, Debug)]
+struct KilledBufferWindow {
+    window: neovm_edit::emacs_core::display_metrics::WindowId,
+    saved_buffer: crate::buffer::BufferId,
+    saved_start: LispCharPos1,
+    saved_point: LispCharPos1,
+    saved_dedicated: Value,
+    shows: KilledBufferWindowShows,
+}
+
+/// What a [`KilledBufferWindow`] shows after the restore.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum KilledBufferWindowShows {
+    /// The window was live with a live buffer, and keeps it
+    /// (`src/window.c:7939-7962`).
+    ItsLiveBuffer,
+    /// The window gets `other_buffer_safely`'s buffer
+    /// (`src/window.c:7964-7997`).
+    Substitute,
+}
+
+impl KilledBufferWindow {
+    /// GNU's entry for a function value of
+    /// `window-restore-killed-buffer-windows`: WINDOW, the killed BUFFER, the
+    /// saved start and point (`marker-last-position`), the saved dedication,
+    /// and t when the window kept its own buffer (`src/window.c:7956-7962,
+    /// 7979-7987`).
+    fn entry(&self) -> Value {
+        Value::list(vec![
+            Value::make_window(self.window.0),
+            Value::make_buffer(self.saved_buffer),
+            Value::fixnum(self.saved_start.as_i64()),
+            Value::fixnum(self.saved_point.as_i64()),
+            self.saved_dedicated,
+            Value::bool_val(self.shows == KilledBufferWindowShows::ItsLiveBuffer),
+        ])
+    }
+}
+
+/// `window-restore-killed-buffer-windows`, tested in the order
+/// `Fset_window_configuration` tests it (`src/window.c:7956-7994`):
+/// `FUNCTIONP` first, so an fbound symbol such as `delete` names a function
+/// here, not the deletion policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum KilledBufferWindowPolicy {
+    /// A function: report every killed-buffer window to it, delete none.
+    Report,
+    /// `delete`: try to delete every window that got a substitute.
+    DeleteAll,
+    /// nil or `dedicated`: try to delete such a window if it was dedicated.
+    DeleteDedicated,
+    /// Anything else: keep the windows.
+    Keep,
+}
+
+impl KilledBufferWindowPolicy {
+    fn read(eval: &crate::emacs_core::eval::Context) -> Self {
+        let value = eval.visible_variable_value_or_nil("window-restore-killed-buffer-windows");
+        if neovm_eval::emacs_core::builtins::types::value_is_function(eval, value) {
+            Self::Report
+        } else if value.is_nil() || value.as_bare_symbol_name() == Some("dedicated") {
+            Self::DeleteDedicated
+        } else if value.as_bare_symbol_name() == Some("delete") {
+            Self::DeleteAll
+        } else {
+            Self::Keep
+        }
+    }
+
+    /// Whether a window that got a substitute is a deletion candidate.
+    fn deletes(self, saved_dedicated: bool) -> bool {
+        match self {
+            Self::DeleteAll => true,
+            Self::DeleteDedicated => saved_dedicated,
+            Self::Report | Self::Keep => false,
+        }
+    }
+}
+
+/// What restoring the saved leaves does to their buffers, in the snapshot's
+/// walk order.
+#[derive(Debug, Default)]
+struct SavedWindowRestorePlan {
+    /// A window that gets its live saved buffer while it showed another, or
+    /// no, buffer.  GNU drops that buffer from the window's histories
+    /// (`src/window.c:7921-7924`).
+    installs: Vec<(
+        neovm_edit::emacs_core::display_metrics::WindowId,
+        crate::buffer::BufferId,
+    )>,
+    /// The windows whose saved buffer was killed.
+    killed: Vec<KilledBufferWindow>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct CurrentWindowBuffer {
     buffer_id: crate::buffer::BufferId,
@@ -405,10 +502,12 @@ fn apply_saved_window_buffer_restoration(
         CurrentWindowBuffer,
     >,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-) {
+) -> SavedWindowRestorePlan {
+    let mut plan = SavedWindowRestorePlan::default();
     tree.for_each_leaf_mut(|window| {
-        apply_saved_leaf_buffer_restoration(window, current_buffers, buffers);
+        apply_saved_leaf_buffer_restoration(window, current_buffers, buffers, &mut plan);
     });
+    plan
 }
 
 fn apply_saved_leaf_buffer_restoration(
@@ -418,6 +517,7 @@ fn apply_saved_leaf_buffer_restoration(
         CurrentWindowBuffer,
     >,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    plan: &mut SavedWindowRestorePlan,
 ) {
     match window {
         crate::window::Window::Leaf {
@@ -427,6 +527,7 @@ fn apply_saved_leaf_buffer_restoration(
             position_markers,
             point,
             old_point,
+            dedicated,
             ..
         } => {
             let restoration = if buffers.get(*buffer_id).is_some() {
@@ -440,30 +541,51 @@ fn apply_saved_leaf_buffer_restoration(
                 SavedWindowBufferRestoration::FindSubstitute
             };
 
+            // Read before the restore below overwrites the leaf.
+            let substituted = KilledBufferWindow {
+                window: *id,
+                saved_buffer: *buffer_id,
+                saved_start: *window_start,
+                saved_point: *point,
+                saved_dedicated: *dedicated,
+                shows: KilledBufferWindowShows::Substitute,
+            };
             match restoration {
-                SavedWindowBufferRestoration::RestoreSaved => {}
+                SavedWindowBufferRestoration::RestoreSaved => {
+                    if current_buffers.get(id).map(|current| current.buffer_id) != Some(*buffer_id)
+                    {
+                        plan.installs.push((*id, *buffer_id));
+                    }
+                }
                 SavedWindowBufferRestoration::KeepReusedWindow {
                     buffer_id: current_buffer_id,
                     point: current_point,
                 } => {
+                    let kept = KilledBufferWindow {
+                        shows: KilledBufferWindowShows::ItsLiveBuffer,
+                        ..substituted
+                    };
                     *buffer_id = current_buffer_id;
                     *window_start = LispCharPos1::ONE;
                     *point = current_point;
                     *old_point = current_point;
                     *position_markers = crate::emacs_core::eval::data::window_state::WindowPositionMarkerState::Detached;
                     crate::window::window_markers::attach_window_position_markers(buffers, window);
+                    plan.killed.push(kept);
                 }
-                SavedWindowBufferRestoration::FindSubstitute => {}
+                SavedWindowBufferRestoration::FindSubstitute => plan.killed.push(substituted),
             }
         }
         crate::window::Window::Internal { .. } => {}
     }
 }
 
+/// Give every saved leaf the buffer GNU restores into it, and return what
+/// that did to each leaf's buffer.
 fn prepare_saved_window_buffer_restoration(
     eval: &mut crate::emacs_core::eval::Context,
     snapshot: &mut WindowConfigurationSnapshot,
-) {
+) -> SavedWindowRestorePlan {
     let globally_selected_window = eval
         .frame_manager()
         .selected_frame()
@@ -507,7 +629,7 @@ fn prepare_saved_window_buffer_restoration(
         })
         .unwrap_or_default();
     let mut buffer_view = eval.buffer_manager_view_mut();
-    apply_saved_window_buffer_restoration(&mut snapshot.tree, &current_buffers, &mut buffer_view);
+    apply_saved_window_buffer_restoration(&mut snapshot.tree, &current_buffers, &mut buffer_view)
 }
 
 fn collect_leaf_buffer_ids(
@@ -540,9 +662,14 @@ fn merge_live_window_histories(
     });
 }
 
-fn prepare_reused_window_histories(
+/// GNU's pre-loop in `Fset_window_configuration` (`src/window.c:7754-7769`):
+/// before it touches the tree, record the outgoing buffer of every live
+/// window that the restore gives another live, non-minibuffer buffer, by
+/// `calln (Qrecord_window_buffer, window)`.  That Lisp may change the live
+/// windows, so the restore reads them only afterwards.
+fn record_reused_window_buffers(
     eval: &mut crate::emacs_core::eval::Context,
-    snapshot: &mut WindowConfigurationSnapshot,
+    snapshot: &WindowConfigurationSnapshot,
 ) -> Result<(), Flow> {
     let mut saved_buffers = HashMap::new();
     collect_leaf_buffer_ids(&snapshot.tree, &mut saved_buffers);
@@ -590,6 +717,11 @@ fn prepare_reused_window_histories(
                     };
                     if outgoing.buffer_id != saved_buffer_id
                         && eval.edit.buffers.get(saved_buffer_id).is_some()
+                        && eval
+                            .edit
+                            .buffers
+                            .pooled_minibuffer(saved_buffer_id)
+                            .is_none()
                     {
                         Some(ReusedWindowHistoryTransition::RecordOutgoingBuffer {
                             outgoing,
@@ -610,6 +742,16 @@ fn prepare_reused_window_histories(
                 outgoing,
                 incoming_buffer_id,
             } => {
+                // Through the function cell, so advice and redefinitions
+                // take effect, as in `set-window-buffer`.
+                let record_window_buffer = neovm_value::intern::intern("record-window-buffer");
+                if eval.should_invoke_preloaded_lisp(record_window_buffer) {
+                    eval.apply(
+                        Value::from_sym_id(record_window_buffer),
+                        vec![Value::make_window(outgoing.window_id.0)],
+                    )?;
+                    continue;
+                }
                 let run_buffer_list_hook = {
                     let (frames, buffers, minibuffers) =
                         eval.frame_manager_buffer_view_and_minibuffers_mut();
@@ -633,7 +775,15 @@ fn prepare_reused_window_histories(
             }
         }
     }
+    Ok(())
+}
 
+/// A restored live window keeps its live history: the one
+/// [`record_reused_window_buffers`] just extended, not the saved one.
+fn merge_reused_window_histories(
+    eval: &crate::emacs_core::eval::Context,
+    snapshot: &mut WindowConfigurationSnapshot,
+) {
     let live_histories = eval
         .frame_manager()
         .get(snapshot.frame_id)
@@ -652,7 +802,6 @@ fn prepare_reused_window_histories(
         })
         .unwrap_or_default();
     merge_live_window_histories(&mut snapshot.tree, &live_histories);
-    Ok(())
 }
 
 fn live_window_displays_buffer(
@@ -1194,6 +1343,50 @@ pub(crate) fn builtin_current_window_configuration(
     ))
 }
 
+/// Show SUBSTITUTE in a restored WINDOW whose saved buffer was killed, from
+/// its start, with its dedication cleared (`src/window.c:7971-7997`).
+fn show_substitute_buffer(
+    eval: &mut crate::emacs_core::eval::Context,
+    frame_id: neovm_value::display_vocab::FrameId,
+    window_id: neovm_edit::emacs_core::display_metrics::WindowId,
+    substitute: crate::buffer::BufferId,
+) {
+    let substitute_point = eval
+        .edit
+        .buffers
+        .get(substitute)
+        .map(|buffer| {
+            LispCharPos1::from_one_based_usize(buffer.point_char_pos().get().saturating_add(1))
+        })
+        .unwrap_or(LispCharPos1::ONE);
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    let Some(window) = frames
+        .get_mut(frame_id)
+        .and_then(|frame| frame.find_window_mut(window_id))
+    else {
+        return;
+    };
+    if let crate::window::Window::Leaf {
+        buffer_id,
+        window_start,
+        position_markers,
+        point,
+        old_point,
+        dedicated,
+        ..
+    } = window
+    {
+        *buffer_id = substitute;
+        *window_start = LispCharPos1::ONE;
+        *point = substitute_point;
+        *old_point = substitute_point;
+        *dedicated = Value::NIL;
+        *position_markers =
+            crate::emacs_core::eval::data::window_state::WindowPositionMarkerState::Detached;
+    }
+    crate::window::window_markers::attach_window_position_markers(&mut buffers, window);
+}
+
 pub(crate) fn builtin_set_window_configuration(
     eval: &mut crate::emacs_core::eval::Context,
     args: &[Value],
@@ -1228,19 +1421,38 @@ pub(crate) fn set_window_configuration_with_options(
     if let Some(snapshot) = snapshot {
         let selected_frame_before_restore =
             eval.frame_manager().selected_frame().map(|frame| frame.id);
-        let live_parameters = eval
-            .frame_manager()
-            .get(snapshot.frame_id)
-            .map(collect_frame_window_parameters)
-            .unwrap_or_default();
         let mut snapshot = snapshot;
         // Read the live point BEFORE anything is restored: GNU computes
         // `old_point` at the very top of `Fset_window_configuration`, from the
         // session as it stands (`src/window.c:7692-7733`).
         let live_current_buffer_point = LiveCurrentBufferPoint::read(eval, &snapshot);
+        // Then `record-window-buffer` runs for the reused windows
+        // (`src/window.c:7754-7769`).  Everything below reads the live
+        // windows after that Lisp.
+        record_reused_window_buffers(eval, &snapshot)?;
+        let live_parameters = eval
+            .frame_manager()
+            .get(snapshot.frame_id)
+            .map(collect_frame_window_parameters)
+            .unwrap_or_default();
         merge_snapshot_window_parameters(&mut snapshot, &live_parameters, symbol_mode);
-        prepare_saved_window_buffer_restoration(eval, &mut snapshot);
-        prepare_reused_window_histories(eval, &mut snapshot)?;
+        let killed_buffer_policy = KilledBufferWindowPolicy::read(eval);
+        let restore_plan = prepare_saved_window_buffer_restoration(eval, &mut snapshot);
+        merge_reused_window_histories(eval, &mut snapshot);
+        // GNU conses an entry per killed-buffer window while it walks the saved
+        // windows, so its list comes out in reverse walk order.  The list is
+        // rooted until the restore ends: Lisp runs before it is passed on.  A
+        // nonlocal exit leaves the slot to the handler's `unbind_to`, like any
+        // specpdl entry.
+        let roots = eval.save_specpdl_roots();
+        let reported_windows = eval.push_specpdl_root_slot(Value::NIL);
+        if killed_buffer_policy == KilledBufferWindowPolicy::Report {
+            let mut entries = Value::NIL;
+            for killed in &restore_plan.killed {
+                entries = Value::cons(killed.entry(), entries);
+            }
+            eval.set_specpdl_root_slot(&reported_windows, entries);
+        }
         window_configuration_redisplay::prepare(eval, &mut snapshot, options);
         // GNU fset_redisplay precedes restoring the window tree.
         eval.gnu_mark_frame_redisplay(snapshot.frame_id);
@@ -1282,126 +1494,54 @@ pub(crate) fn set_window_configuration_with_options(
             }
         }
         eval.frame_manager_mut().mark_window_topology_changed();
-        // GNU `Fset_window_configuration` (`src/window.c:7964-7997, 8049-8054`):
-        // substitutes a live buffer via `other_buffer_safely` for any restored
-        // window whose saved buffer was killed, clears its dedication, and
-        // records deletable dead windows according to
-        // `window-restore-killed-buffer-windows` for deletion after geometry
-        // reconciliation.
-        enum KilledBufferWindowPolicy {
-            DeleteAll,
-            DeleteDedicatedOnly,
-            KeepAll,
+        for &(window_id, buffer_id) in &restore_plan.installs {
+            crate::emacs_core::window_cmds::discard_buffers_from_window_history(
+                eval.frame_manager_mut(),
+                window_id,
+                &[Value::make_buffer(buffer_id)],
+            )?;
         }
-        let restore_killed_policy = {
-            let val = eval.visible_variable_value_or_nil("window-restore-killed-buffer-windows");
-            if val.is_nil() || val.as_bare_symbol_name() == Some("dedicated") {
-                KilledBufferWindowPolicy::DeleteDedicatedOnly
-            } else if val.as_bare_symbol_name() == Some("delete") {
-                KilledBufferWindowPolicy::DeleteAll
+        // GNU `Fset_window_configuration` (`src/window.c:7964-7997`): a window
+        // whose saved buffer was killed, and that was not live with a live
+        // buffer, gets `other_buffer_safely (Fcurrent_buffer ())` and loses its
+        // dedication.  The policy marks it for deletion after geometry
+        // reconciliation (8048-8054).
+        let mut deletion_candidates = Vec::new();
+        let mut substitute_exit: Option<Flow> = None;
+        let mut substitute_fallback = None;
+        for killed in restore_plan
+            .killed
+            .iter()
+            .filter(|killed| killed.shows == KilledBufferWindowShows::Substitute)
+        {
+            let substitute = if substitute_exit.is_some() {
+                // An earlier window's call exited.  GNU leaves the rest of the
+                // tree half restored; Neomacs gives these windows the live
+                // fallback too, so none is left on a dead buffer.
+                substitute_fallback
             } else {
-                KilledBufferWindowPolicy::KeepAll
-            }
-        };
-        let dead_leaf_windows: Vec<(neovm_edit::emacs_core::display_metrics::WindowId, bool)> =
-            eval.frame_manager()
-                .get(snapshot.frame_id)
-                .map(|frame| {
-                    let mini_id = frame.minibuffer_window;
-                    frame
-                        .window_list()
-                        .into_iter()
-                        .filter_map(|wid| match frame.find_window(wid) {
-                            Some(crate::window::Window::Leaf {
-                                buffer_id,
-                                dedicated,
-                                ..
-                            }) => {
-                                Some((wid, *buffer_id, mini_id != Some(wid) && !dedicated.is_nil()))
-                            }
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|(_, buffer_id, _)| eval.edit.buffers.get(*buffer_id).is_none())
-                .map(|(wid, _, was_dedicated)| (wid, was_dedicated))
-                .collect();
-        let mut deletable_dead_windows = Vec::new();
-        let mut substitute_exit = None;
-        if !dead_leaf_windows.is_empty() {
-            // GNU gives such a window `other_buffer_safely (Fcurrent_buffer ())`
-            // (window.c:7971), which always returns a live buffer.
-            let current = eval.edit.buffers.current_buffer_id();
-            let substitute = match crate::emacs_core::buffer_ops::other_buffer_safely(
-                eval,
-                current.as_slice(),
-            ) {
-                Ok(substitute) => Some(substitute),
-                // The saved tree is installed already.  GNU signals out of
-                // the middle of its restore loop; Neomacs first gives these
-                // windows a live buffer, so none is left on a dead one.
-                Err(exit) => {
-                    substitute_exit = Some(exit.flow);
-                    exit.live_fallback
+                let current = eval.edit.buffers.current_buffer_id();
+                match crate::emacs_core::buffer_ops::other_buffer_safely(eval, current.as_slice()) {
+                    Ok(substitute) => Some(substitute),
+                    Err(exit) => {
+                        substitute_fallback = exit.live_fallback;
+                        substitute_exit = Some(exit.flow);
+                        substitute_fallback
+                    }
                 }
             };
             if let Some(substitute) = substitute {
-                let substitute_point = eval
-                    .edit
-                    .buffers
-                    .get(substitute)
-                    .map(|buffer| {
-                        LispCharPos1::from_one_based_usize(
-                            buffer.point_char_pos().get().saturating_add(1),
-                        )
-                    })
-                    .unwrap_or(LispCharPos1::ONE);
-                let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-                if let Some(frame) = frames.get_mut(snapshot.frame_id) {
-                    let mini_id = frame.minibuffer_window;
-                    for (wid, was_dedicated) in dead_leaf_windows {
-                        let should_try_delete = mini_id != Some(wid)
-                            && match restore_killed_policy {
-                                KilledBufferWindowPolicy::DeleteAll => true,
-                                KilledBufferWindowPolicy::DeleteDedicatedOnly => was_dedicated,
-                                KilledBufferWindowPolicy::KeepAll => false,
-                            };
-                        if should_try_delete {
-                            deletable_dead_windows.push(wid);
-                        }
-                        if let Some(window) = frame.find_window_mut(wid) {
-                            if let crate::window::Window::Leaf {
-                                buffer_id,
-                                window_start,
-                                position_markers,
-                                point,
-                                old_point,
-                                dedicated,
-                                ..
-                            } = window
-                            {
-                                *buffer_id = substitute;
-                                *window_start = LispCharPos1::ONE;
-                                *point = substitute_point;
-                                *old_point = substitute_point;
-                                *dedicated = Value::NIL;
-                                *position_markers =
-                                    crate::emacs_core::eval::data::window_state::WindowPositionMarkerState::Detached;
-                            }
-                            crate::window::window_markers::attach_window_position_markers(
-                                &mut buffers,
-                                window,
-                            );
-                        }
-                    }
-                }
+                show_substitute_buffer(eval, snapshot.frame_id, killed.window, substitute);
+            }
+            if killed_buffer_policy.deletes(!killed.saved_dedicated.is_nil()) {
+                deletion_candidates.push(killed.window);
             }
         }
         if let Some(flow) = substitute_exit {
             return Err(flow);
         }
+        // `dead_windows` is consed in walk order and scanned from its head.
+        deletion_candidates.reverse();
         // GNU: "Arrange *not* to restore point in the buffer that was current
         // when the window configuration was saved" (`src/window.c:7978-7984`),
         // which it does after installing the saved tree and before selecting
@@ -1455,7 +1595,7 @@ pub(crate) fn set_window_configuration_with_options(
         let deletable_sym = neovm_value::intern::intern("window-deletable-p");
         let delete_window_sym = neovm_value::intern::intern("delete-window");
         if eval.should_invoke_preloaded_lisp(deletable_sym) {
-            for wid in deletable_dead_windows {
+            for wid in deletion_candidates {
                 let can_attempt = eval
                     .frame_manager()
                     .get(snapshot.frame_id)
@@ -1488,6 +1628,25 @@ pub(crate) fn set_window_configuration_with_options(
         // The restored configuration is accepted; a host that cannot apply
         // its focus redirects must not cancel the redisplay request below.
         focus_redirect_result = crate::emacs_core::frame::sync_gui_frame_focus_redirects(eval);
+
+        // Last, GNU reads the variable again and, if it names a function,
+        // calls it under `safe_calln` with the frame, the entries collected
+        // above (nil unless it was a function during the walk) and
+        // `configuration` (`src/window.c:8102-8104`).
+        let restore_function =
+            eval.visible_variable_value_or_nil("window-restore-killed-buffer-windows");
+        if neovm_eval::emacs_core::builtins::types::value_is_function(eval, restore_function) {
+            let entries = eval.specpdl_root_value(&reported_windows);
+            eval.safe_funcall(
+                restore_function,
+                vec![
+                    Value::make_frame(snapshot.frame_id.0),
+                    entries,
+                    Value::symbol("configuration"),
+                ],
+            )?;
+        }
+        eval.restore_specpdl_roots(roots);
     }
 
     // GNU `Fset_window_configuration` marks the frame for redisplay with

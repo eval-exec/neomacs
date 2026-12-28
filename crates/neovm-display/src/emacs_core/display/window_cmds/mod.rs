@@ -1895,7 +1895,11 @@ fn filtered_window_next_buffers(
         .collect())
 }
 
-fn discard_buffers_from_window_history(
+/// Drop DISCARDED_BUFFERS from WINDOW's previous and next buffers (the
+/// history half of GNU `window_discard_buffer_from_window`,
+/// `src/window.c:3401-3409` with ALL false).
+#[doc(hidden)]
+pub fn discard_buffers_from_window_history(
     frames: &mut FrameManager,
     wid: WindowId,
     discarded_buffers: &[Value],
