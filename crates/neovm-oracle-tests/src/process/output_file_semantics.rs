@@ -168,3 +168,32 @@ fn oracle_call_process_destination_handler_updates_child_directory() {
         expect![[r#""OK (t t)""#]],
     );
 }
+
+/// GNU `call_process` encodes trailing ARGUMENTS (`src/callproc.c:405-440`)
+/// before expanding DESTINATION (`src/callproc.c:463-478`), so a destination
+/// handler that mutates `coding-system-for-write` does not alter argv encoding
+/// in either `call-process` or `call-process-region`.
+#[test]
+fn oracle_call_process_encodes_args_before_destination_handlers() {
+    assert_in_directory(
+        r#"(let ((file-name-handler-alist
+                  (cons (cons "\\`magic:"
+                              (lambda (op &rest _args)
+                                (when (eq op 'expand-file-name)
+                                  (setq coding-system-for-write 'utf-8-dos)
+                                  (expand-file-name "err" base))))
+                        file-name-handler-alist)))
+             (list
+              (let ((coding-system-for-write 'utf-8-unix))
+                (with-temp-buffer
+                  (call-process "/bin/sh" nil '(t "magic:err") nil
+                                "-c" "printf '%s' \"$1\" | wc -c" "sh" "a\nb")
+                  (string-trim (buffer-string))))
+              (let ((coding-system-for-write 'utf-8-unix))
+                (with-temp-buffer
+                  (call-process-region "x" nil "/bin/sh" nil '(t "magic:err") nil
+                                       "-c" "printf '%s' \"$1\" | wc -c" "sh" "a\nb")
+                  (string-trim (buffer-string))))))"#,
+        expect![[r#""OK (\"3\" \"3\")""#]],
+    );
+}

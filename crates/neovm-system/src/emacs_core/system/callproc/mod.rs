@@ -1418,13 +1418,25 @@ fn builtin_call_process_region_impl(
         };
 
     // From here on we are inside GNU's `call_process`: PROGRAM is type-checked,
-    // DESTINATION is resolved *before* capturing `subprocess_dir`/`subprocess_env`
-    // (so a destination `expand-file-name` handler that updates `default-directory`
-    // affects the child, matching `src/callproc.c:463-498`), then the working
-    // directory is validated, the program is looked up, and the child
-    // environment and argument vector are built.  A signal from any of these
-    // leaves the DELETE above already applied, exactly as in GNU.
+    // trailing ARGUMENTS are encoded through the write coding system
+    // (`src/callproc.c:405-440`), DESTINATION is resolved *before* capturing
+    // `subprocess_dir`/`subprocess_env` (so a destination `expand-file-name`
+    // handler that updates `default-directory` affects the child, matching
+    // `src/callproc.c:463-498`), then the working directory is validated, the
+    // program is looked up, and the child environment is materialized.  A
+    // signal from any of these leaves the DELETE above already applied, exactly
+    // as in GNU.
     let program = neovm_eval::emacs_core::builtins::expect_lisp_string(&args[2])?.clone();
+    // Encode the trailing string ARGUMENTS through the write coding system
+    // before destination handlers run, matching `builtin_call_process_impl` and
+    // GNU `Fcall_process` (`src/callproc.c:405-440`).
+    let cmd_args = if args.len() > 6 {
+        let parsed = super::process::parse_lisp_string_args_strict(&args[6..])?;
+        encode_call_process_args(eval, &parsed)
+    } else {
+        Vec::new()
+    };
+
     let destination = if args.len() > 4 {
         &args[4]
     } else {
@@ -1440,16 +1452,6 @@ fn builtin_call_process_region_impl(
     // buffer borrow below.
     let subprocess_env =
         super::environment::ChildEnvironment::materialize(eval, subprocess_dir.as_deref());
-
-    // Encode the trailing string ARGUMENTS through the write coding system,
-    // exactly like the synchronous `call-process` path (GNU
-    // `Fcall_process_region` delegates argv encoding to `Fcall_process`).
-    let cmd_args = if args.len() > 6 {
-        let parsed = super::process::parse_lisp_string_args_strict(&args[6..])?;
-        encode_call_process_args(eval, &parsed)
-    } else {
-        Vec::new()
-    };
 
     // GNU does NOT pipe the region into the child. `Fcall_process_region'
     // writes it to a temp file with `create_temp_file' and hands that to
