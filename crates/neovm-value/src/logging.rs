@@ -208,6 +208,31 @@ pub struct LoggingGuard {
     _file: Option<tracing_appender::non_blocking::WorkerGuard>,
 }
 
+/// Base directory against which a relative `NEOMACS_LOG_FILE` (or legacy
+/// `NEOMACS_LOG_TO_FILE=1`) path is resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogDirectory<'a> {
+    /// Resolve relative log file paths against the process's current working
+    /// directory.
+    CurrentWorkingDir,
+    /// Resolve relative log file paths against this explicit base directory
+    /// (for example, the launch directory left behind when macOS switched to
+    /// the user's home directory).
+    Base(&'a std::path::Path),
+}
+
+impl LogDirectory<'_> {
+    /// Resolve `path` according to this directory policy. Absolute paths are
+    /// returned unchanged.
+    pub fn resolve_path(self, path: std::path::PathBuf) -> std::path::PathBuf {
+        match self {
+            Self::CurrentWorkingDir => path,
+            // Joining an absolute path yields that path unchanged.
+            Self::Base(directory) => directory.join(path),
+        }
+    }
+}
+
 type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 
 /// Initialize tracing for a binary entry point.
@@ -237,31 +262,6 @@ type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 ///   (for [`LogTarget::Stdout`] and [`LogTarget::Test`]) or silently
 ///   (for [`LogTarget::File`]).
 ///
-/// Base directory against which a relative `NEOMACS_LOG_FILE` (or legacy
-/// `NEOMACS_LOG_TO_FILE=1`) path is resolved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogDirectory<'a> {
-    /// Resolve relative log file paths against the process's current working
-    /// directory.
-    CurrentWorkingDir,
-    /// Resolve relative log file paths against this explicit base directory
-    /// (for example, the launch directory left behind when macOS switched to
-    /// the user's home directory).
-    Base(&'a std::path::Path),
-}
-
-impl LogDirectory<'_> {
-    /// Resolve `path` according to this directory policy. Absolute paths are
-    /// returned unchanged.
-    pub fn resolve_path(self, path: std::path::PathBuf) -> std::path::PathBuf {
-        match self {
-            Self::CurrentWorkingDir => path,
-            // Joining an absolute path yields that path unchanged.
-            Self::Base(directory) => directory.join(path),
-        }
-    }
-}
-
 /// Legacy: `NEOMACS_LOG_TO_FILE=1` is still accepted and is equivalent
 /// to setting `NEOMACS_LOG_FILE=neomacs-{pid}.log`. A relative name is in
 /// the current directory; see [`init_with_log_directory`] for a process
