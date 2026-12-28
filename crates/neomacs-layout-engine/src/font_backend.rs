@@ -26,6 +26,8 @@ mod linux;
 mod macos;
 #[cfg(any(target_os = "macos", windows, test))]
 mod native_asset_cache;
+#[cfg(any(windows, test))]
+mod win32_family_names;
 #[cfg(windows)]
 mod windows;
 
