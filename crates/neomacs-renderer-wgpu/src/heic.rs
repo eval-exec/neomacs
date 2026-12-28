@@ -62,8 +62,12 @@ pub(crate) fn file_extent(path: &Path) -> Option<ImageNativeExtent> {
 pub(crate) fn decode(data: &[u8]) -> Option<RgbaImage> {
     let source = image_source(data)?;
     let extent = source_extent(&source)?;
+    // Reserve the destination RGBA buffer before asking ImageIO to materialize
+    // a full-size oriented thumbnail, so oversized dimensions fail cleanly
+    // without triggering an unnecessary ImageIO allocation.
+    let pixels = allocate_rgba_buffer(extent)?;
     let image = oriented_image(&source, extent)?;
-    draw(&image, extent)
+    draw(&image, pixels)
 }
 
 fn image_source(data: &[u8]) -> Option<CFRetained<CGImageSource>> {
@@ -124,7 +128,7 @@ fn oriented_image(
     }
 }
 
-fn draw(image: &CGImage, extent: ImageNativeExtent) -> Option<RgbaImage> {
+fn allocate_rgba_buffer(extent: ImageNativeExtent) -> Option<RgbaImage> {
     let (width, height) = (
         usize::try_from(extent.width()).ok()?,
         usize::try_from(extent.height()).ok()?,
@@ -135,7 +139,15 @@ fn draw(image: &CGImage, extent: ImageNativeExtent) -> Option<RgbaImage> {
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(length).ok()?;
     bytes.resize(length, 0);
-    let mut pixels = RgbaImage::from_raw(extent.width(), extent.height(), bytes)?;
+    RgbaImage::from_raw(extent.width(), extent.height(), bytes)
+}
+
+fn draw(image: &CGImage, mut pixels: RgbaImage) -> Option<RgbaImage> {
+    let (width, height) = (
+        usize::try_from(pixels.width()).ok()?,
+        usize::try_from(pixels.height()).ok()?,
+    );
+    let bytes_per_row = width.checked_mul(4)?;
     // SAFETY: Core Graphics initializes this constant before `main`.
     let color_space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
     // SAFETY: the buffer holds `height` rows of `width * 4` bytes and outlives
@@ -146,14 +158,14 @@ fn draw(image: &CGImage, extent: ImageNativeExtent) -> Option<RgbaImage> {
             width,
             height,
             8,
-            width * 4,
+            bytes_per_row,
             Some(&color_space),
             CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0,
         )
     }?;
     let bounds = CGRect::new(
         CGPoint::new(0.0, 0.0),
-        CGSize::new(f64::from(extent.width()), f64::from(extent.height())),
+        CGSize::new(f64::from(pixels.width()), f64::from(pixels.height())),
     );
     CGContext::draw_image(Some(&context), bounds, Some(image));
     drop(context);
