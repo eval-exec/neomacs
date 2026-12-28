@@ -386,7 +386,7 @@ pub(crate) fn run(
 enum PreparedLayout {
     MacOsTile {
         spec: MacOsTileSpec,
-        backdrop: resvg::usvg::Tree,
+        backdrop: Box<resvg::usvg::Tree>,
     },
     FullBleed,
 }
@@ -404,7 +404,10 @@ impl PreparedLayout {
                 .map_err(|err| {
                     format!("internal macOS icon backdrop SVG failed to parse: {err}")
                 })?;
-                Ok(Self::MacOsTile { spec, backdrop })
+                Ok(Self::MacOsTile {
+                    spec,
+                    backdrop: Box::new(backdrop),
+                })
             }
             IconLayout::FullBleed => Ok(Self::FullBleed),
         }
@@ -413,7 +416,7 @@ impl PreparedLayout {
     fn render_png(&self, emblem: &resvg::usvg::Tree, size: u32, out: &Path) -> Result<()> {
         match self {
             Self::MacOsTile { spec, backdrop } => {
-                render_macos_tile_png(backdrop, emblem, spec, size, out)
+                render_macos_tile_png(backdrop.as_ref(), emblem, spec, size, out)
             }
             Self::FullBleed => render_full_bleed_png(emblem, size, out),
         }

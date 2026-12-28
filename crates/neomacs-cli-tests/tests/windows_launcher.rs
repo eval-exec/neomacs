@@ -25,6 +25,7 @@ fn launcher_is_gui_and_editor_remains_console() {
 }
 
 #[test]
+#[cfg(target_env = "msvc")]
 fn launcher_and_editor_embed_windows_icon_resource() {
     use windows_sys::Win32::UI::Shell::ExtractIconExW;
 
@@ -49,6 +50,13 @@ fn launcher_and_editor_embed_windows_icon_resource() {
                 0,
             )
         };
+        assert_ne!(
+            count,
+            u32::MAX,
+            "ExtractIconExW failed while inspecting {}: {}",
+            binary.display(),
+            std::io::Error::last_os_error()
+        );
         assert!(
             count >= 1,
             "{} must embed at least one Win32 icon group resource (found {count})",

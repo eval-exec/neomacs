@@ -624,7 +624,6 @@ pub(crate) struct GuiFrameNativeWindowState {
     /// Must stay declared BEFORE `window` and `surface` so Rust drops this
     /// RAII guard and clears the Win32 Shell property store before `DestroyWindow`.
     #[cfg(target_os = "windows")]
-    #[allow(dead_code)]
     pub(super) windows_taskbar_identity:
         Option<crate::window_identity::WindowsTaskbarIdentityGuard>,
     pub window: Arc<dyn Window>,
@@ -4263,6 +4262,24 @@ impl GuiFrameWindowManager {
                 } => (None, applied_geometry_hints),
             };
             let winit_id = native.window.id();
+            #[cfg(target_os = "windows")]
+            {
+                let reused_guard = match &mut window_state.lifecycle {
+                    FrameLifecycle::Active {
+                        native: existing, ..
+                    } if existing.window.id() == winit_id => {
+                        existing.windows_taskbar_identity.take()
+                    }
+                    _ => None,
+                };
+                if native.windows_taskbar_identity.is_none() {
+                    native.windows_taskbar_identity = reused_guard.or_else(|| {
+                        crate::window_identity::WindowsTaskbarIdentityGuard::apply_to_window(
+                            native.window.as_ref(),
+                        )
+                    });
+                }
+            }
             let os_focused = native.window.has_focus();
             let surface_state = native.surface_state();
             self.primary_winit_id = Some(winit_id);

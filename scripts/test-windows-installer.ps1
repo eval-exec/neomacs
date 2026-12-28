@@ -390,7 +390,7 @@ public static class ShortcutAppIdReader {
         public uint pid;
     }
 
-    [StructLayout(LayoutKind.Explicit)]
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
     private struct PROPVARIANT {
         [FieldOffset(0)] public ushort vt;
         [FieldOffset(8)] public IntPtr pwszVal;
@@ -400,10 +400,15 @@ public static class ShortcutAppIdReader {
     [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IPropertyStore {
+        [PreserveSig]
         int GetCount(out uint cProps);
+        [PreserveSig]
         int GetAt(uint iProp, out PROPERTYKEY pkey);
+        [PreserveSig]
         int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        [PreserveSig]
         int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        [PreserveSig]
         int Commit();
     }
 
@@ -421,7 +426,8 @@ public static class ShortcutAppIdReader {
 
     public static string ReadAppUserModelId(string shortcutPath) {
         Guid iid = typeof(IPropertyStore).GUID;
-        int hr = SHGetPropertyStoreFromParsingName(shortcutPath, IntPtr.Zero, 0, ref iid, out IPropertyStore store);
+        IPropertyStore store;
+        int hr = SHGetPropertyStoreFromParsingName(shortcutPath, IntPtr.Zero, 0, ref iid, out store);
         Marshal.ThrowExceptionForHR(hr);
         try {
             PROPERTYKEY key = new PROPERTYKEY {

@@ -283,11 +283,11 @@ impl RenderApp {
                     .take()
                     .unwrap_or_default(),
                 content_insets: Default::default(),
+                // `populate_primary_native` preserves the existing guard across
+                // GPU recovery when reusing the same HWND, or applies a fresh
+                // guard for a newly realized window.
                 #[cfg(target_os = "windows")]
-                windows_taskbar_identity:
-                    crate::window_identity::WindowsTaskbarIdentityGuard::apply_to_window(
-                        window.as_ref(),
-                    ),
+                windows_taskbar_identity: None,
                 window,
                 surface,
                 surface_generation: super::frame_windows::next_surface_generation(),
