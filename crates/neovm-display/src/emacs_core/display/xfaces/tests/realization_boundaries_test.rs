@@ -1046,3 +1046,28 @@ fn reentrant_in_place_default_color_mutation_in_callback_rejects_stale_default()
             .with_terminal(neomacs_display_protocol::TerminalColor::Indexed(2))
     );
 }
+
+#[test]
+fn lface_snapshot_handles_exponential_shared_dag_in_linear_time() {
+    let mut context = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    // A 30-level shared DAG has 2^30 (~1 billion) tree paths but only 31 cons
+    // cells. Deduplicating visited nodes must snapshot it instantaneously.
+    let dag = context
+        .eval_str(
+            r#"(let ((x (cons 1 nil)) (i 0))
+                 (while (< i 30)
+                   (setq x (cons x x) i (1+ i)))
+                 x)"#,
+        )
+        .expect("build 30-level shared DAG");
+    let mut builder = super::LfaceSnapshotBuilder::new();
+    let first = builder.capture(dag, 0);
+    let mut builder2 = super::LfaceSnapshotBuilder::new();
+    let second = builder2.capture(dag, 0);
+    assert_eq!(first, second);
+    assert!(
+        builder.remaining_nodes > super::LfaceSnapshotBuilder::MAX_NODES - 100,
+        "shared DAG must consume O(unique nodes), remaining={}",
+        builder.remaining_nodes
+    );
+}

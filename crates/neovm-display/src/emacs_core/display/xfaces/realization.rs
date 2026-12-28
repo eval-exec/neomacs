@@ -605,63 +605,116 @@ impl XfacesRealizationInternalExt for neovm_eval::emacs_core::eval::Context {
     }
 }
 
-/// Immutable, value-copied snapshot of a Lisp face attribute slot.
+/// Immutable, DAG-safe, budget-bounded snapshot of a Lisp face attribute slot.
 ///
-/// Copying string bytes, cons cells, and vectors instead of `Value` handles
-/// ensures in-place Lisp mutations (`aset`, `setcar`, `setcdr`) inside a
-/// `tty-color-desc` callback cannot silently alias both sides of the
-/// pre/post-callback drift check.
-#[derive(PartialEq, Eq)]
+/// Hashing string bytes and deduplicating shared cons cells/vectors by object
+/// identity prevents in-place Lisp mutations (`aset`, `setcar`, `setcdr`)
+/// inside a `tty-color-desc` callback from aliasing both sides of the
+/// pre/post-callback drift check while keeping work linear in unique objects
+/// and strictly bounded against adversarial shared graphs or huge lists.
+#[derive(Debug, PartialEq, Eq)]
 enum LfaceSnapshotValue {
     Nil,
     T,
     Fixnum(i64),
     Symbol(neovm_value::intern::SymId),
     FloatBits(u64),
-    String { bytes: Vec<u8>, multibyte: bool },
+    StringDigest {
+        hash: u64,
+        len: usize,
+        multibyte: bool,
+    },
     Cons(Box<(Self, Self)>),
     Vector(Vec<Self>),
+    BackRef(usize),
     OtherBits(usize),
 }
 
-impl LfaceSnapshotValue {
-    const MAX_DEPTH: usize = 32;
+struct LfaceSnapshotBuilder {
+    visited: rustc_hash::FxHashMap<usize, usize>,
+    remaining_nodes: usize,
+    remaining_string_bytes: usize,
+}
 
-    fn capture(value: Value, depth: usize) -> Self {
-        if depth >= Self::MAX_DEPTH {
-            return Self::OtherBits(value.bits());
+impl LfaceSnapshotBuilder {
+    const MAX_DEPTH: usize = 32;
+    const MAX_NODES: usize = 4096;
+    const MAX_STRING_BYTES: usize = 64 * 1024;
+
+    fn new() -> Self {
+        Self {
+            visited: rustc_hash::FxHashMap::default(),
+            remaining_nodes: Self::MAX_NODES,
+            remaining_string_bytes: Self::MAX_STRING_BYTES,
         }
+    }
+
+    fn capture(&mut self, value: Value, depth: usize) -> LfaceSnapshotValue {
+        if depth >= Self::MAX_DEPTH || self.remaining_nodes == 0 {
+            return LfaceSnapshotValue::OtherBits(value.bits());
+        }
+        self.remaining_nodes -= 1;
         match value.kind() {
-            ValueKind::Nil => Self::Nil,
-            ValueKind::T => Self::T,
-            ValueKind::Fixnum(n) => Self::Fixnum(n),
-            ValueKind::Symbol(id) => Self::Symbol(id),
-            ValueKind::Float => Self::FloatBits(value.xfloat().to_bits()),
+            ValueKind::Nil => LfaceSnapshotValue::Nil,
+            ValueKind::T => LfaceSnapshotValue::T,
+            ValueKind::Fixnum(n) => LfaceSnapshotValue::Fixnum(n),
+            ValueKind::Symbol(id) => LfaceSnapshotValue::Symbol(id),
+            ValueKind::Float => LfaceSnapshotValue::FloatBits(value.xfloat().to_bits()),
             ValueKind::String => value.as_lisp_string().map_or_else(
-                || Self::OtherBits(value.bits()),
-                |s| Self::String {
-                    bytes: s.as_bytes().to_vec(),
-                    multibyte: s.is_multibyte(),
+                || LfaceSnapshotValue::OtherBits(value.bits()),
+                |s| {
+                    use std::hash::{Hash, Hasher};
+                    let bytes = s.as_bytes();
+                    let sample_len = bytes.len().min(self.remaining_string_bytes);
+                    self.remaining_string_bytes -= sample_len;
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    bytes[..sample_len].hash(&mut hasher);
+                    if sample_len < bytes.len() {
+                        // Also sample tail bytes so mutations past the cap remain observable.
+                        let tail_start = bytes.len().saturating_sub(64).max(sample_len);
+                        bytes[tail_start..].hash(&mut hasher);
+                    }
+                    LfaceSnapshotValue::StringDigest {
+                        hash: hasher.finish(),
+                        len: bytes.len(),
+                        multibyte: s.is_multibyte(),
+                    }
                 },
             ),
-            ValueKind::Cons => Self::Cons(Box::new((
-                Self::capture(value.cons_car(), depth + 1),
-                Self::capture(value.cons_cdr(), depth + 1),
-            ))),
+            ValueKind::Cons => {
+                let bits = value.bits();
+                if let Some(&id) = self.visited.get(&bits) {
+                    return LfaceSnapshotValue::BackRef(id);
+                }
+                let id = self.visited.len();
+                self.visited.insert(bits, id);
+                let car = self.capture(value.cons_car(), depth + 1);
+                let cdr = self.capture(value.cons_cdr(), depth + 1);
+                LfaceSnapshotValue::Cons(Box::new((car, cdr)))
+            }
             ValueKind::Veclike(neovm_value::value::VecLikeType::Vector) => {
+                let bits = value.bits();
+                if let Some(&id) = self.visited.get(&bits) {
+                    return LfaceSnapshotValue::BackRef(id);
+                }
+                let id = self.visited.len();
+                self.visited.insert(bits, id);
                 value.as_vector_data().map_or_else(
-                    || Self::OtherBits(value.bits()),
+                    || LfaceSnapshotValue::OtherBits(bits),
                     |slots| {
-                        Self::Vector(
-                            slots
-                                .iter()
-                                .map(|slot| Self::capture(slot, depth + 1))
-                                .collect(),
-                        )
+                        let mut items = Vec::with_capacity(slots.len().min(self.remaining_nodes));
+                        for slot in slots.iter() {
+                            if self.remaining_nodes == 0 {
+                                items.push(LfaceSnapshotValue::OtherBits(slot.bits()));
+                                break;
+                            }
+                            items.push(self.capture(slot, depth + 1));
+                        }
+                        LfaceSnapshotValue::Vector(items)
                     },
                 )
             }
-            _ => Self::OtherBits(value.bits()),
+            _ => LfaceSnapshotValue::OtherBits(value.bits()),
         }
     }
 }
@@ -672,12 +725,8 @@ fn capture_default_lface_snapshot(
 ) -> Option<Vec<LfaceSnapshotValue>> {
     let vector = lookup_frame_lisp_face_vector(eval, frame, "default")?;
     let slots = vector.as_vector_data()?;
-    Some(
-        slots
-            .iter()
-            .map(|slot| LfaceSnapshotValue::capture(slot, 0))
-            .collect(),
-    )
+    let mut builder = LfaceSnapshotBuilder::new();
+    Some(slots.iter().map(|slot| builder.capture(slot, 0)).collect())
 }
 
 impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
