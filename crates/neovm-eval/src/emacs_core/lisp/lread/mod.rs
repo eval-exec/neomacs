@@ -1127,7 +1127,7 @@ pub(crate) fn builtin_locate_file(eval: &mut super::eval::Context, args: &[Value
 pub fn builtin_locate_file_internal(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("locate-file-internal", &args, 2)?;
     expect_max_args("locate-file-internal", &args, 4)?;
-    let filename = expect_lisp_string(&args[0])?;
+    let filename = expect_lisp_string(&args[0])?.clone();
     let path = parse_path_argument(&args[1])?;
     // GNU Emacs: SUFFIXES is optional (nil when omitted)
     let suffixes = if args.len() > 2 {
@@ -1135,8 +1135,16 @@ pub fn builtin_locate_file_internal(eval: &mut super::eval::Context, args: &[Val
     } else {
         Vec::new()
     };
+    let mut roots = crate::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+    roots.root_slice(args);
     Ok(
-        match locate_file_with_path_and_suffixes(eval, &filename, &path, &suffixes, args.get(3))? {
+        match locate_file_with_path_and_suffixes(
+            roots.context(),
+            &filename,
+            &path,
+            &suffixes,
+            args.get(3),
+        )? {
             Some(found) => Value::heap_string(found),
             None => Value::NIL,
         },

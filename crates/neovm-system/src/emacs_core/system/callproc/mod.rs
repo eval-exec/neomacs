@@ -189,6 +189,46 @@ enum SubprocessExpansionBase {
 #[derive(Clone, Debug)]
 struct ExpandedSubprocessPath(LispString);
 
+/// Subprocess destination path stages that retain a `LispString` (whose
+/// interval table may carry GC-managed `Value`s requiring specpdl roots
+/// across file-name expansion, coding conversion, and child waits).
+trait SubprocessPathName {
+    fn lisp_name(&self) -> &LispString;
+}
+
+impl SubprocessPathName for LispString {
+    fn lisp_name(&self) -> &LispString {
+        self
+    }
+}
+
+impl SubprocessPathName for ExpandedSubprocessPath {
+    fn lisp_name(&self) -> &LispString {
+        &self.0
+    }
+}
+
+impl SubprocessPathName for EncodedSubprocessPath {
+    fn lisp_name(&self) -> &LispString {
+        &self.name
+    }
+}
+
+impl<P: SubprocessPathName> DestinationSpec<P> {
+    fn root_string_properties(&self, roots: &mut super::fileio::NativeFileRoots<'_>) {
+        match &self.stdout {
+            OutputTarget::File(path) => roots.root_string_properties(path.lisp_name()),
+            OutputTarget::Buffer(BufferOutputTarget::Named(name)) => {
+                roots.root_string_properties(name);
+            }
+            OutputTarget::Discard | OutputTarget::Buffer(_) => {}
+        }
+        if let StderrTarget::File(path) = &self.stderr {
+            roots.root_string_properties(path.lisp_name());
+        }
+    }
+}
+
 impl ExpandedSubprocessPath {
     fn expand(
         eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -201,12 +241,12 @@ impl ExpandedSubprocessPath {
         };
         let file_val = Value::heap_string(raw);
         let base_val = base_lisp.map(Value::heap_string).unwrap_or(Value::NIL);
-        let roots = eval.save_specpdl_roots();
-        eval.push_specpdl_root(file_val);
-        eval.push_specpdl_root(base_val);
-        let expanded = super::fileio::builtin_expand_file_name(eval, &[file_val, base_val]);
-        eval.restore_specpdl_roots(roots);
-        let expanded = expanded?;
+        let expanded = {
+            let mut roots = super::fileio::NativeFileRoots::enter(eval);
+            roots.root_value(file_val);
+            roots.root_value(base_val);
+            super::fileio::builtin_expand_file_name(roots.context(), &[file_val, base_val])?
+        };
         let expanded = neovm_eval::emacs_core::builtins::expect_lisp_string(&expanded)?;
         let unquoted = super::fileio::lisp_string_strip_ascii_prefix(expanded, b"/:")
             .unwrap_or_else(|| expanded.clone());
@@ -218,7 +258,11 @@ impl ExpandedSubprocessPath {
         self,
         eval: &mut neovm_eval::emacs_core::eval::Context,
     ) -> Result<EncodedSubprocessPath, Flow> {
-        let path = super::fileio::encode_file_path(eval, &self.0)?;
+        let path = {
+            let mut roots = super::fileio::NativeFileRoots::enter(eval);
+            roots.root_string_properties(&self.0);
+            super::fileio::encode_file_path(roots.context(), &self.0)?
+        };
         Ok(EncodedSubprocessPath { name: self.0, path })
     }
 }
@@ -328,9 +372,12 @@ fn validate_subprocess_current_directory(
         return Ok(None);
     };
 
+    let mut roots = super::fileio::NativeFileRoots::enter(eval);
+    roots.root_string_properties(&curdir);
+
     // `dir = Funhandled_file_name_directory (curdir)`; nil => remote/handled.
     let unhandled = super::fileio::builtin_unhandled_file_name_directory_eval(
-        eval,
+        roots.context(),
         &[Value::heap_string(curdir.clone())],
     )?;
     if unhandled.is_nil() {
@@ -345,7 +392,7 @@ fn validate_subprocess_current_directory(
     // `dir = expand_and_dir_to_file (dir)` then
     // `if (! file_accessible_directory_p (encoded_dir)) report_file_error (...)`.
     let expanded = super::fileio::expand_file_name_lisp(&unhandled_lisp, None);
-    let path = super::fileio::encode_file_path(eval, &expanded)?;
+    let path = super::fileio::encode_file_path(roots.context(), &expanded)?;
     match accessible_directory_errno(&path) {
         None => Ok(Some(path)),
         Some(errno) => {
@@ -412,13 +459,15 @@ fn open_subprocess_infile(
     let Some(infile) = infile else {
         return Ok(None);
     };
-    let _ = validate_subprocess_current_directory(eval)?;
+    let mut roots = super::fileio::NativeFileRoots::enter(eval);
+    roots.root_string_properties(&infile);
+    let _ = validate_subprocess_current_directory(roots.context())?;
     let infile = ExpandedSubprocessPath::expand(
-        eval,
+        roots.context(),
         infile,
         SubprocessExpansionBase::CurrentBufferDirectory,
     )?
-    .encode(eval)?;
+    .encode(roots.context())?;
     let file = std::fs::File::open(&infile.path).map_err(|e| {
         // GNU `report_file_error ("Opening process input file", infile)`
         // (callproc.c:340): the DATA list ends with the (expanded)
@@ -568,20 +617,26 @@ impl DestinationSpec<LispString> {
         self,
         eval: &mut neovm_eval::emacs_core::eval::Context,
     ) -> Result<DestinationSpec<ExpandedSubprocessPath>, Flow> {
+        let mut roots = super::fileio::NativeFileRoots::enter(eval);
+        self.root_string_properties(&mut roots);
         let stderr = match self.stderr {
             StderrTarget::Discard => StderrTarget::Discard,
             StderrTarget::ToStdoutTarget => StderrTarget::ToStdoutTarget,
-            StderrTarget::File(raw) => StderrTarget::File(ExpandedSubprocessPath::expand(
-                eval,
-                raw,
-                SubprocessExpansionBase::Nil,
-            )?),
+            StderrTarget::File(raw) => {
+                let expanded = ExpandedSubprocessPath::expand(
+                    roots.context(),
+                    raw,
+                    SubprocessExpansionBase::Nil,
+                )?;
+                roots.root_string_properties(expanded.lisp_name());
+                StderrTarget::File(expanded)
+            }
         };
         let stdout = match self.stdout {
             OutputTarget::Discard => OutputTarget::Discard,
             OutputTarget::Buffer(buf) => OutputTarget::Buffer(buf),
             OutputTarget::File(raw) => OutputTarget::File(ExpandedSubprocessPath::expand(
-                eval,
+                roots.context(),
                 raw,
                 SubprocessExpansionBase::CurrentBufferDirectory,
             )?),
@@ -602,15 +657,21 @@ impl DestinationSpec<ExpandedSubprocessPath> {
         self,
         eval: &mut neovm_eval::emacs_core::eval::Context,
     ) -> Result<DestinationSpec<EncodedSubprocessPath>, Flow> {
+        let mut roots = super::fileio::NativeFileRoots::enter(eval);
+        self.root_string_properties(&mut roots);
         let stderr = match self.stderr {
             StderrTarget::Discard => StderrTarget::Discard,
             StderrTarget::ToStdoutTarget => StderrTarget::ToStdoutTarget,
-            StderrTarget::File(file) => StderrTarget::File(file.encode(eval)?),
+            StderrTarget::File(file) => {
+                let encoded = file.encode(roots.context())?;
+                roots.root_string_properties(encoded.lisp_name());
+                StderrTarget::File(encoded)
+            }
         };
         let stdout = match self.stdout {
             OutputTarget::Discard => OutputTarget::Discard,
             OutputTarget::Buffer(buf) => OutputTarget::Buffer(buf),
-            OutputTarget::File(file) => OutputTarget::File(file.encode(eval)?),
+            OutputTarget::File(file) => OutputTarget::File(file.encode(roots.context())?),
         };
         Ok(DestinationSpec {
             stdout,
@@ -917,19 +978,28 @@ fn run_process_command_in_state(
     cmd_args: &[LispString],
     operation_args: &[Value],
 ) -> EvalResult {
+    let mut roots = super::fileio::NativeFileRoots::enter(eval);
+    roots.root_value(*destination);
+    roots.root_string_properties(program);
+    for value in operation_args {
+        roots.root_value(*value);
+    }
     // 1. GNU `Fcall_process` (src/callproc.c:327-343): validate cwd, expand
     //    INFILE against `default-directory`, and open it *before* parsing or
     //    expanding DESTINATION.
-    let stdin_file = open_subprocess_infile(eval, infile)?;
+    let stdin_file = open_subprocess_infile(roots.context(), infile)?;
     // 2. GNU `Fcall_process` (src/callproc.c:445-481): parse and expand
     //    DESTINATION before capturing the child's working directory/environment
     //    so a destination `expand-file-name` handler that updates
     //    `default-directory` takes effect on the child.
-    let destination_spec = resolve_call_process_destination(eval, destination)?;
+    let destination_spec = resolve_call_process_destination(roots.context(), destination)?;
+    destination_spec.root_string_properties(&mut roots);
     // 3. GNU `Fcall_process` (src/callproc.c:498): validate/capture the child
     //    working directory via `get_current_directory (true)` and resolve PROGRAM.
-    let subprocess_dir = validate_subprocess_current_directory(eval)?;
-    let destination_spec = destination_spec.encode(eval)?;
+    let subprocess_dir = validate_subprocess_current_directory(roots.context())?;
+    let destination_spec = destination_spec.encode(roots.context())?;
+    destination_spec.root_string_properties(&mut roots);
+    let eval = roots.context();
     let program_os = resolve_call_process_program(eval, program)?;
     let cmd_args_os = cmd_args
         .iter()
@@ -1472,12 +1542,21 @@ fn builtin_call_process_region_impl(
     } else {
         &Value::NIL
     };
-    let destination_spec = resolve_call_process_destination(eval, destination)?;
+    let mut roots = super::fileio::NativeFileRoots::enter(eval);
+    roots.root_value(*destination);
+    roots.root_string_properties(&program);
+    for arg in args.get(5..).unwrap_or(&[]) {
+        roots.root_value(*arg);
+    }
+    let destination_spec = resolve_call_process_destination(roots.context(), destination)?;
+    destination_spec.root_string_properties(&mut roots);
     // GNU `Fcall_process_region` delegates the chdir to `Fcall_process`, so the
     // same `get_current_directory` validation applies: signal "Setting current
     // directory" for an inaccessible local `default-directory`.
-    let subprocess_dir = validate_subprocess_current_directory(eval)?;
-    let destination_spec = destination_spec.encode(eval)?;
+    let subprocess_dir = validate_subprocess_current_directory(roots.context())?;
+    let destination_spec = destination_spec.encode(roots.context())?;
+    destination_spec.root_string_properties(&mut roots);
+    let eval = roots.context();
     let program_os = resolve_call_process_program(eval, &program)?;
     // Materialize the frame-aware child environment before taking the mutable
     // buffer borrow below.

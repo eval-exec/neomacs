@@ -10,7 +10,6 @@
 use neovm_value::error::LispCondition;
 use neovm_value::tagged::value::SymbolMode;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::emacs_core::builtins::symbols::expect_symbol_id;
@@ -521,14 +520,6 @@ pub(crate) fn plan_autoload_do_load_in_state(
     Ok(AutoloadDoLoadPlan::Load { file, funname })
 }
 
-pub(crate) fn resolve_autoload_load_path(
-    vars: crate::emacs_core::eval::VariableView<'_>,
-    buf: Option<&neovm_edit::buffer::Buffer>,
-    file: &LispString,
-) -> Result<PathBuf, Flow> {
-    super::load::resolve_autoload_load_path_in_state(vars, buf, file)
-}
-
 /// After loading an autoload file, check whether the function was defined.
 /// GNU Emacs eval.c:Fautoload_do_load compares the indirect function with the
 /// original autoload using `equal`; an unchanged definition is a load failure.
@@ -600,15 +591,23 @@ fn execute_autoload_load(
     }
 
     let load_result = with_implicit_load_state(eval, |eval| {
-        let path =
-            resolve_autoload_load_path(eval.variables(), eval.edit.buffers.current_buffer(), file)?;
+        let resolved = super::load::resolve_autoload_load_file_in_context(eval, file)?;
         // GNU eval.c:Fautoload_do_load calls load_with_autoload_queue with
         // NOMESSAGE=t: autoloading is an implicit consequence of calling a
         // function, not an explicit user request to load a file.
-        eval.load_file_internal_with_options(
-            &path,
-            super::load::LoadOptions::implicit_dependency(super::load::MissingFilePolicy::Signal),
-        )
+        eval.with_load_turn(|eval, turn| {
+            super::load::load_file_with_requested_and_found_options(
+                eval,
+                turn,
+                &resolved.os_path,
+                file,
+                &resolved.found,
+                super::load::LoadOptions::implicit_dependency(
+                    super::load::MissingFilePolicy::Signal,
+                ),
+            )
+        })
+        .map_err(neovm_value::error::flow_from_eval_error)
     });
     let result = match load_result {
         Ok(_) => finish_autoload_do_load_in_state(

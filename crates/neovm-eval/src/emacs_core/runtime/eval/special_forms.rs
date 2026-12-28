@@ -2014,17 +2014,7 @@ impl Context {
             v.as_lisp_string()
                 .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
         });
-        let symbol_mode = self.symbol_mode();
-        match plan_require_in_state(
-            VariableView::new(&self.obarray, &self.owner),
-            self.edit.buffers.current_buffer(),
-            &mut self.features,
-            &*self.require_stack,
-            feature,
-            filename,
-            noerror,
-            symbol_mode,
-        ) {
+        match plan_require_in_context(self, feature, filename, noerror) {
             Err(e) => {
                 let rendered = crate::emacs_core::print::format_flow_with_eval(self, &e);
                 tracing::error!(

@@ -7,8 +7,50 @@
 //! native fns write path) do not name the core system module.  The core
 //! fileio module re-exports the names its remaining callers use.
 
+use neovm_value::heap_types::LispString;
 use neovm_value::intern::{SymId, intern, resolve_sym};
 use neovm_value::value::{Value, ValueKind};
+
+/// RAII specpdl root scope for operations that call `ENCODE_FILE` or
+/// `DECODE_FILE` (which can invoke arbitrary Lisp coding-system hooks and
+/// trigger GC).
+pub struct FileCodingRoots<'owner> {
+    eval: &'owner mut crate::emacs_core::eval::Context,
+    mark: crate::emacs_core::eval::SpecpdlRootScopeState,
+}
+
+impl<'owner> FileCodingRoots<'owner> {
+    pub fn enter(eval: &'owner mut crate::emacs_core::eval::Context) -> Self {
+        let mark = eval.save_specpdl_roots();
+        Self { eval, mark }
+    }
+
+    pub fn context(&mut self) -> &mut crate::emacs_core::eval::Context {
+        self.eval
+    }
+
+    pub fn root_value(&mut self, value: Value) {
+        self.eval.push_specpdl_root(value);
+    }
+
+    pub fn root_slice(&mut self, values: &[Value]) {
+        for value in values {
+            self.eval.push_specpdl_root(*value);
+        }
+    }
+
+    pub fn root_string_properties(&mut self, text: &LispString) {
+        neovm_value::gc_trace::GcTrace::trace_roots_with(text, &mut |value| {
+            self.eval.push_specpdl_root(value);
+        });
+    }
+}
+
+impl Drop for FileCodingRoots<'_> {
+    fn drop(&mut self) {
+        self.eval.restore_specpdl_roots(self.mark);
+    }
+}
 
 /// GNU `DECODE_FILE`: the Lisp name for the file-name BYTES the system
 /// returned. Runs Lisp when the coding system has conversion functions.

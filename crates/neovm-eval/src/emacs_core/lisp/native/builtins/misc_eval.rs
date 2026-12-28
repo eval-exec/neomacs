@@ -813,27 +813,33 @@ pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: &[Value]) -> E
     {
         return Ok(result);
     }
-    match super::load::plan_load_in_state(
-        eval.variables(),
-        eval.edit.buffers.current_buffer(),
+    let mut roots = crate::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+    roots.root_slice(args);
+    match super::load::plan_load_in_context(
+        roots.context(),
         args[0],
         args.get(1).copied(),
         args.get(3).copied(),
         args.get(4).copied(),
     )? {
         super::load::LoadPlan::Return(value) => Ok(value),
-        super::load::LoadPlan::Load { requested, found } => {
-            let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(&found);
+        super::load::LoadPlan::Load {
+            requested,
+            found,
+            path,
+        } => {
             let options = super::load::LoadOptions::from_lisp_flags(
                 args.get(1).is_some_and(|v| v.is_truthy()),
                 args.get(2).is_some_and(|v| v.is_truthy()),
             );
-            eval.with_load_turn(|eval, turn| {
-                super::load::load_file_with_requested_and_found_options(
-                    eval, turn, &path, &requested, &found, options,
-                )
-            })
-            .map_err(eval_error_to_flow)
+            roots
+                .context()
+                .with_load_turn(|eval, turn| {
+                    super::load::load_file_with_requested_and_found_options(
+                        eval, turn, &path, &requested, &found, options,
+                    )
+                })
+                .map_err(eval_error_to_flow)
         }
     }
 }
