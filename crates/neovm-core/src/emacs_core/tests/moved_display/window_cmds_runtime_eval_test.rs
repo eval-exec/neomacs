@@ -1137,6 +1137,32 @@ fn delete_frame_works() {
     assert_eq!(results[0], "OK 1");
 }
 
+/// GNU `delete_frame` (src/frame.c:2892) unshows every window of the frame, so
+/// a buffer comes back where the frame's window had it.
+#[test]
+fn delete_frame_leaves_window_positions_in_the_buffers() {
+    crate::test_utils::init_test_tracing();
+    for (selected, delete) in [
+        ("nil", "(delete-frame f2)"),
+        ("t", "(progn (select-frame f2) (delete-frame f2))"),
+    ] {
+        let results = runtime_eval_with_usable_terminal(&format!(
+            "(let ((f2 (make-frame)) (b (get-buffer-create \"seen\")))
+               (with-current-buffer b
+                 (dotimes (i 90) (insert (format \"%d\\n\" i)))
+                 (goto-char 1))
+               (let ((w (frame-selected-window f2)))
+                 (set-window-buffer w b)
+                 (set-window-start w 21)
+                 (set-window-point w 41))
+               {delete}
+               (set-window-buffer nil b)
+               (list (with-current-buffer b (point)) (window-start) (window-point)))"
+        ));
+        assert_eq!(results[0], "OK (41 21 41)", "selected: {selected}");
+    }
+}
+
 #[test]
 fn delete_frame_on_dead_frame_object_returns_nil() {
     crate::test_utils::init_test_tracing();

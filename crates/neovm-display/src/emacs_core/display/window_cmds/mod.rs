@@ -10,6 +10,7 @@
 mod frame_minibuffer;
 pub mod resize_planner;
 mod split_request;
+pub mod unshow;
 mod window_cycle;
 pub(crate) use frame_minibuffer::{
     FrameMinibuffer, hand_over_default_minibuffer_frame, register_default_minibuffer_frame,
@@ -5377,6 +5378,7 @@ pub fn builtin_delete_window_internal(
     // `delete-window` staged in `new_pixel` (`window_resize_apply`), rather
     // than laying the surviving windows out afresh.  The Lisp layer is what
     // decides which sibling absorbs the deleted window's space.
+    unshow::unshow_subtree_buffers(frames, &mut buffers, fid, wid, None);
     if frames.delete_window_with_resize(fid, wid, DeleteResize::ApplyStaged) {
         let new_selected = if deleted_global_selected {
             // GNU `Fdelete_window_internal` (`src/window.c:5810-5825`) calls
@@ -5627,10 +5629,9 @@ pub fn builtin_delete_other_windows_internal(
         }
     }
 
-    if !eval
-        .frame_manager_mut()
-        .keep_only_window_in_subtree(fid, final_keep_wid, root_wid)
-    {
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    unshow::unshow_subtree_buffers(frames, &mut buffers, fid, root_wid, Some(final_keep_wid));
+    if !frames.keep_only_window_in_subtree(fid, final_keep_wid, root_wid) {
         return Err(signal(
             "error",
             vec![Value::string(
@@ -5793,15 +5794,6 @@ pub fn record_buffer_in_state(
         Some(neovm_edit::buffer::BufferListing::DelistedForKill) | None => {}
     }
     Ok(Value::NIL)
-}
-
-fn window_displays_buffer(frames: &FrameManager, window_id: WindowId, buffer_id: BufferId) -> bool {
-    frames
-        .find_window_frame_id(window_id)
-        .and_then(|frame_id| frames.get(frame_id))
-        .and_then(|frame| frame.find_window(window_id))
-        .and_then(Window::buffer_id)
-        == Some(buffer_id)
 }
 
 /// `(select-window WINDOW &optional NORECORD)` -> WINDOW.
@@ -6262,7 +6254,7 @@ pub fn builtin_set_window_buffer(
                 vec![Value::string("Attempt to display deleted buffer")],
             ));
         }
-        let selected_fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
+        let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
         let old_state = frames
             .get(fid)
             .and_then(|f| f.find_window(wid))
@@ -6280,36 +6272,7 @@ pub fn builtin_set_window_buffer(
             return Err(signal("error", vec![Value::string("Window is deleted")]));
         };
         let mut run_buffer_list_hook = false;
-        let _ = buffers
-            .set_buffer_last_window_start(old_buffer_id, old_window_start.max(LispCharPos1::ONE));
-        let selected_buffer_id = frames
-            .get(selected_fid)
-            .and_then(|frame| frame.find_window(frame.selected_window))
-            .and_then(Window::buffer_id);
-        let old_buffer_last_selected_window = buffers
-            .get(old_buffer_id)
-            .and_then(|buffer| buffer.last_selected_window());
-        let preserve_old_buffer_point = selected_buffer_id == Some(old_buffer_id)
-            || old_buffer_last_selected_window.is_some_and(|last_selected_window| {
-                last_selected_window != wid
-                    && window_displays_buffer(frames, last_selected_window, old_buffer_id)
-            });
-        if !preserve_old_buffer_point {
-            let old_point_byte_pos = buffers
-                .get(old_buffer_id)
-                .map(|buffer| buffer.lisp_pos_to_emacs_byte_pos(old_point.max(LispCharPos1::ONE)));
-            if let Some(old_point_byte_pos) = old_point_byte_pos {
-                let _ = buffers.goto_buffer_emacs_byte_pos(old_buffer_id, old_point_byte_pos);
-            }
-        }
-        if old_buffer_id != buf_id
-            && buffers
-                .get(old_buffer_id)
-                .and_then(|buffer| buffer.last_selected_window())
-                == Some(wid)
-        {
-            let _ = buffers.set_buffer_last_selected_window(old_buffer_id, None);
-        }
+        unshow::unshow_window_buffer(frames, &mut buffers, wid);
         if old_buffer_id != buf_id {
             if needs_lisp_record_window_buffer {
                 // `record-window-buffer` already pushed the outgoing buffer and
@@ -10716,7 +10679,10 @@ pub(crate) fn delete_frame_owned(
                     .map(|frame| frame.selected_window);
                 eval.gnu_mark_selection(old_window, new_window, true);
             }
-            if !eval.frame_manager_mut().select_frame(replacement) {
+            // GNU `Fselect_window` stores the outgoing window's point first.
+            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+            remember_selected_window_point_in_state(frames, &mut buffers, fid);
+            if !frames.select_frame(replacement) {
                 return Err(signal(
                     "error",
                     vec![Value::string("Cannot select replacement frame")],
@@ -10741,7 +10707,12 @@ pub(crate) fn delete_frame_owned(
     eval.routed_host_hop(&frame_value, |eval| {
         // A focus-redirect sync defers quit as the releases below do.
         super::frame::sync_gui_frame_focus_redirects(eval)?;
-        match super::frame::delete_frame_capturing_geometry(eval.frame_manager_mut(), fid) {
+        // GNU `delete_frame` (src/frame.c:2892): `delete_all_child_windows`.
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        if let Some(root) = frames.get(fid).map(|frame| frame.tree().root_id()) {
+            unshow::unshow_subtree_buffers(frames, &mut buffers, fid, root, None);
+        }
+        match super::frame::delete_frame_capturing_geometry(frames, fid) {
             FrameDeletion::NotFound => {
                 return Err(signal("error", vec![Value::string("Cannot delete frame")]));
             }

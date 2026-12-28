@@ -197,13 +197,6 @@ struct LiveWindowHookState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum DisconnectedWindowPoint {
-    PreserveSelectedBuffer,
-    PreserveLastSelectedWindow(neovm_edit::emacs_core::display_metrics::WindowId),
-    CommitWindowPoint(LispCharPos1),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct OutgoingWindowBuffer {
     window_id: neovm_edit::emacs_core::display_metrics::WindowId,
     buffer_id: crate::buffer::BufferId,
@@ -823,45 +816,6 @@ fn merge_reused_window_histories(
     merge_live_window_histories(&mut snapshot.tree, &live_histories);
 }
 
-fn live_window_displays_buffer(
-    frames: &crate::window::FrameManager,
-    window_id: neovm_edit::emacs_core::display_metrics::WindowId,
-    buffer_id: crate::buffer::BufferId,
-) -> bool {
-    frames
-        .lookup_window(window_id)
-        .and_then(crate::window::Window::buffer_id)
-        == Some(buffer_id)
-}
-
-fn disconnected_window_point(
-    eval: &crate::emacs_core::eval::Context,
-    outgoing: OutgoingWindowBuffer,
-) -> DisconnectedWindowPoint {
-    let selected_buffer_id = eval
-        .frame_manager()
-        .selected_frame()
-        .and_then(|frame| frame.find_window(frame.selected_window))
-        .and_then(crate::window::Window::buffer_id);
-    if selected_buffer_id == Some(outgoing.buffer_id) {
-        return DisconnectedWindowPoint::PreserveSelectedBuffer;
-    }
-
-    let last_selected_window = eval
-        .edit
-        .buffers
-        .get(outgoing.buffer_id)
-        .and_then(|buffer| buffer.last_selected_window());
-    if let Some(window_id) = last_selected_window
-        && window_id != outgoing.window_id
-        && live_window_displays_buffer(&eval.frame_manager(), window_id, outgoing.buffer_id)
-    {
-        return DisconnectedWindowPoint::PreserveLastSelectedWindow(window_id);
-    }
-
-    DisconnectedWindowPoint::CommitWindowPoint(outgoing.window_point)
-}
-
 /// Disconnect every current root leaf from its buffer before restoring a
 /// saved window tree.  This is the neomacs counterpart of GNU
 /// `delete_all_child_windows` calling `unshow_buffer` for each outgoing leaf.
@@ -880,64 +834,15 @@ fn unshow_frame_root_buffers(
         );
     }
 
-    let outgoing_windows = eval
-        .frame_manager()
-        .get(frame_id)
-        .map(|frame| {
-            frame
-                .window_list()
-                .into_iter()
-                .filter_map(|window_id| match frame.find_window(window_id) {
-                    Some(crate::window::Window::Leaf {
-                        buffer_id,
-                        window_start,
-                        point,
-                        ..
-                    }) => Some(OutgoingWindowBuffer {
-                        window_id,
-                        buffer_id: *buffer_id,
-                        window_start: *window_start,
-                        window_point: *point,
-                    }),
-                    Some(crate::window::Window::Internal { .. }) | None => None,
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-
-    for outgoing in outgoing_windows {
-        let point = disconnected_window_point(eval, outgoing);
-        if let Some(buffer) = eval.edit.buffers.get_mut(outgoing.buffer_id) {
-            buffer.set_last_window_start(outgoing.window_start.max(LispCharPos1::ONE));
-        }
-
-        match point {
-            DisconnectedWindowPoint::PreserveSelectedBuffer => {}
-            DisconnectedWindowPoint::PreserveLastSelectedWindow(window_id) => {
-                debug_assert!(live_window_displays_buffer(
-                    &eval.frame_manager(),
-                    window_id,
-                    outgoing.buffer_id
-                ));
-            }
-            DisconnectedWindowPoint::CommitWindowPoint(window_point) => {
-                let byte_pos = eval.edit.buffers.get(outgoing.buffer_id).map(|buffer| {
-                    buffer.lisp_pos_to_emacs_byte_pos(window_point.max(LispCharPos1::ONE))
-                });
-                if let Some(byte_pos) = byte_pos {
-                    let _ = eval
-                        .edit
-                        .buffers
-                        .goto_buffer_emacs_byte_pos(outgoing.buffer_id, byte_pos);
-                }
-            }
-        }
-
-        if let Some(buffer) = eval.edit.buffers.get_mut(outgoing.buffer_id)
-            && buffer.last_selected_window() == Some(outgoing.window_id)
-        {
-            buffer.set_last_selected_window(None);
-        }
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    if let Some(root) = frames.get(frame_id).map(|frame| frame.tree().root_id()) {
+        crate::emacs_core::window_cmds::unshow::unshow_subtree_buffers(
+            frames,
+            &mut buffers,
+            frame_id,
+            root,
+            None,
+        );
     }
 }
 
