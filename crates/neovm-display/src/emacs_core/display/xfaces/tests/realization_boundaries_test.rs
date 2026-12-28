@@ -760,3 +760,155 @@ fn realization_miss_roots_the_source_table_through_the_frame_lease() {
     assert_eq!(first, Face::new("first-miss"));
     assert_eq!(second, Face::new("second-miss"));
 }
+
+#[test]
+fn reentrant_default_global_merge_in_color_callback_rejects_stale_default() {
+    if !crate::face::realization::enabled() {
+        return;
+    }
+    use crate::emacs_core::terminal::pure::{self, TerminalRuntimeConfig};
+    use crate::face::{BasicFace, FontWeight};
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            pure::reset_terminal_host();
+            pure::reset_terminal_runtime();
+        }
+    }
+    let mut context = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let _restore = Restore;
+    pure::reset_terminal_runtime();
+    let frame = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut context);
+    let frame_val = Value::make_frame(frame.0);
+    pure::configure_terminal_runtime(TerminalRuntimeConfig::interactive(
+        Some("xterm-256color".to_owned()),
+        neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::full_with_color_cells(
+            256,
+        ),
+    ));
+    assert!(context.frame_is_tty_face_target(frame));
+
+    context
+        .eval_str(
+            r##"(progn
+  (defvar test-reenter-armed nil)
+  (defvar test-reentered nil)
+  (fset 'tty-color-desc
+        (lambda (color &optional frame)
+          (if (and test-reenter-armed (null test-reentered) (equal color "#112233"))
+              (progn
+                (setq test-reentered t)
+                (internal-set-lisp-face-attribute 'default :weight 'bold t)
+                (internal-merge-in-global-face 'default frame)))
+          (list color 1 65535 0 0))))"##,
+        )
+        .expect("install re-entrant tty-color-desc");
+
+    // Seed a warm TTY default face with normal weight and #112233/#445566 colors.
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":foreground"),
+            Value::string("#112233"),
+            frame_val,
+        ],
+    )
+    .expect("set local default foreground");
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":background"),
+            Value::string("#445566"),
+            frame_val,
+        ],
+    )
+    .expect("set local default background");
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":weight"),
+            Value::symbol("normal"),
+            frame_val,
+        ],
+    )
+    .expect("set local default weight");
+    prepare_runtime_faces_result(&mut context, frame).expect("initial warm realization");
+    assert_eq!(
+        context
+            .frame_manager()
+            .get(frame)
+            .unwrap()
+            .face_realization
+            .basic(BasicFace::Default)
+            .and_then(|(_, realized)| realized.weight),
+        Some(FontWeight::NORMAL)
+    );
+
+    // Clear global fg/bg so the outer merge exercises the definitions-only
+    // cached-default refresh path without parameter invalidation.
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":foreground"),
+            Value::symbol("unspecified"),
+            Value::T,
+        ],
+    )
+    .expect("unset global default foreground");
+    super::builtin_internal_set_lisp_face_attribute(
+        &mut context,
+        &[
+            Value::symbol("default"),
+            Value::keyword(":background"),
+            Value::symbol("unspecified"),
+            Value::T,
+        ],
+    )
+    .expect("unset global default background");
+
+    // Arm the callback and run the outer merge.
+    context
+        .eval_str("(setq test-reenter-armed t)")
+        .expect("arm callback");
+    super::builtin_internal_merge_in_global_face(
+        &mut context,
+        &[Value::symbol("default"), frame_val],
+    )
+    .expect("outer global merge succeeds");
+    assert!(
+        context
+            .eval_str("test-reentered")
+            .expect("read reentered flag")
+            .is_truthy(),
+        "nested merge callback must have executed"
+    );
+
+    // The superseded pre-bold default snapshot must NOT be published.
+    assert!(
+        context
+            .frame_manager()
+            .get(frame)
+            .unwrap()
+            .face_realization
+            .basic(BasicFace::Default)
+            .is_none(),
+        "stale pre-bold default face must not be published after re-entrant merge"
+    );
+
+    // The next prepare refreshes and realizes the new bold default face.
+    prepare_runtime_faces_result(&mut context, frame).expect("fresh realization after re-entry");
+    assert_eq!(
+        context
+            .frame_manager()
+            .get(frame)
+            .unwrap()
+            .face_realization
+            .basic(BasicFace::Default)
+            .and_then(|(_, realized)| realized.weight),
+        Some(FontWeight::BOLD)
+    );
+}

@@ -605,6 +605,24 @@ impl XfacesRealizationInternalExt for neovm_eval::emacs_core::eval::Context {
     }
 }
 
+fn default_lface_matches_current(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+    snapshot: Value,
+) -> bool {
+    let Some(current) = lookup_frame_lisp_face_vector(eval, frame, "default") else {
+        return false;
+    };
+    let (Some(before), Some(after)) = (snapshot.as_vector_data(), current.as_vector_data()) else {
+        return false;
+    };
+    before.len() == after.len()
+        && before
+            .iter()
+            .zip(after.iter())
+            .all(|(lhs, rhs)| neovm_value::value::equal_value(&lhs, &rhs, 0))
+}
+
 impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
     fn realize_display_face_with_lookup(
         &mut self,
@@ -674,21 +692,35 @@ impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
             realized.background = map_color(self, frame, spec)?;
         }
         let current = self.face_change_count();
+        let default_superseded = matches!(lookup, RealizationLookup::Basic(BasicFace::Default))
+            && default_lface
+                .is_some_and(|snapshot| !default_lface_matches_current(self, frame, snapshot));
         if let Some(epoch) = &realization_epoch
             && let Some(owner) = self.frame_manager_mut().get_mut(frame)
             && owner.face_realization.generation_matches(current)
             && owner.face_realization.retains_epoch(epoch)
         {
-            match lookup {
-                RealizationLookup::Demand => owner
-                    .face_realization
-                    .insert(attributes.clone(), realized.clone()),
-                RealizationLookup::Basic(role) => {
-                    owner
+            if default_superseded {
+                // A re-entrant callback (for example a nested
+                // `internal-merge-in-global-face` with definitions-only
+                // invalidation) mutated `default` after the old default was
+                // retired. Refuse to publish the superseded pre-callback
+                // snapshot and force fresh realization on the next display.
+                owner.face_realization.invalidate();
+            } else {
+                match lookup {
+                    RealizationLookup::Demand => owner
                         .face_realization
-                        .insert_basic(role, attributes.clone(), realized.clone());
-                    if let Some(source) = default_lface {
-                        owner.face_realization.retain_default_lface(source);
+                        .insert(attributes.clone(), realized.clone()),
+                    RealizationLookup::Basic(role) => {
+                        owner.face_realization.insert_basic(
+                            role,
+                            attributes.clone(),
+                            realized.clone(),
+                        );
+                        if let Some(source) = default_lface {
+                            owner.face_realization.retain_default_lface(source);
+                        }
                     }
                 }
             }
