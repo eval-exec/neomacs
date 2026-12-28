@@ -6,10 +6,8 @@
 //! it drives stay in the editor layer.
 
 use crate::buffer::BufferId;
-use crate::emacs_core::buffer::{
-    expect_buffer_name_string, other_buffer_safely_in_state, run_buffer_list_update_hook,
-};
-use crate::emacs_core::buffer_ops::other_buffer_impl_in_state;
+use crate::emacs_core::buffer::{expect_buffer_name_string, run_buffer_list_update_hook};
+use crate::emacs_core::buffer_ops::{other_buffer, other_buffer_safely};
 use crate::emacs_core::error::{EvalResult, Flow, LispCondition, expect_max_args, signal};
 use crate::emacs_core::process::ProcessContextExt;
 use crate::emacs_core::value::{Value, ValueKind, VecLikeType, eq_value};
@@ -232,6 +230,42 @@ pub(crate) fn builtin_kill_buffer(
         return Ok(Value::NIL);
     }
 
+    // GNU buffer.c:2002-2025: a base buffer's indirect buffers are killed
+    // first, each by its own full `kill-buffer` (its query functions, its
+    // `kill-buffer-hook`, its window repair and its switch-away), "so
+    // nothing terrible happens if they ask questions or their hooks get
+    // errors".  One that survives stops the kill.  GNU walks the live buffer
+    // list once, in its order; rescanning it from the front finds the same
+    // children in the same order, plus any a child's hooks make, and
+    // terminates because each child found is either killed or stops the
+    // kill.  There are no grandchildren: an indirect buffer of an indirect
+    // buffer gets the root base (`make-indirect-buffer`, buffer.c:851-855).
+    if eval
+        .edit
+        .buffers
+        .get(id)
+        .is_some_and(|buffer| buffer.base_buffer().is_none())
+    {
+        let mut killed_an_indirect_buffer = false;
+        while let Some(child) = next_indirect_buffer_to_kill(&eval.edit.buffers, id) {
+            builtin_kill_buffer(eval, &[Value::make_buffer(child)])?;
+            if let Some(survivor) = eval.edit.buffers.get(child) {
+                let name = survivor.name_runtime_string_owned();
+                return Err(eval.signal_c_error(
+                    neovm_value::errors::CErrorMessage::with_string_arg(
+                        "Unable to kill buffer whose indirect buffer `%s' cannot be killed",
+                        &name,
+                    ),
+                ));
+            }
+            killed_an_indirect_buffer = true;
+        }
+        // Exit if we now have killed the base buffer (Bug#11665).
+        if killed_an_indirect_buffer && eval.edit.buffers.get(id).is_none() {
+            return Ok(Value::T);
+        }
+    }
+
     // GNU `Fkill_buffer` (`src/buffer.c:2031`) always calls
     // `replace_buffer_in_windows`, which invokes the Lisp function
     // `replace-buffer-in-windows` whenever fbound (`src/window.c:3722-3727`).
@@ -261,13 +295,12 @@ pub(crate) fn builtin_kill_buffer(
     // cleanup, unlocking and process sentinels. Do not defer this selection
     // until retirement: an escaping unlock handler observes the live session.
     if eval.edit.buffers.current_buffer_id() == Some(id) {
-        let other = {
-            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            other_buffer_impl_in_state(frames, &mut buffers, &[Value::make_buffer(id)])?
-        };
-        if let Some(next) = other.as_buffer_id() {
-            eval.set_current_buffer_unrecorded(next)?;
-        }
+        // `Fset_buffer (Fother_buffer (buffer, Qnil, Qnil))`: `other-buffer`
+        // returns whatever `get-scratch-buffer-create` returned, nil when it
+        // signalled, and `set-buffer` checks it (buffer.c:2428-2432), so a
+        // nil, an unknown name or a dead buffer signals here.
+        let other = other_buffer(eval, &[Value::make_buffer(id)])?;
+        neovm_edit::emacs_core::buffer::builtin_set_buffer_1(eval, other)?;
         if eval.edit.buffers.current_buffer_id() == Some(id) {
             return Ok(Value::NIL);
         }
@@ -295,10 +328,7 @@ pub(crate) fn builtin_kill_buffer(
         .minibuf_window_id()
         .and_then(|window| eval.frame_manager().window_buffer_id(window));
     if current.is_some() && current == minibuffer {
-        let other = {
-            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            other_buffer_impl_in_state(frames, &mut buffers, &[Value::make_buffer(id)])?
-        };
+        let other = other_buffer(eval, &[Value::make_buffer(id)])?;
         if other.as_buffer_id() == Some(id) {
             return Ok(Value::NIL);
         }
@@ -340,39 +370,97 @@ pub(crate) fn builtin_kill_buffer(
         return Ok(Value::T);
     }
 
-    let buffer_defaults = eval.edit.buffers.buffer_defaults;
-    let killed_ids_to_reset = eval
+    // GNU drops the buffer from every frame's buffer lists
+    // (`frames_discard_buffer`, buffer.c:2083) and takes it off
+    // `Vbuffer_alist` (2093) before its last window repair,
+    // `replace_buffer_in_windows_safely` (2095).  It retires the buffer only
+    // after that (the local-variable reset and `bset_name (b, Qnil)`,
+    // 2147-2150).  Do both for every dying buffer here: `get-buffer`,
+    // `buffer-list` and `other-buffer` stop finding them, so a dying
+    // `*scratch*` is not offered back by `get-scratch-buffer-create`, which
+    // makes a fresh one, and `other_buffer_safely` runs once.  Its Lisp can
+    // signal; the buffers then stay live and unlisted, as in GNU.
+    let dying = DyingBuffers::take_off_lists(eval, id)?;
+    // A current indirect buffer of the target here was made by Lisp after
+    // the recursive kills above (GNU leaves such a buffer live with a dead
+    // base; Neomacs retires it with the base).  Give it the replacement its
+    // own kill would have selected, `Fother_buffer (child)`
+    // (buffer.c:2046-2051).  The dying buffers are off every list it walks.
+    let current_dying = eval
         .edit
         .buffers
-        .collect_killed_buffer_ids(id)
-        .ok_or_else(|| signal("error", vec![Value::string("Buffer does not exist")]))?;
-    {
-        let (mut buffers, mut obarray_view) = eval.buffer_view_and_obarray_view_mut();
-        // SAFETY: killed-buffer retirement only resets buffer/BLV value
-        // caches and reads properties. All process/Lisp callbacks finished
-        // above; no function or canonical descriptor writer runs in this phase.
-        unsafe {
-            obarray_view.with_legacy_value_write(|obarray| {
-                for killed_id in &killed_ids_to_reset {
-                    let _ = buffers.kill_all_buffer_local_variables(
-                        *killed_id,
-                        obarray,
-                        true,
-                        &buffer_defaults,
-                    );
-                }
-            });
+        .current_buffer_id()
+        .filter(|&current| dying.contains(current));
+    let (child_replacement, dying) = match current_dying {
+        Some(child) if child != id => {
+            match dying.run_lisp(eval, |eval, _| {
+                Ok(other_buffer(eval, &[Value::make_buffer(child)])?.as_buffer_id())
+            })? {
+                AfterLisp::TargetKilled => return Ok(Value::T),
+                AfterLisp::Continue { value, dying } => (value, dying),
+            }
         }
+        _ => (None, dying),
+    };
+    // The windows' replacement, GNU `replace_buffer_in_windows_safely`
+    // (buffer.c:2095): needed when a window shows a dying buffer, or when a
+    // dying buffer is current and has no usable replacement yet.  Do not
+    // materialize one otherwise: killing an unshown temporary buffer must not
+    // create `*scratch*` (it would reappear in `list-buffers`), and a current
+    // child's `other-buffer` must not be followed by a second
+    // `get-scratch-buffer-create` call.
+    let needs_fallback = (current_dying.is_some()
+        && child_replacement
+            .and_then(|replacement| dying.surviving(eval, replacement))
+            .is_none())
+        || dying.any_shown(eval);
+    let (fallback, dying) = if needs_fallback {
+        // No window has changed yet, so a non-local exit propagates as is
+        // and leaves every window on its live buffer.
+        match dying.run_lisp(eval, |eval, avoid| {
+            other_buffer_safely(eval, avoid).map_err(Flow::from)
+        })? {
+            AfterLisp::TargetKilled => return Ok(Value::T),
+            AfterLisp::Continue { value, dying } => (Some(value), dying),
+        }
+    } else {
+        (None, dying)
+    };
+
+    // `dying` is final: no Lisp runs from here to its retirement, which
+    // consumes it.
+    let fallback = fallback
+        .map(|fallback| dying.require_surviving(eval, fallback))
+        .transpose()?;
+    let current_before_retirement = eval.edit.buffers.current_buffer_id();
+    let selected_window_replacement = fallback
+        .and_then(|fallback| dying.replace_in_windows(eval, fallback, current_before_retirement));
+    // A dying buffer is current when it is an indirect child, or when the Lisp
+    // above made one current again.  GNU then retires its current buffer and
+    // leaves it current, dead.  Neomacs keeps a live current buffer: the
+    // selected window's replacement when that window showed it, else the
+    // child's `other-buffer`, else the windows' replacement.  One of the
+    // last two always exists: a fallback is skipped only when no dying buffer
+    // was current, or the child's replacement was usable, and then no Lisp
+    // ran after that check.
+    if let Some(current) = current_before_retirement
+        && dying.contains(current)
+    {
+        let replacement = selected_window_replacement
+            .or_else(|| {
+                child_replacement.and_then(|replacement| dying.surviving(eval, replacement))
+            })
+            .or(fallback)
+            .ok_or_else(|| {
+                signal(
+                    "error",
+                    vec![Value::string("No surviving buffer can become current")],
+                )
+            })?;
+        eval.set_current_buffer_unrecorded(replacement.id())?;
     }
 
-    // All callback mutations are complete. Use the actual retirement result
-    // below, not a set predicted before unlock or process sentinels ran.
-    let current_before_retirement = eval.edit.buffers.current_buffer_id();
-    let killed_ids = eval
-        .edit
-        .buffers
-        .kill_buffer_collect(id)
-        .ok_or_else(|| signal("error", vec![Value::string("Buffer does not exist")]))?;
+    let killed_ids = dying.retire(eval)?;
     // GNU carries `clip_changed` and `prevent_redisplay_optimizations_p` on
     // the buffer itself; the evaluator's per-buffer revision side table must
     // drop every id this retirement freed, or a reused BufferId would inherit
@@ -381,102 +469,17 @@ pub(crate) fn builtin_kill_buffer(
     if !eval.owner().is_dormant() {
         eval.owner_buffers_killed(&killed_ids);
     }
-
-    // GNU `replace_buffer_in_windows_safely` (window.c:3742) repairs only
-    // windows that still show the dead buffer after the Lisp
-    // `replace-buffer-in-windows` pass above.  Do not materialize a fallback
-    // buffer just because a buffer died: killing an unshown temporary buffer
-    // must not create `*scratch*` (it would reappear in `list-buffers`).
-    let mut dead_window_fallback = None;
-    let mut retired_selected_current_replacement = None;
-    for killed_id in &killed_ids {
-        if eval.frame_manager().window_count_showing_buffer(*killed_id) == 0 {
-            continue;
-        }
-        let fallback = match dead_window_fallback {
-            Some(fallback) => fallback,
-            None => {
-                // GNU picks `other_buffer_safely` per repaired window; with
-                // no hooks run by the raw binding replacement, one safe
-                // fallback serves every such window.
-                let fallback =
-                    other_buffer_safely_in_state(&mut eval.edit.buffers, Some(*killed_id));
-                dead_window_fallback = Some(fallback);
-                fallback
-            }
-        };
-        // TODO(peer-5728): this bulk-retired current indirect would have
-        // been selected away during GNU's recursive child kill. Preserve the
-        // actual selected-window replacement only when that window showed it;
-        // an unrelated selected window must not override frame preferences.
-        let replaces_selected_current = current_before_retirement == Some(*killed_id)
-            && *killed_id != id
-            && eval
-                .frame_manager()
-                .selected_window()
-                .and_then(|window| window.buffer_id())
-                == Some(*killed_id);
-        eval.frame_manager_mut()
-            .replace_buffer_in_windows(*killed_id, fallback);
-        if replaces_selected_current {
-            retired_selected_current_replacement = eval
-                .frame_manager()
-                .selected_window()
-                .and_then(|window| window.buffer_id());
-        }
+    let lost_current = eval.edit.buffers.current_buffer_id().is_none();
+    if lost_current {
+        tracing::error!(
+            target: "neomacs::kill_buffer",
+            buffer = ?id,
+            current_before_retirement = ?current_before_retirement,
+            killed_ids = ?killed_ids,
+            "kill-buffer retired the current buffer"
+        );
     }
-
-    // Discard killed buffers from every frame's buffer list and buried
-    // buffer list (GNU frame.c:3757-3769 discards from each frame).
-    for killed_id in &killed_ids {
-        for fid in eval.frame_manager().frame_list() {
-            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                frame.buffer_list.retain(|bid| *bid != *killed_id);
-                frame.buried_buffer_list.retain(|bid| *bid != *killed_id);
-            }
-        }
-    }
-
-    if eval.edit.buffers.current_buffer_id().is_none() {
-        match current_before_retirement {
-            // TODO(peer-5728): remove this transitional repair when recursive
-            // indirect kills and target-only mechanical retirement land.
-            // The deferred bulk path can retire an indirect that a callback
-            // selected. Only that actual non-target retirement may be repaired.
-            Some(previous) if previous != id && killed_ids.contains(&previous) => {
-                let fallback = match retired_selected_current_replacement {
-                    Some(replacement) => replacement,
-                    None => {
-                        let other = {
-                            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-                            other_buffer_impl_in_state(
-                                frames,
-                                &mut buffers,
-                                &[Value::make_buffer(previous)],
-                            )?
-                        };
-                        other.as_buffer_id().unwrap_or_else(|| {
-                            other_buffer_safely_in_state(&mut eval.edit.buffers, Some(previous))
-                        })
-                    }
-                };
-                eval.set_current_buffer_unrecorded(fallback)?;
-            }
-            previous => {
-                tracing::error!(
-                    target: "neomacs::kill_buffer",
-                    buffer = ?id,
-                    current_before_retirement = ?previous,
-                    killed_ids = ?killed_ids,
-                    "kill-buffer lost current selection outside deferred indirect retirement"
-                );
-                debug_assert!(
-                    eval.edit.buffers.current_buffer_id().is_some(),
-                    "kill-buffer lost current selection outside deferred indirect retirement"
-                );
-            }
-        }
-    }
+    debug_assert!(!lost_current, "kill-buffer retired the current buffer");
 
     if !inhibit_buffer_hooks {
         run_buffer_list_update_hook(eval)?;
@@ -485,6 +488,229 @@ pub(crate) fn builtin_kill_buffer(
     Ok(Value::T)
 }
 
+/// The buffers TARGET's kill retires: TARGET and its indirect buffers,
+/// dropped from every frame's buffer lists and taken off the buffer list
+/// (GNU `frames_discard_buffer`, buffer.c:2083, and the `Vbuffer_alist`
+/// removal, 2093), but still live.
+///
+/// Lisp can add to this set, by making an indirect buffer of a dying one.
+/// So only [`DyingBuffers::take_off_lists`] makes one, and every Lisp step
+/// runs through [`DyingBuffers::run_lisp`], which consumes the set and reads
+/// it again afterwards.  A set read before a Lisp call cannot be used after
+/// it, and a [`SurvivingBuffer`] checked against it cannot outlive it.
+/// [`DyingBuffers::retire`] consumes the final set.
+///
+/// Dropping one without retiring it (a Lisp step signalled) leaves the
+/// buffers live and unlisted, which is what GNU leaves.
+#[must_use = "a dying set is retired, or dropped when a Lisp step signals"]
+struct DyingBuffers {
+    target: BufferId,
+    ids: Vec<BufferId>,
+}
+
+/// What a Lisp step in the kill left behind.
+#[must_use]
+enum AfterLisp<T> {
+    /// The step killed the target itself; GNU's `kill-buffer` returns t.
+    TargetKilled,
+    /// The target is still live.  DYING was read again after the step.
+    Continue { value: T, dying: DyingBuffers },
+}
+
+/// A live buffer outside the [`DyingBuffers`] it was checked against.  It
+/// borrows that set, so it cannot be held across the next Lisp step.
+#[derive(Clone, Copy)]
+struct SurvivingBuffer<'dying> {
+    id: BufferId,
+    _checked_against: std::marker::PhantomData<&'dying DyingBuffers>,
+}
+
+impl SurvivingBuffer<'_> {
+    fn id(self) -> BufferId {
+        self.id
+    }
+}
+
+impl DyingBuffers {
+    fn take_off_lists(
+        eval: &mut crate::emacs_core::eval::Context,
+        target: BufferId,
+    ) -> Result<Self, Flow> {
+        let ids = eval
+            .edit
+            .buffers
+            .collect_killed_buffer_ids(target)
+            .ok_or_else(|| signal("error", vec![Value::string("Buffer does not exist")]))?;
+        discard_buffers_from_frames(eval, &ids);
+        eval.edit.buffers.delist_for_kill(&ids);
+        Ok(Self { target, ids })
+    }
+
+    /// Run a Lisp STEP, which gets the dying set as the buffers to avoid.
+    fn run_lisp<T>(
+        self,
+        eval: &mut crate::emacs_core::eval::Context,
+        step: impl FnOnce(&mut crate::emacs_core::eval::Context, &[BufferId]) -> Result<T, Flow>,
+    ) -> Result<AfterLisp<T>, Flow> {
+        let value = step(eval, &self.ids)?;
+        if eval.edit.buffers.get(self.target).is_none() {
+            return Ok(AfterLisp::TargetKilled);
+        }
+        Ok(AfterLisp::Continue {
+            value,
+            dying: Self::take_off_lists(eval, self.target)?,
+        })
+    }
+
+    fn contains(&self, id: BufferId) -> bool {
+        self.ids.contains(&id)
+    }
+
+    fn any_shown(&self, eval: &crate::emacs_core::eval::Context) -> bool {
+        self.ids
+            .iter()
+            .any(|&id| eval.frame_manager().window_count_showing_buffer(id) > 0)
+    }
+
+    fn surviving(
+        &self,
+        eval: &crate::emacs_core::eval::Context,
+        candidate: BufferId,
+    ) -> Option<SurvivingBuffer<'_>> {
+        (eval.edit.buffers.get(candidate).is_some() && !self.contains(candidate)).then_some(
+            SurvivingBuffer {
+                id: candidate,
+                _checked_against: std::marker::PhantomData,
+            },
+        )
+    }
+
+    /// A replacement Lisp chose for the windows.  GNU's
+    /// `replace_buffer_in_windows_safely` (window.c:3742) installs whatever
+    /// `other_buffer_safely` returned.  A buffer that is dead or about to die
+    /// cannot be shown or made current here, so the kill signals instead,
+    /// with every dying buffer still live.
+    fn require_surviving(
+        &self,
+        eval: &crate::emacs_core::eval::Context,
+        candidate: BufferId,
+    ) -> Result<SurvivingBuffer<'_>, Flow> {
+        self.surviving(eval, candidate).ok_or_else(|| {
+            signal(
+                "error",
+                vec![Value::string(
+                    "No surviving buffer can replace the killed buffer",
+                )],
+            )
+        })
+    }
+
+    /// Show FALLBACK in every window that shows a dying buffer.  Returns
+    /// FALLBACK when the selected window showed CURRENT, a dying indirect
+    /// buffer.
+    fn replace_in_windows<'dying>(
+        &'dying self,
+        eval: &mut crate::emacs_core::eval::Context,
+        fallback: SurvivingBuffer<'dying>,
+        current: Option<BufferId>,
+    ) -> Option<SurvivingBuffer<'dying>> {
+        let mut selected_window_replacement = None;
+        for &dying_id in &self.ids {
+            if eval.frame_manager().window_count_showing_buffer(dying_id) == 0 {
+                continue;
+            }
+            // TODO(peer-5728): this bulk-retired current indirect would have
+            // been selected away during GNU's recursive child kill. Preserve
+            // the selected-window replacement only when that window showed
+            // it; an unrelated selected window must not override frame
+            // preferences.
+            let replaces_selected_current = current == Some(dying_id)
+                && dying_id != self.target
+                && eval
+                    .frame_manager()
+                    .selected_window()
+                    .and_then(|window| window.buffer_id())
+                    == Some(dying_id);
+            eval.frame_manager_mut()
+                .replace_buffer_in_windows(dying_id, fallback.id());
+            if replaces_selected_current {
+                selected_window_replacement = Some(fallback);
+            }
+        }
+        selected_window_replacement
+    }
+
+    /// Reset the dying buffers' locals and retire them (GNU buffer.c:2147-2150).
+    /// Returns the buffers actually retired.
+    fn retire(self, eval: &mut crate::emacs_core::eval::Context) -> Result<Vec<BufferId>, Flow> {
+        let buffer_defaults = eval.edit.buffers.buffer_defaults;
+        {
+            let (mut buffers, mut obarray_view) = eval.buffer_view_and_obarray_view_mut();
+            // SAFETY: killed-buffer retirement only resets buffer/BLV value
+            // caches and reads properties. All process/Lisp callbacks finished
+            // above; no function or canonical descriptor writer runs in this phase.
+            unsafe {
+                obarray_view.with_legacy_value_write(|obarray| {
+                    for &killed_id in &self.ids {
+                        let _ = buffers.kill_all_buffer_local_variables(
+                            killed_id,
+                            obarray,
+                            true,
+                            &buffer_defaults,
+                        );
+                    }
+                });
+            }
+        }
+        let killed_ids = eval
+            .edit
+            .buffers
+            .kill_buffer_collect(self.target)
+            .ok_or_else(|| signal("error", vec![Value::string("Buffer does not exist")]))?;
+        debug_assert!(
+            killed_ids.len() == self.ids.len() && killed_ids.iter().all(|id| self.contains(*id)),
+            "kill-buffer retired a different set than it took off the lists"
+        );
+        Ok(killed_ids)
+    }
+}
+
+/// The first live indirect buffer of BASE in buffer-list order, as GNU's
+/// `FOR_EACH_LIVE_BUFFER` walk in `Fkill_buffer` meets them
+/// (buffer.c:2010-2020).  The buffer list is walked only when BASE has an
+/// indirect buffer: `collect_killed_buffer_ids` answers that without a walk
+/// in a session with none.
+fn next_indirect_buffer_to_kill(
+    buffers: &crate::buffer::BufferManager,
+    base: BufferId,
+) -> Option<BufferId> {
+    let dying = buffers.collect_killed_buffer_ids(base)?;
+    if dying.len() < 2 {
+        return None;
+    }
+    buffers
+        .buffer_list()
+        .into_iter()
+        .find(|&buffer| buffer != base && dying.contains(&buffer))
+}
+
+/// GNU `frames_discard_buffer` (frame.c:3795-3806): drop BUFFERS from every
+/// frame's buffer list and buried buffer list.
+fn discard_buffers_from_frames(eval: &mut crate::emacs_core::eval::Context, buffers: &[BufferId]) {
+    for fid in eval.frame_manager().frame_list() {
+        if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+            frame.buffer_list.retain(|bid| !buffers.contains(bid));
+            frame
+                .buried_buffer_list
+                .retain(|bid| !buffers.contains(bid));
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/kill_buffer_redisplay_revisions_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/kill_buffer_window_repair_test.rs"]
+mod window_repair_tests;

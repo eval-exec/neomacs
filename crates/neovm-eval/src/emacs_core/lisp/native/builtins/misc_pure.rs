@@ -171,6 +171,14 @@ fn message_dolog(
     // re-interned both at every message.
     static MESSAGE_LOG_MAX: WellKnown = WellKnown::MessageLogMax;
     static MESSAGES_BUFFER_NAME: WellKnown = WellKnown::MessagesBufferName;
+    // GNU `log_message` flushes through `message_log_maybe_newline`
+    // (src/xdisp.c:12292-12296, 12549), which calls `message_dolog` only when
+    // a printer fragment is pending.  A bare flush must not create or touch
+    // the log buffer, nor run `messages-buffer-mode`.
+    if termination == MessageLogTermination::FlushPendingFragment && !ctx.message_log_need_newline()
+    {
+        return Ok(());
+    }
     // GNU: check message-log-max; if nil, don't log
     let log_max = ctx.visible_variable_value_or_nil_by_id(MESSAGE_LOG_MAX.id());
     if log_max.is_nil() {
@@ -382,6 +390,10 @@ impl super::eval::Context {
     /// This is the Rust-side equivalent of GNU Emacs `add_to_log`: redisplay
     /// and other native subsystems use it for diagnostics that belong in
     /// `*Messages*`, but must not become the current echo-area message.
+    ///
+    /// These diagnostics come from redisplay and finalizers, which have no
+    /// error channel: a signal from `messages-buffer-mode` while creating the
+    /// log buffer is dropped here, where GNU's `add_to_log` would propagate it.
     pub fn add_to_log(&mut self, message: &str) {
         let _ = message_dolog(
             self,
@@ -397,6 +409,7 @@ impl super::eval::Context {
     /// `message_dolog`, which takes multibyte text; this entry preserves that
     /// for callers that already hold the Lisp string (a printed error datum
     /// can carry raw bytes a `&str` conversion would drop).
+    /// Like `add_to_log`, a signal from `messages-buffer-mode` is dropped.
     pub fn add_to_log_lisp_string(&mut self, message: &neovm_value::heap_types::LispString) {
         let _ = message_dolog(self, message, MessageLogTermination::Line);
     }

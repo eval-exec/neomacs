@@ -7470,6 +7470,11 @@ pub struct BufferStorage {
     /// `dead_buffers` so Lisp accessors resolve during a concurrent mark;
     /// only armed ids are skipped by the ordinary root walk.
     armed_killed_buffers: rustc_hash::FxHashSet<BufferId>,
+    /// Live buffers in [`BufferListing::DelistedForKill`]: absent from
+    /// `buffer_order` and skipped by name lookup and list fallbacks. Empty
+    /// outside a `kill-buffer` call, except after a signal in its last window
+    /// repair, which leaves the buffer live and unlisted as in GNU.
+    delisted_for_kill: Vec<BufferId>,
 }
 
 /// Cold ownership is separate from the common hot storage pointer.
@@ -7529,6 +7534,23 @@ pub enum BufferStorageOwnershipError {
     WorldBacked,
     #[error("a detached buffer clone must retain its originating World lease")]
     DetachedFromWorld,
+}
+
+/// Whether a live buffer is on the buffer list (GNU `Vbuffer_alist`).
+///
+/// GNU `Fkill_buffer` takes the buffer off the list (`src/buffer.c:2093`)
+/// before its last window repair, `replace_buffer_in_windows_safely` (2095),
+/// whose `other_buffer_safely` can run Lisp and signal.  For that phase, and
+/// for good if it signals, the buffer is live but unlisted: `get-buffer` no
+/// longer finds it by name, `buffer-list` and `other-buffer` skip it.  GNU
+/// never puts such a buffer back on the list (`record_buffer`,
+/// `src/buffer.c:2205-2222`, expects an entry to exist).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BufferListing {
+    /// On the buffer list: the state of every live buffer outside a kill.
+    Listed,
+    /// Taken off the buffer list by `kill-buffer` ahead of retirement.
+    DelistedForKill,
 }
 
 /// Hook policy for newly created buffers (GNU `Fget_buffer_create`'s
@@ -7777,6 +7799,7 @@ impl BufferStorage {
             slot_seeds: self.slot_seeds,
             minibuffer_pool: self.minibuffer_pool.clone(),
             armed_killed_buffers: rustc_hash::FxHashSet::default(),
+            delisted_for_kill: self.delisted_for_kill.clone(),
         }
     }
 }
@@ -8113,6 +8136,7 @@ impl BufferManager {
             slot_seeds,
             minibuffer_pool: MinibufferPool::default(),
             armed_killed_buffers: rustc_hash::FxHashSet::default(),
+            delisted_for_kill: Vec::new(),
         };
         let scratch = storage.create_buffer(None, "*scratch*", BufferCreationHooks::Enabled);
         if let Some(buf) = storage.buffers.get_mut(&scratch) {
@@ -8493,6 +8517,9 @@ impl BufferManager {
     }
 
     fn note_buffer_order_head(&mut self, id: BufferId) {
+        if self.delisted_for_kill.contains(&id) {
+            return;
+        }
         self.storage_mut()
             .buffer_order
             .retain(|existing| *existing != id);
@@ -8507,7 +8534,7 @@ impl BufferManager {
     /// `other-buffer`/`last-buffer` by placing it at the tail of the buffer
     /// list while leaving the current-buffer selection to Lisp callers.
     pub fn note_buffer_order_tail(&mut self, id: BufferId) -> bool {
-        if !self.buffers.contains_key(&id) {
+        if !self.buffers.contains_key(&id) || self.delisted_for_kill.contains(&id) {
             return false;
         }
         self.storage_mut()
@@ -8523,7 +8550,12 @@ impl BufferManager {
     /// buffer-list order without recording display or selection.
     #[doc(hidden)]
     pub fn note_buffer_order_after(&mut self, id: BufferId, after: BufferId) -> bool {
-        if id == after || !self.buffers.contains_key(&id) || !self.buffers.contains_key(&after) {
+        if id == after
+            || !self.buffers.contains_key(&id)
+            || !self.buffers.contains_key(&after)
+            || self.delisted_for_kill.contains(&id)
+            || self.delisted_for_kill.contains(&after)
+        {
             return false;
         }
         self.storage_mut()
@@ -8540,10 +8572,19 @@ impl BufferManager {
         true
     }
 
-    pub fn note_buffer_display(&mut self, id: BufferId) {
-        if self.buffers.contains_key(&id) {
-            self.note_buffer_order_head(id);
+    /// Move a displayed buffer to the head of buffer-list order (the
+    /// `Vbuffer_alist` half of GNU `record_buffer`, `src/buffer.c:2212-2221`)
+    /// and return its listing, or `None` for a dead buffer.  A buffer that
+    /// `kill-buffer` delisted keeps its place off the list, so callers record
+    /// it in a frame's buffer list only when this returns
+    /// [`BufferListing::Listed`].
+    pub fn note_buffer_display(&mut self, id: BufferId) -> Option<BufferListing> {
+        let listing = self.buffer_listing(id)?;
+        match listing {
+            BufferListing::Listed => self.note_buffer_order_head(id),
+            BufferListing::DelistedForKill => {}
         }
+        Some(listing)
     }
 
     /// Immutable access to a buffer by id.
@@ -8908,11 +8949,46 @@ impl BufferManager {
     }
 
     /// Find a buffer by name, returning its id if it exists.
+    ///
+    /// Like GNU `Fget_buffer`, which searches `Vbuffer_alist`
+    /// (`src/buffer.c:479-489`), a buffer `kill-buffer` has delisted is not
+    /// found: see [`BufferListing`].
     pub fn find_buffer_by_name(&self, name: &str) -> Option<BufferId> {
         self.buffers
             .values()
-            .find(|b| b.has_name(name))
+            .find(|b| b.has_name(name) && !self.delisted_for_kill.contains(&b.id))
             .map(|b| b.id)
+    }
+
+    /// Whether live buffer ID is on the buffer list; `None` when ID is not a
+    /// live buffer.
+    pub fn buffer_listing(&self, id: BufferId) -> Option<BufferListing> {
+        self.buffers.contains_key(&id).then(|| {
+            if self.delisted_for_kill.contains(&id) {
+                BufferListing::DelistedForKill
+            } else {
+                BufferListing::Listed
+            }
+        })
+    }
+
+    /// Take the live buffers in IDS off the buffer list ahead of their
+    /// retirement (GNU `Fkill_buffer`, `src/buffer.c:2093`).  They stay live;
+    /// [`Self::kill_buffer_collect`] retires them.  Dead and already delisted
+    /// ids are skipped.
+    #[doc(hidden)]
+    pub fn delist_for_kill(&mut self, ids: &[BufferId]) {
+        for &id in ids {
+            if !self.buffers.contains_key(&id) || self.delisted_for_kill.contains(&id) {
+                continue;
+            }
+            let storage = self.storage_mut();
+            if let Some(index) = storage.buffer_order.iter().position(|&listed| listed == id) {
+                storage.buffer_order.remove(index);
+                storage.observe_buffer_order(BufferOrderChange::Remove(id));
+            }
+            storage.delisted_for_kill.push(id);
+        }
     }
 
     /// Remove a buffer.  Returns `true` if the buffer existed.
@@ -8953,8 +9029,17 @@ impl BufferManager {
         }
         for killed_id in &killed_ids {
             let mut buf = self.storage_mut().buffers.remove(killed_id)?;
-            self.storage_mut()
-                .observe_buffer_order(BufferOrderChange::Remove(*killed_id));
+            let storage = self.storage_mut();
+            // A delisted buffer already left the order and its observer.
+            if let Some(index) = storage
+                .delisted_for_kill
+                .iter()
+                .position(|delisted| delisted == killed_id)
+            {
+                storage.delisted_for_kill.swap_remove(index);
+            } else {
+                storage.observe_buffer_order(BufferOrderChange::Remove(*killed_id));
+            }
             buf.mark_killed_after_local_reset();
             self.storage_mut().dead_buffers.insert(*killed_id, buf);
         }
@@ -9101,11 +9186,13 @@ impl BufferManager {
                 }
             }
         }
-        if visited < self.buffers.len() {
+        if visited + self.delisted_for_kill.len() < self.buffers.len() {
             let mut missing: Vec<BufferId> = self
                 .buffers
                 .keys()
-                .filter(|id| !self.buffer_order.contains(id))
+                .filter(|id| {
+                    !self.buffer_order.contains(id) && !self.delisted_for_kill.contains(id)
+                })
                 .collect();
             missing.sort_by_key(|id| id.0);
             for id in missing {
@@ -9128,9 +9215,12 @@ impl BufferManager {
                 ids.push(*id);
             }
         }
-        if ids.len() < self.buffers.len() {
-            let mut missing: Vec<BufferId> =
-                self.buffers.keys().filter(|id| !ids.contains(id)).collect();
+        if ids.len() + self.delisted_for_kill.len() < self.buffers.len() {
+            let mut missing: Vec<BufferId> = self
+                .buffers
+                .keys()
+                .filter(|id| !ids.contains(id) && !self.delisted_for_kill.contains(id))
+                .collect();
             missing.sort_by_key(|id| id.0);
             ids.extend(missing);
         }
@@ -10850,6 +10940,7 @@ impl BufferManager {
             slot_seeds,
             minibuffer_pool: MinibufferPool::default(),
             armed_killed_buffers: rustc_hash::FxHashSet::default(),
+            delisted_for_kill: Vec::new(),
         });
         manager.set_current_id(current);
         if let Some(dumped_order) = dumped_buffer_order {
@@ -10865,7 +10956,12 @@ impl BufferManager {
                 .filter(|id| seen.insert(*id))
                 .collect();
             missing.sort_by_key(|id| id.0);
-            manager.storage_mut().buffer_order.extend(missing);
+            // The dumped order is GNU's `Vbuffer_alist`, and every listed
+            // live buffer is on it. A live buffer absent from it was
+            // delisted by a `kill-buffer` whose last window repair signalled
+            // (see [`BufferListing`]); it stays unlisted, as GNU's dumped
+            // alist keeps it.
+            manager.storage_mut().delisted_for_kill = missing;
         } else {
             manager.storage_mut().buffer_order = manager.buffers.keys().collect();
             manager.storage_mut().buffer_order.sort_by_key(|id| id.0);

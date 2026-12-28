@@ -181,19 +181,35 @@ or the network.  Its GNU result is UNATTESTED.
 
 ### 4. Buffers
 
-- **rename-auto-save-file, buffer.c:1725** (MISSING). [b01]
-  - GNU: `(ras)`.  Neomacs: `nil`.
-- **uniquify--rename-buffer-advice, buffer.c:1729** (MISSING). [b02]
-  - GNU: `(("probe-u" nil))`.  Neomacs: `nil`.
-- **get-scratch-buffer-create, buffer.c:1799, 1820** (INLINE). [b03]
-  `other-buffer` with no other buffer creates `*scratch*` in Rust.
-  - GNU: `(t lisp-interaction-mode)`.  Neomacs: `(nil fundamental-mode)`.
-- **messages-buffer-mode, xdisp.c:12347** (MISSING). [b17]  A new log buffer
-  gets no mode.
-  - GNU: `messages-buffer-mode`.  Neomacs: `fundamental-mode`.
-- **replace-buffer-in-windows, window.c:3727** (CONDITION). [c07]  It is
-  skipped when `kill-buffer-quit-windows` is non-nil.
-  - Calls: GNU 1, Neomacs 0.
+- Fixed: **rename-auto-save-file, buffer.c:1725**. [b01]
+  - GNU: `(ras)`.  That build: `nil`.
+  - Now `rename-buffer` calls the cell when the buffer visits no file and
+    has an auto-save name, before `buffer-list-update-hook`.
+- Fixed: **uniquify--rename-buffer-advice, buffer.c:1729**. [b02]
+  - GNU: `(("probe-u" nil))`.  That build: `nil`.
+  - Now `rename-buffer` always calls the cell, with the requested name and
+    UNIQUE, after `buffer-list-update-hook`.
+- Fixed: **get-scratch-buffer-create, buffer.c:1799, 1820** (INLINE). [b03]
+  That build's `other-buffer` with no other buffer created `*scratch*` in
+  Rust.
+  - GNU: `(t lisp-interaction-mode)`.  That build: `(nil fundamental-mode)`.
+  - Now `other-buffer` returns the cell's value under `safe_calln` (nil on
+    error).  `other_buffer_safely` in `kill-buffer` calls it the same way
+    and falls back to `get-buffer-create` plus `set-buffer-major-mode`.
+    Frame creation's own `*scratch*` fallback (frame.c `make_frame`) is
+    still Rust.
+- Fixed: **messages-buffer-mode, xdisp.c:12347**. [b17]  A new log buffer
+  got no mode.
+  - GNU: `messages-buffer-mode`.  That build: `fundamental-mode`.
+  - Now `message_dolog` calls the cell, when bound, on a log buffer it just
+    created, with that buffer current.  A signal from it propagates out of
+    `message` and the echo-area printer.  Internal diagnostics
+    (`add_to_log`) drop it.
+- Fixed: **replace-buffer-in-windows, window.c:3727** (CONDITION). [c07]
+  That build skipped it when `kill-buffer-quit-windows` was non-nil.
+  - Calls: GNU 1, that build 0.
+  - Now `kill-buffer` calls the cell whenever it is bound.  window.el
+    handles `kill-buffer-quit-windows` itself.
 
 ### 5. Windows
 
