@@ -3,18 +3,15 @@
 //!
 //! GNU owns this behavior in one deep module, `openp` (`src/lread.c`), used by
 //! both `make-process` and `call-process`.  Keeping the lookup here prevents the
-//! two Rust callers from growing subtly different path expansion, suffix, and
-//! errno rules.
+//! two Rust callers from growing subtly different path expansion, suffix,
+//! file-name encoding (`ENCODE_FILE`), and errno rules.
 
 use super::{lisp_string_to_os_string, os_str_to_lisp_string, signal_file_errno, sys};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::heap_types::LispString;
 use neovm_value::value::{Value, ValueKind, list_to_vec};
-#[cfg(unix)]
-use std::ffi::OsStr;
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// The two GNU callers share search semantics but intentionally differ for a
@@ -29,12 +26,28 @@ pub(crate) enum ExecutableLookupMode {
     CallProcess,
 }
 
-/// Frozen Lisp-visible inputs consumed by GNU `openp`.
+/// An executable path that has passed through `ENCODE_FILE`
+/// (`file-name-coding-system`) and OS lookup verification.
 ///
-/// Capturing the values before process creation gives callers a small, stable
-/// interface and makes HOME from the dynamic `process-environment` explicit.
-/// The implementation owns candidate expansion, suffix probing, and errno
-/// precedence behind that interface.
+/// Keeping `os_path` private guarantees that subprocess spawn sites only
+/// receive executable paths that have crossed GNU's `ENCODE_FILE` boundary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ResolvedExecutable {
+    os_path: PathBuf,
+}
+
+impl ResolvedExecutable {
+    pub(crate) fn into_os_string(self) -> OsString {
+        self.os_path.into_os_string()
+    }
+
+    pub(crate) fn to_encoded_lisp_bytes(&self) -> LispString {
+        os_str_to_lisp_string(self.os_path.as_os_str())
+    }
+}
+
+/// Frozen Lisp-visible inputs consumed by GNU `openp`, with text properties
+/// stripped so no untraced GC values survive across `ENCODE_FILE` hooks.
 #[derive(Clone, Debug)]
 pub(crate) struct ExecutableSearch {
     exec_path: Value,
@@ -44,7 +57,7 @@ pub(crate) struct ExecutableSearch {
 }
 
 enum ProgramLocation<'a> {
-    SystemAbsolute(PathBuf),
+    SystemAbsolute(&'a LispString),
     SearchPath(&'a LispString),
 }
 
@@ -52,7 +65,7 @@ impl<'a> ProgramLocation<'a> {
     fn classify(program: &'a LispString) -> Self {
         let path = PathBuf::from(lisp_string_to_os_string(program));
         if path.is_absolute() {
-            Self::SystemAbsolute(path)
+            Self::SystemAbsolute(program)
         } else {
             // In GNU process.c, `~` is not system-absolute and therefore goes
             // through `openp`; `expand-file-name` resolves it against HOME.
@@ -66,24 +79,45 @@ enum SearchBase {
     ExecPath(LispString),
 }
 
+/// Strip text properties while preserving multibyte vs unibyte representation
+/// (GNU `openp` copies only string bytes and representation, never text
+/// properties, `src/lread.c:1853-1869`).
+fn plain_lisp_name(text: &LispString) -> LispString {
+    if text.is_multibyte() {
+        LispString::from_emacs_bytes(text.as_bytes().to_vec())
+    } else {
+        LispString::from_unibyte(text.as_bytes().to_vec())
+    }
+}
+
 impl ExecutableSearch {
-    pub(crate) fn capture(eval: &Context) -> Self {
+    fn capture(eval: &Context) -> Self {
         Self {
             exec_path: eval.visible_variable_value_or_nil("exec-path"),
             exec_suffixes: eval.visible_variable_value_or_nil("exec-suffixes"),
-            default_directory: super::visible_default_directory_lisp(eval),
+            default_directory: super::visible_default_directory_lisp(eval)
+                .map(|dir| plain_lisp_name(&dir)),
             home_directory: super::super::fileio::home_directory_for_expand_file_name(eval),
         }
     }
 
-    pub(crate) fn resolve(
-        &self,
+    /// Resolve `program` using GNU `openp` semantics, encoding every candidate
+    /// path through `file-name-coding-system` (`ENCODE_FILE`) before touching
+    /// the OS filesystem.
+    pub(crate) fn resolve_in_context(
+        eval: &mut Context,
         program: &LispString,
         mode: ExecutableLookupMode,
-    ) -> Result<LispString, Flow> {
+    ) -> Result<ResolvedExecutable, Flow> {
+        let search = Self::capture(eval);
+        let mut roots = super::super::fileio::NativeFileRoots::enter(eval);
+        roots.root_string_properties(program);
+
         let searchable_program = match (mode, ProgramLocation::classify(program)) {
-            (ExecutableLookupMode::MakeProcess, ProgramLocation::SystemAbsolute(path)) => {
-                if path.is_dir() {
+            (ExecutableLookupMode::MakeProcess, ProgramLocation::SystemAbsolute(program)) => {
+                let unquoted = strip_slash_colon(program);
+                let os_path = super::super::fileio::encode_file_path(roots.context(), &unquoted)?;
+                if os_path.is_dir() {
                     return Err(signal(
                         "error",
                         vec![Value::string(
@@ -91,21 +125,23 @@ impl ExecutableSearch {
                         )],
                     ));
                 }
-                return Ok(program.clone());
+                return Ok(ResolvedExecutable { os_path });
             }
-            (ExecutableLookupMode::CallProcess, ProgramLocation::SystemAbsolute(path)) => {
-                return self.resolve_absolute_call_process(program, path);
+            (ExecutableLookupMode::CallProcess, ProgramLocation::SystemAbsolute(program)) => {
+                let unquoted = strip_slash_colon(program);
+                let os_path = super::super::fileio::encode_file_path(roots.context(), &unquoted)?;
+                return resolve_absolute_call_process(program, os_path);
             }
             (_, ProgramLocation::SearchPath(program)) => program,
         };
 
-        let suffixes = self.exec_suffixes()?;
-        let bases = self.search_bases(program)?;
+        let suffixes = search.exec_suffixes()?;
+        let bases = search.search_bases(program)?;
         let mut last_errno = libc::ENOENT;
 
         for base in bases {
             let default_directory = match &base {
-                SearchBase::DefaultDirectory => self.default_directory.as_ref(),
+                SearchBase::DefaultDirectory => search.default_directory.as_ref(),
                 SearchBase::ExecPath(directory) => Some(directory),
             };
             let Some(default_directory) = default_directory else {
@@ -115,36 +151,25 @@ impl ExecutableSearch {
             let expanded = super::super::fileio::expand_file_name_lisp_with_home(
                 searchable_program,
                 Some(default_directory),
-                self.home_directory.as_deref(),
+                search.home_directory.as_deref(),
             );
+            let expanded = strip_slash_colon(&expanded);
             for suffix in &suffixes {
-                let candidate = append_suffix(
-                    super::super::fileio::lisp_file_name_to_path_buf(&expanded),
-                    suffix,
-                );
-                match sys::executable_path_access(&candidate) {
-                    Ok(()) => return Ok(os_str_to_lisp_string(candidate.as_os_str())),
+                let candidate_lisp = expanded.concat(suffix);
+                let candidate_path =
+                    super::super::fileio::encode_file_path(roots.context(), &candidate_lisp)?;
+                match sys::executable_path_access(&candidate_path) {
+                    Ok(()) => {
+                        return Ok(ResolvedExecutable {
+                            os_path: candidate_path,
+                        });
+                    }
                     failure => record_lookup_errno(&mut last_errno, failure),
                 }
             }
         }
 
         Err(lookup_error(program, last_errno))
-    }
-
-    fn resolve_absolute_call_process(
-        &self,
-        program: &LispString,
-        path: PathBuf,
-    ) -> Result<LispString, Flow> {
-        let mut last_errno = libc::ENOENT;
-        match sys::executable_path_access(&path) {
-            Ok(()) => Ok(os_str_to_lisp_string(path.as_os_str())),
-            failure => {
-                record_lookup_errno(&mut last_errno, failure);
-                Err(lookup_error(program, last_errno))
-            }
-        }
     }
 
     fn exec_suffixes(&self) -> Result<Vec<LispString>, Flow> {
@@ -156,7 +181,9 @@ impl ExecutableSearch {
             .ok_or_else(|| signal_wrong_type_string(self.exec_suffixes))?;
         suffix_values
             .iter()
-            .map(|value| neovm_eval::emacs_core::builtins::expect_lisp_string(value).cloned())
+            .map(|value| {
+                neovm_eval::emacs_core::builtins::expect_lisp_string(value).map(plain_lisp_name)
+            })
             .collect()
     }
 
@@ -171,10 +198,31 @@ impl ExecutableSearch {
             .iter()
             .filter_map(|entry| match entry.kind() {
                 ValueKind::Nil => Some(SearchBase::DefaultDirectory),
-                ValueKind::String => entry.as_lisp_string().cloned().map(SearchBase::ExecPath),
+                ValueKind::String => entry
+                    .as_lisp_string()
+                    .map(|dir| SearchBase::ExecPath(plain_lisp_name(dir))),
                 _ => None,
             })
             .collect())
+    }
+}
+
+fn strip_slash_colon(name: &LispString) -> LispString {
+    super::super::fileio::lisp_string_strip_ascii_prefix(name, b"/:")
+        .unwrap_or_else(|| plain_lisp_name(name))
+}
+
+fn resolve_absolute_call_process(
+    program: &LispString,
+    os_path: PathBuf,
+) -> Result<ResolvedExecutable, Flow> {
+    let mut last_errno = libc::ENOENT;
+    match sys::executable_path_access(&os_path) {
+        Ok(()) => Ok(ResolvedExecutable { os_path }),
+        failure => {
+            record_lookup_errno(&mut last_errno, failure);
+            Err(lookup_error(program, last_errno))
+        }
     }
 }
 
@@ -200,18 +248,4 @@ fn record_lookup_errno(last_errno: &mut libc::c_int, result: Result<(), libc::c_
     {
         *last_errno = errno;
     }
-}
-
-fn append_suffix(mut candidate: PathBuf, suffix: &LispString) -> PathBuf {
-    if suffix.as_bytes().is_empty() {
-        return candidate;
-    }
-
-    let mut os = candidate.into_os_string();
-    #[cfg(unix)]
-    os.push(OsStr::from_bytes(suffix.as_bytes()));
-    #[cfg(not(unix))]
-    os.push(neovm_value::emacs_char::to_utf8_lossy(suffix.as_bytes()));
-    candidate = PathBuf::from(os);
-    candidate
 }

@@ -302,12 +302,15 @@ fn lisp_string_to_os_string(string: &LispString) -> OsString {
 }
 
 fn resolve_call_process_program(
-    eval: &neovm_eval::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     program: &LispString,
 ) -> Result<OsString, Flow> {
-    let search = super::process::ExecutableSearch::capture(eval);
-    let resolved = search.resolve(program, super::process::ExecutableLookupMode::CallProcess)?;
-    Ok(lisp_string_to_os_string(&resolved))
+    super::process::ExecutableSearch::resolve_in_context(
+        eval,
+        program,
+        super::process::ExecutableLookupMode::CallProcess,
+    )
+    .map(super::process::ResolvedExecutable::into_os_string)
 }
 
 fn fallback_subprocess_directory() -> Option<PathBuf> {
