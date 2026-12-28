@@ -1411,6 +1411,8 @@ pos-visible-in-window-p	0	3	display	always
 frame--face-hash-table	0	1	display	always
 delete-directory-internal	1	1	system	always
 system-move-file-to-trash	1	1	system	macos
+ns-block-system-sleep	2	2	system	macos
+ns-unblock-system-sleep	1	1	system	macos
 make-directory-internal	1	1	system	always
 directory-files-and-attributes	1	6	core	always
 find-file-name-handler	2	2	system	always
