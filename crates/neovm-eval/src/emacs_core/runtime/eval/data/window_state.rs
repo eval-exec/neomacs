@@ -1321,6 +1321,13 @@ impl FrameDisplayIdentity {
             Self::Graphical(identity) => identity.x_display(),
         }
     }
+
+    pub fn environment_display(&self) -> Option<&str> {
+        match self {
+            Self::None => None,
+            Self::Graphical(identity) => identity.environment_display(),
+        }
+    }
 }
 
 /// Presentation of the frame's requested menu/tool bars. Compact presentation
