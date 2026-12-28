@@ -840,7 +840,7 @@ fn toolbar_image_score(path: &str) -> (u8, u8) {
         .any(|component| component.as_os_str() == "low-color") as u8;
     let extension_rank = toolbar_image_type(path)
         .map(toolbar_image_type_rank)
-        .unwrap_or(9);
+        .unwrap_or(10);
     (low_color_penalty, extension_rank)
 }
 
@@ -861,6 +861,8 @@ fn toolbar_image_type_rank(image_type: ImageType) -> u8 {
         ImageType::Jpeg => 6,
         ImageType::Tiff => 7,
         ImageType::Webp => 8,
+        #[cfg(target_os = "macos")]
+        ImageType::Heic => 9,
     }
 }
 

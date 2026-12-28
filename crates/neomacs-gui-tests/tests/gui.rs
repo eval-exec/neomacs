@@ -592,3 +592,6 @@ mod exwm_support;
 #[cfg(target_os = "linux")]
 #[path = "backdrop_blur_gui.rs"]
 mod backdrop_blur_gui;
+
+#[path = "macos_heic_images_oracle.rs"]
+mod macos_heic_images_oracle;

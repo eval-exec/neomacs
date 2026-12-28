@@ -12,6 +12,8 @@ pub mod frame_post;
 pub mod glyph_atlas;
 #[cfg(feature = "video")]
 mod gpu_frame_timing;
+#[cfg(target_os = "macos")]
+mod heic;
 mod image_bands;
 pub mod image_cache;
 pub mod image_probe;

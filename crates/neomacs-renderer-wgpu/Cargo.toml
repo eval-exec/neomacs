@@ -58,6 +58,7 @@ freetype-rs = { version = "0.38.0" }
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-core-text.workspace = true
+objc2-image-io.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 dwrote.workspace = true

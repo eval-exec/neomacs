@@ -43,6 +43,7 @@ pub enum ImageFormatName {
     Pbm,
     Webp,
     Svg,
+    Heic,
     Imagemagick,
     Postscript,
     NativeImage,
@@ -70,6 +71,7 @@ impl ImageFormatName {
             Self::Pbm => "PBM",
             Self::Webp => "WEBP",
             Self::Svg => "SVG",
+            Self::Heic => "HEIC",
             Self::Imagemagick => "IMAGEMAGICK",
             Self::Postscript => "POSTSCRIPT",
             Self::NativeImage => "NATIVE-IMAGE",
@@ -215,6 +217,10 @@ pub enum ImageDiagnostic {
     /// `check_image_size` (`src/image.c:1811`) for a source over
     /// `max-image-size`.
     InvalidSize,
+    /// GNU's native image loader refused the source: ``Unable to load image
+    /// SPEC`` (`ns_load_image`, `src/nsimage.m:178`). It names the whole
+    /// specification for a `:file` too, and does not say why it failed.
+    UnableToLoad { subject: ImageDiagnosticSubject },
     /// The bytes decoded, and Neomacs still could not turn them into something
     /// drawable.
     ///
@@ -295,6 +301,7 @@ impl ImageDiagnostic {
                 other => format!("{other} error: {detail}"),
             },
             Self::InvalidSize => Self::INVALID_SIZE_MESSAGE.to_owned(),
+            Self::UnableToLoad { subject } => format!("Unable to load image {subject}"),
             Self::NotDrawable => "Unable to create image".to_owned(),
         }
     }
@@ -320,6 +327,14 @@ impl ImageLoadIdentity {
     pub fn wrong_format(&self) -> ImageDiagnostic {
         ImageDiagnostic::NotAFormat {
             format: self.format.clone(),
+            subject: self.subject.clone(),
+        }
+    }
+
+    /// The diagnostic of the native image loader, whatever the failure was.
+    #[must_use]
+    pub fn unable_to_load(&self) -> ImageDiagnostic {
+        ImageDiagnostic::UnableToLoad {
             subject: self.subject.clone(),
         }
     }
