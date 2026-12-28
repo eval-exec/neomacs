@@ -4978,6 +4978,30 @@ fn eval_x_display_mm_queries_accept_selected_gui_display() {
 #[cfg(target_os = "macos")]
 #[test]
 fn graphical_server_queries_describe_the_ns_window_server() {
+    struct NsServerTestHost {
+        app_kit_version: i64,
+    }
+
+    impl neovm_eval::emacs_core::eval::DisplayHost for NsServerTestHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn ns_app_kit_version(&self) -> Option<i64> {
+            Some(self.app_kit_version)
+        }
+    }
+
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
@@ -4992,8 +5016,14 @@ fn graphical_server_queries_describe_the_ns_window_server() {
     )
     .expect("frame-terminal");
 
-    let expected_app_kit = ns_server::app_kit_version();
-    assert!(expected_app_kit > 1138, "AppKit 1138 is macOS 10.7");
+    // Without a native Cocoa DisplayHost, x-server-version fails closed rather
+    // than fabricating an AppKit release number.
+    assert!(builtin_x_server_version(&mut eval, &[]).is_err());
+
+    let expected_app_kit = 2575;
+    eval.set_display_host(Box::new(NsServerTestHost {
+        app_kit_version: expected_app_kit,
+    }));
 
     for designator in [vec![], vec![Value::make_frame(frame_id.0)], vec![terminal]] {
         let vendor = builtin_x_server_vendor(&mut eval, &designator).unwrap();

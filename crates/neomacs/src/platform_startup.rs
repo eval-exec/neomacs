@@ -242,20 +242,29 @@ pub(super) fn expand_relative_path(
     expanded
 }
 
+/// Why a relative startup override could not be absolutized before changing
+/// directories.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RelativeOverrideError {
+    MissingBaseDirectory,
+}
+
 /// Absolutize a startup path override (`--dump-file` or `NEOMACS_RUNTIME_ROOT`)
 /// before switching directories, preserving `..` components so filesystem
 /// traversal across symlinks matches opening the relative path directly.
-/// Returns `Err(())` if `path` is relative and no base directory is available,
-/// signaling the caller not to change directories.
+/// Returns `Err(RelativeOverrideError::MissingBaseDirectory)` if `path` is
+/// relative and no base directory is available, signaling the caller not to
+/// change directories.
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn resolve_relative_override(
     path: &std::path::Path,
     base: Option<&std::path::Path>,
-) -> Result<std::path::PathBuf, ()> {
+) -> Result<std::path::PathBuf, RelativeOverrideError> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
-    let base = base.ok_or(())?;
+    let base = base.ok_or(RelativeOverrideError::MissingBaseDirectory)?;
     Ok(base.join(path))
 }
 
@@ -266,6 +275,92 @@ pub(super) enum StartDirectory {
     Inherited,
     /// The platform may choose another one.
     PlatformDefault,
+}
+
+/// Outcome of applying platform start-directory policy at startup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum StartDirectoryTransition {
+    /// Process stayed in its inherited working directory.
+    Stayed,
+    /// Process switched to the platform default directory (macOS Finder /
+    /// non-terminal interactive startup).
+    #[cfg(any(target_os = "macos", test))]
+    Moved {
+        /// The launch directory left behind, when known, so relative paths
+        /// resolved later (such as `NEOMACS_LOG_FILE`) stay in it.
+        left_directory: Option<std::path::PathBuf>,
+    },
+}
+
+impl StartDirectoryTransition {
+    pub(super) fn log_directory(&self) -> neovm_core::logging::LogDirectory<'_> {
+        match self {
+            Self::Stayed => neovm_core::logging::LogDirectory::CurrentWorkingDir,
+            #[cfg(any(target_os = "macos", test))]
+            Self::Moved {
+                left_directory: None,
+            } => neovm_core::logging::LogDirectory::CurrentWorkingDir,
+            #[cfg(any(target_os = "macos", test))]
+            Self::Moved {
+                left_directory: Some(directory),
+            } => neovm_core::logging::LogDirectory::Base(directory.as_path()),
+        }
+    }
+}
+
+/// Pure decision plan for the macOS home-directory transition before any
+/// filesystem or environment mutation occurs.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum MacOsStartDirectoryPlan {
+    Stay,
+    MoveToHome {
+        resolved_dump_file: Option<std::path::PathBuf>,
+        resolved_runtime_root: Option<std::path::PathBuf>,
+        left_directory: Option<std::path::PathBuf>,
+    },
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn plan_macos_home_transition(
+    start: StartDirectory,
+    stdin_is_terminal: bool,
+    base: Option<&std::path::Path>,
+    env_log_file_is_relative: bool,
+    dump_file: Option<&std::path::Path>,
+    runtime_root: Option<&std::ffi::OsStr>,
+) -> MacOsStartDirectoryPlan {
+    if start == StartDirectory::Inherited || stdin_is_terminal {
+        return MacOsStartDirectoryPlan::Stay;
+    }
+    if base.is_none() && env_log_file_is_relative {
+        return MacOsStartDirectoryPlan::Stay;
+    }
+    let resolved_dump_file = match dump_file {
+        Some(path) => match resolve_relative_override(path, base) {
+            Ok(abs) => Some(abs),
+            Err(RelativeOverrideError::MissingBaseDirectory) => {
+                return MacOsStartDirectoryPlan::Stay;
+            }
+        },
+        None => None,
+    };
+    let resolved_runtime_root = match runtime_root {
+        Some(raw) if !raw.is_empty() && std::path::Path::new(raw).is_relative() => {
+            match resolve_relative_override(std::path::Path::new(raw), base) {
+                Ok(abs) => Some(abs),
+                Err(RelativeOverrideError::MissingBaseDirectory) => {
+                    return MacOsStartDirectoryPlan::Stay;
+                }
+            }
+        }
+        _ => None,
+    };
+    MacOsStartDirectoryPlan::MoveToHome {
+        resolved_dump_file,
+        resolved_runtime_root,
+        left_directory: base.map(std::path::Path::to_path_buf),
+    }
 }
 
 /// Move to the directory the editor starts in, before Lisp reads it.
@@ -281,8 +376,8 @@ pub(super) enum StartDirectory {
 /// directory rather than loading from the wrong location. It also stays when
 /// a relative log file would lose its directory.
 ///
-/// Returns the directory it left, for relative names that are resolved later,
-/// or `None` when it stayed.
+/// Returns whether the process stayed or moved, along with the directory it
+/// left for relative names that are resolved later.
 ///
 /// # Safety
 /// The caller must ensure no other threads exist in the current process
@@ -292,44 +387,40 @@ pub(super) unsafe fn enter_start_directory(
     start: StartDirectory,
     launch_directory: &LaunchDirectory,
     dump_file: Option<&mut std::path::PathBuf>,
-) -> Option<std::path::PathBuf> {
+) -> StartDirectoryTransition {
     std::cfg_select! {
         target_os = "macos" => {
             use std::io::IsTerminal;
 
             if start == StartDirectory::Inherited || std::io::stdin().is_terminal() {
-                return None;
+                return StartDirectoryTransition::Stayed;
             }
             // SAFETY: `getuid` has no preconditions and cannot fail.
             let uid = unsafe { libc::getuid() };
             let Some(home) = neovm_value::system_vocab::posix_lookup::lookup_user_home(uid) else {
-                return None;
+                return StartDirectoryTransition::Stayed;
             };
             let current = std::env::current_dir().ok();
             let base = current.as_deref().or_else(|| launch_directory.as_path());
+            let runtime_root = std::env::var_os("NEOMACS_RUNTIME_ROOT");
 
-            if base.is_none() && neovm_core::logging::env_log_file_is_relative() {
-                return None;
-            }
-
-            let resolved_dump = match dump_file.as_deref() {
-                Some(path) => match resolve_relative_override(path, base) {
-                    Ok(abs) => Some(abs),
-                    Err(()) => return None,
-                },
-                None => None,
-            };
-            let resolved_runtime_root = match std::env::var_os("NEOMACS_RUNTIME_ROOT") {
-                Some(raw) if !raw.is_empty() && std::path::Path::new(&raw).is_relative() => {
-                    match resolve_relative_override(std::path::Path::new(&raw), base) {
-                        Ok(abs) => Some(abs),
-                        Err(()) => return None,
-                    }
-                }
-                _ => None,
+            let MacOsStartDirectoryPlan::MoveToHome {
+                resolved_dump_file,
+                resolved_runtime_root,
+                left_directory,
+            } = plan_macos_home_transition(
+                start,
+                false,
+                base,
+                neovm_core::logging::env_log_file_is_relative(),
+                dump_file.as_deref().map(std::path::PathBuf::as_path),
+                runtime_root.as_deref(),
+            )
+            else {
+                return StartDirectoryTransition::Stayed;
             };
 
-            if let (Some(slot), Some(abs)) = (dump_file, resolved_dump) {
+            if let (Some(slot), Some(abs)) = (dump_file, resolved_dump_file) {
                 *slot = abs;
             }
             if let Some(abs_root) = resolved_runtime_root {
@@ -337,12 +428,14 @@ pub(super) unsafe fn enter_start_directory(
                 unsafe { std::env::set_var("NEOMACS_RUNTIME_ROOT", abs_root) };
             }
             // GNU also stays where it is when this fails.
-            std::env::set_current_dir(&home).ok()?;
-            base.map(std::path::Path::to_path_buf)
+            if std::env::set_current_dir(&home).is_err() {
+                return StartDirectoryTransition::Stayed;
+            }
+            StartDirectoryTransition::Moved { left_directory }
         }
         _ => {
             let _ = (start, launch_directory, dump_file);
-            None
+            StartDirectoryTransition::Stayed
         }
     }
 }

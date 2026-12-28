@@ -10212,8 +10212,9 @@ fn x_create_frame_impl_prepared(
         // GNU reports the name its connection was opened under
         // (`src/frame.c:5477`), not the one the caller asked for.
         let connected_display = frame.display_identity().native_display().is_some();
+        let display_param_sym = crate::window::FrameQueryParam::Display.symbol_id();
         for (key, value) in parsed.all {
-            if connected_display && key == intern("display") {
+            if connected_display && key == display_param_sym {
                 continue;
             }
             frame.set_parameter_key(FrameParamKey::from_symbol_id(key), value);

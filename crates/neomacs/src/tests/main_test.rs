@@ -3142,20 +3142,111 @@ fn invocation_directory_resolves_relative_and_empty_path_entries_against_launch_
 
 #[test]
 fn relative_startup_overrides_absolutize_or_refuse_home_switch_without_base() {
-    use super::super::platform_startup::resolve_relative_override;
+    use super::super::platform_startup::{
+        MacOsStartDirectoryPlan, RelativeOverrideError, StartDirectory, StartDirectoryTransition,
+        plan_macos_home_transition, resolve_relative_override,
+    };
+    use std::ffi::OsStr;
     use std::path::Path;
 
     let temp = tempfile::tempdir().expect("tempdir");
     let base = temp.path();
     let abs_dump = base.join("neomacs.pdump");
-    assert_eq!(resolve_relative_override(&abs_dump, None), Ok(abs_dump));
+    assert_eq!(
+        resolve_relative_override(&abs_dump, None),
+        Ok(abs_dump.clone())
+    );
     assert_eq!(
         resolve_relative_override(Path::new("runtime"), Some(base)),
         Ok(base.join("runtime"))
     );
     assert_eq!(
         resolve_relative_override(Path::new("./neomacs.pdump"), None),
-        Err(())
+        Err(RelativeOverrideError::MissingBaseDirectory)
+    );
+
+    // Planning matrix for the macOS home-directory transition:
+    assert_eq!(
+        plan_macos_home_transition(
+            StartDirectory::Inherited,
+            false,
+            Some(base),
+            false,
+            None,
+            None,
+        ),
+        MacOsStartDirectoryPlan::Stay
+    );
+    assert_eq!(
+        plan_macos_home_transition(
+            StartDirectory::PlatformDefault,
+            true,
+            Some(base),
+            false,
+            None,
+            None,
+        ),
+        MacOsStartDirectoryPlan::Stay
+    );
+    assert_eq!(
+        plan_macos_home_transition(
+            StartDirectory::PlatformDefault,
+            false,
+            None,
+            true,
+            None,
+            None,
+        ),
+        MacOsStartDirectoryPlan::Stay,
+        "relative log file without a known launch directory must stay"
+    );
+    assert_eq!(
+        plan_macos_home_transition(
+            StartDirectory::PlatformDefault,
+            false,
+            Some(base),
+            true,
+            Some(Path::new("./neomacs.pdump")),
+            Some(OsStr::new("runtime")),
+        ),
+        MacOsStartDirectoryPlan::MoveToHome {
+            resolved_dump_file: Some(base.join("./neomacs.pdump")),
+            resolved_runtime_root: Some(base.join("runtime")),
+            left_directory: Some(base.to_path_buf()),
+        }
+    );
+    assert_eq!(
+        plan_macos_home_transition(
+            StartDirectory::PlatformDefault,
+            false,
+            None,
+            false,
+            Some(&abs_dump),
+            Some(base.as_os_str()),
+        ),
+        MacOsStartDirectoryPlan::MoveToHome {
+            resolved_dump_file: Some(abs_dump),
+            resolved_runtime_root: None,
+            left_directory: None,
+        }
+    );
+    assert_eq!(
+        StartDirectoryTransition::Stayed.log_directory(),
+        neovm_core::logging::LogDirectory::CurrentWorkingDir
+    );
+    assert_eq!(
+        StartDirectoryTransition::Moved {
+            left_directory: None,
+        }
+        .log_directory(),
+        neovm_core::logging::LogDirectory::CurrentWorkingDir
+    );
+    assert_eq!(
+        StartDirectoryTransition::Moved {
+            left_directory: Some(base.to_path_buf()),
+        }
+        .log_directory(),
+        neovm_core::logging::LogDirectory::Base(base)
     );
 
     // Preserving `..` keeps symlink traversal semantics intact: if `work/link`
