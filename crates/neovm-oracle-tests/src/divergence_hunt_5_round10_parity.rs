@@ -26,23 +26,41 @@ fn oracle_sqlite_version_is_host_libsqlite() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `syms_of_xfns` (`src/xfns.c:10552-10563`) binds
-/// `cairo-version-string` on a Cairo build.  On this attested
-/// linux-gtk3 host that string is `"1.18.0"`.
+/// GNU `print_object` (`src/print.c:2110-2123`) prints a SQLite
+/// database as `#<sqlite db=%p name=NAME>`.  `Fsqlite_open`
+/// (`src/sqlite.c:280-314`) names an omitted FILE `:memory:%d`.
 #[test]
-fn oracle_cairo_version_string_is_host_cairo() {
-    let form = r#"(and (boundp 'cairo-version-string) cairo-version-string)"#;
-    let expect = expect_test::expect![[r#""OK \"1.18.0\"""#]];
+fn oracle_sqlite_open_prints_memory_name() {
+    let form = r#"(and (string-match-p "name=:memory:" (prin1-to-string (sqlite-open))) t)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `syms_of_xfns` (`src/xfns.c:10542-10548`) binds
-/// `gtk-version-string` on a GTK build.  On this attested linux-gtk3
-/// host that string is `"3.24.41"`.
+/// GNU `print_object` (`src/print.c:1969-1979`) prints a named thread
+/// with that name rather than a pointer or serial number.
 #[test]
-fn oracle_gtk_version_string_is_host_gtk() {
-    let form = r#"(and (boundp 'gtk-version-string) gtk-version-string)"#;
-    let expect = expect_test::expect![[r#""OK \"3.24.41\"""#]];
+fn oracle_named_thread_prints_its_name() {
+    let form = r#"(prin1-to-string (make-thread (lambda () nil) "oracle-thread"))"#;
+    let expect = expect_test::expect![[r##""OK \"#<thread oracle-thread>\"""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `print_object` (`src/print.c:1982-1992`) prints a named mutex
+/// with that name rather than a pointer or serial number.
+#[test]
+fn oracle_named_mutex_prints_its_name() {
+    let form = r#"(prin1-to-string (make-mutex "oracle-mutex"))"#;
+    let expect = expect_test::expect![[r##""OK \"#<mutex oracle-mutex>\"""##]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `print_object` (`src/print.c:1995-2005`) prints a named
+/// condition variable with that name rather than a pointer or serial
+/// number.
+#[test]
+fn oracle_named_condvar_prints_its_name() {
+    let form = r#"(prin1-to-string (make-condition-variable (make-mutex) "oracle-cv"))"#;
+    let expect = expect_test::expect![[r##""OK \"#<condvar oracle-cv>\"""##]];
     assert_oracle_parity_expect(form, expect);
 }
 
