@@ -129,6 +129,9 @@ class RunOwner:
         # the setup script as well as in the owner.
         # Every step after it runs inside the try below, so a failure removes
         # the directory again.
+        # Under /tmp rather than $TMPDIR (a long /var/folders path on macOS):
+        # every service socket must lie inside this directory (see
+        # `validate_endpoint`), and a socket path must fit macOS's 104-byte sun_path.
         self.directory = tempfile.mkdtemp(prefix="nvo-", dir="/tmp")
         self.selector: selectors.BaseSelector | None = None
         self.listener: socket.socket | None = None
@@ -512,15 +515,23 @@ def disabled(setting: str | None) -> bool:
     return setting in ("0", "off", "false", "no")
 
 
-def serve(owner: RunOwner, watch: ExitWatch, log) -> None:
-    """Run OWNER until the watched nextest exits or a stop signal arrives."""
-    stop = []
+def catch_stop_signals() -> list[int]:
+    """Record SIGINT and SIGTERM in the returned list instead of dying. The
+    owner installs this before it creates anything, so a stop that arrives
+    while it starts still reaches the cleanup in `serve`."""
+    stop: list[int] = []
 
     def request_stop(signum, _frame):
         stop.append(signum)
 
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, request_stop)
+    return stop
+
+
+def serve(owner: RunOwner, watch: ExitWatch, log, stop: list[int]) -> None:
+    """Run OWNER until the watched nextest exits or a stop signal arrives,
+    as recorded in STOP by `catch_stop_signals`."""
     owner.selector.register(watch.fd, selectors.EVENT_READ, "nextest-exit")
     reason = "nextest-exited"
     try:
@@ -619,6 +630,7 @@ def run_owner(nextest: int, ready_write: int, log_path: str | None) -> int:
     and the owner's selector are made here. The setup script, and so
     nextest, waits for READY_WRITE to close: nextest is alive while the
     watch opens, so the watch names it and no other process."""
+    stop = catch_stop_signals()
     watch: ExitWatch | None = None
     owner: RunOwner | None = None
     try:
@@ -643,7 +655,7 @@ def run_owner(nextest: int, ready_write: int, log_path: str | None) -> int:
     }, sort_keys=True), file=log, flush=True)
     os.write(ready_write, b"OK " + owner.endpoint)
     os.close(ready_write)
-    serve(owner, watch, log)
+    serve(owner, watch, log, stop)
     return 0 if not owner.cleanup_errors else 1
 
 

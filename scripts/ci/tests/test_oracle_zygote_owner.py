@@ -203,6 +203,48 @@ class OracleZygoteOwnerTests(unittest.TestCase):
         self.assertEqual(len(made), 1)
         self.assertFalse(os.path.exists(made[0]), made[0])
 
+    def test_a_stop_signal_during_startup_still_removes_the_owner_directory(self):
+        module = self.load_owner_module("oracle_zygote_owner_startup_signal")
+        made = []
+        real_mkdtemp = module.tempfile.mkdtemp
+        real_owner = module.RunOwner
+
+        def recording_mkdtemp(*args, **kwargs):
+            made.append(real_mkdtemp(*args, **kwargs))
+            return made[-1]
+
+        def owner_interrupted_while_starting():
+            owner = real_owner()
+            # SIGTERM arrives after the directory exists, before serving.
+            os.kill(os.getpid(), signal.SIGTERM)
+            return owner
+
+        log = io.StringIO()
+        handlers = {signum: signal.getsignal(signum)
+                    for signum in (signal.SIGINT, signal.SIGTERM)}
+        ready_read, ready_write = os.pipe()
+        try:
+            with mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), \
+                    mock.patch.object(module.os, "setsid"), \
+                    mock.patch.object(module, "RunOwner", owner_interrupted_while_starting), \
+                    mock.patch.object(module, "detach_stdio", return_value=log):
+                status = module.run_owner(os.getpid(), ready_write, None)
+            with os.fdopen(ready_read, "rb") as reply:
+                ready_read = None
+                self.assertTrue(reply.read().startswith(b"OK "))
+        finally:
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
+            if ready_read is not None:
+                os.close(ready_read)
+        self.assertEqual(status, 0)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(os.path.exists(made[0]), made[0])
+        finished = [json.loads(line.split(" ", 1)[1]) for line in log.getvalue().splitlines()
+                    if '"finished"' in line]
+        self.assertEqual([event["reason"] for event in finished],
+                         [f"signal {signal.SIGTERM}"])
+
     def test_accept_errors_preserve_the_listener_and_service_next_client(self):
         spec = importlib.util.spec_from_file_location("oracle_zygote_owner", WRAPPER)
         module = importlib.util.module_from_spec(spec)
