@@ -9,24 +9,34 @@
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
-/// Show the process as an application. Call before creating a window, which
-/// cannot be activated while the process is hidden.
-pub(super) fn show() {
-    set(NSApplicationActivationPolicy::Regular);
+/// Whether macOS presents the process as a foreground application in the Dock,
+/// Cmd-Tab switcher, and menu bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AppPresence {
+    /// Show the process as a regular application. Apply before creating a
+    /// window, which cannot be activated while the process is hidden.
+    Visible,
+    /// Hide the process after its last window closed.
+    Hidden,
 }
 
-/// Hide the process after its last window closed.
-pub(super) fn hide() {
-    set(NSApplicationActivationPolicy::Prohibited);
+impl AppPresence {
+    const fn activation_policy(self) -> NSApplicationActivationPolicy {
+        match self {
+            Self::Visible => NSApplicationActivationPolicy::Regular,
+            Self::Hidden => NSApplicationActivationPolicy::Prohibited,
+        }
+    }
 }
 
-fn set(policy: NSApplicationActivationPolicy) {
+pub(super) fn apply(presence: AppPresence) {
+    let policy = presence.activation_policy();
     // Unit tests drive the window registry from other threads.
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
     if app.activationPolicy() != policy && !app.setActivationPolicy(policy) {
-        tracing::warn!(?policy, "macOS refused the activation policy");
+        tracing::warn!(?presence, ?policy, "macOS refused the activation policy");
     }
 }

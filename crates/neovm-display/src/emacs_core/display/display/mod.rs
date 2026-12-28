@@ -4055,15 +4055,10 @@ pub fn builtin_x_window_property_attributes(args: &[Value]) -> EvalResult {
 mod ns_server {
     pub(super) const VENDOR: &str = "Apple";
 
-    pub(super) fn app_kit_version() -> i64 {
-        // SAFETY: AppKit defines this constant and never changes it.
-        let app_kit = unsafe { objc2_app_kit::NSAppKitVersionNumber };
-        app_kit as i64
-    }
-
-    /// GNU always reports protocol 10.3; the release is the AppKit version.
-    pub(super) fn version() -> [i64; 3] {
-        [10, 3, app_kit_version()]
+    /// GNU always reports protocol 10.3; the release is the AppKit version
+    /// supplied by the native Cocoa `DisplayHost`.
+    pub(super) const fn version(release: i64) -> [i64; 3] {
+        [10, 3, release]
     }
 }
 
@@ -4100,9 +4095,14 @@ pub fn builtin_x_server_version(
 ) -> EvalResult {
     match resolve_window_server_backend(eval, "x-server-version", args)? {
         #[cfg(target_os = "macos")]
-        Some(WindowServerBackend::MacOsNs) => Ok(Value::list(
-            ns_server::version().map(Value::fixnum).to_vec(),
-        )),
+        Some(WindowServerBackend::MacOsNs) => {
+            let Some(release) = eval.platform_ns_app_kit_version()? else {
+                return x_optional_display_query_error_eval(eval, "x-server-version", args);
+            };
+            Ok(Value::list(
+                ns_server::version(release).map(Value::fixnum).to_vec(),
+            ))
+        }
         #[cfg(not(target_os = "macos"))]
         Some(WindowServerBackend::X11 { display }) => match x11_compat::server_info(&display) {
             Ok(info) => {

@@ -472,9 +472,10 @@ impl<'a> Guard<'a> {
         // Source ownership anchors: main.rs::run owns initial GUI loop creation;
         // run_terminal_session, its terminal tail, owns TTY ThreadComms
         // attachment and lifecycle shutdown. The named GUI functions attach/publish native
-        // adapters; PrimaryWindowDisplayHost and GuiEventLoopWaker retain their
-        // connected transports. This grants no other main.rs item ownership and
-        // does not widen the separate raw-backing/export permission.
+        // adapters; PrimaryWindowDisplayHost, GuiEventLoopWaker, and
+        // RenderLoopMainThreadExecutor retain their connected transports. This
+        // grants no other main.rs item ownership and does not widen the
+        // separate raw-backing/export permission.
         let allowed = if self.file == "neomacs/src/main.rs" {
             self.inline_depth == 0
                 && (self.position == ScanPosition::Import
@@ -485,6 +486,7 @@ impl<'a> Guard<'a> {
                                 | "run_terminal_session"
                                 | "PrimaryWindowDisplayHost"
                                 | "GuiEventLoopWaker"
+                                | "RenderLoopMainThreadExecutor"
                                 | "GuiRuntime"
                                 | "build_gui_runtime"
                                 | "LateGuiRenderSide"
@@ -793,7 +795,9 @@ impl<'ast> Visit<'ast> for Guard<'_> {
                 }
             }
         }
+        let previous = self.context.replace(item.ident.to_string());
         visit::visit_item_enum(self, item);
+        self.context = previous;
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
@@ -2046,4 +2050,45 @@ fn context_display_host_privacy_guard_rejects_pub_and_inline_green_only_routes()
     let mut survey = DisplayHostFieldSurvey::default();
     survey.visit_file(&bad_route);
     assert_eq!(survey.inline_green_only_route_checks, 1);
+}
+
+#[test]
+fn enum_effect_owner_context_is_scoped_and_neovm_display_rejects_appkit() {
+    let declared_enum = r#"
+        use neomacs_display_runtime::render_thread::RenderEventLoopProxy;
+        enum GuiEventLoopWaker {
+            Proxy(RenderEventLoopProxy),
+        }
+    "#;
+    assert_eq!(scan("neomacs/src/main.rs", declared_enum), Vec::new());
+
+    let undeclared_enum = r#"
+        use neomacs_display_runtime::render_thread::RenderEventLoopProxy;
+        enum SneakyWaker {
+            Proxy(RenderEventLoopProxy),
+        }
+    "#;
+    let undeclared_violations = scan("neomacs/src/main.rs", undeclared_enum);
+    assert!(
+        undeclared_violations
+            .iter()
+            .any(|v| v.kind == ViolationKind::OutsideEffectOwner),
+        "undeclared enum must still be rejected: {undeclared_violations:?}"
+    );
+
+    let semantic_appkit = r#"
+        fn bad() -> i64 {
+            unsafe { objc2_app_kit::NSAppKitVersionNumber as i64 }
+        }
+    "#;
+    let appkit_violations = scan(
+        "neovm-display/src/emacs_core/display/display/mod.rs",
+        semantic_appkit,
+    );
+    assert!(
+        appkit_violations
+            .iter()
+            .any(|v| v.kind == ViolationKind::OutsideNativeOwner),
+        "neovm-display must remain fenced from objc2_app_kit: {appkit_violations:?}"
+    );
 }

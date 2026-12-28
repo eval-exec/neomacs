@@ -1216,6 +1216,9 @@ pub enum PlatformHostRequest {
     /// `ns-popup-color-panel` / `ns-show-character-palette`.
     #[cfg(target_os = "macos")]
     NsShowPanel(NsPanelKindRepr),
+    /// `x-server-version` AppKit release number (`NSAppKitVersionNumber`, GNU `src/nsfns.m:1970-1982`).
+    #[cfg(target_os = "macos")]
+    NsAppKitVersion,
 }
 
 /// One macOS `NSColorList` row carried on the host-service hop.
@@ -1255,6 +1258,10 @@ pub enum PlatformHostReply {
     /// direct body does.
     #[cfg(target_os = "macos")]
     HostError(String),
+    /// macOS AppKit release number (`NSAppKitVersionNumber`), or `None` when
+    /// no Cocoa display host is attached.
+    #[cfg(target_os = "macos")]
+    AppKitVersion(Option<i64>),
 }
 
 /// An image host query or cache invalidation from a Green worker (S3b.1 class 4):

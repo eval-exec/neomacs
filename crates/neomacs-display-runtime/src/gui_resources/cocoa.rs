@@ -2,7 +2,7 @@ use objc2::{
     msg_send,
     rc::{Retained, autoreleasepool},
 };
-use objc2_app_kit::{NSColorList, NSColorSpace};
+use objc2_app_kit::{NSAppKitVersionNumber, NSColorList, NSColorSpace};
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSString, NSUserDefaults};
 
@@ -85,4 +85,22 @@ pub(super) fn get(key: &str) -> Option<String> {
         let description: Retained<NSString> = unsafe { msg_send![&*object, description] };
         Some(description.to_string())
     })
+}
+
+/// Read macOS AppKit's release version (`NSAppKitVersionNumber`) for GNU's
+/// NS `x-server-version` (`src/nsfns.m:1970-1982`).
+pub(super) fn app_kit_version() -> i64 {
+    // SAFETY: AppKit defines this constant symbol and never mutates it.
+    let version = unsafe { NSAppKitVersionNumber };
+    version as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_kit_version;
+
+    #[test]
+    fn app_kit_version_exceeds_macos_10_7_baseline() {
+        assert!(app_kit_version() > 1138, "AppKit 1138 is macOS 10.7");
+    }
 }

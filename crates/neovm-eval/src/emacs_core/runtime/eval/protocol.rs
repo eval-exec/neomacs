@@ -686,6 +686,13 @@ pub trait DisplayHost {
     #[cfg(target_os = "macos")]
     fn ns_show_panel(&mut self, _panel: neomacs_display_protocol::NsPanelKind) {}
 
+    /// macOS AppKit release number (`NSAppKitVersionNumber`) for GNU's NS
+    /// `x-server-version` (`src/nsfns.m:1970-1982`).
+    #[cfg(target_os = "macos")]
+    fn ns_app_kit_version(&self) -> Option<i64> {
+        None
+    }
+
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
     /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).

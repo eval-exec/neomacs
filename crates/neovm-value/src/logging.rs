@@ -237,21 +237,43 @@ type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync + 'static>;
 ///   (for [`LogTarget::Stdout`] and [`LogTarget::Test`]) or silently
 ///   (for [`LogTarget::File`]).
 ///
+/// Base directory against which a relative `NEOMACS_LOG_FILE` (or legacy
+/// `NEOMACS_LOG_TO_FILE=1`) path is resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogDirectory<'a> {
+    /// Resolve relative log file paths against the process's current working
+    /// directory.
+    CurrentWorkingDir,
+    /// Resolve relative log file paths against this explicit base directory
+    /// (for example, the launch directory left behind when macOS switched to
+    /// the user's home directory).
+    Base(&'a std::path::Path),
+}
+
+impl LogDirectory<'_> {
+    /// Resolve `path` according to this directory policy. Absolute paths are
+    /// returned unchanged.
+    pub fn resolve_path(self, path: std::path::PathBuf) -> std::path::PathBuf {
+        match self {
+            Self::CurrentWorkingDir => path,
+            // Joining an absolute path yields that path unchanged.
+            Self::Base(directory) => directory.join(path),
+        }
+    }
+}
+
 /// Legacy: `NEOMACS_LOG_TO_FILE=1` is still accepted and is equivalent
 /// to setting `NEOMACS_LOG_FILE=neomacs-{pid}.log`. A relative name is in
 /// the current directory; see [`init_with_log_directory`] for a process
 /// that has left it. New call sites should prefer `NEOMACS_LOG_FILE`.
 pub fn init(target: LogTarget) -> LoggingGuard {
-    init_with_log_directory(target, None)
+    init_with_log_directory(target, LogDirectory::CurrentWorkingDir)
 }
 
-/// [`init`], with a relative log file name resolved against `log_directory`
-/// instead of the current directory. For a process that changed its directory
-/// after the user named the file.
-pub fn init_with_log_directory(
-    target: LogTarget,
-    log_directory: Option<&std::path::Path>,
-) -> LoggingGuard {
+/// [`init`], with a relative log file name resolved according to
+/// `log_directory`. For a process that changed its directory after the user
+/// named the file.
+pub fn init_with_log_directory(target: LogTarget, log_directory: LogDirectory<'_>) -> LoggingGuard {
     static INIT: OnceLock<()> = OnceLock::new();
     let mut guard: Option<tracing_appender::non_blocking::WorkerGuard> = None;
     INIT.get_or_init(|| {
@@ -270,7 +292,6 @@ pub fn init_with_log_directory(
 /// synchronously (no tracing, no allocator surprises) before chaining
 /// to the default hook ensures we always have the first panic's site
 /// on disk.
-
 fn install_first_panic_capture() {
     use std::io::Write as _;
     let default_hook = std::panic::take_hook();
@@ -503,7 +524,7 @@ fn open_file_layer(
 
 fn file_layer_for(
     _target: LogTarget,
-    log_directory: Option<&std::path::Path>,
+    log_directory: LogDirectory<'_>,
 ) -> (
     Option<BoxedLayer>,
     Option<tracing_appender::non_blocking::WorkerGuard>,
@@ -514,11 +535,7 @@ fn file_layer_for(
         // silently by default; use NEOMACS_LOG_FILE to opt in.
         None => return (None, None),
     };
-    // Joining an absolute path yields that path.
-    let path = match log_directory {
-        Some(directory) => directory.join(path),
-        None => path,
-    };
+    let path = log_directory.resolve_path(path);
     open_file_layer(&path)
 }
 
@@ -542,7 +559,7 @@ fn rust_log_enables_cursor_geometry(rust_log: &str) -> bool {
 
 fn init_inner(
     target: LogTarget,
-    log_directory: Option<&std::path::Path>,
+    log_directory: LogDirectory<'_>,
 ) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     // Note: `tracing_subscriber::fmt::Subscriber::try_init` (which the
     // `.try_init()` call below ultimately runs) installs the log→tracing
@@ -820,5 +837,26 @@ mod env_filter_tests {
             missing.is_empty(),
             "Cargo.lock has Cranelift crates missing from CRANELIFT_CRATES: {missing:?}"
         );
+    }
+
+    #[test]
+    fn log_directory_resolves_relative_and_preserves_absolute_paths() {
+        let base = std::path::Path::new("/tmp/launch-dir");
+        let abs = std::path::PathBuf::from("/var/log/neomacs.log");
+        let rel = std::path::PathBuf::from("logs/neomacs.log");
+
+        assert_eq!(
+            LogDirectory::CurrentWorkingDir.resolve_path(rel.clone()),
+            rel
+        );
+        assert_eq!(
+            LogDirectory::CurrentWorkingDir.resolve_path(abs.clone()),
+            abs
+        );
+        assert_eq!(
+            LogDirectory::Base(base).resolve_path(rel),
+            base.join("logs/neomacs.log")
+        );
+        assert_eq!(LogDirectory::Base(base).resolve_path(abs.clone()), abs);
     }
 }

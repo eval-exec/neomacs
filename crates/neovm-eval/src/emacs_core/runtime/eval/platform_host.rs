@@ -91,6 +91,10 @@ pub(crate) fn perform_platform_host(
             host.ns_show_panel(ns_panel_kind_from_repr(panel));
             PlatformHostReply::Done
         }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsAppKitVersion => {
+            PlatformHostReply::AppKitVersion(host.ns_app_kit_version())
+        }
     }
 }
 
@@ -428,6 +432,20 @@ impl Context {
                 "error",
                 vec![Value::string(
                     "platform host reply did not match ns_show_panel request",
+                )],
+            )),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_app_kit_version(&mut self) -> Result<Option<i64>, Flow> {
+        match self.platform_host(PlatformHostRequest::NsAppKitVersion)? {
+            PlatformHostOutcome::Ran(PlatformHostReply::AppKitVersion(version)) => Ok(version),
+            PlatformHostOutcome::NoHost => Ok(None),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_app_kit_version request",
                 )],
             )),
         }

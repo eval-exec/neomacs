@@ -4678,7 +4678,7 @@ impl GuiFrameWindowManager {
         let refresh_views = !pending.is_empty();
         #[cfg(target_os = "macos")]
         if refresh_views {
-            super::macos_app_presence::show();
+            super::macos_app_presence::apply(super::macos_app_presence::AppPresence::Visible);
         }
         for req in pending {
             if self
@@ -5003,7 +5003,7 @@ impl GuiFrameWindowManager {
     pub(super) fn hide_application_without_windows(&self) {
         let has_window = self.windows.values().any(|state| state.window().is_some());
         if !has_window && self.pending_creates.is_empty() {
-            super::macos_app_presence::hide();
+            super::macos_app_presence::apply(super::macos_app_presence::AppPresence::Hidden);
         }
     }
 

@@ -62,7 +62,11 @@ fn a_canceled_render_loop_never_runs() {
     let (canceled, next, ran) = RenderLoopHost::run_session(|host| {
         let (release, held) = mpsc::channel::<()>();
         let (sender, ran) = mpsc::channel();
-        let busy = host.start(move || drop(held.recv())).unwrap();
+        let busy = host
+            .start(move || {
+                let _ = held.recv();
+            })
+            .unwrap();
         let waiting_sender = sender.clone();
         let waiting = host
             .start(move || waiting_sender.send("canceled").unwrap())

@@ -26,6 +26,11 @@ impl GuiResources {
         cocoa::set(name, value);
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn ns_app_kit_version(&self) -> i64 {
+        cocoa::app_kit_version()
+    }
+
     pub fn set_database(&mut self, resources: &str) {
         #[cfg(target_os = "windows")]
         {

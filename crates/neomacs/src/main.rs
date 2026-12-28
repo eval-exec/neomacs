@@ -1250,12 +1250,7 @@ impl FrontendHandle {
 }
 
 #[derive(Clone)]
-struct GuiEventLoopWaker {
-    inner: GuiEventLoopWakerKind,
-}
-
-#[derive(Clone)]
-enum GuiEventLoopWakerKind {
+enum GuiEventLoopWaker {
     Proxy(RenderEventLoopProxy),
     #[cfg(test)]
     TestCallback(Arc<dyn Fn() + Send + Sync>),
@@ -1263,23 +1258,19 @@ enum GuiEventLoopWakerKind {
 
 impl GuiEventLoopWaker {
     fn new(proxy: RenderEventLoopProxy) -> Self {
-        Self {
-            inner: GuiEventLoopWakerKind::Proxy(proxy),
-        }
+        Self::Proxy(proxy)
     }
 
     #[cfg(test)]
     fn from_test_callback(callback: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Self {
-            inner: GuiEventLoopWakerKind::TestCallback(callback),
-        }
+        Self::TestCallback(callback)
     }
 
     fn wake(&self) {
-        match &self.inner {
-            GuiEventLoopWakerKind::Proxy(proxy) => proxy.wake_up(),
+        match self {
+            Self::Proxy(proxy) => proxy.wake_up(),
             #[cfg(test)]
-            GuiEventLoopWakerKind::TestCallback(callback) => callback(),
+            Self::TestCallback(callback) => callback(),
         }
     }
 }
@@ -2649,6 +2640,11 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         ) {
             tracing::warn!("{err}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ns_app_kit_version(&self) -> Option<i64> {
+        Some(self.resources.ns_app_kit_version())
     }
 
     fn mouse_absolute_pixel_position(
@@ -7341,7 +7337,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // After `daemon::prepare`, so a re-executed command starts where the
     // original one did, and before any background threads spawn (required by
     // `enter_start_directory` absolutizing a relative `NEOMACS_RUNTIME_ROOT`).
-    let left_directory = if mode == RuntimeMode::FinalRun {
+    let start_directory_transition = if mode == RuntimeMode::FinalRun {
         // SAFETY: `run`'s caller guarantees the process is single-threaded, and
         // no threads have been spawned in `run` yet.
         unsafe {
@@ -7352,7 +7348,7 @@ pub unsafe fn run(mode: RuntimeMode) {
             )
         }
     } else {
-        None
+        platform_startup::StartDirectoryTransition::Stayed
     };
 
     // Collapse after daemon::prepare so the post-fork serving process benefits;
@@ -7399,8 +7395,10 @@ pub unsafe fn run(mode: RuntimeMode) {
             FrontendKind::Tty => neovm_core::logging::LogTarget::File,
         },
     };
-    let _logging_guard =
-        neovm_core::logging::init_with_log_directory(log_target, left_directory.as_deref());
+    let _logging_guard = neovm_core::logging::init_with_log_directory(
+        log_target,
+        start_directory_transition.log_directory(),
+    );
     neovm_core::emacs_core::keyboard::initialize_termination_signals(startup.noninteractive);
 
     if mode == RuntimeMode::Raw

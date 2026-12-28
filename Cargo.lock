@@ -4449,7 +4449,6 @@ dependencies = [
  "neovm-text",
  "neovm-value",
  "num_enum",
- "objc2-app-kit",
  "pkg-config",
  "proc-macro2",
  "rodio",
