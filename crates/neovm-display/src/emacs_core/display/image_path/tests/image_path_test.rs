@@ -247,7 +247,7 @@ fn encode_image_file_plan_respects_file_name_coding_system_and_unibyte_bytes() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let tmp = neomacs_test_env::TestScratchDir::new("image-path-coding").unwrap();
+    let tmp = neomacs_test_env::TestScratchDir::bounded("image-path-coding").unwrap();
     let dir_str = tmp.path().to_str().expect("UTF-8 scratch dir");
     let latin1_file_rel =
         ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"caf\xe9.png")).unwrap();
@@ -296,7 +296,7 @@ fn encode_image_file_plan_searches_dynamic_data_dir_x_bitmap_home_and_quoted_pre
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let tmp = neomacs_test_env::TestScratchDir::new("image-path-search").unwrap();
+    let tmp = neomacs_test_env::TestScratchDir::bounded("image-path-search").unwrap();
     let dir_str = tmp.path().to_str().expect("UTF-8 scratch dir");
 
     // 1. Dynamic x-bitmap-file-path directory with Latin-1 byte.
@@ -449,8 +449,8 @@ fn capture_image_path_environment_for_buffer_reads_each_buffers_default_director
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let dir_a = neomacs_test_env::TestScratchDir::new("image-path-buf-a").unwrap();
-    let dir_b = neomacs_test_env::TestScratchDir::new("image-path-buf-b").unwrap();
+    let dir_a = neomacs_test_env::TestScratchDir::bounded("image-path-buf-a").unwrap();
+    let dir_b = neomacs_test_env::TestScratchDir::bounded("image-path-buf-b").unwrap();
     let file_a_rel =
         ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"icon\xe9.png")).unwrap();
     let file_a = dir_a.path().join(file_a_rel);

@@ -3232,7 +3232,7 @@ fn probe_and_decode_handle_non_utf8_unix_file_paths_and_svg_base_path() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let dir = neomacs_test_env::TestScratchDir::new("image-non-utf8").expect("scratch dir");
+    let dir = neomacs_test_env::TestScratchDir::bounded("image-non-utf8").expect("scratch dir");
     let latin1_dir_rel =
         ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"dir\xe9")).expect("rel dir");
     let latin1_dir = dir.path().join(latin1_dir_rel);

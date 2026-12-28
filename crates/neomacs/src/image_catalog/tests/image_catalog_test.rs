@@ -1225,7 +1225,8 @@ fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let tmp = neomacs_test_env::TestScratchDir::new("image-catalog-latin1").expect("scratch dir");
+    let tmp =
+        neomacs_test_env::TestScratchDir::bounded("image-catalog-latin1").expect("scratch dir");
     let dir_str = tmp.path().to_str().expect("UTF-8 scratch dir");
     let latin1_dir_rel =
         ::neomacs_test_env::RelativeTestPath::new(OsStr::from_bytes(b"dir\xe9")).expect("rel dir");
