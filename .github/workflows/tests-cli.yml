@@ -64,7 +64,7 @@ jobs:
     name: daemon lifecycle (linux, matching debug runtime)
     if: ${{ inputs.lane == 'linux-daemon' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
       CARGO_BUILD_JOBS: "4"
@@ -91,6 +91,12 @@ jobs:
           /opt/gnu-emacs-oracle/bin/emacsclient --version
       - name: Build matching debug editor and client binaries
         run: cargo build --locked -p neomacs --bin neomacs --bin neomacsclient
+      # A daemon that reports a warning loads icons.el, whose macros need the
+      # generated lisp/emacs-lisp/cl-loaddefs.el and compiled macro packages:
+      # expanding them from source exceeds the Lisp nesting limit. A bare
+      # checkout has neither.
+      - name: Generate and compile the runtime Lisp tree
+        run: cargo xtask fresh-build --profile dev
       - name: Run all lifecycle cases (sized to runner CPUs)
         env:
           NEOMACS_BIN: ${{ github.workspace }}/target/daemon-lifecycle/debug/neomacs
