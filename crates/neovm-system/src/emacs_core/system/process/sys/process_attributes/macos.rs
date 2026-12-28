@@ -56,29 +56,92 @@ pub(crate) struct DarwinProcessMemory {
     pub threads: i32,
 }
 
-fn darwin_bsd_info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
-    // SAFETY: storage is aligned and writable for the typed SDK record. arg=1
-    // includes zombies without consuming their wait status.
-    let read = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            1,
+/// The SDK's `struct kinfo_proc` (`<sys/sysctl.h>`), which libc does not
+/// expose. Only the members GNU reads are named. The assertions below pin them
+/// to the offsets the SDK gives on both 64-bit Darwin architectures.
+#[repr(C)]
+struct KinfoProc {
+    /// `kp_proc.p_un.__p_starttime`
+    start_time: libc::timeval,
+    /// `kp_proc.p_vmspace`, `p_sigacts` and `p_flag`
+    _vmspace_to_flag: [u8; 20],
+    /// `kp_proc.p_stat`
+    status: u8,
+    /// `kp_proc.p_pid` to `p_usrpri`
+    _pid_to_user_priority: [u8; 205],
+    /// `kp_proc.p_nice`, a plain `char`
+    nice: i8,
+    /// `kp_proc.p_comm`
+    comm: [u8; 17],
+    /// `kp_proc.p_pgrp` to `kp_eproc.e_pcred.p_rgid`
+    _pgrp_to_real_gid: [u8; 144],
+    /// `kp_eproc.e_pcred.p_svgid`
+    saved_gid: libc::gid_t,
+    /// `kp_eproc.e_pcred.p_refcnt` to `e_ucred.cr_ref`
+    _credential_references: [u8; 12],
+    /// `kp_eproc.e_ucred.cr_uid`
+    effective_uid: libc::uid_t,
+    /// `kp_eproc.e_ucred.cr_ngroups` to `e_vm`
+    _groups_to_vm: [u8; 136],
+    /// `kp_eproc.e_ppid`
+    parent_pid: libc::pid_t,
+    /// `kp_eproc.e_pgid`
+    process_group: libc::pid_t,
+    /// `kp_eproc.e_jobc`
+    _job_control: [u8; 4],
+    /// `kp_eproc.e_tdev`
+    terminal_device: libc::dev_t,
+    /// `kp_eproc.e_tpgid`
+    terminal_process_group: libc::pid_t,
+    /// `kp_eproc.e_tsess` to `e_spare`
+    _terminal_session_to_spare: [u8; 68],
+}
+
+const _: () = {
+    use std::mem::offset_of;
+    assert!(std::mem::size_of::<KinfoProc>() == 648);
+    assert!(offset_of!(KinfoProc, start_time) == 0);
+    assert!(offset_of!(KinfoProc, status) == 36);
+    assert!(offset_of!(KinfoProc, nice) == 242);
+    assert!(offset_of!(KinfoProc, comm) == 243);
+    assert!(offset_of!(KinfoProc, saved_gid) == 404);
+    assert!(offset_of!(KinfoProc, effective_uid) == 420);
+    assert!(offset_of!(KinfoProc, parent_pid) == 560);
+    assert!(offset_of!(KinfoProc, process_group) == 564);
+    assert!(offset_of!(KinfoProc, terminal_device) == 572);
+    assert!(offset_of!(KinfoProc, terminal_process_group) == 576);
+};
+
+/// GNU's `KERN_PROC_PID` query (`sysdep.c:4284-4296`). The kernel answers it
+/// for every process, whoever owns it, while `proc_pidinfo`'s
+/// `PROC_PIDTBSDINFO` is refused for other users' processes. A missing process
+/// gives an empty answer, not an error.
+fn darwin_kinfo_proc(pid: libc::pid_t) -> Option<KinfoProc> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
+    let mut info = std::mem::MaybeUninit::<KinfoProc>::zeroed();
+    let mut length = std::mem::size_of::<KinfoProc>();
+    // SAFETY: mib holds the four integers announced, and info is aligned and
+    // writable for length bytes.
+    let status = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            4,
             info.as_mut_ptr().cast(),
-            size,
+            &mut length,
+            std::ptr::null_mut(),
+            0,
         )
     };
-    if read != size {
+    if status != 0 || length != std::mem::size_of::<KinfoProc>() {
         return None;
     }
-    // SAFETY: the complete record was written; its fields are integers/arrays.
+    // SAFETY: the kernel wrote the complete record; its members are integers
+    // and byte arrays, for which every bit pattern is valid.
     Some(unsafe { info.assume_init() })
 }
 
-fn darwin_state(status: u32) -> &'static str {
-    match status {
+fn darwin_state(status: u8) -> &'static str {
+    match u32::from(status) {
         libc::SRUN => "R",
         libc::SSLEEP => "S",
         libc::SZOMB => "Z",
@@ -88,8 +151,9 @@ fn darwin_state(status: u32) -> &'static str {
     }
 }
 
-fn darwin_tty_name(device: u32) -> Option<String> {
-    if device == u32::MAX {
+fn darwin_tty_name(device: libc::dev_t) -> Option<String> {
+    // The SDK's NODEV.
+    if device == -1 {
         return None;
     }
     // libc does not expose this SDK function. The reentrant variant writes
@@ -104,15 +168,8 @@ fn darwin_tty_name(device: u32) -> Option<String> {
     }
     let mut buffer = [0u8; 1024];
     // SAFETY: the buffer is writable for the supplied length, and the ABI
-    // matches Darwin Libc gen/devname.c. dev_t preserves the SDK device bits.
-    let result = unsafe {
-        devname_r(
-            device as libc::dev_t,
-            libc::S_IFCHR,
-            buffer.as_mut_ptr().cast(),
-            1024,
-        )
-    };
+    // matches Darwin Libc gen/devname.c.
+    let result = unsafe { devname_r(device, libc::S_IFCHR, buffer.as_mut_ptr().cast(), 1024) };
     if result.is_null() {
         return None;
     }
@@ -120,12 +177,12 @@ fn darwin_tty_name(device: u32) -> Option<String> {
     Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
 }
 
-/// Gather Darwin's supported keys. A failed mandatory BSD query returns None;
-/// optional facilities remain absent as in GNU. libproc can deny BSD info for
-/// another user's process, unlike GNU's sysctl implementation.
+/// Gather Darwin's supported keys. None means there is no such process.
+/// The kernel refuses usage, memory and arguments for another user's process,
+/// and those stay absent as in GNU.
 pub(crate) fn darwin_process_snapshot(pid: i64) -> Option<DarwinProcessSnapshot> {
     let pid = libc::pid_t::try_from(pid).ok()?;
-    let info = darwin_bsd_info(pid)?;
+    let info = darwin_kinfo_proc(pid)?;
     let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: path is writable for exactly the supplied buffer size.
     let path_length =
@@ -139,13 +196,12 @@ pub(crate) fn darwin_process_snapshot(pid: i64) -> Option<DarwinProcessSnapshot>
             .map_or(0, |position| position + 1);
         String::from_utf8_lossy(&bytes[start..]).into_owned()
     } else {
-        let bytes: Vec<u8> = info
-            .pbi_comm
+        let end = info
+            .comm
             .iter()
-            .map(|byte| *byte as u8)
-            .take_while(|byte| *byte != 0)
-            .collect();
-        String::from_utf8_lossy(&bytes).into_owned()
+            .position(|byte| *byte == 0)
+            .unwrap_or(info.comm.len());
+        String::from_utf8_lossy(&info.comm[..end]).into_owned()
     };
     let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v0>::zeroed();
     // SAFETY: RUSAGE_INFO_V0 writes exactly the typed v0 record. The SDK's
@@ -188,21 +244,21 @@ pub(crate) fn darwin_process_snapshot(pid: i64) -> Option<DarwinProcessSnapshot>
         None
     };
     Some(DarwinProcessSnapshot {
-        euid: info.pbi_uid,
-        egid: info.pbi_svgid,
+        euid: info.effective_uid,
+        egid: info.saved_gid,
         comm,
-        state: darwin_state(info.pbi_status).to_owned(),
-        ppid: i64::from(info.pbi_ppid),
-        pgrp: i64::from(info.pbi_pgid),
-        tpgid: i64::from(info.e_tpgid as i32),
-        nice: i64::from(info.pbi_nice),
+        state: darwin_state(info.status).to_owned(),
+        ppid: i64::from(info.parent_pid),
+        pgrp: i64::from(info.process_group),
+        tpgid: i64::from(info.terminal_process_group),
+        nice: i64::from(info.nice),
         start: DarwinStartTime {
-            seconds: i64::try_from(info.pbi_start_tvsec).ok()?,
-            microseconds: u32::try_from(info.pbi_start_tvusec)
+            seconds: info.start_time.tv_sec,
+            microseconds: u32::try_from(info.start_time.tv_usec)
                 .ok()
                 .filter(|usecs| *usecs < 1_000_000)?,
         },
-        tty_name: darwin_tty_name(info.e_tdev),
+        tty_name: darwin_tty_name(info.terminal_device),
         usage,
         memory,
         args: darwin_process_args(pid),
