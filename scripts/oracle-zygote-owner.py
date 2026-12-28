@@ -127,13 +127,11 @@ class RunOwner:
     def __init__(self):
         # mkdtemp, not TemporaryDirectory: its at-exit finalizer would run in
         # the setup script as well as in the owner.
+        # Every step after it runs inside the try below, so a failure removes
+        # the directory again.
         self.directory = tempfile.mkdtemp(prefix="nvo-", dir="/tmp")
-        # /tmp is commonly an alias for /private/tmp on macOS. Publish the
-        # canonical spelling so containment checks use one native path.
-        self.root = os.path.realpath(os.fsencode(self.directory))
-        self.endpoint = os.path.join(self.root, b"owner.sock")
-        self.selector = selectors.DefaultSelector()
-        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.selector: selectors.BaseSelector | None = None
+        self.listener: socket.socket | None = None
         self.clients: dict[int, Client] = {}
         self.services: dict[bytes, subprocess.Popen] = {}
         self.reaped_children: set[subprocess.Popen] = set()
@@ -142,6 +140,12 @@ class RunOwner:
                            killed=0, rejected=0, retired=0, partial_timeouts=0)
         self.cleanup_errors: list[str] = []
         try:
+            # /tmp is commonly an alias for /private/tmp on macOS. Publish the
+            # canonical spelling so containment checks use one native path.
+            self.root = os.path.realpath(os.fsencode(self.directory))
+            self.endpoint = os.path.join(self.root, b"owner.sock")
+            self.selector = selectors.DefaultSelector()
+            self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             metadata = os.lstat(self.root)
             if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid():
                 raise RuntimeError("owner directory is not owned by this user")
@@ -152,8 +156,10 @@ class RunOwner:
             self.listener.setblocking(False)
             self.selector.register(self.listener, selectors.EVENT_READ, None)
         except BaseException:
-            self.listener.close()
-            self.selector.close()
+            if self.listener is not None:
+                self.listener.close()
+            if self.selector is not None:
+                self.selector.close()
             shutil.rmtree(self.directory)
             raise
 
@@ -613,12 +619,20 @@ def run_owner(nextest: int, ready_write: int, log_path: str | None) -> int:
     and the owner's selector are made here. The setup script, and so
     nextest, waits for READY_WRITE to close: nextest is alive while the
     watch opens, so the watch names it and no other process."""
+    watch: ExitWatch | None = None
+    owner: RunOwner | None = None
     try:
         os.setsid()
         watch = ExitWatch(nextest)
         owner = RunOwner()
         log = detach_stdio(log_path)
     except BaseException as error:
+        if owner is not None:
+            # No service has started yet; this closes the listener and
+            # removes the directory.
+            owner.shutdown()
+        if watch is not None:
+            watch.close()
         os.write(ready_write, f"ERR {error}".encode("utf-8", "replace"))
         os.close(ready_write)
         return 1

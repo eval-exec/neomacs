@@ -123,6 +123,14 @@ exit $?
 """
 
 
+def pool_environment(**settings: str) -> dict[str, str]:
+    """This process's environment plus SETTINGS, with the pool enabled: an
+    inherited NEOVM_ORACLE_ZYGOTE=0 would make the setup script exit early."""
+    environment = dict(os.environ, **settings)
+    environment.pop("NEOVM_ORACLE_ZYGOTE", None)
+    return environment
+
+
 def fake_nextest(directory: Path, script: str, *args: str) -> list[str]:
     """The argv that runs SCRIPT as the stand-in for cargo-nextest."""
     del directory
@@ -146,6 +154,55 @@ def read_events(log: Path, deadline: float) -> list[dict]:
 
 @unittest.skipUnless(os.name == "posix", "owner uses portable Unix sockets and wait")
 class OracleZygoteOwnerTests(unittest.TestCase):
+    def load_owner_module(self, name: str):
+        spec = importlib.util.spec_from_file_location(name, WRAPPER)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_failed_start_removes_the_owner_directory(self):
+        module = self.load_owner_module("oracle_zygote_owner_failed_start")
+        made = []
+        real_mkdtemp = module.tempfile.mkdtemp
+
+        def recording_mkdtemp(*args, **kwargs):
+            made.append(real_mkdtemp(*args, **kwargs))
+            return made[-1]
+
+        failing_steps = [
+            ("selector", mock.patch.object(module.selectors, "DefaultSelector",
+                                           side_effect=OSError("no selector"))),
+            ("socket", mock.patch.object(module.socket, "socket",
+                                         side_effect=OSError("no socket"))),
+        ]
+        for step, failure in failing_steps:
+            with self.subTest(step=step):
+                made.clear()
+                with mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), failure:
+                    with self.assertRaises(OSError):
+                        module.RunOwner()
+                self.assertEqual(len(made), 1)
+                self.assertFalse(os.path.exists(made[0]), made[0])
+
+        # A failure after the owner started, while it detaches its stdio.
+        made.clear()
+        ready_read, ready_write = os.pipe()
+        try:
+            with mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), \
+                    mock.patch.object(module.os, "setsid"), \
+                    mock.patch.object(module, "detach_stdio",
+                                      side_effect=OSError("no log")):
+                self.assertEqual(module.run_owner(os.getpid(), ready_write, None), 1)
+            with os.fdopen(ready_read, "rb") as reply:
+                ready_read = None
+                self.assertTrue(reply.read().startswith(b"ERR "))
+        finally:
+            if ready_read is not None:
+                os.close(ready_read)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(os.path.exists(made[0]), made[0])
+
     def test_accept_errors_preserve_the_listener_and_service_next_client(self):
         spec = importlib.util.spec_from_file_location("oracle_zygote_owner", WRAPPER)
         module = importlib.util.module_from_spec(spec)
@@ -423,9 +480,8 @@ while True:
             log = directory / "owner.log"
             env_file = directory / "nextest.env"
             env_file.touch()
-            environment = dict(os.environ, NEOVM_ORACLE_ZYGOTE_OWNER_LOG=str(log))
-            environment.pop("NEOVM_ORACLE_ZYGOTE", None)
-            environment["PYTHON"] = sys.executable
+            environment = pool_environment(NEOVM_ORACLE_ZYGOTE_OWNER_LOG=str(log),
+                                           PYTHON=sys.executable)
             process = subprocess.Popen(
                 fake_nextest(directory, FAKE_NEXTEST, str(WRAPPER), str(env_file),
                              CLIENT + "\n" + case, str(receipt)),
@@ -521,23 +577,32 @@ while os.path.exists(owner):
 import signal
 assert start() == b"\\0"
 info = ready()
+# Watch for the service's exit itself, opened while the owner still lives:
+# once orphaned, the service may stay a zombie until its new parent reaps
+# it, so a vanishing PID is not the signal.
+import select
+if hasattr(os, "pidfd_open"):
+    service_exit = os.pidfd_open(info["pid"])
+    def exited(timeout):
+        return bool(select.select([service_exit], [], [], timeout)[0])
+else:
+    service_exit = select.kqueue()
+    service_exit.control([select.kevent(
+        info["pid"], filter=select.KQ_FILTER_PROC,
+        flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+        fflags=select.KQ_NOTE_EXIT)], 0, 0)
+    def exited(timeout):
+        return bool(service_exit.control(None, 1, timeout))
 os.kill(owner_pid(), signal.SIGKILL)
-deadline = time.monotonic() + 10
-while True:
-    try:
-        os.kill(info["pid"], 0)
-    except ProcessLookupError:
-        break
-    assert time.monotonic() < deadline, "service outlived its killed owner"
-    time.sleep(0.02)
+assert exited(10), "service outlived its killed owner"
 report(service=info)
 '''
             process = subprocess.run(
                 fake_nextest(directory, FAKE_NEXTEST, str(WRAPPER), str(env_file),
                              CLIENT + "\n" + case, str(receipt)),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30,
-                env=dict(os.environ, NEOVM_ORACLE_ZYGOTE_OWNER_LOG=str(log),
-                         PYTHON=sys.executable),
+                env=pool_environment(NEOVM_ORACLE_ZYGOTE_OWNER_LOG=str(log),
+                                     PYTHON=sys.executable),
             )
             self.assertEqual(process.returncode, 0, process.stderr)
             socket_dir = Path(json.loads(process.stdout)["owner"]).parent
@@ -551,7 +616,7 @@ report(service=info)
             process = subprocess.run(
                 [sys.executable, str(WRAPPER)], stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True, timeout=10,
-                env=dict(os.environ, NEXTEST_ENV=str(env_file), NEXTEST_RUN_ID="r"),
+                env=pool_environment(NEXTEST_ENV=str(env_file), NEXTEST_RUN_ID="r"),
             )
             self.assertEqual(process.returncode, 2, process.stderr)
             self.assertIn("not cargo-nextest", process.stderr)
