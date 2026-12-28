@@ -1200,7 +1200,7 @@ fn lisp_directory_name_p(filename: &neovm_value::heap_types::LispString) -> bool
         .is_some_and(|&byte| file_name_directory_separator_byte(byte))
 }
 
-fn lisp_string_strip_ascii_prefix(
+pub(crate) fn lisp_string_strip_ascii_prefix(
     value: &neovm_value::heap_types::LispString,
     prefix: &[u8],
 ) -> Option<neovm_value::heap_types::LispString> {

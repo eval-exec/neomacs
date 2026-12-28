@@ -13,6 +13,31 @@ fn only_an_x11_connection_name_is_an_x_display() {
 }
 
 #[test]
+fn environment_display_names_x11_and_cocoa_connections() {
+    for backend in GraphicalBackend::iter() {
+        let (expected_policy, expected_value) = match backend {
+            GraphicalBackend::X11 | GraphicalBackend::Cocoa => (
+                EnvironmentDisplayPolicy::PublishConnectionName,
+                Some("name"),
+            ),
+            GraphicalBackend::Wayland
+            | GraphicalBackend::Windows
+            | GraphicalBackend::Android
+            | GraphicalBackend::Web => (EnvironmentDisplayPolicy::Withhold, None),
+        };
+        assert_eq!(
+            backend.environment_display_policy(),
+            expected_policy,
+            "{backend:?}"
+        );
+        let named = GraphicalDisplayIdentity::named(backend, "name").unwrap();
+        assert_eq!(named.environment_display(), expected_value, "{backend:?}");
+        let label = GraphicalDisplayIdentity::anonymous_connection(backend);
+        assert_eq!(label.environment_display(), None, "{backend:?}");
+    }
+}
+
+#[test]
 fn every_graphical_backend_has_a_nonbootstrap_terminal_label() {
     for backend in GraphicalBackend::iter() {
         let identity = GraphicalDisplayIdentity::anonymous_connection(backend);

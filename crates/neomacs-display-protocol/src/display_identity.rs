@@ -22,6 +22,18 @@ pub enum GraphicalBackend {
     Web,
 }
 
+/// Whether a graphical backend publishes its connection name as `DISPLAY`
+/// when `process-environment` has no explicit entry (`src/callproc.c`:
+/// `getenv_internal` and `make_environment_block`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EnvironmentDisplayPolicy {
+    /// Publish the connection's named display to `DISPLAY` (GNU X11 and NS).
+    PublishConnectionName,
+    /// Withhold the backend display from `DISPLAY` (GNU PGTK on Wayland, and
+    /// backends whose GNU counterparts have not yet been compared).
+    Withhold,
+}
+
 impl GraphicalBackend {
     /// The GNU window-system symbol this backend presents to clients, when
     /// Neomacs can impersonate a GNU toolkit. Only X11 currently installs the
@@ -31,6 +43,17 @@ impl GraphicalBackend {
         match self {
             Self::X11 => Some("x"),
             Self::Wayland | Self::Cocoa | Self::Windows | Self::Android | Self::Web => None,
+        }
+    }
+
+    /// Whether frames on this backend contribute their named display to
+    /// `DISPLAY` when `process-environment` does not specify one.
+    pub const fn environment_display_policy(self) -> EnvironmentDisplayPolicy {
+        match self {
+            Self::X11 | Self::Cocoa => EnvironmentDisplayPolicy::PublishConnectionName,
+            Self::Wayland | Self::Windows | Self::Android | Self::Web => {
+                EnvironmentDisplayPolicy::Withhold
+            }
         }
     }
 }
@@ -219,17 +242,36 @@ impl GraphicalDisplayIdentity {
             DisplayName::BackendLabel => self.connection.backend.into(),
         }
     }
+    fn connection_name(&self) -> Option<&str> {
+        match &self.connection.name {
+            DisplayName::Connection(name) => Some(name),
+            DisplayName::BackendLabel => None,
+        }
+    }
+
     pub fn x_display(&self) -> Option<&str> {
         match self.connection.backend {
-            GraphicalBackend::X11 => match &self.connection.name {
-                DisplayName::Connection(name) => Some(name),
-                DisplayName::BackendLabel => None,
-            },
+            GraphicalBackend::X11 => self.connection_name(),
             GraphicalBackend::Wayland
             | GraphicalBackend::Cocoa
             | GraphicalBackend::Windows
             | GraphicalBackend::Android
             | GraphicalBackend::Web => None,
+        }
+    }
+
+    /// The value `DISPLAY` takes for a frame on this connection when
+    /// `process-environment` has no entry for it.
+    ///
+    /// GNU's `getenv_internal` and `make_environment_block` (`src/callproc.c`)
+    /// use the frame's `display` parameter whatever the window system, so the
+    /// Nextstep port reports the host name. Only the PGTK port withholds a
+    /// display that is not an X11 one. The remaining backends keep reporting
+    /// nothing: their GNU counterparts have not been compared.
+    pub fn environment_display(&self) -> Option<&str> {
+        match self.connection.backend.environment_display_policy() {
+            EnvironmentDisplayPolicy::PublishConnectionName => self.connection_name(),
+            EnvironmentDisplayPolicy::Withhold => None,
         }
     }
 }

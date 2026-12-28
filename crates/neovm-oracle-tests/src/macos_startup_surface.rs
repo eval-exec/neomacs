@@ -222,3 +222,78 @@ fn oracle_macos_start_without_a_terminal_begins_in_the_home_directory() {
         ]],
     );
 }
+
+/// `DISPLAY` is the frame's `display` parameter, which on macOS is the host
+/// name, unless the environment says otherwise (`src/callproc.c`,
+/// `getenv_internal` and `make_environment_block`).
+#[test]
+fn oracle_macos_graphical_frame_names_the_display_variable() {
+    assert_oracle_parity_expect(
+        r#"(let* ((probe
+                   '(let ((child
+                           (lambda ()
+                             (with-temp-buffer
+                               (call-process "sh" nil t nil "-c"
+                                             "printf %s \"${DISPLAY-unset}\"")
+                               (buffer-string))))
+                          (async
+                           (lambda ()
+                             (with-temp-buffer
+                               (let ((process
+                                      (start-process
+                                       "child" (current-buffer) "sh" "-c"
+                                       "printf %s \"${DISPLAY-unset}\"")))
+                                 (set-process-sentinel process #'ignore)
+                                 (while (accept-process-output process))
+                                 (buffer-string))))))
+                      (mapcar
+                       (lambda (value)
+                         (if (equal value (system-name)) 'host value))
+                       (append
+                        (list (getenv "DISPLAY")
+                              (getenv-internal "DISPLAY" (selected-frame))
+                              (getenv-internal "DISPLAY" process-environment)
+                              (funcall child) (funcall async))
+                        (let ((process-environment
+                               (cons "DISPLAY" process-environment)))
+                          (list (getenv "DISPLAY") (funcall child)))
+                        (let ((process-environment
+                               (cons "DISPLAY=:9" process-environment)))
+                          (list (getenv "DISPLAY") (funcall child)
+                                (funcall async)))))))
+                  (run
+                   (lambda (&rest environment)
+                     (let* ((file (make-temp-file "nvd"))
+                            (process-environment
+                             (append environment '("TERM=xterm")
+                                     process-environment))
+                            (process
+                             (make-process
+                              :name "editor" :connection-type 'pipe
+                              :sentinel #'ignore
+                              :command
+                              (list (expand-file-name invocation-name
+                                                      invocation-directory)
+                                    "-Q" "--eval"
+                                    (prin1-to-string
+                                     `(progn
+                                        (write-region
+                                         (prin1-to-string ,probe)
+                                         nil ,file nil 'silent)
+                                        (kill-emacs 0)))))))
+                       (unwind-protect
+                           (progn
+                             (with-timeout (40 (error "The editor did not exit"))
+                               (while (process-live-p process)
+                                 (accept-process-output process 0.05)))
+                             (with-temp-buffer
+                               (insert-file-contents file)
+                               (read (current-buffer))))
+                         (when (process-live-p process) (delete-process process))
+                         (delete-file file))))))
+              (list (funcall run "DISPLAY") (funcall run "DISPLAY=:7")))"#,
+        expect![[
+            r#""OK ((host host nil host host nil \"unset\" \":9\" \":9\" \":9\") (\":7\" \":7\" \":7\" \":7\" \":7\" nil \"unset\" \":9\" \":9\" \":9\"))""#
+        ]],
+    );
+}
