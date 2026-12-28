@@ -3224,8 +3224,10 @@ fn reconciliation_events_track_known_retire_unadmitted_retire_and_sequence_retir
     );
 }
 
-#[cfg(unix)]
+// Apple file systems store only UTF-8 names, so the file cannot exist there.
+#[cfg(all(unix, not(target_vendor = "apple")))]
 #[test]
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn probe_and_decode_handle_non_utf8_unix_file_paths_and_svg_base_path() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;

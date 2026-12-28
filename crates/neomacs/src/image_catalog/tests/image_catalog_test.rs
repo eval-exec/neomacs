@@ -1217,8 +1217,10 @@ fn sync_resolve_accounts_emacs_cache_bytes_synchronously_before_gpu_ready() {
     assert_eq!(catalog.cached_size_bytes(), 80);
 }
 
-#[cfg(unix)]
+// Apple file systems store only UTF-8 names, so the file cannot exist there.
+#[cfg(all(unix, not(target_vendor = "apple")))]
 #[test]
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
