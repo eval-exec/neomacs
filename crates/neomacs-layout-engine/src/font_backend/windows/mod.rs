@@ -52,6 +52,15 @@ use wio::com::ComPtr;
 /// variation coordinates).
 type DirectWriteCoverageKey = (Option<FontFilePath>, u32, Option<String>);
 
+/// Cached [`Win32FamilyIndex`] bound to the exact DirectWrite
+/// `IDWriteFontCollection` object whose family/font indices it recorded.
+#[derive(Debug)]
+struct CachedWin32FamilyIndex {
+    collection_ptr: usize,
+    family_count: u32,
+    index: Arc<Win32FamilyIndex>,
+}
+
 /// DirectWrite adapter for native Windows matching and system fallback.
 #[derive(Debug, Default)]
 pub struct DirectWriteBackend {
@@ -68,9 +77,9 @@ pub struct DirectWriteBackend {
     /// catalog generation.
     gdi_family_order: Mutex<Option<Arc<GdiFamilyOrder>>>,
     /// Localized Win32/GDI family name index (including GDI subfamilies and
-    /// all locales of OpenType name ID 1), lazily built once per catalog
-    /// generation when `IDWriteFontCollection::FindFamilyName` misses.
-    win32_family_index: Mutex<Option<Arc<Win32FamilyIndex>>>,
+    /// all locales of OpenType name ID 1), lazily built for the active
+    /// `IDWriteFontCollection` when `FindFamilyName` misses.
+    win32_family_index: Mutex<Option<CachedWin32FamilyIndex>>,
     /// Where the collection holds each matched face, for the current
     /// catalog generation.
     font_places: Mutex<FontPlaces>,
@@ -104,14 +113,50 @@ impl DirectWriteBackend {
         candidates
     }
 
-    /// Lazily-built Win32/GDI family index for the current catalog generation.
-    fn win32_family_index(&self) -> Arc<Win32FamilyIndex> {
-        Arc::clone(
-            self.win32_family_index
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get_or_insert_with(|| Arc::new(build_win32_family_index())),
-        )
+    /// Lazily-built Win32/GDI family index bound to `collection`.
+    ///
+    /// Rebuilds automatically if DirectWrite replaced the system
+    /// `IDWriteFontCollection` object before `advance_catalog_generation()`
+    /// ran, so stale slot indices are never applied to a different collection.
+    fn win32_family_index_for(&self, collection: &FontCollection) -> Arc<Win32FamilyIndex> {
+        // SAFETY: `collection` is a live `IDWriteFontCollection` wrapper; we
+        // only read its pointer address as an identity key.
+        let collection_ptr = unsafe { collection.as_ptr() } as usize;
+        let family_count = collection.get_font_family_count();
+        let mut guard = self
+            .win32_family_index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = guard.as_ref()
+            && cached.collection_ptr == collection_ptr
+            && cached.family_count == family_count
+        {
+            return Arc::clone(&cached.index);
+        }
+        let index = Arc::new(build_win32_family_index(collection));
+        *guard = Some(CachedWin32FamilyIndex {
+            collection_ptr,
+            family_count,
+            index: Arc::clone(&index),
+        });
+        index
+    }
+
+    fn rebuild_win32_family_index_for(&self, collection: &FontCollection) -> Arc<Win32FamilyIndex> {
+        // SAFETY: `collection` is a live `IDWriteFontCollection` wrapper; we
+        // only read its pointer address as an identity key.
+        let collection_ptr = unsafe { collection.as_ptr() } as usize;
+        let family_count = collection.get_font_family_count();
+        let index = Arc::new(build_win32_family_index(collection));
+        *self
+            .win32_family_index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedWin32FamilyIndex {
+            collection_ptr,
+            family_count,
+            index: Arc::clone(&index),
+        });
+        index
     }
 
     /// Resolve all installed DirectWrite faces whose Win32/GDI family name
@@ -122,10 +167,10 @@ impl DirectWriteBackend {
     /// WenKai Mono"` / `"霞鹜文楷等宽"` and `"Microsoft YaHei"` / `"微软雅黑"`
     /// on any Windows locale without scanning the full collection).
     ///
-    /// Fallback path: consult the cached per-generation [`Win32FamilyIndex`]
-    /// for Win32 GDI subfamilies (`"Microsoft YaHei Light"`, `"微软雅黑 Light"`,
-    /// `"Segoe UI Semibold"`) and faces whose Win32 name ID 1 differs from
-    /// DirectWrite's typographic family name ID 16.
+    /// Fallback path: consult the cached [`Win32FamilyIndex`] bound to this
+    /// exact `collection` for Win32 GDI subfamilies (`"Microsoft YaHei Light"`,
+    /// `"微软雅黑 Light"`, `"Segoe UI Semibold"`) and faces whose Win32 name
+    /// ID 1 differs from DirectWrite's typographic family name ID 16.
     fn fonts_for_win32_family(&self, requested: &str) -> Vec<Font> {
         let collection = FontCollection::system();
         if let Some(dw_family) = collection.font_family_by_name(requested).ok().flatten() {
@@ -137,18 +182,30 @@ impl DirectWriteBackend {
                 return direct;
             }
         }
-        let index = self.win32_family_index();
-        index
-            .slots(requested)
-            .iter()
-            .filter_map(|slot| {
-                collection
+        let resolve_slots = |index: &Win32FamilyIndex| -> Option<Vec<Font>> {
+            let slots = index.slots(requested);
+            let mut fonts = Vec::with_capacity(slots.len());
+            for slot in slots {
+                let font = collection
                     .font_family(slot.dw_family_index)
                     .ok()?
                     .font(slot.dw_font_index)
-                    .ok()
-            })
-            .collect()
+                    .ok()?;
+                if !gdi_face_name_is(&font, requested) {
+                    return None;
+                }
+                fonts.push(font);
+            }
+            Some(fonts)
+        };
+        let index = self.win32_family_index_for(&collection);
+        if let Some(fonts) = resolve_slots(&index) {
+            return fonts;
+        }
+        // Defense-in-depth: if COM reused an address after replacing the
+        // collection and any slot no longer matches `requested`, rebuild once.
+        let rebuilt = self.rebuild_win32_family_index_for(&collection);
+        resolve_slots(&rebuilt).unwrap_or_default()
     }
 
     /// Enumerate DirectWrite's system collection for a family or for every
@@ -224,8 +281,7 @@ enum CatalogScope<'a> {
     All(&'a GdiFamilyOrder),
 }
 
-fn build_win32_family_index() -> Win32FamilyIndex {
-    let collection = FontCollection::system();
+fn build_win32_family_index(collection: &FontCollection) -> Win32FamilyIndex {
     let mut index = Win32FamilyIndex::default();
     for dw_family_index in 0..collection.get_font_family_count() {
         let Ok(family) = collection.font_family(dw_family_index) else {

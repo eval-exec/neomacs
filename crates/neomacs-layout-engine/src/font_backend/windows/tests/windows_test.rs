@@ -1159,4 +1159,20 @@ fn localized_win32_family_aliases_and_subfamilies_match_installed_faces() {
         !semibold.is_empty(),
         "Segoe UI Semibold must resolve via Win32 family index"
     );
+
+    // Replacing DirectWrite's system FontCollection before
+    // `advance_catalog_generation()` must not apply stale slot indices to the
+    // new collection object.
+    let _ = FontCollection::get_system(true);
+    let refreshed_semibold = backend.fonts_for_win32_family("Segoe UI Semibold");
+    assert!(
+        !refreshed_semibold.is_empty(),
+        "Segoe UI Semibold must still resolve after system FontCollection replacement"
+    );
+    assert!(
+        refreshed_semibold
+            .iter()
+            .all(|font| super::gdi_face_name_is(font, "Segoe UI Semibold")),
+        "every face returned after collection replacement must still belong to Segoe UI Semibold"
+    );
 }
