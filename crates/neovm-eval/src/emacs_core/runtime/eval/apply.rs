@@ -33,6 +33,18 @@ impl SafeCallPolicy {
             Self::DisplaySafe { .. } => LogDiagnostic::DuringRedisplay { call, error },
         }
     }
+
+    /// Whether an error is traced to `*Redisplay-trace*` before it is muted.
+    /// GNU's `dsafe_calln` reads `backtrace-on-redisplay-error` for each call
+    /// (`src/xdisp.c:3158-3164`); `safe_funcall` has no such mode.
+    fn traces_errors(self, ctx: &Context) -> bool {
+        match self {
+            Self::Safe => false,
+            Self::DisplaySafe { .. } => ctx
+                .visible_variable_value_or_nil("backtrace-on-redisplay-error")
+                .is_truthy(),
+        }
+    }
 }
 
 /// The GC root that keeps an interpreted callable alive for one
@@ -2884,6 +2896,17 @@ impl Context {
             conditions: Value::T,
             resume: resume.clone(),
         });
+        if policy.traces_errors(self) {
+            // GNU `funcall_with_backtraces` (`src/xdisp.c:3144-3156`) installs
+            // this handler inside the catch-all one, so it sees the live stack
+            // of an `error` the callee did not handle. Truncating to the base
+            // below removes both.
+            self.push_condition_frame(ConditionFrame::HandlerBind {
+                conditions: Value::symbol("error"),
+                handler: Value::symbol("debug-early--muted"),
+                mute_span: 0,
+            });
+        }
         let result = self.apply_no_reentry_guard(function, args);
         let result = self.dispatch_signal_result_if_needed(result);
         self.truncate_condition_stack(condition_stack_base);
