@@ -374,3 +374,43 @@ fn take_deferred_display_flow_drains_both_slots_unconditionally() {
     }
     assert!(!ctx.redisplay_hook_flow_pending());
 }
+
+/// The log lists the call after the callee has unwound, so the arguments must
+/// stay rooted across a collection the callee ran.
+#[test]
+fn a_muted_call_keeps_its_arguments_alive_for_the_log() {
+    fn argument(ctx: &mut Context) -> Value {
+        ctx.eval_str(r#"(list (concat "fresh" "-arg") 7)"#)
+            .expect("fresh argument")
+    }
+    let mut ctx = crate::test_utils::new_context();
+    ctx.eval_str(
+        r#"(setq messages-buffer-name "mute-log")
+           (fset 'gd-b-collecting
+                 (lambda (arg)
+                   (setq arg nil)
+                   (garbage-collect)
+                   (make-list 1000 "filler")
+                   (signal 'error (list "after gc"))))"#,
+    )
+    .expect("collecting callee");
+    let callee = Value::symbol("gd-b-collecting");
+    let depth = ctx.specpdl().len();
+
+    let arg = argument(&mut ctx);
+    assert_eq!(ctx.safe_funcall(callee, vec![arg]).unwrap(), Value::NIL);
+    let arg = argument(&mut ctx);
+    assert_eq!(ctx.dsafe_call(true, callee, vec![arg]).unwrap(), Value::NIL);
+
+    assert_eq!(ctx.specpdl().len(), depth);
+    let log = ctx
+        .eval_str(r#"(save-current-buffer (set-buffer "mute-log") (buffer-string))"#)
+        .expect("log");
+    assert_eq!(
+        log.as_utf8_str(),
+        Some(
+            "Error muted by safe_call: (gd-b-collecting (\"fresh-arg\" 7)) signaled (error \"after gc\")\n\
+             Error during redisplay: (gd-b-collecting (\"fresh-arg\" 7)) signaled (error \"after gc\")\n"
+        )
+    );
+}

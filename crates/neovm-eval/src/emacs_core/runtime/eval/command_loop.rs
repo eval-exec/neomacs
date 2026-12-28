@@ -3187,8 +3187,13 @@ impl Context {
                     // to `run_finalizer_handler`, which logs it. Other
                     // non-signal exits keep their previous handling.
                     if let neovm_value::error::FlowKind::Signal(signal) = flow.into_kind() {
-                        let data = eval.signal_error_data_value(&signal);
-                        eval.log_finalizer_failure(data);
+                        let error = eval.signal_error_data_value(&signal);
+                        // An exit from the logging itself is dropped.
+                        let _ = eval.log_diagnostic(
+                            crate::emacs_core::builtins::misc_pure::LogDiagnostic::FinalizerFailed {
+                                error,
+                            },
+                        );
                     }
                 }
             }
@@ -3196,26 +3201,6 @@ impl Context {
         });
         restore_scratch_gc_roots(saved_roots);
         result
-    }
-
-    /// GNU `run_finalizer_handler` (alloc.c:3914-3919): `add_to_log
-    /// ("finalizer failed: %S", args)`. `vadd_to_log` (xdisp.c:12266-12285)
-    /// formats through `format-message` and appends the line with
-    /// `message_dolog`, so the diagnostic lands in the messages buffer without
-    /// reaching the echo area and obeys `message-log-max` (nil suppresses it).
-    fn log_finalizer_failure(&mut self, error_data: Value) {
-        let Ok(formatted) = crate::emacs_core::builtins::strings::builtin_format_message_slice(
-            self,
-            &[Value::string("finalizer failed: %S"), error_data],
-        ) else {
-            return;
-        };
-        // `message_dolog` takes the Lisp string itself. Converting to `&str`
-        // first would drop a datum whose printed form carries raw bytes.
-        let Some(text) = self.lisp_string(formatted).cloned() else {
-            return;
-        };
-        self.add_to_log_lisp_string(&text);
     }
 
     /// Destroy the GPU objects of every shader-surface handle the

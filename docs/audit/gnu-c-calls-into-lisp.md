@@ -203,7 +203,8 @@ or the network.  Its GNU result is UNATTESTED.
   - GNU: `messages-buffer-mode`.  That build: `fundamental-mode`.
   - Now `message_dolog` calls the cell, when bound, on a log buffer it just
     created, with that buffer current.  A signal from it propagates out of
-    `message` and the echo-area printer.  Internal diagnostics
+    `message`, the echo-area printer and the log line of a muted
+    `safe_funcall` or `dsafe_call` error.  Other internal diagnostics
     (`add_to_log`) drop it.
 - Fixed: **replace-buffer-in-windows, window.c:3727** (CONDITION). [c07]
   That build skipped it when `kill-buffer-quit-windows` was non-nil.

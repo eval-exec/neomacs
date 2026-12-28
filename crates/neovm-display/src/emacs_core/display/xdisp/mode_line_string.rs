@@ -386,15 +386,9 @@ fn prepare_string(
         &mut eval.edit.buffers,
         &arguments,
     );
-    if property_result.is_err() {
-        let form = Value::cons(
-            Value::symbol("set-text-properties"),
-            Value::list(arguments.to_vec()),
-        );
-        eval.push_specpdl_root(form);
-        // GNU's safe_set_text_properties catches signals and continues with
-        // the copied source. Reuse the formatter's one safe-error definition.
-        mode_line_flow_policy::handle_error(eval, &form, property_result)?;
+    if let Err(exit) = property_result {
+        // GNU logs the error and continues with the copied string.
+        mode_line_flow_policy::mute_text_property_error(eval, &arguments, exit)?;
     }
     Ok(copied)
 }

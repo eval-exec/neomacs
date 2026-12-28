@@ -259,8 +259,8 @@ impl DisplayWhenContextExt for Context {
     /// `inhibit-redisplay` + `inhibit-quit` bindings, `Qt` condition handler
     /// muting signals to `nil`, and unconditional `redisplay_counter` abort to
     /// `top-level` (including when `FORM` triggers a nested redisplay and then
-    /// signals an error). Declared, not ported: `dsafe_eval_handler`'s "Error
-    /// during redisplay" line in `*Messages*` (`src/xdisp.c:3098-3104`) and
+    /// signals an error), and `dsafe_eval_handler`'s "Error during redisplay"
+    /// line in `*Messages*` (`src/xdisp.c:3098-3104`). Declared, not ported:
     /// `backtrace-on-redisplay-error` (`src/xdisp.c:3159-3160`).
     fn display_when_form_holds(
         &mut self,
