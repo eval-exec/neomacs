@@ -154,7 +154,7 @@ jobs:
             # runner's CPU count so minimax has time within its own watchdog.
             threads=(--test-threads num-cpus --no-tests fail)
           fi
-          python3 scripts/with-oracle-zygotes.py cargo nextest run \
+          cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
             -E "$NEXTEST_FILTER" \

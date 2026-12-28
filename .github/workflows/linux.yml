@@ -95,8 +95,12 @@ jobs:
       - name: Run unit tests for neovm-core
         run: cargo nextest run -p neovm-core --no-fail-fast
 
+      # The oracle tests below run under this setup script (.config/nextest.toml).
+      - name: Self-test the oracle zygote owner
+        run: python3 -I -m unittest discover -s scripts/ci/tests -p 'test_oracle_zygote_owner.py' -v
+
       - name: Run oracle tests for neovm-core
-        run: python3 scripts/with-oracle-zygotes.py cargo nextest run -p neovm-oracle-tests --no-fail-fast
+        run: cargo nextest run -p neovm-oracle-tests --no-fail-fast
 
       - name: Run tui tests for neomacs
         run: cargo nextest run -p neomacs-tui-tests --cargo-profile release-fast --no-fail-fast

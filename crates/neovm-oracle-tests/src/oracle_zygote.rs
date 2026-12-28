@@ -13,9 +13,13 @@
 //!
 //! Enabled on Linux and macOS (`#[cfg(any(target_os = "linux", target_os = "macos"))]`),
 //! where peer UID verification (`SO_PEERCRED` / `getpeereid`) is supported.
-//! Start a shared pool with `python3 scripts/with-oracle-zygotes.py cargo nextest run ...`.
-//! The run owner spawns, terminates and waits for every shared daemon. Plain
-//! nextest uses direct, per-test owned children, leaving no detached service.
+//! `cargo nextest run` starts the shared pool itself: the
+//! `oracle-zygote-owner` setup script (`.config/nextest.toml`,
+//! `scripts/oracle-zygote-owner.py`) starts a run owner that lives until the
+//! cargo-nextest process exits, and exports its socket as
+//! `NEOVM_ORACLE_ZYGOTE_OWNER`. The owner spawns, terminates and waits for
+//! every shared daemon, and holds each daemon's stdin pipe, so no daemon
+//! outlives it.
 //! Falls back transparently to normal `Command::output()` without a run owner, when disabled
 //! (`NEOVM_ORACLE_ZYGOTE=0`), on other platforms, when the binary has no final
 //! pdump image (e.g. debug builds), or for tests with custom pre-boot
@@ -509,7 +513,7 @@ mod unix_impl {
             && !matches!(setting, Some("0" | "off" | "false" | "no"))
     }
 
-    /// The run wrapper owns this private directory and all endpoint/lock/marker
+    /// The run owner owns this private directory and all endpoint/lock/marker
     /// entries below it. It removes them only after waiting for its daemons.
     fn private_owner_dir(owner: &Path) -> Result<PathBuf, String> {
         let dir = owner.parent().ok_or("zygote owner socket has no parent")?;
@@ -553,7 +557,7 @@ mod unix_impl {
     struct ZygoteEndpoint {
         path: PathBuf,
         /// True when `path` lives inside our user-private `0700` directory
-        /// owned by the run wrapper, where reclaiming stale
+        /// owned by the run owner, where reclaiming stale
         /// sockets is safe; false for explicit `NEOVM_ORACLE_ZYGOTE_SOCK`
         /// paths in caller-chosen directories.
         managed_dir: bool,
@@ -813,9 +817,6 @@ mod unix_impl {
             cmd.env("NEOMACS_ZYGOTE_PRELOAD_EVAL", preload_eval);
         } else {
             cmd.env_remove("NEOMACS_ZYGOTE_PRELOAD_EVAL");
-        }
-        if std::env::var_os("NEOMACS_ZYGOTE_IDLE_SECS").is_none() {
-            cmd.env("NEOMACS_ZYGOTE_IDLE_SECS", "15");
         }
 
         let owner = std::env::var_os(OWNER_ENV).ok_or("no zygote run owner")?;
@@ -1445,7 +1446,9 @@ mod unix_impl {
             .expect("canonical env");
             let mut cmd = environment.command(program);
             cmd.arg("--batch-zygote-socket").arg(sock_path);
-            cmd.stdin(Stdio::null())
+            // The returned `Child` holds the zygote's stdin pipe: dropping or
+            // killing it ends the zygote.
+            cmd.stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             cmd.env_remove("NEOMACS_LOG_FILE");
@@ -1454,7 +1457,6 @@ mod unix_impl {
             } else {
                 cmd.env_remove("NEOMACS_ZYGOTE_PRELOAD_EVAL");
             }
-            cmd.env("NEOMACS_ZYGOTE_IDLE_SECS", "10");
             let child = cmd.spawn().expect("spawn private zygote");
             let deadline = Instant::now() + STARTUP_WAIT_TIMEOUT;
             while Instant::now() < deadline {
@@ -1760,6 +1762,85 @@ mod unix_impl {
             let mut bad_magic = [0u8; 9];
             bad_magic[0..4].copy_from_slice(b"XXXX");
             assert!(decode_exit_status(&bad_magic).is_err());
+        }
+
+        fn wait_for_exit(
+            server: &mut std::process::Child,
+            within: Duration,
+        ) -> Option<std::process::ExitStatus> {
+            let deadline = Instant::now() + within;
+            while Instant::now() < deadline {
+                if let Some(status) = server.try_wait().expect("poll server") {
+                    return Some(status);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            None
+        }
+
+        /// The zygote lives as long as its owner: closing the owner's end of
+        /// its stdin pipe stops it and withdraws its socket, with no timer.
+        #[test]
+        fn closing_the_owner_lifeline_stops_the_zygote() {
+            let program = PathBuf::from(crate::common::neomacs_binary_path());
+            let dir = bounded_temp_dir("nvz-life-").expect("tempdir");
+            let sock = dir.path().join("z.sock");
+            let mut server = spawn_private_zygote(&program, &sock, dir.path());
+            // Still serving while the owner holds the pipe.
+            let out = run_direct_on_socket(
+                &sock,
+                &program,
+                dir.path(),
+                dir.path(),
+                "alive",
+                &[],
+                "(kill-emacs 7)",
+            );
+            assert_eq!(out.status.code(), Some(7));
+            assert!(server.try_wait().expect("poll server").is_none());
+
+            drop(server.stdin.take());
+            let status = wait_for_exit(&mut server, Duration::from_secs(5));
+            if status.is_none() {
+                let _ = server.kill();
+                let _ = server.wait();
+            }
+            assert_eq!(
+                status.and_then(|status| status.code()),
+                Some(0),
+                "the zygote did not stop when its owner's pipe closed"
+            );
+            assert!(!sock.exists(), "the stopped zygote left its socket");
+        }
+
+        /// Without an owner's pipe on stdin the zygote has nothing to tie its
+        /// lifetime to, so it refuses to start.
+        #[test]
+        fn a_zygote_without_an_owner_lifeline_refuses_to_start() {
+            let program = PathBuf::from(crate::common::neomacs_binary_path());
+            let dir = bounded_temp_dir("nvz-nolife-").expect("tempdir");
+            let sock = dir.path().join("z.sock");
+            let mut cmd = neomacs_test_env::CanonicalEnvironment::new(
+                neomacs_test_env::CanonicalProfile::Oracle,
+                dir.path(),
+                dir.path(),
+                dir.path(),
+            )
+            .expect("canonical env")
+            .command(&program);
+            cmd.arg("--batch-zygote-socket").arg(&sock);
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            cmd.env_remove("NEOMACS_LOG_FILE");
+            let out = cmd.output().expect("run zygote");
+            assert_eq!(out.status.code(), Some(1));
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("stdin must be a pipe"),
+                "unexpected stderr: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(!sock.exists());
         }
 
         #[test]
@@ -2103,7 +2184,7 @@ mod unix_impl {
         #[test]
         fn private_socket_dir_is_owner_only_0700() {
             let owned = bounded_temp_dir("nvz-owner-").expect("owned directory");
-            // The wrapper creates its run directory with mode 0700. This
+            // The run owner creates its directory with mode 0700. This
             // TempDir fixture otherwise uses the ambient creation mode.
             fs::set_permissions(owned.path(), fs::Permissions::from_mode(0o755)).unwrap();
             assert!(private_owner_dir(&owned.path().join("owner.sock")).is_err());
@@ -2789,7 +2870,8 @@ mod unix_impl {
             .expect("parent env");
             let mut cmd = parent_env.command(&program);
             cmd.arg("--batch-zygote-socket").arg(&sock);
-            cmd.stdin(Stdio::null())
+            // `server` holds the zygote's stdin pipe for the test's lifetime.
+            cmd.stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             cmd.env_remove("NEOMACS_LOG_FILE");
@@ -2797,7 +2879,6 @@ mod unix_impl {
                 "NEOMACS_ZYGOTE_PRELOAD_EVAL",
                 ZygoteProfile::OrgMode.preload_eval().expect("org preload"),
             );
-            cmd.env("NEOMACS_ZYGOTE_IDLE_SECS", "10");
             let mut server = cmd.spawn().expect("spawn org zygote");
             let deadline = Instant::now() + STARTUP_WAIT_TIMEOUT;
             while Instant::now() < deadline && !sock.exists() {

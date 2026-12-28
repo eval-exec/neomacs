@@ -29,6 +29,14 @@ slow-timeout = { period = "60s", terminate-after = 1 }
 capture-stdout = true
 capture-stderr = true
 
+# Shared oracle zygotes for one run. The owner lives until this cargo-nextest
+# process exits (it watches the process through a pidfd or kqueue), holds every
+# zygote's stdin pipe, and exports NEOVM_ORACLE_ZYGOTE_OWNER to the oracle
+# tests. NEOVM_ORACLE_ZYGOTE=0 disables it. See scripts/oracle-zygote-owner.py.
+[scripts.setup.oracle-zygote-owner]
+command = { command-line = "scripts/oracle-zygote-owner.py", relative-to = "workspace-root" }
+slow-timeout = { period = "30s", terminate-after = 1 }
+
 [profile.default]
 # The P11 thread soak (tests/core.rs -> thread_soak.rs, test `thread_soak::soak`) is a driver: it
 # spawns a built editor on the tracked rows under crates/neovm-core/tests/soak/ through the tracked
@@ -87,6 +95,13 @@ run-wrapper = 'compiler-memory-limit'
 filter = 'package(neomacs-melpa-tests) and not (test(~parity_tests::harness_contract::) or test(~source_lock::tests::))'
 platform = { host = "cfg(unix)" }
 setup = 'melpa-infra-preflight'
+
+# Oracle tests share the run's zygotes. The zygote client exists on Linux and
+# macOS only (crates/neovm-oracle-tests/src/oracle_zygote.rs).
+[[profile.default.scripts]]
+filter = 'package(neovm-oracle-tests)'
+platform = { host = 'cfg(any(target_os = "linux", target_os = "macos"))' }
+setup = 'oracle-zygote-owner'
 
 # Package-TUI scenarios use MelpaSandbox::new_with_short_home. They do not
 # need a checkout-rooted cache, so they do not take melpa-infra-preflight.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Process-level contracts for the per-command oracle zygote owner."""
+"""Process-level contracts for the oracle zygote owner nextest setup script."""
 
 from __future__ import annotations
 
@@ -16,17 +16,19 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 
-WRAPPER = Path(__file__).resolve().parents[2] / "with-oracle-zygotes.py"
+WRAPPER = Path(__file__).resolve().parents[2] / "oracle-zygote-owner.py"
 
 # The fake service owns a real socket and exits gracefully on SIGTERM. Its
 # receipt lives in the test's outer TemporaryDirectory, so it remains readable
 # after the owner has removed its own socket directory.
 SERVICE = r'''
 import json, os, signal, socket, sys
+import stat, threading
 endpoint, receipt = sys.argv[1:3]
 listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 listener.bind(endpoint)
@@ -36,9 +38,14 @@ def stop(_signum, _frame):
     os.unlink(endpoint)
     sys.exit(0)
 signal.signal(signal.SIGTERM, stop)
+def lifeline():
+    # The owner holds the write end; end of file means the owner is gone.
+    sys.stdin.buffer.read()
+    os.kill(os.getpid(), signal.SIGTERM)
+threading.Thread(target=lifeline, daemon=True).start()
 with open(receipt, "w") as output:
     json.dump({"pid": os.getpid(),
-               "watch": os.environ.get("NEOMACS_ZYGOTE_WATCH_PID"),
+               "stdin_is_pipe": stat.S_ISFIFO(os.fstat(0).st_mode),
                "log_file": os.environ.get("NEOMACS_LOG_FILE"),
                "args": [os.fsencode(x).hex() for x in sys.argv[3:]]}, output)
 while True:
@@ -71,7 +78,6 @@ def start(path=endpoint, args=None):
     if args is None:
         args = ["-c", service, path, receipt, "two words", os.fsdecode(b"\xff")]
     environment = dict(os.environb)
-    environment[b"NEOMACS_ZYGOTE_WATCH_PID"] = b"1"
     environment[b"NEOMACS_LOG_FILE"] = b"must-not-reach-service"
     payload = string(path) + string(sys.executable) + string(os.getcwd())
     payload += struct.pack("<I", len(args)) + b"".join(string(x) for x in args)
@@ -93,11 +99,175 @@ def ready():
     raise AssertionError("fake service did not publish readiness")
 def report(**extra):
     print(json.dumps({"owner": owner, **extra}), flush=True)
+def owner_pid():
+    with open(os.environ["NEOVM_ORACLE_ZYGOTE_OWNER_LOG"]) as source:
+        return json.loads(source.readline().removeprefix("ORACLE_ZYGOTE_OWNER "))["pid"]
 '''.replace("SERVICE_SOURCE", repr(SERVICE))
+
+# Stands in for cargo-nextest: a shell runs the setup script as its child,
+# vouching for itself by PID, then runs the client with the exported
+# environment. The owner must outlive the script and stop when this shell
+# exits. (A process merely named cargo-nextest cannot be made portably: macOS
+# kills a copied system binary, and its python3 and sh are shims that
+# re-execute another binary.)
+FAKE_NEXTEST = r"""
+owner_script=$1; env_file=$2; client=$3; shift 3
+NEOVM_ORACLE_ZYGOTE_OWNER_PARENT_PID=$$ NEXTEST_ENV=$env_file NEXTEST_RUN_ID=test-run \
+  "$PYTHON" "$owner_script"
+status=$?
+[ "$status" -eq 0 ] || exit $((100 + status))
+set -a; . "$env_file"; set +a
+"$PYTHON" -c "$client" "$@"
+exit $?
+"""
+
+
+def pool_environment(**settings: str) -> dict[str, str]:
+    """This process's environment plus SETTINGS, with the pool enabled: an
+    inherited NEOVM_ORACLE_ZYGOTE=0 would make the setup script exit early."""
+    environment = dict(os.environ, **settings)
+    environment.pop("NEOVM_ORACLE_ZYGOTE", None)
+    return environment
+
+
+@contextlib.contextmanager
+def preserved_stop_handlers():
+    """Restore this process's SIGINT and SIGTERM handlers on exit:
+    `run_owner` installs the owner's own, which only record a stop."""
+    handlers = {signum: signal.getsignal(signum)
+                for signum in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
+
+
+def fake_nextest(directory: Path, script: str, *args: str) -> list[str]:
+    """The argv that runs SCRIPT as the stand-in for cargo-nextest."""
+    del directory
+    return ["/bin/sh", "-c", script, "cargo-nextest", *args]
+
+
+def read_events(log: Path, deadline: float) -> list[dict]:
+    """The owner's events, once it has written its finished event."""
+    while True:
+        events = []
+        if log.exists():
+            events = [json.loads(line.removeprefix("ORACLE_ZYGOTE_OWNER "))
+                      for line in log.read_text().splitlines()
+                      if line.startswith("ORACLE_ZYGOTE_OWNER ")]
+        if events and events[-1]["event"] == "finished":
+            return events
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"owner did not finish: {events}")
+        time.sleep(0.02)
 
 
 @unittest.skipUnless(os.name == "posix", "owner uses portable Unix sockets and wait")
 class OracleZygoteOwnerTests(unittest.TestCase):
+    def setUp(self):
+        self.stop_handlers = {signum: signal.getsignal(signum)
+                              for signum in (signal.SIGINT, signal.SIGTERM)}
+
+    def tearDown(self):
+        # A test that runs the owner in this process must hand the runner its
+        # own stop handlers back, or the runner stops answering Ctrl-C.
+        changed = {signum: handler for signum, handler in self.stop_handlers.items()
+                   if signal.getsignal(signum) != handler}
+        for signum, handler in changed.items():
+            signal.signal(signum, handler)
+        self.assertEqual(changed, {}, "test left the runner's stop handlers replaced")
+
+    def load_owner_module(self, name: str):
+        spec = importlib.util.spec_from_file_location(name, WRAPPER)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_failed_start_removes_the_owner_directory(self):
+        module = self.load_owner_module("oracle_zygote_owner_failed_start")
+        made = []
+        real_mkdtemp = module.tempfile.mkdtemp
+
+        def recording_mkdtemp(*args, **kwargs):
+            made.append(real_mkdtemp(*args, **kwargs))
+            return made[-1]
+
+        failing_steps = [
+            ("selector", mock.patch.object(module.selectors, "DefaultSelector",
+                                           side_effect=OSError("no selector"))),
+            ("socket", mock.patch.object(module.socket, "socket",
+                                         side_effect=OSError("no socket"))),
+        ]
+        for step, failure in failing_steps:
+            with self.subTest(step=step):
+                made.clear()
+                with mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), failure:
+                    with self.assertRaises(OSError):
+                        module.RunOwner()
+                self.assertEqual(len(made), 1)
+                self.assertFalse(os.path.exists(made[0]), made[0])
+
+        # A failure after the owner started, while it detaches its stdio.
+        made.clear()
+        ready_read, ready_write = os.pipe()
+        try:
+            with preserved_stop_handlers(), \
+                    mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), \
+                    mock.patch.object(module.os, "setsid"), \
+                    mock.patch.object(module, "detach_stdio",
+                                      side_effect=OSError("no log")):
+                self.assertEqual(module.run_owner(os.getpid(), ready_write, None), 1)
+            with os.fdopen(ready_read, "rb") as reply:
+                ready_read = None
+                self.assertTrue(reply.read().startswith(b"ERR "))
+        finally:
+            if ready_read is not None:
+                os.close(ready_read)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(os.path.exists(made[0]), made[0])
+
+    def test_a_stop_signal_during_startup_still_removes_the_owner_directory(self):
+        module = self.load_owner_module("oracle_zygote_owner_startup_signal")
+        made = []
+        real_mkdtemp = module.tempfile.mkdtemp
+        real_owner = module.RunOwner
+
+        def recording_mkdtemp(*args, **kwargs):
+            made.append(real_mkdtemp(*args, **kwargs))
+            return made[-1]
+
+        def owner_interrupted_while_starting():
+            owner = real_owner()
+            # SIGTERM arrives after the directory exists, before serving.
+            os.kill(os.getpid(), signal.SIGTERM)
+            return owner
+
+        log = io.StringIO()
+        ready_read, ready_write = os.pipe()
+        try:
+            with preserved_stop_handlers(), \
+                    mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), \
+                    mock.patch.object(module.os, "setsid"), \
+                    mock.patch.object(module, "RunOwner", owner_interrupted_while_starting), \
+                    mock.patch.object(module, "detach_stdio", return_value=log):
+                status = module.run_owner(os.getpid(), ready_write, None)
+            with os.fdopen(ready_read, "rb") as reply:
+                ready_read = None
+                self.assertTrue(reply.read().startswith(b"OK "))
+        finally:
+            if ready_read is not None:
+                os.close(ready_read)
+        self.assertEqual(status, 0)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(os.path.exists(made[0]), made[0])
+        finished = [json.loads(line.split(" ", 1)[1]) for line in log.getvalue().splitlines()
+                    if '"finished"' in line]
+        self.assertEqual([event["reason"] for event in finished],
+                         [f"signal {signal.SIGTERM}"])
+
     def test_accept_errors_preserve_the_listener_and_service_next_client(self):
         spec = importlib.util.spec_from_file_location("oracle_zygote_owner", WRAPPER)
         module = importlib.util.module_from_spec(spec)
@@ -368,48 +538,53 @@ while True:
         self.assertFalse(os.path.exists(owner.root))
         self.assertEqual(owner.cleanup_errors, [])
 
-    def run_case(self, case: str, expected_rc: int = 0):
+    def run_case(self, case: str, expected_rc: int = 0, reason="nextest-exited"):
         with tempfile.TemporaryDirectory(prefix="owner-test-") as directory:
-            receipt = Path(directory) / "service.json"
+            directory = Path(directory)
+            receipt = directory / "service.json"
+            log = directory / "owner.log"
+            env_file = directory / "nextest.env"
+            env_file.touch()
+            environment = pool_environment(NEOVM_ORACLE_ZYGOTE_OWNER_LOG=str(log),
+                                           PYTHON=sys.executable)
             process = subprocess.Popen(
-                [sys.executable, str(WRAPPER), "--", sys.executable,
-                 "-c", CLIENT + "\n" + case, str(receipt)],
+                fake_nextest(directory, FAKE_NEXTEST, str(WRAPPER), str(env_file),
+                             CLIENT + "\n" + case, str(receipt)),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env=environment,
             )
             try:
                 stdout, stderr = process.communicate(timeout=20)
             except subprocess.TimeoutExpired:
-                # Let the owner run its normal child cleanup before a final
-                # emergency stop if this test discovers an owner hang.
-                process.terminate()
-                try:
-                    process.communicate(timeout=12)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.communicate()
-                self.fail("owner did not finish within the process contract deadline")
+                process.kill()
+                process.communicate()
+                self.fail("fake nextest did not finish within the contract deadline")
             self.assertEqual(process.returncode, expected_rc, stderr)
-            reports = [json.loads(line.removeprefix("ORACLE_ZYGOTE_OWNER "))
-                       for line in stderr.splitlines()
-                       if line.startswith("ORACLE_ZYGOTE_OWNER ")]
+            # The owner stops on its own once nextest has exited.
+            reports = read_events(log, time.monotonic() + 15)
             self.assertEqual([x["event"] for x in reports], ["started", "finished"], stderr)
-            finished = reports[-1]
+            started, finished = reports
+            self.assertEqual(started["nextest_pid"], process.pid)
+            self.assertEqual(started["run_id"], "test-run")
+            self.assertEqual(finished["reason"], reason)
             self.assertTrue(finished["directory_removed"], stderr)
-            self.assertFalse(Path(reports[0]["socket"]).parent.exists())
+            self.assertFalse(Path(started["socket"]).parent.exists())
             self.assertEqual(finished["cleanup_errors"], [], stderr)
             self.assertEqual(finished["spawned"], finished["reaped"], stderr)
             self.assertEqual(finished["killed"], 0, stderr)
+            self.assertIn(f"NEOVM_ORACLE_ZYGOTE_OWNER={started['socket']}\n",
+                          env_file.read_text())
             value = json.loads(stdout)
             if "service" in value:
                 with self.assertRaises(ProcessLookupError):
                     os.kill(value["service"]["pid"], 0)
-                self.assertEqual(value["service"]["watch"], str(reports[0]["pid"]))
+                self.assertTrue(value["service"]["stdin_is_pipe"])
                 self.assertIsNone(value["service"]["log_file"])
                 self.assertEqual(value["service"]["args"], [b"two words".hex(), "ff"])
                 self.assertEqual(receipt.stat().st_mode & 0o777, 0o644)
             return value, finished
 
-    def test_normal_command_owns_and_reaps_its_service(self):
+    def test_owner_outlives_the_script_and_stops_when_nextest_exits(self):
         _, finished = self.run_case('''
 assert start() == b"\\0"
 service_info = ready()
@@ -419,13 +594,12 @@ report(service=service_info)
         self.assertEqual(finished["spawned"], 1)
         self.assertEqual(finished["terminated"], 1)
 
-    def test_failing_command_still_reaps_and_preserves_exit_status(self):
+    def test_failing_run_still_reaps_its_service(self):
         _, finished = self.run_case('''
 assert start() == b"\\0"
 report(service=ready())
 sys.exit(7)
 ''', expected_rc=7)
-        self.assertEqual(finished["command_rc"], 7)
         self.assertEqual(finished["terminated"], 1)
 
     def test_partial_client_does_not_block_concurrent_reuse(self):
@@ -447,10 +621,83 @@ partial.close()
 import signal
 assert start() == b"\\0"
 report(service=ready())
-os.kill(os.getppid(), signal.SIGTERM)
-time.sleep(15)
-''', expected_rc=128 + signal.SIGTERM)
+pid = owner_pid()
+os.kill(pid, signal.SIGTERM)
+deadline = time.monotonic() + 10
+while os.path.exists(owner):
+    assert time.monotonic() < deadline, "owner kept its socket after SIGTERM"
+    time.sleep(0.02)
+''', reason=f"signal {signal.SIGTERM}")
         self.assertEqual(finished["terminated"], 1)
+
+    def test_a_killed_owner_still_ends_its_services(self):
+        with tempfile.TemporaryDirectory(prefix="owner-test-") as directory:
+            directory = Path(directory)
+            receipt = directory / "service.json"
+            log = directory / "owner.log"
+            env_file = directory / "nextest.env"
+            env_file.touch()
+            case = '''
+import signal
+assert start() == b"\\0"
+info = ready()
+# Watch for the service's exit itself, opened while the owner still lives:
+# once orphaned, the service may stay a zombie until its new parent reaps
+# it, so a vanishing PID is not the signal.
+import select
+if hasattr(os, "pidfd_open"):
+    service_exit = os.pidfd_open(info["pid"])
+    def exited(timeout):
+        return bool(select.select([service_exit], [], [], timeout)[0])
+else:
+    service_exit = select.kqueue()
+    service_exit.control([select.kevent(
+        info["pid"], filter=select.KQ_FILTER_PROC,
+        flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+        fflags=select.KQ_NOTE_EXIT)], 0, 0)
+    def exited(timeout):
+        return bool(service_exit.control(None, 1, timeout))
+os.kill(owner_pid(), signal.SIGKILL)
+assert exited(10), "service outlived its killed owner"
+report(service=info)
+'''
+            process = subprocess.run(
+                fake_nextest(directory, FAKE_NEXTEST, str(WRAPPER), str(env_file),
+                             CLIENT + "\n" + case, str(receipt)),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30,
+                env=pool_environment(NEOVM_ORACLE_ZYGOTE_OWNER_LOG=str(log),
+                                     PYTHON=sys.executable),
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            socket_dir = Path(json.loads(process.stdout)["owner"]).parent
+            # SIGKILL ran no cleanup; this test removes what the owner left.
+            subprocess.run(["rm", "-rf", str(socket_dir)], check=False)
+
+    def test_setup_script_refuses_a_parent_that_is_not_nextest(self):
+        with tempfile.TemporaryDirectory(prefix="owner-test-") as directory:
+            env_file = Path(directory) / "nextest.env"
+            env_file.touch()
+            process = subprocess.run(
+                [sys.executable, str(WRAPPER)], stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, timeout=10,
+                env=pool_environment(NEXTEST_ENV=str(env_file), NEXTEST_RUN_ID="r"),
+            )
+            self.assertEqual(process.returncode, 2, process.stderr)
+            self.assertIn("not cargo-nextest", process.stderr)
+            self.assertEqual(env_file.read_text(), "")
+
+    def test_setup_script_exports_nothing_when_the_pool_is_disabled(self):
+        with tempfile.TemporaryDirectory(prefix="owner-test-") as directory:
+            env_file = Path(directory) / "nextest.env"
+            env_file.touch()
+            process = subprocess.run(
+                [sys.executable, str(WRAPPER)], stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, timeout=10,
+                env=dict(os.environ, NEXTEST_ENV=str(env_file), NEXTEST_RUN_ID="r",
+                         NEOVM_ORACLE_ZYGOTE="0"),
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual(env_file.read_text(), "")
 
     def test_outside_endpoint_and_oversized_frame_never_spawn(self):
         _, finished = self.run_case('''
