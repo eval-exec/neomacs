@@ -548,14 +548,16 @@ impl BufferWindowSourceRequest {
         margin: i64,
         access: &RustBufferAccess<'_, B>,
     ) -> bool {
-        // Upper bound on lines backward-scroll placement could walk above
-        // point (plus one extra line so an invisible fold ending right before
-        // `point_charpos` is always inside the probed range).
-        let placement_probe_lines = margin
-            .max((self.max_rows as i64 / 2).max(0))
-            .max(self.scroll_policy.search_limit_lines())
-            .saturating_add(1);
-        let probe_start = self.line_start_above_point(placement_probe_lines, access);
+        // Compute the backward placement probe lazily so normal redraws with
+        // `point >= window_start` and `margin == 0` perform zero backward line
+        // scans.
+        let probe_start = || {
+            let placement_probe_lines = margin
+                .max((self.max_rows as i64 / 2).max(0))
+                .max(self.scroll_policy.search_limit_lines())
+                .saturating_add(1);
+            self.line_start_above_point(placement_probe_lines, access)
+        };
 
         if self.point_charpos < window_start {
             let span_end = if margin > 0 {
@@ -563,7 +565,7 @@ impl BufferWindowSourceRequest {
             } else {
                 window_start
             };
-            return access.forward_scroll_measurement(probe_start, span_end)
+            return access.forward_scroll_measurement(probe_start(), span_end)
                 == ForwardScrollMeasurement::DisplayRowsRequired;
         }
 
@@ -586,7 +588,7 @@ impl BufferWindowSourceRequest {
         if raw_within_margin {
             let span_end = line_start_below(window_start, margin, self.accessible_end, access)
                 .max(self.point_charpos);
-            return access.forward_scroll_measurement(probe_start, span_end)
+            return access.forward_scroll_measurement(probe_start(), span_end)
                 == ForwardScrollMeasurement::DisplayRowsRequired;
         }
 
