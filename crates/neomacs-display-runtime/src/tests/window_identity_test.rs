@@ -10,6 +10,9 @@ fn packaged_desktop_entry_matches_typed_runtime_identity() {
         "neomacs.desktop"
     );
     assert_eq!(NEOMACS_APPLICATION.icon_name().as_str(), "neomacs");
+    assert!(desktop_entry.contains("\nGenericName=Text Editor\n"));
+    assert!(desktop_entry.contains("\nMimeType="));
+    assert!(desktop_entry.contains("text/plain;"));
     assert!(desktop_entry.contains("\nIcon=neomacs\n"));
     assert!(desktop_entry.contains("\nStartupWMClass=neomacs\n"));
 }

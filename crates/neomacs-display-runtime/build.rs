@@ -32,6 +32,8 @@ fn emit_application_identity(crate_dir: &Path) {
     let contents = fs::read_to_string(&desktop_entry).expect("read canonical desktop entry");
     let icon_name = desktop_entry_value(&contents, "Icon");
     let startup_wm_class = desktop_entry_value(&contents, "StartupWMClass");
+    let mime_types = desktop_entry_value(&contents, "MimeType");
+    validate_desktop_mime_types(mime_types);
     assert_eq!(
         startup_wm_class, app_id,
         "StartupWMClass must match the desktop file stem/application ID"
@@ -64,4 +66,33 @@ fn desktop_entry_value<'a>(contents: &'a str, key: &str) -> &'a str {
     );
     assert!(!value.is_empty(), "canonical desktop entry has empty {key}");
     value
+}
+
+fn validate_desktop_mime_types(value: &str) {
+    assert!(
+        value.ends_with(';'),
+        "canonical desktop entry MimeType list must terminate with ';': {value:?}"
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in value.strip_suffix(';').unwrap().split(';') {
+        assert!(
+            !entry.is_empty(),
+            "canonical desktop entry MimeType list contains an empty item: {value:?}"
+        );
+        let (kind, subtype) = entry.split_once('/').unwrap_or_else(|| {
+            panic!("canonical desktop entry MimeType entry must be type/subtype: {entry:?}")
+        });
+        assert!(
+            !kind.is_empty() && !subtype.is_empty() && !entry.chars().any(char::is_whitespace),
+            "canonical desktop entry MimeType entry is malformed: {entry:?}"
+        );
+        assert!(
+            seen.insert(entry),
+            "canonical desktop entry MimeType list contains duplicate entry: {entry:?}"
+        );
+    }
+    assert!(
+        seen.contains("text/plain"),
+        "canonical desktop entry MimeType list must register text/plain"
+    );
 }
