@@ -188,9 +188,13 @@ fn process_environment_prefix(environment: Value) -> Vec<(OsString, Option<OsStr
     entries
 }
 
-fn frame_x_display_value(frame: &Frame) -> Option<Value> {
+/// The value a frame gives `DISPLAY`: GNU reads the `display` parameter,
+/// except that its PGTK port ignores a display that is not an X11 one.
+fn frame_environment_display_value(frame: &Frame) -> Option<Value> {
     match frame.display_identity() {
-        FrameDisplayIdentity::Graphical(identity) => identity.x_display().map(Value::string),
+        FrameDisplayIdentity::Graphical(identity) => {
+            identity.environment_display().map(Value::string)
+        }
         FrameDisplayIdentity::None => frame
             .fixed_parameter(FrameQueryParam::Display)
             .filter(|value| value.as_lisp_string().is_some()),
@@ -200,7 +204,7 @@ fn frame_x_display_value(frame: &Frame) -> Option<Value> {
 fn selected_frame_display_value(eval: &Context) -> Option<Value> {
     eval.frame_manager()
         .selected_frame()
-        .and_then(frame_x_display_value)
+        .and_then(frame_environment_display_value)
 }
 
 fn corrected_pwd(current_dir: Option<&Path>) -> Option<OsString> {
@@ -340,7 +344,7 @@ fn selected_frame_display(eval: &mut Context, frame: Value) -> EvalResult {
         // A native Wayland display is not an X DISPLAY. GNU's PGTK path
         // deliberately ignores it and falls through to the startup
         // environment.
-        return Ok(frame_x_display_value(frame).unwrap_or(Value::NIL));
+        return Ok(frame_environment_display_value(frame).unwrap_or(Value::NIL));
     }
 
     neovm_eval::emacs_core::eval::lifecycle::frame_parameter_entry(
