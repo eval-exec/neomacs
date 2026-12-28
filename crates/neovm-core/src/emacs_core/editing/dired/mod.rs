@@ -482,10 +482,12 @@ fn directory_files_and_attributes_with_dir(
         expect_lisp_string("directory-files-and-attributes", pattern)?;
     }
     let mut names = super::fileio::DirectoryNameSource::open(ctx, dir)?;
+    let dir_path = names.directory_path().to_path_buf();
     directory_files_and_attributes_from_reader(
         ctx,
         args,
         dir,
+        &dir_path,
         time_output,
         syntax,
         decode_name,
@@ -499,6 +501,7 @@ fn directory_files_and_attributes_from_reader(
     ctx: &mut Context,
     args: &[Value],
     dir: &LispString,
+    dir_path: &std::path::Path,
     time_output: LispTimeOutput,
     syntax: super::builtins::search::FastStringMatchSyntax,
     decode_name: impl Fn(&mut Context, &[u8]) -> Result<LispString, Flow>,
@@ -518,7 +521,6 @@ fn directory_files_and_attributes_from_reader(
     let root_scope = ctx.save_specpdl_roots();
     let result = (|| {
         let dir_with_slash = ensure_trailing_slash_lisp(dir);
-        let dir_path = super::fileio::encode_file_path(ctx, dir)?;
         // (DISPLAY-NAME, FULL-PATH) — both kept byte-faithfully as LispStrings.
         let mut items: VecDeque<(LispString, Value)> = VecDeque::new();
         let mut remaining = count.unwrap_or(usize::MAX);
@@ -788,10 +790,9 @@ impl CompletionPrefix {
             )?
             .is_t());
         }
-        Ok(
-            name.schars() >= self.text.schars()
-                && name.as_bytes().starts_with(self.text.as_bytes()),
-        )
+        // GNU skips this check for a name shorter than the prefix, which
+        // happens when a unibyte prefix holds the decomposed bytes themselves.
+        Ok(name.schars() < self.text.schars() || name.as_bytes().starts_with(self.text.as_bytes()))
     }
 }
 
@@ -819,7 +820,6 @@ fn collect_file_name_completions(
     decode_name: impl Fn(&mut Context, &[u8]) -> Result<LispString, Flow>,
 ) -> Result<Vec<LispString>, Flow> {
     let mut names = super::fileio::DirectoryNameSource::open(ctx, directory)?;
-    let dir_path = super::fileio::encode_file_path(ctx, directory)?;
     let mut completions = Vec::new();
 
     while let Some(raw_name) = names.next_name(ctx)? {
@@ -828,7 +828,7 @@ fn collect_file_name_completions(
             continue;
         }
 
-        let entry_path = dir_path.join(super::fileio::lisp_file_name_to_path_buf(&raw_name));
+        let entry_path = names.entry_path(&raw_name);
         let name = decode_name(ctx, raw_name.as_bytes())?;
         if prefix.check_decoded && !prefix.matches_decoded(ctx, &name, ignore_case)? {
             continue;
@@ -866,7 +866,6 @@ fn collect_file_name_completions_with_parity(
         );
     }
     let mut names = super::fileio::DirectoryNameSource::open(ctx, directory)?;
-    let dir_path = super::fileio::encode_file_path(ctx, directory)?;
     let mut completions = Vec::new();
     while let Some(raw_name) = names.next_name(ctx)? {
         ctx.maybe_quit()?;
@@ -879,7 +878,7 @@ fn collect_file_name_completions_with_parity(
         if !prefix.matches_decoded(ctx, &name, true)? {
             continue;
         }
-        let path = dir_path.join(super::fileio::lisp_file_name_to_path_buf(&raw_name));
+        let path = names.entry_path(&raw_name);
         completions.push(if path.is_dir() {
             ensure_trailing_slash_lisp(&name)
         } else {

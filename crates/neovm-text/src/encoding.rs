@@ -8145,7 +8145,9 @@ pub fn file_name_coding_system<H: TextHost>(ctx: &H) -> Value {
 
 /// GNU DECODE_FILE: the Lisp name of the file the system calls BYTES. It runs
 /// the coding system's conversion functions, so it can run Lisp and collect.
-/// ASCII names and names nothing converts stay unibyte.
+/// ASCII names and names nothing converts stay unibyte. Text properties a
+/// conversion function adds are dropped, so the result owns no Lisp values and
+/// callers can hold it while the next name is decoded.
 #[doc(hidden)]
 pub fn decode_file_name_in_context<H: TextHost>(
     ctx: &mut H,
@@ -8172,8 +8174,14 @@ pub fn decode_file_name_in_context<H: TextHost>(
     // are not enough: the internal form of "\u{e9}" is its UTF-8 bytes.
     if decoded.schars() == bytes.len() && decoded.as_bytes() == bytes {
         Ok(source)
+    } else if decoded.is_multibyte() {
+        Ok(neovm_value::heap_types::LispString::from_emacs_bytes(
+            decoded.as_bytes().to_vec(),
+        ))
     } else {
-        Ok(decoded.clone())
+        Ok(neovm_value::heap_types::LispString::from_unibyte(
+            decoded.as_bytes().to_vec(),
+        ))
     }
 }
 

@@ -159,8 +159,8 @@ fn oracle_macos_subprocess_file_names() {
     );
 }
 
-/// Another file name coding system is honored too, and nil writes the
-/// internal bytes.
+/// Another file name coding system is honored too. nil defers to the default
+/// one, and with both nil the internal bytes are written.
 #[test]
 fn oracle_macos_file_name_coding_system_is_used_when_bound() {
     assert_in_directory(
@@ -170,10 +170,14 @@ fn oracle_macos_file_name_coding_system_is_used_when_bound() {
                          (file-exists-p "u\u00e9")
                          (progn (delete-file "u\u00e9") (funcall disk))))
                  (let ((file-name-coding-system nil)
+                       (default-file-name-coding-system 'utf-7))
+                   (write-region "x" nil "d\u00e9" nil 0)
+                   (prog1 (funcall disk) (delete-file "d\u00e9")))
+                 (let ((file-name-coding-system nil)
                        (default-file-name-coding-system nil))
                    (write-region "x" nil "n\u00e9" nil 0)
                    (funcall disk)))"#,
-        expect![[r#""OK (((\"u+AOk\") (\"ué\") t nil) (\"né\"))""#]],
+        expect![[r#""OK (((\"u+AOk\") (\"ué\") t nil) (\"d+AOk\") (\"né\"))""#]],
     );
 }
 
@@ -193,9 +197,100 @@ fn oracle_macos_file_names_in_plain_utf_8() {
                    (funcall describe (file-symlink-p "l"))
                    (funcall describe (file-attribute-type (file-attributes "l")))
                    (mapcar describe (file-name-all-completions "\u00e9" base))
-                   (multibyte-string-p (make-temp-name "\u00e8"))))"#,
-        expect![[
-            r#""OK (((nil (108)) (nil (122)) (nil (195 169))) ((nil (108)) (nil (122)) (t (233))) (t (233)) (t (233)) ((t (233))) t)""#
-        ]],
+                   (let ((name (make-temp-name "\u00e8")))
+                     (list (multibyte-string-p name) (length name)
+                           (substring name 0 1)))))"#,
+        expect![[r#""OK (((nil (108)) (nil (122)) (nil (195 169))) ((nil (108)) (nil (122)) (t (233))) (t (233)) (t (233)) ((t (233))) (t 7 \"è\"))""#]],
+    );
+}
+
+/// With no coding system the parts of a temporary name are joined as bytes,
+/// even when one is multibyte and the other is not.
+#[test]
+fn oracle_macos_temporary_name_joins_undecoded_parts() {
+    assert_in_directory(
+        r#"(let* ((file-name-coding-system nil)
+                  (default-file-name-coding-system nil)
+                  (name (make-temp-file-internal (expand-file-name "\u00e9" base)
+                                                 0 "\303\251" nil)))
+             (list (string-to-list (substring (string-to-unibyte
+                                               (string-as-unibyte name))
+                                              (1+ (length base))
+                                              (+ 3 (length base))))
+                   (string-to-list (substring (string-as-unibyte name) -2))))"#,
+        expect![[r#""OK ((195 169) (195 169))""#]],
+    );
+}
+
+/// A unibyte prefix that holds the decomposed bytes themselves matches when
+/// case matters: GNU skips the decoded comparison for a name that is shorter
+/// than the prefix (`src/dired.c:774`).
+#[test]
+fn oracle_macos_completion_of_a_unibyte_prefix() {
+    assert_in_directory(
+        r#"(write-region "x" nil "\u00e5" nil 0)
+           (mapcar (lambda (ignore)
+                     (let ((completion-ignore-case ignore))
+                       (file-name-all-completions
+                        (unibyte-string 97 204 138) base)))
+                   '(nil t))"#,
+        expect![[r#""OK ((\"å\") nil)""#]],
+    );
+}
+
+/// A name the encoder turns into one with a NUL is refused before anything
+/// happens: the old link stays, and the process does not run.
+#[test]
+fn oracle_macos_refused_names_have_no_effect() {
+    assert_in_directory(
+        r#"(defalias 'neo-test-add-nul
+             (lambda (&rest _) (goto-char (point-min)) (insert 0)))
+           (define-coding-system 'neo-test-nul-names "Test."
+             :coding-type 'utf-8 :mnemonic ?x :charset-list '(unicode)
+             :pre-write-conversion 'neo-test-add-nul)
+           (write-region "old" nil "new" nil 0)
+           (list
+            (let ((file-name-coding-system 'neo-test-nul-names))
+              (mapcar
+               (lambda (thunk) (condition-case err (funcall thunk) (error (car err))))
+               (list
+                (lambda () (add-name-to-file "\u00e9" "new" t))
+                (lambda ()
+                  (call-process "/usr/bin/touch" nil
+                                (list :file (expand-file-name "\u00e9" base))
+                                nil (expand-file-name "ran" base)))
+                (lambda ()
+                  (call-process "/usr/bin/touch" nil
+                                (list nil (expand-file-name "\u00e9" base))
+                                nil (expand-file-name "ran" base))))))
+            (directory-files "." nil "[^.]"))"#,
+        expect![[r#""OK ((wrong-type-argument wrong-type-argument wrong-type-argument) (\"new\"))""#]],
+    );
+}
+
+/// The conversion function collects garbage while the watch is added. The
+/// event still carries the name.
+#[test]
+fn oracle_macos_watched_name_survives_garbage_collection() {
+    assert_in_directory(
+        r#"(defalias 'neo-test-collect (lambda (&rest _) (garbage-collect)))
+           (define-coding-system 'neo-test-collecting-names "Test."
+             :coding-type 'utf-8 :mnemonic ?x :charset-list '(unicode)
+             :pre-write-conversion 'neo-test-collect)
+           (write-region "x" nil "\u00e9" nil 0)
+           (let* ((events nil)
+                  (tries 100)
+                  (file-name-coding-system 'neo-test-collecting-names)
+                  (watch (kqueue-add-watch (expand-file-name "\u00e9" base)
+                                           '(delete)
+                                           (lambda (event) (push event events)))))
+             (dotimes (_ 200) (make-string 5 ?z))
+             (delete-file "\u00e9")
+             (while (and (null events) (> (setq tries (1- tries)) 0))
+               (read-event nil nil 0.05))
+             (ignore-errors (kqueue-rm-watch watch))
+             (list (nth 1 (car events))
+                   (file-name-nondirectory (nth 2 (car events)))))"#,
+        expect![[r#""OK ((delete) \"é\")""#]],
     );
 }

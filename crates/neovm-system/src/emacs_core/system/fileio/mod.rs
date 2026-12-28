@@ -579,6 +579,7 @@ fn write_bytes_to_file_with_mode(
 #[doc(hidden)]
 pub struct DirectoryNameSource {
     reader: sys::DirectoryNameReader,
+    path: PathBuf,
 }
 
 impl DirectoryNameSource {
@@ -586,7 +587,19 @@ impl DirectoryNameSource {
         let path = encode_file_path(ctx, directory)?;
         Ok(Self {
             reader: sys::DirectoryNameReader::open(directory, &path)?,
+            path,
         })
+    }
+
+    /// The path the directory was opened by.
+    pub fn directory_path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The path of an entry `next_name` returned. It uses the directory that
+    /// was opened, because encoding the name again could give another one.
+    pub fn entry_path(&self, raw_name: &LispString) -> PathBuf {
+        self.path.join(lisp_file_name_to_path_buf(raw_name))
     }
 
     pub fn next_name(&mut self, ctx: &mut Context) -> Result<Option<LispString>, Flow> {
@@ -1419,8 +1432,13 @@ fn make_temp_file_internal_impl(
     // the on-disk name is built from file-name bytes.  Mirror that: encode both
     // to unibyte file-name bytes, build the candidate, and DECODE_FILE the
     // chosen name before returning so a non-ASCII PREFIX comes back multibyte.
-    let encoded_prefix = encode_file_name_lisp(eval, prefix)?;
-    let encoded_suffix = encode_file_name_lisp(eval, suffix)?;
+    // An encoded name can still be multibyte when no coding system applies, and
+    // joining it with a unibyte one would convert the latter's raw bytes.
+    let file_name_bytes = |encoded: neovm_value::heap_types::LispString| {
+        neovm_value::heap_types::LispString::from_unibyte(encoded.as_bytes().to_vec())
+    };
+    let encoded_prefix = file_name_bytes(encode_file_name_lisp(eval, prefix)?);
+    let encoded_suffix = file_name_bytes(encode_file_name_lisp(eval, suffix)?);
 
     for _ in 0..TEMP_FILE_ATTEMPTS {
         // GNU `Fmake_temp_file_internal` builds PREFIX + "XXXXXX" + SUFFIX as the
@@ -3777,6 +3795,8 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: &[Value]) -> Ev
         return Ok(result);
     }
     let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
+    // Encode both names before touching either file: encoding can fail.
+    let oldname_path = encode_file_path(eval, &oldname)?;
     let newname_path = encode_file_path(eval, &newname)?;
     if fs::symlink_metadata(&newname_path).is_ok() {
         if !ok_if_exists {
@@ -3797,7 +3817,7 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: &[Value]) -> Ev
         clippy::disallowed_methods,
         reason = "direct fn in builtin_add_name_to_file: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
     )]
-    fs::hard_link(encode_file_path(eval, &oldname)?, &newname_path).map_err(|err| {
+    fs::hard_link(&oldname_path, &newname_path).map_err(|err| {
         signal_file_action_error_pair_values(
             err,
             "Adding new name",

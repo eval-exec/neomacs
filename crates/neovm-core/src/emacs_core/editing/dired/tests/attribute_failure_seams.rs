@@ -30,6 +30,7 @@ fn vanished_entries_do_not_consume_count_and_the_scan_stops_after_the_next_accep
         &mut ctx,
         &args,
         &path,
+        &crate::emacs_core::fileio::lisp_file_name_to_path_buf(&path),
         time,
         syntax,
         |_, bytes| Ok(LispString::from_unibyte(bytes.to_vec())),

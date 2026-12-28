@@ -18,7 +18,6 @@ pub(crate) fn kqueue_add_watch(
     ctx: &mut crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    let symbol_mode = ctx.symbol_mode();
     expect_args("kqueue-add-watch", &args, 3)?;
     ctx.expect_lisp_string(args[0])?;
     let queries =
@@ -31,6 +30,21 @@ pub(crate) fn kqueue_add_watch(
         })?;
     let expanded = queries.expand_file_name(ctx, args[0], Value::NIL)?;
     let normalized = queries.directory_file_name(ctx, expanded)?;
+    // The rest can run Lisp, and the registry keeps this new string.
+    let roots = ctx.save_specpdl_roots();
+    ctx.push_specpdl_root(normalized);
+    let result = register_watch(ctx, queries, args, normalized);
+    ctx.restore_specpdl_roots(roots);
+    result
+}
+
+fn register_watch(
+    ctx: &mut crate::emacs_core::eval::Context,
+    queries: &'static crate::emacs_core::eval::hooks_proof::FileNotifyHostQueries,
+    args: &[Value],
+    normalized: Value,
+) -> EvalResult {
+    let symbol_mode = ctx.symbol_mode();
     if queries.file_exists_p(ctx, normalized)?.is_nil() {
         return Err(neovm_value::error::signal(
             "file-missing",

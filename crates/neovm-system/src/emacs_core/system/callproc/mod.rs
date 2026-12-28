@@ -139,10 +139,27 @@ fn maybe_redisplay_sync_output(
 }
 
 #[derive(Clone, Debug)]
-enum OutputTarget {
+enum OutputTarget<File> {
     Discard,
     Buffer(BufferOutputTarget),
-    File(LispString),
+    File(File),
+}
+
+/// A file the output goes to: its Lisp name for errors, and its path.
+#[derive(Clone, Debug)]
+struct OutputFile {
+    name: LispString,
+    path: PathBuf,
+}
+
+impl OutputFile {
+    fn encode(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        name: LispString,
+    ) -> Result<Self, Flow> {
+        let path = super::fileio::encode_file_path(eval, &name)?;
+        Ok(Self { name, path })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -160,10 +177,11 @@ enum StderrTarget {
 }
 
 #[derive(Clone, Debug)]
-struct DestinationSpec {
-    stdout: OutputTarget,
+/// FILE is a name as Lisp gave it, or an [`OutputFile`] ready to open.
+struct DestinationSpec<File> {
+    stdout: OutputTarget<File>,
     stderr: StderrTarget,
-    stderr_file: Option<LispString>,
+    stderr_file: Option<File>,
     no_wait: bool,
 }
 
@@ -375,7 +393,7 @@ fn is_file_keyword(value: &Value) -> bool {
     })
 }
 
-fn parse_file_target(value: &Value) -> Result<OutputTarget, Flow> {
+fn parse_file_target(value: &Value) -> Result<OutputTarget<LispString>, Flow> {
     let tail = value.cons_cdr();
     let file_value = if tail.is_cons() {
         tail.cons_car()
@@ -389,7 +407,7 @@ fn parse_file_target(value: &Value) -> Result<OutputTarget, Flow> {
 fn parse_real_buffer_destination_in_state(
     buffers: &BufferManager,
     value: &Value,
-) -> Result<(OutputTarget, bool), Flow> {
+) -> Result<(OutputTarget<LispString>, bool), Flow> {
     match value.kind() {
         ValueKind::Fixnum(_) => Ok((OutputTarget::Discard, true)),
         ValueKind::Nil => Ok((OutputTarget::Discard, false)),
@@ -449,7 +467,7 @@ fn parse_stderr_destination(value: &Value) -> Result<(StderrTarget, Option<LispS
 fn parse_call_process_destination(
     buffers: &BufferManager,
     destination: &Value,
-) -> Result<DestinationSpec, Flow> {
+) -> Result<DestinationSpec<LispString>, Flow> {
     if destination.is_cons() {
         let first = destination.cons_car();
         if is_file_keyword(&first) {
@@ -492,6 +510,31 @@ fn parse_call_process_destination(
     })
 }
 
+/// The destination of a process about to run. File names are encoded here, once
+/// and before the process starts, so that a name the encoder refuses stops the
+/// call before it has effects.
+fn resolve_call_process_destination(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    destination: &Value,
+) -> Result<DestinationSpec<OutputFile>, Flow> {
+    let spec = parse_call_process_destination(&eval.edit.buffers, destination)?;
+    let stderr_file = spec
+        .stderr_file
+        .map(|file| OutputFile::encode(eval, file))
+        .transpose()?;
+    let stdout = match spec.stdout {
+        OutputTarget::Discard => OutputTarget::Discard,
+        OutputTarget::Buffer(buffer) => OutputTarget::Buffer(buffer),
+        OutputTarget::File(file) => OutputTarget::File(OutputFile::encode(eval, file)?),
+    };
+    Ok(DestinationSpec {
+        stdout,
+        stderr: spec.stderr,
+        stderr_file,
+        no_wait: spec.no_wait,
+    })
+}
+
 fn destination_writes_to_buffer_in_state(
     buffers: &BufferManager,
     destination: &Value,
@@ -528,7 +571,7 @@ fn insert_process_output_in_state(
 
 fn write_output_target_in_state(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    target: &OutputTarget,
+    target: &OutputTarget<OutputFile>,
     decoding: &mut ProcessOutputDecoding,
     decoder: &mut neovm_text::encoding::CodingDecoderState,
     output: &[u8],
@@ -638,7 +681,7 @@ fn write_output_target_in_state(
                 None => Ok(()),
             }
         }
-        OutputTarget::File(path) => {
+        OutputTarget::File(file) => {
             // GNU opens the `(:file DEST)` output file at spawn time with
             // O_CREAT|O_TRUNC and reports a failure as
             // `report_file_errno ("Opening process output file", output_file, ...)`
@@ -648,11 +691,11 @@ fn write_output_target_in_state(
             let file_error = |e: std::io::Error| {
                 super::process::signal_process_file_error(
                     "Opening process output file",
-                    Value::heap_string(path.clone()),
+                    Value::heap_string(file.name.clone()),
                     e,
                 )
             };
-            let path_buf = super::fileio::encode_file_path(eval, path)?;
+            let path_buf = &file.path;
             if append {
                 #[expect(
                     clippy::disallowed_methods,
@@ -673,7 +716,7 @@ fn write_output_target_in_state(
 
 fn route_captured_output_in_state(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    destination: &DestinationSpec,
+    destination: &DestinationSpec<OutputFile>,
     decoding: ProcessOutputDecoding,
     stdout: &[u8],
     stderr: &[u8],
@@ -804,7 +847,7 @@ fn run_process_command_in_state(
     cmd_args: &[LispString],
     operation_args: &[Value],
 ) -> EvalResult {
-    let destination_spec = parse_call_process_destination(&eval.edit.buffers, destination)?;
+    let destination_spec = resolve_call_process_destination(eval, destination)?;
     // GNU `Fcall_process`: validate the cwd via `get_current_directory` (signals
     // "Setting current directory" for an inaccessible local dir) and expand a
     // relative INFILE against `default-directory`, both *before* spawning. The cwd
@@ -834,7 +877,7 @@ fn run_process_command_in_state(
                 let path = destination_spec.stderr_file.as_ref().ok_or_else(|| {
                     signal("error", vec![Value::string("Missing stderr file target")])
                 })?;
-                let path_buf = super::fileio::encode_file_path(eval, path)?;
+                let path_buf = &path.path;
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
@@ -1065,7 +1108,7 @@ fn resolve_call_process_arg_coding(
 fn resolve_call_process_output_decoding(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     operation_args: &[Value],
-    destination: &DestinationSpec,
+    destination: &DestinationSpec<OutputFile>,
 ) -> Result<ProcessOutputDecoding, Flow> {
     let for_read = eval.visible_variable_value_or_nil("coding-system-for-read");
     let resolved = if for_read.is_truthy() {
@@ -1113,7 +1156,7 @@ fn resolve_call_process_output_decoding(
 /// exist yet also answers `true` — it will be created multibyte.
 fn destination_buffer_is_multibyte(
     eval: &neovm_eval::emacs_core::eval::Context,
-    target: &OutputTarget,
+    target: &OutputTarget<OutputFile>,
 ) -> bool {
     let OutputTarget::Buffer(destination) = target else {
         return true;
@@ -1363,7 +1406,7 @@ fn builtin_call_process_region_impl(
     } else {
         &Value::NIL
     };
-    let destination_spec = parse_call_process_destination(&eval.edit.buffers, destination)?;
+    let destination_spec = resolve_call_process_destination(eval, destination)?;
 
     // GNU does NOT pipe the region into the child. `Fcall_process_region'
     // writes it to a temp file with `create_temp_file' and hands that to
@@ -1411,7 +1454,7 @@ fn builtin_call_process_region_impl(
                     .create(true)
                     .truncate(true)
                     .write(true)
-                    .open(super::fileio::encode_file_path(eval, path)?)
+                    .open(&path.path)
                     .map_err(|e| {
                         super::process::signal_process_io("Writing process output", None, e)
                     })?;
