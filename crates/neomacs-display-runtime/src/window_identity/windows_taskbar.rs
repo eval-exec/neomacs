@@ -147,14 +147,17 @@ impl WindowsTaskbarIdentityGuard {
         };
 
         let mut written_keys = EnumSet::new();
+        // Microsoft's `System.AppUserModel.ID` contract: write relaunch
+        // metadata *before* `PKEY_AppUserModel_ID`, because setting
+        // `AppUserModel_ID` triggers an immediate taskbar refresh.
         let entries = [
-            (TaskbarPropertyKey::AppUserModelId, spec.app_id().as_str()),
             (TaskbarPropertyKey::RelaunchCommand, spec.relaunch_command()),
             (
                 TaskbarPropertyKey::RelaunchDisplayName,
                 spec.display_name().as_str(),
             ),
             (TaskbarPropertyKey::RelaunchIcon, spec.icon_resource()),
+            (TaskbarPropertyKey::AppUserModelId, spec.app_id().as_str()),
         ];
 
         for (key, value) in entries {
