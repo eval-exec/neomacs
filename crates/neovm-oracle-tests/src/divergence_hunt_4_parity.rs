@@ -345,3 +345,62 @@ fn oracle_pause_is_not_interned_at_startup() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `lisp/loadup.el:457-458` sets `emacs-repository-branch` from the
+/// source checkout.  The attested dump records `HEAD`.
+#[test]
+fn oracle_emacs_repository_branch_is_head() {
+    let form = r#"emacs-repository-branch"#;
+    let expect = expect_test::expect![[r#""OK \"HEAD\"""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/loadup.el:457-458` sets `emacs-repository-version` from the
+/// source checkout.  The attested dump records the pinned mirror commit.
+#[test]
+fn oracle_emacs_repository_version_is_mirror_commit() {
+    let form = r#"emacs-repository-version"#;
+    let expect = expect_test::expect![[r#""OK \"a360712c9d272d950d8d8255ef74570f7e90b7d9\"""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `DEFVAR_PER_BUFFER ("default-directory", ...)` (`src/buffer.c:5393`)
+/// leaves the default value nil.  The current buffer later receives the
+/// working directory (`src/buffer.c:4943-4962`).
+#[test]
+fn oracle_default_directory_default_value_is_nil() {
+    let form = r#"(default-value 'default-directory)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/lread.c:5323-5351` builds `load-path` without repeating the
+/// same directory basename.
+#[test]
+fn oracle_load_path_directory_names_are_unique() {
+    let form = r#"(let ((names (mapcar (lambda (p)
+                         (file-name-nondirectory (directory-file-name p)))
+                       load-path)))
+  (equal names (delete-dups (copy-sequence names))))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/loadup.el` does not load `term/neo-preload`.  The attested
+/// dump does not record that file in `preloaded-file-list`.
+#[test]
+fn oracle_term_neo_preload_is_not_preloaded() {
+    let form = r#"(and (member "term/neo-preload" preloaded-file-list) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not define `neomacs-cursor-effect`.  The name is
+/// built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_neomacs_cursor_effect_is_not_bound() {
+    let form = r#"(let ((s (intern-soft (concat "neomacs-cursor-" "effect"))))
+  (and s (boundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
