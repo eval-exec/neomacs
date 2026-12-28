@@ -4676,6 +4676,10 @@ impl GuiFrameWindowManager {
         let mut created = Vec::new();
         #[cfg(target_os = "macos")]
         let refresh_views = !pending.is_empty();
+        #[cfg(target_os = "macos")]
+        if refresh_views {
+            super::macos_app_presence::show();
+        }
         for req in pending {
             if self
                 .windows
@@ -4960,6 +4964,8 @@ impl GuiFrameWindowManager {
         #[cfg(target_os = "macos")]
         if refresh_views {
             super::macos_quit_redirect::refresh_frame_views(self);
+            // Every creation may have failed.
+            self.hide_application_without_windows();
         }
         created
     }
@@ -4968,6 +4974,8 @@ impl GuiFrameWindowManager {
     /// away so their GPU accounting can be retired with them.
     pub fn process_destroys(&mut self) -> Vec<u64> {
         let pending = std::mem::take(&mut self.pending_destroys);
+        #[cfg(target_os = "macos")]
+        let requested = !pending.is_empty();
         let mut destroyed = Vec::new();
         for frame_id in pending {
             if let Some(state) = self.windows.remove(&FrameKey::Adopted(frame_id)) {
@@ -4982,7 +4990,21 @@ impl GuiFrameWindowManager {
         if !destroyed.is_empty() {
             super::macos_quit_redirect::refresh_frame_views(self);
         }
+        // A request may only have canceled a queued creation.
+        #[cfg(target_os = "macos")]
+        if requested {
+            self.hide_application_without_windows();
+        }
         destroyed
+    }
+
+    /// Leave the Dock once a daemon's last window is gone.
+    #[cfg(target_os = "macos")]
+    pub(super) fn hide_application_without_windows(&self) {
+        let has_window = self.windows.values().any(|state| state.window().is_some());
+        if !has_window && self.pending_creates.is_empty() {
+            super::macos_app_presence::hide();
+        }
     }
 
     /// Drop all windows and their wgpu surfaces (for clean shutdown).

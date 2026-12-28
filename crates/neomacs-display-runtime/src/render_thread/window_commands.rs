@@ -511,6 +511,8 @@ impl RenderApp {
                 if self.frame_windows.is_primary_frame_id(emacs_frame_id) {
                     self.frame_windows.take_primary_window();
                     self.frame_windows.clear_primary_mapping();
+                    #[cfg(target_os = "macos")]
+                    self.frame_windows.hide_application_without_windows();
                 } else {
                     self.frame_windows.request_destroy(emacs_frame_id);
                 }

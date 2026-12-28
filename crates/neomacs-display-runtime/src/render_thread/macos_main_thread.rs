@@ -119,6 +119,11 @@ unsafe extern "C" {
     fn CFRunLoopAddSource(rl: *mut c_void, source: *mut c_void, mode: *const c_void);
     fn CFRunLoopSourceSignal(source: *mut c_void);
     fn CFRunLoopWakeUp(rl: *mut c_void);
+    fn CFRunLoopRunInMode(
+        mode: *const c_void,
+        seconds: f64,
+        return_after_source_handled: u8,
+    ) -> i32;
 }
 
 /// Process-global `CFRunLoopSource0` registered on `CFRunLoopGetMain()` in
@@ -261,6 +266,29 @@ extern "C" fn run_loop_source_perform(_info: *mut c_void) {
 /// [`MacOsRunLoopPump`] is active.
 pub fn dispatch_on_macos_main_runloop(task: MainThreadTask) {
     MainThreadScheduler::global().enqueue(task);
+}
+
+/// Block OS Thread 0 in its run loop, without starting AppKit, until a source
+/// is serviced or a minute passes. Queued [`MainThreadTask`]s run inside this
+/// call; anything that has to run outside a run loop callback, such as winit's
+/// event loop, belongs in the caller's loop after it returns.
+///
+/// A wake sent before this call is not lost: a signaled source stays signaled
+/// until the run loop services it.
+pub fn wait_on_macos_main_runloop() {
+    const BACKSTOP_SECONDS: f64 = 60.0;
+    // Registers the source, so the run loop has something to wait for.
+    MainThreadScheduler::global();
+    // SAFETY: the mode is a constant CoreFoundation string, and the call runs
+    // the calling thread's own run loop.
+    unsafe {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, BACKSTOP_SECONDS, 1);
+    }
+}
+
+/// Return OS Thread 0 from [`wait_on_macos_main_runloop`].
+pub fn interrupt_macos_main_runloop_wait() {
+    MainThreadScheduler::global().source.signal_and_wake();
 }
 
 /// Wake an active [`MacOsRunLoopPump`] on Thread 0 so it immediately re-checks

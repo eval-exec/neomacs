@@ -469,9 +469,9 @@ impl<'a> Guard<'a> {
     }
 
     fn check_capability(&mut self, capability: EffectCapability, detail: String) {
-        // Source ownership anchors: main.rs::run owns initial GUI loop creation,
-        // TTY ThreadComms attachment and lifecycle shutdown (currently 4511,
-        // 4670, 4794, 4977). The named GUI functions attach/publish native
+        // Source ownership anchors: main.rs::run owns initial GUI loop creation;
+        // run_terminal_session, its terminal tail, owns TTY ThreadComms
+        // attachment and lifecycle shutdown. The named GUI functions attach/publish native
         // adapters; PrimaryWindowDisplayHost and GuiEventLoopWaker retain their
         // connected transports. This grants no other main.rs item ownership and
         // does not widen the separate raw-backing/export permission.
@@ -482,6 +482,7 @@ impl<'a> Guard<'a> {
                         matches!(
                             name,
                             "run"
+                                | "run_terminal_session"
                                 | "PrimaryWindowDisplayHost"
                                 | "GuiEventLoopWaker"
                                 | "GuiRuntime"

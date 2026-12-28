@@ -121,6 +121,7 @@ mod input_bridge;
 mod jit_hooks;
 mod platform_host;
 mod platform_startup;
+mod render_loop_host;
 mod video_host;
 mod zygote;
 use chrome_sync::{
@@ -139,6 +140,7 @@ use platform_startup::{
     exit_cancelled_gui_startup, increase_stack_limit, initialize_system_locale,
     jemalloc_release_startup_slack,
 };
+use render_loop_host::RenderLoopHost;
 #[cfg(all(test, feature = "video"))]
 use video_host::ResolvedVideoRegistry;
 use video_host::VideoHostState;
@@ -2254,11 +2256,37 @@ impl neomacs_display_protocol::MainThreadExecutor for RenderLoopMainThreadExecut
     }
 }
 
+/// Reaches a daemon's main thread, which outlives its render loop. Tasks go to
+/// the main run loop, which runs them even if the render loop ends first. Only
+/// a native menu that holds that thread needs the render loop's own channel.
+#[cfg(target_os = "macos")]
+struct LateRenderLoopExecutor {
+    render_loop: RenderLoopMainThreadExecutor,
+}
+
+#[cfg(target_os = "macos")]
+impl neomacs_display_protocol::MainThreadExecutor for LateRenderLoopExecutor {
+    fn dispatch(&self, task: neomacs_display_protocol::MainThreadTask) -> Result<(), String> {
+        use neomacs_display_protocol::MainThreadExecutor;
+        use neomacs_display_runtime::render_thread::macos_main_thread::in_cmd_rx_hold;
+
+        if in_cmd_rx_hold() {
+            self.render_loop.dispatch(task)
+        } else {
+            MainThreadExecutor::dispatch(&render_loop_host::main_thread::MainRunLoopExecutor, task)
+        }
+    }
+
+    fn wake_pump(&self) {
+        neomacs_display_protocol::MainThreadExecutor::wake_pump(&self.render_loop);
+    }
+}
+
 /// Bridges `neovm-value`'s GC finalizer dispatch hook onto the GUI
 /// `MainThreadExecutor` so `MainThreadCooperative` `UserPtrObj` and
 /// `ModuleFunctionObj` finalizers release AppKit/WebKit objects on OS Thread 0.
 struct GuiMainThreadFinalizerDispatcher {
-    executor: Arc<RenderLoopMainThreadExecutor>,
+    executor: Arc<dyn neomacs_display_protocol::MainThreadExecutor>,
 }
 
 impl neovm_core::MainThreadFinalizerDispatcher for GuiMainThreadFinalizerDispatcher {
@@ -2286,9 +2314,7 @@ impl neovm_core::MainThreadFinalizerDispatcher for GuiMainThreadFinalizerDispatc
             }));
             let _ = done_tx.send(());
         });
-        if neomacs_display_protocol::MainThreadExecutor::dispatch(self.executor.as_ref(), task)
-            .is_err()
-        {
+        if self.executor.dispatch(task).is_err() {
             return false;
         }
         // Only report handled if the main-thread task actually executed and
@@ -2329,7 +2355,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         if self.image_catalog.render_state().renderer_exited() {
             return Err("graphical connection closed".to_owned());
         }
+        // GNU's Nextstep port has one window server and opens it under any name
+        // (`src/nsterm.m:5940`, `ns_term_init`); `emacsclient` asks for "ns".
         if let Some(display) = display
+            && identity.backend() != neomacs_display_protocol::GraphicalBackend::Cocoa
             && display != identity.terminal_name()
         {
             return Err(format!(
@@ -5696,9 +5725,51 @@ pub(crate) enum BoundedJoinOutcome {
 /// worker closure and every resource it captures have finished dropping (on
 /// both normal return and panic unwind), and whose bounded join never blocks
 /// past its deadline even if teardown or thread exit stalls.
+///
 pub(crate) struct BoundedWorkerHandle {
     done_rx: crossbeam_channel::Receiver<()>,
-    join_handle: std::thread::JoinHandle<()>,
+    thread: WorkerThread,
+}
+
+/// The thread a [`BoundedWorkerHandle`]'s body runs on.
+enum WorkerThread {
+    Owned(std::thread::JoinHandle<()>),
+    /// Someone else's thread, which runs the body when it gets to it. There is
+    /// nothing to join. Whoever sets the flag first decides whether the body
+    /// runs.
+    #[cfg(target_os = "macos")]
+    Borrowed {
+        claimed: Arc<std::sync::atomic::AtomicBool>,
+    },
+}
+
+/// Wrap `body` so the returned receiver fires after `body` and everything it
+/// captures have been dropped.
+fn signal_completion<F>(body: F) -> (crossbeam_channel::Receiver<()>, impl FnOnce() + Send)
+where
+    F: FnOnce() + Send + 'static,
+{
+    let (done_tx, done_rx) = crossbeam_channel::bounded::<()>(1);
+    let run = move || {
+        struct CompletionSignal(Option<crossbeam_channel::Sender<()>>);
+        impl Drop for CompletionSignal {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+        // `_signal` lives in this outer frame while `body` is moved
+        // by value into `run_body`, so every resource captured by
+        // `body` finishes dropping (on both normal exit and panic
+        // unwind) before `_signal` drops and wakes the waiter.
+        let _signal = CompletionSignal(Some(done_tx));
+        fn run_body<F: FnOnce()>(body: F) {
+            body();
+        }
+        run_body(body);
+    };
+    (done_rx, run)
 }
 
 impl BoundedWorkerHandle {
@@ -5706,32 +5777,46 @@ impl BoundedWorkerHandle {
     where
         F: FnOnce() + Send + 'static,
     {
-        let (done_tx, done_rx) = crossbeam_channel::bounded::<()>(1);
+        let (done_rx, run) = signal_completion(body);
         let join_handle = std::thread::Builder::new()
             .name(name.to_owned())
-            .spawn(move || {
-                struct CompletionSignal(Option<crossbeam_channel::Sender<()>>);
-                impl Drop for CompletionSignal {
-                    fn drop(&mut self) {
-                        if let Some(tx) = self.0.take() {
-                            let _ = tx.send(());
-                        }
-                    }
-                }
-                // `_signal` lives in this outer frame while `body` is moved
-                // by value into `run_body`, so every resource captured by
-                // `body` finishes dropping (on both normal exit and panic
-                // unwind) before `_signal` drops and wakes the waiter.
-                let _signal = CompletionSignal(Some(done_tx));
-                fn run_body<F: FnOnce()>(body: F) {
-                    body();
-                }
-                run_body(body);
-            })?;
+            .spawn(run)?;
         Ok(Self {
             done_rx,
-            join_handle,
+            thread: WorkerThread::Owned(join_handle),
         })
+    }
+
+    /// Prepare `body` to run on a thread this handle does not own.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn for_borrowed_thread<F>(body: F) -> (Self, Box<dyn FnOnce() + Send>)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let claim = Arc::clone(&claimed);
+        let (done_rx, run) = signal_completion(move || {
+            if !claim.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                body();
+            }
+        });
+        let handle = Self {
+            done_rx,
+            thread: WorkerThread::Borrowed { claimed },
+        };
+        (handle, Box::new(run))
+    }
+
+    /// Prevent a body that has not started from ever running. Returns whether
+    /// that succeeded.
+    fn cancel_unstarted(&self) -> bool {
+        match &self.thread {
+            WorkerThread::Owned(_) => false,
+            #[cfg(target_os = "macos")]
+            WorkerThread::Borrowed { claimed } => {
+                !claimed.swap(true, std::sync::atomic::Ordering::AcqRel)
+            }
+        }
     }
 
     pub(crate) fn join_bounded(self, timeout: Duration) -> BoundedJoinOutcome {
@@ -5741,16 +5826,21 @@ impl BoundedWorkerHandle {
         {
             return BoundedJoinOutcome::TimedOut;
         }
+        let join_handle = match self.thread {
+            WorkerThread::Owned(join_handle) => join_handle,
+            #[cfg(target_os = "macos")]
+            WorkerThread::Borrowed { .. } => return BoundedJoinOutcome::Joined,
+        };
         // `done_rx` only fires after `body` and all its captures have finished
         // dropping, even on panic unwind. Wait within the same deadline for
         // OS/TLS thread exit so `join()` itself cannot block.
-        while !self.join_handle.is_finished() {
+        while !join_handle.is_finished() {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 return BoundedJoinOutcome::TimedOut;
             };
             std::thread::sleep(remaining.min(Duration::from_millis(2)));
         }
-        let _ = self.join_handle.join();
+        let _ = join_handle.join();
         BoundedJoinOutcome::Joined
     }
 }
@@ -5801,6 +5891,10 @@ fn finish_process_exit(exit_code: i32, disposition: ProcessExitDisposition) {
 struct LateGuiConnectionHandle {
     inner: Arc<Mutex<Option<ActiveLateGuiConnection>>>,
     bypass_foreign_finalizers: Arc<std::sync::atomic::AtomicBool>,
+    /// Sends module finalizers through this connection's render loop, which
+    /// keeps serving them while a native menu holds the main thread.
+    #[cfg(target_os = "macos")]
+    finalizer_guard: Arc<Mutex<Option<neovm_core::MainThreadFinalizerGuard>>>,
 }
 
 struct ActiveLateGuiConnection {
@@ -5838,6 +5932,19 @@ impl LateGuiConnectionHandle {
         *slot = Some(active);
     }
 
+    #[cfg(target_os = "macos")]
+    fn route_finalizers(&self, render_loop: RenderLoopMainThreadExecutor) {
+        let guard = neovm_core::install_main_thread_finalizer_dispatcher(Arc::new(
+            GuiMainThreadFinalizerDispatcher {
+                executor: Arc::new(LateRenderLoopExecutor { render_loop }),
+            },
+        ));
+        *self
+            .finalizer_guard
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(guard);
+    }
+
     fn latch_finalizer_bypass(&self) {
         self.bypass_foreign_finalizers
             .store(true, std::sync::atomic::Ordering::Release);
@@ -5857,6 +5964,13 @@ impl LateGuiConnectionHandle {
     }
 
     fn shutdown_and_join_with_timeout(&self, timeout: Duration) -> ProcessExitDisposition {
+        #[cfg(target_os = "macos")]
+        drop(
+            self.finalizer_guard
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take(),
+        );
         let active = self
             .inner
             .lock()
@@ -5940,7 +6054,8 @@ fn open_late_gui_connection(
 /// The compositor this frontend targets is hosted in the same process and boots
 /// after Emacs, so no connection exists at startup and the daemon runs unhosted
 /// at `HostRouteTier::NoHost`. When the first graphical frame is asked for, the
-/// connection is opened and the render loop started on a thread of its own.
+/// connection is opened and the render loop started on the thread
+/// [`RenderLoopHost`] names.
 ///
 /// That thread exists because the winit event loop is not `Send`: it can only
 /// be created and run on one thread, and the Lisp thread that asks for the
@@ -5960,6 +6075,7 @@ struct LateGraphicalConnectionEstablisher {
     /// Owned handle populated once the late render loop is installed so daemon
     /// shutdown stops and joins the render thread cleanly.
     connection_handle: LateGuiConnectionHandle,
+    render_loop_host: RenderLoopHost,
 }
 
 impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
@@ -5993,7 +6109,7 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
         let render_font_observer_owner = Arc::clone(&font_observer_owner);
         let connection_handle_for_thread = self.connection_handle.clone();
         let (handoff_tx, handoff_rx) = crossbeam_channel::bounded(1);
-        let render_thread = BoundedWorkerHandle::spawn("gui-connection", move || {
+        let run_connection = move || {
             let (handoff, render_side) = match open_late_gui_connection(
                 &system_name,
                 interactivity,
@@ -6041,8 +6157,11 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
             if let Err(error) = result {
                 tracing::error!(%error, "late graphical render loop exited with error");
             }
-        })
-        .map_err(|error| format!("failed to start the GUI connection thread: {error}"))?;
+        };
+        let render_thread = self
+            .render_loop_host
+            .start(run_connection)
+            .map_err(|error| format!("failed to start the GUI connection thread: {error}"))?;
 
         // A daemon whose compositor has not come up must keep the ordinary
         // refusal rather than report a launch failure, which is what the
@@ -6060,6 +6179,18 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
                 let _ = render_thread.join_bounded(Duration::from_secs(2));
                 tracing::warn!("the GUI connection thread exited before reporting");
+                return Ok(None);
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout)
+                if render_thread.cancel_unstarted() =>
+            {
+                // The main thread was busy, for example in a module that asked
+                // for this frame. Nothing was opened, so a later request can
+                // still succeed.
+                tracing::warn!(
+                    timeout = ?LATE_HANDOFF_TIMEOUT,
+                    "the main thread was too busy to open the graphical connection"
+                );
                 return Ok(None);
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
@@ -6168,6 +6299,12 @@ impl GraphicalConnectionEstablisher for LateGraphicalConnectionEstablisher {
                 *font_observer_owner
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(font_observer);
+                #[cfg(target_os = "macos")]
+                connection_handle.route_finalizers(RenderLoopMainThreadExecutor {
+                    cmd_tx: emacs_comms.cmd_tx.clone(),
+                    render_waker: render_waker.clone(),
+                    render_state: Arc::clone(&gui_image_metadata),
+                });
                 connection_handle.install(ActiveLateGuiConnection {
                     cmd_tx: emacs_comms.cmd_tx,
                     render_waker,
@@ -7385,6 +7522,68 @@ pub unsafe fn run(mode: RuntimeMode) {
         return;
     }
 
+    let session = TerminalSession {
+        mode,
+        startup,
+        daemon_notifier,
+        daemon_gui_plan,
+        process_started_at,
+        process_args,
+    };
+    let (exit_code, exit_disposition) = if session.startup.daemon.is_some() {
+        RenderLoopHost::run_session(move |host| {
+            let (exit_code, exit_disposition) = run_terminal_session(session, Some(host));
+            // A stalled render loop may hold the process's first thread, which
+            // could then never see the session end. Leave from here instead.
+            if exit_disposition == ProcessExitDisposition::BypassForeignFinalizers {
+                exit_cancelled_gui_startup(exit_code);
+            }
+            (exit_code, exit_disposition)
+        })
+    } else {
+        run_terminal_session(session, None)
+    };
+    finish_process_exit(exit_code, exit_disposition);
+}
+
+/// A session without a graphical connection of its own: a terminal, or a
+/// daemon whose connection opens later.
+struct TerminalSession {
+    mode: RuntimeMode,
+    startup: StartupOptions,
+    daemon_notifier: Option<neovm_core::emacs_core::eval::DaemonNotifier>,
+    daemon_gui_plan: neomacs_display_runtime::display_identity::DaemonGuiHostingPlan,
+    process_started_at: Instant,
+    process_args: Vec<std::ffi::OsString>,
+}
+
+/// Run Lisp on the calling thread until the session ends, and return how
+/// the process should exit.
+fn run_terminal_session(
+    session: TerminalSession,
+    render_loop_host: Option<RenderLoopHost>,
+) -> (i32, ProcessExitDisposition) {
+    let TerminalSession {
+        mode,
+        startup,
+        daemon_notifier,
+        daemon_gui_plan,
+        process_started_at,
+        process_args,
+    } = session;
+    #[cfg(target_os = "macos")]
+    let _finalizer_guard = match &render_loop_host {
+        Some(RenderLoopHost::MainThread(_)) => {
+            let executor = Arc::new(render_loop_host::main_thread::MainRunLoopExecutor);
+            neovm_core::emacs_core::dynamic_module::install_hostless_main_thread_executor(
+                executor.clone(),
+            );
+            Some(neovm_core::install_main_thread_finalizer_dispatcher(
+                Arc::new(GuiMainThreadFinalizerDispatcher { executor }),
+            ))
+        }
+        _ => None,
+    };
     let interactivity =
         Interactivity::from_noninteractive(startup.noninteractive || startup.daemon.is_some());
     let bootstrap_display = bootstrap_tty_display_config(interactivity);
@@ -7590,8 +7789,8 @@ pub unsafe fn run(mode: RuntimeMode) {
         )
     };
 
-    // A Linux daemon starts unhosted, and when the display is hosted in this
-    // same process, starts before the compositor exists. Give it the
+    // A Linux or macOS daemon starts unhosted, and when the display is hosted in
+    // this same process, starts before the compositor exists. Give it the
     // establisher so the first graphical frame opens the connection, whether
     // the display was inherited or appeared after startup. Only an inherited
     // WAYLAND_SOCKET was opened at startup.
@@ -7599,7 +7798,8 @@ pub unsafe fn run(mode: RuntimeMode) {
     if let (
         neomacs_display_runtime::display_identity::DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame,
         Some(input),
-    ) = (daemon_gui_plan, late_gui_input)
+        Some(render_loop_host),
+    ) = (daemon_gui_plan, late_gui_input, render_loop_host)
     {
         // The layer that installs the neo frame-creation method. The startup
         // GUI path loads it before any frame is asked for; a daemon has to load
@@ -7615,6 +7815,7 @@ pub unsafe fn run(mode: RuntimeMode) {
                 input,
                 secondary_ttys: secondary_ttys.clone(),
                 connection_handle: late_gui_connection.clone(),
+                render_loop_host,
             },
         ));
     }
@@ -7755,7 +7956,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     }
 
     leak_evaluator_for_process_exit(evaluator);
-    finish_process_exit(exit_code, late_gui_exit);
+    (exit_code, late_gui_exit)
 }
 
 fn parse_write_doc_file_args(

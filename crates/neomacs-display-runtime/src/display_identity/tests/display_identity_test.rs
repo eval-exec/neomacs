@@ -468,3 +468,19 @@ fn render_loop_terminals_clone_preserves_shared_registry_identity() {
         "distinct RenderLoopTerminals instances stay isolated"
     );
 }
+
+/// macOS needs no environment to reach its window server, and has only one.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_daemon_opens_its_display_on_demand_under_any_name() {
+    assert_eq!(
+        super::plan_daemon_gui_hosting(),
+        DaemonGuiHostingPlan::OpenOnFirstGraphicalFrame
+    );
+    for requested in [None, Some("ns"), Some(":0")] {
+        assert_eq!(
+            super::plan_late_daemon_display_from_env(requested),
+            LateDaemonDisplayPlan::Ready(None)
+        );
+    }
+}

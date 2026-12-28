@@ -10209,7 +10209,13 @@ fn x_create_frame_impl_prepared(
             frame.set_known_parameter(FrameParam::Font, public_font);
             frame.frame_font = Some(frame_font);
         }
+        // GNU reports the name its connection was opened under
+        // (`src/frame.c:5477`), not the one the caller asked for.
+        let connected_display = frame.display_identity().native_display().is_some();
         for (key, value) in parsed.all {
+            if connected_display && key == intern("display") {
+                continue;
+            }
             frame.set_parameter_key(FrameParamKey::from_symbol_id(key), value);
         }
         frame.set_known_parameter(FrameParam::ParentFrame, parent_frame_value);

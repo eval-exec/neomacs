@@ -38,8 +38,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::protocol::{MainThreadExecutor, MainThreadPump, MainThreadTask};
@@ -192,17 +192,31 @@ impl MainThreadOverride {
     }
 }
 
+/// The executor used while no display host offers one. A macOS daemon runs Lisp
+/// on a worker from startup, before it has a display host.
+static HOSTLESS_EXECUTOR: OnceLock<Arc<dyn MainThreadExecutor>> = OnceLock::new();
+
+/// Let modules reach the OS main thread in a session without a display host.
+/// The first call wins, and the executor serves the rest of the process.
+pub fn install_hostless_main_thread_executor(executor: Arc<dyn MainThreadExecutor>) {
+    let _ = HOSTLESS_EXECUTOR.set(executor);
+}
+
+/// The executor that reaches the OS main thread, or `None` when Lisp has no
+/// other thread to hand a module to.
+pub(super) fn main_thread_executor(ctx: &Context) -> Option<Arc<dyn MainThreadExecutor>> {
+    ctx.local_display_host_ref()
+        .and_then(|host| host.main_thread_executor())
+        .or_else(|| HOSTLESS_EXECUTOR.get().cloned())
+}
+
 /// Resolve the [`ModuleThreadAffinity`] for a dynamic module at `path`.
 pub(super) fn classify_module_affinity(
     ctx: &Context,
     path: &Path,
     path_str: &str,
 ) -> ModuleThreadAffinity {
-    let has_executor = ctx
-        .local_display_host_ref()
-        .and_then(|host| host.main_thread_executor())
-        .is_some();
-    if !has_executor {
+    if main_thread_executor(ctx).is_none() {
         return ModuleThreadAffinity::EvaluatorThread;
     }
 
