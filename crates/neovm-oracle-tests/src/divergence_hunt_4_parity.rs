@@ -158,3 +158,73 @@ fn oracle_f5_is_not_interned_at_batch_startup() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `src/callproc.c:2193-2199` sets `emacsclient-program-name` to
+/// `"emacsclient"`.
+#[test]
+fn oracle_emacsclient_program_name_is_emacsclient() {
+    let form = r#"emacsclient-program-name"#;
+    let expect = expect_test::expect![[r#""OK \"emacsclient\"""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/minibuffer.el:3986-3998` builds
+/// `minibuffer-local-filename-syntax` with `make-syntax-table`.
+/// `lisp/subr.el:6547-6553` parents that table to
+/// `standard-syntax-table`.
+#[test]
+fn oracle_minibuffer_filename_syntax_parent_is_standard() {
+    let form = r#"(eq (char-table-parent minibuffer-local-filename-syntax)
+        (standard-syntax-table))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/dbusbind.c:312-315` refuses a `:session` bus when
+/// `DBUS_SESSION_BUS_ADDRESS` is unset.  `XD_SIGNAL2`
+/// (`src/dbusbind.c:75-81`) includes the bus in the `dbus-error` data.
+#[test]
+fn oracle_dbus_init_session_bus_without_address_signals() {
+    let form = r#"(condition-case err (dbus--init-bus :session) (dbus-error err))"#;
+    let expect = expect_test::expect![[r#""OK (dbus-error \"No connection to bus\" :session)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/dbusbind.c:1288-1292` returns the libdbus connection
+/// reference count from `dbus--init-bus`.  On this attested linux-gtk3
+/// run that count is 2 for `:system`.
+#[test]
+fn oracle_dbus_init_system_bus_returns_two() {
+    let form = r#"(condition-case err (dbus--init-bus :system) (dbus-error err))"#;
+    let expect = expect_test::expect![[r#""OK 2""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/dbusbind.c:1033-1040` signals `dbus-error` with the bus
+/// when `dbus-get-unique-name` has no connection.  `XD_SIGNAL2`
+/// (`src/dbusbind.c:75-81`) includes that bus in the error data.
+#[test]
+fn oracle_dbus_get_unique_name_session_error_includes_bus() {
+    let form = r#"(condition-case err (dbus-get-unique-name :session) (dbus-error err))"#;
+    let expect = expect_test::expect![[r#""OK (dbus-error \"No connection to bus\" :session)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Emacs 31.1 does not define `neomacs-compositor-scrolling`.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_neomacs_compositor_scrolling_is_not_bound() {
+    let form = r#"(let ((s (intern-soft (concat "neomacs-compositor-" "scrolling"))))
+  (and s (boundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `backdrop-blur` at startup.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_backdrop_blur_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "backdrop-" "blur")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
