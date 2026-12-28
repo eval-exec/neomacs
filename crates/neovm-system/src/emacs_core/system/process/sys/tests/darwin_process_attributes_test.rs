@@ -64,3 +64,18 @@ fn darwin_native_self_snapshot_has_host_identity_and_real_units() {
 fn darwin_process_enumeration_contains_this_process() {
     assert!(list_process_ids().contains(&i64::from(std::process::id())));
 }
+
+/// launchd is pid 1, belongs to root and runs whenever the test does.
+#[test]
+fn darwin_snapshot_describes_another_users_process() {
+    let snapshot = darwin_process_snapshot(1).expect("launchd is inspectable");
+    assert_eq!(snapshot.comm, "launchd");
+    assert_eq!((snapshot.euid, snapshot.egid), (0, 0));
+    assert_eq!((snapshot.ppid, snapshot.pgrp), (0, 1));
+    assert!(snapshot.start.seconds > 1_000_000_000);
+}
+
+#[test]
+fn darwin_snapshot_is_absent_for_a_missing_process() {
+    assert!(darwin_process_snapshot(i64::from(i32::MAX)).is_none());
+}

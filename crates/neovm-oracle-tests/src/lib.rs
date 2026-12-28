@@ -285,6 +285,8 @@ mod macos_daemon_windows;
 mod macos_file_name_encoding;
 #[cfg(target_os = "macos")]
 mod macos_locale_environment;
+#[cfg(all(test, target_os = "macos"))]
+mod macos_process_attributes;
 #[cfg(target_os = "macos")]
 mod macos_startup_surface;
 mod macro_comprehensive_patterns;
