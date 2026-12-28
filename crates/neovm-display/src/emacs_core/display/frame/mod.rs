@@ -3002,6 +3002,15 @@ fn modify_frame_parameters_rooted(
                                     Value::NIL
                                 };
                                 let parent_id = parent.as_frame_id().map(FrameId);
+                                // GNU `store_frame_param`, src/frame.c:3946.
+                                if parent_id.is_some_and(|parent| {
+                                    parent == fid
+                                        || eval.frame_manager().frame_ancestor_p(fid, parent)
+                                }) {
+                                    return Err(eval.signal_c_error(
+                                        "Circular specification of `parent-frame' frame parameter",
+                                    ));
+                                }
                                 let z_order = parent_id
                                     .map(|id| 1 + eval.frame_manager().max_child_z_order(id));
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {

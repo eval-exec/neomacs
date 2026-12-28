@@ -108,6 +108,25 @@ pub(crate) fn perform_platform_host(
                 Err(message) => PlatformHostReply::HostError(message),
             }
         }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsFrameStackingOrder => match host.ns_frame_stacking_order() {
+            Ok(frames) => PlatformHostReply::FrameStackingOrder(
+                frames.into_iter().map(|frame| frame.0).collect(),
+            ),
+            Err(message) => PlatformHostReply::HostError(message),
+        },
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsRestackFrame {
+            frame,
+            sibling,
+            above,
+        } => {
+            use neovm_value::display_vocab::FrameId;
+            match host.ns_restack_frame(FrameId(frame), FrameId(sibling), above) {
+                Ok(()) => PlatformHostReply::Done,
+                Err(message) => PlatformHostReply::HostError(message),
+            }
+        }
     }
 }
 
@@ -523,7 +542,6 @@ impl Context {
             )),
         }
     }
-
     /// Change the application's Dock icon. Does nothing without a display host.
     #[cfg(target_os = "macos")]
     pub fn platform_ns_dock(
@@ -563,6 +581,52 @@ impl Context {
                 "error",
                 vec![Value::string(
                     "platform host reply did not match ns_run_applescript request",
+                )],
+            )),
+        }
+    }
+
+    /// Top-level frames in stacking order, topmost first. Empty without a
+    /// display host.
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_frame_stacking_order(
+        &mut self,
+    ) -> Result<Vec<neovm_value::display_vocab::FrameId>, Flow> {
+        match self.platform_host(PlatformHostRequest::NsFrameStackingOrder)? {
+            PlatformHostOutcome::Ran(PlatformHostReply::FrameStackingOrder(frames)) => Ok(frames
+                .into_iter()
+                .map(neovm_value::display_vocab::FrameId)
+                .collect()),
+            PlatformHostOutcome::NoHost => Ok(Vec::new()),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_frame_stacking_order request",
+                )],
+            )),
+        }
+    }
+
+    /// Put FRAME's window directly above or below SIBLING's.
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_restack_frame(
+        &mut self,
+        frame: neovm_value::display_vocab::FrameId,
+        sibling: neovm_value::display_vocab::FrameId,
+        above: bool,
+    ) -> Result<(), Flow> {
+        match self.platform_host(PlatformHostRequest::NsRestackFrame {
+            frame: frame.0,
+            sibling: sibling.0,
+            above,
+        })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Done) | PlatformHostOutcome::NoHost => {
+                Ok(())
+            }
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_restack_frame request",
                 )],
             )),
         }

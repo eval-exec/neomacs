@@ -2548,8 +2548,9 @@ Return nil if DISPLAY contains no Emacs frame."
       ;; (pgtk-frame-list-z-order display)
       nil)
      ((eq frame-type 'neo)
-      ;; Not yet supported on neomacs.
-      nil)
+      ;; Only the macOS build can query the stacking order.
+      (and (fboundp 'ns-frame-list-z-order)
+           (ns-frame-list-z-order display)))
      ((eq frame-type 'haiku)
       (haiku-frame-list-z-order display))
      ((eq frame-type 'android)
@@ -2593,7 +2594,8 @@ Some window managers may refuse to restack windows."
           (x-frame-restack frame1 frame2 above))
          ((eq frame-type 'w32)
           (w32-frame-restack frame1 frame2 above))
-         ((eq frame-type 'ns)
+         ((or (eq frame-type 'ns)
+              (and (eq frame-type 'neo) (fboundp 'ns-frame-restack)))
           (ns-frame-restack frame1 frame2 above))
          ((eq frame-type 'haiku)
           (haiku-frame-restack frame1 frame2 above))

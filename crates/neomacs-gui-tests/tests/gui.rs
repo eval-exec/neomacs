@@ -158,6 +158,8 @@ mod macos_delete_keys_oracle;
 mod macos_dock_oracle;
 #[path = "macos_frame_geometry_oracle.rs"]
 mod macos_frame_geometry_oracle;
+#[path = "macos_frame_stacking_oracle.rs"]
+mod macos_frame_stacking_oracle;
 #[path = "macos_move_frame_functions_oracle.rs"]
 mod macos_move_frame_functions_oracle;
 #[path = "macos_ns_appearance_titlebar.rs"]

@@ -891,6 +891,26 @@ const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[
                               a GNU/Linux build, where with_ns=no)",
         },
     },
+    DeclaredHere {
+        name: "ns-frame-list-z-order",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:1626",
+            gnu_defsubr: "src/nsfns.m:4269",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
+        name: "ns-frame-restack",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:1657",
+            gnu_defsubr: "src/nsfns.m:4270",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
 ];
 #[cfg(not(target_os = "macos"))]
 const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[];

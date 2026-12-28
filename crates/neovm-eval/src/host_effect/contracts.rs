@@ -1253,6 +1253,17 @@ pub enum PlatformHostRequest {
     /// `ns-do-applescript`.
     #[cfg(target_os = "macos")]
     NsRunAppleScript { source: String },
+    /// Top-level frames in stacking order (`ns-frame-list-z-order`).
+    #[cfg(target_os = "macos")]
+    NsFrameStackingOrder,
+    /// Move `frame`'s window directly above or below `sibling`'s
+    /// (`ns-frame-restack`).
+    #[cfg(target_os = "macos")]
+    NsRestackFrame {
+        frame: u64,
+        sibling: u64,
+        above: bool,
+    },
 }
 
 /// One macOS `NSColorList` row carried on the host-service hop.
@@ -1299,6 +1310,9 @@ pub enum PlatformHostReply {
     /// Result of `ns-do-applescript`.
     #[cfg(target_os = "macos")]
     AppleScript(NsAppleScriptValueRepr),
+    /// Top-level frame ids, topmost first.
+    #[cfg(target_os = "macos")]
+    FrameStackingOrder(Vec<u64>),
 }
 
 /// An image host query or cache invalidation from a Green worker (S3b.1 class 4):

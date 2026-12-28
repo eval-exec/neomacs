@@ -706,6 +706,23 @@ pub trait DisplayHost {
         Err(neomacs_display_protocol::NS_APPLESCRIPT_ERROR.to_owned())
     }
 
+    /// Top-level frames in stacking order, topmost first. Frames whose
+    /// windows are not on screen come last.
+    #[cfg(target_os = "macos")]
+    fn ns_frame_stacking_order(&mut self) -> Result<Vec<FrameId>, String> {
+        Ok(Vec::new())
+    }
+
+    /// Put FRAME's window directly above or below SIBLING's.
+    #[cfg(target_os = "macos")]
+    fn ns_restack_frame(
+        &mut self,
+        _frame: FrameId,
+        _sibling: FrameId,
+        _above: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
     /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).

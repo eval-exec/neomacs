@@ -533,7 +533,7 @@ fn apply_macos_miniwindow(window: &dyn Window, icon: Option<&RasterizedWindowIco
 }
 
 #[cfg(target_os = "macos")]
-fn macos_ns_window(
+pub(crate) fn macos_ns_window(
     window: &dyn Window,
     _mtm: objc2::MainThreadMarker,
 ) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {

@@ -4677,6 +4677,16 @@ impl GuiFrameWindowManager {
         self.pending_destroys.push(emacs_frame_id);
     }
 
+    /// Schedule a window for destruction without canceling its queued creation.
+    ///
+    /// Used when an earlier operation in the same command batch (such as a
+    /// macOS `ns-frame-restack` naming this frame) must observe the window
+    /// between `process_creates` and `process_destroys`.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn request_destroy_preserving_create(&mut self, emacs_frame_id: u64) {
+        self.pending_destroys.push(emacs_frame_id);
+    }
+
     pub fn destroy_pending(&self, emacs_frame_id: u64) -> bool {
         self.pending_destroys.contains(&emacs_frame_id)
     }
@@ -5006,7 +5016,20 @@ impl GuiFrameWindowManager {
         let requested = !pending.is_empty();
         let mut destroyed = Vec::new();
         for frame_id in pending {
-            if let Some(state) = self.windows.remove(&FrameKey::Adopted(frame_id)) {
+            // If `process_creates` did not run this pass (for instance, while
+            // GPU device-loss recovery is pending), drop any preserved pending
+            // creation for this frame so a later recovery cannot materialize a
+            // window for an already-deleted frame.
+            self.pending_creates
+                .retain(|pending| pending.emacs_frame_id != frame_id);
+            if self.is_primary_frame_id(frame_id) {
+                let had_primary = self.take_primary_window().is_some();
+                self.clear_primary_mapping();
+                if had_primary {
+                    destroyed.push(frame_id);
+                    tracing::info!("Destroyed primary window for frame {}", frame_id);
+                }
+            } else if let Some(state) = self.windows.remove(&FrameKey::Adopted(frame_id)) {
                 if let Some(native) = state.lifecycle.native() {
                     self.winit_to_emacs.remove(&native.window.id());
                 }
