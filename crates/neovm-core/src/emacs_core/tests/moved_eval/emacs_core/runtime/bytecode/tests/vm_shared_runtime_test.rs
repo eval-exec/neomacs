@@ -2087,9 +2087,10 @@ fn vm_terminal_query_builtins_accept_live_frame_designators() {
 }
 
 #[test]
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(target_os = "macos"))]
 fn vm_x_display_query_builtins_reject_non_window_system_frame_designators() {
     crate::test_utils::init_test_tracing();
+    // Queries that require a window-system frame on both X11 and Windows.
     assert_eq!(
         vm_eval_str(
             r#"(let ((f (selected-frame)))
@@ -2097,21 +2098,52 @@ fn vm_x_display_query_builtins_reject_non_window_system_frame_designators() {
                  (list
                   (condition-case err (x-display-pixel-width f) (error err))
                   (condition-case err (x-display-pixel-height f) (error err))
-                  (condition-case err (x-server-version f) (error err))
-                  (condition-case err (x-server-max-request-size f) (error err))
                   (condition-case err (x-display-grayscale-p f) (error err))
-                  (condition-case err (x-display-backing-store f) (error err))
                   (condition-case err (x-display-color-cells f) (error err))
                   (condition-case err (x-display-mm-height f) (error err))
                   (condition-case err (x-display-mm-width f) (error err))
                   (condition-case err (x-display-monitor-attributes-list f) (error err))
                   (condition-case err (x-display-planes f) (error err))
+                  (condition-case err (x-display-visual-class f) (error err))))"#
+        ),
+        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
+    );
+
+    // On X11 these queries also reject a non-window-system frame; on Windows
+    // GNU `src/w32fns.c:6806-6903` answers them directly without checking the
+    // frame (and `x-server-input-extension-version` is X11-only).
+    #[cfg(not(windows))]
+    assert_eq!(
+        vm_eval_str(
+            r#"(let ((f (selected-frame)))
+                 (setq window-system 'x)
+                 (list
+                  (condition-case err (x-server-version f) (error err))
+                  (condition-case err (x-server-max-request-size f) (error err))
+                  (condition-case err (x-display-backing-store f) (error err))
                   (condition-case err (x-display-save-under f) (error err))
                   (condition-case err (x-display-screens f) (error err))
-                  (condition-case err (x-display-visual-class f) (error err))
                   (condition-case err (x-server-input-extension-version f) (error err))))"#
         ),
-        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
+        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
+    );
+
+    #[cfg(windows)]
+    assert_eq!(
+        vm_eval_str(
+            r#"(let ((f (selected-frame)))
+                 (list
+                  (let ((v (x-server-version f)))
+                    (and (listp v) (= (length v) 3)
+                         (integerp (nth 0 v)) (>= (nth 0 v) 6)
+                         (integerp (nth 1 v)) (>= (nth 1 v) 0)
+                         (integerp (nth 2 v)) (> (nth 2 v) 0)))
+                  (x-server-max-request-size f)
+                  (x-display-backing-store f)
+                  (x-display-save-under f)
+                  (x-display-screens f)))"#
+        ),
+        r#"OK (t 1 not-useful nil 1)"#
     );
 }
 
