@@ -383,7 +383,63 @@ fn message_dolog(
     Ok(())
 }
 
+/// A diagnostic GNU formats with `add_to_log` from Lisp values.
+///
+/// Each variant is one GNU call site and holds exactly the values its template
+/// consumes, so a template cannot be given the wrong arguments.
+#[derive(Clone, Copy, Debug)]
+pub enum LogDiagnostic {
+    /// `run_finalizer_handler` (`src/alloc.c:3913-3918`).
+    FinalizerFailed { error: Value },
+    /// `safe_eval_handler` (`src/eval.c:3221-3227`). `call` is the list of the
+    /// function and its arguments.
+    MutedBySafeCall { call: Value, error: Value },
+    /// `dsafe_eval_handler` (`src/xdisp.c:3098-3104`). `call` is the list of
+    /// the values the protected C function received.
+    DuringRedisplay { call: Value, error: Value },
+}
+
+impl LogDiagnostic {
+    /// The `format-message` arguments: GNU's template, then its values.
+    fn format_message_args(self) -> smallvec::SmallVec<[Value; 3]> {
+        match self {
+            Self::FinalizerFailed { error } => {
+                smallvec::smallvec![Value::string("finalizer failed: %S"), error]
+            }
+            Self::MutedBySafeCall { call, error } => smallvec::smallvec![
+                Value::string("Error muted by safe_call: %S signaled %S"),
+                call,
+                error
+            ],
+            Self::DuringRedisplay { call, error } => smallvec::smallvec![
+                Value::string("Error during redisplay: %S signaled %S"),
+                call,
+                error
+            ],
+        }
+    }
+}
+
 impl super::eval::Context {
+    /// GNU `vadd_to_log` (`src/xdisp.c:12265-12287`): format through
+    /// `format-message` and append the line to the messages buffer, leaving
+    /// the echo area alone.
+    ///
+    /// The line is formatted even when `message-log-max` is nil, as in GNU.
+    /// A nonlocal exit from the printer or from `messages-buffer-mode` is
+    /// returned; GNU's handlers let it escape too.
+    #[doc(hidden)]
+    pub fn log_diagnostic(&mut self, diagnostic: LogDiagnostic) -> Result<(), Flow> {
+        let formatted =
+            super::strings::builtin_format_message_slice(self, &diagnostic.format_message_args())?;
+        // `message_dolog` takes the Lisp string itself. Converting to `&str`
+        // first would drop a datum whose printed form carries raw bytes.
+        let Some(text) = self.lisp_string(formatted).cloned() else {
+            return Ok(());
+        };
+        message_dolog(self, &text, MessageLogTermination::Line)
+    }
+
     /// Append a plain diagnostic to the configured messages buffer without
     /// changing the echo area.
     ///
@@ -400,18 +456,6 @@ impl super::eval::Context {
             &neovm_value::heap_types::LispString::from_utf8(message),
             MessageLogTermination::Line,
         );
-    }
-
-    /// Append an already-formatted Lisp string as one diagnostic line to the
-    /// configured messages buffer without changing the echo area.
-    ///
-    /// GNU `add_to_log` hands its `Fformat_message` result straight to
-    /// `message_dolog`, which takes multibyte text; this entry preserves that
-    /// for callers that already hold the Lisp string (a printed error datum
-    /// can carry raw bytes a `&str` conversion would drop).
-    /// Like `add_to_log`, a signal from `messages-buffer-mode` is dropped.
-    pub fn add_to_log_lisp_string(&mut self, message: &neovm_value::heap_types::LispString) {
-        let _ = message_dolog(self, message, MessageLogTermination::Line);
     }
 
     /// Append printer output to `*Messages*` without terminating its line.

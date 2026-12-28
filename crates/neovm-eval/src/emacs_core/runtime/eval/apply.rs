@@ -4,6 +4,7 @@
 //! the same view of `Context` and the parent's private items (`use super::*`).
 
 use super::*;
+use crate::emacs_core::builtins::misc_pure::LogDiagnostic;
 #[cfg(feature = "jit")]
 use crate::emacs_core::bytecode::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
@@ -21,6 +22,19 @@ enum SafeCallPolicy {
     /// `redisplay_counter` changed during the call.
     DisplaySafe { inhibit_quit: bool },
 }
+
+impl SafeCallPolicy {
+    /// What this policy's GNU error handler logs for a muted error:
+    /// `safe_eval_handler` (`src/eval.c:3221-3227`) or `dsafe_eval_handler`
+    /// (`src/xdisp.c:3098-3104`).
+    fn muted_error(self, call: Value, error: Value) -> LogDiagnostic {
+        match self {
+            Self::Safe => LogDiagnostic::MutedBySafeCall { call, error },
+            Self::DisplaySafe { .. } => LogDiagnostic::DuringRedisplay { call, error },
+        }
+    }
+}
+
 /// The GC root that keeps an interpreted callable alive for one
 /// [`Context::apply_lambda`] call.
 #[derive(Clone, Copy)]
@@ -2844,6 +2858,17 @@ impl Context {
                 Some(self.gnu_redisplay_counter())
             }
         };
+        // GNU keeps the function and its arguments in the caller's `args`
+        // array, which its handler lists after the call has unwound. Root them
+        // here: the callee's own roots are gone by then. The final unbind
+        // drops these entries.
+        let args = args.into();
+        let mut call = LispArgVec::with_capacity(args.len() + 1);
+        call.push(function);
+        call.extend_from_slice(&args);
+        for &value in &call {
+            self.push_specpdl_root(value);
+        }
         let condition_stack_base = self.condition_stack_len();
         let resume = ResumeTarget::SafeFuncall {
             condition_stack_base,
@@ -2864,13 +2889,14 @@ impl Context {
         self.truncate_condition_stack(condition_stack_base);
         let result = match result.kinded() {
             Err(FlowKind::Signal(flow)) if flow.selected_resume().as_ref() == Some(&resume) => {
-                match policy {
-                    SafeCallPolicy::Safe => tracing::debug!(?flow, "error muted by safe_funcall"),
-                    SafeCallPolicy::DisplaySafe { .. } => {
-                        tracing::debug!(?flow, "error muted by dsafe_call");
-                    }
-                }
-                Ok(Value::NIL)
+                // GNU's handler runs with the condition handler already
+                // removed and the bindings still in place, so an exit from
+                // the logging itself escapes this call.
+                let diagnostic = policy.muted_error(
+                    Value::list(call.to_vec()),
+                    neovm_value::error::make_signal_binding_value(&flow),
+                );
+                self.log_diagnostic(diagnostic).map(|()| Value::NIL)
             }
             other => other.map_err(Flow::from_kind),
         };

@@ -205,3 +205,45 @@ fn mode_line_frame_title_uses_noprop_fields_without_point_queries() {
             .expect("title dash literal");
     assert_eq!(dashes.as_utf8_str(), Some("-".repeat(140).as_str()));
 }
+
+/// The expected lines are those GNU 31.1 (macos-ns oracle) logged for the same
+/// forms on a terminal frame. Batch `format-mode-line` returns "" without
+/// walking the format, so the batch oracle suite cannot run these rows.
+#[test]
+fn mode_line_logs_each_muted_error_like_gnu() {
+    let mut eval = context(crate::test_utils::new_context);
+    eval.eval_str("(setq messages-buffer-name \"mute-log\")")
+        .expect("private log buffer");
+    for (format, logged) in [
+        (
+            r#"(:eval (signal 'error '("ml boom")))"#,
+            "(eval (signal 'error '(\"ml boom\")) t) signaled (error \"ml boom\")",
+        ),
+        (
+            "(:eval (signal 'quit nil))",
+            "(eval (signal 'quit nil) t) signaled (quit)",
+        ),
+        (
+            r#"(:eval (signal 'error 'dotted))"#,
+            "(eval (signal 'error 'dotted) t) signaled (error . dotted)",
+        ),
+        (
+            r#"(:propertize "abc" face)"#,
+            "(0 3 (face) \"abc\") signaled (error \"Odd length text property list\")",
+        ),
+    ] {
+        let log = eval
+            .eval_str(&format!(
+                r#"(progn
+                     (if (get-buffer "mute-log") (kill-buffer "mute-log"))
+                     (format-mode-line '{format})
+                     (save-current-buffer (set-buffer "mute-log") (buffer-string)))"#
+            ))
+            .expect("the error is muted");
+        assert_eq!(
+            log.as_utf8_str(),
+            Some(format!("Error during redisplay: {logged}\n").as_str()),
+            "{format}"
+        );
+    }
+}

@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::window::DisplayFrameManagerExt;
-use neovm_eval::emacs_core::eval::{ConditionFrame, ResumeTarget};
-use neovm_value::error::{FlowKind, FlowResultExt};
+use neovm_eval::emacs_core::builtins::misc_pure::LogDiagnostic;
+use neovm_value::error::FlowKind;
 
 /// Immutable process configuration; shared by mutators, contains no Lisp state.
 #[inline]
@@ -30,104 +30,51 @@ pub(super) fn eval_form(
     if !enabled() {
         return Ok(eval.eval_value(form).unwrap_or(Value::NIL));
     }
-    // GNU `dsafe__call` (`src/xdisp.c:3118-3119`): short-circuit to `nil`
-    // before binding when `inhibit-eval-during-redisplay` is non-nil.
-    static INHIBIT_EVAL_DURING_REDISPLAY: neovm_value::intern::WellKnown =
-        neovm_value::intern::WellKnown::InhibitEvalDuringRedisplay;
-    if eval
-        .visible_variable_value_or_nil_by_id(INHIBIT_EVAL_DURING_REDISPLAY.id())
-        .is_truthy()
-    {
-        return Ok(Value::NIL);
-    }
-    // GNU xdisp.c dsafe__call binds these before installing its Qt condition
-    // handler, even for Fformat_mode_line. Binding failures stay outside it.
-    let count = eval.specpdl().len();
-    eval.try_specbind_or_unwind_to(count, ModeLineSymbol::InhibitRedisplay.id(), Value::T)?;
-    eval.try_specbind_or_unwind_to(count, ModeLineSymbol::InhibitQuit.id(), Value::T)?;
-    let redisplay_counter_before = eval.gnu_redisplay_counter();
-    let condition_stack_base = eval.condition_stack_len();
-    eval.push_condition_frame(ConditionFrame::ConditionCase {
-        conditions: Value::T,
-        resume: ResumeTarget::InterpreterConditionCase {
-            handler_index: 0,
-            condition_stack_base,
-        },
-    });
-    // dsafe_eval calls the current `eval` function with lexical argument t.
-    // The internal handler blocks outer handler-bind callbacks and ordinary
-    // debugger entry; debug-on-signal retains GNU's explicit override.
-    let result = eval.funcall_general(
+    // GNU `dsafe_eval` (`src/xdisp.c:3169-3173`) calls the current `eval`
+    // function with lexical argument t.
+    eval.dsafe_call(
+        true,
         Value::from_sym_id(ModeLineSymbol::Eval.id()),
         vec![*form, Value::T],
-    );
-    eval.truncate_condition_stack(condition_stack_base);
-    let result = if result.is_err() {
-        handle_error(eval, form, result)
-    } else {
-        result
-    };
-    // GNU `dsafe__call` (`src/xdisp.c:3132-3136`): abort to `top-level` if a
-    // nested redisplay advanced `redisplay_counter`, before unbinding.
-    let result = if result.is_ok() && eval.gnu_redisplay_counter() != redisplay_counter_before {
-        Err(Flow::throw_with_symbols(
-            Value::symbol("top-level"),
-            Value::NIL,
-            eval.symbol_mode(),
-        ))
-    } else {
-        result
-    };
-    // GNU removes the internal handler before logging, then unbinds the safe
-    // call's bindings. Signals from that outer unwind must still propagate.
-    eval.unbind_to_with_result(count, result)
-}
-
-#[cold]
-#[inline(never)]
-pub(super) fn handle_error(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    form: &Value,
-    result: EvalResult,
-) -> EvalResult {
-    match result.kinded() {
-        Err(FlowKind::Signal(data)) => {
-            let message = signal_message(form, &data);
-            eval.add_to_log(&message);
-            tracing::debug!("{message}");
-            Ok(Value::NIL)
-        }
-        other => other.map_err(Flow::from_kind),
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn signal_message(form: &Value, data: &neovm_value::error::SignalData) -> String {
-    use neovm_eval::emacs_core::print::print_value;
-    let payload = data
-        .data
-        .iter()
-        .map(print_value)
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!(
-        "Error during redisplay: (eval {} t) signaled ({} {})",
-        print_value(form),
-        print_value(&Value::from_sym_id(data.symbol)),
-        payload
     )
+}
+
+/// GNU protects the `set-text-properties` call on a mode-line string with
+/// `dsafe_eval_handler` directly (`src/xdisp.c:28484-28491`), so the log lists
+/// the four arguments without a function name. Other exits propagate.
+#[cold]
+#[inline(never)]
+pub(super) fn mute_text_property_error(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    arguments: &[Value],
+    exit: Flow,
+) -> Result<(), Flow> {
+    match exit.into_kind() {
+        FlowKind::Signal(data) => {
+            let error = neovm_value::error::make_signal_binding_value(&data);
+            eval.log_diagnostic(LogDiagnostic::DuringRedisplay {
+                call: Value::list(arguments.to_vec()),
+                error,
+            })
+        }
+        other => Err(Flow::from_kind(other)),
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn split_eval_result(form: &Value, result: EvalResult) -> EvalResult {
+    use neovm_value::error::FlowResultExt;
     if !enabled() || result.is_ok() {
         return result;
     }
     match result.kinded() {
         Err(FlowKind::Signal(data)) => {
             // The compatibility seam has no mutable Context for *Messages*.
-            tracing::debug!("{}", signal_message(form, &data));
+            tracing::debug!(
+                form = %neovm_eval::emacs_core::print::print_value(form),
+                ?data,
+                "error during redisplay"
+            );
             Ok(Value::NIL)
         }
         other => other.map_err(Flow::from_kind),
