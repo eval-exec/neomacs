@@ -389,7 +389,13 @@ fn vm_terminal_and_display_entrypoints_use_shared_runtime() {
         // `check_window_system (NULL)' passes in x-get-resource (nil: no
         // resource) and x-list-fonts (xfaces.c: a terminal selected frame
         // lists with FRAME nil, and terminal frames have no font drivers).
-        "OK (t t wrong-type-argument error error nil nil error neo t t)"
+        // On Windows, `x-server-vendor` returns "Microsoft Corp." directly
+        // without checking the frame (`src/w32fns.c:6815-6820`).
+        if cfg!(windows) {
+            r#"OK (t t wrong-type-argument error error nil nil "Microsoft Corp." neo t t)"#
+        } else {
+            "OK (t t wrong-type-argument error error nil nil error neo t t)"
+        }
     );
 }
 
@@ -2081,7 +2087,7 @@ fn vm_terminal_query_builtins_accept_live_frame_designators() {
 }
 
 #[test]
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn vm_x_display_query_builtins_reject_non_window_system_frame_designators() {
     crate::test_utils::init_test_tracing();
     assert_eq!(

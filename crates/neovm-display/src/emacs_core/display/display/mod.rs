@@ -4062,11 +4062,105 @@ mod ns_server {
     }
 }
 
+/// What GNU's W32 build reports about the window server (`src/w32fns.c:6806-6903`).
+///
+/// Unlike X11 (`src/xfns.c`) and NS (`src/nsfns.m`), GNU's `w32fns.c` answers
+/// `x-server-version`, `x-server-vendor`, `x-server-max-request-size`,
+/// `x-display-screens`, `x-display-backing-store`, and `x-display-save-under`
+/// directly without calling `check_x_display_info`, so they succeed in batch,
+/// TUI, and GUI sessions alike (which `lisp/gnus/nnimap.el`'s
+/// `nnimap-map-port` relies on unconditionally on `windows-nt`).
+#[cfg(any(windows, test))]
+mod w32_server {
+    pub(super) const VENDOR: &str = "Microsoft Corp.";
+    pub(super) const MAX_REQUEST_SIZE: i64 = 1;
+    pub(super) const SCREENS: i64 = 1;
+    pub(super) const BACKING_STORE: &str = "not-useful";
+
+    /// Windows OS `(major, minor, build)` version reported by `x-server-version`
+    /// and `w32-version` (`src/w32fns.c:6822-6827, 10046-10066`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct WindowsOsVersion {
+        pub(super) major: u32,
+        pub(super) minor: u32,
+        pub(super) build: u32,
+    }
+
+    impl WindowsOsVersion {
+        pub(super) const fn as_list_elements(self) -> [i64; 3] {
+            [self.major as i64, self.minor as i64, self.build as i64]
+        }
+    }
+
+    #[cfg(windows)]
+    #[repr(C)]
+    struct RtlOsVersionInfoW {
+        dw_os_version_info_size: u32,
+        dw_major_version: u32,
+        dw_minor_version: u32,
+        dw_build_number: u32,
+        dw_platform_id: u32,
+        sz_csd_version: [u16; 128],
+    }
+
+    #[cfg(windows)]
+    const _: () = assert!(std::mem::size_of::<RtlOsVersionInfoW>() == 276);
+
+    #[cfg(windows)]
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(lp_version_information: *mut RtlOsVersionInfoW) -> i32;
+    }
+
+    /// Query the true host Windows OS version via `ntdll!RtlGetVersion` and
+    /// cache it for the lifetime of the process (mirroring GNU's one-time
+    /// initialization in `globals_of_w32fns`).
+    ///
+    /// `RtlGetVersion` reports the real OS version regardless of whether the
+    /// running executable embeds a `<supportedOS>` compatibility manifest,
+    /// avoiding `GetVersionExW`'s Windows 8 (`6.2.9200`) compatibility lie in
+    /// manifest-less test binaries.
+    #[cfg(windows)]
+    pub(super) fn os_version() -> WindowsOsVersion {
+        use std::sync::OnceLock;
+        static CACHED: OnceLock<WindowsOsVersion> = OnceLock::new();
+        *CACHED.get_or_init(|| {
+            let mut info = RtlOsVersionInfoW {
+                dw_os_version_info_size: std::mem::size_of::<RtlOsVersionInfoW>() as u32,
+                dw_major_version: 0,
+                dw_minor_version: 0,
+                dw_build_number: 0,
+                dw_platform_id: 0,
+                sz_csd_version: [0; 128],
+            };
+            // SAFETY: `info` is a properly aligned, initialized `RTL_OSVERSIONINFOW`
+            // with `dw_os_version_info_size` set to its exact byte size per
+            // Microsoft's `RtlGetVersion` contract.
+            let status = unsafe { RtlGetVersion(&mut info) };
+            if status >= 0 {
+                WindowsOsVersion {
+                    major: info.dw_major_version,
+                    minor: info.dw_minor_version,
+                    build: info.dw_build_number,
+                }
+            } else {
+                WindowsOsVersion {
+                    major: 0,
+                    minor: 0,
+                    build: 0,
+                }
+            }
+        })
+    }
+}
+
 /// Active window-server backend answering `x-server-*` queries.
 enum WindowServerBackend {
     #[cfg(target_os = "macos")]
     MacOsNs,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    WindowsW32,
+    #[cfg(not(any(target_os = "macos", windows)))]
     X11 { display: String },
 }
 
@@ -4075,16 +4169,26 @@ fn resolve_window_server_backend(
     name: &'static str,
     args: &[Value],
 ) -> Result<Option<WindowServerBackend>, Flow> {
-    let Some(target) = resolve_gui_x_query_target_eval(eval, name, args)? else {
-        return Ok(None);
-    };
-    #[cfg(target_os = "macos")]
+    #[cfg(windows)]
     {
-        let _ = target;
-        Ok(Some(WindowServerBackend::MacOsNs))
+        let _ = eval;
+        expect_max_args(name, args, 1)?;
+        Ok(Some(WindowServerBackend::WindowsW32))
     }
-    #[cfg(not(target_os = "macos"))]
-    Ok(gui_x_display_for_target(eval, target).map(|display| WindowServerBackend::X11 { display }))
+    #[cfg(not(windows))]
+    {
+        let Some(target) = resolve_gui_x_query_target_eval(eval, name, args)? else {
+            return Ok(None);
+        };
+        #[cfg(target_os = "macos")]
+        {
+            let _ = target;
+            Ok(Some(WindowServerBackend::MacOsNs))
+        }
+        #[cfg(not(target_os = "macos"))]
+        Ok(gui_x_display_for_target(eval, target)
+            .map(|display| WindowServerBackend::X11 { display }))
+    }
 }
 
 /// Context-aware variant of `x-server-version`.
@@ -4103,7 +4207,14 @@ pub fn builtin_x_server_version(
                 ns_server::version(release).map(Value::fixnum).to_vec(),
             ))
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        Some(WindowServerBackend::WindowsW32) => Ok(Value::list(
+            w32_server::os_version()
+                .as_list_elements()
+                .map(Value::fixnum)
+                .to_vec(),
+        )),
+        #[cfg(not(any(target_os = "macos", windows)))]
         Some(WindowServerBackend::X11 { display }) => match x11_compat::server_info(&display) {
             Ok(info) => {
                 let (major, minor, release) = info.version;
@@ -4129,7 +4240,10 @@ pub fn builtin_x_server_max_request_size(
         // GNU NS has no equivalent and returns nil (`src/nsfns.m:1944-1954`).
         #[cfg(target_os = "macos")]
         Some(WindowServerBackend::MacOsNs) => Ok(Value::NIL),
-        #[cfg(not(target_os = "macos"))]
+        // GNU W32 unconditionally returns 1 (`src/w32fns.c:6806-6813`).
+        #[cfg(windows)]
+        Some(WindowServerBackend::WindowsW32) => Ok(Value::fixnum(w32_server::MAX_REQUEST_SIZE)),
+        #[cfg(not(any(target_os = "macos", windows)))]
         Some(WindowServerBackend::X11 { .. }) => {
             x_optional_display_query_error_eval(eval, "x-server-max-request-size", args)
         }
@@ -4155,18 +4269,28 @@ pub fn builtin_x_display_backing_store(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-backing-store", &args)? {
-        // GNU `nsfns.m:2045` reports `buffered' on macOS; the pinned
-        // `linux-gtk3` oracle (`xfns.c:5907`) reports `when-mapped'.
-        return Ok(if cfg!(target_os = "macos") {
-            Value::symbol("buffered")
-        } else if cfg!(target_os = "linux") {
-            Value::symbol("when-mapped")
-        } else {
-            Value::NIL
-        });
+    // GNU `src/w32fns.c:6869-6875` returns `not-useful` unconditionally.
+    #[cfg(windows)]
+    {
+        let _ = eval;
+        expect_max_args("x-display-backing-store", args, 1)?;
+        return Ok(Value::symbol(w32_server::BACKING_STORE));
     }
-    x_optional_display_query_error_eval(eval, "x-display-backing-store", args)
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "x-display-backing-store", &args)? {
+            // GNU `nsfns.m:2045` reports `buffered' on macOS; the pinned
+            // `linux-gtk3` oracle (`xfns.c:5907`) reports `when-mapped'.
+            return Ok(if cfg!(target_os = "macos") {
+                Value::symbol("buffered")
+            } else if cfg!(target_os = "linux") {
+                Value::symbol("when-mapped")
+            } else {
+                Value::NIL
+            });
+        }
+        x_optional_display_query_error_eval(eval, "x-display-backing-store", args)
+    }
 }
 
 /// Context-aware variant of `x-display-color-cells`.
@@ -4249,11 +4373,21 @@ pub fn builtin_x_display_save_under(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-save-under", &args)? {
-        // Matches GNU `pgtkfns.c:2120` and `nsfns.m:2063`.
+    // GNU `src/w32fns.c:6897-6903` returns nil unconditionally.
+    #[cfg(windows)]
+    {
+        let _ = eval;
+        expect_max_args("x-display-save-under", args, 1)?;
         return Ok(Value::NIL);
     }
-    x_optional_display_query_error_eval(eval, "x-display-save-under", args)
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "x-display-save-under", &args)? {
+            // Matches GNU `pgtkfns.c:2120` and `nsfns.m:2063`.
+            return Ok(Value::NIL);
+        }
+        x_optional_display_query_error_eval(eval, "x-display-save-under", args)
+    }
 }
 
 /// Context-aware variant of `x-display-screens`.
@@ -4262,18 +4396,28 @@ pub fn builtin_x_display_screens(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-screens", args)? {
-        // On X11 report the server's real screen count; the pgtk and NS
-        // backends expose a single screen (GNU `pgtkfns.c:2036`,
-        // `nsfns.m:1990`), as does GNU's `xfns.c:5846` default.
-        if let Some(display) = gui_x_display_for_target(eval, target)
-            && let Ok(info) = x11_compat::server_info(&display)
-        {
-            return Ok(Value::fixnum(info.screens as i64));
-        }
-        return Ok(Value::fixnum(1));
+    // GNU `src/w32fns.c:6829-6834` returns 1 unconditionally.
+    #[cfg(windows)]
+    {
+        let _ = eval;
+        expect_max_args("x-display-screens", args, 1)?;
+        return Ok(Value::fixnum(w32_server::SCREENS));
     }
-    x_optional_display_query_error_eval(eval, "x-display-screens", args)
+    #[cfg(not(windows))]
+    {
+        if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-screens", args)? {
+            // On X11 report the server's real screen count; the pgtk and NS
+            // backends expose a single screen (GNU `pgtkfns.c:2036`,
+            // `nsfns.m:1990`), as does GNU's `xfns.c:5846` default.
+            if let Some(display) = gui_x_display_for_target(eval, target)
+                && let Ok(info) = x11_compat::server_info(&display)
+            {
+                return Ok(Value::fixnum(info.screens as i64));
+            }
+            return Ok(Value::fixnum(1));
+        }
+        x_optional_display_query_error_eval(eval, "x-display-screens", args)
+    }
 }
 
 /// Context-aware variant of `x-display-visual-class`.
@@ -4306,7 +4450,9 @@ pub fn builtin_x_server_vendor(
     match resolve_window_server_backend(eval, "x-server-vendor", args)? {
         #[cfg(target_os = "macos")]
         Some(WindowServerBackend::MacOsNs) => Ok(Value::string(ns_server::VENDOR)),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        Some(WindowServerBackend::WindowsW32) => Ok(Value::string(w32_server::VENDOR)),
+        #[cfg(not(any(target_os = "macos", windows)))]
         Some(WindowServerBackend::X11 { display }) => match x11_compat::server_info(&display) {
             Ok(info) => Ok(Value::string(info.vendor)),
             Err(error) => Err(x11_signal(error)),

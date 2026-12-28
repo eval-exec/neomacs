@@ -2782,19 +2782,24 @@ fn x_missing_optional_display_queries_match_batch_no_x_shapes() {
     let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval).0;
 
     type EvalXQuery = fn(&mut neovm_eval::emacs_core::eval::Context, &[Value]) -> EvalResult;
-    for eval_query in [
-        builtin_x_display_backing_store as EvalXQuery,
+    let queries: &[EvalXQuery] = &[
+        #[cfg(not(windows))]
+        builtin_x_display_backing_store,
         builtin_x_display_color_cells,
         builtin_x_display_mm_height,
         builtin_x_display_mm_width,
         builtin_x_display_monitor_attributes_list,
         builtin_x_display_planes,
+        #[cfg(not(windows))]
         builtin_x_display_save_under,
+        #[cfg(not(windows))]
         builtin_x_display_screens,
         builtin_x_display_visual_class,
         builtin_x_server_input_extension_version,
+        #[cfg(not(windows))]
         builtin_x_server_vendor,
-    ] {
+    ];
+    for &eval_query in queries {
         match eval_query(&mut eval, &[]).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
@@ -5329,6 +5334,8 @@ fn graphical_display_screens_backing_store_and_save_under_accept_gui_frame() {
             Value::symbol("buffered")
         } else if cfg!(target_os = "linux") {
             Value::symbol("when-mapped")
+        } else if cfg!(windows) {
+            Value::symbol("not-useful")
         } else {
             Value::NIL
         };
@@ -5341,6 +5348,82 @@ fn graphical_display_screens_backing_store_and_save_under_accept_gui_frame() {
             Value::NIL
         );
     }
+}
+
+#[test]
+fn w32_server_version_formats_major_minor_build_triplet() {
+    let version = w32_server::WindowsOsVersion {
+        major: 10,
+        minor: 0,
+        build: 26300,
+    };
+    assert_eq!(version.as_list_elements(), [10, 0, 26300]);
+    assert_eq!(w32_server::VENDOR, "Microsoft Corp.");
+    assert_eq!(w32_server::MAX_REQUEST_SIZE, 1);
+    assert_eq!(w32_server::SCREENS, 1);
+    assert_eq!(w32_server::BACKING_STORE, "not-useful");
+}
+
+#[cfg(windows)]
+#[test]
+fn w32_server_and_display_queries_match_gnu_w32fns_without_gui() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let term = terminal_handle_value();
+
+    // GNU `src/w32fns.c:6806-6903` answers all six queries unconditionally
+    // without calling `check_x_display_info`, even in batch/TUI sessions and
+    // regardless of the optional display/terminal designator.
+    for designator in [
+        vec![],
+        vec![Value::NIL],
+        vec![Value::fixnum(42)],
+        vec![Value::make_frame(frame_id.0)],
+        vec![term],
+    ] {
+        let vendor = builtin_x_server_vendor(&mut eval, &designator).unwrap();
+        assert_eq!(
+            vendor.as_lisp_string().unwrap().as_bytes(),
+            b"Microsoft Corp."
+        );
+
+        let version = builtin_x_server_version(&mut eval, &designator).unwrap();
+        let elems = neovm_value::value::list_to_vec(&version).unwrap();
+        assert_eq!(elems.len(), 3);
+        let major = elems[0].as_fixnum().expect("major fixnum");
+        let minor = elems[1].as_fixnum().expect("minor fixnum");
+        let build = elems[2].as_fixnum().expect("build fixnum");
+        assert!(major >= 6, "expected Windows major >= 6, got {major}");
+        assert!(minor >= 0, "expected Windows minor >= 0, got {minor}");
+        assert!(build > 0, "expected Windows build > 0, got {build}");
+
+        assert_eq!(
+            builtin_x_server_max_request_size(&mut eval, &designator).unwrap(),
+            Value::fixnum(1)
+        );
+        assert_eq!(
+            builtin_x_display_screens(&mut eval, &designator).unwrap(),
+            Value::fixnum(1)
+        );
+        assert_eq!(
+            builtin_x_display_backing_store(&mut eval, &designator).unwrap(),
+            Value::symbol("not-useful")
+        );
+        assert_eq!(
+            builtin_x_display_save_under(&mut eval, &designator).unwrap(),
+            Value::NIL
+        );
+    }
+
+    // Passing too many arguments still signals wrong-number-of-arguments.
+    let too_many = [Value::NIL, Value::NIL];
+    assert!(builtin_x_server_version(&mut eval, &too_many).is_err());
+    assert!(builtin_x_server_vendor(&mut eval, &too_many).is_err());
+    assert!(builtin_x_server_max_request_size(&mut eval, &too_many).is_err());
+    assert!(builtin_x_display_screens(&mut eval, &too_many).is_err());
+    assert!(builtin_x_display_backing_store(&mut eval, &too_many).is_err());
+    assert!(builtin_x_display_save_under(&mut eval, &too_many).is_err());
 }
 
 #[test]

@@ -492,6 +492,7 @@ mod vconcat_advanced;
 mod vconcat_operations;
 mod vector;
 mod version_semantics;
+mod w32_x_server_parity;
 mod warning_macro_semantics;
 mod when;
 mod when_unless_comprehensive;
