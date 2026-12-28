@@ -346,6 +346,15 @@ pub struct TtyDeviceSize {
     pub rows: u32,
 }
 
+/// Text size in pixels, minibuffer included and top margin excluded, that Lisp
+/// gave a frame no terminal shows (GNU `FRAME_TEXT_WIDTH`/`FRAME_TEXT_HEIGHT`
+/// after `adjust_frame_size`, `src/frame.c:1094-1101`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UndisplayedTextSize {
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Frame inputs that can change display-row geometry.
 ///
 /// Redisplay skipping and retained-row freshness both consume this projection,
@@ -4844,6 +4853,10 @@ pub struct Frame {
     /// `set-frame-width`, and `set-frame-height` on a live top-level TTY
     /// frame and cleared when a physical terminal resize is applied.
     pub tty_device_size: Option<TtyDeviceSize>,
+    /// The size the windows of a batch session's frame are laid out to once
+    /// `set-frame-size`, `set-frame-width` or `set-frame-height` has run.
+    /// `width` and `height` keep the size GNU goes on reporting for it.
+    pub undisplayed_text_size: Option<UndisplayedTextSize>,
     /// Monotonic owner-local serial; clearing or rejecting intent never resets it.
     last_gui_resize_request_id: Option<GuiResizeRequestId>,
     /// Authoritative last-redisplay geometry keyed by live leaf window.
@@ -10075,6 +10088,7 @@ impl Frame {
             pending_gui_resize: None,
             pending_delayed_size_change: None,
             tty_device_size: None,
+            undisplayed_text_size: None,
             last_gui_resize_request_id: None,
             presentation_state: FramePresentationState::default(),
             redisplay_cache: HashMap::default(),
@@ -10256,7 +10270,18 @@ impl Frame {
     }
 
     pub fn window_area_bounds_with_chrome(&self, reserve_chrome: bool) -> Rect {
-        self.window_area_bounds_for_size(self.width, self.height, reserve_chrome)
+        match self.undisplayed_text_size {
+            // The resize that set this size also realized the top margin.
+            Some(text) if !self.displays_chrome => Rect::new(
+                0.0,
+                self.chrome_top_height(),
+                text.width as f32,
+                text.height as f32,
+            ),
+            Some(_) | None => {
+                self.window_area_bounds_for_size(self.width, self.height, reserve_chrome)
+            }
+        }
     }
 
     /// Return this frame's pending GUI resize if it is still active (`Queued`,

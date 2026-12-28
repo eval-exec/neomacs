@@ -133,6 +133,7 @@ pub use neovm_value::display_vocab::{
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::GuiResizeDelivery;
 pub use neovm_eval::emacs_core::eval::data::window_state::{
     FrameCreationPhase, GuiBarPresentation, PendingGuiResize, SentResizeDeadline, TtyDeviceSize,
+    UndisplayedTextSize,
 };
 
 pub mod frame_alpha;

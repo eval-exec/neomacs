@@ -205,6 +205,7 @@ pub trait DisplayFrameExt {
     fn sync_window_area_bounds(&mut self);
 
     fn set_window_layout_text_size(&mut self, cols: i64, text_lines: i64);
+    fn set_window_layout_root_bounds(&mut self, root_bounds: Rect);
 
     fn restored_window_configuration_root_bounds(&self) -> Rect;
 
@@ -704,25 +705,33 @@ impl DisplayFrameExt for Frame {
     /// minibuffer follows by the sum rule in
     /// [`Frame::reposition_minibuffer_below_root`].
     fn set_window_layout_text_size(&mut self, cols: i64, text_lines: i64) {
+        let char_width = self.char_width.max(1.0);
+        let char_height = self.char_height.max(1.0);
+        let minibuffer_lines = i64::from(self.minibuffer_leaf.is_some());
+        let root_lines = (text_lines - minibuffer_lines).max(1);
+        self.set_window_layout_root_bounds(Rect::new(
+            0.0,
+            self.frame_top_margin() as f32 * char_height,
+            cols.max(1) as f32 * char_width,
+            root_lines as f32 * char_height,
+        ));
+    }
+
+    /// Lay this frame's windows out in ROOT_BOUNDS, with the minibuffer below.
+    fn set_window_layout_root_bounds(&mut self, root_bounds: Rect) {
         self.clear_pending_delayed_size_change();
         let char_width = self.char_width.max(1.0);
         let char_height = self.char_height.max(1.0);
         let top_margin = self.frame_top_margin();
-        let minibuffer_lines = i64::from(self.minibuffer_leaf.is_some());
-        let root_lines = (text_lines - minibuffer_lines).max(1);
+        let old = *self.root_window().bounds();
+        let cells = |pixels: f32, cell: f32| (pixels / cell).round() as i64;
         if self.posn_object_extent_mode().enabled()
-            && ((self.root_window().bounds().width / char_width).round() as i64 != cols.max(1)
-                || (self.root_window().bounds().height / char_height).round() as i64 != root_lines)
+            && (cells(old.width, char_width) != cells(root_bounds.width, char_width)
+                || cells(old.height, char_height) != cells(root_bounds.height, char_height))
         {
             self.tty_posn_pool = None;
             self.tty_posn_pool_can_repartition = false;
         }
-        let root_bounds = Rect::new(
-            0.0,
-            top_margin as f32 * char_height,
-            cols.max(1) as f32 * char_width,
-            root_lines as f32 * char_height,
-        );
         let root = self.tree.root_id();
         let step = AxisStepPx::from_cell_size(char_width, char_height);
         resize_window_subtree_with_step(&mut self.tree, root, root_bounds, step);
@@ -1323,6 +1332,7 @@ impl DisplayFrameExt for Frame {
             self.clear_pending_gui_resize();
             self.clear_pending_delayed_size_change();
             self.tty_device_size = None;
+            self.undisplayed_text_size = None;
             return;
         }
         if self.posn_object_extent_mode().enabled() && plan.native_size_changed {
@@ -1332,6 +1342,7 @@ impl DisplayFrameExt for Frame {
         self.clear_pending_gui_resize();
         self.clear_pending_delayed_size_change();
         self.tty_device_size = None;
+        self.undisplayed_text_size = None;
         self.width = plan.width;
         self.height = plan.height;
         if let (Some(mini), Some(mini_height)) =

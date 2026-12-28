@@ -5,6 +5,7 @@
 //! GNU implements in frame.c. The Frame/FrameManager data structures
 //! live in crate::window; window.c builtins stay in super::window_cmds.
 
+mod adjust_size;
 mod chrome_resize;
 mod cycling;
 pub(crate) mod icon_type;
@@ -13,6 +14,7 @@ pub(crate) mod position;
 mod selection;
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
+use adjust_size::{DeviceSize, SizeUnit, TextSizeChange, adjust_frame_size};
 #[doc(hidden)]
 pub use cycling::{builtin_next_frame, builtin_previous_frame};
 use position::{
@@ -1113,160 +1115,11 @@ pub fn builtin_set_frame_height(
 ) -> EvalResult {
     expect_min_args("set-frame-height", &args, 2)?;
     expect_max_args("set-frame-height", &args, 4)?;
-    let (frames, mut buffers) = ctx.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        Some(&args[0]),
-        crate::emacs_core::window_cmds::FrameDomain::Live,
-    )?;
-    let pretend = args.get(2).is_some_and(|v| v.is_truthy());
-    let pixelwise = args.get(3).is_some_and(|v| v.is_truthy());
-    let old_root_bounds = ctx
-        .frame_manager()
-        .get(fid)
-        .map(|frame| *frame.root_window().bounds());
-    let (current_text_width_px, char_height, uses_window_system_pixels) = {
-        let frame = &mut ctx
-            .frame_manager()
-            .get(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        (
-            frame_text_width_pixels_in_state(&ctx.frame_manager(), fid),
-            frame.char_height,
-            frame_uses_window_system_pixels(frame),
-        )
-    };
-    let requested_height_px = check_frame_pixels(&args[1], pixelwise, char_height)?;
-    let text_height_px = clamp_requested_text_height_pixels(ctx, fid, requested_height_px)?;
-    if uses_window_system_pixels {
-        if ctx.has_frame_host_route() && !pretend {
-            let desired_cols = {
-                let frame = ctx
-                    .frame_manager()
-                    .get(fid)
-                    .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-                frame_total_cols(frame)
-            };
-            let desired_total_lines = ((text_height_px as f32) / char_height.max(1.0))
-                .ceil()
-                .max(1.0) as i64;
-            let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
-            let sent_deadline = sent_resize_deadline(ctx)?;
-            ctx.sync_pending_resize_events();
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize_and_keep_pending(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    if pixelwise {
-                        FrameResizeRequest::TextPixels {
-                            width: current_text_width_px,
-                            height: text_height_px,
-                        }
-                    } else {
-                        FrameResizeRequest::Cells {
-                            cols: desired_cols,
-                            total_lines: desired_total_lines,
-                        }
-                    },
-                    include_tool_bar,
-                    sent_deadline,
-                )
-            })?;
-            wait_for_live_gui_resize_after_request(ctx, fid)?;
-        } else {
-            let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    current_text_width_px,
-                    text_height_px,
-                    pretend,
-                    include_tool_bar,
-                )
-            })?;
-        }
-    } else if ctx
-        .frame_manager()
-        .get(fid)
-        .is_some_and(|frame| frame.parent_frame.as_frame_id().is_some())
-    {
-        let cols = {
-            let frame = &mut ctx
-                .frame_manager()
-                .get(fid)
-                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-            frame_total_cols(frame)
-        };
-        let text_lines = ((text_height_px as f32) / char_height.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        let frame = &mut ctx
-            .frame_manager_mut()
-            .get_mut(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        set_frame_text_size(frame, cols, text_lines);
-    } else if ctx
-        .frame_manager()
-        .get(fid)
-        .is_some_and(|frame| frame.displays_chrome)
-    {
-        let (cols, text_lines) = {
-            let frame = ctx
-                .frame_manager()
-                .get(fid)
-                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-            let cols = (frame.width as f32 / frame.char_width.max(1.0))
-                .floor()
-                .max(1.0) as i64;
-            let text_lines = (text_height_px as f32 / frame.char_height.max(1.0))
-                .floor()
-                .max(1.0) as i64;
-            (cols, text_lines)
-        };
-        resize_live_top_level_tty_frame(ctx, fid, cols, text_lines, pretend)?;
-    } else {
-        // Non-displayed (--batch) initial frame: GNU keeps delayed initial
-        // width/height parameters unchanged while laying out windows to the
-        // requested text size.  Fset_frame_height and Fset_frame_width call
-        // adjust_frame_size exactly as Fset_frame_size does (frame.c), so the
-        // windows are resized here whatever the redisplay-hook policy, as
-        // set-frame-size's batch path already does.
-        let frame = ctx
-            .frame_manager_mut()
-            .get_mut(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        let cols = (frame.root_window().bounds().width / frame.char_width.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        let text_lines = (text_height_px as f32 / frame.char_height.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        frame.set_window_layout_text_size(cols, text_lines);
-        sync_batch_non_window_frame_totals(frame, cols, text_lines);
-    }
-    if ctx
-        .frame_manager()
-        .get(fid)
-        .map(|frame| *frame.root_window().bounds())
-        != old_root_bounds
-    {
-        adjust_frame_glyph_matrices(ctx, fid);
-        ctx.gnu_mark_frame_redisplay(fid);
-        ctx.gnu_mark_frame_window_change(fid);
-        // A child frame's new size reaches the compositor only through the
-        // PARENT's published display state, and a parent's redisplay
-        // signature does not carry a child's geometry: under the legacy
-        // policy the resize would be skipped and the child would keep its
-        // old size on screen (the animation fixture's 12s resize never
-        // reached the render thread).  Bump the generation as a move does.
-        ctx.invalidate_redisplay();
-    }
+    let fid = resolve_resized_frame(ctx, &args[0])?;
+    let unit = SizeUnit::from_pixelwise(args.get(3));
+    let height = unit.check(ctx, fid, implied_resize::ResizeAxis::Vertical, &args[1])?;
+    let device = DeviceSize::from_pretend(args.get(2));
+    adjust_frame_size(ctx, fid, TextSizeChange::Height(height), unit, device)?;
     Ok(Value::NIL)
 }
 
@@ -1278,191 +1131,12 @@ pub fn builtin_set_frame_width(
 ) -> EvalResult {
     expect_min_args("set-frame-width", &args, 2)?;
     expect_max_args("set-frame-width", &args, 4)?;
-    let (frames, mut buffers) = ctx.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        Some(&args[0]),
-        crate::emacs_core::window_cmds::FrameDomain::Live,
-    )?;
-    let pretend = args.get(2).is_some_and(|v| v.is_truthy());
-    let pixelwise = args.get(3).is_some_and(|v| v.is_truthy());
-    let old_root_bounds = ctx
-        .frame_manager()
-        .get(fid)
-        .map(|frame| *frame.root_window().bounds());
-    let (current_text_height_px, char_width, uses_window_system_pixels) = {
-        let frame = &mut ctx
-            .frame_manager()
-            .get(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        (
-            frame_text_height_pixels(frame),
-            frame.char_width,
-            frame_uses_window_system_pixels(frame),
-        )
-    };
-    let requested_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
-    let text_width_px = clamp_requested_text_width_pixels(ctx, fid, requested_width_px)?;
-    if uses_window_system_pixels {
-        if ctx.has_frame_host_route() && !pretend {
-            let sent_deadline = sent_resize_deadline(ctx)?;
-            ctx.sync_pending_resize_events();
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize_and_keep_pending(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    FrameResizeRequest::TextWidth(text_width_px),
-                    true,
-                    sent_deadline,
-                )
-            })?;
-            wait_for_live_gui_resize_after_request(ctx, fid)?;
-        } else {
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    text_width_px,
-                    current_text_height_px,
-                    pretend,
-                    true,
-                )
-            })?;
-        }
-    } else if ctx
-        .frame_manager()
-        .get(fid)
-        .is_some_and(|frame| frame.parent_frame.as_frame_id().is_some())
-    {
-        let text_lines = {
-            let frame = &mut ctx
-                .frame_manager()
-                .get(fid)
-                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-            frame_text_lines(frame)
-        };
-        let cols = ((text_width_px as f32) / char_width.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        let frame = &mut ctx
-            .frame_manager_mut()
-            .get_mut(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        set_frame_text_size(frame, cols, text_lines);
-    } else if ctx
-        .frame_manager()
-        .get(fid)
-        .is_some_and(|frame| frame.displays_chrome)
-    {
-        let (cols, text_lines) = {
-            let frame = ctx
-                .frame_manager()
-                .get(fid)
-                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-            let cols = (text_width_px as f32 / frame.char_width.max(1.0))
-                .floor()
-                .max(1.0) as i64;
-            let text_lines = frame_realized_lines(frame);
-            (cols, text_lines)
-        };
-        resize_live_top_level_tty_frame(ctx, fid, cols, text_lines, pretend)?;
-    } else {
-        // Non-displayed (--batch) initial frame: GNU keeps delayed initial
-        // width/height parameters unchanged while laying out windows to the
-        // requested text size.  Fset_frame_height and Fset_frame_width call
-        // adjust_frame_size exactly as Fset_frame_size does (frame.c), so the
-        // windows are resized here whatever the redisplay-hook policy, as
-        // set-frame-size's batch path already does.
-        let frame = ctx
-            .frame_manager_mut()
-            .get_mut(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        let cols = (text_width_px as f32 / frame.char_width.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        let mini_height = frame
-            .minibuffer_leaf
-            .as_ref()
-            .map_or(0.0, |mini| mini.bounds().height);
-        let text_lines = ((frame.root_window().bounds().height + mini_height)
-            / frame.char_height.max(1.0))
-        .floor()
-        .max(1.0) as i64;
-        frame.set_window_layout_text_size(cols, text_lines);
-        sync_batch_non_window_frame_totals(frame, cols, text_lines);
-    }
-    if ctx
-        .frame_manager()
-        .get(fid)
-        .map(|frame| *frame.root_window().bounds())
-        != old_root_bounds
-    {
-        adjust_frame_glyph_matrices(ctx, fid);
-        ctx.gnu_mark_frame_redisplay(fid);
-        ctx.gnu_mark_frame_window_change(fid);
-        // A child frame's new size reaches the compositor only through the
-        // PARENT's published display state, and a parent's redisplay
-        // signature does not carry a child's geometry: under the legacy
-        // policy the resize would be skipped and the child would keep its
-        // old size on screen (the animation fixture's 12s resize never
-        // reached the render thread).  Bump the generation as a move does.
-        ctx.invalidate_redisplay();
-    }
+    let fid = resolve_resized_frame(ctx, &args[0])?;
+    let unit = SizeUnit::from_pixelwise(args.get(3));
+    let width = unit.check(ctx, fid, implied_resize::ResizeAxis::Horizontal, &args[1])?;
+    let device = DeviceSize::from_pretend(args.get(2));
+    adjust_frame_size(ctx, fid, TextSizeChange::Width(width), unit, device)?;
     Ok(Value::NIL)
-}
-
-/// Resize a live displayed top-level TTY frame (GNU `adjust_frame_size`,
-/// `src/frame.c:1045-1101`).
-///
-/// Updates native frame dimensions (`FRAME_PIXEL_WIDTH`/`HEIGHT`,
-/// `FRAME_TOTAL_COLS`/`LINES`, `FRAME_COLS`/`LINES`) and the window tree.
-/// When `!pretend`, also updates `frame.tty_device_size` (GNU
-/// `FrameCols(tty)`/`FrameRows(tty)`, `src/frame.c:1053,1088`) on the axis
-/// or axes that changed; when `pretend` is true, the TTY output device
-/// dimensions are preserved.
-fn resize_live_top_level_tty_frame(
-    ctx: &mut neovm_eval::emacs_core::eval::Context,
-    fid: FrameId,
-    cols: i64,
-    text_lines: i64,
-    pretend: bool,
-) -> Result<(), Flow> {
-    let (frames, buffers) = ctx.frame_manager_and_buffer_view_mut();
-    let frame = frames
-        .get_mut(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let char_w = frame.char_width.max(1.0).round() as u32;
-    let char_h = frame.char_height.max(1.0).round() as u32;
-    let top_margin = frame.frame_top_margin();
-    let new_native_width = (cols.max(1) as u32).saturating_mul(char_w).max(1);
-    let new_native_height = ((text_lines.max(1).saturating_add(top_margin)) as u32)
-        .saturating_mul(char_h)
-        .max(1);
-    let old_width = frame.width;
-    let old_height = frame.height;
-    let prev_tty_device_size = frame.tty_device_size;
-    frame.resize_pixelwise_with_buffer_constraints(&buffers, new_native_width, new_native_height);
-    if pretend {
-        frame.tty_device_size = prev_tty_device_size;
-    } else {
-        let mut device = prev_tty_device_size.unwrap_or(crate::window::TtyDeviceSize {
-            cols: old_width,
-            rows: old_height,
-        });
-        if new_native_width != old_width {
-            device.cols = new_native_width;
-        }
-        if new_native_height != old_height {
-            device.rows = new_native_height;
-        }
-        frame.tty_device_size = Some(device);
-    }
-    Ok(())
 }
 
 /// `(set-frame-size FRAME WIDTH HEIGHT &optional PIXELWISE)` -> nil.
@@ -1473,209 +1147,26 @@ pub fn builtin_set_frame_size(
 ) -> EvalResult {
     expect_min_args("set-frame-size", &args, 3)?;
     expect_max_args("set-frame-size", &args, 4)?;
+    let fid = resolve_resized_frame(ctx, &args[0])?;
+    let unit = SizeUnit::from_pixelwise(args.get(3));
+    let width = unit.check(ctx, fid, implied_resize::ResizeAxis::Horizontal, &args[1])?;
+    let height = unit.check(ctx, fid, implied_resize::ResizeAxis::Vertical, &args[2])?;
+    let change = TextSizeChange::Both { width, height };
+    adjust_frame_size(ctx, fid, change, unit, DeviceSize::Follow)?;
+    Ok(Value::NIL)
+}
+
+fn resolve_resized_frame(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    frame: &Value,
+) -> Result<FrameId, Flow> {
     let (frames, mut buffers) = ctx.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
+    resolve_frame_id_in_state(
         frames,
         &mut buffers,
-        Some(&args[0]),
+        Some(frame),
         crate::emacs_core::window_cmds::FrameDomain::Live,
-    )?;
-    let pixelwise = args.get(3).is_some_and(|v| v.is_truthy());
-    let old_root_bounds = ctx
-        .frame_manager()
-        .get(fid)
-        .map(|frame| *frame.root_window().bounds());
-    let (char_width, char_height, uses_window_system_pixels) = {
-        let frame = &mut ctx
-            .frame_manager()
-            .get(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        (
-            frame.char_width,
-            frame.char_height,
-            frame_uses_window_system_pixels(frame),
-        )
-    };
-    let requested_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
-    let requested_height_px = check_frame_pixels(&args[2], pixelwise, char_height)?;
-    let text_width_px = clamp_requested_text_width_pixels(ctx, fid, requested_width_px)?;
-    let text_height_px = clamp_requested_text_height_pixels(ctx, fid, requested_height_px)?;
-    tracing::debug!(
-        "set-frame-size: fid={:?} pixelwise={} gui={} requested_text={}x{} char={}x{}",
-        fid,
-        pixelwise,
-        uses_window_system_pixels,
-        text_width_px,
-        text_height_px,
-        char_width,
-        char_height
-    );
-    if uses_window_system_pixels {
-        let desired_cols = ((text_width_px as f32) / char_width.max(1.0))
-            .ceil()
-            .max(1.0) as i64;
-        let desired_total_lines = ((text_height_px as f32) / char_height.max(1.0))
-            .ceil()
-            .max(1.0) as i64;
-        if ctx.has_frame_host_route() {
-            let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
-            let sent_deadline = sent_resize_deadline(ctx)?;
-            ctx.sync_pending_resize_events();
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize_and_keep_pending(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    if pixelwise {
-                        FrameResizeRequest::TextPixels {
-                            width: text_width_px,
-                            height: text_height_px,
-                        }
-                    } else {
-                        FrameResizeRequest::Cells {
-                            cols: desired_cols,
-                            total_lines: desired_total_lines,
-                        }
-                    },
-                    include_tool_bar,
-                    sent_deadline,
-                )
-            })?;
-            wait_for_live_gui_resize_after_request(ctx, fid)?;
-        } else {
-            let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    text_width_px,
-                    text_height_px,
-                    false,
-                    include_tool_bar,
-                )
-            })?;
-        }
-    } else if ctx
-        .frame_manager()
-        .get(fid)
-        .is_some_and(|frame| frame.parent_frame.as_frame_id().is_some())
-    {
-        let cols = ((text_width_px as f32) / char_width.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        let text_lines = ((text_height_px as f32) / char_height.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        let frame = &mut ctx
-            .frame_manager_mut()
-            .get_mut(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        tracing::debug!(
-            "set-frame-size: non-gui fallback fid={:?} cols={} text_lines={}",
-            fid,
-            cols,
-            text_lines
-        );
-        set_frame_text_size(frame, cols, text_lines);
-    } else if ctx
-        .frame_manager()
-        .get(fid)
-        .is_some_and(|frame| frame.displays_chrome)
-    {
-        // Live displayed top-level TTY frame (GNU `FRAME_TERMCAP_P`):
-        // `adjust_frame_size` updates `FRAME_COLS`/`FRAME_LINES`/
-        // `FRAME_PIXEL_*`/`FRAME_TOTAL_*`, resizes the window tree, and
-        // updates `FrameCols`/`FrameRows` on the TTY device (`pretend = false`,
-        // `src/frame.c:1051-1101`).
-        let cols = ((text_width_px as f32) / char_width.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        let text_lines = ((text_height_px as f32) / char_height.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        tracing::debug!(
-            "set-frame-size: live tty fid={:?} cols={} text_lines={}",
-            fid,
-            cols,
-            text_lines
-        );
-        resize_live_top_level_tty_frame(ctx, fid, cols, text_lines, false)?;
-    } else {
-        // Non-displayed (--batch) initial frame: GNU's `make_initial_frame`
-        // queues a delayed `change_frame_size(80, 25)` that never drains
-        // without redisplay, so `frame-width`/`frame-height` keep reporting
-        // 80x25 while windows are laid out to the requested text size.
-        let cols = ((text_width_px as f32) / char_width.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        let text_lines = ((text_height_px as f32) / char_height.max(1.0))
-            .floor()
-            .max(1.0) as i64;
-        tracing::debug!(
-            "set-frame-size: batch tty fid={:?} cols={} text_lines={}",
-            fid,
-            cols,
-            text_lines
-        );
-        let target_root_bounds = ctx.frame_manager().get(fid).map(|frame| {
-            let cw = frame.char_width.max(1.0);
-            let ch = frame.char_height.max(1.0);
-            let top_margin = frame.frame_top_margin();
-            let minibuffer_lines = i64::from(frame.minibuffer_leaf.is_some());
-            let root_lines = (text_lines - minibuffer_lines).max(1);
-            neovm_edit::emacs_core::display_metrics::Rect::new(
-                0.0,
-                top_margin as f32 * ch,
-                cols.max(1) as f32 * cw,
-                root_lines as f32 * ch,
-            )
-        });
-        // GNU `adjust_frame_size` -> `resize_frame_windows`
-        // (`src/window.c:5087-5117`) resizes a combination root window through
-        // `window--resize-root-window` + `window--pixel-to-total` on both axes.
-        let planned = if let Some(target_bounds) = target_root_bounds {
-            super::window_cmds::resize_planner::reconcile_root_window_to_bounds(
-                ctx,
-                fid,
-                target_bounds,
-                super::window_cmds::resize_planner::UnchangedAxisPolicy::ResizeBothAxes,
-            )?
-        } else {
-            false
-        };
-        let frame = ctx
-            .frame_manager_mut()
-            .get_mut(fid)
-            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        if planned {
-            frame.clear_pending_delayed_size_change();
-            frame.reposition_minibuffer_below_root();
-        } else {
-            frame.set_window_layout_text_size(cols, text_lines);
-        }
-        sync_batch_non_window_frame_totals(frame, cols, text_lines);
-    }
-    if ctx
-        .frame_manager()
-        .get(fid)
-        .map(|frame| *frame.root_window().bounds())
-        != old_root_bounds
-    {
-        adjust_frame_glyph_matrices(ctx, fid);
-        ctx.gnu_mark_frame_redisplay(fid);
-        ctx.gnu_mark_frame_window_change(fid);
-        // A child frame's new size reaches the compositor only through the
-        // PARENT's published display state, and a parent's redisplay
-        // signature does not carry a child's geometry: under the legacy
-        // policy the resize would be skipped and the child would keep its
-        // old size on screen (the animation fixture's 12s resize never
-        // reached the render thread).  Bump the generation as a move does.
-        ctx.invalidate_redisplay();
-    }
-    Ok(Value::NIL)
+    )
 }
 
 /// Schedule the repaint a frame's changed geometry needs.
@@ -4371,58 +3862,6 @@ fn check_positive_frame_pixels(value: &Value) -> Result<u32, Flow> {
     Ok(size as u32)
 }
 
-/// GNU `adjust_frame_size` (`src/frame.c:860-861, 910-914`): clamp requested
-/// signed text width against `frame-windows-min-size` horizontally.
-fn clamp_requested_text_width_pixels(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    fid: FrameId,
-    requested: RequestedTextPixels,
-) -> Result<u32, Flow> {
-    let min_inner_w = i64::from(super::font::frame_minimum_inner_pixels(
-        eval,
-        fid,
-        implied_resize::ResizeAxis::Horizontal,
-    )?);
-    let frames = eval.frame_manager();
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    if frame_uses_window_system_pixels(frame) {
-        let ibw = frame.internal_border_width().max(0);
-        let non_text_w = i64::from(frame_non_text_total_width_pixels_in_state(&frames, fid));
-        let new_native_w = (i64::from(requested.0) + non_text_w).max(min_inner_w + 2 * ibw);
-        Ok((new_native_w - non_text_w).max(0) as u32)
-    } else {
-        Ok(i64::from(requested.0).max(min_inner_w).max(1) as u32)
-    }
-}
-
-/// GNU `adjust_frame_size` (`src/frame.c:862-863, 919-926`): clamp requested
-/// signed text height against `frame-windows-min-size` vertically.
-fn clamp_requested_text_height_pixels(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    fid: FrameId,
-    requested: RequestedTextPixels,
-) -> Result<u32, Flow> {
-    let min_inner_h = i64::from(super::font::frame_minimum_inner_pixels(
-        eval,
-        fid,
-        implied_resize::ResizeAxis::Vertical,
-    )?);
-    let frames = eval.frame_manager();
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    if frame_uses_window_system_pixels(frame) {
-        let bottom_divider = frame.effective_divider_width(FrameDivider::Bottom).max(0);
-        Ok(i64::from(requested.0)
-            .max(min_inner_h - bottom_divider)
-            .max(0) as u32)
-    } else {
-        Ok(i64::from(requested.0).max(min_inner_h).max(1) as u32)
-    }
-}
-
 #[allow(clippy::too_many_arguments)] // keeps text/pixel geometry inputs explicit at the resize boundary
 pub(crate) fn frame_resize_request_from_params(
     width: Option<FrameSizeParam>,
@@ -4464,33 +3903,6 @@ pub(crate) fn frame_text_lines(frame: &crate::window::Frame) -> i64 {
         .fixed_parameter(crate::window::FrameQueryParam::TextLines)
         .and_then(|v| v.as_int())
         .unwrap_or_else(|| frame_total_lines(frame))
-}
-
-/// Update native/text geometry totals on a non-displayed (`--batch`) frame
-/// after `adjust_frame_size` (`src/frame.c:1094-1101`): keeps delayed logical
-/// `width`/`height` frame parameters intact while `frame-pixel-width`,
-/// `frame-pixel-height`, `frame-text-width`, `frame-text-height`,
-/// `frame-total-cols`, and `frame-total-lines` reflect the clamped text size
-/// plus `FRAME_MARGIN_HEIGHT`.
-fn sync_batch_non_window_frame_totals(
-    frame: &mut crate::window::Frame,
-    cols: i64,
-    text_lines: i64,
-) {
-    let cols = cols.max(1);
-    let text_lines = text_lines.max(1);
-    let total_lines = text_lines
-        .saturating_add(frame.frame_top_margin())
-        .min(i64::from(u32::MAX));
-    frame.set_parameter(Value::symbol(FRAME_TOTAL_COLS_PARAM), Value::fixnum(cols));
-    frame.set_parameter(
-        Value::symbol(FRAME_TOTAL_LINES_PARAM),
-        Value::fixnum(total_lines),
-    );
-    frame.set_parameter(
-        Value::symbol(FRAME_TEXT_LINES_PARAM),
-        Value::fixnum(text_lines),
-    );
 }
 
 pub(crate) fn request_live_gui_frame_resize_and_keep_pending(

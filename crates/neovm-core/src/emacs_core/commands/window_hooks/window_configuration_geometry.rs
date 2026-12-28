@@ -5,9 +5,7 @@
 //! `set-frame-size` all share one typed implementation.
 
 use super::*;
-use crate::emacs_core::window_cmds::resize_planner::{
-    UnchangedAxisPolicy, reconcile_root_window_to_bounds,
-};
+use crate::emacs_core::window_cmds::resize_planner::reconcile_root_window_to_bounds;
 use crate::window::DisplayFrameExt;
 use neovm_value::display_vocab::FrameId;
 
@@ -22,12 +20,8 @@ pub(super) fn reconcile(
     else {
         return Ok(Value::NIL);
     };
-    if !reconcile_root_window_to_bounds(
-        eval,
-        frame_id,
-        target,
-        UnchangedAxisPolicy::SkipIfUnchanged,
-    )? && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
+    if !reconcile_root_window_to_bounds(eval, frame_id, target)?
+        && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
     {
         frame.reconcile_restored_window_configuration_geometry();
     }

@@ -114,18 +114,6 @@ pub enum WindowResizePlannerOutcome {
     PlannerUnavailable,
 }
 
-/// Whether `reconcile_root_window_to_bounds` may skip axes whose root size and
-/// origin already match `target`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UnchangedAxisPolicy {
-    /// Skip axes where size and origin already match `target`
-    /// (`set-window-configuration` reconciliation).
-    SkipIfUnchanged,
-    /// Always run both axes when the root is a combination window
-    /// (`set-frame-size` / `adjust_frame_size`).
-    ResizeBothAxes,
-}
-
 /// Call `window--pixel-to-total` on `frame_id` for `dimension`
 /// (`src/window.c:3672-3673, 5104, 5114`), when loaded.
 pub fn reconcile_frame_pixel_to_total(
@@ -205,7 +193,8 @@ pub fn resize_window_with_lisp_planner(
 }
 
 /// Reconcile a combination root window on `frame_id` to `target` bounds using
-/// GNU `resize_frame_windows` (`src/window.c:5087-5117`).
+/// GNU `resize_frame_windows` (`src/window.c:5087-5117`). An axis whose root
+/// size and origin already match TARGET is left alone.
 ///
 /// Returns `Ok(true)` if the Lisp planner ran on a combination root window, or
 /// `Ok(false)` if the root is a leaf or `window--resize-root-window` is not
@@ -214,7 +203,6 @@ pub fn reconcile_root_window_to_bounds(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     target: Rect,
-    unchanged_policy: UnchangedAxisPolicy,
 ) -> Result<bool, Flow> {
     let Some(root) = eval.frame_manager().get(frame_id).and_then(|frame| {
         (!frame.root_window().children().is_empty()).then(|| frame.root_window().id())
@@ -234,8 +222,7 @@ pub fn reconcile_root_window_to_bounds(
             return Ok(true);
         }
         let previous = *frame.root_window().bounds();
-        if unchanged_policy == UnchangedAxisPolicy::SkipIfUnchanged
-            && dimension.size(previous) == dimension.size(target)
+        if dimension.size(previous) == dimension.size(target)
             && dimension.origin(previous) == dimension.origin(target)
         {
             continue;
