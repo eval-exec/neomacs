@@ -162,27 +162,34 @@ fn gid_to_name(gid: u32) -> Option<String> {
 /// Times use the representation selected by `time_output`.
 /// If ID-FORMAT is non-nil and not 'integer, UID/GID are returned as strings.
 fn build_file_attributes(
+    ctx: &mut Context,
     filename: &LispString,
     id_format: FileIdFormat,
     time_output: LispTimeOutput,
     error_filename: &LispString,
 ) -> Result<Option<Value>, Flow> {
-    build_file_attributes_with_metadata(filename, id_format, time_output, error_filename, |path| {
-        fs::symlink_metadata(path)
-    })
+    let path = super::fileio::encode_file_path(ctx, filename)?;
+    build_file_attributes_with_metadata(
+        ctx,
+        &path,
+        id_format,
+        time_output,
+        error_filename,
+        |path| fs::symlink_metadata(path),
+    )
 }
 
 // The metadata operation belongs to this invocation; tests can supply failures
 // deterministically without a deletion race or process-wide filesystem hooks.
 fn build_file_attributes_with_metadata(
-    filename: &LispString,
+    ctx: &mut Context,
+    path: &std::path::Path,
     id_format: FileIdFormat,
     time_output: LispTimeOutput,
     error_filename: &LispString,
     read_metadata: impl FnOnce(&std::path::Path) -> std::io::Result<fs::Metadata>,
 ) -> Result<Option<Value>, Flow> {
-    let path = super::fileio::lisp_file_name_to_path_buf(filename);
-    let sym_meta = match read_metadata(&path) {
+    let sym_meta = match read_metadata(path) {
         Ok(metadata) => metadata,
         // GNU fileio.c:325-335 ignores only absent or inaccessible-by-type
         // metadata; permission, I/O, and symlink-loop failures signal.
@@ -205,9 +212,8 @@ fn build_file_attributes_with_metadata(
 
     // Determine file type.
     let file_type = if sym_meta.file_type().is_symlink() {
-        // Read the symlink target, preserving raw file-name bytes.
-        match fs::read_link(&path) {
-            Ok(target) => Value::heap_string(super::fileio::path_to_lisp_file_name(&target)),
+        match fs::read_link(path) {
+            Ok(target) => Value::heap_string(super::fileio::decode_file_name_path(ctx, &target)?),
             Err(error)
                 if matches!(
                     Errno::from_io(&error).get(),
@@ -239,7 +245,7 @@ fn build_file_attributes_with_metadata(
     let meta = sym_meta.clone();
 
     // Number of hard links, inode, and device (lstat semantics: no symlink follow).
-    let stat_id = super::fileio::lstat_file_identity(&path, &sym_meta);
+    let stat_id = super::fileio::lstat_file_identity(path, &sym_meta);
     let nlinks = u64_to_lisp_integer(stat_id.nlinks);
 
     // UID / GID. GNU requests accurate Windows security-descriptor ownership
@@ -248,7 +254,7 @@ fn build_file_attributes_with_metadata(
     // Ask for names only when `id-format' is `string'. Resolving them goes
     // through the name service and dominated every other cost here.
     let ownership = file_identity::for_path(
-        &path,
+        path,
         &sym_meta,
         if id_format.ids_as_strings() {
             file_identity::IdentityDetail::WithNames
@@ -468,14 +474,14 @@ fn directory_files_and_attributes_with_dir(
     dir: &LispString,
     time_output: LispTimeOutput,
     syntax: super::builtins::search::FastStringMatchSyntax,
-    decode_name: impl Fn(&Context, &[u8]) -> LispString,
+    decode_name: impl Fn(&mut Context, &[u8]) -> Result<LispString, Flow>,
 ) -> EvalResult {
     // GNU dired.c:224-231 validates COUNT and MATCH before opening.
     parse_wholenump_count(args.get(5))?;
     if let Some(pattern) = args.get(2).filter(|value| value.is_truthy()) {
         expect_lisp_string("directory-files-and-attributes", pattern)?;
     }
-    let mut names = super::fileio::DirectoryNameSource::open(dir)?;
+    let mut names = super::fileio::DirectoryNameSource::open(ctx, dir)?;
     directory_files_and_attributes_from_reader(
         ctx,
         args,
@@ -495,7 +501,7 @@ fn directory_files_and_attributes_from_reader(
     dir: &LispString,
     time_output: LispTimeOutput,
     syntax: super::builtins::search::FastStringMatchSyntax,
-    decode_name: impl Fn(&Context, &[u8]) -> LispString,
+    decode_name: impl Fn(&mut Context, &[u8]) -> Result<LispString, Flow>,
     mut read_name: impl FnMut(&mut Context) -> Result<Option<LispString>, Flow>,
     mut read_metadata: impl FnMut(&std::path::Path) -> std::io::Result<fs::Metadata>,
 ) -> EvalResult {
@@ -512,11 +518,12 @@ fn directory_files_and_attributes_from_reader(
     let root_scope = ctx.save_specpdl_roots();
     let result = (|| {
         let dir_with_slash = ensure_trailing_slash_lisp(dir);
+        let dir_path = super::fileio::encode_file_path(ctx, dir)?;
         // (DISPLAY-NAME, FULL-PATH) — both kept byte-faithfully as LispStrings.
         let mut items: VecDeque<(LispString, Value)> = VecDeque::new();
         let mut remaining = count.unwrap_or(usize::MAX);
         while let Some(raw_name) = read_name(ctx)? {
-            let name = decode_name(ctx, raw_name.as_bytes());
+            let name = decode_name(ctx, raw_name.as_bytes())?;
             ctx.maybe_quit()?;
             if let Some(pattern) = match_regexp.as_ref() {
                 let matched = syntax
@@ -546,10 +553,13 @@ fn directory_files_and_attributes_from_reader(
             }
 
             let full_path = concat_dir_entry_lisp(&dir_with_slash, &name);
+            // GNU looks the entry up by the bytes the directory gave.
+            let entry_path = dir_path.join(super::fileio::lisp_file_name_to_path_buf(&raw_name));
             // GNU dired.c:314-320 fetches metadata before COUNT and skips nil.
             // Error data uses the decoded entry name, not the full display name.
             let Some(attrs) = build_file_attributes_with_metadata(
-                &full_path,
+                ctx,
+                &entry_path,
                 id_format,
                 time_output,
                 &name,
@@ -663,12 +673,13 @@ pub(crate) fn builtin_file_name_all_completions(eval: &mut Context, args: &[Valu
     // GNU Emacs: file-name-all-completions does NOT filter by
     // completion-ignored-extensions (the "all_flag" path).
     let syntax = super::builtins::search::FastStringMatchSyntax::for_current_buffer(eval);
+    let prefix = CompletionPrefix::new(eval, &file)?;
     let raw = if ignore_case && super::fns::compare_strings_parity_enabled() {
-        collect_file_name_completions_with_parity(eval, &file, &directory, true, true)?
+        collect_file_name_completions_with_parity(eval, &prefix, &directory, true, true)?
     } else {
         collect_file_name_completions(
             eval,
-            &file,
+            &prefix,
             &directory,
             ignore_case,
             true,
@@ -728,6 +739,62 @@ fn dispatch_file_completion_handler(
     Ok(None)
 }
 
+/// What `file_name_completion` (`src/dired.c:548-573`) compares entries with.
+struct CompletionPrefix {
+    /// The prefix the user typed. Recomposed when the coding system
+    /// decomposes characters, so that it compares equal to decoded entries.
+    text: LispString,
+    /// The same prefix as the directory would store it.
+    encoded: LispString,
+    /// The coding system decomposes characters: "a" is then an encoded prefix
+    /// of "a-ring" but not a real one, and decoded names decide.
+    check_decoded: bool,
+}
+
+impl CompletionPrefix {
+    fn new(ctx: &mut Context, file: &LispString) -> Result<Self, Flow> {
+        let encoded = super::fileio::encode_file_name_lisp(ctx, file)?;
+        let coding = neovm_text::encoding::file_name_coding_system(ctx);
+        let check_decoded = !coding.is_nil() && {
+            let plist = super::builtins::coding_system_plist(ctx, &[coding])?;
+            super::builtins::builtin_plist_get(&[plist, Value::symbol("decomposed-characters")])?
+                .is_truthy()
+        };
+        let text = if check_decoded && file.is_multibyte() {
+            super::fileio::decode_file_name_lisp(ctx, encoded.as_bytes())?
+        } else {
+            file.clone()
+        };
+        Ok(Self {
+            text,
+            encoded,
+            check_decoded,
+        })
+    }
+
+    /// Whether NAME, a decoded entry, starts with the prefix as text.
+    fn matches_decoded(
+        &self,
+        ctx: &mut Context,
+        name: &LispString,
+        ignore_case: bool,
+    ) -> Result<bool, Flow> {
+        if ignore_case {
+            return Ok(super::fns::compare_string_prefixes_in_state(
+                ctx,
+                name,
+                &self.text,
+                self.text.schars(),
+            )?
+            .is_t());
+        }
+        Ok(
+            name.schars() >= self.text.schars()
+                && name.as_bytes().starts_with(self.text.as_bytes()),
+        )
+    }
+}
+
 /// Byte-faithful prefix test. File-name syntax is ASCII, so ASCII case-folding
 /// matches GNU's completion-ignore-case behavior; eight-bit bytes never fold and
 /// must compare exactly.
@@ -745,24 +812,27 @@ fn byte_prefix_matches(name: &[u8], file: &[u8], ignore_case: bool) -> bool {
 
 fn collect_file_name_completions(
     ctx: &mut Context,
-    file: &LispString,
+    prefix: &CompletionPrefix,
     directory: &LispString,
     ignore_case: bool,
     reverse: bool,
-    decode_name: impl Fn(&Context, &[u8]) -> LispString,
+    decode_name: impl Fn(&mut Context, &[u8]) -> Result<LispString, Flow>,
 ) -> Result<Vec<LispString>, Flow> {
-    let mut names = super::fileio::DirectoryNameSource::open(directory)?;
-    let dir_path = super::fileio::lisp_file_name_to_path_buf(directory);
+    let mut names = super::fileio::DirectoryNameSource::open(ctx, directory)?;
+    let dir_path = super::fileio::encode_file_path(ctx, directory)?;
     let mut completions = Vec::new();
 
     while let Some(raw_name) = names.next_name(ctx)? {
         ctx.maybe_quit()?;
-        if !byte_prefix_matches(raw_name.as_bytes(), file.as_bytes(), ignore_case) {
+        if !byte_prefix_matches(raw_name.as_bytes(), prefix.encoded.as_bytes(), ignore_case) {
             continue;
         }
 
         let entry_path = dir_path.join(super::fileio::lisp_file_name_to_path_buf(&raw_name));
-        let name = decode_name(ctx, raw_name.as_bytes());
+        let name = decode_name(ctx, raw_name.as_bytes())?;
+        if prefix.check_decoded && !prefix.matches_decoded(ctx, &name, ignore_case)? {
+            continue;
+        }
         let completion = if entry_path.is_dir() {
             ensure_trailing_slash_lisp(&name)
         } else {
@@ -780,7 +850,7 @@ fn collect_file_name_completions(
 
 fn collect_file_name_completions_with_parity(
     ctx: &mut Context,
-    file: &LispString,
+    prefix: &CompletionPrefix,
     directory: &LispString,
     reverse: bool,
     parity: bool,
@@ -788,25 +858,25 @@ fn collect_file_name_completions_with_parity(
     if !parity {
         return collect_file_name_completions(
             ctx,
-            file,
+            prefix,
             directory,
             true,
             reverse,
             super::fileio::decode_file_name_lisp,
         );
     }
-    let mut names = super::fileio::DirectoryNameSource::open(directory)?;
-    let dir_path = super::fileio::lisp_file_name_to_path_buf(directory);
+    let mut names = super::fileio::DirectoryNameSource::open(ctx, directory)?;
+    let dir_path = super::fileio::encode_file_path(ctx, directory)?;
     let mut completions = Vec::new();
     while let Some(raw_name) = names.next_name(ctx)? {
         ctx.maybe_quit()?;
         // GNU keeps the encoded byte-length eligibility check even when
         // differently-sized decoded characters would compare equal.
-        if raw_name.as_bytes().len() < file.as_bytes().len() {
+        if raw_name.as_bytes().len() < prefix.encoded.as_bytes().len() {
             continue;
         }
-        let name = super::fileio::decode_file_name_lisp(ctx, raw_name.as_bytes());
-        if !super::fns::compare_string_prefixes_in_state(ctx, &name, file, file.schars())?.is_t() {
+        let name = super::fileio::decode_file_name_lisp(ctx, raw_name.as_bytes())?;
+        if !prefix.matches_decoded(ctx, &name, true)? {
             continue;
         }
         let path = dir_path.join(super::fileio::lisp_file_name_to_path_buf(&raw_name));
@@ -875,12 +945,14 @@ fn prepare_file_name_completion_with_case_table(
     args: &[Value],
     syntax: super::builtins::search::FastStringMatchSyntax,
 ) -> Result<FileNameCompletionPlan, Flow> {
-    let file = expect_lisp_string("file-name-completion", &args[0])?;
+    let mut file = expect_lisp_string("file-name-completion", &args[0])?;
     let directory = expect_lisp_string("file-name-completion", &args[1])?;
     let completions = if file.as_bytes().contains(&b'/') {
         Vec::new()
     } else {
-        let raw = collect_file_name_completions_with_parity(ctx, &file, &directory, false, true)?;
+        let prefix = CompletionPrefix::new(ctx, &file)?;
+        let raw = collect_file_name_completions_with_parity(ctx, &prefix, &directory, false, true)?;
+        file = prefix.text;
         let extensions = get_ignored_extensions(ctx.variables(), ctx.edit.buffers.current_buffer());
         let raw = filter_ignored_extensions_with_case_table(ctx, &file, raw, &extensions)?;
         let regexps =
@@ -1114,7 +1186,7 @@ pub(crate) fn prepare_file_name_completion_in_state(
 ) -> Result<FileNameCompletionPlan, Flow> {
     expect_args_range("file-name-completion", args, 2, 3)?;
 
-    let file = expect_lisp_string("file-name-completion", &args[0])?;
+    let mut file = expect_lisp_string("file-name-completion", &args[0])?;
     let directory_arg = expect_lisp_string("file-name-completion", &args[1])?;
     let directory = super::fileio::resolve_filename_lisp_in_state(
         ctx.variables(),
@@ -1130,14 +1202,16 @@ pub(crate) fn prepare_file_name_completion_in_state(
     let completions = if file.as_bytes().contains(&b'/') {
         Vec::new()
     } else {
+        let prefix = CompletionPrefix::new(ctx, &file)?;
         let raw = collect_file_name_completions(
             ctx,
-            &file,
+            &prefix,
             &directory,
             ignore_case,
             false,
             super::fileio::decode_file_name_lisp,
         )?;
+        file = prefix.text;
         // Apply completion-ignored-extensions filtering for file-name-completion
         // (but not for file-name-all-completions, per GNU Emacs).
         let filtered = filter_by_ignored_extensions(&file, raw, &ignored_extensions, ignore_case);
@@ -1465,7 +1539,7 @@ pub(crate) fn builtin_file_attributes(eval: &mut Context, args: &[Value]) -> Eva
     let time_output = super::timefns::lisp_time_output_from_context(eval)?;
 
     Ok(
-        build_file_attributes(&filename_lisp, id_format, time_output, &filename_lisp)?
+        build_file_attributes(eval, &filename_lisp, id_format, time_output, &filename_lisp)?
             .unwrap_or(Value::NIL),
     )
 }

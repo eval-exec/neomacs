@@ -32,7 +32,7 @@ fn vanished_entries_do_not_consume_count_and_the_scan_stops_after_the_next_accep
         &path,
         time,
         syntax,
-        |_, bytes| LispString::from_unibyte(bytes.to_vec()),
+        |_, bytes| Ok(LispString::from_unibyte(bytes.to_vec())),
         |_| {
             reads += 1;
             Ok(entries
@@ -59,9 +59,9 @@ fn vanished_entries_do_not_consume_count_and_the_scan_stops_after_the_next_accep
 #[test]
 fn metadata_errors_preserve_gnu_error_categories_and_entry_name() {
     crate::test_utils::init_test_tracing();
-    let ctx = crate::test_utils::new_context();
+    let mut ctx = crate::test_utils::new_context();
     let time = crate::emacs_core::timefns::lisp_time_output_from_context(&ctx).unwrap();
-    let path = LispString::from_unibyte(b"/not-accessed/entry".to_vec());
+    let path = std::path::Path::new("/not-accessed/entry");
     let name = LispString::from_unibyte(b"entry".to_vec());
     #[cfg(unix)]
     let missing_codes: &[i32] = &[libc::ENOENT, libc::ENOTDIR];
@@ -75,7 +75,8 @@ fn metadata_errors_preserve_gnu_error_categories_and_entry_name() {
     for os_code in missing_codes {
         assert!(
             build_file_attributes_with_metadata(
-                &path,
+                &mut ctx,
+                path,
                 FileIdFormat::Integer,
                 time,
                 &name,
@@ -99,11 +100,15 @@ fn metadata_errors_preserve_gnu_error_categories_and_entry_name() {
         (1921, "file-error"),     // ERROR_CANT_RESOLVE_FILENAME -> ELOOP
     ];
     for (os_code, symbol) in signal_cases {
-        let error =
-            build_file_attributes_with_metadata(&path, FileIdFormat::Integer, time, &name, |_| {
-                Err(std::io::Error::from_raw_os_error(*os_code))
-            })
-            .unwrap_err();
+        let error = build_file_attributes_with_metadata(
+            &mut ctx,
+            path,
+            FileIdFormat::Integer,
+            time,
+            &name,
+            |_| Err(std::io::Error::from_raw_os_error(*os_code)),
+        )
+        .unwrap_err();
         match error.into_kind() {
             FlowKind::Signal(signal) => {
                 assert_eq!(signal.symbol_name(), *symbol);

@@ -193,21 +193,36 @@ pub(crate) fn drain_file_notify_events(
     if ctx.command_loop.keyboard.unread_events_len() >= FILE_NOTIFY_UNREAD_BACKPRESSURE_LIMIT {
         return Ok(0);
     }
-    let (events, terminated, failure) = FILE_NOTIFY_STATE.with(|slot| {
+    let (events, terminated, mut failure) = FILE_NOTIFY_STATE.with(|slot| {
         let mut state = slot.borrow_mut();
         let batch = state.backend.drain_events()?;
         Ok::<_, Flow>(prepare_deliveries(&state.registry, batch))
     })?;
     let count = events.len();
 
+    // Decoding a name can run Lisp, which can remove a watch whose event is
+    // still in this batch and so drop the registry's roots.
+    let roots = ctx.save_specpdl_roots();
+    for (_, registration) in &events {
+        ctx.push_specpdl_root(registration.callback());
+        ctx.push_specpdl_root(registration.registered_file_name());
+    }
     for (event, registration) in events {
-        let raw_event = event.into_lisp(ctx, registration);
+        let raw_event = match event.into_lisp(ctx, registration) {
+            Ok(raw_event) => raw_event,
+            Err(error) => {
+                failure.get_or_insert(error);
+                continue;
+            }
+        };
         ctx.queue_special_event(Value::list(vec![
             Value::symbol("file-notify"),
             raw_event,
             registration.callback(),
         ]));
     }
+
+    ctx.restore_specpdl_roots(roots);
 
     // Encoding allocates Lisp lists, so terminal registrations must remain in
     // the GC root registry until every final event and callback wrapper has

@@ -1302,18 +1302,20 @@ fn candidate_matches_openp(
     predicate: Option<&Value>,
     candidate: &LispString,
 ) -> Result<bool, Flow> {
+    // GNU `openp' encodes the candidate before it opens or tests it.
+    let path = crate::emacs_core::eval::data::file_coding::encode_file_path(eval, candidate)?;
     let Some(predicate) = predicate else {
-        return Ok(readable_non_directory_candidate(candidate));
+        return Ok(readable_non_directory_candidate(&path));
     };
     if predicate.is_nil() {
-        return Ok(readable_non_directory_candidate(candidate));
+        return Ok(readable_non_directory_candidate(&path));
     }
     if predicate.is_t() {
-        return Ok(readable_non_directory_candidate(candidate));
+        return Ok(readable_non_directory_candidate(&path));
     }
 
     if let Some(mask) = predicate.as_fixnum() {
-        return Ok(integer_access_predicate_matches(candidate, mask));
+        return Ok(integer_access_predicate_matches(&path, mask));
     }
 
     let result = eval.funcall_general(*predicate, vec![Value::heap_string(candidate.clone())])?;
@@ -1323,24 +1325,21 @@ fn candidate_matches_openp(
     if eq_value(&result, &Value::symbol("dir-ok")) {
         return Ok(true);
     }
-    Ok(!candidate_is_directory(candidate))
+    Ok(!candidate_is_directory(&path))
 }
 
-fn readable_non_directory_candidate(candidate: &LispString) -> bool {
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(candidate);
+fn readable_non_directory_candidate(path: &std::path::Path) -> bool {
     match std::fs::File::open(&path).and_then(|file| file.metadata()) {
         Ok(meta) => !meta.is_dir(),
         Err(_) => false,
     }
 }
 
-fn candidate_is_directory(candidate: &LispString) -> bool {
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(candidate);
+fn candidate_is_directory(path: &std::path::Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
-fn integer_access_predicate_matches(candidate: &LispString, mask: i64) -> bool {
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(candidate);
+fn integer_access_predicate_matches(path: &std::path::Path, mask: i64) -> bool {
     if std::fs::metadata(&path).is_ok_and(|meta| meta.is_dir()) {
         return false;
     }

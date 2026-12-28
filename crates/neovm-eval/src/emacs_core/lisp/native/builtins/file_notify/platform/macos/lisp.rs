@@ -41,9 +41,8 @@ pub(crate) fn kqueue_add_watch(
             ],
         ));
     }
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
-        ctx.expect_lisp_string(normalized)?,
-    );
+    let encoded_name = ctx.expect_lisp_string(normalized)?.clone();
+    let path = crate::emacs_core::eval::data::file_coding::encode_file_path(ctx, &encoded_name)?;
     let flags = list_to_vec(&args[1]).ok_or_else(|| {
         neovm_value::error::signal(
             LispCondition::WrongTypeArgument,

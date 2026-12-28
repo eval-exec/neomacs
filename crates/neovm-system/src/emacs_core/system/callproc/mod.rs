@@ -193,10 +193,6 @@ fn lisp_string_to_os_string(string: &LispString) -> OsString {
     }
 }
 
-fn lisp_string_to_output_path(string: &LispString) -> std::path::PathBuf {
-    super::fileio::lisp_file_name_to_path_buf(string)
-}
-
 fn resolve_call_process_program(
     eval: &neovm_eval::emacs_core::eval::Context,
     program: &LispString,
@@ -214,10 +210,13 @@ fn fallback_subprocess_directory() -> Option<PathBuf> {
 }
 
 pub(super) fn subprocess_default_directory(
-    eval: &neovm_eval::emacs_core::eval::Context,
-) -> Option<PathBuf> {
-    let default_dir =
-        super::fileio::default_directory_lisp_in_state(eval.variables(), &[], &eval.edit.buffers)?;
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+) -> Result<Option<PathBuf>, Flow> {
+    let Some(default_dir) =
+        super::fileio::default_directory_lisp_in_state(eval.variables(), &[], &eval.edit.buffers)
+    else {
+        return Ok(None);
+    };
     // GNU's encode_current_directory (callproc.c) runs default-directory through
     // Fexpand_file_name before the subprocess chdir. A buffer visiting a file under
     // $HOME has an abbreviated default-directory like "~/foo/" (GNU abbreviates it
@@ -226,22 +225,12 @@ pub(super) fn subprocess_default_directory(
     // directory -- is_dir() fails on the literal "~/foo", falling back to $HOME, and
     // e.g. `git ls-files` then fails with "not a git repository".
     let expanded = super::fileio::expand_file_name_lisp(&default_dir, None);
-    let path = super::fileio::lisp_file_name_to_path_buf(&expanded);
-    if path.is_dir() {
+    let path = super::fileio::encode_file_path(eval, &expanded)?;
+    Ok(if path.is_dir() {
         Some(path)
     } else {
         fallback_subprocess_directory()
-    }
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn configure_subprocess_current_dir(
-    eval: &neovm_eval::emacs_core::eval::Context,
-    command: &mut ChildCommand,
-) {
-    if let Some(dir) = subprocess_default_directory(eval) {
-        command.current_dir(dir);
-    }
+    })
 }
 
 /// The `default-directory` value GNU's `get_current_directory` reads from
@@ -292,7 +281,7 @@ fn validate_subprocess_current_directory(
     // `dir = expand_and_dir_to_file (dir)` then
     // `if (! file_accessible_directory_p (encoded_dir)) report_file_error (...)`.
     let expanded = super::fileio::expand_file_name_lisp(&unhandled_lisp, None);
-    let path = super::fileio::lisp_file_name_to_path_buf(&expanded);
+    let path = super::fileio::encode_file_path(eval, &expanded)?;
     match accessible_directory_errno(&path) {
         None => Ok(Some(path)),
         Some(errno) => {
@@ -663,7 +652,7 @@ fn write_output_target_in_state(
                     e,
                 )
             };
-            let path_buf = lisp_string_to_output_path(path);
+            let path_buf = super::fileio::encode_file_path(eval, path)?;
             if append {
                 #[expect(
                     clippy::disallowed_methods,
@@ -745,6 +734,7 @@ fn call_process_status_value(status: std::process::ExitStatus) -> Value {
 }
 
 fn configure_call_process_stdin(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     command: &mut ChildCommand,
     infile: Option<&LispString>,
 ) -> Result<(), Flow> {
@@ -754,16 +744,17 @@ fn configure_call_process_stdin(
             Ok(())
         }
         Some(path) => {
-            let file = std::fs::File::open(lisp_string_to_output_path(path)).map_err(|e| {
-                // GNU `report_file_error ("Opening process input file", infile)`
-                // (callproc.c:340): the DATA list ends with the (expanded)
-                // filename, and the strerror text carries no Rust "(os error N)".
-                super::process::signal_process_file_error(
-                    "Opening process input file",
-                    Value::heap_string(path.clone()),
-                    e,
-                )
-            })?;
+            let file =
+                std::fs::File::open(super::fileio::encode_file_path(eval, path)?).map_err(|e| {
+                    // GNU `report_file_error ("Opening process input file", infile)`
+                    // (callproc.c:340): the DATA list ends with the (expanded)
+                    // filename, and the strerror text carries no Rust "(os error N)".
+                    super::process::signal_process_file_error(
+                        "Opening process input file",
+                        Value::heap_string(path.clone()),
+                        e,
+                    )
+                })?;
             command.stdin(ChildStdio::from(file));
             Ok(())
         }
@@ -834,7 +825,7 @@ fn run_process_command_in_state(
             command.current_dir(dir);
         }
         configure_subprocess_environment(eval, &mut command, subprocess_dir.as_deref());
-        configure_call_process_stdin(&mut command, infile.as_ref())?;
+        configure_call_process_stdin(eval, &mut command, infile.as_ref())?;
         match destination_spec.stderr {
             StderrTarget::Discard | StderrTarget::ToStdoutTarget => {
                 command.stderr(ChildStdio::Null);
@@ -843,7 +834,7 @@ fn run_process_command_in_state(
                 let path = destination_spec.stderr_file.as_ref().ok_or_else(|| {
                     signal("error", vec![Value::string("Missing stderr file target")])
                 })?;
-                let path_buf = lisp_string_to_output_path(path);
+                let path_buf = super::fileio::encode_file_path(eval, path)?;
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
@@ -878,7 +869,7 @@ fn run_process_command_in_state(
         command.current_dir(dir);
     }
     configure_subprocess_environment(eval, &mut command, subprocess_dir.as_deref());
-    configure_call_process_stdin(&mut command, infile.as_ref())?;
+    configure_call_process_stdin(eval, &mut command, infile.as_ref())?;
     let child = command
         .spawn()
         .map_err(|e| super::process::signal_process_io("Searching for program", None, e.into()))?;
@@ -1420,7 +1411,7 @@ fn builtin_call_process_region_impl(
                     .create(true)
                     .truncate(true)
                     .write(true)
-                    .open(lisp_string_to_output_path(path))
+                    .open(super::fileio::encode_file_path(eval, path)?)
                     .map_err(|e| {
                         super::process::signal_process_io("Writing process output", None, e)
                     })?;

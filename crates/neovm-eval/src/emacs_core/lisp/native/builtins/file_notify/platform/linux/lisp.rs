@@ -115,9 +115,8 @@ pub(crate) fn inotify_add_watch(
 ) -> EvalResult {
     expect_args("inotify-add-watch", &args, 3)?;
     let registered_file_name = args[0];
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
-        ctx.expect_lisp_string(registered_file_name)?,
-    );
+    let encoded_name = ctx.expect_lisp_string(registered_file_name)?.clone();
+    let path = crate::emacs_core::eval::data::file_coding::encode_file_path(ctx, &encoded_name)?;
     let aspects = parse_aspects(args[1], ctx.symbol_mode())?;
     let callback = args[2];
     let notifier = ctx.wait_notifier();

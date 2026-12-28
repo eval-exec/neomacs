@@ -8120,6 +8120,63 @@ pub fn decode_system_message_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) 
     )
 }
 
+/// The coding system GNU's `encode_file_name_1` and `decode_file_name` use,
+/// or nil when names pass through unchanged (coding.c:10410-10470).
+#[doc(hidden)]
+pub fn file_name_coding_system<H: TextHost>(ctx: &H) -> Value {
+    std::cfg_select! {
+        windows => {
+            if ctx.coding_systems().is_known_or_derived("utf-8") {
+                Value::symbol("utf-8")
+            } else {
+                Value::NIL
+            }
+        }
+        _ => {
+            let explicit = ctx.visible_variable_value_or_nil(intern("file-name-coding-system"));
+            if explicit.is_nil() {
+                ctx.visible_variable_value_or_nil(intern("default-file-name-coding-system"))
+            } else {
+                explicit
+            }
+        }
+    }
+}
+
+/// GNU DECODE_FILE: the Lisp name of the file the system calls BYTES. It runs
+/// the coding system's conversion functions, so it can run Lisp and collect.
+/// ASCII names and names nothing converts stay unibyte.
+#[doc(hidden)]
+pub fn decode_file_name_in_context<H: TextHost>(
+    ctx: &mut H,
+    bytes: &[u8],
+) -> Result<neovm_value::heap_types::LispString, neovm_value::error::Flow> {
+    let source = neovm_value::heap_types::LispString::from_unibyte(bytes.to_vec());
+    let coding = file_name_coding_system(ctx);
+    if coding.is_nil() {
+        return Ok(source);
+    }
+    let decoded = builtin_coding_string_in_context(
+        ctx,
+        &[Value::heap_string(source.clone()), coding, Value::T],
+        CodingDirection::Decode,
+        EncodingBoundary::CompleteText,
+        CodingEntry::CodeConvertStringNoRecord,
+        &mut CodingRun::complete_source(),
+    )?;
+    let decoded = decoded
+        .as_lisp_string()
+        .expect("decoding a string to a string returns a string");
+    // `convert_string_nocopy' returns the original object when the text is
+    // unchanged, which Lisp observes through `multibyte-string-p'. Equal bytes
+    // are not enough: the internal form of "\u{e9}" is its UTF-8 bytes.
+    if decoded.schars() == bytes.len() && decoded.as_bytes() == bytes {
+        Ok(source)
+    } else {
+        Ok(decoded.clone())
+    }
+}
+
 /// GNU ENCODE_FILE: retain the filename object when conversion is unnecessary,
 /// use the complete runtime coding engine without recording its coding result,
 /// and validate NUL only after encoding (coding.c:10454-10490).
@@ -8137,21 +8194,7 @@ pub fn encode_file_name_in_context<H: TextHost>(ctx: &mut H, filename: Value) ->
     let encoded = if !multibyte {
         filename
     } else {
-        #[cfg(windows)]
-        let coding = if ctx.coding_systems().is_known_or_derived("utf-8") {
-            Value::symbol("utf-8")
-        } else {
-            Value::NIL
-        };
-        #[cfg(not(windows))]
-        let coding = {
-            let explicit = ctx.visible_variable_value_or_nil(intern("file-name-coding-system"));
-            if explicit.is_nil() {
-                ctx.visible_variable_value_or_nil(intern("default-file-name-coding-system"))
-            } else {
-                explicit
-            }
-        };
+        let coding = file_name_coding_system(ctx);
         if coding.is_nil() {
             filename
         } else {

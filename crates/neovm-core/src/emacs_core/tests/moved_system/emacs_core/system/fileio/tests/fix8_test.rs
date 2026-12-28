@@ -320,7 +320,7 @@ fn make_temp_name_decodes_file_name_matches_gnu() {
         Value::symbol("utf-8-unix"),
     );
 
-    let result = builtin_make_temp_name(&eval, &[Value::heap_string(prefix)])
+    let result = builtin_make_temp_name(&mut eval, &[Value::heap_string(prefix)])
         .expect("make-temp-name should succeed");
     let result_str = result.as_lisp_string().expect("string result");
     assert!(

@@ -49,13 +49,13 @@ pub fn file_notify_unregister_for_test(watch_id: &WatchId) {
 /// event (its fields stay private); this fence is the only public route.
 #[cfg(target_os = "linux")]
 pub fn inotify_event_native_name_lisp_for_test(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     watch_id: WatchId,
     aspects: Vec<&'static str>,
     raw_name: Vec<u8>,
     cookie: u32,
     registration: WatchRegistration,
-) -> Value {
+) -> Result<Value, Flow> {
     super::platform::linux::inotify_event_native_name_lisp_for_test(
         ctx,
         watch_id,
@@ -70,12 +70,12 @@ pub fn inotify_event_native_name_lisp_for_test(
 /// encoding (it reuses the registered Lisp filename object).
 #[cfg(target_os = "linux")]
 pub fn inotify_event_registered_name_lisp_for_test(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     watch_id: WatchId,
     aspects: Vec<&'static str>,
     cookie: u32,
     registration: WatchRegistration,
-) -> Value {
+) -> Result<Value, Flow> {
     super::platform::linux::inotify_event_registered_name_lisp_for_test(
         ctx,
         watch_id,
@@ -90,10 +90,10 @@ pub fn inotify_event_registered_name_lisp_for_test(
 /// tests compile that module; it is not a Windows-only backend.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn w32_renamed_to_event_lisp_for_test(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     watch_id: WatchId,
     path: &std::path::Path,
     registration: WatchRegistration,
-) -> Value {
+) -> Result<Value, Flow> {
     super::platform::windows::w32_renamed_to_event_lisp_for_test(ctx, watch_id, path, registration)
 }

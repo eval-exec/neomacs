@@ -266,9 +266,9 @@ pub(crate) trait BackendEvent {
     fn watch_id(&self) -> &WatchId;
     fn into_lisp(
         self,
-        ctx: &crate::emacs_core::eval::Context,
+        ctx: &mut crate::emacs_core::eval::Context,
         registration: WatchRegistration,
-    ) -> Value;
+    ) -> Result<Value, Flow>;
 }
 
 /// One atomic handoff from a native backend to the evaluator.

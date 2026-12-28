@@ -25,9 +25,9 @@ impl BackendEvent for UnsupportedEvent {
 
     fn into_lisp(
         self,
-        _ctx: &crate::emacs_core::eval::Context,
+        _ctx: &mut crate::emacs_core::eval::Context,
         _registration: WatchRegistration,
-    ) -> Value {
+    ) -> Result<Value, Flow> {
         match self {}
     }
 }

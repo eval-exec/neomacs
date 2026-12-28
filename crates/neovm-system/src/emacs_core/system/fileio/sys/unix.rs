@@ -93,12 +93,11 @@ pub(in super::super) struct DirectoryNameReader {
 }
 
 impl DirectoryNameReader {
-    pub(in super::super) fn open(directory: &LispString) -> Result<Self, Flow> {
-        let stream =
-            DirectoryStream::open(&lisp_file_name_to_path_buf(directory)).map_err(|error| {
-                let (action, err) = error.into_parts();
-                signal_file_action_error_value(err, action, Value::heap_string(directory.clone()))
-            })?;
+    pub(in super::super) fn open(directory: &LispString, path: &Path) -> Result<Self, Flow> {
+        let stream = DirectoryStream::open(path).map_err(|error| {
+            let (action, err) = error.into_parts();
+            signal_file_action_error_value(err, action, Value::heap_string(directory.clone()))
+        })?;
         Ok(Self {
             directory: directory.clone(),
             stream,

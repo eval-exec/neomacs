@@ -73,9 +73,9 @@ impl FileNotifyEvent for LifecycleTestEvent {
 
     fn into_lisp(
         self,
-        _ctx: &crate::emacs_core::eval::Context,
+        _ctx: &mut crate::emacs_core::eval::Context,
         _registration: WatchRegistration,
-    ) -> Value {
+    ) -> Result<Value, neovm_value::error::Flow> {
         unreachable!("the lifecycle test does not encode events")
     }
 }

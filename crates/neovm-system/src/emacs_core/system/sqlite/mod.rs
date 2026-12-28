@@ -931,13 +931,13 @@ pub mod enabled {
             Some(file) => {
                 let expanded =
                     crate::emacs_core::fileio::builtin_expand_file_name(eval, &[file, Value::NIL])?;
-                let expanded_string = eval.lisp_string(expanded).ok_or_else(|| {
+                let expanded_string = eval.lisp_string(expanded).cloned().ok_or_else(|| {
                     signal(
                         LispCondition::WrongTypeArgument,
                         vec![Value::symbol("stringp"), expanded],
                     )
                 })?;
-                let path = crate::emacs_core::fileio::lisp_file_name_to_path_buf(expanded_string);
+                let path = crate::emacs_core::fileio::encode_file_path(eval, &expanded_string)?;
                 Connection::open_with_flags(path, flags)
             }
         };

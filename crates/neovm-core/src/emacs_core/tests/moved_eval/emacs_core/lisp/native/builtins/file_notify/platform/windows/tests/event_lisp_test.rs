@@ -10,13 +10,16 @@ use std::path::Path;
 
 #[test]
 fn w32_request_parsing_and_lisp_event_shape_match_gnu() {
-    let eval = runtime_startup_context();
-    let fields = neovm_value::value::list_to_vec(&w32_renamed_to_event_lisp_for_test(
-        &eval,
-        WatchId::new(42, 0),
-        Path::new(r"nested\new.txt"),
-        WatchRegistration::new(Value::NIL, Value::NIL),
-    ))
+    let mut eval = runtime_startup_context();
+    let fields = neovm_value::value::list_to_vec(
+        &w32_renamed_to_event_lisp_for_test(
+            &mut eval,
+            WatchId::new(42, 0),
+            Path::new(r"nested\new.txt"),
+            WatchRegistration::new(Value::NIL, Value::NIL),
+        )
+        .expect("encode the event"),
+    )
     .expect("w32 event is a proper list");
     assert_eq!(
         fields,
