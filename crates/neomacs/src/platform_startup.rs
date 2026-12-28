@@ -413,7 +413,7 @@ pub(super) unsafe fn enter_start_directory(
                 false,
                 base,
                 neovm_core::logging::env_log_file_is_relative(),
-                dump_file.as_deref(),
+                dump_file.as_deref().map(std::path::PathBuf::as_path),
                 runtime_root.as_deref(),
             )
             else {
