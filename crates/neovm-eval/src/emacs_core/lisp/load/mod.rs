@@ -834,9 +834,20 @@ impl LoadSuffixPlan {
 
     #[doc(hidden)]
     pub fn search_suffixes(&self, include_representation_fallbacks: bool) -> Vec<LispString> {
-        let mut suffixes = self.required.clone();
+        // GNU `openp` (`src/lread.c:1853-1869`) copies only suffix bytes and
+        // representation (multibyte vs unibyte), never text properties.
+        // Stripping properties here matches GNU and ensures saved suffixes
+        // carry no GC-managed property values across filename coding hooks.
+        let strip_properties = |suffix: &LispString| {
+            if suffix.is_multibyte() {
+                LispString::from_emacs_bytes(suffix.as_bytes().to_vec())
+            } else {
+                LispString::from_unibyte(suffix.as_bytes().to_vec())
+            }
+        };
+        let mut suffixes: Vec<LispString> = self.required.iter().map(strip_properties).collect();
         if include_representation_fallbacks {
-            suffixes.extend(self.representations.iter().cloned());
+            suffixes.extend(self.representations.iter().map(strip_properties));
         }
         suffixes
     }
