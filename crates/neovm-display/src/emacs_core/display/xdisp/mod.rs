@@ -3366,7 +3366,10 @@ fn resolve_display_element(
             )
         });
 
-    let root_scope = if needs_when_eval {
+    // Root `display`, `object`, `prop_env.invis_spec`, and every remaining spec
+    // whenever either a `when` form or an image `ENCODE_FILE` coding hook may
+    // run Lisp (and potentially trigger GC) on a local or routed host.
+    let root_scope = if needs_when_eval || may_hop_image {
         let scope = eval.save_specpdl_roots();
         for value in [display, object, prop_env.invis_spec]
             .into_iter()
@@ -3381,19 +3384,9 @@ fn resolve_display_element(
         None
     };
 
-    let hop_roots: Vec<Value> = if !needs_when_eval && may_hop_image {
-        [display, object, prop_env.invis_spec]
-            .into_iter()
-            .chain(specs.iter().copied())
-            .filter(|value| value.is_heap_object())
-            .collect()
-    } else {
-        Vec::new()
-    };
-
     let is_buffer_object = object.is_buffer();
     let mut ran_lisp = false;
-    let outcome = eval.routed_host_hop(hop_roots.as_slice(), |eval| {
+    let outcome = eval.routed_host_hop(&[] as &[Value], |eval| {
         let mut resolved: Option<DisplayElement> = None;
         let mut min_width: Option<DisplayMinWidthSpec> = None;
         let mut string_from_display_prop = false;

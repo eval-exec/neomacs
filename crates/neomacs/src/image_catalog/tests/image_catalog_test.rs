@@ -1277,21 +1277,34 @@ fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan
 fn invalidate_dependency_matches_ascii_unibyte_and_multibyte_file_names() {
     let _ctx = neovm_core::emacs_core::eval_hook_installers::new_context();
     let fixture = neomacs_infra::workspace_root().join("test/data/image/blank-100x200.png");
-    let path_str = fixture.to_str().expect("ASCII fixture path");
-    assert!(path_str.is_ascii());
+    let fixture_bytes = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            fixture.as_os_str().as_bytes().to_vec()
+        }
+        #[cfg(not(unix))]
+        {
+            fixture.to_string_lossy().as_bytes().to_vec()
+        }
+    };
+    let ascii_spelling = "/neomacs-test/ascii-invalidation.png";
 
     let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
     let metadata = Arc::new(ImageRenderState::default());
     let catalog = test_catalog(cmd_tx, None, metadata, None);
 
     let unibyte_name = ImageFileName::from(&neovm_core::heap_types::LispString::from_unibyte(
-        path_str.as_bytes().to_vec(),
+        ascii_spelling.as_bytes().to_vec(),
     ));
-    let multibyte_name = ImageFileName::from_utf8(path_str);
+    let multibyte_name = ImageFileName::from_utf8(ascii_spelling);
 
-    let mut unibyte_req = file_request_on_active_heap(path_str);
+    let mut unibyte_req = file_request_on_active_heap(ascii_spelling);
     unibyte_req.source = ImageResolveSource::File(unibyte_name);
     unibyte_req.size = ImageSizeSpec::default();
+    unibyte_req.file_plan = Some(EncodedImageFilePlan::Direct(
+        EncodedImagePath::from_encoded_bytes(fixture_bytes),
+    ));
 
     let mut multibyte_req = unibyte_req.clone();
     multibyte_req.source = ImageResolveSource::File(multibyte_name.clone());

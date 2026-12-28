@@ -8292,13 +8292,11 @@ impl FileNameCodecSnapshot {
             return Self::identity();
         };
         let resolved = ResolvedCodecs::resolve(ctx, coding, true, EffectiveDecoder::Configured);
-        let eol_conversion = if resolved.custom_raw_text {
-            crate::emacs_core::coding::EolConversion::Inhibited
-        } else {
-            ctx.eol_conversion()
-        };
         Self {
-            codec: Some(PureFileNameCodec::from_resolved(resolved, eol_conversion)),
+            codec: Some(PureFileNameCodec::from_resolved(
+                resolved,
+                ctx.eol_conversion(),
+            )),
         }
     }
 

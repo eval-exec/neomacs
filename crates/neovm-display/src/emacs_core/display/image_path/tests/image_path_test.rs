@@ -402,17 +402,22 @@ fn encode_image_file_plan_snapshot_matches_live_encode_file_across_registered_co
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let path = LispString::from_utf8("/tmp/caf\u{00e9}.png");
 
-    for coding in ["utf-8", "iso-8859-1", "raw-text"] {
+    for coding in ["utf-8", "iso-8859-1", "raw-text", "raw-text-dos"] {
         eval.set_variable("file-name-coding-system", Value::symbol(coding));
-        let live_plan = encode_image_file_plan_in_context(&mut eval, &path)
-            .unwrap_or_else(|err| panic!("live ENCODE_FILE failed for {coding}: {err:?}"));
-        let env = capture_image_path_environment(&eval);
-        let snapshot_plan = encode_image_file_plan_with_env(&path, &env)
-            .unwrap_or_else(|| panic!("snapshot ENCODE_FILE failed for {coding}"));
-        assert_eq!(
-            snapshot_plan, live_plan,
-            "snapshot and live ENCODE_FILE must emit identical bytes for {coding}"
-        );
+        for sample in [
+            LispString::from_utf8("/tmp/caf\u{00e9}.png"),
+            LispString::from_utf8("/tmp/line1\nline2.png"),
+        ] {
+            let live_plan = encode_image_file_plan_in_context(&mut eval, &sample)
+                .unwrap_or_else(|err| panic!("live ENCODE_FILE failed for {coding}: {err:?}"));
+            let env = capture_image_path_environment(&eval);
+            let snapshot_plan = encode_image_file_plan_with_env(&sample, &env)
+                .unwrap_or_else(|| panic!("snapshot ENCODE_FILE failed for {coding}"));
+            assert_eq!(
+                snapshot_plan, live_plan,
+                "snapshot and live ENCODE_FILE must emit identical bytes for {coding}"
+            );
+        }
     }
 
     // Encodings that produce NUL bytes (like utf-16le on ASCII) fail both live

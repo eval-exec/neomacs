@@ -1238,37 +1238,58 @@ impl AsyncImageCatalog {
             .push(failed.error.clone());
     }
 
-    fn lookup_inner(&self, request: &ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
-        let request = canonical_image_request(request);
-        let request = &request;
+    fn lookup_inner(
+        &self,
+        raw_request: &ImageResolveRequest,
+        limit: ImageSizeLimit,
+    ) -> ImageLookup {
+        let mut canonical = canonical_image_request(raw_request);
         // Every lookup advances queued ordered work, including one for an
         // existing entry that will not schedule a new load.
         self.try_flush_pending_invalidations();
         self.size_limit.set(limit);
         let mut entries = self.entries.borrow_mut();
-        match entries.get(request) {
+        match entries.get(&canonical) {
             Some(CatalogEntry::Resident(image)) => return ImageLookup::Ready(image.clone()),
             Some(CatalogEntry::Failed(image)) => return ImageLookup::Failed(image.clone()),
             Some(CatalogEntry::Pending(_) | CatalogEntry::Evicted(_)) => {}
             None => {
-                let resolution = self.resolve_file_plan(request);
+                // Derive materialization from `raw_request`'s original spelling
+                // (so unibyte ASCII stays unibyte under non-ASCII-compatible
+                // codecs like `utf-16le`) and retain the captured recipe on the
+                // stored entry key for evicted/device-reset reloads. Both
+                // fields are excluded from `ImageResolveRequest` equality/hash.
+                let resolution = self.resolve_file_plan(raw_request);
+                if canonical.file_plan.is_none() {
+                    canonical.file_plan = resolution.clone();
+                }
+                if canonical.encoded_base_uri.is_none()
+                    && let ImageResolveSource::Data(ImageDataSource::WithBaseUri {
+                        base_uri, ..
+                    }) = &raw_request.source
+                {
+                    canonical.encoded_base_uri = encode_image_base_uri_with_env(
+                        &base_uri.to_lisp_string(),
+                        &self.path_env.borrow(),
+                    );
+                }
                 let image_id = next_host_image_id();
                 let load = self.next_load(image_id);
                 // Another frame of the same image may already have resolved this
                 // geometry: reserving the resolved extent means this slot never
                 // moves, and the probe below has nothing left to learn.
-                let known = self.known_geometry(request);
-                let layout = known.unwrap_or_else(|| placeholder_image_extent(request));
+                let known = self.known_geometry(&canonical);
+                let layout = known.unwrap_or_else(|| placeholder_image_extent(&canonical));
                 let pending = match known {
                     Some(_) => PendingImage::resolved(load, layout),
                     None => PendingImage::new(load, layout),
                 };
                 let command = image_load_command(
-                    request,
+                    &canonical,
                     resolution.as_ref(),
                     &self.path_env.borrow(),
                     load,
-                    self.sequence_id(&request.source),
+                    self.sequence_id(&canonical.source),
                     limit,
                 );
                 let state = match self.schedule_image_command_ordered(command, resolution.as_ref())
@@ -1281,23 +1302,36 @@ impl AsyncImageCatalog {
                         tracing::warn!(%error, "image load command could not be scheduled");
                         CatalogEntry::Failed(pending.failed_with(
                             ImageDiagnostic::NotDrawable,
-                            request.failed_extent,
+                            canonical.failed_extent,
                             neomacs_display_protocol::ImageEmbeddedMetadata::EMPTY,
                         ))
                     }
                 };
-                entries.insert(request.to_owned(), state);
+                entries.insert(canonical.clone(), state);
                 if known.is_none() {
-                    self.schedule_header_probe(request, resolution.as_ref(), load);
+                    self.schedule_header_probe(&canonical, resolution.as_ref(), load);
                 }
             }
         }
 
+        if let Some((stored_key, CatalogEntry::Evicted(_))) = entries.get_key_value(&canonical) {
+            if canonical.file_plan.is_none() {
+                canonical.file_plan = stored_key.file_plan.clone();
+            }
+            if canonical.encoded_base_uri.is_none() {
+                canonical.encoded_base_uri = stored_key.encoded_base_uri.clone();
+            }
+        }
+        let request = &canonical;
         let state = entries
             .get_mut(request)
             .expect("image catalog entry inserted above");
         if let CatalogEntry::Evicted(placement) = state {
-            let resolution = self.resolve_file_plan(request);
+            let resolution = raw_request
+                .file_plan
+                .clone()
+                .or_else(|| request.file_plan.clone())
+                .or_else(|| self.resolve_file_plan(raw_request));
             let load = self.next_load(placement.image_id());
             let pending = PendingImage::resolved(load, placement.layout());
             let command = image_load_command(
