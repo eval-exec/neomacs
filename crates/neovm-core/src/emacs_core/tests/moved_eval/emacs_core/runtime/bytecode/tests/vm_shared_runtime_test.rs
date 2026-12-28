@@ -2102,16 +2102,16 @@ fn vm_x_display_query_builtins_reject_non_window_system_frame_designators() {
                   (condition-case err (x-display-color-cells f) (error err))
                   (condition-case err (x-display-mm-height f) (error err))
                   (condition-case err (x-display-mm-width f) (error err))
-                  (condition-case err (x-display-monitor-attributes-list f) (error err))
                   (condition-case err (x-display-planes f) (error err))
                   (condition-case err (x-display-visual-class f) (error err))))"#
         ),
-        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
+        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
     );
 
     // On X11 these queries also reject a non-window-system frame; on Windows
-    // GNU `src/w32fns.c:6806-6903` answers them directly without checking the
-    // frame (and `x-server-input-extension-version` is X11-only).
+    // GNU `src/w32fns.c:6806-6903` answers the first five directly without
+    // checking the frame, while `x-display-monitor-attributes-list` and
+    // `x-server-input-extension-version` are X11-only subrs.
     #[cfg(not(windows))]
     assert_eq!(
         vm_eval_str(
@@ -2123,9 +2123,10 @@ fn vm_x_display_query_builtins_reject_non_window_system_frame_designators() {
                   (condition-case err (x-display-backing-store f) (error err))
                   (condition-case err (x-display-save-under f) (error err))
                   (condition-case err (x-display-screens f) (error err))
+                  (condition-case err (x-display-monitor-attributes-list f) (error err))
                   (condition-case err (x-server-input-extension-version f) (error err))))"#
         ),
-        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
+        r#"OK ((error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used"))"#
     );
 
     #[cfg(windows)]
