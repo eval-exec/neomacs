@@ -86,7 +86,12 @@ const GUARDED_CRATES: [&str; 4] = [
 /// Mutator-facing blocking wait sites: every call here MUST occur lexically
 /// inside `with_reclaim_suspended_for_os_wait(...)` or
 /// `with_reclaim_suspended_for_wait_backend(...)`.
-const REQUIRED_F6_GUARDED_SITES: [(&str, &str, &str); 14] = [
+const REQUIRED_F6_GUARDED_SITES: [(&str, &str, &str); 15] = [
+    (
+        "emacs_core/system/dynamic_module/main_thread.rs",
+        "run_on_main_thread_cooperative",
+        "channel.recv",
+    ),
     (
         "emacs_core/commands/minibuffer/read_entries.rs",
         "read_from_stdin_noninteractive",

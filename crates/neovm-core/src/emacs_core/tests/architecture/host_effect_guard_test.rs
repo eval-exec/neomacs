@@ -111,6 +111,7 @@ fn owner_allows(path: &str, owner: NativeOwner) -> bool {
                     "tooltips.rs",
                     "window_icon.rs",
                     "window_identity.rs",
+                    "window_identity/windows_taskbar.rs",
                     "native_window_id.rs",
                     "display_identity.rs",
                     "display_scale.rs",

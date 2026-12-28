@@ -73,6 +73,7 @@ never	emacs_core/runtime/bytecode/vm.rs	Vm::nmjit_osr_transfer	run_loop	# #[cold
 never	emacs_core/runtime/bytecode/vm.rs	Vm::osr_transfer	run_loop
 never	emacs_core/runtime/bytecode/vm.rs	Vm::pad_bytecode_frame_base	run_loop	# #[cold] #[inline(never)]: an invalid-bytecode rejoin pads a truncated frame and must stay out of the driver
 never	emacs_core/runtime/bytecode/vm.rs	Vm::drop_underflowed_frame_handlers	run_loop	# #[cold] #[inline(never)]: an underflow backstop drops this frame's handlers before the error propagates
+never	emacs_core/runtime/bytecode/vm.rs	Vm::exec_retired_op	run_loop	# #[cold] #[inline(never)]: obsolete and invalid opcodes; written inline they cost a bytecode arithmetic loop 5.8% more instructions (callgrind, b6e704c213)
 never	emacs_core/runtime/bytecode/vm.rs	Vm::reject_bytecode_frame_for_budget	run_loop	# #[cold] #[inline(never)]: the bytecode-stack-overflow reject is a cold exit, never inlined into run_loop
 never	emacs_core/runtime/bytecode/vm.rs	Vm::run_checked_interpreter	run_loop	# checked monomorph only; #[inline(never)] #[cold] so it does not share run_loop_tracked's registers. Verified run_interpreter_driver stays #[inline(always)] inside run_loop_tracked
 never	emacs_core/runtime/bytecode/vm.rs	Vm::run_owner_interpreter	run_loop	# INTERPRETER-r0 step 1: the owner monomorph, out of line like the checked one so the verified fetch keeps run_loop_tracked's registers; #[inline(never)]

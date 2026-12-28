@@ -97,6 +97,9 @@ fn test_portable_pty_explicit_cmd() {
         collected.len()
     );
 
+    // Nothing reads the master any more. macOS keeps an exiting session leader
+    // until its terminal's output drains, so close the terminal before waiting.
+    drop(pair);
     let _ = child.wait();
 }
 

@@ -20,7 +20,6 @@ pub mod errno;
 pub mod fileio;
 #[path = "system/filelock/mod.rs"]
 pub mod filelock;
-#[cfg(unix)]
 #[path = "system/foreign_fn.rs"]
 pub(crate) mod foreign_fn;
 #[path = "system/host_input.rs"]

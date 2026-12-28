@@ -49,7 +49,11 @@ use syn::{Attribute, Expr, Item, ItemMod, Lit, Meta};
 // conversion each. The address-to-callback helper moved from `os_signal` to
 // neovm-system/src/emacs_core/system/foreign_fn.rs `from_address`, which
 // both the signal chains and `dlsym_default` use, so the total is back to 8.
-const TRANSMUTE_CEILING: usize = 8;
+//
+// 2026-12-28: 8 -> 6. Module functions use the same helper instead of two
+// conversions of their own, and the macOS main-thread trampoline moves typed
+// function pointers across threads instead of erasing and restoring them.
+const TRANSMUTE_CEILING: usize = 6;
 
 /// Whether a cfg predicate can be true with `test` disabled. Other cfg values
 /// vary across production builds, so both possibilities remain in the scan.
