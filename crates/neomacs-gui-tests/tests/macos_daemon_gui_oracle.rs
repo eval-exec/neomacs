@@ -25,15 +25,18 @@ use neomacs_gui_tests::{HangCap, MIN_NEGATIVE_SOAK, NegativeSoak};
 use neomacs_test_env::CompanionBinary;
 use std::{
     fs,
+    io::Read,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(20);
 const STATE_TIMEOUT: Duration = Duration::from_secs(20);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 static SOCKET_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -158,6 +161,113 @@ impl Drop for ShortSocketDir {
     }
 }
 
+/// RAII guard that unconditionally kills and reaps an owned child unless
+/// [`Self::finish_with_status`] confirms it has already exited.
+struct OwnedChildGuard {
+    child: Option<Child>,
+}
+
+impl OwnedChildGuard {
+    fn new(child: Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        match self.child.as_mut() {
+            Some(child) => {
+                let status = child.try_wait()?;
+                if status.is_some() {
+                    self.child = None;
+                }
+                Ok(status)
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+impl Drop for OwnedChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Run a child command with piped stdout/stderr under a bounded [`HangCap`].
+///
+/// Unlike [`Command::output`], a wedged daemon or client cannot block the test
+/// or panic cleanup indefinitely: on timeout the child is killed and reaped.
+fn run_command_bounded(
+    mut cmd: Command,
+    timeout: Duration,
+    description: &str,
+) -> Result<Output, String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("spawn {description}: {err}"))?;
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stdout_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let mut guard = OwnedChildGuard::new(child);
+    let cap = HangCap::new(timeout);
+    let status = loop {
+        if let Some(status) = guard
+            .try_wait()
+            .map_err(|err| format!("poll {description}: {err}"))?
+        {
+            break status;
+        }
+        if cap.is_expired() {
+            drop(guard);
+            let stdout = stdout_thread.join().unwrap_or_default();
+            let stderr = stderr_thread.join().unwrap_or_default();
+            return Err(format!(
+                "{description} timed out after {timeout:?}\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&stdout),
+                String::from_utf8_lossy(&stderr),
+            ));
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    };
+
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DaemonShutdownOutcome {
+    /// Observed exit status from a directly owned foreground daemon child.
+    ExitedWithCode(i32),
+    /// Double-forked background daemon is reparented to PID 1, so only process
+    /// termination (not its exit code) is observable from the test process.
+    BackgroundProcessTerminated,
+}
+
 enum OwnedDaemonBacking {
     Foreground(Child),
     Background { pid: i32 },
@@ -208,10 +318,12 @@ impl DaemonSession {
                 session
             }
             DaemonLaunchMode::Background => {
-                let output = cmd
-                    .stdin(Stdio::null())
-                    .output()
-                    .unwrap_or_else(|err| panic!("run {} --daemon: {err}", editor.label()));
+                let output = run_command_bounded(
+                    cmd,
+                    STARTUP_TIMEOUT,
+                    &format!("{} --daemon", editor.label()),
+                )
+                .unwrap_or_else(|err| panic!("{err}"));
                 assert!(
                     output.status.success(),
                     "{} --daemon failed ({}):\nstdout: {}\nstderr: {}",
@@ -267,21 +379,19 @@ impl DaemonSession {
         }
     }
 
-    fn run_client(&self, args: &[&str]) -> Output {
+    fn run_client(&self, args: &[&str]) -> Result<Output, String> {
         let mut cmd = Command::new(&self.client_bin);
         configure_clean_daemon_env(&mut cmd);
         cmd.arg("-s").arg(&self.socket).args(args);
-        cmd.output().unwrap_or_else(|err| {
-            panic!(
-                "{}: run client {:?} with args {args:?}: {err}",
-                self.editor.label(),
-                self.client_bin
-            )
-        })
+        run_command_bounded(
+            cmd,
+            CLIENT_TIMEOUT,
+            &format!("{} client {args:?}", self.editor.label()),
+        )
     }
 
     fn run_client_ok(&self, args: &[&str]) -> String {
-        let output = self.run_client(args);
+        let output = self.run_client(args).unwrap_or_else(|err| panic!("{err}"));
         assert!(
             output.status.success(),
             "{}: client {args:?} failed ({}):\nstdout: {}\nstderr: {}",
@@ -362,14 +472,16 @@ impl DaemonSession {
         snapshot
     }
 
-    fn shutdown_cleanly(mut self) -> i32 {
+    fn shutdown_cleanly(mut self) -> DaemonShutdownOutcome {
+        // Keep `self.backing` intact while waiting so a timeout panic still
+        // triggers `Drop` to kill and reap the daemon instead of leaking it.
         let _ = self.run_client(&["-e", "(kill-emacs 0)"]);
-        match std::mem::replace(&mut self.backing, OwnedDaemonBacking::Stopped) {
-            OwnedDaemonBacking::Foreground(mut child) => {
+        let outcome = match &mut self.backing {
+            OwnedDaemonBacking::Foreground(child) => {
                 let cap = HangCap::new(STATE_TIMEOUT);
                 loop {
                     if let Some(status) = child.try_wait().expect("wait for foreground daemon") {
-                        return status.code().unwrap_or(-1);
+                        break DaemonShutdownOutcome::ExitedWithCode(status.code().unwrap_or(-1));
                     }
                     assert!(
                         !cap.is_expired(),
@@ -380,6 +492,7 @@ impl DaemonSession {
                 }
             }
             OwnedDaemonBacking::Background { pid } => {
+                let pid = *pid;
                 let cap = HangCap::new(STATE_TIMEOUT);
                 while process_is_alive(pid) {
                     assert!(
@@ -389,10 +502,12 @@ impl DaemonSession {
                     );
                     std::thread::sleep(POLL_INTERVAL);
                 }
-                0
+                DaemonShutdownOutcome::BackgroundProcessTerminated
             }
-            OwnedDaemonBacking::Stopped => 0,
-        }
+            OwnedDaemonBacking::Stopped => DaemonShutdownOutcome::ExitedWithCode(0),
+        };
+        self.backing = OwnedDaemonBacking::Stopped;
+        outcome
     }
 }
 
@@ -405,7 +520,16 @@ impl Drop for DaemonSession {
             }
             OwnedDaemonBacking::Background { pid } => {
                 if process_is_alive(pid) {
-                    let _ = self.run_client(&["-e", "(kill-emacs 0)"]);
+                    // Never invoke the client socket during unwind cleanup;
+                    // signal the background daemon directly and escalate to SIGKILL.
+                    // SAFETY: `pid` is the background daemon spawned by this test.
+                    unsafe {
+                        libc::kill(pid, libc::SIGTERM);
+                    }
+                    let cap = HangCap::new(CLEANUP_TIMEOUT);
+                    while process_is_alive(pid) && !cap.is_expired() {
+                        std::thread::sleep(POLL_INTERVAL);
+                    }
                     if process_is_alive(pid) {
                         // SAFETY: `pid` is the background daemon spawned by this test.
                         unsafe {
@@ -573,10 +697,14 @@ fn observe_daemon_gui_lifecycle(
     let reopened_snapshot = session.wait_for_realized_gui_frame_snapshot("reopen");
 
     // 6. Clean daemon shutdown.
+    let expected_shutdown = match mode {
+        DaemonLaunchMode::Foreground => DaemonShutdownOutcome::ExitedWithCode(0),
+        DaemonLaunchMode::Background => DaemonShutdownOutcome::BackgroundProcessTerminated,
+    };
     assert_eq!(
         session.shutdown_cleanly(),
-        0,
-        "{}: daemon did not exit with code 0",
+        expected_shutdown,
+        "{}: unexpected daemon shutdown outcome",
         editor.label()
     );
 
