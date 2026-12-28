@@ -246,16 +246,16 @@ fn wrapped_scroll_trace(
         r#"(insert (format "L%03d " i) (make-string 180 ?x) "\n")"#
     };
     let word_wrap_val = if word_wrap { "t" } else { "nil" };
-    let (setup_motion, step_count, step_delta) = if backward {
+    let (setup_motion, step_count_expr, step_delta) = if backward {
         (
             "(goto-char (point-min)) (forward-line 30) (set-window-start nil (point) t) (forward-line 2)",
-            12,
+            "12",
             -1,
         )
     } else {
         (
             "(goto-char (point-min)) (set-window-start nil (point) t)",
-            30,
+            "(+ (window-text-height) 14)",
             1,
         )
     };
@@ -267,7 +267,7 @@ fn wrapped_scroll_trace(
       (progn
         (switch-to-buffer buffer)
         (erase-buffer)
-        (dotimes (i 60) {insert_expr})
+        (dotimes (i 80) {insert_expr})
         (setq-local truncate-lines nil)
         (setq-local word-wrap {word_wrap_val})
         (setq-local scroll-conservatively {scroll_conservatively})
@@ -275,11 +275,12 @@ fn wrapped_scroll_trace(
         (setq-local scroll-step {scroll_step})
         {setup_motion}
         (redisplay t)
-        (let (trace)
-          (dotimes (step {step_count})
-            (push (list step (point) (window-start)) trace)
+        (let ((trace (list (list 0 (point) (window-start))))
+              (steps {step_count_expr}))
+          (dotimes (step steps)
             (vertical-motion {step_delta})
-            (redisplay t))
+            (redisplay t)
+            (push (list (1+ step) (point) (window-start)) trace))
           (with-temp-file {staging:?}
             (prin1 (nreverse trace) (current-buffer)))
           (rename-file {staging:?} {path:?} t)))
@@ -290,7 +291,7 @@ fn wrapped_scroll_trace(
             scroll_margin = scroll_margin,
             scroll_step = scroll_step,
             setup_motion = setup_motion,
-            step_count = step_count,
+            step_count_expr = step_count_expr,
             step_delta = step_delta,
             staging = staging,
             path = path,
@@ -304,6 +305,21 @@ fn wrapped_scroll_trace(
     )
 }
 
+/// Extract the `window-start` values from a trace of `((STEP PT START) ...)`.
+fn trace_window_starts(trace: &str) -> Vec<i64> {
+    trace
+        .split('(')
+        .filter_map(|chunk| {
+            let fields: Vec<i64> = chunk
+                .trim_end_matches([')', ' ', '\n', '\r'])
+                .split_whitespace()
+                .filter_map(|tok| tok.parse::<i64>().ok())
+                .collect();
+            (fields.len() == 3).then(|| fields[2])
+        })
+        .collect()
+}
+
 #[test]
 fn backward_scroll_through_wrapped_lines_matches_gnu() {
     for (label, sc, sm, ss, word_wrap) in [
@@ -313,6 +329,14 @@ fn backward_scroll_through_wrapped_lines_matches_gnu() {
         ("word-wrap+margin", 10, 2, 0, true),
     ] {
         let (gnu, neo) = wrapped_scroll_trace(sc, sm, ss, word_wrap, true);
+        let starts = trace_window_starts(&gnu);
+        assert!(
+            starts
+                .first()
+                .zip(starts.last())
+                .is_some_and(|(a, b)| b < a),
+            "backward test ({label}) must actually scroll window-start backward: {gnu}"
+        );
         assert_eq!(
             neo, gnu,
             "backward wrapped-line scrolling ({label}: sc={sc}, sm={sm}, ss={ss}, word_wrap={word_wrap}) diverged from GNU"
@@ -329,6 +353,14 @@ fn forward_scroll_through_wrapped_lines_matches_gnu() {
         ("word-wrap", 10, 0, 0, true),
     ] {
         let (gnu, neo) = wrapped_scroll_trace(sc, sm, ss, word_wrap, false);
+        let starts = trace_window_starts(&gnu);
+        assert!(
+            starts
+                .first()
+                .zip(starts.last())
+                .is_some_and(|(a, b)| b > a),
+            "forward test ({label}) must actually scroll window-start forward: {gnu}"
+        );
         assert_eq!(
             neo, gnu,
             "forward wrapped-line scrolling ({label}: sc={sc}, sm={sm}, ss={ss}, word_wrap={word_wrap}) diverged from GNU"
