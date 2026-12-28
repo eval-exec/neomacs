@@ -131,6 +131,19 @@ def pool_environment(**settings: str) -> dict[str, str]:
     return environment
 
 
+@contextlib.contextmanager
+def preserved_stop_handlers():
+    """Restore this process's SIGINT and SIGTERM handlers on exit:
+    `run_owner` installs the owner's own, which only record a stop."""
+    handlers = {signum: signal.getsignal(signum)
+                for signum in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
+
+
 def fake_nextest(directory: Path, script: str, *args: str) -> list[str]:
     """The argv that runs SCRIPT as the stand-in for cargo-nextest."""
     del directory
@@ -154,6 +167,19 @@ def read_events(log: Path, deadline: float) -> list[dict]:
 
 @unittest.skipUnless(os.name == "posix", "owner uses portable Unix sockets and wait")
 class OracleZygoteOwnerTests(unittest.TestCase):
+    def setUp(self):
+        self.stop_handlers = {signum: signal.getsignal(signum)
+                              for signum in (signal.SIGINT, signal.SIGTERM)}
+
+    def tearDown(self):
+        # A test that runs the owner in this process must hand the runner its
+        # own stop handlers back, or the runner stops answering Ctrl-C.
+        changed = {signum: handler for signum, handler in self.stop_handlers.items()
+                   if signal.getsignal(signum) != handler}
+        for signum, handler in changed.items():
+            signal.signal(signum, handler)
+        self.assertEqual(changed, {}, "test left the runner's stop handlers replaced")
+
     def load_owner_module(self, name: str):
         spec = importlib.util.spec_from_file_location(name, WRAPPER)
         module = importlib.util.module_from_spec(spec)
@@ -189,7 +215,8 @@ class OracleZygoteOwnerTests(unittest.TestCase):
         made.clear()
         ready_read, ready_write = os.pipe()
         try:
-            with mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), \
+            with preserved_stop_handlers(), \
+                    mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), \
                     mock.patch.object(module.os, "setsid"), \
                     mock.patch.object(module, "detach_stdio",
                                       side_effect=OSError("no log")):
@@ -220,11 +247,10 @@ class OracleZygoteOwnerTests(unittest.TestCase):
             return owner
 
         log = io.StringIO()
-        handlers = {signum: signal.getsignal(signum)
-                    for signum in (signal.SIGINT, signal.SIGTERM)}
         ready_read, ready_write = os.pipe()
         try:
-            with mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), \
+            with preserved_stop_handlers(), \
+                    mock.patch.object(module.tempfile, "mkdtemp", recording_mkdtemp), \
                     mock.patch.object(module.os, "setsid"), \
                     mock.patch.object(module, "RunOwner", owner_interrupted_while_starting), \
                     mock.patch.object(module, "detach_stdio", return_value=log):
@@ -233,8 +259,6 @@ class OracleZygoteOwnerTests(unittest.TestCase):
                 ready_read = None
                 self.assertTrue(reply.read().startswith(b"OK "))
         finally:
-            for signum, handler in handlers.items():
-                signal.signal(signum, handler)
             if ready_read is not None:
                 os.close(ready_read)
         self.assertEqual(status, 0)
