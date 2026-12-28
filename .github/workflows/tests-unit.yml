@@ -118,7 +118,7 @@ jobs:
   # Fast hermetic unit tests for workspace crates excluded from the main
   # release-fast test archive (kept out of the archive to stay inside the
   # 16 GB link budget).  Every crate here runs without a display server or
-  # packaged runtime.
+  # packaged runtime; neomacs-perf requires the pinned GNU Emacs oracle.
   linux-tooling:
     name: support and tooling crate unit tests (linux x86_64)
     if: ${{ inputs.lane == 'linux-tooling' }}
@@ -134,7 +134,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Prepare workspace temp directory
         run: mkdir -p "$TMPDIR/nextest"
+      - name: Configure fast APT mirror
+        uses: ./.github/actions/configure-apt-mirror
       - uses: ./.github/actions/install-build-deps
+      - name: Set up GNU Emacs oracle
+        uses: ./.github/actions/setup-gnu-emacs
       - name: Set up Rust tooling
         uses: ./.github/actions/setup-rust
         with:

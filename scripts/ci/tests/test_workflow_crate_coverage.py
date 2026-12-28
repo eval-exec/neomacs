@@ -4,8 +4,11 @@ Every crate in the root Cargo.toml `[workspace].members` must be explicitly
 classified into one of Neomacs's 6 test tiers (or `build-gate.yml`), verified
 to contain zero tests, or explicitly deferred with a documented reason.
 
-This guard prevents newly added workspace crates from silently slipping into
-the workspace archive's `--exclude` list with zero CI test execution.
+For crates that run out of the shared Linux nextest archive
+(`neomacs-workspace-tests.tar.zst`), this guard also checks the archive
+producer in `.github/workflows/test-suite.yml` so adding `--exclude <crate>`
+to the archive command cannot silently drop coverage while the consumer
+selector still mentions `package(<crate>)`.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parents[3]
 WORKFLOWS_DIR = WORKSPACE / ".github/workflows"
+WORKSPACE_ARCHIVE_FILE = "neomacs-workspace-tests.tar.zst"
 
 
 class CoverageTier(enum.Enum):
@@ -36,72 +40,223 @@ class CoverageTier(enum.Enum):
     DEFERRED = "deferred"
 
 
+class ExecutionMode(enum.Enum):
+    LINUX_WORKSPACE_ARCHIVE = "linux-workspace-archive"
+    DIRECT_NEXTEST = "direct-nextest"
+    NO_TESTS = "no-tests"
+    DEFERRED = "deferred"
+
+
 @dataclasses.dataclass(frozen=True)
 class CrateCoverage:
     tier: CoverageTier
+    mode: ExecutionMode
     workflow: str | None = None
     reason: str = ""
 
     @property
     def is_tested(self) -> bool:
-        return self.tier not in (CoverageTier.NO_TESTS, CoverageTier.DEFERRED)
+        return self.mode in (
+            ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+            ExecutionMode.DIRECT_NEXTEST,
+        )
 
 
-# Exhaustive mapping from Cargo package name -> owning CI tier and workflow.
+# Exhaustive mapping from Cargo package name -> owning CI tier, execution mode,
+# and workflow.
 CRATE_COVERAGE: dict[str, CrateCoverage] = {
     # Tier 1: Unit & Contract tests (tests-unit.yml + nextest-shards.yml)
-    "neovm-core": CrateCoverage(CoverageTier.UNIT_CORE, "nextest-shards.yml"),
-    "neovm-value": CrateCoverage(CoverageTier.UNIT_CORE, "nextest-shards.yml"),
-    "neovm-edit": CrateCoverage(CoverageTier.UNIT_CORE, "nextest-shards.yml"),
-    "neovm-text": CrateCoverage(CoverageTier.UNIT_CORE, "nextest-shards.yml"),
-    "neovm-eval": CrateCoverage(CoverageTier.UNIT_CORE, "nextest-shards.yml"),
-    "neovm-display": CrateCoverage(CoverageTier.UNIT_CORE, "nextest-shards.yml"),
-    "neovm-system": CrateCoverage(CoverageTier.UNIT_CORE, "nextest-shards.yml"),
-    "neomacs-display-protocol": CrateCoverage(CoverageTier.UNIT_DISPLAY, "tests-unit.yml"),
-    "neomacs-display-runtime": CrateCoverage(CoverageTier.UNIT_DISPLAY, "tests-unit.yml"),
-    "neomacs-layout-engine": CrateCoverage(CoverageTier.UNIT_DISPLAY, "tests-unit.yml"),
-    "neomacs-renderer-wgpu": CrateCoverage(CoverageTier.UNIT_DISPLAY, "tests-unit.yml"),
-    "neomacs-atomic-publish": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neovm-display-identity": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neovm-host-abi": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-video-model": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-video": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-terminfo": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-diagnostics": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-parity-reference": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-test-fonts": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-infra": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-font-materializer": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "xtask": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs-perf": CrateCoverage(CoverageTier.UNIT_TOOLING, "tests-unit.yml"),
-    "neomacs": CrateCoverage(CoverageTier.UNIT_BIN_LIB, "test-suite.yml"),
+    "neovm-core": CrateCoverage(
+        CoverageTier.UNIT_CORE,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
+    "neovm-value": CrateCoverage(
+        CoverageTier.UNIT_CORE,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
+    "neovm-edit": CrateCoverage(
+        CoverageTier.UNIT_CORE,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
+    "neovm-text": CrateCoverage(
+        CoverageTier.UNIT_CORE,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
+    "neovm-eval": CrateCoverage(
+        CoverageTier.UNIT_CORE,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
+    "neovm-display": CrateCoverage(
+        CoverageTier.UNIT_CORE,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
+    "neovm-system": CrateCoverage(
+        CoverageTier.UNIT_CORE,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
+    "neomacs-display-protocol": CrateCoverage(
+        CoverageTier.UNIT_DISPLAY,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "tests-unit.yml",
+    ),
+    "neomacs-display-runtime": CrateCoverage(
+        CoverageTier.UNIT_DISPLAY,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "tests-unit.yml",
+    ),
+    "neomacs-layout-engine": CrateCoverage(
+        CoverageTier.UNIT_DISPLAY,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "tests-unit.yml",
+    ),
+    "neomacs-renderer-wgpu": CrateCoverage(
+        CoverageTier.UNIT_DISPLAY,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "tests-unit.yml",
+    ),
+    "neomacs-atomic-publish": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neovm-display-identity": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neovm-host-abi": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-video-model": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-video": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-terminfo": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-diagnostics": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-parity-reference": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-test-fonts": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-infra": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-font-materializer": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "xtask": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs-perf": CrateCoverage(
+        CoverageTier.UNIT_TOOLING,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-unit.yml",
+    ),
+    "neomacs": CrateCoverage(
+        CoverageTier.UNIT_BIN_LIB,
+        ExecutionMode.DIRECT_NEXTEST,
+        "test-suite.yml",
+    ),
     # Build-gate harness contract crates
-    "neomacs-test-env": CrateCoverage(CoverageTier.BUILD_GATE, "build-gate.yml"),
-    "neomacs-test-oracle": CrateCoverage(CoverageTier.BUILD_GATE, "build-gate.yml"),
+    "neomacs-test-env": CrateCoverage(
+        CoverageTier.BUILD_GATE,
+        ExecutionMode.DIRECT_NEXTEST,
+        "build-gate.yml",
+    ),
+    "neomacs-test-oracle": CrateCoverage(
+        CoverageTier.BUILD_GATE,
+        ExecutionMode.DIRECT_NEXTEST,
+        "build-gate.yml",
+    ),
     # Tier 2: CLI & Daemon integration tests
-    "neomacs-cli-tests": CrateCoverage(CoverageTier.CLI, "tests-cli.yml"),
+    "neomacs-cli-tests": CrateCoverage(
+        CoverageTier.CLI,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-cli.yml",
+    ),
     # Tier 3: GNU Emacs Oracle parity tests
-    "neovm-oracle-tests": CrateCoverage(CoverageTier.ORACLE, "nextest-shards.yml"),
+    "neovm-oracle-tests": CrateCoverage(
+        CoverageTier.ORACLE,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
     # Tier 4: TUI tests
-    "neomacs-tui-tests": CrateCoverage(CoverageTier.TUI, "nextest-shards.yml"),
+    "neomacs-tui-tests": CrateCoverage(
+        CoverageTier.TUI,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "nextest-shards.yml",
+    ),
     # Tier 5: Real GUI & WebView tests
-    "neomacs-gui-tests": CrateCoverage(CoverageTier.GUI, "tests-gui.yml"),
-    "neomacs-webview": CrateCoverage(CoverageTier.GUI, "tests-gui.yml"),
+    "neomacs-gui-tests": CrateCoverage(
+        CoverageTier.GUI,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "tests-gui.yml",
+    ),
+    "neomacs-webview": CrateCoverage(
+        CoverageTier.GUI,
+        ExecutionMode.DIRECT_NEXTEST,
+        "tests-gui.yml",
+    ),
     # Tier 6: Ecosystem tests (MELPA, Doom, future Spacemacs)
-    "neomacs-melpa-tests": CrateCoverage(CoverageTier.ECOSYSTEM, "tests-ecosystem.yml"),
-    "neomacs-melpa-test-support": CrateCoverage(CoverageTier.ECOSYSTEM, "tests-ecosystem.yml"),
+    "neomacs-melpa-tests": CrateCoverage(
+        CoverageTier.ECOSYSTEM,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "tests-ecosystem.yml",
+    ),
+    "neomacs-melpa-test-support": CrateCoverage(
+        CoverageTier.ECOSYSTEM,
+        ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+        "tests-ecosystem.yml",
+    ),
     # Verified zero-test crates (guarded below: adding any #[test] fails CI)
     "neomacs-allocator": CrateCoverage(
         CoverageTier.NO_TESTS,
+        ExecutionMode.NO_TESTS,
         reason="Allocator selection wrapper crate with no Rust unit or integration tests.",
     ),
     "neovm-gnu-ledgers": CrateCoverage(
         CoverageTier.NO_TESTS,
+        ExecutionMode.NO_TESTS,
         reason="Static GNU Emacs parity ledger data crate with no Rust tests.",
     ),
     # Explicitly deferred crates (pre-existing failures tracked outside CI reorg)
     "neovm-worker": CrateCoverage(
         CoverageTier.DEFERRED,
+        ExecutionMode.DEFERRED,
         reason=(
             "Pre-existing elisp_executor worker initialization panics "
             "(InitializationPanicked); keep out of blocking CI until fixed."
@@ -133,26 +288,226 @@ def load_workspace_packages() -> dict[str, Path]:
     return packages
 
 
+def strip_line_comment(line: str) -> str:
+    """Strip full-line and inline `# ...` comments outside quoted strings."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            continue
+        if ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx].rstrip()
+    return line
+
+
 def strip_yaml_comments(text: str) -> str:
     lines = []
     for line in text.splitlines():
-        if line.lstrip().startswith("#"):
+        stripped = strip_line_comment(line)
+        if not stripped.strip():
             continue
-        lines.append(line)
+        lines.append(stripped)
     return "\n".join(lines)
 
 
-def workflow_runs_crate(workflow_text: str, crate_name: str) -> bool:
-    """Return True if a non-comment line selects `crate_name` for nextest."""
-    active = strip_yaml_comments(workflow_text)
+def extract_nextest_run_commands(workflow_text: str) -> list[str]:
+    """Extract every `cargo nextest run ...` invocation from a workflow YAML.
+
+    Handles single-line `run: cargo nextest run ...`, YAML folded `run: >-`
+    blocks, and shell backslash-continued multiline commands inside `run: |`.
+    Non-test commands (`cargo check`, `cargo build`, `echo`, comments) are
+    excluded so only real test-execution commands count as coverage.
+    """
+    lines = workflow_text.splitlines()
+    commands: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        raw = strip_line_comment(lines[idx])
+        if "cargo nextest run" not in raw:
+            idx += 1
+            continue
+
+        start_indent = len(raw) - len(raw.lstrip())
+        start_pos = raw.index("cargo nextest run")
+        parts = [raw[start_pos:].strip()]
+
+        # Determine whether this command lives inside a YAML folded scalar
+        # (`run: >-` / `run: >`) by looking at the immediately preceding non-empty
+        # line.
+        folded = False
+        prev = idx - 1
+        while prev >= 0 and not lines[prev].strip():
+            prev -= 1
+        if prev >= 0 and re.search(r"\brun:\s*>[+-]?\s*$", strip_line_comment(lines[prev])):
+            folded = True
+
+        idx += 1
+        while idx < len(lines):
+            next_raw = strip_line_comment(lines[idx])
+            if not next_raw.strip():
+                idx += 1
+                continue
+            next_indent = len(next_raw) - len(next_raw.lstrip())
+            prev_continues = parts[-1].endswith("\\")
+            if prev_continues:
+                parts[-1] = parts[-1][:-1].rstrip()
+                parts.append(next_raw.strip())
+                idx += 1
+                continue
+            if folded and next_indent >= start_indent:
+                parts.append(next_raw.strip())
+                idx += 1
+                continue
+            break
+
+        commands.append(" ".join(parts))
+    return commands
+
+
+def workflow_runs_crate(
+    workflow_text: str, crate_name: str, mode: ExecutionMode
+) -> bool:
+    """Return True if a test-execution command selects `crate_name`."""
+    commands = extract_nextest_run_commands(workflow_text)
+    if not commands:
+        return False
+
     escaped = re.escape(crate_name)
-    # Match either nextest filter syntax `package(<crate>)` or cargo `-p <crate>`
-    # (bounded so `neomacs` does not match `neomacs-video`).
-    patterns = (
-        rf"package\({escaped}\)",
-        rf"(?:^|\s)-p\s+{escaped}(?:\s|$|\\)",
+    if mode is ExecutionMode.DIRECT_NEXTEST:
+        pkg_re = re.compile(rf"(?:^|\s)(?:-p|--package)\s+{escaped}(?:\s|$)")
+        filter_re = re.compile(rf"package\({escaped}\)")
+        return any(pkg_re.search(cmd) or filter_re.search(cmd) for cmd in commands)
+
+    if mode is ExecutionMode.LINUX_WORKSPACE_ARCHIVE:
+        has_archive_consumer = any(
+            f"--archive-file {WORKSPACE_ARCHIVE_FILE}" in cmd for cmd in commands
+        )
+        if not has_archive_consumer:
+            return False
+        active = strip_yaml_comments(workflow_text)
+        # Either directly inside `cargo nextest run ... -E 'package(<crate>)...'`
+        # or passed via `NEXTEST_FILTER` / matrix `filter:` to `cargo nextest run`.
+        filter_re = re.compile(rf"package\({escaped}\)")
+        if any(filter_re.search(cmd) for cmd in commands):
+            return True
+        if any("$NEXTEST_FILTER" in cmd or '"$NEXTEST_FILTER"' in cmd for cmd in commands):
+            return any(
+                filter_re.search(line)
+                and (
+                    "NEXTEST_FILTER" in line
+                    or re.match(r"^\s*filter:\s*", line)
+                )
+                for line in active.splitlines()
+            )
+        return False
+
+    return False
+
+
+def parse_workspace_archive_packages(
+    test_suite_text: str, workspace_packages: set[str]
+) -> tuple[set[str], set[str]]:
+    """Return (archived_packages, excluded_packages) for the Linux workspace archive.
+
+    Parses the `cargo nextest archive ... --archive-file neomacs-workspace-tests.tar.zst`
+    command inside `.github/workflows/test-suite.yml` so any crate excluded from
+    the archive is detected even when a consumer workflow still names it.
+    """
+    active = strip_yaml_comments(test_suite_text)
+    match = re.search(
+        r"cargo\s+nextest\s+archive\b(.*?--archive-file\s+"
+        + re.escape(WORKSPACE_ARCHIVE_FILE)
+        + r")",
+        active,
+        flags=re.DOTALL,
     )
-    return any(re.search(pattern, active, flags=re.MULTILINE) for pattern in patterns)
+    if not match:
+        raise ValueError(
+            f"Could not find `cargo nextest archive ... --archive-file {WORKSPACE_ARCHIVE_FILE}` "
+            "in test-suite.yml"
+        )
+    cmd = match.group(0)
+    excluded = set(re.findall(r"--exclude\s+([a-zA-Z0-9_-]+)", cmd))
+    explicit_packages = set(re.findall(r"(?:--package|-p)\s+([a-zA-Z0-9_-]+)", cmd))
+
+    if "--workspace" in cmd:
+        if explicit_packages:
+            raise ValueError(
+                "Workspace archive command mixes `--workspace` with explicit `-p/--package` flags"
+            )
+        return workspace_packages - excluded, excluded
+
+    if not explicit_packages:
+        raise ValueError(
+            "Workspace archive command selects neither `--workspace` nor any `-p/--package`"
+        )
+    return explicit_packages - excluded, excluded
+
+
+def validate_archive_coverage(
+    test_suite_text: str,
+    coverage_map: dict[str, CrateCoverage],
+    workspace_packages: set[str],
+    workflow_texts: dict[str, str],
+) -> list[str]:
+    """Return a list of coverage violations for LINUX_WORKSPACE_ARCHIVE crates."""
+    archived, excluded = parse_workspace_archive_packages(test_suite_text, workspace_packages)
+    problems: list[str] = []
+
+    stale_excludes = sorted(excluded - workspace_packages)
+    if stale_excludes:
+        problems.append(f"Archive excludes non-workspace crates: {stale_excludes}")
+
+    for crate_name, coverage in sorted(coverage_map.items()):
+        if coverage.mode is ExecutionMode.LINUX_WORKSPACE_ARCHIVE:
+            if crate_name not in archived:
+                problems.append(
+                    f"Crate {crate_name!r} is marked LINUX_WORKSPACE_ARCHIVE "
+                    f"(consumer: {coverage.workflow}) but is excluded from "
+                    f"{WORKSPACE_ARCHIVE_FILE}."
+                )
+            assert coverage.workflow is not None
+            if not workflow_runs_crate(
+                workflow_texts[coverage.workflow], crate_name, coverage.mode
+            ):
+                problems.append(
+                    f"Crate {crate_name!r} is marked LINUX_WORKSPACE_ARCHIVE, "
+                    f"but {coverage.workflow} does not execute it from {WORKSPACE_ARCHIVE_FILE}."
+                )
+        else:
+            if crate_name in archived:
+                problems.append(
+                    f"Crate {crate_name!r} is built into {WORKSPACE_ARCHIVE_FILE} "
+                    f"but classified as {coverage.mode.value}; either exclude it from "
+                    "the archive or mark it LINUX_WORKSPACE_ARCHIVE."
+                )
+
+    return problems
+
+
+_DIRECT_TEST_ATTR_RE = re.compile(
+    r"#\[\s*(?:[a-zA-Z0-9_]+::)*test(?:\s*\([^\)]*\))?\s*\]"
+)
+_CFG_ATTR_TEST_RE = re.compile(
+    r"#\[\s*cfg_attr\s*\([^]]*,\s*(?:[a-zA-Z0-9_]+::)*test(?:\s*\([^\)]*\))?\s*(?:,|\))"
+)
+
+
+def source_defines_rust_test(source: str) -> bool:
+    """Return True if Rust source contains a direct or conditional test attribute."""
+    return bool(_DIRECT_TEST_ATTR_RE.search(source) or _CFG_ATTR_TEST_RE.search(source))
 
 
 class WorkflowCrateCoverageTests(unittest.TestCase):
@@ -198,14 +553,75 @@ class WorkflowCrateCoverageTests(unittest.TestCase):
             if coverage.workflow not in cache:
                 cache[coverage.workflow] = workflow_path.read_text(encoding="utf-8")
             self.assertTrue(
-                workflow_runs_crate(cache[coverage.workflow], crate_name),
-                f"Crate {crate_name!r} is mapped to {coverage.workflow}, "
-                "but no non-comment `-p <crate>` or `package(<crate>)` selector was found there.",
+                workflow_runs_crate(cache[coverage.workflow], crate_name, coverage.mode),
+                f"Crate {crate_name!r} is mapped to {coverage.workflow} ({coverage.mode.value}), "
+                "but no test-execution command selecting it was found there.",
             )
+
+    def test_archived_crates_match_workspace_archive_producer(self) -> None:
+        workspace_packages = set(load_workspace_packages())
+        test_suite_text = (WORKFLOWS_DIR / "test-suite.yml").read_text(encoding="utf-8")
+        workflow_texts = {
+            c.workflow: (WORKFLOWS_DIR / c.workflow).read_text(encoding="utf-8")
+            for c in CRATE_COVERAGE.values()
+            if c.workflow is not None
+        }
+        problems = validate_archive_coverage(
+            test_suite_text, CRATE_COVERAGE, workspace_packages, workflow_texts
+        )
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_excluding_an_archived_crate_from_archive_fails_coverage(self) -> None:
+        workspace_packages = set(load_workspace_packages())
+        test_suite_text = (WORKFLOWS_DIR / "test-suite.yml").read_text(encoding="utf-8")
+        workflow_texts = {
+            c.workflow: (WORKFLOWS_DIR / c.workflow).read_text(encoding="utf-8")
+            for c in CRATE_COVERAGE.values()
+            if c.workflow is not None
+        }
+        mutated = test_suite_text.replace(
+            "--exclude xtask \\",
+            "--exclude xtask \\\n            --exclude neovm-value \\",
+            1,
+        )
+        self.assertNotEqual(mutated, test_suite_text)
+        problems = validate_archive_coverage(
+            mutated, CRATE_COVERAGE, workspace_packages, workflow_texts
+        )
+        self.assertTrue(
+            any("neovm-value" in problem for problem in problems),
+            f"Expected archive guard to flag excluded neovm-value, got: {problems}",
+        )
+
+    def test_build_command_and_inline_comments_do_not_count_as_test_coverage(self) -> None:
+        build_only = """
+jobs:
+  check:
+    steps:
+      - name: Check only
+        run: cargo check --locked -p neomacs --lib
+"""
+        self.assertFalse(
+            workflow_runs_crate(build_only, "neomacs", ExecutionMode.DIRECT_NEXTEST),
+            "cargo check must not satisfy test coverage",
+        )
+
+        comment_only = """
+jobs:
+  skip:
+    steps:
+      - name: Skipped
+        run: echo skip # -p neomacs
+      - name: Another nextest
+        run: cargo nextest run --locked -p neomacs-video # -p neomacs
+"""
+        self.assertFalse(
+            workflow_runs_crate(comment_only, "neomacs", ExecutionMode.DIRECT_NEXTEST),
+            "inline # comments must not satisfy test coverage",
+        )
 
     def test_no_test_crates_contain_zero_tests(self) -> None:
         workspace_packages = load_workspace_packages()
-        test_attr = re.compile(r"#\[(?:[a-zA-Z0-9_]+::)*test(?:\s*\([^\)]*\))?\]")
         for crate_name, coverage in sorted(CRATE_COVERAGE.items()):
             if coverage.tier is not CoverageTier.NO_TESTS:
                 continue
@@ -216,11 +632,22 @@ class WorkflowCrateCoverageTests(unittest.TestCase):
             )
             for rs_file in crate_dir.rglob("*.rs"):
                 content = rs_file.read_text(encoding="utf-8")
-                self.assertIsNone(
-                    test_attr.search(content),
+                self.assertFalse(
+                    source_defines_rust_test(content),
                     f"{crate_name} is marked NO_TESTS but {rs_file.relative_to(WORKSPACE)} "
-                    "defines a #[test]; move it to a tested CI tier.",
+                    "defines a Rust test attribute; move it to a tested CI tier.",
                 )
+
+    def test_conditional_cfg_attr_test_is_detected(self) -> None:
+        conditional_fixture = """
+#[cfg_attr(test, test)]
+fn conditional_test() {}
+"""
+        self.assertTrue(
+            source_defines_rust_test(conditional_fixture),
+            "#[cfg_attr(test, test)] must be detected as a test attribute",
+        )
+        self.assertFalse(source_defines_rust_test("pub fn not_a_test() {}\n"))
 
     def test_all_tier_workflows_are_called_by_test_suite_coordinator(self) -> None:
         actual_tier_workflows = {p.name for p in WORKFLOWS_DIR.glob("tests-*.yml")}

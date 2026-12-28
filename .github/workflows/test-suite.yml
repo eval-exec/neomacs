@@ -103,6 +103,7 @@ jobs:
             --exclude neomacs \
             --exclude neomacs-cli-tests \
             --exclude neomacs-allocator \
+            --exclude neomacs-atomic-publish \
             --exclude neomacs-diagnostics \
             --exclude neomacs-font-materializer \
             --exclude neomacs-infra \
@@ -115,6 +116,8 @@ jobs:
             --exclude neomacs-video \
             --exclude neomacs-video-model \
             --exclude neomacs-webview \
+            --exclude neovm-display-identity \
+            --exclude neovm-gnu-ledgers \
             --exclude neovm-host-abi \
             --exclude neovm-worker \
             --exclude xtask \
@@ -329,7 +332,7 @@ jobs:
 
   gnu-emacs-oracle-macos:
     name: GNU Emacs oracle (macos aarch64)
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","unit","oracle","gui","macos-gui"]'), github.event.inputs.suite)) }}
+    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || contains(fromJSON('["all","unit","cli","oracle","gui","macos-gui"]'), github.event.inputs.suite)) }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -421,7 +424,8 @@ jobs:
       lane: linux-standalone
 
   unit-linux-tooling:
-    if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'unit') }}
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'unit') && needs.gnu-emacs-oracle.result == 'success' }}
+    needs: [gnu-emacs-oracle]
     uses: ./.github/workflows/tests-unit.yml
     with:
       lane: linux-tooling
@@ -464,8 +468,8 @@ jobs:
   # ============================================================================
 
   cli-linux-integration:
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'cli') && needs.neomacs-test-runtime.result == 'success' }}
-    needs: [neomacs-test-runtime]
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'cli') && needs.neomacs-test-runtime.result == 'success' && needs.gnu-emacs-oracle.result == 'success' }}
+    needs: [neomacs-test-runtime, gnu-emacs-oracle]
     uses: ./.github/workflows/tests-cli.yml
     with:
       lane: linux-integration
@@ -478,8 +482,8 @@ jobs:
       lane: linux-daemon
 
   cli-macos-integration:
-    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'cli') && needs.neomacs-macos-test-build.result == 'success' }}
-    needs: [neomacs-macos-test-build]
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.suite == 'all' || github.event.inputs.suite == 'cli') && needs.neomacs-macos-test-build.result == 'success' && needs.gnu-emacs-oracle-macos.result == 'success' }}
+    needs: [neomacs-macos-test-build, gnu-emacs-oracle-macos]
     uses: ./.github/workflows/tests-cli.yml
     with:
       lane: macos-integration
@@ -578,6 +582,7 @@ jobs:
     needs:
       - unit-linux
       - unit-linux-display
+      - unit-linux-tooling
       - unit-macos
       - cli-linux-integration
       - cli-linux-daemon
@@ -599,6 +604,7 @@ jobs:
           DISPATCH_SUITE: ${{ github.event.inputs.suite }}
           R_UNIT_LINUX: ${{ needs.unit-linux.result }}
           R_UNIT_DISPLAY: ${{ needs.unit-linux-display.result }}
+          R_UNIT_TOOLING: ${{ needs.unit-linux-tooling.result }}
           R_UNIT_MACOS: ${{ needs.unit-macos.result }}
           R_CLI_LINUX_INT: ${{ needs.cli-linux-integration.result }}
           R_CLI_LINUX_DAEMON: ${{ needs.cli-linux-daemon.result }}
@@ -644,6 +650,7 @@ jobs:
           }
           check_suite "unit-linux" "${R_UNIT_LINUX}" "unit"
           check_suite "unit-linux-display" "${R_UNIT_DISPLAY}" "unit,display"
+          check_suite "unit-linux-tooling" "${R_UNIT_TOOLING}" "unit"
           check_suite "unit-macos" "${R_UNIT_MACOS}" "unit"
           check_suite "cli-linux-integration" "${R_CLI_LINUX_INT}" "cli"
           check_suite "cli-linux-daemon" "${R_CLI_LINUX_DAEMON}" "cli"

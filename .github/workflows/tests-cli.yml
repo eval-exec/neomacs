@@ -33,7 +33,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Prepare workspace temp directory
         run: mkdir -p "$TMPDIR/nextest"
+      - name: Configure fast APT mirror
+        uses: ./.github/actions/configure-apt-mirror
       - uses: ./.github/actions/install-build-deps
+      - name: Set up GNU Emacs oracle
+        uses: ./.github/actions/setup-gnu-emacs
       - name: Set up Rust tooling
         uses: ./.github/actions/setup-rust
         with:
@@ -54,7 +58,7 @@ jobs:
           test -f lisp/international/charprop.el
           test -f target/release-fast/neomacs.fresh-build-stamp
       - name: Run CLI and neomacsclient integration tests
-        run: cargo nextest run --locked -p neomacs-cli-tests --test neomacs_integration --test-threads num-cpus --no-fail-fast
+        run: cargo nextest run --locked -p neomacs-cli-tests --features release-pdump-tests --test neomacs_integration --test-threads num-cpus --no-fail-fast
 
   linux-daemon-lifecycle:
     name: daemon lifecycle (linux, matching debug runtime)
@@ -115,6 +119,8 @@ jobs:
       - name: Prepare workspace temp directory
         run: mkdir -p "$TMPDIR/nextest"
       - uses: ./.github/actions/install-build-deps
+      - name: Set up the pinned GNU Emacs oracle
+        uses: ./.github/actions/setup-gnu-emacs-macos
       - name: Set up Rust tooling
         uses: ./.github/actions/setup-rust
         with:
@@ -136,4 +142,4 @@ jobs:
           test -f lisp/international/charprop.el
           test -f target/release-fast/neomacs.fresh-build-stamp
       - name: Run CLI and neomacsclient integration tests
-        run: cargo nextest run --locked -p neomacs-cli-tests --test neomacs_integration --test-threads num-cpus --no-fail-fast
+        run: cargo nextest run --locked -p neomacs-cli-tests --features release-pdump-tests --test neomacs_integration --test-threads num-cpus --no-fail-fast
