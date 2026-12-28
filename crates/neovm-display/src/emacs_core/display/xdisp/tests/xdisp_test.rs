@@ -9089,6 +9089,52 @@ fn redisplay_start_before_point_scans_the_window_buffer_not_the_current_one() {
     );
 }
 
+#[test]
+fn redisplay_display_rows_between_bounded_does_not_count_unterminated_buffer_end_step() {
+    use neovm_edit::emacs_core::indent::DisplayRowDistance;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let window_buffer = eval.edit.buffers.create_buffer("*unterminated*");
+    eval.edit
+        .buffers
+        .get_mut(window_buffer)
+        .expect("buffer")
+        .insert("line0\nabc");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("unterminated", 80, 24, window_buffer);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+
+    let eob = CharPos0::new(9);
+    // Unterminated final row `"abc"` (`6..9`) reaches EOB on the same row: 0 rows crossed.
+    assert_eq!(
+        eval.redisplay_display_rows_between_bounded(
+            window_buffer,
+            window_id,
+            CharPos0::new(6),
+            eob,
+            1,
+        ),
+        Some(DisplayRowDistance::Within(0))
+    );
+    // From `"line0"` (`0`) to EOB (`9`) crosses exactly 1 newline row boundary.
+    assert_eq!(
+        eval.redisplay_display_rows_between_bounded(
+            window_buffer,
+            window_id,
+            CharPos0::new(0),
+            eob,
+            1,
+        ),
+        Some(DisplayRowDistance::Within(1))
+    );
+}
+
 // ---------------------------------------------------------------------------
 // FROM, X-LIMIT nil and Y-LIMIT: the three `window-text-pixel-size` rules the
 // image pass left unimplemented.

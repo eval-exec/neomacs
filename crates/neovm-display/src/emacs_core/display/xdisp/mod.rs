@@ -243,12 +243,70 @@ pub trait XdispContextExt {
         rows: i64,
     ) -> Option<CharPos0>;
 
+    fn redisplay_display_row_offset(
+        &mut self,
+        buffer_id: BufferId,
+        window_id: WindowId,
+        origin: CharPos0,
+        rows: i64,
+    ) -> Option<CharPos0>;
+
+    fn redisplay_display_rows_between_bounded(
+        &mut self,
+        buffer_id: BufferId,
+        window_id: WindowId,
+        from: CharPos0,
+        target: CharPos0,
+        limit: i64,
+    ) -> Option<neovm_edit::emacs_core::indent::DisplayRowDistance>;
+
     fn window_scroll_functions_may_run(&self, window_id: WindowId) -> bool;
 
     fn run_window_scroll_functions_for_committed_start(
         &mut self,
         window_id: WindowId,
     ) -> EvalResult;
+}
+
+/// RAII scope that temporarily makes a displayed window's buffer current for
+/// display-row motion scans (mirroring GNU `set_buffer_internal_1 (XBUFFER (w->contents))`
+/// in `redisplay_window`, `src/xdisp.c:20532-20535`) and restores the caller's
+/// current buffer on drop.
+struct DisplayMotionBufferScope<'a> {
+    eval: &'a mut neovm_eval::emacs_core::eval::Context,
+    saved_buffer_id: Option<BufferId>,
+}
+
+impl<'a> DisplayMotionBufferScope<'a> {
+    fn enter(
+        eval: &'a mut neovm_eval::emacs_core::eval::Context,
+        buffer_id: BufferId,
+    ) -> Option<Self> {
+        let saved_buffer_id = eval.edit.buffers.current_buffer_id();
+        if saved_buffer_id != Some(buffer_id)
+            && let Err(flow) = eval.set_current_buffer_unrecorded(buffer_id)
+        {
+            tracing::debug!(
+                "display-row viewport placement cannot select the window buffer: {flow:?}"
+            );
+            if let Some(saved_buffer_id) = saved_buffer_id {
+                eval.restore_current_buffer_if_live(saved_buffer_id);
+            }
+            return None;
+        }
+        Some(Self {
+            eval,
+            saved_buffer_id,
+        })
+    }
+}
+
+impl Drop for DisplayMotionBufferScope<'_> {
+    fn drop(&mut self) {
+        if let Some(saved_buffer_id) = self.saved_buffer_id {
+            self.eval.restore_current_buffer_if_live(saved_buffer_id);
+        }
+    }
 }
 
 impl XdispContextExt for neovm_eval::emacs_core::eval::Context {
@@ -261,15 +319,6 @@ impl XdispContextExt for neovm_eval::emacs_core::eval::Context {
     /// can wrap, fold, or be replaced. `None` leaves the caller's semantic
     /// viewport unchanged; a failed motion must never turn into a jump to
     /// `point-min`.
-    ///
-    /// GNU reaches `recenter:` inside `redisplay_window`, after
-    /// `set_buffer_internal_1 (XBUFFER (w->contents))` (xdisp.c:20532-20535,
-    /// emacs-31.0.90), so the iterator and every text-property probe it makes
-    /// read the window's buffer. Redisplay here is entered with whatever
-    /// buffer Lisp left current -- the active minibuffer while a completion
-    /// UI is up -- so this helper selects `buffer_id` for the scan and hands
-    /// the caller's buffer back afterwards, as `with_frame_display_context`
-    /// does for mode-line Lisp.
     fn redisplay_start_before_point_by_display_rows(
         &mut self,
         buffer_id: BufferId,
@@ -277,44 +326,77 @@ impl XdispContextExt for neovm_eval::emacs_core::eval::Context {
         point: CharPos0,
         rows: i64,
     ) -> Option<CharPos0> {
-        let point_byte = self
+        self.redisplay_display_row_offset(buffer_id, window_id, point, -rows.max(0))
+    }
+
+    /// Move forward (`rows > 0`), backward (`rows < 0`), or to the screen-line
+    /// start (`rows == 0`) from `origin` in visible display rows.
+    fn redisplay_display_row_offset(
+        &mut self,
+        buffer_id: BufferId,
+        window_id: WindowId,
+        origin: CharPos0,
+        rows: i64,
+    ) -> Option<CharPos0> {
+        let origin_byte = self
             .edit
             .buffers
             .get(buffer_id)
-            .map(|buffer| buffer.char_pos_to_emacs_byte_pos_clamped(point))?;
-        let saved_buffer_id = self.edit.buffers.current_buffer_id();
-        if saved_buffer_id != Some(buffer_id)
-            && let Err(flow) = self.set_current_buffer_unrecorded(buffer_id)
-        {
-            tracing::debug!(
-                "display-row viewport placement cannot select the window buffer: {flow:?}"
-            );
-            if let Some(saved_buffer_id) = saved_buffer_id {
-                self.restore_current_buffer_if_live(saved_buffer_id);
-            }
-            return None;
-        }
+            .map(|buffer| buffer.char_pos_to_emacs_byte_pos_clamped(origin))?;
+        let scope = DisplayMotionBufferScope::enter(self, buffer_id)?;
         let motion = neovm_edit::emacs_core::indent::scan_screen_line_motion_target(
-            self,
+            scope.eval,
             buffer_id,
-            point_byte,
+            origin_byte,
             Some(Value::make_window(window_id.0)),
-            -rows.max(0),
+            rows,
         );
-        if let Some(saved_buffer_id) = saved_buffer_id {
-            self.restore_current_buffer_if_live(saved_buffer_id);
-        }
-        let start_byte = match motion {
+        let target_byte = match motion {
             Ok(motion) => motion.target(),
             Err(flow) => {
                 tracing::debug!("display-row viewport placement failed: {flow:?}");
                 return None;
             }
         };
-        self.edit
+        scope
+            .eval
+            .edit
             .buffers
             .get(buffer_id)
-            .map(|buffer| buffer.emacs_byte_pos_to_char_pos_clamped(start_byte))
+            .map(|buffer| buffer.emacs_byte_pos_to_char_pos_clamped(target_byte))
+    }
+
+    /// Count displayed screen rows from `from` forward to `target`, bounded by
+    /// `limit` (GNU `try_scrolling` backward branch, `src/xdisp.c:19570-19580`).
+    fn redisplay_display_rows_between_bounded(
+        &mut self,
+        buffer_id: BufferId,
+        window_id: WindowId,
+        from: CharPos0,
+        target: CharPos0,
+        limit: i64,
+    ) -> Option<neovm_edit::emacs_core::indent::DisplayRowDistance> {
+        let (from_byte, target_byte) = self.edit.buffers.get(buffer_id).map(|buffer| {
+            (
+                buffer.char_pos_to_emacs_byte_pos_clamped(from),
+                buffer.char_pos_to_emacs_byte_pos_clamped(target),
+            )
+        })?;
+        let scope = DisplayMotionBufferScope::enter(self, buffer_id)?;
+        match neovm_edit::emacs_core::indent::count_screen_lines_between_bounded(
+            scope.eval,
+            buffer_id,
+            from_byte,
+            target_byte,
+            Some(Value::make_window(window_id.0)),
+            limit,
+        ) {
+            Ok(distance) => Some(distance),
+            Err(flow) => {
+                tracing::debug!("display-row distance scan failed: {flow:?}");
+                None
+            }
+        }
     }
 
     /// Whether redisplay of `window_id` can enter Lisp through

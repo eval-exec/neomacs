@@ -240,6 +240,22 @@ fn backward_step_moves_the_start_by_scroll_step_not_to_point() {
         policy.backward_scroll(3, true, 21, ScrollMargin::default()),
         0
     );
+    // With a non-zero top scroll-margin, `lines_back` is the distance from
+    // point to `scroll_margin_pos` (margin rows below old window_start), so
+    // scrolling window_start back by `step` puts point at
+    // `(step - lines_back + margin).max(margin)` (GNU src/xdisp.c:19615).
+    assert_eq!(
+        ScrollPolicy::Step { lines: 5 }.backward_scroll(3, true, 21, margin(3)),
+        5
+    );
+    assert_eq!(
+        ScrollPolicy::Step { lines: 5 }.backward_scroll(4, true, 21, margin(3)),
+        4
+    );
+    assert_eq!(
+        ScrollPolicy::Step { lines: 5 }.backward_scroll(5, true, 21, margin(3)),
+        3
+    );
 }
 
 /// The per-character searches these functions replaced, kept as the reference

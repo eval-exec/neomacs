@@ -124,6 +124,8 @@ mod issue_640_long_lines;
 // N4 (peer 6163): paired TTY drop-down menu grid.
 #[path = "issue_1057_nested_redisplay_prompt_oracle.rs"]
 mod issue_1057_nested_redisplay_prompt_oracle;
+#[path = "issue_1530_backward_scroll_invisible_oracle.rs"]
+mod issue_1530_backward_scroll_invisible_oracle;
 #[path = "issue_654_centered_cursor.rs"]
 mod issue_654_centered_cursor;
 #[path = "issue_656_kill_minibuffer.rs"]
