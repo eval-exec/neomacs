@@ -5,11 +5,13 @@
 //! representation, after the orientation stored in the file, and the file's
 //! resolution is ignored.
 
+use std::path::Path;
+
 use image::RgbaImage;
 use neomacs_display_protocol::ImageNativeExtent;
 use objc2_core_foundation::{
-    CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
-    CGSize,
+    CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint,
+    CGRect, CGSize,
 };
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
@@ -44,6 +46,15 @@ pub(crate) fn has_signature(data: &[u8]) -> bool {
 /// The size of the image as displayed, read from the file's metadata.
 pub(crate) fn extent(data: &[u8]) -> Option<ImageNativeExtent> {
     let source = image_source(data)?;
+    source_extent(&source)
+}
+
+/// The same for the file at PATH. ImageIO reads the metadata from the file
+/// without loading the pictures.
+pub(crate) fn file_extent(path: &Path) -> Option<ImageNativeExtent> {
+    let url = CFURL::from_file_path(path)?;
+    // SAFETY: no options are passed.
+    let source = unsafe { CGImageSource::with_url(&url, None) }?;
     source_extent(&source)
 }
 
@@ -114,11 +125,17 @@ fn oriented_image(
 }
 
 fn draw(image: &CGImage, extent: ImageNativeExtent) -> Option<RgbaImage> {
-    let mut pixels = RgbaImage::new(extent.width(), extent.height());
     let (width, height) = (
         usize::try_from(extent.width()).ok()?,
         usize::try_from(extent.height()).ok()?,
     );
+    // `max-image-size` may be disabled, so the size can be more than there is
+    // memory for. That must fail the image and not abort.
+    let length = width.checked_mul(height)?.checked_mul(4)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length).ok()?;
+    bytes.resize(length, 0);
+    let mut pixels = RgbaImage::from_raw(extent.width(), extent.height(), bytes)?;
     // SAFETY: Core Graphics initializes this constant before `main`.
     let color_space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
     // SAFETY: the buffer holds `height` rows of `width * 4` bytes and outlives

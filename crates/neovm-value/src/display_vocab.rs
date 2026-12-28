@@ -2126,8 +2126,8 @@ impl ImageType {
 ///
 /// GNU `lisp/image.el:image-type-file-name-regexps` has a wider domain than
 /// `image-type-available-p`: unavailable loaders such as `bmp`, `postscript`,
-/// and `heic` can still be inferred from file names for diagnostics and later
-/// availability checks.
+/// and, except on macOS, `heic` can still be inferred from file names for
+/// diagnostics and later availability checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum ImageFilenameType {

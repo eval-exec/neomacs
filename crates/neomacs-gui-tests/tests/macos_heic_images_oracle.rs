@@ -4,8 +4,10 @@
 //! `src/nsimage.m:151-204`).
 #![cfg(target_os = "macos")]
 
+use image::RgbaImage;
 use neomacs_gui_tests::{
-    GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner, TestScratchDir,
+    DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
+    ProcessGuiCommandRunner, TestScratchDir,
 };
 use std::{fs, path::Path, time::Duration};
 
@@ -116,8 +118,16 @@ fn observe(root: &Path, images: &Path, name: &str, binary: &Path) -> String {
     output
 }
 
-#[test]
 #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+fn write_images() -> TestScratchDir {
+    let images = TestScratchDir::new("macos-heic-files").expect("create owned scratch");
+    for (name, bytes) in FIXTURES {
+        fs::write(images.join(name), bytes).expect("write image");
+    }
+    images
+}
+
+#[test]
 fn macos_heic_images_match_gnu() {
     let root = neomacs_infra::workspace_root();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
@@ -125,10 +135,7 @@ fn macos_heic_images_match_gnu() {
         oracle.is_attested(),
         "set GNU_EMACS_ORACLE_BIN to the pinned macos-ns GNU Emacs 31.1 oracle"
     );
-    let images = TestScratchDir::new("macos-heic-files").expect("create owned scratch");
-    for (name, bytes) in FIXTURES {
-        fs::write(images.join(name), bytes).expect("write image");
-    }
+    let images = write_images();
     let gnu = observe(&root, &images, "macos-heic-gnu", &oracle.executable_path());
     let neo = observe(
         &root,
@@ -137,4 +144,82 @@ fn macos_heic_images_match_gnu() {
         &neomacs_test_env::neomacs_binary_path(&root),
     );
     assert_eq!(neo, gnu);
+}
+
+/// Left, top, right and bottom of the pixels near COLOR.
+fn bounds(pixels: &RgbaImage, columns: std::ops::Range<u32>, color: [u8; 3]) -> [u32; 4] {
+    let mut bounds = [u32::MAX, u32::MAX, 0, 0];
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        let near = (0..3).all(|channel| pixel[channel].abs_diff(color[channel]) <= 24);
+        if columns.contains(&x) && near {
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x + 1),
+                bounds[3].max(y + 1),
+            ];
+        }
+    }
+    bounds
+}
+
+/// `opaque.heic` is a red square to the left of a blue one. The orientation
+/// in `rotated.heic` puts its red square above the blue one.
+#[test]
+fn visited_heic_files_are_painted() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts = TestScratchDir::new("macos-heic-visit").expect("create owned scratch");
+    let images = write_images();
+    let session = DisplayHarness::for_backend(GuiBackend::Macos)
+        .start_session(&artifacts)
+        .unwrap();
+    let mut plan = GuiTestPlan::new(
+        GuiBackend::Macos,
+        &root,
+        &artifacts,
+        GuiScenario::new(
+            "heic-visit",
+            root.join("crates/neomacs-gui-tests/fixtures/heic-visit.el"),
+        ),
+    )
+    .with_program(neomacs_test_env::neomacs_binary_path(&root))
+    .with_env("NEOMACS_HEIC_DIR", images.to_string_lossy().into_owned())
+    .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000");
+    for (key, value) in session.env() {
+        plan = plan.with_env(key.clone(), value.clone());
+    }
+    let result = plan
+        .run_with(
+            &mut ProcessGuiCommandRunner,
+            GuiRunOptions::with_timeout(Duration::from_secs(30)),
+        )
+        .unwrap();
+    assert_eq!(result.status, GuiRunStatus::Passed, "{result:#?}");
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(&result.artifacts.gui_state).unwrap()).unwrap();
+    assert_eq!(
+        state["modes"],
+        serde_json::json!(["image-mode", "image-mode"])
+    );
+
+    let pixels = image::open(&result.artifacts.png).unwrap().to_rgba8();
+    let middle = pixels.width() / 2;
+    let squares = |columns: std::ops::Range<u32>| {
+        let red = bounds(&pixels, columns.clone(), [255, 0, 0]);
+        let blue = bounds(&pixels, columns, [0, 0, 255]);
+        for [left, top, right, bottom] in [red, blue] {
+            assert!(right > left && bottom > top, "a square is not painted");
+            assert!(
+                (right - left).abs_diff(bottom - top) <= 4,
+                "not a square: {left},{top} to {right},{bottom}"
+            );
+        }
+        (red, blue)
+    };
+    let (red, blue) = squares(0..middle);
+    assert_eq!(red[1], blue[1], "opaque.heic: same row");
+    assert!(red[2] <= blue[0] + 4, "opaque.heic: red is on the left");
+    let (red, blue) = squares(middle..pixels.width());
+    assert_eq!(red[0], blue[0], "rotated.heic: same column");
+    assert!(red[3] <= blue[1] + 4, "rotated.heic: red is on top");
 }

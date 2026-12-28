@@ -188,7 +188,7 @@ fn file_intrinsic_extent(path: &Path) -> Option<ImageIntrinsicExtent> {
     let reader = {
         let mut reader = reader;
         if crate::heic::has_signature(reader.fill_buf().ok()?) {
-            return crate::heic::extent(&std::fs::read(path).ok()?).map(Into::into);
+            return crate::heic::file_extent(path).map(Into::into);
         }
         reader
     };

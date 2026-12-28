@@ -49,6 +49,16 @@ fn decoded_size_is_the_probed_size() {
 }
 
 #[test]
+fn file_size_is_the_size_of_its_bytes() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/heic");
+    for (name, data) in [("opaque", OPAQUE), ("rotated", ROTATED)] {
+        let path = fixtures.join(name).with_extension("heic");
+        assert_eq!(file_extent(&path), extent(data));
+    }
+    assert_eq!(file_extent(&fixtures.join("missing.heic")), None);
+}
+
+#[test]
 fn colors_are_srgb() {
     let image = decode(OPAQUE).expect("decodes");
     assert_near(&image, (8, 16), RED);
