@@ -1005,6 +1005,7 @@ fn resolve_plan_hands_off_backward_scroll_across_invisible_fold_to_display_rows(
     let access = RustBufferAccess::new(buffer);
 
     let mut params = window_params();
+    params.wrap_mode = LineWrapMode::Truncate;
     params.buffer_begv = 0;
     params.buffer_size = text.len() as i64;
     params.scroll_conservatively = 10;
@@ -1020,9 +1021,9 @@ fn resolve_plan_hands_off_backward_scroll_across_invisible_fold_to_display_rows(
         "expected BackwardByDisplayRows across invisible fold, got {plan:?}"
     );
 
-    // Scrolling backward inside plain visible text (`point = 490`, `window_start = 500`,
-    // with `scroll_conservatively = 10` and no collapse in the probed prefix) stays on
-    // the source-line fast path.
+    // Scrolling backward inside plain visible truncated text (`point = 490`,
+    // `window_start = 500`, with `scroll_conservatively = 10` and no collapse
+    // in the probed prefix) stays on the source-line fast path.
     params.window_start = 500;
     params.point = 490;
     let plain_plan =
@@ -1044,5 +1045,83 @@ fn resolve_plan_hands_off_backward_scroll_across_invisible_fold_to_display_rows(
     assert!(
         matches!(margin_plan, WindowStartPlan::BackwardByDisplayRows(_)),
         "expected BackwardByDisplayRows for top scroll-margin across invisible fold, got {margin_plan:?}"
+    );
+}
+
+#[test]
+fn resolve_plan_hands_off_wrapped_backward_scroll_and_defers_wrapped_forward_scroll() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let line = format!("{}\n", "x".repeat(180));
+    let line_len = line.len() as i64;
+    let text = line.repeat(40);
+    {
+        let buffer = eval
+            .buffer_manager_mut()
+            .get_mut(buffer_id)
+            .expect("current buffer");
+        buffer.insert(&text);
+    }
+    let buffer = eval
+        .buffer_manager()
+        .get(buffer_id)
+        .expect("current buffer");
+    let access = RustBufferAccess::new(buffer);
+
+    let mut params = window_params();
+    params.wrap_mode = LineWrapMode::Wrap;
+    params.buffer_begv = 0;
+    params.buffer_size = text.len() as i64;
+    params.scroll_conservatively = 10;
+    params.scroll_margin = neovm_core::window::ScrollMargin::default();
+
+    // Point above window_start under Wrap must hand off to display-row motion.
+    params.window_start = line_len * 20;
+    params.point = line_len * 20 - 20;
+    let bwd_plan = BufferWindowSourceRequest::from_window_params(&params, 15).resolve_plan(&access);
+    assert!(
+        matches!(bwd_plan, WindowStartPlan::BackwardByDisplayRows(_)),
+        "expected BackwardByDisplayRows for wrapped backward scroll, got {bwd_plan:?}"
+    );
+
+    // Point within `margin` raw lines of window_start under Wrap must hand off
+    // so wrapped display rows above point are measured before deciding whether
+    // point is inside the top scroll-margin.
+    params.scroll_conservatively = 101;
+    params.scroll_margin = neovm_core::window::ScrollMargin::from_lisp_values(3, None);
+    params.window_start = line_len * 20;
+    params.point = line_len * 22;
+    let margin_plan =
+        BufferWindowSourceRequest::from_window_params(&params, 15).resolve_plan(&access);
+    assert!(
+        matches!(margin_plan, WindowStartPlan::BackwardByDisplayRows(_)),
+        "expected BackwardByDisplayRows for wrapped top scroll-margin check, got {margin_plan:?}"
+    );
+
+    // Point >= `margin` raw lines below window_start with no display collapse
+    // stays on the fast path (wrapping can only increase display rows).
+    params.point = line_len * 24;
+    let past_margin_plan =
+        BufferWindowSourceRequest::from_window_params(&params, 15).resolve_plan(&access);
+    assert_eq!(
+        past_margin_plan,
+        WindowStartPlan::Resolved(ResolvedWindowStart::from_layout_charpos(line_len * 20))
+    );
+
+    // Forward scroll past the bottom under Wrap must NOT advance by raw logical
+    // lines; it leaves window_start intact for the measured display-row retry.
+    params.scroll_conservatively = 10;
+    params.scroll_margin = neovm_core::window::ScrollMargin::default();
+    params.window_start = 0;
+    params.previous_visible_end = Some(line_len * 5);
+    params.point = line_len * 5 + 10;
+    let fwd_plan = BufferWindowSourceRequest::from_window_params(&params, 15).resolve_plan(&access);
+    assert_eq!(
+        fwd_plan,
+        WindowStartPlan::Resolved(ResolvedWindowStart::from_layout_charpos(0))
     );
 }

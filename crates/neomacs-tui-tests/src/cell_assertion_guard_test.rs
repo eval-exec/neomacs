@@ -198,13 +198,18 @@ struct CellAssertionPin {
 /// (`EventOrProcessRouting`) and the two `issue_1057_nested_redisplay_prompt_oracle.rs`
 /// prompt workflows (`BufferTextOrWorkflow`):
 /// `min_total = 1227, min_text_and_cells = 1004, text_and_face = 2, text_only = 221, blocked_chrome_divergence = 0`.
+/// After classifying the three `#1530` invisible-fold backward scroll oracles
+/// (`issue_1530_backward_scroll_invisible_oracle.rs`) and adding the two
+/// wrapped-line backward/forward display-row scroll trace oracles
+/// (`wrapped_line_recenter_oracle.rs`) as `LispOracleOrProperty`:
+/// `min_total = 1232, min_text_and_cells = 1004, text_and_face = 2, text_only = 226, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1227,
+        min_total: 1232,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 221,
+        text_only: 226,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1539,6 +1544,30 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         reason: "paired GNU/Neomacs workflow: nested y-or-n-p prompt text appears, then recovery after C-g (#1057)",
     },
     NonCellAllowance {
+        file: "tests/issue_1530_backward_scroll_invisible_oracle.rs",
+        test: "issue_1530_conservative_backward_scroll_across_invisible_folds_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp conservative backward scroll window-start trace oracle across invisible folds against GNU (#1530)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_1530_backward_scroll_invisible_oracle.rs",
+        test: "issue_1530_scroll_margin_backward_scroll_across_invisible_folds_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp scroll-margin backward scroll window-start trace oracle across invisible folds against GNU (#1530)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_1530_backward_scroll_invisible_oracle.rs",
+        test: "issue_1530_scroll_step_with_margin_across_invisible_folds_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp scroll-step backward scroll window-start trace oracle across invisible folds against GNU (#1530)",
+    },
+    NonCellAllowance {
+        file: "tests/wrapped_line_recenter_oracle.rs",
+        test: "backward_scroll_through_wrapped_lines_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp wrapped-line backward display-row scroll window-start trace oracle against GNU",
+    },
+    NonCellAllowance {
         file: "tests/wrapped_line_recenter_oracle.rs",
         test: "forward_line_through_two_row_wrapped_lines_changes_window_start_like_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
@@ -1549,6 +1578,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "forward_line_through_wrapped_lines_changes_window_start_like_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp wrapped-line recenter window-start change-count oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/wrapped_line_recenter_oracle.rs",
+        test: "forward_scroll_through_wrapped_lines_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp wrapped-line forward display-row scroll window-start trace oracle against GNU",
     },
     NonCellAllowance {
         file: "tests/wrapped_line_recenter_oracle.rs",

@@ -306,14 +306,16 @@ enum PreviousViewportPointRelation {
 /// Pre-layout viewport start resolution plan for a leaf window.
 ///
 /// Mirrors GNU `try_scrolling`'s fast-path vs display-row-iterator boundary:
-/// - `Resolved(start)`: source-line arithmetic was exact (no display-row
-///   collapse in the backward scroll / top-margin span).
+/// - `Resolved(start)`: source-line arithmetic was exact (`LineWrapMode::Truncate`
+///   with no display-row collapse in the backward scroll / top-margin span, or
+///   no backward scroll / top-margin check was needed).
 /// - `BackwardByDisplayRows(plan)`: point is above `window_start` or may lie
-///   inside the top `scroll-margin`, and the relevant buffer span contains
-///   display-row collapse (`invisible`, replacing `display`,
-///   `selective-display`), so both the `scroll-margin` / `scroll-conservatively`
-///   distance measurement and the backward `window-start` placement must use
-///   visible display rows (`src/xdisp.c:19558-19613`), not raw buffer newlines.
+///   inside the top `scroll-margin`, and either `LineWrapMode::Wrap` is active
+///   or the relevant buffer span contains display-row collapse (`invisible`,
+///   replacing `display`, `selective-display`), so both the `scroll-margin` /
+///   `scroll-conservatively` distance measurement and the backward
+///   `window-start` placement must use visible display rows
+///   (`src/xdisp.c:19579-19661`), not raw buffer newlines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WindowStartPlan {
     Resolved(ResolvedWindowStart),
@@ -321,7 +323,7 @@ pub(crate) enum WindowStartPlan {
 }
 
 /// Parameters for resolving a backward scroll or top `scroll-margin` check via
-/// visible display-row motion when display-row collapse is present.
+/// visible display-row motion when lines can wrap or collapse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BackwardDisplayScrollPlan {
     pub(crate) window_start: i64,
@@ -488,9 +490,9 @@ impl BufferWindowSourceRequest {
     }
 
     /// Resolve the pre-layout viewport start, or explicitly hand off backward
-    /// scrolling / top-margin measurement to display-row motion when the
-    /// relevant span contains display-row collapse (`invisible`, replacing
-    /// `display`, `selective-display`).
+    /// scrolling / top-margin measurement to display-row motion when lines can
+    /// wrap (`LineWrapMode::Wrap`) or the relevant span contains display-row
+    /// collapse (`invisible`, replacing `display`, `selective-display`).
     pub(crate) fn resolve_plan<B: LayoutBufferView>(
         self,
         access: &RustBufferAccess<'_, B>,
@@ -560,6 +562,13 @@ impl BufferWindowSourceRequest {
         };
 
         if self.point_charpos < window_start {
+            // Wrapped lines can split a single logical line across multiple
+            // display rows, so both distance measurement and backward placement
+            // must walk display rows rather than raw buffer newlines.
+            match self.wrap_mode {
+                crate::types::LineWrapMode::Wrap => return true,
+                crate::types::LineWrapMode::Truncate => {}
+            }
             let span_end = if margin > 0 {
                 line_start_below(window_start, margin, self.accessible_end, access)
             } else {
@@ -586,15 +595,24 @@ impl BufferWindowSourceRequest {
         let raw_within_margin =
             count_lines_bounded(window_start, self.point_charpos, margin, access).0 < margin;
         if raw_within_margin {
+            // Under `LineWrapMode::Wrap`, fewer than `margin` raw newlines can
+            // still span >= `margin` wrapped display rows (avoiding a false
+            // scroll), or require display-row backward placement if point is
+            // genuinely inside the top margin.
+            match self.wrap_mode {
+                crate::types::LineWrapMode::Wrap => return true,
+                crate::types::LineWrapMode::Truncate => {}
+            }
             let span_end = line_start_below(window_start, margin, self.accessible_end, access)
                 .max(self.point_charpos);
             return access.forward_scroll_measurement(probe_start(), span_end)
                 == ForwardScrollMeasurement::DisplayRowsRequired;
         }
 
-        // Raw newline count >= margin, which can over-count if invisible text
-        // or a replacing `display` property collapses lines between
-        // `window_start` and `point_charpos`.
+        // Raw newline count >= margin. Line wrapping only increases display
+        // rows relative to raw newlines, so only display-row collapse
+        // (`invisible`, replacing `display`, `selective-display`) can place
+        // point inside the top margin here.
         access.forward_scroll_measurement(window_start, self.point_charpos)
             == ForwardScrollMeasurement::DisplayRowsRequired
     }
@@ -1029,6 +1047,18 @@ impl BufferWindowSourceRequest {
         if self.max_rows <= 1 {
             return None;
         }
+        match self.wrap_mode {
+            // Truncated lines cannot wrap, so buffer-line arithmetic matches
+            // GNU's truncated fast path (`src/xdisp.c:21210-21221`).
+            crate::types::LineWrapMode::Truncate => {}
+            // Wrapped lines can split one logical line across multiple display
+            // rows, so both `ForwardScroll::Advance` (`line_start_below`) and
+            // `ForwardScroll::Recenter` (`line_start_above_point`) would jump
+            // full logical lines instead of display rows. Defer wrapped forward
+            // scrolling to the measured display-row retry in
+            // `display_text_window_row_lifecycle`.
+            crate::types::LineWrapMode::Wrap => return None,
+        }
 
         let bottom_row = last_usable_row(self.max_rows, self.scroll_margin);
         let (point_row, bounded) = match self.previous_viewport_point_relation() {
@@ -1081,20 +1111,9 @@ impl BufferWindowSourceRequest {
                 self.accessible_end,
                 text,
             )),
-            ForwardScroll::Recenter { lines_above_point } => match self.wrap_mode {
-                // Truncated lines cannot wrap, so buffer-line arithmetic matches
-                // GNU's truncated fast path (src/xdisp.c:21210-21221).
-                crate::types::LineWrapMode::Truncate => {
-                    Some(self.line_start_above_point(lines_above_point, text))
-                }
-                // Wrapped lines (especially 2-row wrapped lines in odd-height
-                // windows) can advance past `window_start` under buffer-line
-                // arithmetic while landing point on the very last row, hiding
-                // it from the visibility retry so every subsequent keystroke
-                // rescrolls. Leave wrapped recenters to the measured retry /
-                // `PlaceRelativeToPoint` display-motion seam.
-                crate::types::LineWrapMode::Wrap => None,
-            },
+            ForwardScroll::Recenter { lines_above_point } => {
+                Some(self.line_start_above_point(lines_above_point, text))
+            }
         }
     }
 
