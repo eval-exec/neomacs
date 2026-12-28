@@ -93,22 +93,27 @@ cargo nextest run -p neovm-oracle-tests --no-fail-fast
 cargo nextest run -p neomacs-tui-tests --no-fail-fast
 ```
 
-Plain nextest owns and waits for each editor subprocess. To share preloaded
-Base and Org-mode batch zygotes across an oracle run, use the run owner:
+On Linux and macOS, `cargo nextest run` shares preloaded Base and Org-mode
+batch zygotes across the oracle tests of one run. The `oracle-zygote-owner`
+setup script (`.config/nextest.toml`, `scripts/oracle-zygote-owner.py`) starts
+a run owner before the first oracle test and exports its socket to the tests
+as `NEOVM_ORACLE_ZYGOTE_OWNER`. No wrapper command is needed.
 
-```bash
-python3 scripts/with-oracle-zygotes.py cargo nextest run -p neovm-oracle-tests --no-fail-fast
-```
+The owner watches the cargo-nextest process (a pidfd on Linux, a kqueue
+`NOTE_EXIT` filter on macOS) and stops when it exits; it has no idle timeout.
+It starts zygotes lazily, preserves concurrent test scheduling, and terminates
+and waits for its services before it removes its private temporary directory,
+which owns the sockets, lockfiles and startup-failure markers. It creates no
+`/tmp/nvz-<uid>` cache. Each zygote's stdin is a pipe whose write end only the
+owner holds, and a zygote stops at end of file there, so no zygote outlives
+its owner, even one killed with SIGKILL.
 
-The owner starts zygotes lazily, preserves concurrent test scheduling, and
-terminates and waits for its services before returning the test status. Its
-private temporary directory owns the sockets, lockfiles and startup-failure
-markers and is removed after shutdown. It creates no `/tmp/nvz-<uid>` cache.
-Without this owner, including when `NEOVM_ORACLE_ZYGOTE=1` is set, the harness
-uses direct per-test children. An externally supplied socket is used only
-within an owned run and is never reclaimed by the harness. SIGINT and SIGTERM
-shut down the command and services; forcibly killing the owner with SIGKILL
-cannot run its cleanup path.
+Set `NEOVM_ORACLE_ZYGOTE=0` to run each oracle form in its own process.
+`NEOVM_ORACLE_ZYGOTE_OWNER_LOG=<file>` records the owner's started and
+finished events, including its counts and any cleanup errors; the owner
+stops after nextest has exited, so they do not affect the run's exit status.
+An externally supplied socket is used only within an owned run and is never
+reclaimed by the harness.
 
 The TUI harness uses `target/release-fast/neomacs` by default, regardless of the
 Cargo test profile. Set `NEOMACS_TUI_NEOMACS_BIN` to use a different binary.

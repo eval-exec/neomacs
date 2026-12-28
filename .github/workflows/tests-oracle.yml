@@ -116,7 +116,7 @@ jobs:
           NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
           NEOVM_LIBFAKETIME_SO: ${{ steps.oracle.outputs.libfaketime }}
         run: >-
-          python3 scripts/with-oracle-zygotes.py cargo nextest run
+          cargo nextest run
           --archive-file neomacs-macos-tests.tar.zst
           --extract-to "$TMPDIR/nextest"
           --workspace-remap "$GITHUB_WORKSPACE"

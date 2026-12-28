@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Own shared oracle zygotes for one command, normally cargo nextest.
+"""Own the shared oracle zygotes of one cargo-nextest run.
 
-Usage: python3 scripts/with-oracle-zygotes.py -- cargo nextest run ...
+This is a nextest setup script (`[scripts.setup.oracle-zygote-owner]` in
+.config/nextest.toml). Its parent is the cargo-nextest process. It opens an
+exit watch on that process (pidfd_open on Linux, kqueue EVFILT_PROC
+NOTE_EXIT on macOS) while nextest is blocked waiting for it, so the watch
+names that process and no other. It then starts the run owner in a child
+that leaves nextest's session and stdio, writes NEOVM_ORACLE_ZYGOTE_OWNER to
+$NEXTEST_ENV, and exits. The owner lives until cargo-nextest exits: it has
+no idle timeout, and no other process tells it to stop.
 
-The command receives NEOVM_ORACLE_ZYGOTE_OWNER, a private short Unix socket.
 Clients request lazy starts using NVZO + u32le payload size, then byte strings
 for endpoint/program/cwd, argc + arguments, and envc + key/value pairs. Byte
 strings have u32le lengths; arguments exclude program. NVZO byte 0 means an
@@ -12,21 +18,29 @@ Byte 1 is a protocol/broker error, byte 2 is a previously published service
 retiring/retired, and byte 3 is an owned child exiting before publication;
 byte 4 is an unpublished startup readiness timeout (not permanent failure);
 nonzero replies carry a UTF-8 reason and close. NVZQ uses the same header and
-one endpoint byte string; it queries the tracked generation without spawning. Environment bytes
-and argument boundaries survive
-transport unchanged, except the owner's WATCH_PID and removal of LOG_FILE.
+one endpoint byte string; it queries the tracked generation without spawning.
+Environment bytes and argument boundaries survive transport unchanged, except
+the removal of NEOMACS_LOG_FILE.
 
-All services are direct children. On command completion or a handled signal,
-this owner terminates and waits for them before removing its directory and
-exiting. No Linux subreaper or /proc lookup is required. SIGKILL, host failure,
-or interpreter abort cannot run cleanup; WATCH_PID is only a crash fallback,
-not a substitute for this owner's normal wait/cleanup contract.
+All services are direct children. Each gets a pipe on stdin whose write end
+only the owner holds: a zygote stops when it reads end of file there, so it
+cannot outlive the owner even if the owner is killed. When nextest exits, or
+on SIGTERM or SIGINT, the owner terminates and waits for every service before
+it removes its directory and exits.
+
+NEOVM_ORACLE_ZYGOTE=0 (or off, false, no) disables the pool: the script then
+exports nothing and the tests run each oracle form in its own process.
+NEOVM_ORACLE_ZYGOTE_OWNER_LOG names a file that receives the owner's JSON
+started and finished events; without it they go to /dev/null.
+NEOVM_ORACLE_ZYGOTE_OWNER_PARENT_PID is for this script's own tests: a
+parent that is not cargo-nextest vouches for itself with its PID.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import select
 import selectors
 import signal
 import socket
@@ -34,6 +48,7 @@ import stat
 import struct
 import subprocess
 import sys
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -110,10 +125,12 @@ class Client:
 
 class RunOwner:
     def __init__(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="nvo-", dir="/tmp")
+        # mkdtemp, not TemporaryDirectory: its at-exit finalizer would run in
+        # the setup script as well as in the owner.
+        self.directory = tempfile.mkdtemp(prefix="nvo-", dir="/tmp")
         # /tmp is commonly an alias for /private/tmp on macOS. Publish the
         # canonical spelling so containment checks use one native path.
-        self.root = os.path.realpath(os.fsencode(self.directory.name))
+        self.root = os.path.realpath(os.fsencode(self.directory))
         self.endpoint = os.path.join(self.root, b"owner.sock")
         self.selector = selectors.DefaultSelector()
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -137,7 +154,7 @@ class RunOwner:
         except BaseException:
             self.listener.close()
             self.selector.close()
-            self.directory.cleanup()
+            shutil.rmtree(self.directory)
             raise
 
     def close_client(self, client: Client) -> None:
@@ -259,11 +276,11 @@ class RunOwner:
                 os.unlink(endpoint)
         elif os.path.lexists(endpoint):
             raise ProtocolError("refusing an endpoint without an owned child handle")
-        environment[b"NEOMACS_ZYGOTE_WATCH_PID"] = str(os.getpid()).encode("ascii")
         environment.pop(b"NEOMACS_LOG_FILE", None)
+        # stdin is the service's lifeline: only this owner holds the write end.
         child = subprocess.Popen(
             [program, *args], cwd=cwd, env=environment,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True, umask=0o022,
         )
         self.services[endpoint] = child
@@ -276,6 +293,7 @@ class RunOwner:
         return False
 
     def record_reaped(self, child: subprocess.Popen) -> None:
+        close_lifeline(child)
         if child not in self.reaped_children:
             self.reaped_children.add(child)
             self.counts["reaped"] += 1
@@ -365,6 +383,9 @@ class RunOwner:
                 self.accept()
             else:
                 self.service_client(key.data)
+        self.tick_deadlines()
+
+    def tick_deadlines(self) -> None:
         now = time.monotonic()
         for client in list(self.clients.values()):
             if now >= client.deadline:
@@ -422,70 +443,194 @@ class RunOwner:
                 self.cleanup_errors.append(f"wait owned pid {child.pid}: {error}")
         self.services.clear()
         try:
-            self.directory.cleanup()
+            shutil.rmtree(self.directory)
         except OSError as error:
             self.cleanup_errors.append(f"remove owner directory: {error}")
 
 
-def main(argv: list[str]) -> int:
-    if argv[:1] == ["--"]:
-        argv = argv[1:]
-    if not argv:
-        print("usage: with-oracle-zygotes.py [--] COMMAND [ARG ...]", file=sys.stderr)
-        return 2
-    owner = RunOwner()
-    command = None
-    received_signal = None
-    forwarded_signal = None
-    signal_time = None
+def close_lifeline(child: subprocess.Popen) -> None:
+    """Close this owner's end of CHILD's stdin pipe; the service then stops."""
+    if child.stdin is not None and not child.stdin.closed:
+        try:
+            child.stdin.close()
+        except OSError:
+            pass
+
+
+NEXTEST_EXECUTABLE = "cargo-nextest"
+
+
+def process_name(pid: int) -> str:
+    """The name PID was executed as: /proc comm on Linux, ps comm elsewhere."""
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8") as source:
+            return source.read().strip()
+    except OSError:
+        pass
+    result = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            text=True, check=False)
+    return os.path.basename(result.stdout.strip())
+
+
+class ExitWatch:
+    """A readable descriptor that becomes ready when PID exits.
+
+    It is opened from a handle to the process, not by polling its PID: a
+    pidfd on Linux, a kqueue with EVFILT_PROC NOTE_EXIT on macOS."""
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        self._kqueue = None
+        if hasattr(os, "pidfd_open"):
+            self.fd = os.pidfd_open(pid)
+        elif hasattr(select, "kqueue"):
+            self._kqueue = select.kqueue()
+            event = select.kevent(pid, filter=select.KQ_FILTER_PROC,
+                                  flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                  fflags=select.KQ_NOTE_EXIT)
+            # Registering fails with ESRCH when PID has already exited.
+            self._kqueue.control([event], 0, 0)
+            self.fd = self._kqueue.fileno()
+        else:
+            raise OSError("no process exit watch on this platform")
+
+    def close(self) -> None:
+        if self._kqueue is not None:
+            self._kqueue.close()
+        else:
+            os.close(self.fd)
+
+
+def disabled(setting: str | None) -> bool:
+    return setting in ("0", "off", "false", "no")
+
+
+def serve(owner: RunOwner, watch: ExitWatch, log) -> None:
+    """Run OWNER until the watched nextest exits or a stop signal arrives."""
+    stop = []
 
     def request_stop(signum, _frame):
-        nonlocal received_signal
-        received_signal = signum
+        stop.append(signum)
 
-    previous = {s: signal.signal(s, request_stop) for s in (signal.SIGINT, signal.SIGTERM)}
-    result = 1
-    print("ORACLE_ZYGOTE_OWNER " + json.dumps({
-        "event": "started", "pid": os.getpid(), "socket": os.fsdecode(owner.endpoint),
-    }, sort_keys=True), file=sys.stderr, flush=True)
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, request_stop)
+    owner.selector.register(watch.fd, selectors.EVENT_READ, "nextest-exit")
+    reason = "nextest-exited"
     try:
-        environment = os.environ.copy()
-        environment["NEOVM_ORACLE_ZYGOTE_OWNER"] = os.fsdecode(owner.endpoint)
-        # Forward a signal once to the owned command. A separate session
-        # prevents a terminal/group signal from reaching nextest twice.
-        command = subprocess.Popen(argv, env=environment, start_new_session=True)
-        while command.poll() is None:
-            if received_signal is not None and forwarded_signal is None:
-                command.send_signal(received_signal)
-                forwarded_signal = received_signal
-                signal_time = time.monotonic()
-            if signal_time is not None and time.monotonic() - signal_time >= SHUTDOWN_TIMEOUT:
-                command.kill()
-                owner.cleanup_errors.append("wrapped command exceeded signal shutdown deadline")
+        while True:
+            if stop:
+                reason = f"signal {stop[0]}"
                 break
-            owner.tick()
-        result = command.wait()
-        if result < 0:
-            result = 128 - result
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"oracle zygote owner: {error}", file=sys.stderr)
-        if command is not None and command.poll() is None:
-            command.terminate()
-            try:
-                command.wait(timeout=SHUTDOWN_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                command.kill()
-                command.wait()
+            ready = owner.selector.select(0.05)
+            if any(key.data == "nextest-exit" for key, _ in ready):
+                break
+            for key, _ in ready:
+                if key.data is None:
+                    owner.accept()
+                elif key.data != "nextest-exit":
+                    owner.service_client(key.data)
+            owner.tick_deadlines()
     finally:
+        try:
+            owner.selector.unregister(watch.fd)
+        except (KeyError, ValueError, OSError):
+            pass
+        watch.close()
         owner.shutdown()
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
         print("ORACLE_ZYGOTE_OWNER " + json.dumps({
-            "event": "finished", "pid": os.getpid(), "command_rc": result,
+            "event": "finished", "pid": os.getpid(), "reason": reason,
             **owner.counts, "cleanup_errors": owner.cleanup_errors,
             "directory_removed": not os.path.lexists(owner.root),
-        }, sort_keys=True), file=sys.stderr, flush=True)
-    return result if result != 0 else (1 if owner.cleanup_errors else 0)
+        }, sort_keys=True), file=log, flush=True)
+
+
+def detach_stdio(log_path: str | None):
+    """Leave nextest's stdio, so nextest sees no leaked handle, and return the
+    event log stream."""
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    os.close(null)
+    if log_path:
+        return open(log_path, "a", encoding="utf-8")
+    return open(os.devnull, "w", encoding="utf-8")
+
+
+def main(argv: list[str]) -> int:
+    if argv:
+        print("usage: oracle-zygote-owner.py (run by nextest as a setup script)",
+              file=sys.stderr)
+        return 2
+    env_file = os.environ.get("NEXTEST_ENV")
+    if not env_file or not os.environ.get("NEXTEST_RUN_ID"):
+        print("oracle zygote owner: not run as a nextest setup script "
+              "(NEXTEST_ENV and NEXTEST_RUN_ID are unset)", file=sys.stderr)
+        return 2
+    if disabled(os.environ.get("NEOVM_ORACLE_ZYGOTE")):
+        return 0
+    nextest = os.getppid()
+    # This script's own tests stand in for nextest with a shell, which
+    # vouches for itself by PID: a process name cannot be faked portably.
+    vouched = os.environ.get("NEOVM_ORACLE_ZYGOTE_OWNER_PARENT_PID")
+    if vouched is not None:
+        if vouched != str(nextest):
+            print(f"oracle zygote owner: parent {nextest} is not the vouched "
+                  f"process {vouched}", file=sys.stderr)
+            return 2
+    else:
+        name = process_name(nextest)
+        if name != NEXTEST_EXECUTABLE:
+            print(f"oracle zygote owner: parent {nextest} is {name!r}, "
+                  f"not {NEXTEST_EXECUTABLE}", file=sys.stderr)
+            return 2
+    log_path = os.environ.get("NEOVM_ORACLE_ZYGOTE_OWNER_LOG")
+    ready_read, ready_write = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(ready_read)
+        os._exit(run_owner(nextest, ready_write, log_path))
+    os.close(ready_write)
+    reply = b""
+    while True:
+        part = os.read(ready_read, 4096)
+        if not part:
+            break
+        reply += part
+    os.close(ready_read)
+    if not reply.startswith(b"OK "):
+        os.waitpid(pid, 0)
+        print("oracle zygote owner: the owner did not start: "
+              + reply.decode("utf-8", "replace"), file=sys.stderr)
+        return 1
+    with open(env_file, "a", encoding="utf-8") as exports:
+        exports.write("NEOVM_ORACLE_ZYGOTE_OWNER=" + reply[3:].decode("utf-8") + "\n")
+    return 0
+
+
+def run_owner(nextest: int, ready_write: int, log_path: str | None) -> int:
+    """The forked owner. A kqueue does not survive fork, so the exit watch
+    and the owner's selector are made here. The setup script, and so
+    nextest, waits for READY_WRITE to close: nextest is alive while the
+    watch opens, so the watch names it and no other process."""
+    try:
+        os.setsid()
+        watch = ExitWatch(nextest)
+        owner = RunOwner()
+        log = detach_stdio(log_path)
+    except BaseException as error:
+        os.write(ready_write, f"ERR {error}".encode("utf-8", "replace"))
+        os.close(ready_write)
+        return 1
+    print("ORACLE_ZYGOTE_OWNER " + json.dumps({
+        "event": "started", "pid": os.getpid(), "nextest_pid": nextest,
+        "run_id": os.environ.get("NEXTEST_RUN_ID"),
+        "socket": os.fsdecode(owner.endpoint),
+    }, sort_keys=True), file=log, flush=True)
+    os.write(ready_write, b"OK " + owner.endpoint)
+    os.close(ready_write)
+    serve(owner, watch, log)
+    return 0 if not owner.cleanup_errors else 1
 
 
 if __name__ == "__main__":

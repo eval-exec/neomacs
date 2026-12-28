@@ -17,6 +17,11 @@
 //! and then runs `configure_gnu_startup_state` and GNU `recursive-edit` before
 //! exiting via `libc::_exit`.
 //!
+//! The server lives exactly as long as its owner.  Its stdin must be a pipe
+//! whose write end the owner holds; end of file there, SIGTERM or SIGINT
+//! stops it, kills and reaps its workers, and withdraws its socket.  It has
+//! no idle timeout and polls no PID.
+//!
 //! Works on both Linux and macOS (`#[cfg(unix)]`).
 
 use std::path::Path;
@@ -65,9 +70,7 @@ mod unix_impl {
 
     const WIRE_MAGIC: &[u8; 4] = b"NVZ2";
     const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
-    const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 15;
     const REQUEST_READ_DEADLINE: Duration = Duration::from_secs(5);
-    const POLL_TICK_MS: i32 = 250;
 
     /// POSIX signals whose `SIG_IGN` disposition is preserved across `execve()`
     /// and propagated from the calling client into each forked zygote child.
@@ -465,14 +468,90 @@ mod unix_impl {
         }
     }
 
-    fn watch_pid_alive(pid: libc::pid_t) -> bool {
-        // SAFETY: kill with signal 0 only checks process existence.
-        let rc = unsafe { libc::kill(pid, 0) };
-        if rc == 0 {
-            return true;
+    /// The zygote's tie to its owner: the read end of a pipe on stdin whose
+    /// write end the owner holds.
+    ///
+    /// The zygote never reads requests from stdin.  End of file there means
+    /// the owner is gone, whether it exited or was killed, so the zygote
+    /// shuts down as it does on SIGTERM.  The kernel closes the write end of
+    /// an owner that dies by SIGKILL too, so no zygote outlives its owner,
+    /// and nothing is polled on a timer.  Each forked worker gets
+    /// `/dev/null` on stdin instead (`run_child`).
+    struct OwnerLifeline {
+        fd: RawFd,
+    }
+
+    impl OwnerLifeline {
+        /// Stdin, which must be a pipe or a socket: a terminal or a file has
+        /// no writer whose exit the zygote could see.
+        fn from_stdin() -> Result<Self, String> {
+            let fd = libc::STDIN_FILENO;
+            // SAFETY: `stat` is plain data, and `fstat` only writes it.
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            // SAFETY: `fd` is a descriptor number and `stat` is valid storage.
+            if unsafe { libc::fstat(fd, &mut stat) } != 0 {
+                return Err(format!("cannot stat stdin: {}", io::Error::last_os_error()));
+            }
+            match stat.st_mode & libc::S_IFMT {
+                libc::S_IFIFO | libc::S_IFSOCK => Ok(Self { fd }),
+                _ => {
+                    Err("stdin must be a pipe whose write end the zygote's owner holds".to_string())
+                }
+            }
         }
-        let err = io::Error::last_os_error();
-        err.raw_os_error() != Some(libc::ESRCH)
+
+        fn pollfd(&self) -> libc::pollfd {
+            libc::pollfd {
+                fd: self.fd,
+                events: libc::POLLIN,
+                revents: 0,
+            }
+        }
+
+        /// Whether REVENTS, from polling [`Self::pollfd`], says the owner is
+        /// gone.  Stray bytes are drained and ignored.
+        fn owner_gone(&self, revents: libc::c_short) -> bool {
+            if (revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 {
+                return true;
+            }
+            if (revents & libc::POLLIN) == 0 {
+                return false;
+            }
+            let mut buf = [0u8; 64];
+            // SAFETY: `buf` is valid for `buf.len()` bytes, and POLLIN says
+            // this read does not block.
+            let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
+            n == 0
+                || (n < 0
+                    && !matches!(
+                        io::Error::last_os_error().kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ))
+        }
+    }
+
+    /// The socket file this server published, by identity, so that exiting
+    /// never unlinks a socket another server published at the same path.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    struct PublishedSocket {
+        dev: u64,
+        ino: u64,
+    }
+
+    impl PublishedSocket {
+        fn read(path: &Path) -> Option<Self> {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::symlink_metadata(path).ok().map(|meta| Self {
+                dev: meta.dev(),
+                ino: meta.ino(),
+            })
+        }
+
+        fn withdraw(self, path: &Path) {
+            if Self::read(path) == Some(self) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     /// Stop and reap each still-owned worker before the server can exit. A
@@ -716,39 +795,10 @@ mod unix_impl {
         }
     }
 
-    const MAX_SOCKET_WITHDRAW_RETRIES: u8 = 3;
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum ServerLifecycle {
-        /// Actively polling the listener and accepting new connections.
-        Accepting { withdraw_failures: u8 },
-        /// Published socket path has been removed; draining already-accepted
-        /// clients and exiting once none remain.
-        Draining,
-        /// Unlinking the socket failed persistently after bounded retries;
-        /// stop polling the listener and exit once active work finishes.
-        ExitingWithoutUnlink,
-    }
-
-    impl ServerLifecycle {
-        fn is_accepting(self) -> bool {
-            matches!(self, Self::Accepting { .. })
-        }
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum IdleShutdownDecision {
-        /// Queued work arrived or socket withdrawal failed transiently; keep looping.
-        Continue,
-        /// Socket withdrawn (or retries exhausted) with no remaining work; exit now.
-        ExitNow,
-    }
-
     fn accept_queued_clients(
         listener: &UnixListener,
         pending: &mut Vec<PendingClient>,
         ready_requests: &mut Vec<(UnixStream, ZygoteRequest)>,
-        last_activity: &mut Instant,
     ) {
         loop {
             let mut stream = match listener.accept() {
@@ -761,7 +811,6 @@ mod unix_impl {
                 continue;
             }
             let _ = stream.set_nonblocking(true);
-            *last_activity = Instant::now();
             let mut client = PendingClient::new(stream);
             match client.try_advance() {
                 ReadProgress::Incomplete => {
@@ -782,71 +831,6 @@ mod unix_impl {
                     write_response(&mut client.stream, RESP_ERROR, errno);
                 }
             }
-        }
-    }
-
-    fn try_withdraw_for_idle_shutdown(
-        socket_path: &Path,
-        listener: &UnixListener,
-        pending: &mut Vec<PendingClient>,
-        ready_requests: &mut Vec<(UnixStream, ZygoteRequest)>,
-        last_activity: &mut Instant,
-        lifecycle: &mut ServerLifecycle,
-    ) -> IdleShutdownDecision {
-        let ServerLifecycle::Accepting { withdraw_failures } = *lifecycle else {
-            return if pending.is_empty() && ready_requests.is_empty() {
-                IdleShutdownDecision::ExitNow
-            } else {
-                IdleShutdownDecision::Continue
-            };
-        };
-
-        // 1. Check for connections queued after `poll` timed out before
-        // deciding to withdraw the socket or exit.
-        accept_queued_clients(listener, pending, ready_requests, last_activity);
-        if !pending.is_empty() || !ready_requests.is_empty() {
-            return IdleShutdownDecision::Continue;
-        }
-
-        // 2. Withdraw the published socket path so no new clients can connect.
-        // Only enter `Draining` if removal succeeded or the path is already
-        // absent; otherwise report the error, keep accepting, and retry with a
-        // bounded policy.
-        match std::fs::remove_file(socket_path) {
-            Ok(()) => {
-                *lifecycle = ServerLifecycle::Draining;
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                *lifecycle = ServerLifecycle::Draining;
-            }
-            Err(err) => {
-                eprintln!(
-                    "neomacs zygote: failed to unlink {}: {err}",
-                    socket_path.display()
-                );
-                let next_failures = withdraw_failures.saturating_add(1);
-                if next_failures >= MAX_SOCKET_WITHDRAW_RETRIES {
-                    *lifecycle = ServerLifecycle::ExitingWithoutUnlink;
-                    accept_queued_clients(listener, pending, ready_requests, last_activity);
-                    return if pending.is_empty() && ready_requests.is_empty() {
-                        IdleShutdownDecision::ExitNow
-                    } else {
-                        IdleShutdownDecision::Continue
-                    };
-                }
-                *lifecycle = ServerLifecycle::Accepting {
-                    withdraw_failures: next_failures,
-                };
-                return IdleShutdownDecision::Continue;
-            }
-        }
-
-        // 3. Drain any client that connected just before unlink.
-        accept_queued_clients(listener, pending, ready_requests, last_activity);
-        if pending.is_empty() && ready_requests.is_empty() {
-            IdleShutdownDecision::ExitNow
-        } else {
-            IdleShutdownDecision::Continue
         }
     }
 
@@ -888,16 +872,10 @@ mod unix_impl {
             std::process::exit(1);
         }
 
-        let watch_pid: Option<libc::pid_t> = std::env::var("NEOMACS_ZYGOTE_WATCH_PID")
-            .ok()
-            .and_then(|v| v.parse::<libc::pid_t>().ok())
-            .filter(|&p| p > 1);
-        let idle_timeout = Duration::from_secs(
-            std::env::var("NEOMACS_ZYGOTE_IDLE_SECS")
-                .ok()
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(DEFAULT_IDLE_TIMEOUT_SECS),
-        );
+        let lifeline = OwnerLifeline::from_stdin().unwrap_or_else(|err| {
+            eprintln!("neomacs zygote: {err}");
+            std::process::exit(1);
+        });
 
         // Preactivate with `no_site_lisp = true` (matching `-Q` batch runs);
         // any child that omits `-Q`/`--no-site-lisp` or sets `EMACSLOADPATH`
@@ -980,6 +958,7 @@ mod unix_impl {
             std::process::exit(1);
         }
         let _ = listener.set_nonblocking(true);
+        let published = PublishedSocket::read(socket_path);
 
         let listener_fd = listener.as_raw_fd();
         // SAFETY: prevent children from accidentally inheriting the listener if exec occurs.
@@ -993,10 +972,6 @@ mod unix_impl {
         let mut pending: Vec<PendingClient> = Vec::new();
         let mut ready_requests: Vec<(UnixStream, ZygoteRequest)> = Vec::new();
         let mut children: HashMap<libc::pid_t, UnixStream> = HashMap::new();
-        let mut last_activity = Instant::now();
-        let mut lifecycle = ServerLifecycle::Accepting {
-            withdraw_failures: 0,
-        };
 
         loop {
             // Explicit termination cancels in-flight work. Reach the owned
@@ -1004,24 +979,16 @@ mod unix_impl {
             if SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
                 break;
             }
-            if ready_requests.is_empty()
-                && children.is_empty()
-                && pending.is_empty()
-                && !lifecycle.is_accepting()
-            {
-                break;
-            }
-
             if ready_requests.is_empty() {
-                let accepting = lifecycle.is_accepting();
-                let mut pollfds = Vec::with_capacity(2 + pending.len() + children.len());
-                if accepting {
-                    pollfds.push(libc::pollfd {
-                        fd: listener_fd,
-                        events: libc::POLLIN,
-                        revents: 0,
-                    });
-                }
+                let mut pollfds = Vec::with_capacity(3 + pending.len() + children.len());
+                let listener_idx = pollfds.len();
+                pollfds.push(libc::pollfd {
+                    fd: listener_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                });
+                let lifeline_idx = pollfds.len();
+                pollfds.push(lifeline.pollfd());
                 let sigchld_idx = pollfds.len();
                 pollfds.push(libc::pollfd {
                     fd: sigchld_r,
@@ -1046,12 +1013,24 @@ mod unix_impl {
                     });
                 }
 
+                // Every wakeup is an event: a connection, a request byte, a
+                // worker exit, a signal, the owner's exit, or the earliest
+                // pending request's read deadline.
+                let timeout_ms =
+                    pending
+                        .iter()
+                        .map(|client| client.deadline)
+                        .min()
+                        .map_or(-1, |deadline| {
+                            let wait = deadline.saturating_duration_since(Instant::now());
+                            i32::try_from(wait.as_millis().saturating_add(1)).unwrap_or(i32::MAX)
+                        });
                 // SAFETY: `pollfds` is a valid contiguous slice of `pollfd`.
                 let rc = unsafe {
                     libc::poll(
                         pollfds.as_mut_ptr(),
                         pollfds.len() as libc::nfds_t,
-                        POLL_TICK_MS,
+                        timeout_ms,
                     )
                 };
                 if rc < 0 {
@@ -1062,8 +1041,13 @@ mod unix_impl {
                     break;
                 }
 
+                // 0. The owner is gone: stop as on SIGTERM.
+                if lifeline.owner_gone(pollfds[lifeline_idx].revents) {
+                    break;
+                }
+
                 // 1. Reap exited children.
-                if (pollfds[sigchld_idx].revents & libc::POLLIN) != 0 || rc == 0 {
+                if (pollfds[sigchld_idx].revents & libc::POLLIN) != 0 {
                     drain_pipe(sigchld_r);
                     loop {
                         let mut status: libc::c_int = 0;
@@ -1072,7 +1056,6 @@ mod unix_impl {
                         if pid <= 0 {
                             break;
                         }
-                        last_activity = Instant::now();
                         if let Some(mut stream) = children.remove(&pid) {
                             if libc::WIFEXITED(status) {
                                 write_response(&mut stream, RESP_EXITED, libc::WEXITSTATUS(status));
@@ -1110,20 +1093,14 @@ mod unix_impl {
                 );
 
                 // 4. Accept newly queued connections (non-blocking) and try an immediate read.
-                if accepting && (pollfds[0].revents & libc::POLLIN) != 0 {
-                    accept_queued_clients(
-                        &listener,
-                        &mut pending,
-                        &mut ready_requests,
-                        &mut last_activity,
-                    );
+                if (pollfds[listener_idx].revents & libc::POLLIN) != 0 {
+                    accept_queued_clients(&listener, &mut pending, &mut ready_requests);
                 }
             }
 
             // 5. Fork one isolated child per completed request.
             let mut ready = std::mem::take(&mut ready_requests).into_iter();
             while let Some((mut stream, req)) = ready.next() {
-                last_activity = Instant::now();
                 assert_single_threaded_before_fork();
                 // SAFETY: parent is strictly single-threaded; child never returns here.
                 let pid = unsafe { libc::fork() };
@@ -1150,30 +1127,13 @@ mod unix_impl {
                 }
                 children.insert(pid, stream);
             }
-
-            // 6. Clean idle / watched-parent shutdown when no work is in flight.
-            if lifecycle.is_accepting() && children.is_empty() && pending.is_empty() {
-                let watch_dead = watch_pid.is_some_and(|wpid| !watch_pid_alive(wpid));
-                let idle_expired = last_activity.elapsed() >= idle_timeout;
-                if (watch_dead || idle_expired)
-                    && try_withdraw_for_idle_shutdown(
-                        socket_path,
-                        &listener,
-                        &mut pending,
-                        &mut ready_requests,
-                        &mut last_activity,
-                        &mut lifecycle,
-                    ) == IdleShutdownDecision::ExitNow
-                {
-                    break;
-                }
-            }
         }
 
-        // Reap any remaining children on signal shutdown.
+        // A signal or the owner's exit ends the server: stop and reap every
+        // worker, then withdraw the socket.
         terminate_and_reap_workers(children.keys().copied());
-        if lifecycle.is_accepting() {
-            let _ = std::fs::remove_file(socket_path);
+        if let Some(published) = published {
+            published.withdraw(socket_path);
         }
         std::mem::forget(evaluator);
         unsafe { libc::_exit(0) };
@@ -1295,136 +1255,40 @@ mod unix_impl {
             }
         }
 
-        #[test]
-        fn idle_shutdown_drains_queued_connection_instead_of_exiting() {
-            let scratch = neomacs_test_env::TestScratchDir::bounded(
-                "idle_shutdown_drains_queued_connection_instead_of_exiting",
-            )
-            .expect("create owned test scratch");
-            let dir = scratch.path().to_path_buf().join(
-                ::neomacs_test_env::RelativeTestPath::new(format!(
-                    "nvz-idle-test-{}",
-                    std::process::id()
-                ))
-                .expect("relative test fixture path"),
-            );
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            let sock = dir.join("z.sock");
+        fn pipe_pair() -> (RawFd, RawFd) {
+            let mut fds = [0 as RawFd; 2];
+            // SAFETY: `fds` is valid storage for two descriptors.
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            (fds[0], fds[1])
+        }
 
-            let listener = UnixListener::bind(&sock).expect("bind listener");
-            listener.set_nonblocking(true).unwrap();
-
-            // Queue a client in the kernel listen backlog without calling `poll`.
-            let mut client = UnixStream::connect(&sock).expect("connect queued client");
-            client.write_all(&encode_minimal_frame()).unwrap();
-
-            let mut pending = Vec::new();
-            let mut ready = Vec::new();
-            let mut last_activity = Instant::now() - Duration::from_secs(30);
-            let mut lifecycle = ServerLifecycle::Accepting {
-                withdraw_failures: 0,
-            };
-
-            // Idle shutdown must accept the queued client and stay alive rather
-            // than exiting and dropping the connection.
-            let decision = try_withdraw_for_idle_shutdown(
-                &sock,
-                &listener,
-                &mut pending,
-                &mut ready,
-                &mut last_activity,
-                &mut lifecycle,
-            );
-            assert_eq!(decision, IdleShutdownDecision::Continue);
-            assert_eq!(
-                lifecycle,
-                ServerLifecycle::Accepting {
-                    withdraw_failures: 0
-                }
-            );
-            assert_eq!(ready.len(), 1);
-            assert!(sock.exists(), "socket should stay published while active");
-
-            // Once all queued work is drained and no more clients are pending,
-            // idle shutdown withdraws the socket and transitions to Draining.
-            ready.clear();
-            drop(client);
-            let decision2 = try_withdraw_for_idle_shutdown(
-                &sock,
-                &listener,
-                &mut pending,
-                &mut ready,
-                &mut last_activity,
-                &mut lifecycle,
-            );
-            assert_eq!(decision2, IdleShutdownDecision::ExitNow);
-            assert_eq!(lifecycle, ServerLifecycle::Draining);
-            assert!(!sock.exists(), "socket should be unlinked on idle exit");
-
-            let _ = std::fs::remove_dir_all(&dir);
+        fn poll_revents(fd: RawFd) -> libc::c_short {
+            let mut pfd = OwnerLifeline { fd }.pollfd();
+            // SAFETY: one valid `pollfd`; a zero timeout never blocks.
+            assert!(unsafe { libc::poll(&mut pfd, 1, 0) } >= 0);
+            pfd.revents
         }
 
         #[test]
-        fn idle_shutdown_keeps_accepting_when_unlink_fails_until_retry_limit() {
-            let scratch = neomacs_test_env::TestScratchDir::bounded(
-                "idle_shutdown_keeps_accepting_when_unlink_fails_until_retry_",
-            )
-            .expect("create owned test scratch");
-            let dir = scratch.path().to_path_buf().join(
-                ::neomacs_test_env::RelativeTestPath::new(format!(
-                    "nvz-unlk-test-{}",
-                    std::process::id()
-                ))
-                .expect("relative test fixture path"),
+        fn owner_lifeline_ends_only_when_the_owner_closes_its_end() {
+            let (read_end, write_end) = pipe_pair();
+            let lifeline = OwnerLifeline { fd: read_end };
+            assert!(!lifeline.owner_gone(poll_revents(read_end)));
+
+            // A stray byte is drained, not taken for the owner's exit.
+            // SAFETY: `write_end` is open and the buffer is one valid byte.
+            assert_eq!(
+                unsafe { libc::write(write_end, b"x".as_ptr().cast(), 1) },
+                1
             );
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            let sock = dir.join("z.sock");
-            // Passing a directory path to `remove_file` reliably fails with EISDIR/EPERM.
-            let unremovable = dir.join("occupied-dir");
-            std::fs::create_dir_all(&unremovable).unwrap();
+            assert!(!lifeline.owner_gone(poll_revents(read_end)));
+            assert!(!lifeline.owner_gone(poll_revents(read_end)));
 
-            let listener = UnixListener::bind(&sock).expect("bind listener");
-            listener.set_nonblocking(true).unwrap();
-
-            let mut pending = Vec::new();
-            let mut ready = Vec::new();
-            let mut last_activity = Instant::now() - Duration::from_secs(30);
-            let mut lifecycle = ServerLifecycle::Accepting {
-                withdraw_failures: 0,
-            };
-
-            for expected_failures in 1..MAX_SOCKET_WITHDRAW_RETRIES {
-                let decision = try_withdraw_for_idle_shutdown(
-                    &unremovable,
-                    &listener,
-                    &mut pending,
-                    &mut ready,
-                    &mut last_activity,
-                    &mut lifecycle,
-                );
-                assert_eq!(decision, IdleShutdownDecision::Continue);
-                assert_eq!(
-                    lifecycle,
-                    ServerLifecycle::Accepting {
-                        withdraw_failures: expected_failures,
-                    }
-                );
-            }
-
-            let final_decision = try_withdraw_for_idle_shutdown(
-                &unremovable,
-                &listener,
-                &mut pending,
-                &mut ready,
-                &mut last_activity,
-                &mut lifecycle,
-            );
-            assert_eq!(final_decision, IdleShutdownDecision::ExitNow);
-            assert_eq!(lifecycle, ServerLifecycle::ExitingWithoutUnlink);
-
-            let _ = std::fs::remove_dir_all(&dir);
+            // SAFETY: closes this test's own descriptor once.
+            unsafe { libc::close(write_end) };
+            assert!(lifeline.owner_gone(poll_revents(read_end)));
+            // SAFETY: closes this test's own descriptor once.
+            unsafe { libc::close(read_end) };
         }
 
         #[test]
