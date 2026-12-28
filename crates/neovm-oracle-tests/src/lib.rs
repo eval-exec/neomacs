@@ -506,6 +506,7 @@ mod window_text_pixel_size_space_height;
 mod window_tree_generative;
 mod window_tree_primitive_semantics;
 mod window_tree_shape_semantics;
+mod window_unshow_buffer;
 mod windowp_framep_semantics;
 mod with;
 mod wrapper_hook_semantics;
