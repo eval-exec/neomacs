@@ -184,6 +184,22 @@ pub(crate) fn prepare_deliveries_for_test<Event: FileNotifyEvent>(
 /// (issue #1405).
 pub(crate) const FILE_NOTIFY_UNREAD_BACKPRESSURE_LIMIT: usize = 256;
 
+/// Preserve a non-local `FlowRef::Throw` (or `Shutdown`) over an earlier
+/// `FlowRef::Signal` when draining a batch of file-notify events whose
+/// filename conversion hooks may signal or throw.
+fn record_conversion_failure(slot: &mut Option<Flow>, error: Flow) {
+    match (slot.as_ref().map(Flow::kind), error.kind()) {
+        (None, _)
+        | (
+            Some(neovm_value::error::FlowRef::Signal(_)),
+            neovm_value::error::FlowRef::Throw(_) | neovm_value::error::FlowRef::Shutdown(_),
+        ) => {
+            *slot = Some(error);
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn drain_file_notify_events(
     ctx: &mut crate::emacs_core::eval::Context,
 ) -> Result<usize, Flow> {
@@ -202,27 +218,27 @@ pub(crate) fn drain_file_notify_events(
 
     // Decoding a name can run Lisp, which can remove a watch whose event is
     // still in this batch and so drop the registry's roots.
-    let roots = ctx.save_specpdl_roots();
-    for (_, registration) in &events {
-        ctx.push_specpdl_root(registration.callback());
-        ctx.push_specpdl_root(registration.registered_file_name());
+    {
+        let mut roots = crate::emacs_core::eval::data::file_coding::FileCodingRoots::enter(ctx);
+        for (_, registration) in &events {
+            roots.root_value(registration.callback());
+            roots.root_value(registration.registered_file_name());
+        }
+        for (event, registration) in events {
+            let raw_event = match event.into_lisp(roots.context(), registration) {
+                Ok(raw_event) => raw_event,
+                Err(error) => {
+                    record_conversion_failure(&mut failure, error);
+                    continue;
+                }
+            };
+            roots.context().queue_special_event(Value::list(vec![
+                Value::symbol("file-notify"),
+                raw_event,
+                registration.callback(),
+            ]));
+        }
     }
-    for (event, registration) in events {
-        let raw_event = match event.into_lisp(ctx, registration) {
-            Ok(raw_event) => raw_event,
-            Err(error) => {
-                failure.get_or_insert(error);
-                continue;
-            }
-        };
-        ctx.queue_special_event(Value::list(vec![
-            Value::symbol("file-notify"),
-            raw_event,
-            registration.callback(),
-        ]));
-    }
-
-    ctx.restore_specpdl_roots(roots);
 
     // Encoding allocates Lisp lists, so terminal registrations must remain in
     // the GC root registry until every final event and callback wrapper has
@@ -243,6 +259,44 @@ pub(crate) fn drain_file_notify_events(
 #[cfg(test)]
 #[path = "tests/gc_tls_ownership_test.rs"]
 mod gc_tls_ownership_tests;
+
+#[cfg(test)]
+mod conversion_failure_tests {
+    use super::record_conversion_failure;
+    use neovm_value::error::{Flow, FlowRef, signal};
+    use neovm_value::value::Value;
+
+    #[test]
+    fn throw_supersedes_earlier_signal_and_is_not_overwritten_by_later_signal() {
+        let mut slot: Option<Flow> = None;
+        record_conversion_failure(&mut slot, signal("error", vec![Value::fixnum(1)]));
+        assert!(matches!(
+            slot.as_ref().map(Flow::kind),
+            Some(FlowRef::Signal(_))
+        ));
+
+        record_conversion_failure(&mut slot, signal("error", vec![Value::fixnum(2)]));
+        match slot.as_ref().map(Flow::kind) {
+            Some(FlowRef::Signal(sig)) => assert_eq!(sig.data, vec![Value::fixnum(1)]),
+            other => panic!("expected first signal to be preserved, got {other:?}"),
+        }
+
+        record_conversion_failure(
+            &mut slot,
+            Flow::throw(Value::symbol("bail"), Value::fixnum(9)),
+        );
+        match slot.as_ref().map(Flow::kind) {
+            Some(FlowRef::Throw(thrown)) => assert_eq!(thrown.value, Value::fixnum(9)),
+            other => panic!("expected throw to supersede signal, got {other:?}"),
+        }
+
+        record_conversion_failure(&mut slot, signal("error", vec![Value::fixnum(3)]));
+        match slot.as_ref().map(Flow::kind) {
+            Some(FlowRef::Throw(thrown)) => assert_eq!(thrown.value, Value::fixnum(9)),
+            other => panic!("expected throw to remain over later signal, got {other:?}"),
+        }
+    }
+}
 
 /// Debug-only carrier TLS fingerprint for this module's classified records.
 #[cfg(debug_assertions)]

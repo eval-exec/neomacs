@@ -5473,17 +5473,14 @@ pub(crate) enum RequirePlan {
     },
 }
 
-pub(crate) fn plan_require_in_state(
-    vars: VariableView<'_>,
-    buf: Option<&neovm_edit::buffer::Buffer>,
-    features: &mut Vec<SymId>,
-    require_stack: &ConsStack<SymId>,
+pub(crate) fn plan_require_in_context(
+    eval: &mut Context,
     feature: Value,
     filename: Option<Value>,
     noerror: Option<Value>,
-    mode: neovm_value::tagged::SymbolMode,
 ) -> Result<RequirePlan, Flow> {
-    refresh_features_from_variable_in_state(vars, features, mode);
+    let mode = eval.symbol_mode();
+    eval.refresh_features_from_variable();
     // Use symbol_id to transparently handle symbol-with-pos wrappers.
     let sym_id = super::builtins::symbols::symbol_id(&feature, mode).ok_or_else(|| {
         signal(
@@ -5492,14 +5489,15 @@ pub(crate) fn plan_require_in_state(
         )
     })?;
     let name = resolve_sym(sym_id).to_owned();
-    if features.contains(&sym_id) {
+    if eval.features.contains(&sym_id) {
         return Ok(RequirePlan::Return(feature));
     }
 
     // GNU Emacs fns.c:Frequire tracks recursive requires in
     // require_nesting_list, but it does not treat an in-progress require as a
     // provided feature.  Recursive require is legitimate up to GNU's guard.
-    let nesting = require_stack
+    let nesting = eval
+        .require_stack
         .iter()
         .filter(|stacked_sym_id| **stacked_sym_id == sym_id)
         .count();
@@ -5517,45 +5515,44 @@ pub(crate) fn plan_require_in_state(
     let missing_file = super::load::MissingFilePolicy::from_noerror(
         noerror.as_ref().is_some_and(|value| value.is_truthy()),
     );
-    let filename = match filename {
-        Some(v) if v.is_nil() => name.clone(),
-        Some(v) if v.is_string() => v
-            .as_lisp_string()
-            .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
-            .unwrap_or_default(),
+    let requested = match filename {
+        Some(v) if v.is_nil() => neovm_value::heap_types::LispString::from_utf8(&name),
+        Some(v) if v.is_string() => v.as_lisp_string().expect("checked string").clone(),
         Some(other) => {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("stringp"), other],
             ));
         }
-        None => name.clone(),
+        None => neovm_value::heap_types::LispString::from_utf8(&name),
     };
-    // GNU `Frequire` loads with MUST-SUFFIX = t unless the caller passed an
-    // explicit FILENAME (src/fns.c), so a `require`d feature is never satisfied
-    // by an extensionless file — e.g. Doom's `bin/org-capture` shell script,
-    // which otherwise shadowed org's `org-capture.el` and was read as Lisp.
-    // `resolve_load_path_file_in_state` handles `~` expansion via Lisp
-    // `process-environment` and the platform home fallback (GNU `openp`).
     let requirement = super::load::LoadSuffixRequirement::for_require(filename_given);
-    let filename = neovm_value::heap_types::LispString::from_utf8(&filename);
-    match super::load::resolve_load_path_file_in_state(vars, buf, &filename, requirement)? {
-        Some(path) => Ok(RequirePlan::Load {
+
+    let mut roots = crate::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+    roots.root_value(feature);
+    roots.root_string_properties(&requested);
+    if let Some(v) = filename {
+        roots.root_value(v);
+    }
+    if let Some(v) = noerror {
+        roots.root_value(v);
+    }
+
+    match super::load::resolve_load_path_file_in_context(roots.context(), &requested, requirement)?
+    {
+        Some(resolved) => Ok(RequirePlan::Load {
             sym_id,
             name,
-            // `filename` is already GNU's requested name: the FILENAME
-            // argument when given, else the feature's symbol name.  It was
-            // being computed and then dropped.
-            requested: filename,
-            found: path.clone(),
-            path: super::load::load_path_buf(&path),
+            requested,
+            found: resolved.found,
+            path: resolved.os_path,
             missing_file,
         }),
         None => {
             if missing_file == super::load::MissingFilePolicy::ReturnNil {
                 return Ok(RequirePlan::Return(Value::NIL));
             }
-            Err(super::load::cannot_open_load_file_signal(&filename))
+            Err(super::load::cannot_open_load_file_signal(&requested))
         }
     }
 }

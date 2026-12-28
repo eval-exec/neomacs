@@ -1450,18 +1450,16 @@ fn make_temp_file_internal_impl(
         let candidate_path = lisp_file_name_to_path_buf(&candidate);
         let candidate_display = neovm_value::emacs_char::to_utf8_lossy(candidate.as_bytes());
 
-        // GNU `val = DECODE_FILE (val)` (fileio.c:809): the returned name is the
-        // *decoded* multibyte string, so a non-ASCII PREFIX round-trips back to
-        // its char form rather than leaking raw file-name bytes.
+        // GNU `Fmake_temp_file_internal` (`src/fileio.c:795-805`) creates the
+        // file/dir, closes the descriptor on unwind (never unlinks), runs
+        // `val = DECODE_FILE (val)` before writing TEXT, and returns `val`.
         #[expect(
             clippy::disallowed_methods,
             reason = "GNU make-temp-file primitive: creates the private temp file the caller named, with GNU semantics; not the artifact publication seam."
         )]
         match kind {
             TempCreateKind::Directory => match create_private_temp_dir(&candidate_path) {
-                Ok(()) => {
-                    return decode_file_name_lisp(eval, candidate.as_bytes());
-                }
+                Ok(()) => return decode_file_name_lisp(eval, candidate.as_bytes()),
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
                 Err(err) => {
                     return Err(signal_file_io_path(
@@ -1473,12 +1471,13 @@ fn make_temp_file_internal_impl(
             },
             TempCreateKind::File => match private_temp_file_open_options().open(&candidate_path) {
                 Ok(mut file) => {
+                    let decoded = decode_file_name_lisp(eval, candidate.as_bytes())?;
                     if let Some(contents) = text {
                         file.write_all(contents).map_err(|err| {
                             signal_file_io_path(err, "Writing to", &candidate_display)
                         })?;
                     }
-                    return decode_file_name_lisp(eval, candidate.as_bytes());
+                    return Ok(decoded);
                 }
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
                 Err(err) => {
@@ -5517,6 +5516,14 @@ impl<'owner> NativeFileRoots<'owner> {
 
     pub(super) fn context(&mut self) -> &mut Context {
         self.eval
+    }
+
+    pub(super) fn root_value(&mut self, value: Value) {
+        self.eval.push_specpdl_root(value);
+    }
+
+    pub(super) fn root_string_properties(&mut self, text: &LispString) {
+        root_native_string_properties(self.eval, text);
     }
 }
 

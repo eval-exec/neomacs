@@ -35,18 +35,6 @@ impl Context {
         self.interpreted_closure_filter_fn = filter_fn;
     }
 
-    /// Load a file with a typed caller policy, converting EvalError back to
-    /// Flow for use in special forms.
-    #[doc(hidden)]
-    pub(crate) fn load_file_internal_with_options(
-        &mut self,
-        path: &std::path::Path,
-        options: super::super::load::LoadOptions,
-    ) -> EvalResult {
-        super::super::load::load_file_with_options(self, path, options)
-            .map_err(neovm_value::error::flow_from_eval_error)
-    }
-
     #[doc(hidden)]
     pub fn eval_value_with_lexical_arg(
         &mut self,

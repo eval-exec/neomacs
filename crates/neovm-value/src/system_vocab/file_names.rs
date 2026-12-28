@@ -385,6 +385,39 @@ pub fn substitute_in_file_name(filename: &str) -> String {
 pub fn substitute_in_file_name_lisp(filename: &LispString) -> LispString {
     #[cfg(unix)]
     {
+        let multibyte = filename.is_multibyte();
+        let append_env = |out: &mut Vec<u8>, value: &std::ffi::OsStr| {
+            let raw = value.as_bytes();
+            if multibyte {
+                // Convert any non-UTF-8 raw OS bytes to Emacs internal multibyte
+                // byte8 sequences so the resulting multibyte LispString stays valid.
+                let mut converted = Vec::with_capacity(raw.len());
+                let mut slice = raw;
+                while !slice.is_empty() {
+                    match std::str::from_utf8(slice) {
+                        Ok(valid) => {
+                            converted.extend_from_slice(valid.as_bytes());
+                            break;
+                        }
+                        Err(err) => {
+                            let valid_len = err.valid_up_to();
+                            converted.extend_from_slice(&slice[..valid_len]);
+                            let bad = slice[valid_len];
+                            let mut buf = [0u8; crate::emacs_char::MAX_MULTIBYTE_LENGTH];
+                            let len = crate::emacs_char::char_string(
+                                crate::emacs_char::byte8_to_char(bad),
+                                &mut buf,
+                            );
+                            converted.extend_from_slice(&buf[..len]);
+                            slice = &slice[valid_len + 1..];
+                        }
+                    }
+                }
+                out.extend_from_slice(&converted);
+            } else {
+                out.extend_from_slice(raw);
+            }
+        };
         let bytes = filename.as_bytes();
         let mut out = Vec::with_capacity(bytes.len());
         let mut i = 0usize;
@@ -412,7 +445,7 @@ pub fn substitute_in_file_name_lisp(filename: &LispString) -> LispString {
                         let end = i + 2 + rel_end;
                         let var = String::from_utf8_lossy(&bytes[i + 2..end]);
                         if let Some(value) = std::env::var_os(var.as_ref()) {
-                            out.extend_from_slice(value.as_bytes());
+                            append_env(&mut out, &value);
                         } else {
                             out.extend_from_slice(&bytes[i..=end]);
                         }
@@ -429,7 +462,7 @@ pub fn substitute_in_file_name_lisp(filename: &LispString) -> LispString {
                     }
                     let var = String::from_utf8_lossy(&bytes[i + 1..end]);
                     if let Some(value) = std::env::var_os(var.as_ref()) {
-                        out.extend_from_slice(value.as_bytes());
+                        append_env(&mut out, &value);
                     } else {
                         out.extend_from_slice(&bytes[i..end]);
                     }
@@ -442,7 +475,12 @@ pub fn substitute_in_file_name_lisp(filename: &LispString) -> LispString {
             }
         }
 
-        LispString::from_unibyte(trim_embedded_absfilename_bytes(out))
+        let trimmed = trim_embedded_absfilename_bytes(out);
+        if multibyte {
+            LispString::from_emacs_bytes(trimmed)
+        } else {
+            LispString::from_unibyte(trimmed)
+        }
     }
 
     #[cfg(not(unix))]
@@ -456,6 +494,22 @@ pub fn substitute_in_file_name_lisp(filename: &LispString) -> LispString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substitute_in_file_name_lisp_preserves_multibyte_and_unibyte() {
+        let multi = LispString::from_utf8("/tmp/café.el");
+        let sub_multi = substitute_in_file_name_lisp(&multi);
+        assert!(sub_multi.is_multibyte());
+        assert_eq!(sub_multi.as_bytes(), multi.as_bytes());
+
+        #[cfg(unix)]
+        {
+            let uni = LispString::from_unibyte(vec![b'c', b'a', b'f', 0xE9]);
+            let sub_uni = substitute_in_file_name_lisp(&uni);
+            assert!(!sub_uni.is_multibyte());
+            assert_eq!(sub_uni.as_bytes(), uni.as_bytes());
+        }
+    }
 
     #[test]
     fn dostounix_lowercases_leading_drive_and_normalizes_backslashes() {

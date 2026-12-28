@@ -144,6 +144,7 @@ mod expt_sqrt_log_patterns;
 mod face_ref_semantics;
 mod field_at_pos_semantics;
 mod file;
+mod file_name_encoding;
 mod fillarray_advanced;
 mod fillarray_operations;
 mod final_gaps_strict_edge_semantics;
