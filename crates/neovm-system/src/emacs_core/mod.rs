@@ -45,6 +45,9 @@ pub mod sqlite;
 // positions; the batches stay crate-private.
 #[path = "system/stages/mod.rs"]
 pub mod stages;
+#[cfg(target_os = "macos")]
+#[path = "system/system_sleep/mod.rs"]
+pub(crate) mod system_sleep;
 #[path = "system/timefns/mod.rs"]
 pub mod timefns;
 #[path = "system/timer/mod.rs"]

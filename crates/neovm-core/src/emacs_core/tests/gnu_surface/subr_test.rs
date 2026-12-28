@@ -822,6 +822,26 @@ const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[
         },
     },
     DeclaredHere {
+        name: "ns-block-system-sleep",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:3912",
+            gnu_defsubr: "src/nsfns.m:4278",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
+        name: "ns-unblock-system-sleep",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:3960",
+            gnu_defsubr: "src/nsfns.m:4279",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
         name: "system-move-file-to-trash",
         why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
             gnu_defun: "src/nsfns.m:2574",

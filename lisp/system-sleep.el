@@ -203,7 +203,7 @@ The block is unblocked when BODY completes."
   ;; Order matters to accommodate the cases where an NS or MS-Windows
   ;; build have the dbus feature.
   (setq system-sleep--back-end
-        (cond ((featurep 'ns) 'ns)
+        (cond ((fboundp 'ns-block-system-sleep) 'ns)
               ((featurep 'w32) 'w32)
               ((and (featurep 'dbusbind)
                     (require 'dbus))

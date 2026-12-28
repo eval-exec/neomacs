@@ -1030,6 +1030,7 @@ Primitive	next-window	World	World	None	None
 Primitive	ngettext	World	World	None	None
 Primitive	nlistp	World	Scalar	None	None
 Primitive	nreverse	World	World	None	None
+Primitive	ns-block-system-sleep	World	World	None	None
 Primitive	ns-get-resource	World	World	None	None
 Primitive	ns-hide-emacs	World	World	None	None
 Primitive	ns-hide-others	World	World	None	None
@@ -1037,6 +1038,7 @@ Primitive	ns-popup-color-panel	World	World	None	None
 Primitive	ns-read-file-name	World	World	None	None
 Primitive	ns-set-resource	World	World	None	None
 Primitive	ns-show-character-palette	World	World	None	None
+Primitive	ns-unblock-system-sleep	World	World	None	None
 Primitive	ntake	World	World	None	None
 Primitive	nth	World	World	None	None
 Primitive	nthcdr	World	World	None	None

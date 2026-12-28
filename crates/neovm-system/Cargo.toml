@@ -60,7 +60,8 @@ network-interface.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # `system-move-file-to-trash` (GNU src/nsfns.m:2574).
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSDictionary", "NSFileManager"] }
+# `NSProcessInfo`: `ns-block-system-sleep` (GNU src/nsfns.m:3912).
+objc2-foundation = { workspace = true, features = ["NSDictionary", "NSFileManager", "NSProcessInfo", "NSString"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
