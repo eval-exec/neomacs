@@ -349,6 +349,21 @@ pub fn clone_window_leaf_with_independent_position_markers(
     cloned
 }
 
+/// Read a saved tree's cached start, point and old point again from its
+/// markers, which follow their buffer's edits (and keep their last position
+/// once it is killed).  A restore calls this after running Lisp that may
+/// have edited the saved buffers.
+pub fn refresh_saved_window_positions_from_markers(tree: &mut WindowTree) {
+    tree.for_each_leaf_mut(refresh_cloned_leaf_from_shared_markers);
+}
+
+/// The single-leaf counterpart of
+/// [`refresh_saved_window_positions_from_markers`], for a saved minibuffer
+/// window.
+pub fn refresh_saved_leaf_positions_from_markers(window: &mut Window) {
+    refresh_cloned_leaf_from_shared_markers(window);
+}
+
 fn refresh_cloned_leaf_from_shared_markers(window: &mut Window) {
     let Window::Leaf {
         buffer_id,

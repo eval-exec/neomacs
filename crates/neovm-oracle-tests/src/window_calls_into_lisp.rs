@@ -312,3 +312,46 @@ fn oracle_set_window_configuration_keeps_its_markers_across_a_collection_in_reco
     let expect = expect_test::expect![[r#""OK (t 7 1)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// The pre-loop tests each saved window when it reaches it: a
+/// `record-window-buffer` call that gives a later window its saved buffer
+/// back means that window is not recorded again (src/window.c:7756-7769).
+#[test]
+fn oracle_set_window_configuration_rechecks_each_window_before_recording_it() {
+    let form = r#"(let* ((a (get-buffer-create "pa")) (b (get-buffer-create "pb"))
+       (c (get-buffer-create "pc")) (w1 (selected-window)) (w2 (split-window)) cfg calls)
+  (set-window-buffer w1 a)
+  (set-window-buffer w2 b)
+  (setq cfg (current-window-configuration))
+  (set-window-buffer w1 c)
+  (set-window-buffer w2 c)
+  (advice-add 'record-window-buffer :before
+              (lambda (w &rest _)
+                (push (cond ((eq w w1) 'w1) ((eq w w2) 'w2) (t w)) calls)
+                (when (eq w w1) (set-window-buffer w2 b))))
+  (set-window-configuration cfg)
+  (nreverse calls))"#;
+    let expect = expect_test::expect![[r#""OK (w1 w2)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// Text that `record-window-buffer` inserts into a saved buffer moves the
+/// saved markers, so the restored window shows the moved positions
+/// (src/window.c:7754-7769, 7917-7926).
+#[test]
+fn oracle_set_window_configuration_follows_edits_made_by_record_window_buffer() {
+    let form = r#"(let* ((a (get-buffer-create "ea")) (b (get-buffer-create "eb"))
+       (w2 (split-window)) cfg)
+  (with-current-buffer a (insert "0123456789"))
+  (set-window-buffer w2 a)
+  (set-window-start w2 3)
+  (set-window-point w2 5)
+  (setq cfg (current-window-configuration))
+  (set-window-buffer w2 b)
+  (advice-add 'record-window-buffer :before
+              (lambda (&rest _) (with-current-buffer a (goto-char 1) (insert "XX"))))
+  (set-window-configuration cfg)
+  (list (window-start w2) (window-point w2)))"#;
+    let expect = expect_test::expect![[r#""OK (5 7)""#]];
+    assert_oracle_parity_expect(form, expect);
+}

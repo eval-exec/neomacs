@@ -632,20 +632,6 @@ fn prepare_saved_window_buffer_restoration(
     apply_saved_window_buffer_restoration(&mut snapshot.tree, &current_buffers, &mut buffer_view)
 }
 
-fn collect_leaf_buffer_ids(
-    tree: &crate::window::WindowTree,
-    buffers: &mut HashMap<
-        neovm_edit::emacs_core::display_metrics::WindowId,
-        crate::buffer::BufferId,
-    >,
-) {
-    for id in tree.leaf_ids() {
-        if let Some(crate::window::Window::Leaf { buffer_id, .. }) = tree.find(id) {
-            buffers.insert(id, *buffer_id);
-        }
-    }
-}
-
 fn merge_live_window_histories(
     tree: &mut crate::window::WindowTree,
     live_histories: &HashMap<
@@ -665,78 +651,26 @@ fn merge_live_window_histories(
 /// GNU's pre-loop in `Fset_window_configuration` (`src/window.c:7754-7769`):
 /// before it touches the tree, record the outgoing buffer of every live
 /// window that the restore gives another live, non-minibuffer buffer, by
-/// `calln (Qrecord_window_buffer, window)`.  That Lisp may change the live
-/// windows, so the restore reads them only afterwards.
+/// `calln (Qrecord_window_buffer, window)`.  GNU tests each saved window
+/// against the live session when it reaches it, so a call that changes a
+/// later window decides whether that window is recorded; the restore reads
+/// the live windows only after the loop.
 fn record_reused_window_buffers(
     eval: &mut crate::emacs_core::eval::Context,
     snapshot: &WindowConfigurationSnapshot,
 ) -> Result<(), Flow> {
-    let mut saved_buffers = HashMap::new();
-    collect_leaf_buffer_ids(&snapshot.tree, &mut saved_buffers);
-
-    let globally_selected_window = eval
-        .frame_manager()
-        .selected_frame()
-        .map(|frame| frame.selected_window);
-    let transitions = eval
-        .frame_manager()
-        .get(snapshot.frame_id)
-        .map(|frame| {
-            frame
-                .window_list()
-                .into_iter()
-                .filter_map(|window_id| {
-                    let saved_buffer_id = saved_buffers.get(&window_id).copied()?;
-                    let crate::window::Window::Leaf {
-                        buffer_id,
-                        window_start,
-                        point,
-                        ..
-                    } = frame.find_window(window_id)?
-                    else {
-                        return None;
-                    };
-                    let window_point = if globally_selected_window == Some(window_id) {
-                        eval.edit
-                            .buffers
-                            .get(*buffer_id)
-                            .map(|buffer| {
-                                LispCharPos1::from_one_based_usize(
-                                    buffer.point_char_pos().get().saturating_add(1),
-                                )
-                            })
-                            .unwrap_or(*point)
-                    } else {
-                        *point
-                    };
-                    let outgoing = OutgoingWindowBuffer {
-                        window_id,
-                        buffer_id: *buffer_id,
-                        window_start: *window_start,
-                        window_point,
-                    };
-                    if outgoing.buffer_id != saved_buffer_id
-                        && eval.edit.buffers.get(saved_buffer_id).is_some()
-                        && eval
-                            .edit
-                            .buffers
-                            .pooled_minibuffer(saved_buffer_id)
-                            .is_none()
-                    {
-                        Some(ReusedWindowHistoryTransition::RecordOutgoingBuffer {
-                            outgoing,
-                            incoming_buffer_id: saved_buffer_id,
-                        })
-                    } else {
-                        Some(ReusedWindowHistoryTransition::PreserveLiveHistory)
-                    }
-                })
-                .collect::<Vec<_>>()
+    let saved_leaves: Vec<_> = snapshot
+        .tree
+        .leaf_ids()
+        .into_iter()
+        .filter_map(|id| match snapshot.tree.find(id) {
+            Some(crate::window::Window::Leaf { buffer_id, .. }) => Some((id, *buffer_id)),
+            _ => None,
         })
-        .unwrap_or_default();
+        .collect();
 
-    for transition in transitions {
-        match transition {
+    for (window_id, saved_buffer_id) in saved_leaves {
+        match reused_window_transition(eval, snapshot.frame_id, window_id, saved_buffer_id) {
             ReusedWindowHistoryTransition::PreserveLiveHistory => {}
             ReusedWindowHistoryTransition::RecordOutgoingBuffer {
                 outgoing,
@@ -776,6 +710,62 @@ fn record_reused_window_buffers(
         }
     }
     Ok(())
+}
+
+/// What the pre-loop does for the saved WINDOW_ID, read from the live
+/// session as it stands now (`src/window.c:7762-7765`).
+fn reused_window_transition(
+    eval: &crate::emacs_core::eval::Context,
+    frame_id: neovm_value::display_vocab::FrameId,
+    window_id: neovm_edit::emacs_core::display_metrics::WindowId,
+    saved_buffer_id: crate::buffer::BufferId,
+) -> ReusedWindowHistoryTransition {
+    let Some(crate::window::Window::Leaf {
+        buffer_id,
+        window_start,
+        point,
+        ..
+    }) = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| frame.find_window(window_id))
+    else {
+        return ReusedWindowHistoryTransition::PreserveLiveHistory;
+    };
+    if *buffer_id == saved_buffer_id
+        || eval.edit.buffers.get(saved_buffer_id).is_none()
+        || eval
+            .edit
+            .buffers
+            .pooled_minibuffer(saved_buffer_id)
+            .is_some()
+    {
+        return ReusedWindowHistoryTransition::PreserveLiveHistory;
+    }
+    let globally_selected_window = eval
+        .frame_manager()
+        .selected_frame()
+        .map(|frame| frame.selected_window);
+    let window_point = if globally_selected_window == Some(window_id) {
+        eval.edit
+            .buffers
+            .get(*buffer_id)
+            .map(|buffer| {
+                LispCharPos1::from_one_based_usize(buffer.point_char_pos().get().saturating_add(1))
+            })
+            .unwrap_or(*point)
+    } else {
+        *point
+    };
+    ReusedWindowHistoryTransition::RecordOutgoingBuffer {
+        outgoing: OutgoingWindowBuffer {
+            window_id,
+            buffer_id: *buffer_id,
+            window_start: *window_start,
+            window_point,
+        },
+        incoming_buffer_id: saved_buffer_id,
+    }
 }
 
 /// A restored live window keeps its live history: the one
@@ -1436,6 +1426,14 @@ pub(crate) fn set_window_configuration_with_options(
         // (`src/window.c:7754-7769`).  Everything below reads the live
         // windows after that Lisp.
         record_reused_window_buffers(eval, &snapshot)?;
+        // That Lisp may have edited the saved buffers.  GNU's saved markers
+        // followed those edits, and so did the clone's: read them again.
+        crate::window::window_markers::refresh_saved_window_positions_from_markers(
+            &mut snapshot.tree,
+        );
+        if let Some(minibuffer) = snapshot.minibuffer_leaf.as_mut() {
+            crate::window::window_markers::refresh_saved_leaf_positions_from_markers(minibuffer);
+        }
         let live_parameters = eval
             .frame_manager()
             .get(snapshot.frame_id)
