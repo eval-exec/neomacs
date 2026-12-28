@@ -105,6 +105,29 @@ fn lf_facesize_truncation_matches_full_and_31_unit_queries() {
     index.insert(slot, &names);
     assert_eq!(index.slots(full), &[slot]);
     assert_eq!(index.slots(truncated), &[slot]);
+
+    // Two distinct names sharing the same 31-UTF-16-unit GDI `lfFaceName`
+    // prefix must produce identical results from `matches` and `slots`.
+    let name_one = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcde One";
+    let name_two = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcde Two";
+    let prefix = &name_one[..WIN32_LF_FACESIZE_MAX_UTF16];
+    let face_one = Win32FamilyNames::collect(Some(prefix), &[name_one.to_owned()], &[]);
+    let face_two = Win32FamilyNames::collect(Some(prefix), &[name_two.to_owned()], &[]);
+    let slot_one = Win32FaceSlot {
+        dw_family_index: 4,
+        dw_font_index: 0,
+    };
+    let slot_two = Win32FaceSlot {
+        dw_family_index: 5,
+        dw_font_index: 0,
+    };
+    let mut shared_prefix_index = Win32FamilyIndex::default();
+    shared_prefix_index.insert(slot_one, &face_one);
+    shared_prefix_index.insert(slot_two, &face_two);
+    assert!(face_one.matches(name_one) && face_two.matches(name_one));
+    assert_eq!(shared_prefix_index.slots(name_one), &[slot_one, slot_two]);
+    assert_eq!(shared_prefix_index.slots(name_two), &[slot_one, slot_two]);
+    assert_eq!(shared_prefix_index.slots(prefix), &[slot_one, slot_two]);
 }
 
 #[test]

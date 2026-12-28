@@ -26,6 +26,13 @@ use std::collections::HashMap;
 pub(crate) const WIN32_LF_FACESIZE_MAX_UTF16: usize = 31;
 
 /// Normalized lookup key for a Win32/GDI font family name.
+///
+/// Matches Windows GDI's `LOGFONTW.lfFaceName` equivalence: trims outer
+/// whitespace, rejects empty or vertical `@`-prefixed names, truncates to
+/// [`WIN32_LF_FACESIZE_MAX_UTF16`] UTF-16 code units (mirroring GNU
+/// `w32font.c:2208-2210`), and case-folds. Using this single canonical key in
+/// both [`Win32FamilyNames::matches`] and [`Win32FamilyIndex::slots`] keeps
+/// direct matching and indexed lookup identical by construction.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Win32FamilyKey(String);
 
@@ -35,11 +42,8 @@ impl Win32FamilyKey {
         if trimmed.is_empty() || trimmed.starts_with('@') {
             return None;
         }
-        Some(Self(trimmed.to_lowercase()))
-    }
-
-    pub(crate) fn truncated_lf_face_name(&self) -> Option<Self> {
-        truncate_utf16_prefix(&self.0, WIN32_LF_FACESIZE_MAX_UTF16).and_then(|s| Self::new(&s))
+        let gdi_name = truncate_utf16_prefix(trimmed, WIN32_LF_FACESIZE_MAX_UTF16);
+        Some(Self(gdi_name.to_lowercase()))
     }
 }
 
@@ -95,14 +99,15 @@ impl Win32FamilyNames {
         let Some(key) = Win32FamilyKey::new(trimmed) else {
             return false;
         };
-        if !self.keys.contains(&key) {
-            self.aliases.push(trimmed.to_owned());
-            self.keys.push(key.clone());
-        }
-        if let Some(truncated_key) = key.truncated_lf_face_name()
-            && !self.keys.contains(&truncated_key)
+        if !self
+            .aliases
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(trimmed))
         {
-            self.keys.push(truncated_key);
+            self.aliases.push(trimmed.to_owned());
+        }
+        if !self.keys.contains(&key) {
+            self.keys.push(key);
         }
         true
     }
@@ -111,14 +116,7 @@ impl Win32FamilyNames {
     /// (case-insensitive across all locales, honoring GDI's 31-UTF-16-unit
     /// `lfFaceName` truncation).
     pub(crate) fn matches(&self, requested: &str) -> bool {
-        let Some(key) = Win32FamilyKey::new(requested) else {
-            return false;
-        };
-        if self.keys.contains(&key) {
-            return true;
-        }
-        key.truncated_lf_face_name()
-            .is_some_and(|truncated| self.keys.contains(&truncated))
+        Win32FamilyKey::new(requested).is_some_and(|key| self.keys.contains(&key))
     }
 
     /// All distinct display-form localized Win32 aliases (e.g., for GDI
@@ -151,30 +149,24 @@ impl Win32FamilyIndex {
     }
 
     pub(crate) fn slots(&self, requested: &str) -> &[Win32FaceSlot] {
-        let Some(key) = Win32FamilyKey::new(requested) else {
-            return &[];
-        };
-        if let Some(slots) = self.by_key.get(&key) {
-            return slots.as_slice();
-        }
-        key.truncated_lf_face_name()
-            .and_then(|truncated| self.by_key.get(&truncated))
+        Win32FamilyKey::new(requested)
+            .and_then(|key| self.by_key.get(&key))
             .map_or(&[], Vec::as_slice)
     }
 }
 
 /// Return the longest valid UTF-8 prefix of `name` that fits within `max_units`
-/// UTF-16 code units, or `None` when `name` already fits.
-fn truncate_utf16_prefix(name: &str, max_units: usize) -> Option<String> {
+/// UTF-16 code units (or `name` itself when it already fits).
+fn truncate_utf16_prefix(name: &str, max_units: usize) -> &str {
     let mut units = 0usize;
     for (byte_idx, ch) in name.char_indices() {
         let next = units + ch.len_utf16();
         if next > max_units {
-            return Some(name[..byte_idx].to_owned());
+            return &name[..byte_idx];
         }
         units = next;
     }
-    None
+    name
 }
 
 #[cfg(test)]
