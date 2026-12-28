@@ -59,7 +59,7 @@ pub mod sys;
 pub use neovm_eval::emacs_core::eval::process_hooks::GreenSelectHandle;
 
 mod executable;
-pub(super) use executable::{ExecutableLookupMode, ExecutableSearch};
+pub(super) use executable::{ExecutableLookupMode, ExecutableSearch, ResolvedExecutable};
 
 pub(crate) mod pty_output;
 

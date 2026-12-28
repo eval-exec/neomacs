@@ -252,3 +252,89 @@ fn oracle_require_preserves_match_data_across_coding_hooks_and_raw_load_suffix()
         expect![[r#""OK (t t nil t nil)""#]],
     );
 }
+
+/// `call-process` and `make-process` encode both system-absolute program paths
+/// and `exec-path` search candidates through `file-name-coding-system`
+/// (`ENCODE_FILE`), matching GNU `openp` (`src/lread.c`, `src/callproc.c`,
+/// `src/process.c`).
+#[cfg(unix)]
+#[test]
+fn oracle_call_process_and_make_process_encode_executable_paths() {
+    assert_oracle_parity_expect(
+        r##"(progn
+             (defun fne-exec-pre-write (from _to)
+               (save-excursion
+                 (goto-char from)
+                 (while (search-forward "\u00e9" nil t)
+                   (replace-match "e_enc" t t)))
+               (garbage-collect)
+               nil)
+             (define-coding-system 'fne-exec-utf-8
+               "UTF-8 with custom filename rewrite and GC for executable lookup"
+               :coding-type 'utf-8
+               :mnemonic ?E
+               :pre-write-conversion 'fne-exec-pre-write)
+             (let* ((base (file-truename (make-temp-file "fne-exec-" t)))
+                    (tool (expand-file-name "caf\u00e9-tool" base)))
+               (unwind-protect
+                   (let ((file-name-coding-system 'fne-exec-utf-8)
+                         (exec-path (cons base exec-path)))
+                     (write-region "#!/bin/sh\nprintf exec-ok\n" nil tool nil 0)
+                     (set-file-modes tool #o755)
+                     (let ((disk (let ((file-name-coding-system 'binary))
+                                   (directory-files base nil "^cafe")))
+                           (abs-out (with-temp-buffer
+                                      (list (call-process tool nil t nil) (buffer-string))))
+                           (path-out (with-temp-buffer
+                                       (list (call-process "caf\u00e9-tool" nil t nil) (buffer-string))))
+                           (async-out (let* ((buf (generate-new-buffer " *fne-async*"))
+                                             (proc (make-process :name "fne-exec"
+                                                                 :buffer buf
+                                                                 :connection-type 'pipe
+                                                                 :sentinel #'ignore
+                                                                 :command (list "caf\u00e9-tool"))))
+                                        (while (process-live-p proc)
+                                          (accept-process-output proc 0.1))
+                                        (prog1 (with-current-buffer buf (buffer-string))
+                                          (kill-buffer buf)))))
+                       (list disk abs-out path-out async-out)))
+                 (delete-directory base t))))"##,
+        expect![[r#""OK ((\"cafe_enc-tool\") (0 \"exec-ok\") (0 \"exec-ok\") \"exec-ok\")""#]],
+    );
+}
+
+/// On Linux filesystems supporting arbitrary non-UTF-8 byte names, both
+/// `call-process` and `make-process` find and execute programs stored under
+/// `iso-8859-1` `file-name-coding-system`.
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_call_process_and_make_process_encode_executable_paths_iso_8859_1() {
+    assert_oracle_parity_expect(
+        r##"(let* ((base (file-truename (make-temp-file "fne-exec-iso-" t)))
+                  (tool (expand-file-name "caf\u00e9-tool" base)))
+             (unwind-protect
+                 (let ((file-name-coding-system 'iso-8859-1)
+                       (exec-path (cons base exec-path)))
+                   (write-region "#!/bin/sh\nprintf iso-ok\n" nil tool nil 0)
+                   (set-file-modes tool #o755)
+                   (let ((disk (let ((file-name-coding-system 'binary))
+                                 (directory-files base nil "^caf")))
+                         (abs-out (with-temp-buffer
+                                    (list (call-process tool nil t nil) (buffer-string))))
+                         (path-out (with-temp-buffer
+                                     (list (call-process "caf\u00e9-tool" nil t nil) (buffer-string))))
+                         (async-out (let* ((buf (generate-new-buffer " *fne-iso-async*"))
+                                           (proc (make-process :name "fne-iso"
+                                                               :buffer buf
+                                                               :connection-type 'pipe
+                                                               :sentinel #'ignore
+                                                               :command (list "caf\u00e9-tool"))))
+                                      (while (process-live-p proc)
+                                        (accept-process-output proc 0.1))
+                                      (prog1 (with-current-buffer buf (buffer-string))
+                                        (kill-buffer buf)))))
+                     (list (mapcar #'string-bytes disk) abs-out path-out async-out)))
+               (delete-directory base t)))"##,
+        expect![[r#""OK ((9) (0 \"iso-ok\") (0 \"iso-ok\") \"iso-ok\")""#]],
+    );
+}

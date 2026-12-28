@@ -4445,36 +4445,67 @@ pub(crate) fn builtin_make_process(
     // Encoding the directory can run Lisp, so it comes before the search
     // captures unrooted values.
     let subprocess_cwd = super::super::callproc::subprocess_default_directory(eval)?;
-    let executable_search = ExecutableSearch::capture(eval);
     let child_environment = Some(super::super::environment::ChildEnvironment::materialize(
         eval,
         subprocess_cwd.as_deref(),
     ));
     let coding_environment = make_process_coding_environment(eval, &args)?;
     eval.sync_process_read_config_from_visible_variables();
-    // `find-operation-coding-system` can hand back a cons this call just
-    // allocated (`Fcons (val, val)` at src/coding.c:10861, or whatever a
-    // function-valued alist entry returned), and process creation allocates.
-    // The other three inputs are values of live symbols and are reachable
-    // through the obarray.
-    let roots = eval.save_specpdl_roots();
-    eval.push_specpdl_root(coding_environment.operation_coding_system);
-    let (processes, threads, mut buffers, coding_systems) =
-        eval.processes_threads_buffer_view_and_coding_systems_mut();
-    let process = builtin_make_process_impl_with_environment(
-        processes,
-        &mut buffers,
-        threads,
-        args,
-        use_pty,
-        child_environment,
-        Some(executable_search),
-        subprocess_cwd,
-        Some(coding_systems),
-        coding_environment,
-        symbol_mode,
-    );
-    eval.restore_specpdl_roots(roots);
+
+    // `find-operation-coding-system` and `ENCODE_FILE` during executable
+    // resolution can allocate and run Lisp hooks, so keep every live argument,
+    // coding-environment slot, and parsed keyword value rooted across lookup
+    // and process creation.
+    let process = {
+        let mut roots = super::super::fileio::NativeFileRoots::enter(eval);
+        for arg in args {
+            roots.root_value(*arg);
+        }
+        roots.root_value(coding_environment.coding_system_for_read);
+        roots.root_value(coding_environment.coding_system_for_write);
+        roots.root_value(coding_environment.default_process_coding_system);
+        roots.root_value(coding_environment.operation_coding_system);
+
+        let parsed = {
+            let (_processes, _threads, mut buffers, _coding_systems) = roots
+                .context()
+                .processes_threads_buffer_view_and_coding_systems_mut();
+            ParsedMakeProcessRequest::parse(&mut buffers, args, use_pty)?
+        };
+        let Some(parsed) = parsed else {
+            return Ok(Value::NIL);
+        };
+        parsed.root_values(&mut roots);
+
+        let executable = if parsed.program.is_empty() {
+            None
+        } else {
+            Some(
+                ExecutableSearch::resolve_in_context(
+                    roots.context(),
+                    &parsed.program,
+                    ExecutableLookupMode::MakeProcess,
+                )?
+                .to_encoded_lisp_bytes(),
+            )
+        };
+
+        let (processes, threads, mut buffers, coding_systems) = roots
+            .context()
+            .processes_threads_buffer_view_and_coding_systems_mut();
+        finish_make_process_in_state(
+            processes,
+            &mut buffers,
+            threads,
+            parsed,
+            child_environment,
+            executable,
+            subprocess_cwd,
+            Some(coding_systems),
+            coding_environment,
+            symbol_mode,
+        )
+    };
     initialize_created_process_output(eval, process)
 }
 
@@ -4568,12 +4599,14 @@ pub(crate) fn builtin_make_process_impl(
     default_use_pty: bool,
     mode: SymbolMode,
 ) -> EvalResult {
-    builtin_make_process_impl_with_environment(
+    let Some(parsed) = ParsedMakeProcessRequest::parse(buffers, args, default_use_pty)? else {
+        return Ok(Value::NIL);
+    };
+    finish_make_process_in_state(
         processes,
         buffers,
         threads,
-        &args,
-        default_use_pty,
+        parsed,
         None,
         None,
         None,
@@ -4583,117 +4616,173 @@ pub(crate) fn builtin_make_process_impl(
     )
 }
 
+struct ParsedMakeProcessRequest {
+    name: LispString,
+    buffer: Option<Value>,
+    program: LispString,
+    argv: Vec<LispString>,
+    filter: Value,
+    sentinel: Value,
+    use_pty: bool,
+    stderr_target: Value,
+    coding_val: Option<Value>,
+    noquery: bool,
+}
+
+impl ParsedMakeProcessRequest {
+    fn root_values(&self, roots: &mut super::super::fileio::NativeFileRoots<'_>) {
+        roots.root_string_properties(&self.name);
+        roots.root_string_properties(&self.program);
+        for arg in &self.argv {
+            roots.root_string_properties(arg);
+        }
+        if let Some(buffer) = self.buffer {
+            roots.root_value(buffer);
+        }
+        roots.root_value(self.filter);
+        roots.root_value(self.sentinel);
+        roots.root_value(self.stderr_target);
+        if let Some(coding) = self.coding_val {
+            roots.root_value(coding);
+        }
+    }
+
+    fn parse(
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+        args: &[Value],
+        default_use_pty: bool,
+    ) -> Result<Option<Self>, Flow> {
+        if args.is_empty() {
+            return Ok(None);
+        }
+        check_keyword_arg_pairs(args)?;
+
+        let mut name: Option<LispString> = None;
+        let mut buffer: Option<Value> = None;
+        let mut command: Option<Vec<LispString>> = None;
+        let mut filter = Value::NIL;
+        let mut sentinel = Value::NIL;
+        let mut connection_type: Option<Value> = None;
+        let mut stderr_target = Value::NIL;
+        let mut coding_val: Option<Value> = None;
+        let mut noquery = false;
+        let mut stop_val = Value::NIL;
+
+        let mut seen_keywords = Vec::new();
+        let mut i = 0usize;
+        while i < args.len() {
+            let key = &args[i];
+            let value = args.get(i + 1).cloned().unwrap_or(Value::NIL);
+            let Some(keyword) = ProcessKeyword::from_value(key) else {
+                i += 2;
+                continue;
+            };
+            if process_keyword_already_seen(&mut seen_keywords, keyword) {
+                i += 2;
+                continue;
+            }
+            match keyword {
+                ProcessKeyword::Name => name = Some(expect_process_name_lisp_string(&value)?),
+                ProcessKeyword::Buffer => {
+                    buffer = Some(parse_make_process_buffer_in_state(buffers, &value)?)
+                }
+                ProcessKeyword::Command => command = Some(parse_make_process_command(&value)?),
+                ProcessKeyword::Filter => filter = value,
+                ProcessKeyword::Sentinel => sentinel = value,
+                ProcessKeyword::ConnectionType => connection_type = Some(value),
+                ProcessKeyword::Stderr => stderr_target = value,
+                ProcessKeyword::Coding => coding_val = Some(value),
+                ProcessKeyword::Noquery => noquery = value.is_truthy(),
+                ProcessKeyword::Stop => stop_val = value,
+                _ => {}
+            }
+            i += 2;
+        }
+
+        let Some(name) = name else {
+            return Err(signal(
+                "error",
+                vec![Value::string("Missing :name keyword parameter")],
+            ));
+        };
+
+        // Determine PTY vs pipe exactly as GNU's `is_pty_from_symbol` does:
+        // nil inherits `process-connection-type`; only `pipe` and `pty` are
+        // accepted explicit symbols.
+        //
+        // GNU's `Fmake_process` (src/process.c) decides STDIN/STDOUT's pty-vs-pipe
+        // *solely* from `:connection-type` / `process-connection-type` and stores it
+        // in `pty_in`/`pty_out`.  Supplying `:stderr` only routes the child's
+        // *stderr* to a separate pipe process (`stderrproc`); it does NOT flip
+        // stdin/stdout to a pipe.  In `create_process`, the pty is allocated when
+        // `pty_in || pty_out`, stdin/stdout use the pty channels, and the stderr
+        // pipe is wired through a wholly separate `forkerr` fd.  Hence with the
+        // default connection-type (pty) and `:stderr`, GNU reports
+        // `(process-tty-name p 'stdout)` => "/dev/pts/N" and `'stderr` => nil.
+        //
+        // The previous code wrongly forced `use_pty = false` whenever `:stderr` was
+        // given, downgrading stdout from a pty to a pipe and diverging from GNU.
+        let use_pty =
+            resolve_process_connection_type_use_pty(connection_type.as_ref(), default_use_pty)?;
+
+        let command = command.unwrap_or_default();
+        if !stop_val.is_nil() {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("null"), stop_val],
+            ));
+        }
+        // NOTE: `:coding` is deliberately NOT validated here.  GNU validates the
+        // RESOLVED pair, and it does so inside `create_process`, after the program
+        // has been found -- measured, `(make-process :coding 'no-such-xyz :command
+        // '("no-such-program-xyz"))` signals `file-missing`, not
+        // `coding-system-error`.  The check now lives beside the resolver below.
+        let (program, argv) = if command.is_empty() {
+            (LispString::from_utf8(""), Vec::new())
+        } else {
+            (command[0].clone(), command[1..].to_vec())
+        };
+
+        Ok(Some(Self {
+            name,
+            buffer,
+            program,
+            argv,
+            filter,
+            sentinel,
+            use_pty,
+            stderr_target,
+            coding_val,
+            noquery,
+        }))
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // process creation keeps host/runtime services independently borrowed
-pub(super) fn builtin_make_process_impl_with_environment(
+fn finish_make_process_in_state(
     processes: &mut ProcessManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     threads: &ThreadManager,
-    args: &[Value],
-    default_use_pty: bool,
+    parsed: ParsedMakeProcessRequest,
     child_environment: Option<super::super::environment::ChildEnvironment>,
-    executable_search: Option<ExecutableSearch>,
+    executable: Option<LispString>,
     subprocess_cwd: Option<PathBuf>,
     coding_systems: Option<&neovm_text::emacs_core::coding::CodingSystemManager>,
     coding_environment: MakeProcessCodingEnvironment,
     mode: SymbolMode,
 ) -> EvalResult {
-    if args.is_empty() {
-        return Ok(Value::NIL);
-    }
-    check_keyword_arg_pairs(&args)?;
-
-    let mut name: Option<LispString> = None;
-    let mut buffer: Option<Value> = None;
-    let mut command: Option<Vec<LispString>> = None;
-    let mut filter = Value::NIL;
-    let mut sentinel = Value::NIL;
-    let mut connection_type: Option<Value> = None;
-    let mut stderr_target = Value::NIL;
-    let mut coding_val: Option<Value> = None;
-    let mut noquery = false;
-    let mut stop_val = Value::NIL;
-
-    let mut seen_keywords = Vec::new();
-    let mut i = 0usize;
-    while i < args.len() {
-        let key = &args[i];
-        let value = args.get(i + 1).cloned().unwrap_or(Value::NIL);
-        let Some(keyword) = ProcessKeyword::from_value(key) else {
-            i += 2;
-            continue;
-        };
-        if process_keyword_already_seen(&mut seen_keywords, keyword) {
-            i += 2;
-            continue;
-        }
-        match keyword {
-            ProcessKeyword::Name => name = Some(expect_process_name_lisp_string(&value)?),
-            ProcessKeyword::Buffer => {
-                buffer = Some(parse_make_process_buffer_in_state(buffers, &value)?)
-            }
-            ProcessKeyword::Command => command = Some(parse_make_process_command(&value)?),
-            ProcessKeyword::Filter => filter = value,
-            ProcessKeyword::Sentinel => sentinel = value,
-            ProcessKeyword::ConnectionType => connection_type = Some(value),
-            ProcessKeyword::Stderr => stderr_target = value,
-            ProcessKeyword::Coding => coding_val = Some(value),
-            ProcessKeyword::Noquery => noquery = value.is_truthy(),
-            ProcessKeyword::Stop => stop_val = value,
-            _ => {}
-        }
-        i += 2;
-    }
-
-    let Some(name) = name else {
-        return Err(signal(
-            "error",
-            vec![Value::string("Missing :name keyword parameter")],
-        ));
-    };
-
-    // Determine PTY vs pipe exactly as GNU's `is_pty_from_symbol` does:
-    // nil inherits `process-connection-type`; only `pipe` and `pty` are
-    // accepted explicit symbols.
-    //
-    // GNU's `Fmake_process` (src/process.c) decides STDIN/STDOUT's pty-vs-pipe
-    // *solely* from `:connection-type` / `process-connection-type` and stores it
-    // in `pty_in`/`pty_out`.  Supplying `:stderr` only routes the child's
-    // *stderr* to a separate pipe process (`stderrproc`); it does NOT flip
-    // stdin/stdout to a pipe.  In `create_process`, the pty is allocated when
-    // `pty_in || pty_out`, stdin/stdout use the pty channels, and the stderr
-    // pipe is wired through a wholly separate `forkerr` fd.  Hence with the
-    // default connection-type (pty) and `:stderr`, GNU reports
-    // `(process-tty-name p 'stdout)` => "/dev/pts/N" and `'stderr` => nil.
-    //
-    // The previous code wrongly forced `use_pty = false` whenever `:stderr` was
-    // given, downgrading stdout from a pty to a pipe and diverging from GNU.
-    let use_pty =
-        resolve_process_connection_type_use_pty(connection_type.as_ref(), default_use_pty)?;
-
-    let command = command.unwrap_or_default();
-    if !stop_val.is_nil() {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("null"), stop_val],
-        ));
-    }
-    // NOTE: `:coding` is deliberately NOT validated here.  GNU validates the
-    // RESOLVED pair, and it does so inside `create_process`, after the program
-    // has been found -- measured, `(make-process :coding 'no-such-xyz :command
-    // '("no-such-program-xyz"))` signals `file-missing`, not
-    // `coding-system-error`.  The check now lives beside the resolver below.
-    let (program, argv) = if command.is_empty() {
-        (LispString::from_utf8(""), Vec::new())
-    } else {
-        (command[0].clone(), command[1..].to_vec())
-    };
-    let executable = if program.is_empty() {
-        None
-    } else if let Some(search) = executable_search {
-        Some(search.resolve(&program, ExecutableLookupMode::MakeProcess)?)
-    } else {
-        None
-    };
+    let ParsedMakeProcessRequest {
+        name,
+        buffer,
+        program,
+        argv,
+        filter,
+        sentinel,
+        use_pty,
+        stderr_target,
+        coding_val,
+        noquery,
+    } = parsed;
 
     // GNU resolves the pair at src/process.c:1950-2008 and only validates it
     // later, inside `create_process` -> `setup_process_coding_systems` ->
