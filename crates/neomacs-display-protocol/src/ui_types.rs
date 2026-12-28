@@ -171,3 +171,25 @@ pub enum NsPanelKind {
     /// macOS character palette (`[NSApp orderFrontCharacterPalette: ...]`, GNU `src/nsfns.m:3745-3756`).
     CharacterPalette,
 }
+
+/// How insistently the macOS Dock icon bounces (`ns-request-user-attention`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum NsAttentionUrgency {
+    /// Bounce for a few seconds (`NSInformationalRequest`).
+    Informational,
+    /// Bounce until the application is active (`NSCriticalRequest`).
+    Critical,
+}
+
+/// One change to the macOS Dock icon (GNU `src/nsfns.m:3779-3903`).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum NsDockRequest {
+    /// `ns-badge`: show this label, or remove the badge.
+    Badge(Option<String>),
+    /// `ns-request-user-attention`: replace the outstanding request, or only
+    /// cancel it.
+    Attention(Option<NsAttentionUrgency>),
+    /// `ns-progress-indicator`: show this fraction from 0 to 1, or hide the
+    /// indicator.
+    Progress(Option<f64>),
+}

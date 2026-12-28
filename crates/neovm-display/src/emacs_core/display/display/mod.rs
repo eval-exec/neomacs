@@ -3875,6 +3875,60 @@ pub(crate) fn builtin_ns_show_character_palette(eval: &mut Context, args: &[Valu
     eval.platform_ns_show_panel(neomacs_display_protocol::NsPanelKind::CharacterPalette)?;
     Ok(Value::NIL)
 }
+
+#[cfg(target_os = "macos")]
+fn checked_ns_string(value: Value) -> Result<String, Flow> {
+    display_string_text(&value).ok_or_else(|| {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), value],
+        )
+    })
+}
+
+/// `(ns-badge BADGE)`, GNU `src/nsfns.m:3779`. Without a window GNU sends the
+/// request to a nil `NSApp`, so it has no effect and no error.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_badge(eval: &mut Context, args: &[Value]) -> EvalResult {
+    expect_args("ns-badge", args, 1)?;
+    let label = if args[0].is_nil() {
+        None
+    } else {
+        Some(checked_ns_string(args[0])?)
+    };
+    eval.platform_ns_dock(neomacs_display_protocol::NsDockRequest::Badge(label))?;
+    Ok(Value::NIL)
+}
+
+/// `(ns-request-user-attention URGENCY)`, GNU `src/nsfns.m:3802`. Anything
+/// but the two known symbols cancels the outstanding request, as nil does.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_request_user_attention(eval: &mut Context, args: &[Value]) -> EvalResult {
+    use neomacs_display_protocol::{NsAttentionUrgency, NsDockRequest};
+    expect_args("ns-request-user-attention", args, 1)?;
+    let urgency = if args[0] == Value::symbol("informational") {
+        Some(NsAttentionUrgency::Informational)
+    } else if args[0] == Value::symbol("critical") {
+        Some(NsAttentionUrgency::Critical)
+    } else {
+        None
+    };
+    eval.platform_ns_dock(NsDockRequest::Attention(urgency))?;
+    Ok(Value::NIL)
+}
+
+/// `(ns-progress-indicator PROGRESS)`, GNU `src/nsfns.m:3832`. Anything but a
+/// float from 0 to 1 hides the indicator, as nil does.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_progress_indicator(eval: &mut Context, args: &[Value]) -> EvalResult {
+    expect_args("ns-progress-indicator", args, 1)?;
+    let fraction = args[0]
+        .as_float()
+        .filter(|fraction| (0.0..=1.0).contains(fraction));
+    eval.platform_ns_dock(neomacs_display_protocol::NsDockRequest::Progress(fraction))?;
+    Ok(Value::NIL)
+}
+
 #[doc(hidden)]
 pub fn builtin_x_list_fonts(
     eval: &mut neovm_eval::emacs_core::eval::Context,

@@ -31,6 +31,8 @@ struct PlatformState {
     ns_file_reply: RefCell<Result<Option<String>, String>>,
     #[cfg(target_os = "macos")]
     ns_panels: RefCell<Vec<neomacs_display_protocol::NsPanelKind>>,
+    #[cfg(target_os = "macos")]
+    ns_dock: RefCell<Vec<neomacs_display_protocol::NsDockRequest>>,
 }
 
 impl PlatformState {
@@ -51,6 +53,8 @@ impl PlatformState {
             ns_file_reply: RefCell::new(Ok(Some("/tmp/picked.txt".to_owned()))),
             #[cfg(target_os = "macos")]
             ns_panels: RefCell::new(Vec::new()),
+            #[cfg(target_os = "macos")]
+            ns_dock: RefCell::new(Vec::new()),
         }
     }
 }
@@ -131,6 +135,10 @@ impl DisplayHost for PlatformRecordingHost {
     #[cfg(target_os = "macos")]
     fn ns_show_panel(&mut self, panel: neomacs_display_protocol::NsPanelKind) {
         self.state.ns_panels.borrow_mut().push(panel);
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_dock(&mut self, request: neomacs_display_protocol::NsDockRequest) {
+        self.state.ns_dock.borrow_mut().push(request);
     }
 }
 
@@ -472,4 +480,40 @@ fn x_mouse_absolute_pixel_position_queries_warps_and_validates_like_gnu_xfns() {
         }
         other => panic!("expected args-out-of-range, got {other:?}"),
     }
+}
+
+#[cfg(target_os = "macos")]
+const NS_DOCK_FORM: &str = r#"(list
+  (ns-badge "7") (ns-badge nil)
+  (ns-request-user-attention 'informational)
+  (ns-request-user-attention 'critical)
+  (ns-request-user-attention 'unknown)
+  (ns-progress-indicator 0.25)
+  (ns-progress-indicator 1)
+  (ns-progress-indicator 1.5))"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_dock_calls_reach_the_host_like_main() {
+    use neomacs_display_protocol::{NsAttentionUrgency, NsDockRequest};
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, NS_DOCK_FORM);
+    drop(main_ev);
+    assert_eq!(on_main, "(nil nil nil nil nil nil nil nil)");
+    let expected_dock = vec![
+        NsDockRequest::Badge(Some("7".to_owned())),
+        NsDockRequest::Badge(None),
+        NsDockRequest::Attention(Some(NsAttentionUrgency::Informational)),
+        NsDockRequest::Attention(Some(NsAttentionUrgency::Critical)),
+        NsDockRequest::Attention(None),
+        NsDockRequest::Progress(Some(0.25)),
+        NsDockRequest::Progress(None),
+        NsDockRequest::Progress(None),
+    ];
+    assert_eq!(*main_state.ns_dock.borrow(), expected_dock);
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(NS_DOCK_FORM));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(*worker_state.ns_dock.borrow(), expected_dock);
 }

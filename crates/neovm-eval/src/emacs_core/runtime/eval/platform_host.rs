@@ -19,7 +19,8 @@ use super::protocol::{DisplayHost, GuiResourceQuery};
 use crate::host_effect::contracts::NsColorListEntry;
 #[cfg(target_os = "macos")]
 pub use crate::host_effect::platform_host::{
-    NsFilePanelKindRepr, NsFilePanelRequestRepr, NsHideActionRepr, NsPanelKindRepr,
+    NsAttentionUrgencyRepr, NsDockRequestRepr, NsFilePanelKindRepr, NsFilePanelRequestRepr,
+    NsHideActionRepr, NsPanelKindRepr,
 };
 pub use crate::host_effect::platform_host::{PlatformHostReply, PlatformHostRequest};
 use neovm_value::error::{Flow, signal};
@@ -94,6 +95,11 @@ pub(crate) fn perform_platform_host(
         #[cfg(target_os = "macos")]
         PlatformHostRequest::NsAppKitVersion => {
             PlatformHostReply::AppKitVersion(host.ns_app_kit_version())
+        }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsDock(request) => {
+            host.ns_dock(ns_dock_request_from_repr(request));
+            PlatformHostReply::Done
         }
     }
 }
@@ -202,6 +208,40 @@ fn ns_panel_kind_from_repr(panel: NsPanelKindRepr) -> neomacs_display_protocol::
     match panel {
         NsPanelKindRepr::ColorPanel => NsPanelKind::ColorPanel,
         NsPanelKindRepr::CharacterPalette => NsPanelKind::CharacterPalette,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_dock_request_repr(request: neomacs_display_protocol::NsDockRequest) -> NsDockRequestRepr {
+    use neomacs_display_protocol::{NsAttentionUrgency, NsDockRequest};
+    match request {
+        NsDockRequest::Badge(label) => NsDockRequestRepr::Badge(label),
+        NsDockRequest::Attention(urgency) => {
+            NsDockRequestRepr::Attention(urgency.map(|urgency| match urgency {
+                NsAttentionUrgency::Informational => NsAttentionUrgencyRepr::Informational,
+                NsAttentionUrgency::Critical => NsAttentionUrgencyRepr::Critical,
+            }))
+        }
+        NsDockRequest::Progress(fraction) => {
+            NsDockRequestRepr::Progress(fraction.map(f64::to_bits))
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_dock_request_from_repr(
+    request: NsDockRequestRepr,
+) -> neomacs_display_protocol::NsDockRequest {
+    use neomacs_display_protocol::{NsAttentionUrgency, NsDockRequest};
+    match request {
+        NsDockRequestRepr::Badge(label) => NsDockRequest::Badge(label),
+        NsDockRequestRepr::Attention(urgency) => {
+            NsDockRequest::Attention(urgency.map(|urgency| match urgency {
+                NsAttentionUrgencyRepr::Informational => NsAttentionUrgency::Informational,
+                NsAttentionUrgencyRepr::Critical => NsAttentionUrgency::Critical,
+            }))
+        }
+        NsDockRequestRepr::Progress(bits) => NsDockRequest::Progress(bits.map(f64::from_bits)),
     }
 }
 
@@ -446,6 +486,25 @@ impl Context {
                 "error",
                 vec![Value::string(
                     "platform host reply did not match ns_app_kit_version request",
+                )],
+            )),
+        }
+    }
+
+    /// Change the application's Dock icon. Does nothing without a display host.
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_dock(
+        &mut self,
+        request: neomacs_display_protocol::NsDockRequest,
+    ) -> Result<(), Flow> {
+        match self.platform_host(PlatformHostRequest::NsDock(ns_dock_request_repr(request)))? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Done) | PlatformHostOutcome::NoHost => {
+                Ok(())
+            }
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_dock request",
                 )],
             )),
         }

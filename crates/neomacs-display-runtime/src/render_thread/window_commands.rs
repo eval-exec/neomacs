@@ -258,6 +258,8 @@ impl RenderApp {
             WindowCommand::NsShowPanel { panel } => {
                 apply_ns_show_panel(panel);
             }
+            #[cfg(target_os = "macos")]
+            WindowCommand::NsDock(request) => self.macos_dock.apply(request),
             WindowCommand::QueryMouseAbsolutePixelPosition { frame, reply } => {
                 let window = self
                     .frame_windows

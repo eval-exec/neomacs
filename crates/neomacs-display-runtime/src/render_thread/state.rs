@@ -1535,6 +1535,8 @@ pub(super) struct RenderApp {
     pub(super) frame_windows: GuiFrameWindowManager,
     #[cfg(target_os = "macos")]
     pub(super) macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost,
+    #[cfg(target_os = "macos")]
+    pub(super) macos_dock: super::macos_dock::MacosDock,
     /// Latest child snapshots whose immediate ancestry has not been presented
     /// yet. They are retried transactionally when an ancestor arrives.
     pub(super) pending_child_frames: HashMap<u64, super::frame_preparation::PreparedFrame>,
@@ -1768,6 +1770,8 @@ impl RenderApp {
             frame_windows,
             #[cfg(target_os = "macos")]
             macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost::default(),
+            #[cfg(target_os = "macos")]
+            macos_dock: super::macos_dock::MacosDock::default(),
             pending_child_frames: HashMap::new(),
             frame_preparation: None,
             child_frame_style: ChildFrameStyle::default(),

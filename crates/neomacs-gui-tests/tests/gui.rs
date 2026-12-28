@@ -152,6 +152,8 @@ mod gui_window_resize_remainder_oracle;
 mod macos_daemon_gui_oracle;
 #[path = "macos_delete_keys_oracle.rs"]
 mod macos_delete_keys_oracle;
+#[path = "macos_dock_oracle.rs"]
+mod macos_dock_oracle;
 #[path = "macos_frame_geometry_oracle.rs"]
 mod macos_frame_geometry_oracle;
 #[path = "macos_move_frame_functions_oracle.rs"]

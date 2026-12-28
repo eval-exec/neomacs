@@ -1237,6 +1237,33 @@ const SPEC_X_OPEN_CONNECTION_NS_SHOW_CHARACTER_PALETTE: SubrSpec = neovm_eval::e
         crate::emacs_core::display::builtin_ns_show_character_palette(ctx, &[])
     },)
 );
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_BADGE: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "ns-badge",
+        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_ns_badge(ctx, &[fixed_arg_0]),
+        FixedMin1::One,
+    ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_REQUEST_USER_ATTENTION: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "ns-request-user-attention",
+        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_ns_request_user_attention(
+            ctx,
+            &[fixed_arg_0]
+        ),
+        FixedMin1::One,
+    ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_PROGRESS_INDICATOR: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "ns-progress-indicator",
+        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_ns_progress_indicator(
+            ctx,
+            &[fixed_arg_0]
+        ),
+        FixedMin1::One,
+    ));
 const SPEC_X_OPEN_CONNECTION_04: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "x-list-fonts",
@@ -1351,6 +1378,12 @@ pub fn register_x_open_connection(ctx: &mut Context) {
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_POPUP_COLOR_PANEL);
     #[cfg(target_os = "macos")]
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_SHOW_CHARACTER_PALETTE);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_BADGE);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_REQUEST_USER_ATTENTION);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_PROGRESS_INDICATOR);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_04);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_05);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_06);
