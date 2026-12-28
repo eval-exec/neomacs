@@ -3642,3 +3642,35 @@ fn uninterned_face_named_default_accepts_relative_height_and_preserves_cache_ide
         "uninterned face named default must not overwrite interned default face"
     );
 }
+
+#[test]
+fn global_face_merge_action_preserves_tty_cache_for_default_and_nondefault() {
+    assert_eq!(
+        GlobalFaceMergeAction::select(true, Some(FrameFaceClass::Termcap), true, true),
+        GlobalFaceMergeAction::TermcapCachedDefault
+    );
+    assert_eq!(
+        GlobalFaceMergeAction::select(true, Some(FrameFaceClass::Termcap), true, false),
+        GlobalFaceMergeAction::TermcapCachedDefault
+    );
+    assert_eq!(
+        GlobalFaceMergeAction::select(true, Some(FrameFaceClass::Termcap), false, true),
+        GlobalFaceMergeAction::RecordFrameInvalidation
+    );
+    assert_eq!(
+        GlobalFaceMergeAction::select(true, Some(FrameFaceClass::WindowSystem), true, true),
+        GlobalFaceMergeAction::WindowSystemDefault
+    );
+    assert_eq!(
+        GlobalFaceMergeAction::select(true, Some(FrameFaceClass::Initial), true, true),
+        GlobalFaceMergeAction::RecordFrameInvalidation
+    );
+    assert_eq!(
+        GlobalFaceMergeAction::select(false, Some(FrameFaceClass::Termcap), true, true),
+        GlobalFaceMergeAction::RecordDefinitionsOnly
+    );
+    assert_eq!(
+        GlobalFaceMergeAction::select(false, Some(FrameFaceClass::Termcap), true, false),
+        GlobalFaceMergeAction::RecordFrameInvalidation
+    );
+}

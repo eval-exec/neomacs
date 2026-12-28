@@ -605,6 +605,130 @@ impl XfacesRealizationInternalExt for neovm_eval::emacs_core::eval::Context {
     }
 }
 
+/// Immutable, DAG-safe, budget-bounded snapshot of a Lisp face attribute slot.
+///
+/// Hashing string bytes and deduplicating shared cons cells/vectors by object
+/// identity prevents in-place Lisp mutations (`aset`, `setcar`, `setcdr`)
+/// inside a `tty-color-desc` callback from aliasing both sides of the
+/// pre/post-callback drift check while keeping work linear in unique objects
+/// and strictly bounded against adversarial shared graphs or huge lists.
+#[derive(Debug, PartialEq, Eq)]
+enum LfaceSnapshotValue {
+    Nil,
+    T,
+    Fixnum(i64),
+    Symbol(neovm_value::intern::SymId),
+    FloatBits(u64),
+    StringDigest {
+        hash: u64,
+        len: usize,
+        multibyte: bool,
+    },
+    Cons(Box<(Self, Self)>),
+    Vector(Vec<Self>),
+    BackRef(usize),
+    OtherBits(usize),
+}
+
+struct LfaceSnapshotBuilder {
+    visited: rustc_hash::FxHashMap<usize, usize>,
+    remaining_nodes: usize,
+    remaining_string_bytes: usize,
+}
+
+impl LfaceSnapshotBuilder {
+    const MAX_DEPTH: usize = 32;
+    const MAX_NODES: usize = 4096;
+    const MAX_STRING_BYTES: usize = 64 * 1024;
+
+    fn new() -> Self {
+        Self {
+            visited: rustc_hash::FxHashMap::default(),
+            remaining_nodes: Self::MAX_NODES,
+            remaining_string_bytes: Self::MAX_STRING_BYTES,
+        }
+    }
+
+    fn capture(&mut self, value: Value, depth: usize) -> LfaceSnapshotValue {
+        if depth >= Self::MAX_DEPTH || self.remaining_nodes == 0 {
+            return LfaceSnapshotValue::OtherBits(value.bits());
+        }
+        self.remaining_nodes -= 1;
+        match value.kind() {
+            ValueKind::Nil => LfaceSnapshotValue::Nil,
+            ValueKind::T => LfaceSnapshotValue::T,
+            ValueKind::Fixnum(n) => LfaceSnapshotValue::Fixnum(n),
+            ValueKind::Symbol(id) => LfaceSnapshotValue::Symbol(id),
+            ValueKind::Float => LfaceSnapshotValue::FloatBits(value.xfloat().to_bits()),
+            ValueKind::String => value.as_lisp_string().map_or_else(
+                || LfaceSnapshotValue::OtherBits(value.bits()),
+                |s| {
+                    use std::hash::{Hash, Hasher};
+                    let bytes = s.as_bytes();
+                    let sample_len = bytes.len().min(self.remaining_string_bytes);
+                    self.remaining_string_bytes -= sample_len;
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    bytes[..sample_len].hash(&mut hasher);
+                    if sample_len < bytes.len() {
+                        // Also sample tail bytes so mutations past the cap remain observable.
+                        let tail_start = bytes.len().saturating_sub(64).max(sample_len);
+                        bytes[tail_start..].hash(&mut hasher);
+                    }
+                    LfaceSnapshotValue::StringDigest {
+                        hash: hasher.finish(),
+                        len: bytes.len(),
+                        multibyte: s.is_multibyte(),
+                    }
+                },
+            ),
+            ValueKind::Cons => {
+                let bits = value.bits();
+                if let Some(&id) = self.visited.get(&bits) {
+                    return LfaceSnapshotValue::BackRef(id);
+                }
+                let id = self.visited.len();
+                self.visited.insert(bits, id);
+                let car = self.capture(value.cons_car(), depth + 1);
+                let cdr = self.capture(value.cons_cdr(), depth + 1);
+                LfaceSnapshotValue::Cons(Box::new((car, cdr)))
+            }
+            ValueKind::Veclike(neovm_value::value::VecLikeType::Vector) => {
+                let bits = value.bits();
+                if let Some(&id) = self.visited.get(&bits) {
+                    return LfaceSnapshotValue::BackRef(id);
+                }
+                let id = self.visited.len();
+                self.visited.insert(bits, id);
+                value.as_vector_data().map_or_else(
+                    || LfaceSnapshotValue::OtherBits(bits),
+                    |slots| {
+                        let mut items = Vec::with_capacity(slots.len().min(self.remaining_nodes));
+                        for slot in slots.iter() {
+                            if self.remaining_nodes == 0 {
+                                items.push(LfaceSnapshotValue::OtherBits(slot.bits()));
+                                break;
+                            }
+                            items.push(self.capture(slot, depth + 1));
+                        }
+                        LfaceSnapshotValue::Vector(items)
+                    },
+                )
+            }
+            _ => LfaceSnapshotValue::OtherBits(value.bits()),
+        }
+    }
+}
+
+fn capture_default_lface_snapshot(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+) -> Option<Vec<LfaceSnapshotValue>> {
+    let vector = lookup_frame_lisp_face_vector(eval, frame, "default")?;
+    let slots = vector.as_vector_data()?;
+    let mut builder = LfaceSnapshotBuilder::new();
+    Some(slots.iter().map(|slot| builder.capture(slot, 0)).collect())
+}
+
 impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
     fn realize_display_face_with_lookup(
         &mut self,
@@ -626,17 +750,22 @@ impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
         {
             return Ok(realized.clone());
         }
-        // Keep the full default lface before invoking user Lisp. Snapshot
-        // publication shares the role result's epoch/generation guard below.
-        let default_lface = if matches!(lookup, RealizationLookup::Basic(BasicFace::Default)) {
-            lookup_frame_lisp_face_vector(self, frame, "default").and_then(|vector| {
-                vector
-                    .as_vector_data()
-                    .map(|slots| Value::vector(slots.clone()))
-            })
-        } else {
-            None
-        };
+        // Keep the full default lface and an immutable value snapshot before
+        // invoking user Lisp. Snapshot publication shares the role result's
+        // epoch/generation guard below.
+        let (default_lface, default_lface_snapshot) =
+            if matches!(lookup, RealizationLookup::Basic(BasicFace::Default)) {
+                (
+                    lookup_frame_lisp_face_vector(self, frame, "default").and_then(|vector| {
+                        vector
+                            .as_vector_data()
+                            .map(|slots| Value::vector(slots.clone()))
+                    }),
+                    capture_default_lface_snapshot(self, frame),
+                )
+            } else {
+                (None, None)
+            };
         let _default_source_root = RealizationRoots::from_values(default_lface);
         let realization_epoch = self
             .frame_manager()
@@ -674,21 +803,39 @@ impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
             realized.background = map_color(self, frame, spec)?;
         }
         let current = self.face_change_count();
+        let default_content_drifted =
+            matches!(lookup, RealizationLookup::Basic(BasicFace::Default))
+                && default_lface_snapshot.as_ref().is_some_and(|before| {
+                    capture_default_lface_snapshot(self, frame).as_ref() != Some(before)
+                });
         if let Some(epoch) = &realization_epoch
             && let Some(owner) = self.frame_manager_mut().get_mut(frame)
             && owner.face_realization.generation_matches(current)
             && owner.face_realization.retains_epoch(epoch)
         {
-            match lookup {
-                RealizationLookup::Demand => owner
-                    .face_realization
-                    .insert(attributes.clone(), realized.clone()),
-                RealizationLookup::Basic(role) => {
-                    owner
+            let default_superseded = matches!(lookup, RealizationLookup::Basic(BasicFace::Default))
+                && (default_content_drifted || owner.face_realization.default_definition_dirty());
+            if default_superseded {
+                // A re-entrant callback (for example a nested
+                // `internal-merge-in-global-face` with definitions-only
+                // invalidation) mutated `default` after the old default was
+                // retired. Refuse to publish the superseded pre-callback
+                // snapshot and force fresh realization on the next display.
+                owner.face_realization.invalidate();
+            } else {
+                match lookup {
+                    RealizationLookup::Demand => owner
                         .face_realization
-                        .insert_basic(role, attributes.clone(), realized.clone());
-                    if let Some(source) = default_lface {
-                        owner.face_realization.retain_default_lface(source);
+                        .insert(attributes.clone(), realized.clone()),
+                    RealizationLookup::Basic(role) => {
+                        owner.face_realization.insert_basic(
+                            role,
+                            attributes.clone(),
+                            realized.clone(),
+                        );
+                        if let Some(source) = default_lface {
+                            owner.face_realization.retain_default_lface(source);
+                        }
                     }
                 }
             }

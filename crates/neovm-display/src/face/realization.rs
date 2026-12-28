@@ -150,6 +150,8 @@ pub(crate) trait FrameFaceRealizationCacheInternalExt {
         table: FaceTable,
         _refresh: RecordedDefinitionsRefresh,
     );
+
+    fn default_definition_dirty(&self) -> bool;
 }
 
 impl FrameFaceRealizationCacheInternalExt for FrameFaceRealizationCache {
@@ -167,6 +169,10 @@ impl FrameFaceRealizationCacheInternalExt for FrameFaceRealizationCache {
         self.dirty_definitions.clear();
         self.definitions_all_dirty = false;
         self.clear_face_font_query_cache();
+    }
+
+    fn default_definition_dirty(&self) -> bool {
+        self.definitions_all_dirty || self.dirty_definitions.contains("default")
     }
 }
 

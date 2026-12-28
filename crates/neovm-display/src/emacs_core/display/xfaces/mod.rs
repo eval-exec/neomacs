@@ -5292,6 +5292,40 @@ pub fn builtin_internal_lisp_face_empty_p(
     Ok(Value::T)
 }
 
+/// Explicit post-merge cache synchronization strategy for
+/// `internal-merge-in-global-face`.
+///
+/// Modeling the post-merge action as a closed enum prevents a frame-wide
+/// `FaceChangeScope::Frames` invalidation from running ahead of
+/// `realize_default_after_global_merge` on a TTY frame (GNU `xfaces.c:4353-4412`
+/// refreshes only an existing cached default face without flushing unrelated
+/// cached faces unless global string colors update frame parameters).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GlobalFaceMergeAction {
+    TermcapCachedDefault,
+    WindowSystemDefault,
+    RecordFrameInvalidation,
+    RecordDefinitionsOnly,
+}
+
+impl GlobalFaceMergeAction {
+    fn select(
+        is_default: bool,
+        frame_class: Option<FrameFaceClass>,
+        realization_enabled: bool,
+        local_existed: bool,
+    ) -> Self {
+        match (is_default, frame_class) {
+            (true, Some(FrameFaceClass::Termcap)) if realization_enabled => {
+                Self::TermcapCachedDefault
+            }
+            (true, Some(FrameFaceClass::WindowSystem)) => Self::WindowSystemDefault,
+            (false, _) if realization_enabled && local_existed => Self::RecordDefinitionsOnly,
+            _ => Self::RecordFrameInvalidation,
+        }
+    }
+}
+
 #[doc(hidden)]
 pub fn builtin_internal_merge_in_global_face(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -5365,50 +5399,62 @@ pub fn builtin_internal_merge_in_global_face(
         };
         sync_face_overrides_from_lisp_face_vector_id(face.id(), local_vector, false, symbol_mode);
         let affected = [frame_id];
-        let scope = if crate::face::realization::enabled()
-            && local_existed
-            && !face.is_canonical_named("default")
-        {
-            // GNU xfaces.c:4336-4351 merges existing nondefault definitions without
-            // freeing realizations. New demands must still read the new lface.
-            realization::FaceChangeScope::DefinitionsOnly(&affected)
-        } else {
-            realization::FaceChangeScope::Frames(&affected)
-        };
-        // Invalidate face realizations BEFORE running Lisp callbacks inside
-        // font synchronization / `frame-set-background-mode` so any re-entrant
-        // `redisplay` observes the merged face definition rather than stale
-        // cached faces.
-        realization::record_face_symbol_change(eval, face, scope);
-        if face.is_canonical_named("default") {
-            match eval.frame_face_class(frame_id) {
-                Some(FrameFaceClass::Termcap) => {
-                    if crate::face::realization::enabled() {
-                        realization::realize_default_after_global_merge(
-                            eval,
-                            frame_id,
-                            global_vector,
-                            local_vector,
-                        )?;
-                        return Ok(Value::NIL);
-                    }
+        let action = GlobalFaceMergeAction::select(
+            face.is_canonical_named("default"),
+            eval.frame_face_class(frame_id),
+            crate::face::realization::enabled(),
+            local_existed,
+        );
+        match action {
+            GlobalFaceMergeAction::TermcapCachedDefault => {
+                // GNU xfaces.c:4353-4412 refreshes only an existing cached
+                // default face immediately without purging unrelated cached
+                // faces (unless global string colors trigger
+                // `modify-frame-parameters`).
+                realization::realize_default_after_global_merge(
+                    eval,
+                    frame_id,
+                    global_vector,
+                    local_vector,
+                )?;
+            }
+            GlobalFaceMergeAction::WindowSystemDefault => {
+                let scope = realization::FaceChangeScope::Frames(&affected);
+                // Invalidate face realizations BEFORE running Lisp callbacks
+                // inside font synchronization / `frame-set-background-mode` so
+                // any re-entrant `redisplay` observes the merged face
+                // definition rather than stale cached faces.
+                realization::record_face_symbol_change(eval, face, scope);
+                let default_face_done = eval
+                    .frame_manager()
+                    .get(frame_id)
+                    .is_some_and(|frame| frame.default_face_done);
+                if default_face_done && let Some(font_source) = global_font_source {
+                    super::font::sync_live_default_face_font_after_global_merge(
+                        eval,
+                        frame_id,
+                        font_source,
+                    )?;
                 }
-                Some(FrameFaceClass::WindowSystem) => {
-                    let default_face_done = eval
-                        .frame_manager()
-                        .get(frame_id)
-                        .is_some_and(|frame| frame.default_face_done);
-                    if default_face_done && let Some(font_source) = global_font_source {
-                        super::font::sync_live_default_face_font_after_global_merge(
-                            eval,
-                            frame_id,
-                            font_source,
-                        )?;
-                    }
-                    realization::publish_default_face_colors(eval, frame_id, global_vector)?;
-                    realization::record_face_symbol_change(eval, face, scope);
-                }
-                Some(FrameFaceClass::Initial) | None => {}
+                realization::publish_default_face_colors(eval, frame_id, global_vector)?;
+                realization::record_face_symbol_change(eval, face, scope);
+            }
+            GlobalFaceMergeAction::RecordDefinitionsOnly => {
+                // GNU xfaces.c:4336-4351 merges existing nondefault definitions
+                // without freeing realizations. New demands must still read the
+                // new lface.
+                realization::record_face_symbol_change(
+                    eval,
+                    face,
+                    realization::FaceChangeScope::DefinitionsOnly(&affected),
+                );
+            }
+            GlobalFaceMergeAction::RecordFrameInvalidation => {
+                realization::record_face_symbol_change(
+                    eval,
+                    face,
+                    realization::FaceChangeScope::Frames(&affected),
+                );
             }
         }
         return Ok(Value::NIL);
