@@ -7341,7 +7341,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // After `daemon::prepare`, so a re-executed command starts where the
     // original one did, and before any background threads spawn (required by
     // `enter_start_directory` absolutizing a relative `NEOMACS_RUNTIME_ROOT`).
-    if mode == RuntimeMode::FinalRun {
+    let left_directory = if mode == RuntimeMode::FinalRun {
         // SAFETY: `run`'s caller guarantees the process is single-threaded, and
         // no threads have been spawned in `run` yet.
         unsafe {
@@ -7349,9 +7349,11 @@ pub unsafe fn run(mode: RuntimeMode) {
                 startup.start_directory,
                 &launch_directory,
                 startup.dump_file_override.as_mut(),
-            );
+            )
         }
-    }
+    } else {
+        None
+    };
 
     // Collapse after daemon::prepare so the post-fork serving process benefits;
     // the pre-fork parent would waste it. --help/--version already exited, so
@@ -7397,7 +7399,8 @@ pub unsafe fn run(mode: RuntimeMode) {
             FrontendKind::Tty => neovm_core::logging::LogTarget::File,
         },
     };
-    let _logging_guard = neovm_core::logging::init(log_target);
+    let _logging_guard =
+        neovm_core::logging::init_with_log_directory(log_target, left_directory.as_deref());
     neovm_core::emacs_core::keyboard::initialize_termination_signals(startup.noninteractive);
 
     if mode == RuntimeMode::Raw

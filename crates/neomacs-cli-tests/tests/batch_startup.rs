@@ -284,3 +284,34 @@ fn neomacs_effects_sync_pushes_only_pre_setup_deltas() {
         "(nil ((visual-effects :enabled nil) (window-animations :slowdown 2.5) (buffer-transition :effect slide) (child-frame-animations :enabled t) (vignette :enabled t)))"
     );
 }
+
+/// A macOS start without a terminal moves to the home directory, but a
+/// relative log file belongs to the directory the user started it from.
+#[test]
+#[cfg(target_os = "macos")]
+fn relative_log_file_stays_in_the_launch_directory() {
+    for (variable, value) in [
+        ("NEOMACS_LOG_FILE", "relative-log-file-probe.log"),
+        ("NEOMACS_LOG_TO_FILE", "1"),
+    ] {
+        let launch = tempfile::tempdir().expect("create the launch directory");
+        let output = Command::new(neomacs_cli_tests::neomacs_binary())
+            .current_dir(launch.path())
+            .stdin(std::process::Stdio::null())
+            .env_remove("NEOMACS_LOG_FILE")
+            .env_remove("NEOMACS_LOG_TO_FILE")
+            .env(variable, value)
+            .arg("-Q")
+            .arg(format!("--fg-daemon={}", launch.path().join("s").display()))
+            .args(["--eval", "(kill-emacs)"])
+            .output()
+            .expect("run a foreground daemon");
+        assert!(output.status.success(), "{output:?}");
+        let logs = std::fs::read_dir(launch.path())
+            .expect("list the launch directory")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "log"))
+            .count();
+        assert_eq!(logs, 1, "{variable}={value}");
+    }
+}
