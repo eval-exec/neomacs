@@ -1,5 +1,6 @@
 //! Frame oracle parity tests.
 
+mod adjust_size;
 mod configuration_semantics;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod implied_resize_default;
