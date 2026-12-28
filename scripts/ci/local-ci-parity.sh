@@ -42,6 +42,7 @@ Test Info manual packaging contracts
 Check Info manual sources stay LF
 Check native font dependency boundaries
 Test macOS dependency closure contract
+Check workspace crate CI tier coverage
 cargo fmt
 Check advisories, licenses, bans, and sources
 Check integration test target count
@@ -88,11 +89,12 @@ regex-fuzz.yml|fuzz workflow, not the lint or build-gate gap
 release.yml|release workflow, not the lint or build-gate gap
 scroll120-cohort.yml|scroll cohort workflow, not the lint or build-gate gap
 test-suite.yml|post-push test suite coordinator, not the lint or build-gate gap
-tests-core.yml|reusable core test suite, not the lint or build-gate gap
+tests-cli.yml|reusable CLI test suite, not the lint or build-gate gap
 tests-ecosystem.yml|reusable ecosystem test suite, not the lint or build-gate gap
 tests-gui.yml|reusable GUI test suite, not the lint or build-gate gap
 tests-oracle.yml|reusable oracle test suite, not the lint or build-gate gap
 tests-tui.yml|reusable TUI test suite, not the lint or build-gate gap
+tests-unit.yml|reusable unit test suite, not the lint or build-gate gap
 tmp_mac_test.yml|temporary macOS workflow, not the lint or build-gate gap
 window-oracle-nightly.yml|nightly oracle workflow, not the lint or build-gate gap
 windows-installer.yml|Windows installer, not the lint or build-gate gap
@@ -372,6 +374,7 @@ run_local() {
     run_named "Check Info manual sources stay LF" ./scripts/check-info-manual-eol.sh
     run_named "Check native font dependency boundaries" ./scripts/check-native-font-boundaries.sh
     run_named "Test macOS dependency closure contract" ./scripts/test-macos-dependency-closure.sh
+    run_named "Check workspace crate CI tier coverage" python3 -I -m unittest discover -s scripts/ci/tests -p 'test_workflow_crate_coverage.py' -v
     run_named "cargo fmt" step_fmt
     run_named "Check integration test target count" step_one_binary
     run_named "Check native dependency type coherence" step_coherence

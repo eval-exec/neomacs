@@ -1,0 +1,145 @@
+name: cli tests
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        description: Closed lane selector (linux-integration|linux-daemon|macos-integration).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # ============================================================================
+  # Linux
+  # ============================================================================
+
+  linux-cli-integration:
+    name: CLI and neomacsclient integration (linux x86_64)
+    if: ${{ inputs.lane == 'linux-integration' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - name: Configure fast APT mirror
+        uses: ./.github/actions/configure-apt-mirror
+      - uses: ./.github/actions/install-build-deps
+      - name: Set up GNU Emacs oracle
+        uses: ./.github/actions/setup-gnu-emacs
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-cli-integration-linux-x86_64
+          cache-shared-key: linux-x86_64-dev
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+      - name: Download shared test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-linux-x86_64
+          path: .
+      - name: Unpack shared test runtime
+        run: |
+          tar xzf neomacs-test-runtime-linux-x86_64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+      - name: Run CLI and neomacsclient integration tests
+        run: cargo nextest run --locked -p neomacs-cli-tests --features release-pdump-tests --test neomacs_integration --test-threads num-cpus --no-fail-fast
+
+  linux-daemon-lifecycle:
+    name: daemon lifecycle (linux, matching debug runtime)
+    if: ${{ inputs.lane == 'linux-daemon' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_JOBS: "4"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/daemon-lifecycle
+      TMPDIR: ${{ github.workspace }}/tmp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-daemon-lifecycle-linux
+          cache-shared-key: linux-debug-daemon-lifecycle
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+      - name: Set up pinned GNU Emacs client for interoperability
+        uses: ./.github/actions/setup-gnu-emacs
+      - name: Require the installed GNU client
+        run: |
+          test -x /opt/gnu-emacs-oracle/bin/emacsclient
+          /opt/gnu-emacs-oracle/bin/emacsclient --version
+      - name: Build matching debug editor and client binaries
+        run: cargo build --locked -p neomacs --bin neomacs --bin neomacsclient
+      - name: Run all lifecycle cases (sized to runner CPUs)
+        env:
+          NEOMACS_BIN: ${{ github.workspace }}/target/daemon-lifecycle/debug/neomacs
+          NEOMACS_GNU_EMACSCLIENT: /opt/gnu-emacs-oracle/bin/emacsclient
+        run: cargo nextest run --locked -p neomacs-cli-tests --test daemon_lifecycle --test-threads num-cpus
+
+  # ============================================================================
+  # macOS
+  # ============================================================================
+
+  macos-cli-integration:
+    name: CLI and neomacsclient integration (macos aarch64)
+    if: ${{ inputs.lane == 'macos-integration' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      TMPDIR: ${{ github.workspace }}/tmp
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+      - name: Set up the pinned GNU Emacs oracle
+        uses: ./.github/actions/setup-gnu-emacs-macos
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-cli-integration-macos-aarch64
+          cache-shared-key: macos-aarch64-dev
+          cache-save-if: "false"
+          target: aarch64-apple-darwin
+          install-nextest: true
+      - name: Download the macOS test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-macos-aarch64
+          path: .
+      - name: Unpack the macOS test runtime
+        run: |
+          tar xzf neomacs-test-runtime-macos-aarch64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+      - name: Run CLI and neomacsclient integration tests
+        run: cargo nextest run --locked -p neomacs-cli-tests --features release-pdump-tests --test neomacs_integration --test-threads num-cpus --no-fail-fast

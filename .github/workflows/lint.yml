@@ -152,6 +152,9 @@ jobs:
       - name: Test macOS Info.plist TCC contract
         run: ./scripts/test-macos-info-plist.sh
 
+      - name: Check workspace crate CI tier coverage
+        run: python3 -I -m unittest discover -s scripts/ci/tests -p 'test_workflow_crate_coverage.py' -v
+
   fmt:
     name: cargo fmt (${{ matrix.label }})
     if: ${{ github.event_name != 'schedule' }}
