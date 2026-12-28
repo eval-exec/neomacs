@@ -5,8 +5,6 @@
 //! EEXIST handling controlled by OK-IF-ALREADY-EXISTS, and `expand_cp_target`
 //! directory-name semantics.
 
-use crate::common::assert_oracle_parity;
-
 #[test]
 fn oracle_file_link_creation_edges() {
     let form = r#"
@@ -23,7 +21,7 @@ fn oracle_file_link_creation_edges() {
         (write-region "src" nil src nil 'silent)
         (write-region "other" nil other nil 'silent)
         (make-directory subdir)
-        (list
+        (read (string-replace dir "DIR" (prin1-to-string (list
          ;; Hard-link creation returns nil and increases the link count.
          (add-name-to-file src hard)
          (file-exists-p hard)
@@ -64,9 +62,11 @@ fn oracle_file_link_creation_edges() {
            (error (list (car err) (cdr err))))
          (condition-case err
              (make-symbolic-link 42 sym2)
-           (error (list (car err) (cdr err)))))))
-    (ignore-errors (delete-directory dir t)))"#;
+           (error (list (car err) (cdr err)))))))))
+    (delete-directory dir t)))"#;
 
-    let expect = expect_test::expect![[r#""OK nil""#]];
+    let expect = expect_test::expect![[
+        r#""OK (nil t t (file-already-exists (\"File already exists\" \"DIR/hard.txt\")) nil t (file-already-exists (\"File exists\" \"DIR/src.txt\" \"DIR/sub\")) nil t nil \"src.txt\" (file-already-exists (\"File already exists\" \"DIR/sym.txt\")) nil \"other.txt\" (file-already-exists (\"File exists\" \"src.txt\" \"DIR/sub\")) nil \"src.txt\" (wrong-number-of-arguments (add-name-to-file 0)) (wrong-type-argument (stringp 42)) (wrong-type-argument (stringp 42)))""#
+    ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

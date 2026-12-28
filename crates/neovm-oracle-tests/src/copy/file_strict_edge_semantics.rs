@@ -4,8 +4,6 @@
 //! overwrite policy, directory-target expansion, regular-file requirements,
 //! keep-time behavior, and public arity/type errors.
 
-use crate::common::assert_oracle_parity;
-
 #[test]
 fn oracle_copy_file_edges() {
     let form = r#"
@@ -21,7 +19,7 @@ fn oracle_copy_file_edges() {
         (write-region "old" nil dst nil 'silent)
         (make-directory subdir)
         (set-file-times src (seconds-to-time 1000))
-        (list
+        (read (string-replace dir "DIR" (prin1-to-string (list
          (condition-case err
              (copy-file src dst)
            (error (list (car err) (cdr err))))
@@ -47,9 +45,11 @@ fn oracle_copy_file_edges() {
            (error (list (car err) (cdr err))))
          (condition-case err
              (copy-file 42 other)
-           (error (list (car err) (cdr err)))))))
-    (ignore-errors (delete-directory dir t)))"#;
+           (error (list (car err) (cdr err)))))))))
+    (delete-directory dir t)))"#;
 
-    let expect = expect_test::expect![[r#""OK nil""#]];
+    let expect = expect_test::expect![[
+        r#""OK ((file-already-exists (\"File already exists\" \"DIR/dst.txt\")) nil \"src\" nil \"src\" (file-error (\"Opening output file\" \"Is a directory\" \"DIR/sub\")) nil t (file-error (\"Non-regular file\" \"Is a directory\" \"DIR/sub\")) (wrong-number-of-arguments (copy-file 0)) (wrong-type-argument (stringp 42)))""#
+    ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

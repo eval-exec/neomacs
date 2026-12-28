@@ -24,6 +24,7 @@ mod nlinks_strict_edge_semantics;
 mod predicate_strict_edge_semantics;
 mod relative_name_strict_edge_semantics;
 mod remote_local_strict_edge_semantics;
+mod replace_existing;
 mod repository_version_semantics;
 mod selinux_strict_edge_semantics;
 mod size_human_readable_strict_edge_semantics;

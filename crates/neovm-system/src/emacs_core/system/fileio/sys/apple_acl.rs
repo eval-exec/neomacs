@@ -1,15 +1,20 @@
 //! Apple `libSystem` ACL bindings (`file-acl` / `set-file-acl`).
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::fs;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::ptr;
 
-use neovm_value::error::EvalResult;
+use neovm_value::error::{EvalResult, Flow};
 use neovm_value::heap_types::LispString;
 use neovm_value::value::{Value, ValueKind};
 
 use super::super::get_file_errno_data;
+use super::super::local_copy::LocalCopy;
 
 /// `sys/acl.h`: extended ACL entries, the type GNU requests for
 /// `file-acl` (`HAVE_ACL_TYPE_EXTENDED`).
@@ -26,6 +31,9 @@ unsafe extern "C" {
     fn acl_from_text(text: *const c_char) -> Acl;
     fn acl_set_file(path: *const c_char, acl_type: c_int, acl: Acl) -> c_int;
     fn acl_free(obj: *mut c_void) -> c_int;
+    fn acl_get_fd(fd: c_int) -> Acl;
+    fn acl_set_fd(fd: c_int, acl: Acl) -> c_int;
+    fn acl_init(count: c_int) -> Acl;
 }
 
 /// GNU `lib/acl-errno-valid.c:acl_errno_valid`: does ERRNUM mean the system
@@ -155,4 +163,69 @@ pub(in super::super) fn native_set_file_acl(
         ));
     }
     Ok(Value::T)
+}
+
+/// An ACL this process owns; dropping it frees it.
+struct OwnedAcl(ptr::NonNull<c_void>);
+
+impl OwnedAcl {
+    /// The extended ACL of FILE, or `None` when it has none.
+    fn of(file: &fs::File) -> io::Result<Option<Self>> {
+        // SAFETY: the descriptor is open for the duration of the call.
+        match ptr::NonNull::new(unsafe { acl_get_fd(file.as_raw_fd()) }) {
+            Some(acl) => Ok(Some(Self(acl))),
+            None => match io::Error::last_os_error() {
+                error if acl_errno_valid(error.raw_os_error().unwrap_or(0)) => Err(error),
+                _ => Ok(None),
+            },
+        }
+    }
+
+    fn empty() -> io::Result<Self> {
+        // SAFETY: `acl_init` has no preconditions.
+        ptr::NonNull::new(unsafe { acl_init(0) })
+            .map(Self)
+            .ok_or_else(io::Error::last_os_error)
+    }
+
+    fn apply(&self, file: &fs::File) -> io::Result<()> {
+        // SAFETY: the descriptor is open and the ACL is live.
+        if unsafe { acl_set_fd(file.as_raw_fd(), self.0.as_ptr()) } == 0 {
+            return Ok(());
+        }
+        match io::Error::last_os_error() {
+            error if acl_errno_valid(error.raw_os_error().unwrap_or(0)) => Err(error),
+            // The file system has no ACLs, so there is nothing to set.
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Drop for OwnedAcl {
+    fn drop(&mut self) {
+        // SAFETY: this value owns the ACL, which nothing uses after this.
+        unsafe { acl_free(self.0.as_ptr()) };
+    }
+}
+
+/// Gnulib `qcopy_acl`, which GNU `copy-file` calls for PRESERVE-PERMISSIONS:
+/// give TARGET the mode MODE and SOURCE's ACL, or no ACL when SOURCE has none.
+pub(super) fn copy_permissions(
+    copy: &LocalCopy<'_>,
+    source: &fs::File,
+    target: &fs::File,
+    mode: u32,
+) -> Result<(), Flow> {
+    let acl = OwnedAcl::of(source)
+        .map_err(|error| copy.source_error("Copying permissions from", error))?;
+    target
+        .set_permissions(fs::Permissions::from_mode(mode))
+        .and_then(|()| match acl {
+            Some(acl) => acl.apply(target),
+            None => match OwnedAcl::of(target)? {
+                Some(_) => OwnedAcl::empty()?.apply(target),
+                None => Ok(()),
+            },
+        })
+        .map_err(|error| copy.target_error("Copying permissions to", error))
 }
