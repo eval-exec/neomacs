@@ -413,10 +413,11 @@ pub fn numeric_image_scale(value: Value) -> Option<ImageScaleFactor> {
 
 pub use neomacs_display_protocol::{FailedImageExtent, ImageGlyphPresentation};
 pub use neovm_eval::emacs_core::eval::protocol::image_catalog::{
-    DisplayImageLookup, FailedImage, ImageAnimationInvalidation, ImageBaseUri, ImageCatalog,
-    ImageDataSource, ImageFileName, ImageInvalidation, ImageInvalidationResult, ImageLookup,
-    ImagePlacement, ImageResolveRequest, ImageResolveSource, ImageSyncResolution, PendingExtent,
-    PendingImage, ReadyImage, ResolvedImageMetadata,
+    DisplayImageLookup, EncodedImageFilePlan, EncodedImagePath, FailedImage,
+    ImageAnimationInvalidation, ImageBaseUri, ImageCatalog, ImageDataSource, ImageFileName,
+    ImageInvalidation, ImageInvalidationResult, ImageLookup, ImagePathEnvironment, ImagePlacement,
+    ImageResolveRequest, ImageResolveSource, ImageSyncResolution, PendingExtent, PendingImage,
+    ReadyImage, ResolvedImageMetadata,
 };
 pub use neovm_value::image_identity::ImageSpecIdentity;
 

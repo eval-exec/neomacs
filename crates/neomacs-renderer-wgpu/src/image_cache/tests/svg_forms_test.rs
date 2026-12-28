@@ -47,7 +47,7 @@ fn with_file(bytes: &[u8], name: &str, test: impl FnOnce(&str)) {
 
 fn decode_file(path: &str, frame: u64, policy: ImageAnimationPolicy) -> Option<DecodedPixels> {
     ImageCache::decode_file(
-        path,
+        std::path::Path::new(path),
         ImageSizeSpec::default(),
         ImageRotation::None,
         ImageColorContext::default(),

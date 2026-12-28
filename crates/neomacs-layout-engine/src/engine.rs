@@ -4379,6 +4379,7 @@ impl LayoutEngine {
         // resolved from Lisp, say -- so a failure cannot sit unlogged just
         // because it happened between frames.
         self.report_image_failures(evaluator);
+        evaluator.sync_image_file_path_environment();
         // A frame that no longer exists cannot owe another probe; its
         // stalled-load memory is dropped here so the map is frame-lifetime.
         self.timed_out_image_loads

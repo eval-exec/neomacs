@@ -297,6 +297,8 @@ impl DisplayImageLayout {
             realization: environment.resolve(self.scale),
             identity: self.request.identity,
             failed_extent: self.request.failed_extent,
+            file_plan: None,
+            encoded_base_uri: None,
         }
     }
 }

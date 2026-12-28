@@ -32,12 +32,15 @@ use neomacs_display_runtime::render_thread::{
 };
 use neomacs_display_runtime::thread_comm::{AssetCommand, RenderCommand, SendTimeoutOutcome};
 use neovm_core::emacs_core::image_catalog::{
-    FailedImage, ImageAnimationInvalidation, ImageCatalog, ImageFileName, ImageId,
-    ImageInvalidation, ImageInvalidationResult, ImageLayoutExtent, ImageLoadAttempt,
-    ImageLoadToken, ImageLookup, ImagePlacement, ImageResolveRequest, ImageResolveSource,
-    ImageSizeLimit, ImageStateEvent, ImageSyncResolution, PendingImage, ReadyImage,
+    EncodedImageFilePlan, EncodedImagePath, FailedImage, ImageAnimationInvalidation, ImageCatalog,
+    ImageDataSource, ImageFileName, ImageId, ImageInvalidation, ImageInvalidationResult,
+    ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken, ImageLookup, ImagePathEnvironment,
+    ImagePlacement, ImageResolveRequest, ImageResolveSource, ImageSizeLimit, ImageStateEvent,
+    ImageSyncResolution, PendingImage, ReadyImage,
 };
-use neovm_core::emacs_core::image_path::ImageFileRequest;
+use neovm_core::emacs_core::image_path::{
+    encode_image_base_uri_with_env, encode_image_file_plan_with_env,
+};
 use neovm_core::emacs_core::load::image_data_directory;
 
 use super::GuiEventLoopWaker;
@@ -190,10 +193,10 @@ pub(super) struct AsyncImageCatalog {
     /// registered initializer rather than at "no limit", so a re-queue can
     /// never be the one path that loads without a bound.
     size_limit: Cell<ImageSizeLimit>,
-    home_directory: Option<String>,
-    /// GNU `image_find_image_fd` search path (`data-directory/images`, then
-    /// `x-bitmap-file-path`), used to resolve relative image `:file`s.
-    search_path: Vec<String>,
+    /// Live GNU `image_find_image_fd` / `ENCODE_FILE` snapshot synced from the
+    /// evaluator before each layout pass (`[data-directory/images, ...x-bitmap-file-path]`,
+    /// `HOME`, `default-directory`, and active `file-name-coding-system`).
+    path_env: RefCell<ImagePathEnvironment>,
     /// Failures a display path has observed and the evaluator has not yet
     /// logged, in observation order.
     ///
@@ -246,8 +249,7 @@ impl AsyncImageCatalog {
             next_load_attempt: Cell::new(0),
             next_sequence_id: Cell::new(0),
             size_limit: Cell::new(ImageSizeLimit::default()),
-            home_directory: home_directory_from_environment(),
-            search_path: vec![image_data_directory().to_string_lossy().into_owned()],
+            path_env: RefCell::new(default_image_path_environment()),
             failed_diagnostics: RefCell::new(Vec::new()),
             reported_failures: RefCell::new(FxHashMap::default()),
         }
@@ -286,71 +288,39 @@ impl AsyncImageCatalog {
         sequence
     }
 
-    /// One decode of an image `:file`: classify it into an [`ImageFileRequest`]
-    /// and rewrite the request's source to its [`ImageFileRequest::cache_key`]
-    /// (the stable string entries dedup on). Returns the classification so the
-    /// caller can route [`ImageFileRequest::needs_off_thread`] requests to the
-    /// submission worker. `Data` sources carry no path and return `None`.
+    /// Obtain the [`EncodedImageFilePlan`] for a `:file` request: reuse the
+    /// evaluator's pre-encoded plan when present (full GNU `ENCODE_FILE` with
+    /// hooks and NUL signaling), or derive one from the synced
+    /// [`ImagePathEnvironment`] during read-only layout walks.
+    fn resolve_file_plan(&self, request: &ImageResolveRequest) -> Option<EncodedImageFilePlan> {
+        if let Some(plan) = &request.file_plan {
+            return Some(plan.clone());
+        }
+        match &request.source {
+            ImageResolveSource::File(path) => {
+                encode_image_file_plan_with_env(&path.to_lisp_string(), &self.path_env.borrow())
+            }
+            ImageResolveSource::Data(_) => None,
+        }
+    }
+
+    #[cfg(test)]
     fn classify_request(
         &self,
-        mut request: ImageResolveRequest,
-    ) -> (ImageResolveRequest, Option<ImageFileRequest>) {
-        let (source, resolution) = self.classify_source(request.source);
-        request.source = source;
+        request: ImageResolveRequest,
+    ) -> (ImageResolveRequest, Option<EncodedImageFilePlan>) {
+        let resolution = self.resolve_file_plan(&request);
         (request, resolution)
-    }
-
-    /// Borrow the request when classification leaves it unchanged (an inline
-    /// `:data` blob is never cloned), and own it only when a file source's
-    /// cache key is rewritten.
-    fn classify_request_ref<'a>(
-        &self,
-        request: &'a ImageResolveRequest,
-    ) -> (
-        std::borrow::Cow<'a, ImageResolveRequest>,
-        Option<ImageFileRequest>,
-    ) {
-        match &request.source {
-            ImageResolveSource::File(path) if path.as_utf8_str().is_some() => {
-                let (source, resolution) = self.classify_source(request.source.clone());
-                let mut owned = request.clone();
-                owned.source = source;
-                (std::borrow::Cow::Owned(owned), resolution)
-            }
-            _ => (std::borrow::Cow::Borrowed(request), None),
-        }
-    }
-
-    fn classify_source(
-        &self,
-        source: ImageResolveSource,
-    ) -> (ImageResolveSource, Option<ImageFileRequest>) {
-        if let ImageResolveSource::File(path) = &source
-            && let Some(path_str) = path.as_utf8_str()
-        {
-            let resolution = ImageFileRequest::classify(
-                path_str,
-                self.home_directory.as_deref(),
-                self.search_path.clone(),
-            );
-            return (
-                ImageResolveSource::File(ImageFileName::from_utf8(resolution.cache_key())),
-                Some(resolution),
-            );
-        }
-        (source, None)
     }
 
     /// Resolve a user `icon-type` file name through GNU `image_find_image_fd`
     /// (`~/...`, absolute, or searched along `(data-directory/images . x-bitmap-file-path)`).
     #[cfg(not(windows))]
     pub(super) fn resolve_icon_file(&self, path: &str) -> Option<String> {
-        ImageFileRequest::classify(
-            path,
-            self.home_directory.as_deref(),
-            self.search_path.clone(),
-        )
-        .resolve()
+        let lisp = neovm_core::heap_types::LispString::from_utf8(path);
+        encode_image_file_plan_with_env(&lisp, &self.path_env.borrow())
+            .and_then(|plan| plan.resolve())
+            .map(|resolved| resolved.to_string_lossy().into_owned())
     }
 
     /// Re-queue every known entry for decode + upload after the renderer's
@@ -373,10 +343,16 @@ impl AsyncImageCatalog {
             let image_id = placement.image_id();
             self.image_metadata.retire_pending_upload(image_id);
             let load = self.next_load(image_id);
-            let (request, resolution) = self.classify_request(request.clone());
-            let command =
-                image_load_command(&request, load, self.sequence_id(&request.source), limit);
-            let (layout, extent) = self.renew_header_layout(&request, load);
+            let resolution = self.resolve_file_plan(request);
+            let command = image_load_command(
+                request,
+                resolution.as_ref(),
+                &self.path_env.borrow(),
+                load,
+                self.sequence_id(&request.source),
+                limit,
+            );
+            let (layout, extent) = self.renew_header_layout(request, load);
             let pending = PendingImage::at_extent(load, layout, extent);
             *state = match self.schedule_image_command_ordered(command, resolution.as_ref()) {
                 Ok(()) => CatalogEntry::Pending(pending),
@@ -449,15 +425,13 @@ impl AsyncImageCatalog {
         // geometry right away.
         match terminal.result {
             Ok(metadata) => {
-                let (classified, _) = self.classify_request_ref(request);
-                let classified_key = classified.as_ref();
-                if let Some(entry) = self.entries.borrow_mut().get_mut(classified_key)
+                if let Some(entry) = self.entries.borrow_mut().get_mut(request)
                     && let CatalogEntry::Pending(current) = entry
                     && current.load() == pending.load()
                 {
                     *current = PendingImage::resolved(current.load(), metadata.layout);
                 }
-                self.remember_geometry(classified_key, metadata.layout);
+                self.remember_geometry(request, metadata.layout);
                 self.note_ready_after_clear(pending.load());
                 self.image_metadata.record_decoded_pending_upload(
                     pending.load(),
@@ -478,9 +452,7 @@ impl AsyncImageCatalog {
             Err(failure) => {
                 let failed =
                     pending.failed_with(failure.diagnostic, failed_extent, failure.embedded);
-                let (classified, _) = self.classify_request_ref(request);
-                let classified_key = classified.as_ref();
-                if let Some(entry) = self.entries.borrow_mut().get_mut(classified_key)
+                if let Some(entry) = self.entries.borrow_mut().get_mut(request)
                     && matches!(entry, CatalogEntry::Pending(current) if current.load() == failed.load())
                 {
                     *entry = CatalogEntry::Failed(failed.clone());
@@ -520,7 +492,7 @@ const CACHE_USAGE_SYNC_DEADLINE: Duration = Duration::from_secs(10);
 /// `:file` resolution it needs. Invalidations carry no resolution.
 struct QueuedRenderWork {
     command: RenderCommand,
-    resolution: Option<ImageFileRequest>,
+    resolution: Option<EncodedImageFilePlan>,
 }
 
 /// Where an ordered invalidation stands after an admission attempt.
@@ -674,7 +646,7 @@ impl AsyncImageCatalog {
             if work
                 .resolution
                 .as_ref()
-                .is_some_and(ImageFileRequest::needs_off_thread)
+                .is_some_and(EncodedImageFilePlan::needs_off_thread)
             {
                 let (sent, wait) = std::sync::mpsc::sync_channel(1);
                 if defer_render_command_with_completion(
@@ -743,7 +715,7 @@ impl AsyncImageCatalog {
             if work
                 .resolution
                 .as_ref()
-                .is_some_and(ImageFileRequest::needs_off_thread)
+                .is_some_and(EncodedImageFilePlan::needs_off_thread)
             {
                 let (sent, wait) = std::sync::mpsc::sync_channel(1);
                 match defer_render_command_with_completion(
@@ -804,14 +776,14 @@ impl AsyncImageCatalog {
     fn schedule_image_command_ordered(
         &self,
         command: RenderCommand,
-        resolution: Option<&ImageFileRequest>,
+        resolution: Option<&EncodedImageFilePlan>,
     ) -> Result<(), String> {
         // A `:file` needing off-thread resolution ALWAYS goes through the
         // ordered queue and its completion gate, even when nothing else is
         // queued: its command reaches the renderer asynchronously from the
         // submission worker, so without the gate a later publish could
         // overtake it and observe a pre-load total.
-        let needs_worker = resolution.is_some_and(ImageFileRequest::needs_off_thread);
+        let needs_worker = resolution.is_some_and(EncodedImageFilePlan::needs_off_thread);
         if !needs_worker
             && self.pending_invalidations.borrow().is_empty()
             && self.ordered_in_flight.borrow().is_none()
@@ -955,9 +927,7 @@ impl ImageCatalog for AsyncImageCatalog {
     }
     fn invalidate(&self, target: ImageInvalidation) -> ImageInvalidationResult {
         let target = match target {
-            ImageInvalidation::Dependency(source) => {
-                ImageInvalidation::Dependency(self.classify_source(source).0)
-            }
+            ImageInvalidation::Dependency(source) => ImageInvalidation::Dependency(source),
             other => other,
         };
         // Snapshot the in-flight load tokens before the entries are removed:
@@ -1112,7 +1082,6 @@ impl ImageCatalog for AsyncImageCatalog {
     fn invalidate_animation(&self, target: ImageAnimationInvalidation) -> ImageInvalidationResult {
         let retirement = match target {
             ImageAnimationInvalidation::Source(source) => {
-                let source = self.classify_source(source).0;
                 let Some(sequence) = self.sequence_ids.borrow_mut().remove(&source) else {
                     return ImageInvalidationResult::Unchanged;
                 };
@@ -1190,6 +1159,10 @@ impl ImageCatalog for AsyncImageCatalog {
             }
         }
     }
+
+    fn sync_file_path_environment(&self, env: ImagePathEnvironment) {
+        *self.path_env.borrow_mut() = env;
+    }
 }
 
 impl AsyncImageCatalog {
@@ -1258,16 +1231,13 @@ impl AsyncImageCatalog {
         // existing entry that will not schedule a new load.
         self.try_flush_pending_invalidations();
         self.size_limit.set(limit);
-        // Borrow the request through classification: an unchanged (inline
-        // `:data`) request is not cloned per redisplay or per wait slice.
-        let (classified, resolution) = self.classify_request_ref(request);
-        let request = classified.as_ref();
         let mut entries = self.entries.borrow_mut();
         match entries.get(request) {
             Some(CatalogEntry::Resident(image)) => return ImageLookup::Ready(image.clone()),
             Some(CatalogEntry::Failed(image)) => return ImageLookup::Failed(image.clone()),
             Some(CatalogEntry::Pending(_) | CatalogEntry::Evicted(_)) => {}
             None => {
+                let resolution = self.resolve_file_plan(request);
                 let image_id = next_host_image_id();
                 let load = self.next_load(image_id);
                 // Another frame of the same image may already have resolved this
@@ -1279,8 +1249,14 @@ impl AsyncImageCatalog {
                     Some(_) => PendingImage::resolved(load, layout),
                     None => PendingImage::new(load, layout),
                 };
-                let command =
-                    image_load_command(request, load, self.sequence_id(&request.source), limit);
+                let command = image_load_command(
+                    request,
+                    resolution.as_ref(),
+                    &self.path_env.borrow(),
+                    load,
+                    self.sequence_id(&request.source),
+                    limit,
+                );
                 let state = match self.schedule_image_command_ordered(command, resolution.as_ref())
                 {
                     Ok(()) => CatalogEntry::Pending(pending),
@@ -1307,10 +1283,17 @@ impl AsyncImageCatalog {
             .get_mut(request)
             .expect("image catalog entry inserted above");
         if let CatalogEntry::Evicted(placement) = state {
+            let resolution = self.resolve_file_plan(request);
             let load = self.next_load(placement.image_id());
             let pending = PendingImage::resolved(load, placement.layout());
-            let command =
-                image_load_command(&request, load, self.sequence_id(&request.source), limit);
+            let command = image_load_command(
+                request,
+                resolution.as_ref(),
+                &self.path_env.borrow(),
+                load,
+                self.sequence_id(&request.source),
+                limit,
+            );
             *state = match self.schedule_image_command_ordered(command, resolution.as_ref()) {
                 Ok(()) => CatalogEntry::Pending(pending),
                 Err(error) => {
@@ -1325,7 +1308,7 @@ impl AsyncImageCatalog {
                     ))
                 }
             };
-            self.schedule_header_probe(&request, resolution.as_ref(), load);
+            self.schedule_header_probe(request, resolution.as_ref(), load);
         }
         let CatalogEntry::Pending(pending) = state else {
             return state
@@ -1511,7 +1494,7 @@ impl AsyncImageCatalog {
     fn schedule_header_probe(
         &self,
         request: &ImageResolveRequest,
-        resolution: Option<&ImageFileRequest>,
+        resolution: Option<&EncodedImageFilePlan>,
         load: ImageLoadToken,
     ) {
         let probe = HeaderProbeRequest {
@@ -1583,7 +1566,7 @@ pub(super) fn wait_for_image_metadata(
 /// can serve every catalog instance; a catalog is free to drop its end.
 struct HeaderProbeRequest {
     request: ImageResolveRequest,
-    resolution: Option<ImageFileRequest>,
+    resolution: Option<EncodedImageFilePlan>,
     load: ImageLoadToken,
     layouts: HeaderLayouts,
     redisplay_waker: Option<RedisplayWaker>,
@@ -1648,16 +1631,14 @@ fn probe_layout(probe: &HeaderProbeRequest) -> Option<ImageLayoutExtent> {
     let request = &probe.request;
     let resolved;
     let source = match &request.source {
-        ImageResolveSource::File(path) => {
-            let name = path.as_utf8_str()?;
-            // `Search` and `~user` are resolved here, not on the evaluator
-            // thread; a path that resolves to nothing keeps the classified
-            // name and simply fails the probe.
+        ImageResolveSource::File(_) => {
+            // `SearchCandidates` and `ExpandHome` are resolved off-thread here;
+            // a plan that resolves to nothing fails the probe without touching cwd.
             resolved = probe
                 .resolution
                 .as_ref()
-                .and_then(ImageFileRequest::resolve);
-            ImageProbeSource::File(resolved.as_deref().unwrap_or(name))
+                .and_then(EncodedImageFilePlan::resolve)?;
+            ImageProbeSource::File(&resolved)
         }
         ImageResolveSource::Data(data) => ImageProbeSource::Data(data.bytes()),
     };
@@ -1683,9 +1664,9 @@ struct DeferredRenderCommand {
     target: neomacs_display_runtime::thread_comm::RenderCommandSender,
     waker: Option<GuiEventLoopWaker>,
     command: RenderCommand,
-    /// How to turn the command's raw `:file` into an absolute path off-thread,
-    /// or `None` for `:data` loads and inline-resolved absolute paths.
-    resolution: Option<ImageFileRequest>,
+    /// Pre-encoded off-thread resolution plan for `:file` loads, or `None` for
+    /// `:data` loads and commands that need no resolution.
+    resolution: Option<EncodedImageFilePlan>,
     decoder: ImageDecodeClient,
     /// Signals that the command has been committed to the renderer (or the
     /// channel is gone). An ordered queue waits on this before sending the
@@ -1731,7 +1712,7 @@ fn defer_render_command_with_completion(
     target: &neomacs_display_runtime::thread_comm::RenderCommandSender,
     waker: Option<&GuiEventLoopWaker>,
     command: RenderCommand,
-    resolution: Option<ImageFileRequest>,
+    resolution: Option<EncodedImageFilePlan>,
     decoder: &ImageDecodeClient,
     sent: Option<std::sync::mpsc::SyncSender<()>>,
 ) -> Result<(), String> {
@@ -1789,6 +1770,7 @@ fn submit_image_decode(decoder: &ImageDecodeClient, command: &RenderCommand) {
         RenderCommand::Asset(AssetCommand::ImageLoadData {
             load,
             data,
+            encoded_base_uri,
             size,
             rotation,
             realization,
@@ -1804,17 +1786,15 @@ fn submit_image_decode(decoder: &ImageDecodeClient, command: &RenderCommand) {
             limit,
         }) => {
             let (data, resources) = match data {
-                neovm_core::emacs_core::image_catalog::ImageDataSource::Isolated(data) => {
-                    (data.clone(), SvgResourceContext::Isolated)
-                }
-                neovm_core::emacs_core::image_catalog::ImageDataSource::WithBaseUri {
-                    data,
-                    base_uri,
-                } => (
+                ImageDataSource::Isolated(data) => (data.clone(), SvgResourceContext::Isolated),
+                ImageDataSource::WithBaseUri { data, base_uri } => (
                     data.clone(),
-                    SvgResourceContext::BaseUri(
-                        base_uri.as_utf8_str().unwrap_or_default().to_owned(),
-                    ),
+                    match encoded_base_uri {
+                        Some(path) => SvgResourceContext::BasePath(path.clone()),
+                        None => SvgResourceContext::BaseUri(
+                            base_uri.as_utf8_str().unwrap_or_default().to_owned(),
+                        ),
+                    },
                 ),
             };
             decoder.load_data_with_id(
@@ -1845,20 +1825,19 @@ fn submit_image_decode(decoder: &ImageDecodeClient, command: &RenderCommand) {
     }
 }
 
-/// The single off-thread resolution step: resolve the [`ImageFileRequest`] and
-/// patch the load command's path with the result. `Direct` (including commands
-/// deferred only by backpressure) resolves to the same path; a `Search` that
-/// finds nothing leaves the path untouched and the renderer reports the decode
-/// failure, matching GNU's "Cannot open image file".
+/// The single off-thread resolution step: resolve the [`EncodedImageFilePlan`]
+/// and patch the load command's OS path with the result. `Direct` resolves to
+/// its encoded path; a `SearchCandidates` plan that finds no existing file
+/// leaves the path empty so the renderer reports GNU's "Cannot open image file"
+/// without ever falling back to the process working directory.
 fn resolve_deferred_image_path(
     mut command: RenderCommand,
-    resolution: Option<&ImageFileRequest>,
+    resolution: Option<&EncodedImageFilePlan>,
 ) -> RenderCommand {
     if let Some(resolution) = resolution
         && let RenderCommand::Asset(AssetCommand::ImageLoadFile { path, .. }) = &mut command
-        && let Some(resolved) = resolution.resolve()
     {
-        *path = resolved;
+        *path = resolution.resolve().unwrap_or_default();
     }
     command
 }
@@ -1872,14 +1851,19 @@ fn resolve_deferred_image_path(
 /// read is the port's equivalent of that moment.
 fn image_load_command(
     request: &ImageResolveRequest,
+    resolution: Option<&EncodedImageFilePlan>,
+    path_env: &ImagePathEnvironment,
     load: ImageLoadToken,
     sequence: ImageSequenceId,
     limit: ImageSizeLimit,
 ) -> RenderCommand {
     match &request.source {
-        ImageResolveSource::File(path) => RenderCommand::Asset(AssetCommand::ImageLoadFile {
+        ImageResolveSource::File(_) => RenderCommand::Asset(AssetCommand::ImageLoadFile {
             load,
-            path: path.as_utf8_str().unwrap_or_default().to_owned(),
+            path: match resolution {
+                Some(EncodedImageFilePlan::Direct(encoded)) => encoded.to_path_buf(),
+                _ => std::path::PathBuf::new(),
+            },
             size: request.size,
             rotation: request.rotation,
             realization: request.realization,
@@ -1897,6 +1881,17 @@ fn image_load_command(
         ImageResolveSource::Data(data) => RenderCommand::Asset(AssetCommand::ImageLoadData {
             load,
             data: data.clone(),
+            encoded_base_uri: request
+                .encoded_base_uri
+                .as_ref()
+                .map(EncodedImagePath::to_path_buf)
+                .or_else(|| match data {
+                    ImageDataSource::WithBaseUri { base_uri, .. } => {
+                        encode_image_base_uri_with_env(&base_uri.to_lisp_string(), path_env)
+                            .map(|encoded| encoded.to_path_buf())
+                    }
+                    ImageDataSource::Isolated(_) => None,
+                }),
             size: request.size,
             rotation: request.rotation,
             realization: request.realization,
@@ -1948,6 +1943,36 @@ fn geometry_key(request: &ImageResolveRequest) -> ImageResolveRequest {
     ImageResolveRequest {
         frame: Default::default(),
         ..request.clone()
+    }
+}
+
+fn default_image_path_environment() -> ImagePathEnvironment {
+    let default_dir = if cfg!(windows) {
+        ImageFileName::from_utf8("C:/")
+    } else {
+        ImageFileName::from_utf8("/")
+    };
+    let data_images = {
+        let dir = image_data_directory();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let lisp = neovm_core::heap_types::LispString::from_unibyte(
+                dir.as_os_str().as_bytes().to_vec(),
+            );
+            ImageFileName::from(&lisp)
+        }
+        #[cfg(not(unix))]
+        {
+            ImageFileName::from_utf8(&dir.to_string_lossy())
+        }
+    };
+    ImagePathEnvironment {
+        home_directory: home_directory_from_environment()
+            .map(|home| ImageFileName::from_utf8(&home)),
+        default_directory: default_dir,
+        search_path: vec![data_images],
+        file_name_coding: None,
     }
 }
 

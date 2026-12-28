@@ -1898,7 +1898,7 @@ fn header_layout_of_the_repository_image_fixture_equals_its_decode() {
     )
     .expect("fixture should decode");
     let probed = probe_image_layout(
-        ImageProbeSource::File(path),
+        ImageProbeSource::File(std::path::Path::new(path)),
         size,
         ImageRotation::None,
         realization,
@@ -1947,7 +1947,7 @@ fn probe_declines_sources_it_cannot_measure_without_decoding() {
     );
     assert!(
         probe_image_layout(
-            ImageProbeSource::File("/nonexistent/neomacs/probe.png"),
+            ImageProbeSource::File(std::path::Path::new("/nonexistent/neomacs/probe.png")),
             spec,
             ImageRotation::None,
             realization
@@ -3221,5 +3221,77 @@ fn reconciliation_events_track_known_retire_unadmitted_retire_and_sequence_retir
             ImageReconciliationEvent::Terminal(load),
             ImageReconciliationEvent::RetiredUnadmitted(ImageId::new(0x4000_0002)),
         ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn probe_and_decode_handle_non_utf8_unix_file_paths_and_svg_base_path() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let latin1_dir = dir.path().join(OsStr::from_bytes(b"dir\xe9"));
+    std::fs::create_dir(&latin1_dir).expect("create non-UTF-8 directory");
+    let fixture_bytes =
+        std::fs::read(neomacs_infra::workspace_root().join("test/data/image/blank-100x200.png"))
+            .expect("read fixture PNG");
+    let latin1_png = latin1_dir.join(OsStr::from_bytes(b"caf\xe9.png"));
+    std::fs::write(&latin1_png, &fixture_bytes).expect("write non-UTF-8 PNG");
+    assert!(
+        latin1_png.to_str().is_none(),
+        "test fixture path must be non-UTF-8 on Unix"
+    );
+
+    let probed = probe_image_layout(
+        ImageProbeSource::File(&latin1_png),
+        ImageSizeSpec::default(),
+        ImageRotation::None,
+        ImageRealization::default(),
+    )
+    .expect("header probe must read non-UTF-8 Unix path");
+    assert_eq!(probed.dimensions(), (100, 200));
+
+    let decoded = ImageCache::decode_file(
+        &latin1_png,
+        ImageSizeSpec::default(),
+        ImageRotation::None,
+        ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
+        &neomacs_display_protocol::ImageColorSymbols::empty(),
+        &neomacs_display_protocol::PlatformColorMap::empty(),
+        ImageRealization::default(),
+        ImageMaskPolicy::Preserve,
+        ImageAnimationPolicy::disabled(),
+        ImageFrameIndex::default(),
+        &ImageSequenceCache::new(),
+        ImageSequenceId::new(1).unwrap(),
+        None,
+    )
+    .expect("file decoder must decode non-UTF-8 Unix path");
+    assert_eq!(decoded.geometry.layout().dimensions(), (100, 200));
+
+    // An SVG with a non-UTF-8 BasePath resolves relative rasters in that directory.
+    let raster_name = "embed.png";
+    std::fs::write(latin1_dir.join(raster_name), &fixture_bytes).expect("write embedded raster");
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><image href="{raster_name}" width="16" height="16"/></svg>"#
+    );
+    let svg_pixels = crate::svg::decode(
+        svg.as_bytes(),
+        ImageSizeSpec::default(),
+        ImageRotation::None,
+        ImageRealization::default(),
+        ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
+        crate::svg::SvgResourceContext::BasePath(
+            latin1_dir.join(OsStr::from_bytes(b"icon\xe9.svg")),
+        ),
+    )
+    .expect("SVG with non-UTF-8 BasePath must decode");
+    assert_eq!(svg_pixels.geometry.layout().dimensions(), (16, 16));
+    assert!(
+        svg_pixels.rgba.chunks_exact(4).any(|px| px[3] > 0),
+        "embedded raster under non-UTF-8 BasePath directory must paint non-transparent pixels"
     );
 }

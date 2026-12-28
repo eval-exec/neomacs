@@ -314,7 +314,7 @@ impl ImageDecodeClient {
     pub fn load_file_with_id(
         &self,
         load: ImageLoadToken,
-        path: &str,
+        path: impl AsRef<std::path::Path>,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         realization: ImageRealization,
@@ -332,7 +332,7 @@ impl ImageDecodeClient {
         self.submit(DecodeRequest {
             load,
             source: ImageSource::File {
-                path: path.to_owned(),
+                path: path.as_ref().to_path_buf(),
                 sequence,
             },
             size,

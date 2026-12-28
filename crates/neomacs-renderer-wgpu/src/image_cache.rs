@@ -919,7 +919,7 @@ struct DecodeRequest {
 /// asked for, and what its bytes turned out to be.
 enum DecodeFailureSource {
     /// A `:file` source, named by the path a load command was given.
-    File { path: String },
+    File { path: std::path::PathBuf },
     /// A `:data` source, whose bytes are already in hand.
     Bytes { data: EncodedBytes },
     /// Raw pixels handed over by a caller, with no encoded format to name and
@@ -1013,7 +1013,7 @@ impl DecodeFailureSource {
 /// Image source
 enum ImageSource {
     File {
-        path: String,
+        path: std::path::PathBuf,
         sequence: ImageSequenceId,
     },
     Data {
@@ -1357,7 +1357,7 @@ impl ImageCache {
     /// Decode image file with size constraints
     #[allow(clippy::too_many_arguments)]
     fn decode_file(
-        path: &str,
+        path: &Path,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         colors: ImageColorContext,
@@ -1433,7 +1433,7 @@ impl ImageCache {
                 colors,
                 font,
                 mask,
-                &crate::svg::SvgResourceContext::BaseUri(path.to_owned()),
+                &crate::svg::SvgResourceContext::BasePath(path.to_path_buf()),
                 animation,
             ) {
                 ComputedSequenceDecode::Frame(pixels) => return Some(pixels),
@@ -1452,7 +1452,7 @@ impl ImageCache {
                 colors,
                 font,
                 mask,
-                crate::svg::SvgResourceContext::BaseUri(path.to_owned()),
+                crate::svg::SvgResourceContext::BasePath(path.to_path_buf()),
             );
         }
         // Fallbacks for the byte-oriented formats `image` cannot read. GNU
@@ -1462,7 +1462,7 @@ impl ImageCache {
         let fg = colors.foreground().rgba8();
         let bg = colors.background_rgba8();
         if let Some(result) = crate::xpm::decode_xpm_file_with_colors(
-            Path::new(path),
+            path,
             colors.frame_foreground().rgb8(),
             color_symbols,
             platform_colors,
@@ -1474,7 +1474,7 @@ impl ImageCache {
                 mask,
             );
         }
-        if let Some(result) = crate::xbm::decode_xbm_file(Path::new(path), fg, bg) {
+        if let Some(result) = crate::xbm::decode_xbm_file(path, fg, bg) {
             return NativePixels::from_raster_tuple(result).realize_bitmap(
                 size,
                 rotation,
@@ -1492,7 +1492,7 @@ impl ImageCache {
             colors,
             font,
             mask,
-            crate::svg::SvgResourceContext::BaseUri(path.to_owned()),
+            crate::svg::SvgResourceContext::BasePath(path.to_path_buf()),
         )
     }
 
@@ -2133,13 +2133,13 @@ impl ImageCache {
     /// Query image file dimensions.
     ///
     /// Raster formats read only their header; SVG requires document parsing.
-    pub fn query_file_dimensions(path: &str) -> Option<ImageNativeExtent> {
-        Self::query_file_intrinsic_extent(path, &ImageFontContext::Standalone)
+    pub fn query_file_dimensions(path: impl AsRef<Path>) -> Option<ImageNativeExtent> {
+        Self::query_file_intrinsic_extent(path.as_ref(), &ImageFontContext::Standalone)
             .map(Self::unscaled_dimensions)
     }
 
     fn query_file_intrinsic_extent(
-        path: &str,
+        path: &Path,
         font: &ImageFontContext,
     ) -> Option<ImageIntrinsicExtent> {
         if let Some(extent) = crate::image_probe::probe_intrinsic_extent(
@@ -2180,14 +2180,14 @@ impl ImageCache {
     /// Returns image ID immediately, texture loads in background
     pub fn load_file(
         &mut self,
-        path: &str,
+        path: impl AsRef<Path>,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         colors: ImageColorContext,
         raster_scale: f32,
     ) -> ImageId {
         self.load_file_in_domain(
-            path,
+            path.as_ref(),
             size,
             rotation,
             colors,
@@ -2202,14 +2202,14 @@ impl ImageCache {
     /// counting toward Emacs's Lisp-visible `(image-cache-size)`.
     pub(crate) fn load_chrome_file(
         &mut self,
-        path: &str,
+        path: impl AsRef<Path>,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         colors: ImageColorContext,
         raster_scale: f32,
     ) -> ImageId {
         self.load_file_in_domain(
-            path,
+            path.as_ref(),
             size,
             rotation,
             colors,
@@ -2220,7 +2220,7 @@ impl ImageCache {
 
     fn load_file_in_domain(
         &mut self,
-        path: &str,
+        path: &Path,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         colors: ImageColorContext,
@@ -2324,7 +2324,7 @@ impl ImageCache {
     pub fn load_file_with_id(
         &mut self,
         load: ImageLoadToken,
-        path: &str,
+        path: impl AsRef<Path>,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         realization: ImageRealization,
@@ -2341,7 +2341,7 @@ impl ImageCache {
     ) {
         self.load_file_with_id_in_domain(
             load,
-            path,
+            path.as_ref(),
             size,
             rotation,
             realization,
@@ -2363,7 +2363,7 @@ impl ImageCache {
     fn load_file_with_id_in_domain(
         &mut self,
         load: ImageLoadToken,
-        path: &str,
+        path: &Path,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         realization: ImageRealization,
@@ -2398,7 +2398,7 @@ impl ImageCache {
         self.decoder.client.submit(DecodeRequest {
             load,
             source: ImageSource::File {
-                path: path.to_string(),
+                path: path.to_path_buf(),
                 sequence,
             },
             size,

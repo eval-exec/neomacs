@@ -588,6 +588,12 @@ mod unit_runtime {
         "face-font-lax-matched-attributes",
     ];
 
+    /// `ENCODE_FILE` variables read by display's image builtins (initialized
+    /// to `nil` by GNU `fileio.c:6765, 6774` in full builds; absent in the
+    /// system-free display unit harness).
+    const FILE_CODING_BOOTSTRAP_VARS: &[&str] =
+        &["file-name-coding-system", "default-file-name-coding-system"];
+
     /// D3/T4: display-owned bootstrap variables are REAL; the remaining
     /// system/core names use the signed snapshot's typed default (the
     /// ABSENT-LAYER marker for Lisp_Object slots, the production default for
@@ -595,9 +601,13 @@ mod unit_runtime {
     /// the old name-only snapshot with this paired table.
     fn boot_register_core_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
         crate::emacs_core::xfaces::register_bootstrap_vars(obarray);
+        for name in FILE_CODING_BOOTSTRAP_VARS {
+            obarray.make_special(name);
+            obarray.set_symbol_value(name, neovm_value::value::Value::NIL);
+        }
         let mut absent = Vec::with_capacity(UPPER_BOOTSTRAP_VARS.len());
         for (name, default) in UPPER_BOOTSTRAP_VARS {
-            if !XFACES_BOOTSTRAP_VARS.contains(name) {
+            if !XFACES_BOOTSTRAP_VARS.contains(name) && !FILE_CODING_BOOTSTRAP_VARS.contains(name) {
                 absent.push((*name, *default));
             }
         }

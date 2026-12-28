@@ -65,6 +65,8 @@ impl PartialEq for ImageResolveRequestWire {
     fn eq(&self, other: &Self) -> bool {
         self.request == other.request
             && self.request.identity == other.request.identity
+            && self.request.file_plan == other.request.file_plan
+            && self.request.encoded_base_uri == other.request.encoded_base_uri
             && self.limit == other.limit
             && self.timeout == other.timeout
     }
@@ -428,6 +430,8 @@ mod tests {
                 ImageDiagnosticSubject::Spec("(image :type png)".to_owned()),
             ),
             failed_extent: FailedImageExtent::new(30, 30),
+            file_plan: None,
+            encoded_base_uri: None,
         }
     }
 

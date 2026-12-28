@@ -176,6 +176,8 @@ fn retry_load_file_request(
         frame: Default::default(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     }
 }
 
@@ -658,7 +660,7 @@ fn owned_cache_policy_fixture() {
             let delayed = case == "retry-clear-relative-load-delayed";
             let context = neovm_core::emacs_core::eval_hook_installers::new_context();
             let owned_decoder = ImageDecoder::new();
-            let mut catalog = AsyncImageCatalog::new(
+            let catalog = AsyncImageCatalog::new(
                 retained_sender.clone(),
                 None,
                 Arc::clone(&state),
@@ -687,13 +689,17 @@ fn owned_cache_policy_fixture() {
                 .to_str()
                 .expect("UTF-8 private PNG path")
                 .to_owned();
-            catalog.search_path = vec![search_directory.to_str().unwrap().to_owned()];
+            catalog.path_env.borrow_mut().search_path =
+                vec![ImageFileName::from_utf8(search_directory.to_str().unwrap())];
             let request = retry_load_file_request(&context, &basename);
             // Pure classification only: do not resolve the path in the test on behalf
             // of production, or patch the native command after its public lookup.
             let (_, resolution) = catalog.classify_request(request.clone());
             let resolution = resolution.expect("relative :file has a resolution recipe");
-            assert!(matches!(resolution, ImageFileRequest::Search { .. }));
+            assert!(matches!(
+                resolution,
+                EncodedImageFilePlan::SearchCandidates(_)
+            ));
             assert!(resolution.needs_off_thread());
 
             state.mark_renderer_ready();
@@ -800,7 +806,7 @@ fn owned_cache_policy_fixture() {
                         }
                         RenderCommand::Asset(AssetCommand::ImageLoadFile { path, .. }) => {
                             order.push("load".to_owned());
-                            load_paths.push(path);
+                            load_paths.push(path.to_string_lossy().into_owned());
                             // Synthetic charge is an ordering witness only. Path
                             // resolution is checked independently after saving receipt.
                             bytes += 1234;

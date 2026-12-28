@@ -4017,13 +4017,17 @@ fn image_element_extent(
             );
             (font, cell)
         };
-        let Some(mut request) = super::image::image_resolve_request_from_spec_with_platform(
+        let platform_colors = eval.live_platform_colors_arc();
+        let Some(mut request) = super::image::image_resolve_request_from_spec_in_context(
+            eval,
             &spec,
+            &[object],
             environment,
             colors,
             font,
-            &eval.live_platform_colors_arc(),
-        ) else {
+            &platform_colors,
+        )?
+        else {
             return Ok(None);
         };
         request.colors = request

@@ -69,7 +69,7 @@ fn png_data_identity(printed_spec: &str) -> ImageLoadIdentity {
 
 fn diagnostic_for_file(path: &str) -> ImageDiagnostic {
     let source = DecodeFailureSource::File {
-        path: path.to_owned(),
+        path: std::path::PathBuf::from(path),
     };
     source.diagnostic(&png_file_identity(path))
 }

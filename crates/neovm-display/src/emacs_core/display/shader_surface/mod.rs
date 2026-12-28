@@ -16,9 +16,7 @@ pub(crate) use subrs::SUBRS;
 #[doc(hidden)]
 pub use subrs::register_subrs;
 
-use super::image::{
-    image_resolve_request_from_spec_with_platform, image_scale_environment_for_frame,
-};
+use super::image::{image_resolve_request_from_spec_in_context, image_scale_environment_for_frame};
 use super::video::{VideoDisplayReference, parse_video_display_reference};
 use neovm_eval::emacs_core::eval::{
     Context, ShaderSurfaceContent, ShaderSurfaceCreateRequest, ShaderSurfaceLanguage,
@@ -148,13 +146,18 @@ fn resolve_channel_value(
     match head.as_deref() {
         Some("image") => {
             let environment = image_scale_environment_for_frame(eval, None).unwrap_or_default();
-            let request = image_resolve_request_from_spec_with_platform(
+            let default_colors = eval.face_table().default_face_colors();
+            let font = super::image::image_font_context_for_frame(eval, None)?;
+            let platform_colors = eval.live_platform_colors_arc();
+            let request = image_resolve_request_from_spec_in_context(
+                eval,
                 &value,
+                &[],
                 environment,
-                eval.face_table().default_face_colors(),
-                super::image::image_font_context_for_frame(eval, None)?,
-                &eval.live_platform_colors_arc(),
-            )
+                default_colors,
+                font,
+                &platform_colors,
+            )?
             .ok_or_else(|| {
                 surface_error("neomacs-surface-create: invalid image spec in :channel0")
             })?;

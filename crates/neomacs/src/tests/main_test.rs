@@ -2568,6 +2568,8 @@ fn partial_invalidation_read_on_renderer_exit_is_a_named_invariant_7_exception()
             animation: ImageAnimationPolicy::disabled(),
             realization: Default::default(),
             failed_extent: Default::default(),
+            file_plan: None,
+            encoded_base_uri: None,
         };
         let _ = unbounded_lookup(&catalog, request);
         let _ = catalog.invalidate_animation(ImageAnimationInvalidation::All);
@@ -2634,6 +2636,8 @@ fn clear_then_failed_load_then_renderer_exit_is_zero() {
             animation: ImageAnimationPolicy::disabled(),
             realization: Default::default(),
             failed_extent: Default::default(),
+            file_plan: None,
+            encoded_base_uri: None,
         };
         let _ = unbounded_lookup(&catalog, request);
         let _ = queued_tx.send(());
@@ -2742,6 +2746,8 @@ fn post_clear_ready_load_invalidates_the_known_zero() {
         animation: ImageAnimationPolicy::disabled(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
     let ImageLookup::Pending(pending) = unbounded_lookup(&catalog, request.clone()) else {
         panic!("headerless source lookup should be pending");
@@ -4478,6 +4484,8 @@ fn primary_image_catalog_lookup_returns_pending_without_waiting_for_render_threa
         animation: ImageAnimationPolicy::disabled(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
 
     let started = Instant::now();
@@ -4546,6 +4554,8 @@ fn primary_image_catalog_pending_layout_updates_when_the_decode_completes() {
         animation: ImageAnimationPolicy::disabled(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
 
     let lookup = unbounded_lookup(&catalog, request.clone());
@@ -4615,6 +4625,8 @@ fn animation_frames_share_sequence_identity_and_retirement_advances_generation()
         animation: ImageAnimationPolicy::disabled(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
 
     unbounded_lookup(&catalog, request.clone());
@@ -4672,6 +4684,8 @@ fn primary_image_catalog_does_not_block_on_render_command_backpressure() {
         frame: Default::default(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
     let (done_tx, done_rx) = crossbeam_channel::bounded(1);
     let worker_cmd_tx = cmd_tx.clone();
@@ -4789,6 +4803,8 @@ fn primary_image_catalog_does_not_wait_for_renderer_metadata_lock() {
         frame: Default::default(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
     let ImageLookup::Pending(expected) = unbounded_lookup(&host.image_catalog, request.clone())
     else {
@@ -4864,6 +4880,8 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
         frame: Default::default(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
 
     assert!(matches!(
@@ -4872,10 +4890,7 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
     ));
 
     let home = std::env::var("HOME").expect("HOME for GNU tilde expansion");
-    let expected = Path::new(&home)
-        .join("Pictures/Pik.png")
-        .to_string_lossy()
-        .into_owned();
+    let expected = Path::new(&home).join("Pictures/Pik.png");
     assert!(matches!(
         cmd_rx.try_recv().expect("queued image load"),
         RenderCommand::Asset(AssetCommand::ImageLoadFile { path, .. })
@@ -4979,6 +4994,8 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         frame: Default::default(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
     let ImageLookup::Pending(image) = unbounded_lookup(&host.image_catalog, request.clone()) else {
         panic!("new image should be pending");

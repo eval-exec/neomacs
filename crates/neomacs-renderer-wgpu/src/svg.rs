@@ -34,6 +34,9 @@ pub(crate) struct DecodedSvg {
 pub enum SvgResourceContext {
     #[default]
     Isolated,
+    /// Explicit filesystem path (e.g. a file-backed SVG or an `ENCODE_FILE`'d
+    /// `:base-uri`), preserving non-UTF-8 OS path bytes on Unix.
+    BasePath(PathBuf),
     BaseUri(String),
 }
 
@@ -766,6 +769,7 @@ fn restricted_image_href_resolver(
 ) -> usvg::ImageHrefResolver<'static> {
     let base_directory = match resources {
         SvgResourceContext::Isolated => None,
+        SvgResourceContext::BasePath(path) => explicit_base_path(path),
         SvgResourceContext::BaseUri(uri) => explicit_base_directory(uri),
     };
     usvg::ImageHrefResolver {
@@ -774,6 +778,40 @@ fn restricted_image_href_resolver(
             resolve_relative_raster(href, base_directory.as_deref())
         }),
     }
+}
+
+fn explicit_base_path(raw: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    let (path, trailing_sep) = {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let bytes = raw.as_os_str().as_bytes();
+        let bytes = bytes.strip_prefix(b"file://").unwrap_or(bytes);
+        // Never fetch network URIs such as `http://...`.
+        if bytes.windows(3).any(|window| window == b"://") {
+            return None;
+        }
+        let trailing = bytes.ends_with(b"/") || bytes.ends_with(b"\\");
+        (
+            PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())),
+            trailing,
+        )
+    };
+    #[cfg(not(unix))]
+    let (path, trailing_sep) = {
+        let s = raw.to_string_lossy();
+        let stripped = s.strip_prefix("file://").unwrap_or(&s);
+        if stripped.contains("://") {
+            return None;
+        }
+        let trailing = stripped.ends_with(['/', '\\']);
+        (PathBuf::from(stripped), trailing)
+    };
+    let directory = if path.is_dir() || trailing_sep {
+        path
+    } else {
+        path.parent()?.to_path_buf()
+    };
+    directory.canonicalize().ok()
 }
 
 fn explicit_base_directory(uri: &str) -> Option<PathBuf> {

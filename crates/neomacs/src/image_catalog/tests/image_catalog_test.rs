@@ -55,6 +55,8 @@ fn file_request_on_active_heap(path: &str) -> ImageResolveRequest {
         frame: Default::default(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     }
 }
 
@@ -70,7 +72,7 @@ fn lookup(catalog: &AsyncImageCatalog, request: ImageResolveRequest) -> ImageLoo
     catalog.lookup(request, ImageSizeLimit::UNLIMITED)
 }
 
-fn classify(file: &str) -> (ImageResolveRequest, Option<ImageFileRequest>) {
+fn classify(file: &str) -> (ImageResolveRequest, Option<EncodedImageFilePlan>) {
     let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
     let metadata = Arc::new(ImageRenderState::default());
     let catalog = test_catalog(cmd_tx, None, metadata, None);
@@ -87,7 +89,10 @@ fn relative_file_is_classified_for_off_thread_search() {
         ImageResolveSource::File(p) if p.as_utf8_str() == Some("splash.svg")
     ));
     let resolution = resolution.expect("file source is classified");
-    assert!(matches!(resolution, ImageFileRequest::Search { .. }));
+    assert!(matches!(
+        resolution,
+        EncodedImageFilePlan::SearchCandidates(_)
+    ));
     assert!(resolution.needs_off_thread());
 }
 
@@ -99,7 +104,7 @@ fn absolute_file_is_resolved_inline_and_keys_on_itself() {
         ImageResolveSource::File(p) if p.as_utf8_str() == Some("/abs/icon.png")
     ));
     let resolution = resolution.expect("file source is classified");
-    assert!(matches!(resolution, ImageFileRequest::Direct(_)));
+    assert!(matches!(resolution, EncodedImageFilePlan::Direct(_)));
     assert!(!resolution.needs_off_thread());
 }
 
@@ -112,7 +117,10 @@ fn named_user_file_is_deferred_off_thread() {
         ImageResolveSource::File(p) if p.as_utf8_str() == Some("~some-user/x.png")
     ));
     let resolution = resolution.expect("file source is classified");
-    assert!(matches!(resolution, ImageFileRequest::ExpandHome(_)));
+    assert!(matches!(
+        resolution,
+        EncodedImageFilePlan::ExpandHome { .. }
+    ));
     assert!(resolution.needs_off_thread());
 }
 
@@ -553,7 +561,7 @@ fn placeholder_extent_matches_the_probed_layout_for_a_scaled_spec() {
     request.realization = ImageRealization::new(0.8, 1.0);
 
     let probed = probe_image_layout(
-        ImageProbeSource::File(path),
+        ImageProbeSource::File(std::path::Path::new(path)),
         request.size,
         request.rotation,
         request.realization,
@@ -904,6 +912,8 @@ fn animation_bookkeeping_mutations_hit_existing_catalog_entry_for_file_and_data(
             frame: ImageFrameIndex::new(0),
             realization: Default::default(),
             failed_extent: Default::default(),
+            file_plan: None,
+            encoded_base_uri: None,
         }
     };
 
@@ -1011,6 +1021,8 @@ fn unchanged_header_probe_marks_pending_extent_resolved() {
         frame: Default::default(),
         realization: Default::default(),
         failed_extent: Default::default(),
+        file_plan: None,
+        encoded_base_uri: None,
     };
 
     let load = match catalog.lookup_for_display(request.clone(), ImageSizeLimit::UNLIMITED) {
@@ -1119,6 +1131,8 @@ fn sync_resolve_accounts_emacs_cache_bytes_synchronously_before_gpu_ready() {
             frame: Default::default(),
             realization: Default::default(),
             failed_extent: Default::default(),
+            file_plan: None,
+            encoded_base_uri: None,
         }
     };
 
@@ -1201,4 +1215,56 @@ fn sync_resolve_accounts_emacs_cache_bytes_synchronously_before_gpu_ready() {
         ImageInvalidationResult::Changed
     );
     assert_eq!(catalog.cached_size_bytes(), 80);
+}
+
+#[cfg(unix)]
+#[test]
+fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir_str = tmp.path().to_str().expect("UTF-8 tempdir");
+    let latin1_dir = tmp.path().join(OsStr::from_bytes(b"dir\xe9"));
+    std::fs::create_dir(&latin1_dir).expect("create Latin-1 dir");
+    let fixture = neomacs_infra::workspace_root().join("test/data/image/blank-100x200.png");
+    let latin1_png = latin1_dir.join(OsStr::from_bytes(b"caf\xe9.png"));
+    std::fs::copy(&fixture, &latin1_png).expect("copy fixture PNG");
+
+    let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let metadata = Arc::new(ImageRenderState::default());
+    let catalog = test_catalog(cmd_tx, None, metadata, None);
+
+    // 1. Read-only layout lookup via synced ImagePathEnvironment (iso-8859-1 + relative search).
+    catalog.sync_file_path_environment(ImagePathEnvironment {
+        home_directory: None,
+        default_directory: ImageFileName::from_utf8("/"),
+        search_path: vec![ImageFileName::from_utf8(&format!("{dir_str}/dir\u{00e9}"))],
+        file_name_coding: Some("iso-8859-1".to_owned()),
+    });
+    let mut rel_req = file_request("caf\u{00e9}.png");
+    rel_req.size = ImageSizeSpec::default();
+    let resolved = catalog.resolve_sync(rel_req, ImageSizeLimit::UNLIMITED);
+    match resolved {
+        ImageSyncResolution::Ready(ready) => {
+            assert_eq!(ready.metadata.layout.dimensions(), (100, 200));
+        }
+        other => panic!("expected Ready resolution for iso-8859-1 relative image, got {other:?}"),
+    }
+
+    // 2. Evaluator-encoded Direct file_plan (non-UTF-8 bytes survive end-to-end).
+    let mut abs_req = file_request(&format!("{dir_str}/dir\u{00e9}/caf\u{00e9}.png"));
+    abs_req.size = ImageSizeSpec::default();
+    abs_req.file_plan = Some(EncodedImageFilePlan::Direct(
+        EncodedImagePath::from_encoded_bytes(latin1_png.as_os_str().as_bytes().to_vec()),
+    ));
+    let resolved = catalog.resolve_sync(abs_req, ImageSizeLimit::UNLIMITED);
+    match resolved {
+        ImageSyncResolution::Ready(ready) => {
+            assert_eq!(ready.metadata.layout.dimensions(), (100, 200));
+        }
+        other => {
+            panic!("expected Ready resolution for EncodedImageFilePlan::Direct, got {other:?}")
+        }
+    }
 }
