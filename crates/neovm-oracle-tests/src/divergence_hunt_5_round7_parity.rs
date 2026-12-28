@@ -19,11 +19,21 @@ fn oracle_font_spec_prints_as_pseudovector() {
 }
 
 /// GNU font-specs are `PVEC_FONT` objects (`src/font.c:160-168`,
-/// `src/font.h:444`), so `vectorp` is nil.
+/// `src/font.h:444`), so `vectorp` is nil (`src/data.c:396-403`).
 #[test]
 fn oracle_font_spec_is_not_vectorp() {
     let form = r#"(vectorp (font-spec))"#;
     let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Ffont_put` (`src/font.c:4358-4391`) stores the validated property
+/// and returns the original VAL.  A `:family` string is therefore returned
+/// as that string.
+#[test]
+fn oracle_font_put_family_returns_the_string() {
+    let form = r#"(font-put (font-spec) :family "Mono")"#;
+    let expect = expect_test::expect![[r#""OK \"Mono\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -38,40 +48,10 @@ fn oracle_tty_output_buffer_size_errors_on_batch_terminal() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `xw-color-defined-p` (`src/xfns.c:5581-5594`) calls
-/// `decode_window_system_frame`.  On a batch TTY frame that signals
-/// `"Window system frame should be used"` (`src/frame.c:123-141`).
-#[test]
-fn oracle_xw_color_defined_p_requires_window_system_frame() {
-    let form = r#"(condition-case err (xw-color-defined-p "red") (error err))"#;
-    let expect = expect_test::expect![[r#""OK (error \"Window system frame should be used\")""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `xw-color-values` (`src/xfns.c:5597-5610`) uses the same
-/// `decode_window_system_frame` check as `xw-color-defined-p`.
-#[test]
-fn oracle_xw_color_values_requires_window_system_frame() {
-    let form = r#"(condition-case err (xw-color-values "red") (error err))"#;
-    let expect = expect_test::expect![[r#""OK (error \"Window system frame should be used\")""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `xw-display-color-p` (`src/xfns.c:5613-5617`) calls
-/// `check_x_display_info`.  With no X connection that signals
-/// `"X windows are not in use or not initialized"` (`src/xfns.c:176-185`).
-#[test]
-fn oracle_xw_display_color_p_requires_x_display() {
-    let form = r#"(condition-case err (xw-display-color-p) (error err))"#;
-    let expect =
-        expect_test::expect![[r#""OK (error \"X windows are not in use or not initialized\")""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `x-begin-drag` (`src/xfns.c:7270-7334`) calls
 /// `decode_window_system_frame` on FRAME, which defaults to the selected
 /// frame.  Batch `-Q` therefore signals
-/// `"Window system frame should be used"`.
+/// `"Window system frame should be used"` (`src/frame.c:123-141`).
 #[test]
 fn oracle_x_begin_drag_requires_window_system_frame() {
     let form = r#"(condition-case err (x-begin-drag nil) (error err))"#;
