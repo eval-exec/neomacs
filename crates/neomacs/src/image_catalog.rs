@@ -269,10 +269,11 @@ impl AsyncImageCatalog {
     }
 
     fn sequence_id(&self, source: &ImageResolveSource) -> ImageSequenceId {
+        let source = canonical_image_source(source.clone());
         // Source identity deliberately excludes `:index` and every realization
         // field: one encoded source owns one decoder/compositor sequence while
         // its individual frame textures remain full-spec catalog entries.
-        if let Some(sequence) = self.sequence_ids.borrow().get(source).copied() {
+        if let Some(sequence) = self.sequence_ids.borrow().get(&source).copied() {
             return sequence;
         }
         let raw = self
@@ -282,9 +283,7 @@ impl AsyncImageCatalog {
             .expect("image sequence identity space exhausted");
         self.next_sequence_id.set(raw);
         let sequence = ImageSequenceId::new(raw).expect("incremented sequence id is non-zero");
-        self.sequence_ids
-            .borrow_mut()
-            .insert(source.clone(), sequence);
+        self.sequence_ids.borrow_mut().insert(source, sequence);
         sequence
     }
 
@@ -387,6 +386,8 @@ impl AsyncImageCatalog {
         limit: ImageSizeLimit,
         timeout: Duration,
     ) -> ImageSyncResolution {
+        let request = canonical_image_request(request);
+        let request = &request;
         let failed_extent = request.failed_extent;
         let lookup = self.lookup_inner(request, limit);
         let pending = match lookup {
@@ -927,7 +928,9 @@ impl ImageCatalog for AsyncImageCatalog {
     }
     fn invalidate(&self, target: ImageInvalidation) -> ImageInvalidationResult {
         let target = match target {
-            ImageInvalidation::Dependency(source) => ImageInvalidation::Dependency(source),
+            ImageInvalidation::Dependency(source) => {
+                ImageInvalidation::Dependency(canonical_image_source(source))
+            }
             other => other,
         };
         // Snapshot the in-flight load tokens before the entries are removed:
@@ -1082,6 +1085,7 @@ impl ImageCatalog for AsyncImageCatalog {
     fn invalidate_animation(&self, target: ImageAnimationInvalidation) -> ImageInvalidationResult {
         let retirement = match target {
             ImageAnimationInvalidation::Source(source) => {
+                let source = canonical_image_source(source);
                 let Some(sequence) = self.sequence_ids.borrow_mut().remove(&source) else {
                     return ImageInvalidationResult::Unchanged;
                 };
@@ -1160,6 +1164,14 @@ impl ImageCatalog for AsyncImageCatalog {
         }
     }
 
+    fn has_cached_entry(&self, request: &ImageResolveRequest) -> bool {
+        let request = canonical_image_request(request);
+        matches!(
+            self.entries.borrow().get(&request),
+            Some(CatalogEntry::Resident(_) | CatalogEntry::Pending(_) | CatalogEntry::Failed(_))
+        )
+    }
+
     fn sync_file_path_environment(&self, env: ImagePathEnvironment) {
         *self.path_env.borrow_mut() = env;
     }
@@ -1227,6 +1239,8 @@ impl AsyncImageCatalog {
     }
 
     fn lookup_inner(&self, request: &ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
+        let request = canonical_image_request(request);
+        let request = &request;
         // Every lookup advances queued ordered work, including one for an
         // existing entry that will not schedule a new load.
         self.try_flush_pending_invalidations();
@@ -1353,6 +1367,24 @@ impl AsyncImageCatalog {
             .as_lookup()
             .expect("terminal state is observable through the catalog")
     }
+}
+
+/// Canonicalize pure-ASCII `ImageResolveSource::File` spellings to one storage
+/// kind at every catalog boundary (`entries`, `geometry_layouts`, `sequence_ids`,
+/// `has_cached_entry`, `invalidate`, `invalidate_animation`) so a unibyte ASCII
+/// `:file` and a multibyte ASCII `clear-image-cache` argument match while
+/// non-ASCII unibyte names stay exact.
+fn canonical_image_source(source: ImageResolveSource) -> ImageResolveSource {
+    match source {
+        ImageResolveSource::File(path) => ImageResolveSource::File(path.canonicalize_ascii()),
+        ImageResolveSource::Data(data) => ImageResolveSource::Data(data),
+    }
+}
+
+fn canonical_image_request(request: &ImageResolveRequest) -> ImageResolveRequest {
+    let mut canonical = request.clone();
+    canonical.source = canonical_image_source(canonical.source);
+    canonical
 }
 
 impl AsyncImageCatalog {
@@ -1972,7 +2004,7 @@ fn default_image_path_environment() -> ImagePathEnvironment {
             .map(|home| ImageFileName::from_utf8(&home)),
         default_directory: default_dir,
         search_path: vec![data_images],
-        file_name_coding: None,
+        file_name_codec: neovm_core::emacs_core::image_catalog::FileNameCodecSnapshot::identity(),
     }
 }
 

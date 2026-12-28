@@ -3503,6 +3503,8 @@ fn resolve_display_element(
                                             object,
                                             position,
                                             buffer_position,
+                                            &mut ran_lisp,
+                                            prop_env,
                                         )? {
                                             resolved = Some(DisplayElement::Pixels(extent));
                                         }
@@ -3536,6 +3538,8 @@ fn resolve_display_element(
                                             object,
                                             position,
                                             buffer_position,
+                                            &mut ran_lisp,
+                                            prop_env,
                                         )? {
                                             resolved =
                                                 Some(DisplayElement::Pixels(ElementExtent {
@@ -3568,6 +3572,8 @@ fn resolve_display_element(
                         object,
                         position,
                         buffer_position,
+                        &mut ran_lisp,
+                        prop_env,
                     )? {
                         resolved = Some(DisplayElement::Pixels(extent));
                     }
@@ -3897,6 +3903,8 @@ fn image_element_extent(
     object: Value,
     position: i64,
     buffer_position: i64,
+    ran_lisp: &mut bool,
+    prop_env: &mut MeasurePropEnv,
 ) -> Result<Option<ElementExtent>, Flow> {
     // An unhosted approximation never decodes an image and needs no image font.
     if !eval.has_image_host_access() {
@@ -4018,22 +4026,27 @@ fn image_element_extent(
             (font, cell)
         };
         let platform_colors = eval.live_platform_colors_arc();
-        let Some(mut request) = super::image::image_resolve_request_from_spec_in_context(
-            eval,
+        let Some(mut request) = super::image::image_resolve_request_from_spec_with_platform(
             &spec,
-            &[object],
             environment,
             colors,
             font,
             &platform_colors,
-        )?
-        else {
+        ) else {
             return Ok(None);
         };
         request.colors = request
             .colors
             .with_frame_foreground(frame_colors.0)
             .with_frame_background(frame_colors.1);
+        if super::image::populate_encoded_image_paths_if_uncached(
+            eval,
+            &mut request,
+            &[spec, object],
+        )? {
+            *ran_lisp = true;
+            prop_env.refresh(eval, buffer_id);
+        }
         let limit = environment.size_limit();
         let Some(Some(mut lookup)) = eval.image_host_lookup_catalog(request.clone(), limit)? else {
             return Ok(None);

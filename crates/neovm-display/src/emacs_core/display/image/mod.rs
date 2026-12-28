@@ -606,9 +606,37 @@ pub(crate) fn image_resolve_request_from_spec_with_platform(
     )
 }
 
+/// Populate `request.file_plan` / `request.encoded_base_uri` through GNU
+/// `ENCODE_FILE` (`file-name-coding-system`) only when `request` needs
+/// materialization (i.e. has a `:file` or `:base-uri` and is not already cached
+/// in the host image catalog, matching GNU `search_image_cache` running before
+/// `image_find_image_fd`).
+///
+/// Returns `Ok(true)` when `ENCODE_FILE` actually ran (and therefore may have
+/// executed Lisp coding-system hooks), or `Ok(false)` when skipped.
+pub(crate) fn populate_encoded_image_paths_if_uncached(
+    eval: &mut Context,
+    request: &mut ImageResolveRequest,
+    live_roots: &[Value],
+) -> Result<bool, Flow> {
+    if matches!(
+        request.source,
+        ImageResolveSource::Data(ImageDataSource::Isolated(_))
+    ) {
+        return Ok(false);
+    }
+    if eval.image_host_has_cached_entry(request)? {
+        return Ok(false);
+    }
+    let mut roots = neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+    roots.root_slice(live_roots);
+    super::image_path::populate_encoded_image_paths_in_context(roots.context(), request)?;
+    Ok(true)
+}
+
 /// Build an [`ImageResolveRequest`] and encode its `:file` / `:base-uri`
-/// through GNU `ENCODE_FILE` (`file-name-coding-system`) while rooting
-/// `live_roots` across any Lisp coding-system hooks.
+/// through GNU `ENCODE_FILE` (`file-name-coding-system`) on a cache miss while
+/// rooting `spec` and `live_roots` across any Lisp coding-system hooks.
 pub(crate) fn image_resolve_request_from_spec_in_context(
     eval: &mut Context,
     spec: &Value,
@@ -627,10 +655,10 @@ pub(crate) fn image_resolve_request_from_spec_in_context(
     ) else {
         return Ok(None);
     };
-    let mut roots = neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
-    roots.root_value(*spec);
-    roots.root_slice(live_roots);
-    super::image_path::populate_encoded_image_paths_in_context(roots.context(), &mut request)?;
+    let mut all_roots = Vec::with_capacity(live_roots.len() + 1);
+    all_roots.push(*spec);
+    all_roots.extend_from_slice(live_roots);
+    let _ = populate_encoded_image_paths_if_uncached(eval, &mut request, &all_roots)?;
     Ok(Some(request))
 }
 
@@ -2200,6 +2228,10 @@ pub trait ImageContextExt {
     fn log_pending_image_diagnostics(&mut self);
     fn log_image_diagnostics(&mut self, diagnostics: Vec<String>);
     fn sync_image_file_path_environment(&self);
+    fn sync_image_file_path_environment_for_buffer(
+        &self,
+        buffer_id: Option<neovm_edit::buffer::BufferId>,
+    );
 }
 
 impl ImageContextExt for Context {
@@ -2234,13 +2266,20 @@ impl ImageContextExt for Context {
     }
 
     fn sync_image_file_path_environment(&self) {
+        self.sync_image_file_path_environment_for_buffer(None);
+    }
+
+    fn sync_image_file_path_environment_for_buffer(
+        &self,
+        buffer_id: Option<neovm_edit::buffer::BufferId>,
+    ) {
         if let Some(catalog) = self
             .local_display_host_ref()
             .and_then(|host| host.image_catalog())
         {
-            catalog.sync_file_path_environment(super::image_path::capture_image_path_environment(
-                self,
-            ));
+            catalog.sync_file_path_environment(
+                super::image_path::capture_image_path_environment_for_buffer(self, buffer_id),
+            );
         }
     }
 }

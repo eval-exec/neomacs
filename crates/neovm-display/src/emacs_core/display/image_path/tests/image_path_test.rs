@@ -393,3 +393,232 @@ fn encode_image_file_plan_rejects_nul_byte_with_filenamep_signal() {
         other => panic!("expected FlowRef::Signal(wrong-type-argument filenamep), got {other:?}"),
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn encode_image_file_plan_snapshot_matches_live_encode_file_across_registered_codecs() {
+    use neovm_value::value::Value;
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let path = LispString::from_utf8("/tmp/caf\u{00e9}.png");
+
+    for coding in ["utf-8", "iso-8859-1", "raw-text"] {
+        eval.set_variable("file-name-coding-system", Value::symbol(coding));
+        let live_plan = encode_image_file_plan_in_context(&mut eval, &path)
+            .unwrap_or_else(|err| panic!("live ENCODE_FILE failed for {coding}: {err:?}"));
+        let env = capture_image_path_environment(&eval);
+        let snapshot_plan = encode_image_file_plan_with_env(&path, &env)
+            .unwrap_or_else(|| panic!("snapshot ENCODE_FILE failed for {coding}"));
+        assert_eq!(
+            snapshot_plan, live_plan,
+            "snapshot and live ENCODE_FILE must emit identical bytes for {coding}"
+        );
+    }
+
+    // Encodings that produce NUL bytes (like utf-16le on ASCII) fail both live
+    // ENCODE_FILE (wrong-type-argument filenamep) and the snapshot codec (None).
+    eval.set_variable("file-name-coding-system", Value::symbol("utf-16le"));
+    assert!(encode_image_file_plan_in_context(&mut eval, &path).is_err());
+    let env = capture_image_path_environment(&eval);
+    assert!(encode_image_file_plan_with_env(&path, &env).is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn capture_image_path_environment_for_buffer_reads_each_buffers_default_directory_and_coding() {
+    use neovm_value::value::Value;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir_a = tempdir().unwrap();
+    let dir_b = tempdir().unwrap();
+    let file_a = dir_a.path().join(OsStr::from_bytes(b"icon\xe9.png"));
+    let file_b = dir_b.path().join("icon\u{00e9}.png");
+    fs::write(&file_a, b"\x89PNG").unwrap();
+    fs::write(&file_b, b"\x89PNG").unwrap();
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("x-bitmap-file-path", Value::list(vec![Value::string(".")]));
+    let buf_a = eval.edit.buffers.create_buffer("*img-buf-a*");
+    let buf_b = eval.edit.buffers.create_buffer("*img-buf-b*");
+    eval.set_buffer_local_binding_by_id(
+        buf_a,
+        intern("default-directory"),
+        Value::string(format!("{}/", dir_a.path().display())),
+    )
+    .expect("set buf_a default-directory");
+    eval.set_buffer_local_binding_by_id(
+        buf_a,
+        intern("file-name-coding-system"),
+        Value::symbol("iso-8859-1"),
+    )
+    .expect("set buf_a file-name-coding-system");
+    eval.set_buffer_local_binding_by_id(
+        buf_b,
+        intern("default-directory"),
+        Value::string(format!("{}/", dir_b.path().display())),
+    )
+    .expect("set buf_b default-directory");
+    eval.set_buffer_local_binding_by_id(
+        buf_b,
+        intern("file-name-coding-system"),
+        Value::symbol("utf-8"),
+    )
+    .expect("set buf_b file-name-coding-system");
+
+    // Even while `buf_a` is current, capturing for `buf_b` sees `buf_b`'s
+    // `default-directory` and buffer-local `file-name-coding-system`.
+    eval.edit.buffers.set_current(buf_a);
+    let env_a = capture_image_path_environment_for_buffer(&eval, Some(buf_a));
+    let env_b = capture_image_path_environment_for_buffer(&eval, Some(buf_b));
+
+    let rel = LispString::from_utf8("icon\u{00e9}.png");
+    let plan_a = encode_image_file_plan_with_env(&rel, &env_a).expect("plan_a");
+    let plan_b = encode_image_file_plan_with_env(&rel, &env_b).expect("plan_b");
+    assert_eq!(plan_a.resolve(), Some(file_a));
+    assert_eq!(plan_b.resolve(), Some(file_b));
+}
+
+#[test]
+fn capture_and_plan_defer_unset_home_and_tilde_user_search_paths_off_thread() {
+    use neovm_value::value::Value;
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    // Explicit process-environment without HOME + ~user entries in both
+    // data-directory and x-bitmap-file-path must stay purely lexical on the
+    // evaluator thread and defer home lookup to ExpandHome candidates.
+    eval.set_variable(
+        "process-environment",
+        Value::list(vec![Value::string("PATH=/usr/bin")]),
+    );
+    eval.set_variable(
+        "data-directory",
+        Value::string("~nonexistent-neomacs-user/share/"),
+    );
+    eval.set_variable(
+        "x-bitmap-file-path",
+        Value::list(vec![
+            Value::string("~nonexistent-neomacs-user/bitmaps"),
+            Value::string("~/local-bitmaps"),
+        ]),
+    );
+
+    let env = capture_image_path_environment(&eval);
+    #[cfg(not(windows))]
+    assert!(
+        env.home_directory.is_none(),
+        "omitting HOME from process-environment must not call getpwuid on the evaluator thread"
+    );
+
+    #[cfg(not(windows))]
+    {
+        let tilde_plan =
+            encode_image_file_plan_in_context(&mut eval, &LispString::from_utf8("~/icon.png"))
+                .expect("tilde plan without HOME");
+        assert!(matches!(
+            tilde_plan,
+            EncodedImageFilePlan::ExpandHome { .. }
+        ));
+        assert!(tilde_plan.needs_off_thread());
+    }
+
+    let rel_plan = encode_image_file_plan_in_context(&mut eval, &LispString::from_utf8("icon.png"))
+        .expect("relative plan with ~user search path");
+    match rel_plan {
+        EncodedImageFilePlan::SearchCandidates(candidates) => {
+            assert!(
+                candidates.len() >= 2,
+                "expected data-directory and x-bitmap-file-path candidates, got {candidates:?}"
+            );
+            assert!(
+                matches!(
+                    &candidates[0],
+                    EncodedImageCandidate::ExpandHome { tilde_prefix, encoded_tail }
+                        if tilde_prefix == b"~nonexistent-neomacs-user"
+                            && encoded_tail.as_ref().map(EncodedImagePath::as_bytes) == Some(b"share/images/icon.png".as_slice())
+                ),
+                "unexpected data-directory candidate: {:?}",
+                candidates[0]
+            );
+            assert!(
+                matches!(
+                    &candidates[1],
+                    EncodedImageCandidate::ExpandHome { tilde_prefix, encoded_tail }
+                        if tilde_prefix == b"~nonexistent-neomacs-user"
+                            && encoded_tail.as_ref().map(EncodedImagePath::as_bytes) == Some(b"bitmaps/icon.png".as_slice())
+                ),
+                "unexpected x-bitmap-file-path candidate: {:?}",
+                candidates[1]
+            );
+        }
+        other => panic!("expected SearchCandidates, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn encode_image_file_plan_resolves_relative_data_directory_against_default_directory() {
+    use neovm_value::value::Value;
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("default-directory", Value::string("/tmp/custom-default/"));
+    eval.set_variable("data-directory", Value::string("rel-data/"));
+    eval.set_variable("x-bitmap-file-path", Value::NIL);
+
+    let plan = encode_image_file_plan_in_context(&mut eval, &LispString::from_utf8("icon.png"))
+        .expect("relative data-directory plan");
+    match plan {
+        EncodedImageFilePlan::SearchCandidates(candidates) => {
+            assert_eq!(
+                candidates,
+                vec![EncodedImageCandidate::Direct(
+                    EncodedImagePath::from_encoded_bytes(
+                        b"/tmp/custom-default/rel-data/images/icon.png".to_vec()
+                    )
+                )]
+            );
+        }
+        other => panic!("expected SearchCandidates, got {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn encode_image_file_plan_unibyte_home_matches_gnu_utf8_and_raw_byte_semantics() {
+    use neovm_value::value::Value;
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.set_variable("file-name-coding-system", Value::symbol("iso-8859-1"));
+
+    // Unibyte valid-UTF-8 HOME (`caf\xc3\xa9`): GNU `Fexpand_file_name` yields
+    // multibyte `café`, which `ENCODE_FILE` encodes under `iso-8859-1` to `caf\xe9`.
+    let utf8_home = LispString::from_unibyte(b"HOME=/tmp/caf\xc3\xa9".to_vec());
+    eval.set_variable(
+        "process-environment",
+        Value::list(vec![Value::heap_string(utf8_home)]),
+    );
+    let plan = encode_image_file_plan_in_context(&mut eval, &LispString::from_utf8("~/icon.png"))
+        .expect("unibyte UTF-8 HOME plan");
+    assert_eq!(
+        plan,
+        EncodedImageFilePlan::Direct(EncodedImagePath::from_encoded_bytes(
+            b"/tmp/caf\xe9/icon.png".to_vec()
+        ))
+    );
+
+    // Unibyte raw non-UTF-8 HOME (`caf\xe9`): GNU keeps the expanded path
+    // unibyte so raw bytes pass through `ENCODE_FILE` intact without malformed UTF-8.
+    let raw_home = LispString::from_unibyte(b"HOME=/tmp/caf\xe9".to_vec());
+    eval.set_variable(
+        "process-environment",
+        Value::list(vec![Value::heap_string(raw_home)]),
+    );
+    let plan = encode_image_file_plan_in_context(&mut eval, &LispString::from_utf8("~/icon.png"))
+        .expect("unibyte raw HOME plan");
+    assert_eq!(
+        plan,
+        EncodedImageFilePlan::Direct(EncodedImagePath::from_encoded_bytes(
+            b"/tmp/caf\xe9/icon.png".to_vec()
+        ))
+    );
+}

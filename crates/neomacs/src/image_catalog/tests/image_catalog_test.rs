@@ -1236,13 +1236,16 @@ fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan
     let catalog = test_catalog(cmd_tx, None, metadata, None);
 
     // 1. Read-only layout lookup via synced ImagePathEnvironment (iso-8859-1 + relative search).
-    catalog.sync_file_path_environment(ImagePathEnvironment {
-        home_directory: None,
-        default_directory: ImageFileName::from_utf8("/"),
-        search_path: vec![ImageFileName::from_utf8(&format!("{dir_str}/dir\u{00e9}"))],
-        file_name_coding: Some("iso-8859-1".to_owned()),
-    });
-    let mut rel_req = file_request("caf\u{00e9}.png");
+    let mut ctx = neovm_core::emacs_core::eval_hook_installers::new_context();
+    ctx.set_variable("file-name-coding-system", Value::symbol("iso-8859-1"));
+    ctx.set_variable(
+        "x-bitmap-file-path",
+        Value::list(vec![Value::string(format!("{dir_str}/dir\u{00e9}"))]),
+    );
+    catalog.sync_file_path_environment(
+        neovm_core::emacs_core::image_path::capture_image_path_environment(&ctx),
+    );
+    let mut rel_req = file_request_on_active_heap("caf\u{00e9}.png");
     rel_req.size = ImageSizeSpec::default();
     let resolved = catalog.resolve_sync(rel_req, ImageSizeLimit::UNLIMITED);
     match resolved {
@@ -1253,7 +1256,8 @@ fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan
     }
 
     // 2. Evaluator-encoded Direct file_plan (non-UTF-8 bytes survive end-to-end).
-    let mut abs_req = file_request(&format!("{dir_str}/dir\u{00e9}/caf\u{00e9}.png"));
+    let mut abs_req =
+        file_request_on_active_heap(&format!("{dir_str}/dir\u{00e9}/caf\u{00e9}.png"));
     abs_req.size = ImageSizeSpec::default();
     abs_req.file_plan = Some(EncodedImageFilePlan::Direct(
         EncodedImagePath::from_encoded_bytes(latin1_png.as_os_str().as_bytes().to_vec()),
@@ -1266,5 +1270,79 @@ fn async_image_catalog_decodes_non_utf8_latin1_file_via_synced_env_and_file_plan
         other => {
             panic!("expected Ready resolution for EncodedImageFilePlan::Direct, got {other:?}")
         }
+    }
+}
+
+#[test]
+fn invalidate_dependency_matches_ascii_unibyte_and_multibyte_file_names() {
+    let _ctx = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let fixture = neomacs_infra::workspace_root().join("test/data/image/blank-100x200.png");
+    let path_str = fixture.to_str().expect("ASCII fixture path");
+    assert!(path_str.is_ascii());
+
+    let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let metadata = Arc::new(ImageRenderState::default());
+    let catalog = test_catalog(cmd_tx, None, metadata, None);
+
+    let unibyte_name = ImageFileName::from(&neovm_core::heap_types::LispString::from_unibyte(
+        path_str.as_bytes().to_vec(),
+    ));
+    let multibyte_name = ImageFileName::from_utf8(path_str);
+
+    let mut unibyte_req = file_request_on_active_heap(path_str);
+    unibyte_req.source = ImageResolveSource::File(unibyte_name);
+    unibyte_req.size = ImageSizeSpec::default();
+
+    let mut multibyte_req = unibyte_req.clone();
+    multibyte_req.source = ImageResolveSource::File(multibyte_name.clone());
+
+    assert!(!catalog.has_cached_entry(&unibyte_req));
+    let resolved = catalog.resolve_sync(unibyte_req.clone(), ImageSizeLimit::UNLIMITED);
+    assert!(
+        matches!(resolved, ImageSyncResolution::Ready(_)),
+        "expected Ready resolution for unibyte ASCII path, got {resolved:?}"
+    );
+    assert!(catalog.has_cached_entry(&unibyte_req));
+    assert!(catalog.has_cached_entry(&multibyte_req));
+
+    assert_eq!(
+        catalog.invalidate(ImageInvalidation::Dependency(ImageResolveSource::File(
+            multibyte_name
+        ))),
+        ImageInvalidationResult::Changed,
+        "multibyte ASCII clear-image-cache dependency must evict unibyte ASCII entry"
+    );
+    assert!(!catalog.has_cached_entry(&unibyte_req));
+    assert!(!catalog.has_cached_entry(&multibyte_req));
+}
+
+#[cfg(unix)]
+#[test]
+fn image_path_snapshot_matches_live_encode_file_for_japanese_codecs() {
+    let mut ctx = neovm_core::emacs_core::load_boot::create_bootstrap_evaluator_cached()
+        .expect("bootstrap evaluator");
+    let path = neovm_core::heap_types::LispString::from_utf8("/tmp/画像.png");
+
+    for coding in ["japanese-shift-jis", "euc-jp"] {
+        ctx.set_variable("file-name-coding-system", Value::symbol(coding));
+        let live_plan =
+            neovm_core::emacs_core::image_path::encode_image_file_plan_in_context(&mut ctx, &path)
+                .unwrap_or_else(|err| panic!("live ENCODE_FILE failed for {coding}: {err:?}"));
+        let env = neovm_core::emacs_core::image_path::capture_image_path_environment(&ctx);
+        let snapshot_plan =
+            neovm_core::emacs_core::image_path::encode_image_file_plan_with_env(&path, &env)
+                .unwrap_or_else(|| panic!("snapshot ENCODE_FILE failed for {coding}"));
+        assert_eq!(
+            snapshot_plan, live_plan,
+            "snapshot and live ENCODE_FILE must emit identical bytes for {coding}"
+        );
+        let EncodedImageFilePlan::Direct(encoded) = live_plan else {
+            panic!("expected Direct plan for {coding}");
+        };
+        assert!(
+            !encoded.as_bytes().contains(&b'?'),
+            "{coding} must encode Japanese characters instead of '?' fallback: {:?}",
+            encoded.as_bytes()
+        );
     }
 }

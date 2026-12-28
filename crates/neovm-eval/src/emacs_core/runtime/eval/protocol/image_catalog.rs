@@ -76,6 +76,17 @@ impl ImageBaseUri {
             LispStringStorageKind::Multibyte => LispString::from_emacs_bytes(self.0.bytes.clone()),
         }
     }
+
+    /// Normalize pure-ASCII spellings to a single storage mode (`Multibyte`)
+    /// for catalog lookup and invalidation matching, mirroring GNU `equal`
+    /// while leaving non-ASCII unibyte names distinct.
+    #[must_use]
+    pub fn canonicalize_ascii(mut self) -> Self {
+        if self.0.bytes.is_ascii() {
+            self.0.storage_kind = LispStringStorageKind::Multibyte;
+        }
+        self
+    }
 }
 
 impl From<&LispString> for ImageBaseUri {
@@ -119,6 +130,17 @@ impl ImageFileName {
             LispStringStorageKind::Multibyte => LispString::from_emacs_bytes(self.0.bytes.clone()),
         }
     }
+
+    /// Normalize pure-ASCII spellings to a single storage mode (`Multibyte`)
+    /// for catalog lookup and invalidation matching, mirroring GNU `equal`
+    /// while leaving non-ASCII unibyte names distinct.
+    #[must_use]
+    pub fn canonicalize_ascii(mut self) -> Self {
+        if self.0.bytes.is_ascii() {
+            self.0.storage_kind = LispStringStorageKind::Multibyte;
+        }
+        self
+    }
 }
 
 impl From<&LispString> for ImageFileName {
@@ -161,6 +183,72 @@ impl EncodedImagePath {
     }
 }
 
+/// One pre-encoded filesystem candidate inside [`EncodedImageFilePlan`].
+///
+/// Any candidate starting with `~user` (or `~/...` when `HOME` is unset) is
+/// kept as [`Self::ExpandHome`] so `getpwnam`/`getpwuid` never runs on the
+/// evaluator thread.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum EncodedImageCandidate {
+    /// Already expanded lexically, stripped of any leading `/:`, and encoded
+    /// through GNU `ENCODE_FILE`.
+    Direct(EncodedImagePath),
+    /// Starts with `~` or `~user` whose home directory must be looked up
+    /// off-thread and combined with `encoded_tail` (already `ENCODE_FILE`'d).
+    ExpandHome {
+        tilde_prefix: Vec<u8>,
+        encoded_tail: Option<EncodedImagePath>,
+    },
+}
+
+static_assertions::assert_impl_all!(EncodedImageCandidate: Send, Sync, Clone, std::fmt::Debug, Eq, std::hash::Hash);
+
+impl EncodedImageCandidate {
+    /// Resolve this candidate to an OS [`std::path::PathBuf`].
+    #[must_use]
+    pub fn resolve_path(&self) -> std::path::PathBuf {
+        match self {
+            Self::Direct(path) => path.to_path_buf(),
+            Self::ExpandHome {
+                tilde_prefix,
+                encoded_tail,
+            } => resolve_tilde_candidate(tilde_prefix, encoded_tail.as_ref()),
+        }
+    }
+}
+
+fn resolve_tilde_candidate(
+    tilde_prefix: &[u8],
+    encoded_tail: Option<&EncodedImagePath>,
+) -> std::path::PathBuf {
+    let expanded_home =
+        crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
+            tilde_prefix,
+            None,
+            None,
+            true,
+        );
+    let combined = match encoded_tail {
+        Some(tail) if !tail.as_bytes().is_empty() => {
+            let mut joined = expanded_home;
+            if !joined.ends_with(b"/") && !tail.as_bytes().starts_with(b"/") {
+                joined.push(b'/');
+            }
+            joined.extend_from_slice(tail.as_bytes());
+            crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
+                &joined, None, None, true,
+            )
+        }
+        _ => expanded_home,
+    };
+    let cleaned = if combined.len() > 2 && combined.starts_with(b"/:") {
+        combined[2..].to_vec()
+    } else {
+        combined
+    };
+    EncodedImagePath::from_encoded_bytes(cleaned).to_path_buf()
+}
+
 /// Pre-encoded filesystem lookup plan for an image `:file`, constructed on the
 /// evaluator thread after applying GNU `ENCODE_FILE` (`file-name-coding-system`)
 /// with zero filesystem I/O and zero NSS lookups.
@@ -182,7 +270,7 @@ pub enum EncodedImageFilePlan {
     /// stripped of leading `/:`, and encoded through `ENCODE_FILE`. The
     /// off-thread worker probes these candidates in order and returns the first
     /// readable non-directory file.
-    SearchCandidates(Vec<EncodedImagePath>),
+    SearchCandidates(Vec<EncodedImageCandidate>),
 }
 
 static_assertions::assert_impl_all!(EncodedImageFilePlan: Send, Sync, Clone, std::fmt::Debug, Eq, std::hash::Hash);
@@ -203,37 +291,10 @@ impl EncodedImageFilePlan {
             Self::ExpandHome {
                 tilde_prefix,
                 encoded_tail,
-            } => {
-                let expanded_home =
-                    crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
-                        tilde_prefix,
-                        None,
-                        None,
-                        true,
-                    );
-                let combined = match encoded_tail {
-                    Some(tail) if !tail.as_bytes().is_empty() => {
-                        let mut joined = expanded_home;
-                        if !joined.ends_with(b"/") && !tail.as_bytes().starts_with(b"/") {
-                            joined.push(b'/');
-                        }
-                        joined.extend_from_slice(tail.as_bytes());
-                        crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
-                            &joined, None, None, true,
-                        )
-                    }
-                    _ => expanded_home,
-                };
-                let cleaned = if combined.len() > 2 && combined.starts_with(b"/:") {
-                    combined[2..].to_vec()
-                } else {
-                    combined
-                };
-                Some(EncodedImagePath::from_encoded_bytes(cleaned).to_path_buf())
-            }
+            } => Some(resolve_tilde_candidate(tilde_prefix, encoded_tail.as_ref())),
             Self::SearchCandidates(candidates) => candidates
                 .iter()
-                .map(EncodedImagePath::to_path_buf)
+                .map(EncodedImageCandidate::resolve_path)
                 .find(|path| path.is_file()),
         }
     }
@@ -747,6 +808,8 @@ impl ImageLookup {
     }
 }
 
+pub use neovm_text::encoding::FileNameCodecSnapshot;
+
 /// Plain-data snapshot of the evaluator's GNU `image_find_image_fd` / `ENCODE_FILE`
 /// environment (`[data-directory/images, ...x-bitmap-file-path]`, `HOME`,
 /// `default-directory`, and active `file-name-coding-system`).
@@ -759,7 +822,7 @@ pub struct ImagePathEnvironment {
     pub home_directory: Option<ImageFileName>,
     pub default_directory: ImageFileName,
     pub search_path: Vec<ImageFileName>,
-    pub file_name_coding: Option<String>,
+    pub file_name_codec: neovm_text::encoding::FileNameCodecSnapshot,
 }
 
 static_assertions::assert_impl_all!(ImagePathEnvironment: Send, Sync, Clone, std::fmt::Debug, Eq);
@@ -859,6 +922,13 @@ pub trait ImageCatalog {
     /// Redisplay `lookup` stays non-blocking (`try_lock`); this path may wait
     /// briefly for the shared renderer-state map.
     fn reconcile_renderer_state(&self, _event: ImageStateEvent) {}
+
+    /// Whether `request` already has an active non-evicted entry (`Resident`,
+    /// `Pending`, or `Failed`) in the catalog and therefore does not need a
+    /// fresh materialization / GNU `ENCODE_FILE` pass (GNU `search_image_cache`).
+    fn has_cached_entry(&self, _request: &ImageResolveRequest) -> bool {
+        false
+    }
 
     /// Update the live image search-path and `file-name-coding-system` snapshot
     /// used when a read-only layout lookup builds an [`EncodedImageFilePlan`]

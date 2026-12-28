@@ -4379,7 +4379,12 @@ impl LayoutEngine {
         // resolved from Lisp, say -- so a failure cannot sit unlogged just
         // because it happened between frames.
         self.report_image_failures(evaluator);
-        evaluator.sync_image_file_path_environment();
+        let selected_buffer = evaluator
+            .frame_manager()
+            .get(frame_id)
+            .and_then(|frame| frame.find_window(frame.selected_window))
+            .and_then(|window| window.buffer_id());
+        evaluator.sync_image_file_path_environment_for_buffer(selected_buffer);
         // A frame that no longer exists cannot owe another probe; its
         // stalled-load memory is dropped here so the map is frame-lifetime.
         self.timed_out_image_loads
@@ -11057,6 +11062,9 @@ impl LayoutEngine {
                 .entry(neovm_core::window::WindowId(params.window_id as u64))
                 .or_insert(0) += 1;
         }
+        evaluator.sync_image_file_path_environment_for_buffer(Some(neovm_core::buffer::BufferId(
+            params.buffer_id,
+        )));
         // A row walk may finish before coverage, freshness or viewport checks
         // reject it. Keep its sole snapshot local until Completed transfers it
         // to the frame coordinator; all other returns drop the candidate.

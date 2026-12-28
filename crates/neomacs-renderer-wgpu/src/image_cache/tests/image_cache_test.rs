@@ -3272,26 +3272,47 @@ fn probe_and_decode_handle_non_utf8_unix_file_paths_and_svg_base_path() {
     assert_eq!(decoded.geometry.layout().dimensions(), (100, 200));
 
     // An SVG with a non-UTF-8 BasePath resolves relative rasters in that directory.
+    // Use Transparent background so alpha strictly depends on `embed.png` rendering.
     let raster_name = "embed.png";
-    std::fs::write(latin1_dir.join(raster_name), &fixture_bytes).expect("write embedded raster");
+    let raster_path = latin1_dir.join(raster_name);
+    std::fs::write(&raster_path, &fixture_bytes).expect("write embedded raster");
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><image href="{raster_name}" width="16" height="16"/></svg>"#
     );
+    let transparent_colors = ImageColorContext::default()
+        .with_background_policy(neomacs_display_protocol::ImageBackgroundPolicy::Transparent);
+    let base_path = latin1_dir.join(OsStr::from_bytes(b"icon\xe9.svg"));
     let svg_pixels = crate::svg::decode(
         svg.as_bytes(),
         ImageSizeSpec::default(),
         ImageRotation::None,
         ImageRealization::default(),
-        ImageColorContext::default(),
+        transparent_colors,
         &neomacs_display_protocol::ImageFontContext::Standalone,
-        crate::svg::SvgResourceContext::BasePath(
-            latin1_dir.join(OsStr::from_bytes(b"icon\xe9.svg")),
-        ),
+        crate::svg::SvgResourceContext::BasePath(base_path.clone()),
     )
     .expect("SVG with non-UTF-8 BasePath must decode");
     assert_eq!(svg_pixels.geometry.layout().dimensions(), (16, 16));
     assert!(
         svg_pixels.rgba.chunks_exact(4).any(|px| px[3] > 0),
         "embedded raster under non-UTF-8 BasePath directory must paint non-transparent pixels"
+    );
+
+    // Removing `embed.png` leaves the transparent canvas empty, proving the
+    // non-transparent pixels above came from resolving `embed.png` via BasePath.
+    std::fs::remove_file(&raster_path).expect("remove embedded raster");
+    let svg_missing = crate::svg::decode(
+        svg.as_bytes(),
+        ImageSizeSpec::default(),
+        ImageRotation::None,
+        ImageRealization::default(),
+        transparent_colors,
+        &neomacs_display_protocol::ImageFontContext::Standalone,
+        crate::svg::SvgResourceContext::BasePath(base_path),
+    )
+    .expect("SVG with missing relative raster still decodes");
+    assert!(
+        svg_missing.rgba.chunks_exact(4).all(|px| px[3] == 0),
+        "without embed.png a transparent SVG canvas must remain fully transparent"
     );
 }

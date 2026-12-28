@@ -145,3 +145,48 @@ fn negative_viewbox_does_not_limit_the_output_background() {
         assert_eq!(pixel(width / 2, height / 2), [36, 37, 33, 255]);
     }
 }
+
+#[test]
+fn explicit_base_path_handles_local_double_slash_and_windows_file_uri_prefixes() {
+    assert!(!has_uri_scheme_prefix_bytes(b"/tmp/a://b/"));
+    assert!(has_uri_scheme_prefix_bytes(b"http://example.com/icon.svg"));
+    assert!(has_uri_scheme_prefix_bytes(b"https://example.com/icon.svg"));
+
+    assert_eq!(
+        strip_and_validate_non_unix_base_uri("file://C:/images/icon.svg"),
+        Some(("C:/images/icon.svg", false))
+    );
+    assert_eq!(
+        strip_and_validate_non_unix_base_uri("file:\\\\C:\\images\\icon.svg"),
+        Some(("C:\\images\\icon.svg", false))
+    );
+    assert_eq!(
+        strip_and_validate_non_unix_base_uri("file:\\\\C:\\images\\"),
+        Some(("C:\\images\\", true))
+    );
+    assert_eq!(
+        strip_and_validate_non_unix_base_uri("http://example.com/icon.svg"),
+        None
+    );
+    assert_eq!(
+        strip_and_validate_non_unix_base_uri("http:\\\\example.com\\icon.svg"),
+        None
+    );
+
+    #[cfg(unix)]
+    {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let nested = tmp.path().join("a:").join("b");
+        std::fs::create_dir_all(&nested).expect("create local dir with colon segment");
+        let with_double_slash =
+            std::path::PathBuf::from(format!("{}/a://b/", tmp.path().display()));
+        assert_eq!(
+            explicit_base_path(&with_double_slash),
+            Some(nested.canonicalize().expect("canonicalize nested dir"))
+        );
+        assert_eq!(
+            explicit_base_path(std::path::Path::new("http://example.com/icon.svg")),
+            None
+        );
+    }
+}
