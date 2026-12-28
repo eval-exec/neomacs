@@ -367,47 +367,44 @@ class FontFixtureProvisionerTests(unittest.TestCase):
         self.assertIn("NEOMACS_FONT_FIXTURE_OFFLINE=1", action)
 
         test_suite = (WORKSPACE / ".github/workflows/test-suite.yml").read_text()
-        self.assertIn("\n          - neomacs-display-tests\n", test_suite)
-        display = test_suite.split("  neomacs-display-tests:", 1)[1].split(
-            "  neomacs-prefix-face-tui-parity:", 1
+        self.assertIn("\n          - display\n", test_suite)
+        self.assertIn(
+            '"display"',
+            test_suite.split("  neomacs-test-runtime:", 1)[1].split("  gnu-emacs-oracle-macos:", 1)[0],
+        )
+        archive = test_suite.split("  neomacs-workspace-test-archive:", 1)[1].split(
+            "  gnu-emacs-oracle:", 1
         )[0]
+        self.assertIn('"display"', archive)
+
+        gui_wf = (WORKSPACE / ".github/workflows/tests-gui.yml").read_text()
+        display = gui_wf.split("  linux-display:", 1)[1].split("  linux-gui:", 1)[0]
         self.assertLess(
             display.index("uses: ./.github/actions/setup-font-fixtures"),
             display.index("- name: Run display stack tests"),
         )
-        gui = test_suite.split("  neomacs-gui-tests:", 1)[1].split(
-            "  neomacs-tui-tests:", 1
-        )[0] if "  neomacs-tui-tests:" in test_suite.split("  neomacs-gui-tests:", 1)[1] else test_suite.split("  neomacs-gui-tests:", 1)[1]
+        gui = gui_wf.split("  linux-gui:", 1)[1].split("  linux-xwidget-webview:", 1)[0]
         self.assertLess(
             gui.index("uses: ./.github/actions/setup-font-fixtures"),
             gui.index("- name: Run real GUI tests"),
         )
-        melpa = test_suite.split("  neomacs-melpa-tests:", 1)[1].split(
-            "  neomacs-display-tests:", 1
-        )[0]
+        gui_macos = gui_wf.split("  macos-gui:", 1)[1]
+        self.assertLess(
+            gui_macos.index("uses: ./.github/actions/setup-font-fixtures"),
+            gui_macos.index("- name: Run the scenario-tier GUI tests"),
+        )
+
+        eco_wf = (WORKSPACE / ".github/workflows/tests-ecosystem.yml").read_text()
+        melpa = eco_wf.split("  linux-melpa:", 1)[1].split("  linux-doom:", 1)[0]
         self.assertLess(
             melpa.index("uses: ./.github/actions/setup-font-fixtures"),
             melpa.index("- name: Run deterministic package ecosystem compatibility tests"),
         )
-        self.assertIn(
-            "github.event.inputs.job == 'neomacs-display-tests'",
-            test_suite.split("  neomacs-test-runtime:", 1)[1].split("  neomacs-display-tests:", 1)[0],
-        )
-        archive = test_suite.split("  neomacs-workspace-test-archive:", 1)[1].split(
-            "  neomacs-test-runtime:", 1
-        )[0]
-        self.assertIn("github.event.inputs.job == 'neomacs-display-tests'", archive)
 
         build_gate = (WORKSPACE / ".github/workflows/build-gate.yml").read_text()
         self.assertLess(
             build_gate.index("uses: ./.github/actions/setup-font-fixtures"),
             build_gate.index("- name: Test CoreText Thin-only font matching"),
-        )
-
-        gui_macos = (WORKSPACE / ".github/workflows/gui-tests-macos.yml").read_text()
-        self.assertLess(
-            gui_macos.index("uses: ./.github/actions/setup-font-fixtures"),
-            gui_macos.index("- name: Run the scenario-tier GUI tests"),
         )
 
         linux_wf = (WORKSPACE / ".github/workflows/linux.yml").read_text()

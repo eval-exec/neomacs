@@ -75,7 +75,6 @@ cachix-main.yml|release cache workflow, not the lint or build-gate gap
 cachix-release.yml|release cache workflow, not the lint or build-gate gap
 codeql.yml|code scanning, not the lint or build-gate gap
 docker-release.yml|release packaging, not the lint or build-gate gap
-gui-tests-macos.yml|macOS GUI workflow, not the lint or build-gate gap
 labels.yml|labeler, not the lint or build-gate gap
 linux.yml|full Linux CI workflow, not the lint or build-gate gap
 macos-oracle-cache.yml|macOS oracle cache, not the lint or build-gate gap
@@ -88,7 +87,12 @@ nix-smoke.yml|nix smoke workflow, not the lint or build-gate gap
 regex-fuzz.yml|fuzz workflow, not the lint or build-gate gap
 release.yml|release workflow, not the lint or build-gate gap
 scroll120-cohort.yml|scroll cohort workflow, not the lint or build-gate gap
-test-suite.yml|post-push test suite, not the lint or build-gate gap
+test-suite.yml|post-push test suite coordinator, not the lint or build-gate gap
+tests-core.yml|reusable core test suite, not the lint or build-gate gap
+tests-ecosystem.yml|reusable ecosystem test suite, not the lint or build-gate gap
+tests-gui.yml|reusable GUI test suite, not the lint or build-gate gap
+tests-oracle.yml|reusable oracle test suite, not the lint or build-gate gap
+tests-tui.yml|reusable TUI test suite, not the lint or build-gate gap
 tmp_mac_test.yml|temporary macOS workflow, not the lint or build-gate gap
 window-oracle-nightly.yml|nightly oracle workflow, not the lint or build-gate gap
 windows-installer.yml|Windows installer, not the lint or build-gate gap
@@ -383,7 +387,7 @@ staging_commands() {
     cat <<EOF
 git push origin HEAD:refs/heads/staging/batch-${n}
 gh workflow run build-gate.yml --ref staging/batch-${n}
-gh workflow run test-suite.yml --ref staging/batch-${n} -f job=neomacs-xwidget-webview-gui
+gh workflow run test-suite.yml --ref staging/batch-${n} -f suite=xwidget-webview
 EOF
 }
 
@@ -416,9 +420,9 @@ msvc_staging() {
         git push origin "HEAD:refs/heads/${ref}"
     fi
     # build-gate.yml is on the default branch, so this dispatch is valid.
-    # test-suite.yml is too; its job input selects the xwidget job alone.
+    # test-suite.yml is too; its suite input selects the xwidget lane alone.
     gh workflow run build-gate.yml --ref "$ref"
-    gh workflow run test-suite.yml --ref "$ref" -f job=neomacs-xwidget-webview-gui
+    gh workflow run test-suite.yml --ref "$ref" -f suite=xwidget-webview
     local run_id="" attempt=0
     while [[ $attempt -lt 30 ]]; do
         attempt=$((attempt + 1))

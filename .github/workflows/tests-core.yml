@@ -1,0 +1,404 @@
+name: core tests
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        description: >-
+          Closed lane selector (linux-standalone|linux-loom-schedule|linux|macos-standalone|macos).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # ============================================================================
+  # Linux
+  # ============================================================================
+
+  linux-core-shards:
+    if: ${{ inputs.lane == 'linux' }}
+    uses: ./.github/workflows/nextest-shards.yml
+    with:
+      suite: core
+
+  # The compile-fail contracts build only with the `contract-fixtures`
+  # feature, so the default suites and the shard matrix never run them and
+  # this standalone job is their home. It needs the workspace checkout, not
+  # the nextest archive, and it stays out of the shard matrix. The runners go
+  # through nextest like every other test, in parallel. They queue on
+  # trybuild's single scratch-project lock, and .config/nextest.toml gives them
+  # a watchdog sized for a fixture crate build plus that queueing instead of a
+  # unit test.
+  linux-compile-contracts:
+    name: compile contracts (linux x86_64)
+    if: ${{ inputs.lane == 'linux-standalone' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          # Same workspace, dev profile, and x86_64 target as the build gate's
+          # check job: its dependency graph IS `linux-x86_64-dev`.  A private
+          # key made a second ~1.6 GiB copy of it in the shared 10 GiB store
+          # for a job that runs on every main push.
+          cache-key: ci-compile-contracts-linux-x86_64
+          cache-shared-key: linux-x86_64-dev
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+
+      # Gate rule: rust-src REQUIRED. The contract goldens embed std source
+      # excerpts ($RUST/... snippets in Send/Sync note chains), which rustc
+      # renders only when the std sources are installed, and they are blessed
+      # with rust-src present (rust-toolchain.toml lists the component and the
+      # setup action installs it). A toolchain without it mismatches every
+      # excerpt-bearing golden, so fail fast before any runner starts.
+      - name: Assert rust-src is installed (contract gate rule)
+        run: |
+          src_dir="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+          if [ ! -d "$src_dir" ]; then
+            echo "::error::rust-src is REQUIRED for the contract suites but $src_dir is missing." >&2
+            echo "::error::Goldens are blessed with rust-src present; rust-toolchain.toml lists the component." >&2
+            exit 1
+          fi
+          echo "rust-src present: $src_dir"
+
+      # trybuild always invokes `cargo --offline` on a scratch project that
+      # copies this workspace's Cargo.lock and [patch.crates-io] table. The
+      # eval-exec forks in that table (cosmic-text first) are git checkouts a
+      # fresh runner does not have, so their sources must be fetched into
+      # CARGO_HOME before any contract runner starts.
+      - name: Fetch locked crates for trybuild's offline builds
+        run: cargo fetch --locked
+
+      - name: Self-test the contract result parser
+        run: python3 scripts/check_compile_contracts.py --self-test
+
+      - name: Run the compile-fail contracts
+        run: |
+          set -o pipefail
+          {
+            # --no-fail-fast: one failing runner must not hide the others' goldens
+            # (2026-10-29: a red p1rv runner hid 4 stale thread_safety goldens).
+            env -u TRYBUILD cargo nextest run -p neovm-core --features contract-fixtures --no-fail-fast \
+              --test p0s3_contracts --test p1rv_contracts \
+              --test thread_safety_contracts --test chartable_write_contracts \
+              --test mint_seal_contracts --test heap_capability_contracts \
+              --test retained_leaf_contracts --test cons_write_permit_contracts
+          } 2>&1 | tee "$RUNNER_TEMP/contracts.log"
+          python3 scripts/check_compile_contracts.py "$RUNNER_TEMP/contracts.log"
+
+  # release-native-depth is not a default feature, and the workspace archive
+  # must not enable it: the rest of the eval harness asserts the test counter.
+  # This job is the eval test that runs the release reading of the mint.
+  linux-eval-release-depth:
+    name: neovm-eval release native depth (linux x86_64)
+    if: ${{ inputs.lane == 'linux-standalone' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-neovm-eval-release-native-depth-linux-x86_64
+          cache-shared-key: linux-x86_64-dev
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+
+      - name: Run the release-native-depth mint regressions
+        run: cargo nextest run -p neovm-eval --lib --features release-native-depth -E 'test(n5_release_)'
+
+  # cargo nextest does not execute doctests, so the doc-comment contracts in
+  # neovm-value, neovm-eval, and neovm-core had no CI runner (#863). Running
+  # each crate in its own `cargo test --doc` invocation avoids unifying
+  # neovm-core/neovm-eval's `[dev-dependencies]` (`neovm-value/test-support`)
+  # onto neovm-value, and scripts/ci/run-doctests.py also verifies declared
+  # `compile_fail,E0xxx` diagnostics and refuses `ignored` doctests.
+  linux-doctests:
+    name: neovm doctests (linux x86_64)
+    if: ${{ inputs.lane == 'linux-standalone' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-neovm-doctests-linux-x86_64
+          cache-shared-key: linux-x86_64-dev
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: false
+
+      - name: Self-test the doctest runner
+        run: python3 -I -m unittest discover -s scripts/ci/tests -p 'test_run_doctests.py' -v
+
+      - name: Run isolated doctests with compile_fail diagnostic verification
+        run: python3 -I scripts/ci/run-doctests.py
+
+  # Standalone Loom models are not workspace members: each has its own
+  # Cargo.toml and Cargo.lock. Three live under tests/ (ctrace-slot-loom,
+  # p74-cell-loom, pentry-keeper-loom); the rest live under crates/.
+  # scripts/ci/run-loom-models.sh globs both homes, prints the list, and fails
+  # closed if fewer than its floor are found. Push, pull_request and
+  # workflow_dispatch run every crate once, at preemption bound 2, in one job.
+  linux-loom-bound2:
+    name: standalone loom models bound 2 (linux x86_64)
+    if: ${{ inputs.lane == 'linux-standalone' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      BOUND: "2"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-loom-models-linux-x86_64
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+      - name: Run standalone loom models
+        run: bash scripts/ci/run-loom-models.sh
+
+  # The Sunday 05:17 UTC schedule runs bound 3, one job per discovered crate:
+  # one p1rv test took 2788s, so a shared 180-minute job cannot cover a
+  # second crate of that size. Each Sunday job has a 360-minute timeout.
+  linux-loom-discover:
+    name: list standalone loom models (linux x86_64)
+    if: ${{ inputs.lane == 'linux-loom-schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      crates: ${{ steps.list.outputs.crates }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: list
+        name: Discover loom crates
+        run: |
+          crates=$(bash scripts/ci/run-loom-models.sh --list)
+          {
+            echo "crates<<EOF"
+            echo "$crates"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  linux-loom-bound3:
+    name: loom bound 3 ${{ matrix.crate }} (linux x86_64)
+    needs: linux-loom-discover
+    if: ${{ inputs.lane == 'linux-loom-schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.linux-loom-discover.outputs.crates) }}
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      BOUND: "3"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-loom-models-b3-${{ strategy.job-index }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+      - name: Run one loom model at bound 3
+        run: bash scripts/ci/run-loom-models.sh --crate "${{ matrix.crate }}"
+
+  # ============================================================================
+  # macOS
+  # ============================================================================
+
+  # The neovm-core package on macOS (unit and integration tests, including the
+  # parity families that spawn GNU), run from neomacs-macos-test-build's
+  # archive against the pinned NS GNU.
+  macos-core:
+    name: neovm-core tests (macos aarch64)
+    if: ${{ inputs.lane == 'macos' }}
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+      # The archived binaries find the unpacked runtime the way the Linux
+      # core shards do (nextest-shards.yml).  thread_soak resolves its editor
+      # from NEOMACS_BIN.
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
+      TMPDIR: ${{ github.workspace }}/tmp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      # The runtime's Homebrew tooling, and the toolchain the contract
+      # runners' trybuild scratch builds need.
+      - uses: ./.github/actions/install-build-deps
+
+      # Restores the build the warmer saved; the smoke step inside fails the
+      # job if the cache produced the wrong oracle.
+      - name: Set up the pinned GNU Emacs oracle
+        id: oracle
+        uses: ./.github/actions/setup-gnu-emacs-macos
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          # This job compiles nothing of its own: the test binaries come from
+          # the archive.  Like the Linux shards, it caches nothing.
+          cache: "false"
+          cache-key: ci-neovm-core-tests-macos
+          install-nextest: true
+
+      # The core filter includes neovm-core's compile-fail contract targets
+      # (mint_seal_contracts runs without the contract-fixtures feature).
+      - name: Fetch locked crates for trybuild's offline builds
+        run: cargo fetch --locked
+
+      - name: Download the macOS test runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-test-runtime-macos-aarch64
+          path: .
+
+      - name: Unpack the macOS test runtime
+        run: |
+          tar xzf neomacs-test-runtime-macos-aarch64.tar.gz
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
+          test -f lisp/international/charscript.el
+          test -f lisp/international/charprop.el
+          test -f target/release-fast/neomacs.fresh-build-stamp
+
+      - name: Download the macOS test archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neomacs-macos-tests-nextest-archive-macos-aarch64
+          path: .
+
+      - name: Check the pinned GNU Emacs oracle
+        run: |
+          scripts/ci/check-gnu-oracle.sh \
+            "${{ steps.oracle.outputs.emacs }}" \
+            "${{ steps.oracle.outputs.version }}" \
+            "${{ steps.oracle.outputs.manifest }}" \
+            "${{ steps.oracle.outputs.commit }}"
+
+      # The nil-`text-quoting-style' locale resolution, the one input this
+      # job can check end to end (batch, no pty): C locale is grave, UTF-8 is
+      # curve, and the display-table backtick entry is grave, agreeing with
+      # the pinned GNU byte for byte (the script cites the GNU lines).
+      - name: Check the text-quoting-style locale cases
+        run: |
+          scripts/ci/check-text-quoting-locale.sh \
+            "$GITHUB_WORKSPACE/target/release-fast/neomacs" \
+            "${{ steps.oracle.outputs.emacs }}"
+
+      # Oracle families resolve GNU through the attested resolver
+      # (neomacs-test-oracle) from GNU_EMACS_ORACLE_BIN, and a missing
+      # oracle panics inside them rather than skipping.
+      - name: Run the macOS neovm-core suite
+        env:
+          GNU_EMACS_ORACLE_BIN: ${{ steps.oracle.outputs.emacs }}
+        run: |
+          cargo nextest run \
+            --archive-file neomacs-macos-tests.tar.zst \
+            --extract-to "$TMPDIR/nextest" \
+            --workspace-remap "$GITHUB_WORKSPACE" \
+            -E 'package(neovm-core)' \
+            --test-threads 16 \
+            --no-fail-fast
+
+  # The same contracts on the arm64 macOS toolchain. rustc on aarch64-apple-darwin
+  # orders and caps its E0277/E0599 notes differently, so the suite keeps
+  # arm64_macos overlays of the context and generic goldens.
+  macos-compile-contracts:
+    name: compile contracts (macos aarch64)
+    if: ${{ inputs.lane == 'macos-standalone' }}
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR/nextest"
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-compile-contracts-macos-aarch64
+          cache-shared-key: macos-aarch64-dev
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          target: aarch64-apple-darwin
+          install-nextest: true
+
+      # Same gate rule as the Linux contracts job: rust-src REQUIRED (the
+      # goldens, including the arm64_macos overlays, are blessed with it).
+      - name: Assert rust-src is installed (contract gate rule)
+        run: |
+          src_dir="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+          if [ ! -d "$src_dir" ]; then
+            echo "::error::rust-src is REQUIRED for the contract suites but $src_dir is missing." >&2
+            echo "::error::Goldens are blessed with rust-src present; rust-toolchain.toml lists the component." >&2
+            exit 1
+          fi
+          echo "rust-src present: $src_dir"
+
+      - name: Fetch locked crates for trybuild's offline builds
+        run: cargo fetch --locked
+
+      - name: Self-test the contract result parser
+        run: python3 scripts/check_compile_contracts.py --self-test
+
+      - name: Run the compile-fail contracts
+        run: |
+          set -o pipefail
+          {
+            env -u TRYBUILD cargo nextest run -p neovm-core --features contract-fixtures --no-fail-fast \
+              --test p0s3_contracts --test p1rv_contracts \
+              --test thread_safety_contracts --test chartable_write_contracts \
+              --test mint_seal_contracts --test heap_capability_contracts \
+              --test retained_leaf_contracts --test cons_write_permit_contracts
+          } 2>&1 | tee "$RUNNER_TEMP/contracts.log"
+          python3 scripts/check_compile_contracts.py "$RUNNER_TEMP/contracts.log"
