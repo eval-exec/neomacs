@@ -34,9 +34,6 @@ pub(crate) fn w32notify_add_watch(
         })?;
     let expanded = queries.expand_file_name(ctx, args[0], Value::NIL)?;
     let normalized = queries.directory_file_name(ctx, expanded)?;
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
-        ctx.expect_lisp_string(normalized)?,
-    );
     let filters = filters
         .iter()
         .filter_map(|filter| filter.as_symbol_name(symbol_mode))
@@ -44,6 +41,22 @@ pub(crate) fn w32notify_add_watch(
         .fold(enumflags2::BitFlags::empty(), |filters, filter| {
             filters | filter
         });
+    // The rest can run Lisp, and the registry keeps this new string.
+    let roots = ctx.save_specpdl_roots();
+    ctx.push_specpdl_root(normalized);
+    let result = register_watch(ctx, args, normalized, filters);
+    ctx.restore_specpdl_roots(roots);
+    result
+}
+
+fn register_watch(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: &[Value],
+    normalized: Value,
+    filters: enumflags2::BitFlags<W32Filter>,
+) -> EvalResult {
+    let encoded_name = ctx.expect_lisp_string(normalized)?.clone();
+    let path = crate::emacs_core::eval::data::file_coding::encode_file_path(ctx, &encoded_name)?;
     let callback = args[2];
     let notifier = ctx.wait_notifier();
 

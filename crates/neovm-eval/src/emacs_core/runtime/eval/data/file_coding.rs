@@ -10,40 +10,41 @@
 use neovm_value::intern::{SymId, intern, resolve_sym};
 use neovm_value::value::{Value, ValueKind};
 
-/// GNU `decode_file_name` (`src/coding.c`): decode FNAME's file-name bytes
-/// back to a multibyte string using `file-name-coding-system`, then
-/// `default-file-name-coding-system`, then (when both are nil) identity.
-/// Returns the decoded multibyte `LispString`.
+/// GNU `DECODE_FILE`: the Lisp name for the file-name BYTES the system
+/// returned. Runs Lisp when the coding system has conversion functions.
 pub fn decode_file_name_lisp(
-    eval: &crate::emacs_core::eval::Context,
+    eval: &mut crate::emacs_core::eval::Context,
     bytes: &[u8],
-) -> neovm_value::heap_types::LispString {
-    let coding =
-        coding_system_value_to_name(&eval.visible_variable_value_or_nil("file-name-coding-system"))
-            .or_else(|| {
-                coding_system_value_to_name(
-                    &eval.visible_variable_value_or_nil("default-file-name-coding-system"),
-                )
-            });
-    let decoded = match coding {
-        Some(name) => {
-            neovm_text::encoding::decode_bytes_to_lisp_string(bytes, &name, eval.eol_conversion())
-        }
-        // Both variables nil: GNU returns the name unchanged (unibyte bytes).
-        None => neovm_value::heap_types::LispString::from_unibyte(bytes.to_vec()),
-    };
+) -> Result<neovm_value::heap_types::LispString, neovm_value::error::Flow> {
+    neovm_text::encoding::decode_file_name_in_context(eval, bytes)
+}
 
-    // GNU's `decode_file_name' uses `convert_string_nocopy': when decoding
-    // yields a string equal to the original unibyte filename, it returns the
-    // original object.  In particular, ASCII directory entries remain
-    // unibyte under UTF-8 while a name containing decoded non-ASCII becomes
-    // multibyte.  Preserve that representation distinction, not merely the
-    // bytes, because Lisp observes it through `multibyte-string-p'.
-    if decoded.schars() == bytes.len() && decoded.as_bytes() == bytes {
-        neovm_value::heap_types::LispString::from_unibyte(bytes.to_vec())
-    } else {
-        decoded
-    }
+/// GNU `ENCODE_FILE`: the bytes the system knows the Lisp name FILENAME by.
+///
+/// It applies `file-name-coding-system` and refuses a name with a NUL. It runs
+/// Lisp when the coding system has conversion functions, so values the caller
+/// still needs must be rooted.
+pub fn encode_file_name_lisp(
+    eval: &mut crate::emacs_core::eval::Context,
+    filename: &neovm_value::heap_types::LispString,
+) -> Result<neovm_value::heap_types::LispString, neovm_value::error::Flow> {
+    let encoded = neovm_text::encoding::encode_file_name_in_context(
+        eval,
+        Value::heap_string(filename.clone()),
+    )?;
+    Ok(encoded
+        .as_lisp_string()
+        .expect("ENCODE_FILE returns a string")
+        .clone())
+}
+
+/// [`encode_file_name_lisp`] as the path a system call takes.
+pub fn encode_file_path(
+    eval: &mut crate::emacs_core::eval::Context,
+    filename: &neovm_value::heap_types::LispString,
+) -> Result<std::path::PathBuf, neovm_value::error::Flow> {
+    encode_file_name_lisp(eval, filename)
+        .map(|encoded| neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(&encoded))
 }
 
 /// Typed fallback for operations that share GNU's write-coding precedence but

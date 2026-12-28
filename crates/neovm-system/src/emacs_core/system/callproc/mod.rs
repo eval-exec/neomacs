@@ -213,13 +213,22 @@ impl ExpandedSubprocessPath {
         Ok(Self(unquoted))
     }
 
-    fn to_output_path(&self) -> PathBuf {
-        super::fileio::lisp_file_name_to_path_buf(&self.0)
+    /// GNU `ENCODE_FILE`. Can run Lisp, and refuses a name with a NUL.
+    fn encode(
+        self,
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+    ) -> Result<EncodedSubprocessPath, Flow> {
+        let path = super::fileio::encode_file_path(eval, &self.0)?;
+        Ok(EncodedSubprocessPath { name: self.0, path })
     }
+}
 
-    fn as_lisp_string(&self) -> &LispString {
-        &self.0
-    }
+/// An expanded subprocess path encoded with `file-name-coding-system`, ready
+/// for the system. The Lisp name is kept for error data.
+#[derive(Clone, Debug)]
+struct EncodedSubprocessPath {
+    name: LispString,
+    path: PathBuf,
 }
 
 fn signal_wrong_type_string(value: Value) -> Flow {
@@ -265,10 +274,13 @@ fn fallback_subprocess_directory() -> Option<PathBuf> {
 }
 
 pub(super) fn subprocess_default_directory(
-    eval: &neovm_eval::emacs_core::eval::Context,
-) -> Option<PathBuf> {
-    let default_dir =
-        super::fileio::default_directory_lisp_in_state(eval.variables(), &[], &eval.edit.buffers)?;
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+) -> Result<Option<PathBuf>, Flow> {
+    let Some(default_dir) =
+        super::fileio::default_directory_lisp_in_state(eval.variables(), &[], &eval.edit.buffers)
+    else {
+        return Ok(None);
+    };
     // GNU's encode_current_directory (callproc.c) runs default-directory through
     // Fexpand_file_name before the subprocess chdir. A buffer visiting a file under
     // $HOME has an abbreviated default-directory like "~/foo/" (GNU abbreviates it
@@ -277,22 +289,12 @@ pub(super) fn subprocess_default_directory(
     // directory -- is_dir() fails on the literal "~/foo", falling back to $HOME, and
     // e.g. `git ls-files` then fails with "not a git repository".
     let expanded = super::fileio::expand_file_name_lisp(&default_dir, None);
-    let path = super::fileio::lisp_file_name_to_path_buf(&expanded);
-    if path.is_dir() {
+    let path = super::fileio::encode_file_path(eval, &expanded)?;
+    Ok(if path.is_dir() {
         Some(path)
     } else {
         fallback_subprocess_directory()
-    }
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn configure_subprocess_current_dir(
-    eval: &neovm_eval::emacs_core::eval::Context,
-    command: &mut ChildCommand,
-) {
-    if let Some(dir) = subprocess_default_directory(eval) {
-        command.current_dir(dir);
-    }
+    })
 }
 
 /// The `default-directory` value GNU's `get_current_directory` reads from
@@ -343,7 +345,7 @@ fn validate_subprocess_current_directory(
     // `dir = expand_and_dir_to_file (dir)` then
     // `if (! file_accessible_directory_p (encoded_dir)) report_file_error (...)`.
     let expanded = super::fileio::expand_file_name_lisp(&unhandled_lisp, None);
-    let path = super::fileio::lisp_file_name_to_path_buf(&expanded);
+    let path = super::fileio::encode_file_path(eval, &expanded)?;
     match accessible_directory_errno(&path) {
         None => Ok(Some(path)),
         Some(errno) => {
@@ -411,18 +413,19 @@ fn open_subprocess_infile(
         return Ok(None);
     };
     let _ = validate_subprocess_current_directory(eval)?;
-    let expanded = ExpandedSubprocessPath::expand(
+    let infile = ExpandedSubprocessPath::expand(
         eval,
         infile,
         SubprocessExpansionBase::CurrentBufferDirectory,
-    )?;
-    let file = std::fs::File::open(expanded.to_output_path()).map_err(|e| {
+    )?
+    .encode(eval)?;
+    let file = std::fs::File::open(&infile.path).map_err(|e| {
         // GNU `report_file_error ("Opening process input file", infile)`
         // (callproc.c:340): the DATA list ends with the (expanded)
         // filename, and the strerror text carries no Rust "(os error N)".
         super::process::signal_process_file_error(
             "Opening process input file",
-            Value::heap_string(expanded.as_lisp_string().clone()),
+            Value::heap_string(infile.name.clone()),
             e,
         )
     })?;
@@ -591,8 +594,34 @@ impl DestinationSpec<LispString> {
     }
 }
 
+impl DestinationSpec<ExpandedSubprocessPath> {
+    /// Encode the output files once, before the process starts, so that a name
+    /// the encoder refuses stops the call before it has effects
+    /// (`src/callproc.c:499-508`).
+    fn encode(
+        self,
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+    ) -> Result<DestinationSpec<EncodedSubprocessPath>, Flow> {
+        let stderr = match self.stderr {
+            StderrTarget::Discard => StderrTarget::Discard,
+            StderrTarget::ToStdoutTarget => StderrTarget::ToStdoutTarget,
+            StderrTarget::File(file) => StderrTarget::File(file.encode(eval)?),
+        };
+        let stdout = match self.stdout {
+            OutputTarget::Discard => OutputTarget::Discard,
+            OutputTarget::Buffer(buf) => OutputTarget::Buffer(buf),
+            OutputTarget::File(file) => OutputTarget::File(file.encode(eval)?),
+        };
+        Ok(DestinationSpec {
+            stdout,
+            stderr,
+            no_wait: self.no_wait,
+        })
+    }
+}
+
 /// Parse and resolve a `call-process` / `call-process-region` DESTINATION into
-/// expanded subprocess paths ready for OS file operations.
+/// expanded subprocess paths, which are still to be encoded.
 fn resolve_call_process_destination(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     destination: &Value,
@@ -636,7 +665,7 @@ fn insert_process_output_in_state(
 
 fn write_output_target_in_state(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    target: &OutputTarget<ExpandedSubprocessPath>,
+    target: &OutputTarget<EncodedSubprocessPath>,
     decoding: &mut ProcessOutputDecoding,
     decoder: &mut neovm_text::encoding::CodingDecoderState,
     output: &[u8],
@@ -756,11 +785,11 @@ fn write_output_target_in_state(
             let file_error = |e: std::io::Error| {
                 super::process::signal_process_file_error(
                     "Opening process output file",
-                    Value::heap_string(path.as_lisp_string().clone()),
+                    Value::heap_string(path.name.clone()),
                     e,
                 )
             };
-            let path_buf = path.to_output_path();
+            let path_buf = &path.path;
             if append {
                 #[expect(
                     clippy::disallowed_methods,
@@ -769,11 +798,11 @@ fn write_output_target_in_state(
                 let mut file = OpenOptions::new()
                     .create(true)
                     .append(true)
-                    .open(&path_buf)
+                    .open(path_buf)
                     .map_err(file_error)?;
                 file.write_all(output).map_err(file_error)
             } else {
-                neomacs_atomic_publish::gnu_user_file_write(&path_buf, output).map_err(file_error)
+                neomacs_atomic_publish::gnu_user_file_write(path_buf, output).map_err(file_error)
             }
         }
     }
@@ -781,7 +810,7 @@ fn write_output_target_in_state(
 
 fn route_captured_output_in_state(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    destination: &DestinationSpec<ExpandedSubprocessPath>,
+    destination: &DestinationSpec<EncodedSubprocessPath>,
     decoding: ProcessOutputDecoding,
     stdout: &[u8],
     stderr: &[u8],
@@ -900,6 +929,7 @@ fn run_process_command_in_state(
     // 3. GNU `Fcall_process` (src/callproc.c:498): validate/capture the child
     //    working directory via `get_current_directory (true)` and resolve PROGRAM.
     let subprocess_dir = validate_subprocess_current_directory(eval)?;
+    let destination_spec = destination_spec.encode(eval)?;
     let program_os = resolve_call_process_program(eval, program)?;
     let cmd_args_os = cmd_args
         .iter()
@@ -919,7 +949,7 @@ fn run_process_command_in_state(
                 command.stderr(ChildStdio::Null);
             }
             StderrTarget::File(path) => {
-                let path_buf = path.to_output_path();
+                let path_buf = &path.path;
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
@@ -928,7 +958,7 @@ fn run_process_command_in_state(
                     .create(true)
                     .truncate(true)
                     .write(true)
-                    .open(&path_buf)
+                    .open(path_buf)
                     .map_err(|e| {
                         super::process::signal_process_io("Writing process output", None, e)
                     })?;
@@ -1150,7 +1180,7 @@ fn resolve_call_process_arg_coding(
 fn resolve_call_process_output_decoding(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     operation_args: &[Value],
-    destination: &DestinationSpec<ExpandedSubprocessPath>,
+    destination: &DestinationSpec<EncodedSubprocessPath>,
 ) -> Result<ProcessOutputDecoding, Flow> {
     let for_read = eval.visible_variable_value_or_nil("coding-system-for-read");
     let resolved = if for_read.is_truthy() {
@@ -1447,6 +1477,7 @@ fn builtin_call_process_region_impl(
     // same `get_current_directory` validation applies: signal "Setting current
     // directory" for an inaccessible local `default-directory`.
     let subprocess_dir = validate_subprocess_current_directory(eval)?;
+    let destination_spec = destination_spec.encode(eval)?;
     let program_os = resolve_call_process_program(eval, &program)?;
     // Materialize the frame-aware child environment before taking the mutable
     // buffer borrow below.
@@ -1496,7 +1527,7 @@ fn builtin_call_process_region_impl(
                     .create(true)
                     .truncate(true)
                     .write(true)
-                    .open(path.to_output_path())
+                    .open(&path.path)
                     .map_err(|e| {
                         super::process::signal_process_io("Writing process output", None, e)
                     })?;

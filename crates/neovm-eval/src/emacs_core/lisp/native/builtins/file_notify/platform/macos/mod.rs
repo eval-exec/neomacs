@@ -107,15 +107,15 @@ mod native {
 
         fn into_lisp(
             self,
-            ctx: &crate::emacs_core::eval::Context,
+            ctx: &mut crate::emacs_core::eval::Context,
             registration: WatchRegistration,
-        ) -> Value {
+        ) -> Result<Value, Flow> {
             // GNU kqueue events use a bare-fixnum descriptor and have no
             // trailing cookie (`kqueue_generate_event`, src/kqueue.c:94-104).
+            let decode = super::super::super::lisp::file_name_to_lisp;
+            let file1 = self.file1.map(|path| decode(ctx, &path)).transpose()?;
             let name = match self.name {
-                KqueueEventName::Native(path) => {
-                    super::super::super::lisp::file_name_to_lisp(ctx, &path)
-                }
+                KqueueEventName::Native(path) => Value::heap_string(decode(ctx, &path)?),
                 KqueueEventName::RegisteredWatch => registration.registered_file_name(),
             };
             let mut fields = vec![
@@ -128,10 +128,8 @@ mod native {
                 ),
                 name,
             ];
-            if let Some(file1) = self.file1 {
-                fields.push(super::super::super::lisp::file_name_to_lisp(ctx, &file1));
-            }
-            Value::list(fields)
+            fields.extend(file1.map(Value::heap_string));
+            Ok(Value::list(fields))
         }
     }
 

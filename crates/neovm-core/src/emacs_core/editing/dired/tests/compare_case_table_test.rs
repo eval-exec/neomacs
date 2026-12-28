@@ -40,13 +40,16 @@ fn file_completion_case_table_collects_decoded_custom_prefix() {
     }
     let directory = LispString::from_utf8(dir.path().to_str().unwrap());
     let file = LispString::from_utf8("X");
-    let names = collect_file_name_completions_with_parity(&mut ctx, &file, &directory, false, true)
-        .unwrap();
+    let prefix = CompletionPrefix::new(&mut ctx, &file).unwrap();
+    let names =
+        collect_file_name_completions_with_parity(&mut ctx, &prefix, &directory, false, true)
+            .unwrap();
     let mut names: Vec<_> = names.iter().map(|name| name.as_bytes().to_vec()).collect();
     names.sort();
     assert_eq!(names, vec![b"X-long".to_vec(), b"a-long".to_vec()]);
-    let off = collect_file_name_completions_with_parity(&mut ctx, &file, &directory, false, false)
-        .unwrap();
+    let off =
+        collect_file_name_completions_with_parity(&mut ctx, &prefix, &directory, false, false)
+            .unwrap();
     assert_eq!(off.len(), 1);
     assert_eq!(off[0].as_bytes(), b"X-long");
 }

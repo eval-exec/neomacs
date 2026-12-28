@@ -20,14 +20,17 @@ fn event_file_name_is_decoded_on_the_evaluator_without_loss() {
         .expect("select identity file-name decoding");
 
     let registration = WatchRegistration::new(Value::NIL, Value::NIL);
-    let fields = neovm_value::value::list_to_vec(&inotify_event_native_name_lisp_for_test(
-        &eval,
-        WatchId::new(17, 0),
-        vec!["create"],
-        raw_name.clone(),
-        0,
-        registration,
-    ))
+    let fields = neovm_value::value::list_to_vec(
+        &inotify_event_native_name_lisp_for_test(
+            &mut eval,
+            WatchId::new(17, 0),
+            vec!["create"],
+            raw_name.clone(),
+            0,
+            registration,
+        )
+        .expect("encode the event"),
+    )
     .expect("inotify event is a proper list");
     assert_eq!(
         fields[2]
@@ -55,13 +58,16 @@ fn nameless_event_reuses_the_exact_registered_lisp_file_name() {
         ]));
 
     let registration = WatchRegistration::new(Value::NIL, registered_name);
-    let fields = neovm_value::value::list_to_vec(&inotify_event_registered_name_lisp_for_test(
-        &eval,
-        WatchId::new(18, 0),
-        vec!["modify"],
-        0,
-        registration,
-    ))
+    let fields = neovm_value::value::list_to_vec(
+        &inotify_event_registered_name_lisp_for_test(
+            &mut eval,
+            WatchId::new(18, 0),
+            vec!["modify"],
+            0,
+            registration,
+        )
+        .expect("encode the event"),
+    )
     .expect("inotify event is a proper list");
     assert_eq!(fields[2], registered_name);
     // GNU returns the EXACT Lisp filename object retained by the watch.

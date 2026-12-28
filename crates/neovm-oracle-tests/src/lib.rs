@@ -280,6 +280,8 @@ mod lsh_semantics;
 mod macos_background_daemon;
 #[cfg(all(test, target_os = "macos"))]
 mod macos_daemon_windows;
+#[cfg(all(test, target_os = "macos"))]
+mod macos_file_name_encoding;
 #[cfg(target_os = "macos")]
 mod macos_locale_environment;
 #[cfg(target_os = "macos")]

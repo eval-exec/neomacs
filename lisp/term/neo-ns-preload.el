@@ -19,9 +19,7 @@
 ;;
 ;; Not ported from `ns-win' because Neomacs implements them differently or
 ;; not at all: the scroll-bar and `drag-n-drop' bindings, the Services and
-;; AppleScript commands, `file-name-coding-system' (Neomacs file primitives
-;; do not run the conversion functions of `utf-8-hfs'), and
-;; `frame-title-format'.
+;; AppleScript commands, and `frame-title-format'.
 
 ;;; Code:
 
@@ -83,10 +81,12 @@
 (put 'mouse-wheel-progressive-speed 'customized-value
      (list (custom-quote (symbol-value 'mouse-wheel-progressive-speed))))
 
-;;;; Coding systems (GNU ns-win.el:380-382).
+;;;; File names in decomposed UTF-8 (GNU ns-win.el:378-383).
 
 ;; Used prior to Emacs 25.
 (define-coding-system-alias 'utf-8-nfd 'utf-8-hfs)
+
+(set-file-name-coding-system 'utf-8-hfs-unix)
 
 (provide 'neo-ns-preload)
 

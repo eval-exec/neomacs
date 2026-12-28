@@ -6,7 +6,6 @@ use super::super::{
 use super::super::{FileNotifyEvent, WatchId, WatchRegistration};
 #[cfg(any(target_os = "windows", test))]
 use enumflags2::BitFlags;
-#[cfg(target_os = "windows")]
 use neovm_value::error::Flow;
 use neovm_value::value::Value;
 use std::path::Path;
@@ -132,11 +131,11 @@ pub(in super::super) struct W32Event {
 /// the test-support authority fence.
 #[cfg(any(test, feature = "test-support"))]
 pub(in super::super) fn w32_renamed_to_event_lisp_for_test(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     watch_id: WatchId,
     path: &Path,
     registration: WatchRegistration,
-) -> Value {
+) -> Result<Value, Flow> {
     FileNotifyEvent::into_lisp(
         W32Event {
             watch_id,
@@ -155,16 +154,17 @@ impl FileNotifyEvent for W32Event {
 
     fn into_lisp(
         self,
-        ctx: &crate::emacs_core::eval::Context,
+        ctx: &mut crate::emacs_core::eval::Context,
         _registration: WatchRegistration,
-    ) -> Value {
+    ) -> Result<Value, Flow> {
         // GNU w32notify events are `(DESCRIPTOR ACTION FILE)` and use a
         // pointer-like integer as the opaque descriptor.
-        Value::list(vec![
+        let name = super::super::lisp::file_name_to_lisp(ctx, &self.path)?;
+        Ok(Value::list(vec![
             Value::fixnum(self.watch_id.slot()),
             Value::symbol(self.action.as_lisp_name()),
-            super::super::lisp::file_name_to_lisp(ctx, &self.path),
-        ])
+            Value::heap_string(name),
+        ]))
     }
 }
 

@@ -151,12 +151,14 @@ std::cfg_select! {
 
         pub(super) fn native_file_acl(
             _filename: &neovm_value::heap_types::LispString,
+            _path: &std::path::Path,
         ) -> neovm_value::error::EvalResult {
             Ok(neovm_value::value::Value::NIL)
         }
 
         pub(super) fn native_set_file_acl(
             _filename: &neovm_value::heap_types::LispString,
+            _path: &std::path::Path,
             _acl_string: &neovm_value::value::Value,
         ) -> neovm_value::error::EvalResult {
             Ok(neovm_value::value::Value::NIL)

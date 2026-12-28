@@ -35,9 +35,8 @@ pub(crate) fn builtin_open_dribble_file(eval: &mut Context, args: &[Value]) -> E
         eval.command_loop_mut().keyboard.kboard.close_dribble_file();
         return Ok(Value::NIL);
     }
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
-        eval.expect_lisp_string(args[0])?,
-    );
+    let name = eval.expect_lisp_string(args[0])?.clone();
+    let path = crate::emacs_core::fileio::encode_file_path(eval, &name)?;
     if let Err(err) = eval
         .command_loop_mut()
         .keyboard
@@ -66,9 +65,8 @@ pub(crate) fn builtin_redirect_debugging_output(
     }
     let expanded =
         crate::emacs_core::fileio::builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
-    let path = neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf(
-        eval.expect_lisp_string(expanded)?,
-    );
+    let name = eval.expect_lisp_string(expanded)?.clone();
+    let path = crate::emacs_core::fileio::encode_file_path(eval, &name)?;
     let append = args.get(1).is_some_and(|value| value.is_truthy());
     #[expect(
         clippy::disallowed_methods,

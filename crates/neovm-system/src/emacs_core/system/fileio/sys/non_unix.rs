@@ -11,9 +11,7 @@ use neovm_value::value::Value;
 
 use crate::emacs_core::timefns::UnixTimestamp;
 
-use super::super::{
-    lisp_file_name_to_path_buf, path_to_lisp_file_name, signal_file_action_error_value,
-};
+use super::super::{path_to_lisp_file_name, signal_file_action_error_value};
 
 pub(in super::super) fn query_process_umask() -> Option<u32> {
     None
@@ -41,8 +39,8 @@ pub(in super::super) struct DirectoryNameReader {
 }
 
 impl DirectoryNameReader {
-    pub(in super::super) fn open(directory: &LispString) -> Result<Self, Flow> {
-        let entries = fs::read_dir(lisp_file_name_to_path_buf(directory)).map_err(|err| {
+    pub(in super::super) fn open(directory: &LispString, path: &Path) -> Result<Self, Flow> {
+        let entries = fs::read_dir(path).map_err(|err| {
             signal_file_action_error_value(
                 err,
                 "Opening directory",

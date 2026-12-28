@@ -149,13 +149,13 @@ pub(in super::super) struct InotifyEvent {
 /// this.  Test-support builds only.
 #[cfg(any(test, feature = "test-support"))]
 pub(in super::super) fn inotify_event_native_name_lisp_for_test(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     watch_id: WatchId,
     aspects: Vec<&'static str>,
     raw_name: Vec<u8>,
     cookie: u32,
     registration: WatchRegistration,
-) -> Value {
+) -> Result<Value, Flow> {
     use std::os::unix::ffi::OsStringExt;
     FileNotifyEvent::into_lisp(
         InotifyEvent {
@@ -173,12 +173,12 @@ pub(in super::super) fn inotify_event_native_name_lisp_for_test(
 /// registered Lisp filename object.
 #[cfg(any(test, feature = "test-support"))]
 pub(in super::super) fn inotify_event_registered_name_lisp_for_test(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     watch_id: WatchId,
     aspects: Vec<&'static str>,
     cookie: u32,
     registration: WatchRegistration,
-) -> Value {
+) -> Result<Value, Flow> {
     FileNotifyEvent::into_lisp(
         InotifyEvent {
             watch_id,
@@ -198,20 +198,22 @@ impl FileNotifyEvent for InotifyEvent {
 
     fn into_lisp(
         self,
-        ctx: &crate::emacs_core::eval::Context,
+        ctx: &mut crate::emacs_core::eval::Context,
         registration: WatchRegistration,
-    ) -> Value {
+    ) -> Result<Value, Flow> {
         // GNU inotify events are `(DESCRIPTOR ASPECTS NAME COOKIE)`.
         let name = match self.name {
-            InotifyEventName::Native(path) => super::super::lisp::file_name_to_lisp(ctx, &path),
+            InotifyEventName::Native(path) => {
+                Value::heap_string(super::super::lisp::file_name_to_lisp(ctx, &path)?)
+            }
             InotifyEventName::RegisteredWatch => registration.registered_file_name(),
         };
-        Value::list(vec![
+        Ok(Value::list(vec![
             self.watch_id.to_inotify_lisp(),
             Value::list(self.aspects.into_iter().map(Value::symbol).collect()),
             name,
             Value::fixnum(i64::from(self.cookie)),
-        ])
+        ]))
     }
 }
 

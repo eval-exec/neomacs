@@ -9,7 +9,7 @@ use neovm_value::error::EvalResult;
 use neovm_value::heap_types::LispString;
 use neovm_value::value::{Value, ValueKind};
 
-use super::super::{get_file_errno_data, lisp_file_name_to_path_buf};
+use super::super::get_file_errno_data;
 
 /// `sys/acl.h`: extended ACL entries, the type GNU requests for
 /// `file-acl` (`HAVE_ACL_TYPE_EXTENDED`).
@@ -66,8 +66,8 @@ fn acl_c_string_bytes(bytes: &[u8]) -> CString {
 /// macOS exposes extended (NFSv4-style) ACLs through `ACL_TYPE_EXTENDED`;
 /// `acl_get_file` fails with ENOENT for a file that simply has no extended
 /// entries, which GNU maps to nil.
-pub(in super::super) fn native_file_acl(filename: &LispString) -> EvalResult {
-    let encoded = acl_c_string(&lisp_file_name_to_path_buf(filename));
+pub(in super::super) fn native_file_acl(filename: &LispString, path: &Path) -> EvalResult {
+    let encoded = acl_c_string(path);
     // SAFETY: `encoded` is a valid C string; the returned ACL is freed below.
     let acl = unsafe { acl_get_file(encoded.as_ptr(), ACL_TYPE_EXTENDED) };
     if acl.is_null() {
@@ -112,6 +112,7 @@ pub(in super::super) fn native_file_acl(filename: &LispString) -> EvalResult {
 /// The Apple `HAVE_ACL_SET_FILE` arm of `Fset_file_acl`.
 pub(in super::super) fn native_set_file_acl(
     filename: &LispString,
+    path: &Path,
     acl_string: &Value,
 ) -> EvalResult {
     let ValueKind::String = acl_string.kind() else {
@@ -135,7 +136,7 @@ pub(in super::super) fn native_set_file_acl(
             vec![Value::heap_string(filename.clone())],
         ));
     }
-    let encoded = acl_c_string(&lisp_file_name_to_path_buf(filename));
+    let encoded = acl_c_string(path);
     // SAFETY: both arguments are valid; the ACL is freed immediately afterwards.
     let fail = unsafe { acl_set_file(encoded.as_ptr(), ACL_TYPE_ACCESS, acl) } != 0;
     // SAFETY: `acl` came from `acl_from_text`.

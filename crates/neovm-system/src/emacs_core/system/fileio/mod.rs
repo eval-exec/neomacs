@@ -35,7 +35,8 @@ use neovm_value::value::{Value, ValueKind, VecLikeType, eq_value, list_to_vec};
 // resolve through these re-exports.
 pub use neovm_eval::emacs_core::eval::data::file_coding::{
     WriteCodingFallback, coding_system_value_to_name, coding_system_value_to_symbol,
-    decode_file_name_lisp, resolve_write_coding_system_symbol,
+    decode_file_name_lisp, encode_file_name_lisp, encode_file_path,
+    resolve_write_coding_system_symbol,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home;
 use neovm_eval::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment;
@@ -179,7 +180,7 @@ fn file_truename_lisp_inner(
         }
 
         filename = concat_file_name_lisp(&dir, &filename_no_dir);
-        match file_symlink_target_lisp(&filename) {
+        match read_symlink_target(&lisp_file_name_to_path_buf(&filename)) {
             Some(target) => {
                 filename = lisp_files_splice_dirname_file(&dir, &target);
             }
@@ -347,25 +348,38 @@ pub fn file_regular_p(filename: &str) -> bool {
 /// only need a yes/no answer (e.g. internal helpers); the public
 /// `file-symlink-p` builtin returns the link target instead.
 ///
-/// Test-support adapter over the production [`file_symlink_target_lisp`]
+/// Test-support adapter over the production [`read_symlink_target`]
 /// core the `file-symlink-p` builtin calls (B15-1: no duplicated logic).
 #[cfg(any(test, feature = "test-support"))]
 pub fn file_symlink_p(filename: &str) -> bool {
     let lisp = file_name_lisp_from_bytes(filename.as_bytes().to_vec(), !filename.is_ascii());
-    file_symlink_target_lisp(&lisp).is_some()
+    read_symlink_target(&lisp_file_name_to_path_buf(&lisp)).is_some()
 }
 
 pub(crate) fn file_symlink_target_lisp(
+    eval: &mut Context,
     filename: &neovm_value::heap_types::LispString,
-) -> Option<neovm_value::heap_types::LispString> {
-    let path = lisp_file_name_to_path_buf(filename);
-    let meta = fs::symlink_metadata(&path).ok()?;
-    if !meta.file_type().is_symlink() {
-        return None;
-    }
-    fs::read_link(&path)
+) -> Result<Option<neovm_value::heap_types::LispString>, Flow> {
+    let path = encode_file_path(eval, filename)?;
+    read_symlink_target(&path)
+        .map(|target| decode_file_name_lisp(eval, target.as_bytes()))
+        .transpose()
+}
+
+/// The undecoded target of the symbolic link at PATH, nil for anything else.
+fn read_symlink_target(path: &Path) -> Option<neovm_value::heap_types::LispString> {
+    fs::read_link(path)
         .ok()
         .map(|target| path_to_lisp_file_name(&target))
+}
+
+/// GNU `DECODE_FILE` for a name the system returned as a path.
+#[doc(hidden)]
+pub fn decode_file_name_path(
+    eval: &mut Context,
+    path: &Path,
+) -> Result<neovm_value::heap_types::LispString, Flow> {
+    decode_file_name_lisp(eval, path_to_lisp_file_name(path).as_bytes())
 }
 
 fn file_newer_than_file_path(file1: &Path, file2: &Path) -> bool {
@@ -565,13 +579,27 @@ fn write_bytes_to_file_with_mode(
 #[doc(hidden)]
 pub struct DirectoryNameSource {
     reader: sys::DirectoryNameReader,
+    path: PathBuf,
 }
 
 impl DirectoryNameSource {
-    pub fn open(directory: &LispString) -> Result<Self, Flow> {
+    pub fn open(ctx: &mut Context, directory: &LispString) -> Result<Self, Flow> {
+        let path = encode_file_path(ctx, directory)?;
         Ok(Self {
-            reader: sys::DirectoryNameReader::open(directory)?,
+            reader: sys::DirectoryNameReader::open(directory, &path)?,
+            path,
         })
+    }
+
+    /// The path the directory was opened by.
+    pub fn directory_path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The path of an entry `next_name` returned. It uses the directory that
+    /// was opened, because encoding the name again could give another one.
+    pub fn entry_path(&self, raw_name: &LispString) -> PathBuf {
+        self.path.join(lisp_file_name_to_path_buf(raw_name))
     }
 
     pub fn next_name(&mut self, ctx: &mut Context) -> Result<Option<LispString>, Flow> {
@@ -665,7 +693,11 @@ pub fn directory_files_for_test(
         nosort,
         count,
         syntax,
-        |_, bytes| neovm_value::heap_types::LispString::from_unibyte(bytes.to_vec()),
+        |_, bytes| {
+            Ok(neovm_value::heap_types::LispString::from_unibyte(
+                bytes.to_vec(),
+            ))
+        },
     )
     .map_err(|error| format!("{error:?}"))
 }
@@ -679,9 +711,9 @@ fn directory_files_with_decoder(
     nosort: bool,
     count: Option<usize>,
     syntax: neovm_eval::emacs_core::builtins::search::FastStringMatchSyntax,
-    decode_name: impl Fn(&Context, &[u8]) -> neovm_value::heap_types::LispString,
+    decode_name: impl Fn(&mut Context, &[u8]) -> Result<neovm_value::heap_types::LispString, Flow>,
 ) -> Result<Vec<neovm_value::heap_types::LispString>, DirectoryFilesError> {
-    let mut names = DirectoryNameSource::open(dir).map_err(DirectoryFilesError::Flow)?;
+    let mut names = DirectoryNameSource::open(ctx, dir).map_err(DirectoryFilesError::Flow)?;
 
     // Emacs builds this list via `cons` while scanning readdir output.
     // That makes NOSORT results reverse the traversal order and applies COUNT
@@ -691,7 +723,7 @@ fn directory_files_with_decoder(
     let dir_with_slash = lisp_file_name_as_directory(dir);
 
     while let Some(raw_name) = names.next_name(ctx).map_err(DirectoryFilesError::Flow)? {
-        let name = decode_name(ctx, raw_name.as_bytes());
+        let name = decode_name(ctx, raw_name.as_bytes()).map_err(DirectoryFilesError::Flow)?;
         ctx.maybe_quit().map_err(DirectoryFilesError::Flow)?;
         if let Some(pattern) = match_regex {
             let matched = syntax
@@ -1304,7 +1336,7 @@ fn temporary_file_directory_for_eval(
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn make_temp_file_impl(
-    eval: &neovm_eval::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     temp_dir: &neovm_value::heap_types::LispString,
     prefix: &neovm_value::heap_types::LispString,
     dir_flag: bool,
@@ -1388,7 +1420,7 @@ fn create_private_temp_dir(path: &Path) -> std::io::Result<()> {
 }
 
 fn make_temp_file_internal_impl(
-    eval: &neovm_eval::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     prefix: &neovm_value::heap_types::LispString,
     kind: TempCreateKind,
     suffix: &neovm_value::heap_types::LispString,
@@ -1400,25 +1432,13 @@ fn make_temp_file_internal_impl(
     // the on-disk name is built from file-name bytes.  Mirror that: encode both
     // to unibyte file-name bytes, build the candidate, and DECODE_FILE the
     // chosen name before returning so a non-ASCII PREFIX comes back multibyte.
-    let file_name_coding =
-        coding_system_value_to_name(&eval.visible_variable_value_or_nil("file-name-coding-system"))
-            .or_else(|| {
-                coding_system_value_to_name(
-                    &eval.visible_variable_value_or_nil("default-file-name-coding-system"),
-                )
-            });
-    let eol_conversion = eval.eol_conversion();
-    let encode_file =
-        |s: &neovm_value::heap_types::LispString| -> neovm_value::heap_types::LispString {
-            match &file_name_coding {
-                Some(name) => neovm_value::heap_types::LispString::from_unibyte(
-                    neovm_text::encoding::encode_lisp_string(s, name, eol_conversion),
-                ),
-                None => neovm_value::heap_types::LispString::from_unibyte(s.as_bytes().to_vec()),
-            }
-        };
-    let encoded_prefix = encode_file(prefix);
-    let encoded_suffix = encode_file(suffix);
+    // An encoded name can still be multibyte when no coding system applies, and
+    // joining it with a unibyte one would convert the latter's raw bytes.
+    let file_name_bytes = |encoded: neovm_value::heap_types::LispString| {
+        neovm_value::heap_types::LispString::from_unibyte(encoded.as_bytes().to_vec())
+    };
+    let encoded_prefix = file_name_bytes(encode_file_name_lisp(eval, prefix)?);
+    let encoded_suffix = file_name_bytes(encode_file_name_lisp(eval, suffix)?);
 
     for _ in 0..TEMP_FILE_ATTEMPTS {
         // GNU `Fmake_temp_file_internal` builds PREFIX + "XXXXXX" + SUFFIX as the
@@ -1440,7 +1460,7 @@ fn make_temp_file_internal_impl(
         match kind {
             TempCreateKind::Directory => match create_private_temp_dir(&candidate_path) {
                 Ok(()) => {
-                    return Ok(decode_file_name_lisp(eval, candidate.as_bytes()));
+                    return decode_file_name_lisp(eval, candidate.as_bytes());
                 }
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
                 Err(err) => {
@@ -1458,7 +1478,7 @@ fn make_temp_file_internal_impl(
                             signal_file_io_path(err, "Writing to", &candidate_display)
                         })?;
                     }
-                    return Ok(decode_file_name_lisp(eval, candidate.as_bytes()));
+                    return decode_file_name_lisp(eval, candidate.as_bytes());
                 }
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
                 Err(err) => {
@@ -1478,7 +1498,7 @@ fn make_temp_file_internal_impl(
                 Err(err)
                     if crate::emacs_core::errno::Errno::from_io(&err).get() == libc::ENOENT =>
                 {
-                    return Ok(decode_file_name_lisp(eval, candidate.as_bytes()));
+                    return decode_file_name_lisp(eval, candidate.as_bytes());
                 }
                 Err(err) => {
                     return Err(signal_file_io_path(
@@ -1747,7 +1767,7 @@ pub fn builtin_expand_file_name(eval: &mut Context, args: &[Value]) -> EvalResul
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_make_temp_name(
-    eval: &neovm_eval::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     expect_args("make-temp-name", &args, 1)?;
@@ -2256,7 +2276,7 @@ fn barf_or_query_if_file_exists(
     interactive: bool,
     quick: bool,
 ) -> Result<(), Flow> {
-    let path = lisp_file_name_to_path_buf(absname);
+    let path = encode_file_path(eval, absname)?;
     let absname_value = Value::heap_string(absname.clone());
 
     // `! known_to_exist && stat(...) == 0` in GNU: probe the file with a
@@ -2477,7 +2497,7 @@ pub(crate) fn builtin_access_file(eval: &mut Context, args: &[Value]) -> EvalRes
     )? {
         return Ok(result);
     }
-    let path = lisp_file_name_to_path_buf(&resolved);
+    let path = encode_file_path(eval, &resolved)?;
     match access_file_path(&path) {
         Ok(_) => Ok(Value::NIL),
         Err(err) => Err(signal_file_action_error_value(err, &operation, args[0])),
@@ -2494,9 +2514,9 @@ pub fn builtin_file_exists_p(eval: &mut Context, args: &[Value]) -> EvalResult {
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-exists-p", &filename)? {
         return Ok(result);
     }
-    Ok(Value::bool_val(file_exists_path(
-        &lisp_file_name_to_path_buf(&filename),
-    )))
+    Ok(Value::bool_val(file_exists_path(&encode_file_path(
+        eval, &filename,
+    )?)))
 }
 
 /// `(file-readable-p FILENAME)` — resolves FILENAME against
@@ -2510,9 +2530,9 @@ pub(crate) fn builtin_file_readable_p(eval: &mut Context, args: &[Value]) -> Eva
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-readable-p", &filename)? {
         return Ok(result);
     }
-    Ok(Value::bool_val(file_readable_path(
-        &lisp_file_name_to_path_buf(&filename),
-    )))
+    Ok(Value::bool_val(file_readable_path(&encode_file_path(
+        eval, &filename,
+    )?)))
 }
 
 /// `(file-writable-p FILENAME)`
@@ -2525,9 +2545,9 @@ pub(crate) fn builtin_file_writable_p(eval: &mut Context, args: &[Value]) -> Eva
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-writable-p", &filename)? {
         return Ok(result);
     }
-    Ok(Value::bool_val(file_writable_path(
-        &lisp_file_name_to_path_buf(&filename),
-    )))
+    Ok(Value::bool_val(file_writable_path(&encode_file_path(
+        eval, &filename,
+    )?)))
 }
 
 /// `(file-accessible-directory-p FILENAME)`
@@ -2546,7 +2566,7 @@ pub(crate) fn builtin_file_accessible_directory_p(
         return Ok(result);
     }
     Ok(Value::bool_val(file_accessible_directory_path(
-        &lisp_file_name_to_path_buf(&filename),
+        &encode_file_path(eval, &filename)?,
     )))
 }
 
@@ -2560,9 +2580,9 @@ pub(crate) fn builtin_file_executable_p(eval: &mut Context, args: &[Value]) -> E
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-executable-p", &filename)? {
         return Ok(result);
     }
-    Ok(Value::bool_val(file_executable_path(
-        &lisp_file_name_to_path_buf(&filename),
-    )))
+    Ok(Value::bool_val(file_executable_path(&encode_file_path(
+        eval, &filename,
+    )?)))
 }
 
 /// `(file-acl FILENAME)` — GNU `src/fileio.c:Ffile_acl`.
@@ -2584,7 +2604,8 @@ pub(crate) fn builtin_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-acl", &absname)? {
         return Ok(result);
     }
-    sys::native_file_acl(&absname)
+    let path = encode_file_path(eval, &absname)?;
+    sys::native_file_acl(&absname, &path)
 }
 
 /// `(set-file-acl FILENAME ACL-STRING)` — GNU `src/fileio.c:Fset_file_acl`.
@@ -2604,7 +2625,8 @@ pub(crate) fn builtin_set_file_acl(eval: &mut Context, args: &[Value]) -> EvalRe
     if let Some(result) = dispatch_expanded_file_handler(eval, "set-file-acl", &absname)? {
         return Ok(result);
     }
-    sys::native_set_file_acl(&absname, &args[1])
+    let path = encode_file_path(eval, &absname)?;
+    sys::native_set_file_acl(&absname, &path, &args[1])
 }
 
 /// `(file-selinux-context FILENAME)` — stub returning a four-element
@@ -2660,8 +2682,8 @@ pub(crate) fn builtin_file_system_info(eval: &mut Context, args: &[Value]) -> Ev
     expect_args("file-system-info", &args, 1)?;
     let filename = expect_lisp_string_strict(&args[0])?;
     let filename = resolve_filename_lisp_for_eval(eval, &filename);
-    let (total, free, avail) = file_system_info_path(&lisp_file_name_to_path_buf(&filename))
-        .map_err(|err| {
+    let (total, free, avail) =
+        file_system_info_path(&encode_file_path(eval, &filename)?).map_err(|err| {
             signal_file_action_error_value(
                 err,
                 "Getting file system info",
@@ -2687,9 +2709,9 @@ pub(crate) fn builtin_file_directory_p(eval: &mut Context, args: &[Value]) -> Ev
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-directory-p", &filename)? {
         return Ok(result);
     }
-    Ok(Value::bool_val(file_directory_path(
-        &lisp_file_name_to_path_buf(&filename),
-    )))
+    Ok(Value::bool_val(file_directory_path(&encode_file_path(
+        eval, &filename,
+    )?)))
 }
 
 /// Context-aware variant of `file-regular-p` that resolves relative paths
@@ -2706,9 +2728,9 @@ pub(crate) fn builtin_file_regular_p(eval: &mut Context, args: &[Value]) -> Eval
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-regular-p", &filename)? {
         return Ok(result);
     }
-    Ok(Value::bool_val(file_regular_path(
-        &lisp_file_name_to_path_buf(&filename),
-    )))
+    Ok(Value::bool_val(file_regular_path(&encode_file_path(
+        eval, &filename,
+    )?)))
 }
 
 /// `(file-symlink-p FILENAME)`
@@ -2727,7 +2749,7 @@ pub(crate) fn builtin_file_symlink_p(eval: &mut Context, args: &[Value]) -> Eval
     if let Some(result) = dispatch_expanded_file_handler(eval, "file-symlink-p", &filename)? {
         return Ok(result);
     }
-    Ok(match file_symlink_target_lisp(&filename) {
+    Ok(match file_symlink_target_lisp(eval, &filename)? {
         Some(target) => Value::heap_string(target),
         None => Value::NIL,
     })
@@ -2750,7 +2772,7 @@ pub(crate) fn builtin_file_name_case_insensitive_p(
         return Ok(result);
     }
     Ok(Value::bool_val(file_name_case_insensitive_path(
-        &lisp_file_name_to_path_buf(&filename),
+        &encode_file_path(eval, &filename)?,
     )))
 }
 
@@ -2774,8 +2796,8 @@ pub(crate) fn builtin_file_newer_than_file_p(eval: &mut Context, args: &[Value])
         return Ok(result);
     }
     Ok(Value::bool_val(file_newer_than_file_path(
-        &lisp_file_name_to_path_buf(&file1),
-        &lisp_file_name_to_path_buf(&file2),
+        &encode_file_path(eval, &file1)?,
+        &encode_file_path(eval, &file2)?,
     )))
 }
 
@@ -2803,7 +2825,7 @@ pub(crate) fn builtin_file_modes(eval: &mut Context, args: &[Value]) -> EvalResu
     if !handler.is_nil() {
         return eval.funcall_general(handler, vec![operation, Value::heap_string(absname), flag]);
     }
-    match file_modes_path(&lisp_file_name_to_path_buf(&absname), nofollow) {
+    match file_modes_path(&encode_file_path(eval, &absname)?, nofollow) {
         Some(mode) => Ok(Value::fixnum(mode as i64)),
         None => Ok(Value::NIL),
     }
@@ -2836,7 +2858,7 @@ pub(crate) fn builtin_set_file_modes(eval: &mut Context, args: &[Value]) -> Eval
             vec![operation, Value::heap_string(absname), args[1], flag],
         );
     }
-    set_file_modes_path(&lisp_file_name_to_path_buf(&absname), mode, nofollow).map_err(|err| {
+    set_file_modes_path(&encode_file_path(eval, &absname)?, mode, nofollow).map_err(|err| {
         signal_file_action_error_value(err, "Doing chmod", Value::heap_string(absname))
     })?;
     Ok(Value::NIL)
@@ -2880,7 +2902,7 @@ pub(crate) fn builtin_set_file_times(eval: &mut Context, args: &[Value]) -> Eval
     )? {
         return Ok(result);
     }
-    set_file_times_path(&lisp_file_name_to_path_buf(&filename), timestamp, symlinks).map_err(
+    set_file_times_path(&encode_file_path(eval, &filename)?, timestamp, symlinks).map_err(
         |err| {
             signal_file_action_error_value(err, "Setting file times", Value::heap_string(filename))
         },
@@ -2975,9 +2997,10 @@ pub(crate) fn builtin_verify_visited_file_modtime(
     let recorded = buf.visited_file_modtime();
     // GNU fileio.c:6135: `if (!STRINGP (BVAR (b, filename))) return Qt;` — a
     // buffer that visits no file always matches.
-    let Some(file_name) = buf.file_name_lisp_string() else {
+    let Some(file_name) = buf.file_name_lisp_string().cloned() else {
         return Ok(Value::T);
     };
+    let recorded_size = buf.modtime_size();
     // GNU fileio.c:6136: `if (b->modtime.tv_nsec == UNKNOWN_MODTIME_NSECS)
     // return Qt;` — a buffer with no recorded time never complains.
     if recorded == VisitedFileModtime::Unknown {
@@ -2993,14 +3016,14 @@ pub(crate) fn builtin_verify_visited_file_modtime(
     // (lisp/net/tramp.el:5938-5967), which compares the recorded time against
     // the REMOTE attributes with a two-second tolerance.
     let operation = Value::symbol("verify-visited-file-modtime");
-    let handler = find_file_name_handler_lisp_for_eval(eval, file_name, operation);
+    let handler = find_file_name_handler_lisp_for_eval(eval, &file_name, operation);
     if !handler.is_nil() {
         return eval.funcall_general(handler, vec![operation, Value::make_buffer(buffer_id)]);
     }
     // Issue #131: encode the visited file name to its real OS path bytes via the
     // filesystem-boundary helper, not the PUA-sentinel storage string, so a
     // non-UTF-8 file name still stats the right file.
-    let path = lisp_file_name_to_path_buf(file_name);
+    let path = encode_file_path(eval, &file_name)?;
     // GNU fileio.c:6145-6148: the disk side is `get_stat_mtime` when the stat
     // succeeds and `time_error_value (errno)` when it does not — so a buffer
     // that recorded "this file does not exist" still matches while the file is
@@ -3024,7 +3047,7 @@ pub(crate) fn builtin_verify_visited_file_modtime(
     // GNU fileio.c:6149-6153: `timespec_cmp (mtime, b->modtime) == 0
     // && (b->modtime_size < 0 || st.st_size == b->modtime_size)`.  An
     // unrecorded size means "do not check the size", not "the size is -1".
-    let size_matches = match (buf.modtime_size(), disk_size) {
+    let size_matches = match (recorded_size, disk_size) {
         (None, _) => true,
         (Some(recorded_size), Some(size)) => recorded_size == size,
         (Some(_), None) => false,
@@ -3129,7 +3152,7 @@ pub(crate) fn builtin_set_visited_file_modtime(eval: &mut Context, args: &[Value
     if !handler.is_nil() {
         return eval.funcall_general(handler, vec![operation, Value::NIL]);
     }
-    let path = lisp_file_name_to_path_buf(&expanded);
+    let path = encode_file_path(eval, &expanded)?;
     if let Ok(meta) = std::fs::metadata(&path) {
         let buf = eval
             .edit
@@ -3195,7 +3218,7 @@ pub(crate) fn builtin_delete_file(eval: &mut Context, args: &[Value]) -> EvalRes
         }
     };
     delete_file_compat_path(
-        &lisp_file_name_to_path_buf(&resolved),
+        &encode_file_path(eval, &resolved)?,
         Value::heap_string(resolved),
     )?;
     Ok(Value::NIL)
@@ -3213,7 +3236,7 @@ pub(crate) fn builtin_delete_file_internal(eval: &mut Context, args: &[Value]) -
     let filename = expect_lisp_string_strict(&args[0])?;
     let resolved = resolve_filename_lisp_for_eval(eval, &filename);
     delete_file_compat_path(
-        &lisp_file_name_to_path_buf(&resolved),
+        &encode_file_path(eval, &resolved)?,
         Value::heap_string(resolved),
     )?;
     Ok(Value::NIL)
@@ -3226,7 +3249,7 @@ pub(crate) fn builtin_delete_directory_internal(eval: &mut Context, args: &[Valu
     expect_args("delete-directory-internal", &args, 1)?;
     let directory = expect_lisp_string_strict(&args[0])?;
     let resolved = lisp_directory_file_name(&resolve_filename_lisp_for_eval(eval, &directory));
-    fs::remove_dir(lisp_file_name_to_path_buf(&resolved)).map_err(|err| {
+    fs::remove_dir(encode_file_path(eval, &resolved)?).map_err(|err| {
         signal_file_action_error_value(err, "Removing directory", Value::heap_string(resolved))
     })?;
     Ok(Value::NIL)
@@ -3258,11 +3281,11 @@ pub(crate) fn builtin_system_move_file_to_trash(eval: &mut Context, args: &[Valu
     match expand_file_operation(eval, operation, &[filename], 1)? {
         ExpandedFileOperation::Handled(result) => Ok(result),
         ExpandedFileOperation::Local { expanded_filename } => {
-            let path = lisp_file_name_to_path_buf(&expect_lisp_filename_string_strict(
-                &expanded_filename,
-            )?);
-            sys::move_to_trash(&path)
-                .map_err(|err| signal_trash_error(err, "Removing old name", expanded_filename))?;
+            let name = expect_lisp_filename_string_strict(&expanded_filename)?;
+            let path = encode_file_path(eval, &name)?;
+            sys::move_to_trash(&path).map_err(|err| {
+                signal_trash_error(err, "Removing old name", Value::heap_string(name))
+            })?;
             Ok(Value::NIL)
         }
     }
@@ -3290,9 +3313,9 @@ pub(crate) fn builtin_delete_directory(eval: &mut Context, args: &[Value]) -> Ev
     let directory = lisp_directory_file_name(&resolve_filename_lisp_for_eval(eval, &directory));
     let recursive = args.get(1).is_some_and(|value| value.is_truthy());
     let result = if recursive {
-        fs::remove_dir_all(lisp_file_name_to_path_buf(&directory))
+        fs::remove_dir_all(encode_file_path(eval, &directory)?)
     } else {
-        fs::remove_dir(lisp_file_name_to_path_buf(&directory))
+        fs::remove_dir(encode_file_path(eval, &directory)?)
     };
     result.map_err(|err| {
         signal_file_action_error_value(err, "Removing directory", Value::heap_string(directory))
@@ -3353,7 +3376,8 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: &[Value]) -> 
     // restore leaves `ERROR_SUCCESS` (`src/w32.c:1240-1242`, then `6188-6196`).
     let ok_arg = args.get(2).copied().unwrap_or(Value::NIL);
     let interactive = matches!(ok_arg.kind(), ValueKind::Fixnum(_));
-    let link_path = lisp_file_name_to_path_buf(&linkname);
+    let encoded_target = encode_file_name_lisp(eval, &target)?;
+    let link_path = encode_file_path(eval, &linkname)?;
 
     let report = |errno| {
         get_file_errno_data_from_errno(
@@ -3373,7 +3397,7 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: &[Value]) -> 
             )],
         )
     };
-    match sys::symlink_attempt(&target, &link_path) {
+    match sys::symlink_attempt(&encoded_target, &link_path) {
         Some(Ok(())) => Ok(Value::NIL),
         None => Err(unsupported()),
         Some(Err(err)) if err.get() == libc::EEXIST => {
@@ -3388,7 +3412,7 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: &[Value]) -> 
                 )?;
             }
             let _ = unlink_file_path(&link_path);
-            match sys::symlink_attempt(&target, &link_path) {
+            match sys::symlink_attempt(&encoded_target, &link_path) {
                 Some(Ok(())) => Ok(Value::NIL),
                 None => Err(unsupported()),
                 Some(Err(err)) => Err(report(err)),
@@ -3452,14 +3476,14 @@ pub(crate) fn builtin_rename_file(eval: &mut Context, args: &[Value]) -> EvalRes
         return Ok(result);
     }
     let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
-    let to_path = lisp_file_name_to_path_buf(&to);
+    let to_path = encode_file_path(eval, &to)?;
     if fs::symlink_metadata(&to_path).is_ok() && !ok_if_exists {
         return Err(signal_existing_path_value(
             &to_path,
             Value::heap_string(to.clone()),
         ));
     }
-    let from_path = lisp_file_name_to_path_buf(&from);
+    let from_path = encode_file_path(eval, &from)?;
     #[expect(
         clippy::disallowed_methods,
         reason = "Elisp `rename-file` primitive. GNU moves the path the user named; it is not the publication seam."
@@ -3681,8 +3705,8 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: &[Value]) -> EvalResul
     }
     let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
     let timestamp_policy = CopyTimestampPolicy::from_keep_time(args.get(3));
-    let from_path = lisp_file_name_to_path_buf(&from);
-    let to_path = lisp_file_name_to_path_buf(&to);
+    let from_path = encode_file_path(eval, &from)?;
+    let to_path = encode_file_path(eval, &to)?;
 
     // GNU opens the input first; a failure here is reported as
     // `report_file_error ("Opening input file", file)` — only the source
@@ -3771,7 +3795,9 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: &[Value]) -> Ev
         return Ok(result);
     }
     let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
-    let newname_path = lisp_file_name_to_path_buf(&newname);
+    // Encode both names before touching either file: encoding can fail.
+    let oldname_path = encode_file_path(eval, &oldname)?;
+    let newname_path = encode_file_path(eval, &newname)?;
     if fs::symlink_metadata(&newname_path).is_ok() {
         if !ok_if_exists {
             return Err(signal_existing_path_value(
@@ -3791,7 +3817,7 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: &[Value]) -> Ev
         clippy::disallowed_methods,
         reason = "direct fn in builtin_add_name_to_file: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
     )]
-    fs::hard_link(lisp_file_name_to_path_buf(&oldname), &newname_path).map_err(|err| {
+    fs::hard_link(&oldname_path, &newname_path).map_err(|err| {
         signal_file_action_error_pair_values(
             err,
             "Adding new name",
@@ -3815,7 +3841,7 @@ pub(crate) fn builtin_make_directory_internal(eval: &mut Context, args: &[Value]
     expect_args("make-directory-internal", &args, 1)?;
     let dir = expect_lisp_string_strict(&args[0])?;
     let resolved = resolve_filename_lisp_for_eval(eval, &dir);
-    let path = lisp_file_name_to_path_buf(&resolved);
+    let path = encode_file_path(eval, &resolved)?;
     // GNU passes `0777 & ~auto_saving_dir_umask` to mkdir; the umask is
     // the owner slab's `native_fileio_dir_umask`, zero outside the
     // list-file directory-creation window.
@@ -7499,7 +7525,7 @@ fn write_region_without_handler(
             neovm_edit::emacs_core::buffer::builtin_widen_0(eval)?;
         }
     }
-    let resolved_path = lisp_file_name_to_path_buf(&resolved);
+    let resolved_path = encode_file_path(eval, &resolved)?;
     // GNU `Fwrite_region`:
     //   open_flags |= EQ (mustbenew, Qexcl) ? O_EXCL
     //               : !NILP (append) ? 0 : O_TRUNC;
@@ -7821,7 +7847,7 @@ fn auto_save_creation_mode(
         return Ok(DEFAULT_FILE_CREATION_MODE);
     };
     // `emacs_fstatat (AT_FDCWD, filename, &st, 0)`, which follows symlinks.
-    let modes = match stat_file_modes(&lisp_file_name_to_path_buf(visited_file), false) {
+    let modes = match stat_file_modes(&encode_file_path(eval, visited_file)?, false) {
         Ok(modes) => Some(i64::from(modes)),
         // "Remote files don't cooperate with fstatat": GNU then asks
         // `file-modes`, and keeps 0666 unless the answer is a fixnum.
@@ -7855,7 +7881,7 @@ fn auto_save_file_modes(
         )?;
         return Ok(modes.as_fixnum());
     }
-    match stat_file_modes(&lisp_file_name_to_path_buf(&absname), false) {
+    match stat_file_modes(&encode_file_path(eval, &absname)?, false) {
         Ok(modes) => Ok(Some(i64::from(modes))),
         Err(err)
             if matches!(
@@ -8183,7 +8209,7 @@ fn open_auto_save_list_file_stream(eval: &mut Context) -> Result<Option<std::fs:
         clippy::disallowed_methods,
         reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
     )]
-    Ok(std::fs::File::create(lisp_file_name_to_path_buf(&listfile)).ok())
+    Ok(std::fs::File::create(encode_file_path(eval, &listfile)?).ok())
 }
 
 /// If NO-MESSAGE is non-nil, suppress the "Auto-saving..." message.

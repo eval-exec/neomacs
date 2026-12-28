@@ -3,16 +3,19 @@
 use super::*;
 use std::path::Path;
 
-pub(super) fn file_name_to_lisp(ctx: &crate::emacs_core::eval::Context, path: &Path) -> Value {
+/// The Lisp name of a file an event reports. Decoding can run Lisp and
+/// collect, so callers decode every name before they build the event.
+pub(super) fn file_name_to_lisp(
+    ctx: &mut crate::emacs_core::eval::Context,
+    path: &Path,
+) -> Result<neovm_value::heap_types::LispString, Flow> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
 
-        Value::heap_string(
-            crate::emacs_core::eval::data::file_coding::decode_file_name_lisp(
-                ctx,
-                path.as_os_str().as_bytes(),
-            ),
+        crate::emacs_core::eval::data::file_coding::decode_file_name_lisp(
+            ctx,
+            path.as_os_str().as_bytes(),
         )
     }
     #[cfg(windows)]
@@ -24,7 +27,7 @@ pub(super) fn file_name_to_lisp(ctx: &crate::emacs_core::eval::Context, path: &P
             .encode_wide()
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>();
-        Value::heap_string(neovm_text::encoding::decode_bytes_to_lisp_string(
+        Ok(neovm_text::encoding::decode_bytes_to_lisp_string(
             &bytes,
             "utf-16le",
             ctx.eol_conversion(),
