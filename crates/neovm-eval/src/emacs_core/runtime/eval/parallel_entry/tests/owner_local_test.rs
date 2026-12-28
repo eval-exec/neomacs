@@ -6631,7 +6631,7 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
            ;; Wrapper thunks (0-arg admitted bytecode calling a 0-arg callee):
            (fset 'attr-call0 (lambda (fn) (p4-bc 0 '(192 32 135) (vector fn) 2)))
            ;; Fresh cold admitted 1-arg callee (identity) for ColdAdmission/Retry check:
-           (fset 'attr-cold-callee (p4-bc 257 '(0 135) [] 2))
+           (fset 'attr-cold-callee (p4-bc 257 '(137 135) [] 2))
            ;; Fresh unadmitted 2-arg callee (VarRef) + admitted 50-iter loop for O(1) cache proof:
            (fset 'attr-cached-unadmitted (p4-bc 514 '(8 135) [attr-dyn] 3))
            (fset 'attr-loop-unadmitted

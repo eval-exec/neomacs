@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::process::Command;
@@ -36,6 +37,47 @@ struct CargoResolve {
 struct CargoMetadata {
     packages: Vec<CargoPackage>,
     resolve: CargoResolve,
+}
+
+#[derive(Debug, Deserialize)]
+struct LockedPackage {
+    name: String,
+    version: String,
+    /// Absent for path packages, whose version Cargo reads from their manifest.
+    source: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoLock {
+    #[serde(default)]
+    package: Vec<LockedPackage>,
+}
+
+/// A path package that a nested lock file records at another version than the
+/// workspace. `cargo --locked` refuses such a lock, so the nested crate's tests
+/// stop running after a version bump that updates only the root lock.
+#[derive(Debug, PartialEq, Eq)]
+struct StaleNestedLock {
+    lock: String,
+    package: String,
+    locked: String,
+    workspace: String,
+}
+
+impl fmt::Display for StaleNestedLock {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            lock,
+            package,
+            locked,
+            workspace,
+        } = self;
+        let manifest = lock.replace("Cargo.lock", "Cargo.toml");
+        write!(
+            formatter,
+            "{lock} records `{package}` {locked}, but the workspace is at {workspace}; run `cargo update --workspace --manifest-path {manifest}`"
+        )
+    }
 }
 
 /// A nominal native type family that must not split across collaborating crates.
@@ -110,7 +152,58 @@ pub(crate) fn run(repo_root: &Path) -> crate::Result<()> {
     validate_windows_com_family(&metadata)
         .map_err(|violation| -> crate::DynError { violation.to_string().into() })?;
     println!("Windows native dependency type families are coherent");
+    check_nested_locks(repo_root)
+}
+
+fn check_nested_locks(repo_root: &Path) -> crate::Result<()> {
+    let output = Command::new("git")
+        .current_dir(repo_root)
+        .args(["ls-files", "--", "*/Cargo.lock"])
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "git ls-files failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    let read = |lock: &str| -> crate::Result<CargoLock> {
+        Ok(toml::from_str(&std::fs::read_to_string(
+            repo_root.join(lock),
+        )?)?)
+    };
+    let root = read("Cargo.lock")?;
+    let mut stale = Vec::new();
+    for lock in String::from_utf8(output.stdout)?.lines() {
+        stale.extend(stale_path_packages(&root, lock, &read(lock)?));
+    }
+    if !stale.is_empty() {
+        let lines: Vec<_> = stale.iter().map(ToString::to_string).collect();
+        return Err(lines.join("\n").into());
+    }
+    println!("Nested Cargo.lock files match the workspace version");
     Ok(())
+}
+
+fn stale_path_packages(root: &CargoLock, lock: &str, nested: &CargoLock) -> Vec<StaleNestedLock> {
+    fn path_packages(lock: &CargoLock) -> impl Iterator<Item = (&str, &str)> {
+        lock.package
+            .iter()
+            .filter(|package| package.source.is_none())
+            .map(|package| (package.name.as_str(), package.version.as_str()))
+    }
+    let workspace: BTreeMap<_, _> = path_packages(root).collect();
+    path_packages(nested)
+        .filter_map(|(name, locked)| {
+            let version = *workspace.get(name)?;
+            (version != locked).then(|| StaleNestedLock {
+                lock: lock.to_owned(),
+                package: name.to_owned(),
+                locked: locked.to_owned(),
+                workspace: version.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn validate_windows_com_family(metadata: &CargoMetadata) -> Result<(), CoherenceViolation> {

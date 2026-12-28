@@ -98,6 +98,7 @@ Opcode	GotoIfNotNil	World	Scalar	None	None
 Opcode	GotoIfNotNilElsePop	World	Scalar	None	None
 Opcode	Gtr	World	World	Some(Arith(Numeric))	None
 Opcode	Integerp	World	World	None	None
+Opcode	InvalidOpcode	World	World	None	None
 Opcode	Length	World	World	None	None
 Opcode	Leq	World	World	Some(Arith(Numeric))	None
 Opcode	List	World	Sealed(ConsAllocation)	None	None
@@ -118,6 +119,7 @@ Opcode	Nth	World	World	None	None
 Opcode	Nthcdr	World	World	None	None
 Opcode	Null	World	Scalar	None	None
 Opcode	Numberp	World	World	None	None
+Opcode	Obsolete	World	World	None	None
 Opcode	Pop	World	Scalar	None	None
 Opcode	PopHandler	World	World	None	None
 Opcode	PushCatch	World	World	None	None

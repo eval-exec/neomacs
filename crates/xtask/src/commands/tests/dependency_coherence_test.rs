@@ -20,6 +20,41 @@ fn accepts_collaborators_from_one_windows_com_type_family() {
     assert_eq!(validate_windows_com_family(&metadata), Ok(()));
 }
 
+#[test]
+fn a_nested_lock_must_record_the_workspace_version_of_path_packages() {
+    // A registry package may differ: each lock pins its own.
+    let lock = |member: &str, registry: &str| -> CargoLock {
+        toml::from_str(&format!(
+            r#"
+            [[package]]
+            name = "neomacs-test-env"
+            version = "{member}"
+
+            [[package]]
+            name = "libc"
+            version = "{registry}"
+            source = "registry+https://github.com/rust-lang/crates.io-index"
+            "#
+        ))
+        .expect("lock parses")
+    };
+    let root = lock("0.0.23", "0.2.189");
+
+    assert_eq!(
+        stale_path_packages(&root, "a/Cargo.lock", &lock("0.0.22", "0.2.188")),
+        [StaleNestedLock {
+            lock: "a/Cargo.lock".into(),
+            package: "neomacs-test-env".into(),
+            locked: "0.0.22".into(),
+            workspace: "0.0.23".into(),
+        }]
+    );
+    assert_eq!(
+        stale_path_packages(&root, "a/Cargo.lock", &lock("0.0.23", "0.2.188")),
+        []
+    );
+}
+
 fn metadata_with_windows_versions(
     wgpu_windows_version: &str,
     allocator_windows_version: &str,

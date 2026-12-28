@@ -217,6 +217,30 @@ fn render_window_icon_refuses_arguments_it_does_not_understand() {
     assert!(error.to_string().contains("mutually exclusive"), "{error}");
 }
 
+/// The images of an ICO, with the PNG entry decoded. Its compressed bytes
+/// depend on the deflate backend that Cargo's feature unification selects, so
+/// `cargo xtask` and a workspace build encode the same pixels differently.
+fn ico_images(ico: &[u8]) -> Vec<(u32, Vec<u8>)> {
+    WINDOWS_ICO_SIZES
+        .iter()
+        .enumerate()
+        .map(|(index, &size)| {
+            let entry = &ico[6 + index * 16..6 + (index + 1) * 16];
+            let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+            let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+            let payload = &ico[offset..offset + len];
+            let image = if payload.starts_with(b"\x89PNG") {
+                resvg::tiny_skia::Pixmap::decode_png(payload)
+                    .expect("ICO PNG entry decodes")
+                    .take()
+            } else {
+                payload.to_vec()
+            };
+            (size, image)
+        })
+        .collect()
+}
+
 #[test]
 fn committed_windows_ico_matches_canonical_svg_and_valid_structure() {
     let repo_root = crate::repository_root();
@@ -226,7 +250,8 @@ fn committed_windows_ico_matches_canonical_svg_and_valid_structure() {
         .expect("committed assets/neomacs.ico must exist (regenerate via `cargo xtask render-window-icon --out-ico assets/neomacs.ico`)");
 
     assert_eq!(
-        committed, expected,
+        ico_images(&committed),
+        ico_images(&expected),
         "assets/neomacs.ico drifted from {CANONICAL_ICON}; regenerate via `cargo xtask render-window-icon --out-ico assets/neomacs.ico`"
     );
 
