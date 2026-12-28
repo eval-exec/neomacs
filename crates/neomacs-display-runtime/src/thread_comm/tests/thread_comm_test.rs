@@ -879,7 +879,7 @@ fn render_command_image_load_file() {
     let load = test_image_load(1, 1);
     let cmd = RenderCommand::Asset(AssetCommand::ImageLoadFile {
         load,
-        path: "/home/user/photo.png".to_string(),
+        path: std::path::PathBuf::from("/home/user/photo.png"),
         size: neomacs_display_protocol::ImageSizeSpec::new(
             neomacs_display_protocol::AxisSize::AtMost(1024),
             neomacs_display_protocol::AxisSize::AtMost(768),
@@ -921,7 +921,7 @@ fn render_command_image_load_file() {
                 animation,
                 neomacs_display_protocol::ImageAnimationPolicy::disabled()
             );
-            assert_eq!(path, "/home/user/photo.png");
+            assert_eq!(path, std::path::Path::new("/home/user/photo.png"));
             assert_eq!(
                 size,
                 neomacs_display_protocol::ImageSizeSpec::new(

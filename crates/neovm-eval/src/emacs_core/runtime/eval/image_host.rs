@@ -65,6 +65,8 @@ impl PartialEq for ImageResolveRequestWire {
     fn eq(&self, other: &Self) -> bool {
         self.request == other.request
             && self.request.identity == other.request.identity
+            && self.request.file_plan == other.request.file_plan
+            && self.request.encoded_base_uri == other.request.encoded_base_uri
             && self.limit == other.limit
             && self.timeout == other.timeout
     }
@@ -138,6 +140,16 @@ pub(crate) fn perform_image_host(
                 Ok(encoded_reply) => ImageHostReply::CatalogLookup(Some(encoded_reply)),
                 Err(message) => ImageHostReply::HostError(message),
             }
+        }
+        ImageHostRequest::HasCachedEntry(encoded_req) => {
+            let wire = match encoded::decode::<ImageResolveRequestPayload>(&encoded_req) {
+                Ok(wire) => wire,
+                Err(message) => return ImageHostReply::HostError(message),
+            };
+            let cached = host
+                .image_catalog()
+                .is_some_and(|catalog| catalog.has_cached_entry(&wire.request));
+            ImageHostReply::HasCachedEntry(cached)
         }
         ImageHostRequest::InvalidateCache(encoded_req) => {
             let wire = match encoded::decode::<ImageInvalidationRequestPayload>(&encoded_req) {
@@ -294,6 +306,41 @@ impl Context {
         }
     }
 
+    /// Check without side effects whether the display host's image catalog
+    /// already holds a non-evicted entry for `request` (GNU
+    /// `search_image_cache`).
+    pub fn image_host_has_cached_entry(
+        &mut self,
+        request: &ImageResolveRequest,
+    ) -> Result<bool, Flow> {
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                let cached = self
+                    .with_local_display_host(|_ctx, host| {
+                        host.image_catalog()
+                            .is_some_and(|catalog| catalog.has_cached_entry(request))
+                    })
+                    .expect("LocalMain has host");
+                return Ok(cached);
+            }
+            super::HostRouteTier::NoHost => return Ok(false),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
+        }
+        let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
+            request: request.clone(),
+            limit: ImageSizeLimit::default(),
+            timeout: default_image_resolve_timeout(),
+        })
+        .map_err(host_error_flow)?;
+        match self.green_host_image(ImageHostRequest::HasCachedEntry(encoded_req))? {
+            ImageHostReply::HasCachedEntry(cached) => Ok(cached),
+            ImageHostReply::HostError(message) => Err(host_error_flow(message)),
+            other => Err(host_error_flow(format!(
+                "Display host answered image cache probe with unexpected reply: {other:?}"
+            ))),
+        }
+    }
+
     /// Apply an atomic image-cache and/or animation-cache invalidation on the
     /// display host.
     ///
@@ -428,6 +475,8 @@ mod tests {
                 ImageDiagnosticSubject::Spec("(image :type png)".to_owned()),
             ),
             failed_extent: FailedImageExtent::new(30, 30),
+            file_plan: None,
+            encoded_base_uri: None,
         }
     }
 

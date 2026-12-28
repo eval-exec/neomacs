@@ -3366,7 +3366,10 @@ fn resolve_display_element(
             )
         });
 
-    let root_scope = if needs_when_eval {
+    // Root `display`, `object`, `prop_env.invis_spec`, and every remaining spec
+    // whenever either a `when` form or an image `ENCODE_FILE` coding hook may
+    // run Lisp (and potentially trigger GC) on a local or routed host.
+    let root_scope = if needs_when_eval || may_hop_image {
         let scope = eval.save_specpdl_roots();
         for value in [display, object, prop_env.invis_spec]
             .into_iter()
@@ -3381,19 +3384,9 @@ fn resolve_display_element(
         None
     };
 
-    let hop_roots: Vec<Value> = if !needs_when_eval && may_hop_image {
-        [display, object, prop_env.invis_spec]
-            .into_iter()
-            .chain(specs.iter().copied())
-            .filter(|value| value.is_heap_object())
-            .collect()
-    } else {
-        Vec::new()
-    };
-
     let is_buffer_object = object.is_buffer();
     let mut ran_lisp = false;
-    let outcome = eval.routed_host_hop(hop_roots.as_slice(), |eval| {
+    let outcome = eval.routed_host_hop(&[] as &[Value], |eval| {
         let mut resolved: Option<DisplayElement> = None;
         let mut min_width: Option<DisplayMinWidthSpec> = None;
         let mut string_from_display_prop = false;
@@ -3503,6 +3496,8 @@ fn resolve_display_element(
                                             object,
                                             position,
                                             buffer_position,
+                                            &mut ran_lisp,
+                                            prop_env,
                                         )? {
                                             resolved = Some(DisplayElement::Pixels(extent));
                                         }
@@ -3536,6 +3531,8 @@ fn resolve_display_element(
                                             object,
                                             position,
                                             buffer_position,
+                                            &mut ran_lisp,
+                                            prop_env,
                                         )? {
                                             resolved =
                                                 Some(DisplayElement::Pixels(ElementExtent {
@@ -3568,6 +3565,8 @@ fn resolve_display_element(
                         object,
                         position,
                         buffer_position,
+                        &mut ran_lisp,
+                        prop_env,
                     )? {
                         resolved = Some(DisplayElement::Pixels(extent));
                     }
@@ -3897,6 +3896,8 @@ fn image_element_extent(
     object: Value,
     position: i64,
     buffer_position: i64,
+    ran_lisp: &mut bool,
+    prop_env: &mut MeasurePropEnv,
 ) -> Result<Option<ElementExtent>, Flow> {
     // An unhosted approximation never decodes an image and needs no image font.
     if !eval.has_image_host_access() {
@@ -4017,12 +4018,13 @@ fn image_element_extent(
             );
             (font, cell)
         };
+        let platform_colors = eval.live_platform_colors_arc();
         let Some(mut request) = super::image::image_resolve_request_from_spec_with_platform(
             &spec,
             environment,
             colors,
             font,
-            &eval.live_platform_colors_arc(),
+            &platform_colors,
         ) else {
             return Ok(None);
         };
@@ -4030,6 +4032,14 @@ fn image_element_extent(
             .colors
             .with_frame_foreground(frame_colors.0)
             .with_frame_background(frame_colors.1);
+        if super::image::populate_encoded_image_paths_if_uncached(
+            eval,
+            &mut request,
+            &[spec, object],
+        )? {
+            *ran_lisp = true;
+            prop_env.refresh(eval, buffer_id);
+        }
         let limit = environment.size_limit();
         let Some(Some(mut lookup)) = eval.image_host_lookup_catalog(request.clone(), limit)? else {
             return Ok(None);

@@ -78,7 +78,7 @@ impl WgpuRenderer {
     pub fn load_image_file_with_id(
         &mut self,
         load: ImageLoadToken,
-        path: &str,
+        path: impl AsRef<std::path::Path>,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         realization: ImageRealization,

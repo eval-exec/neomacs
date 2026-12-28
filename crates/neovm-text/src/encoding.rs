@@ -988,7 +988,7 @@ fn coding_system_prepends_utf8_signature(coding_system: &str) -> bool {
     )
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Utf16Endian {
     Big,
     Little,
@@ -997,7 +997,7 @@ enum Utf16Endian {
 /// GNU's `enum utf_bom_type` (src/coding.c) for the UTF-16 family, which has
 /// all THREE of its values in play -- measured under GNU 31.0.90 as
 /// `(coding-system-get CS :bom)` over the six shipped systems.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Utf16Bom {
     /// `:bom nil` -- `utf-16be`, `utf-16le`.  A leading `FE FF` is DATA.
     Without,
@@ -5879,7 +5879,7 @@ fn apply_read_selection(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NativeFallback {
     Utf8,
     RawText,
@@ -8120,12 +8120,17 @@ pub fn decode_system_message_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) 
     )
 }
 
-/// The coding system GNU's `encode_file_name_1` and `decode_file_name` use,
-/// or nil when names pass through unchanged (coding.c:10410-10470).
+/// The coding system GNU's `encode_file_name_1` and `decode_file_name` use
+/// in a specific buffer, or nil when names pass through unchanged
+/// (`src/coding.c:10410-10470`).
 #[doc(hidden)]
-pub fn file_name_coding_system<H: TextHost>(ctx: &H) -> Value {
+pub fn file_name_coding_system_for_buffer<H: TextHost>(
+    ctx: &H,
+    buffer_id: Option<neovm_edit::buffer::BufferId>,
+) -> Value {
     std::cfg_select! {
         windows => {
+            let _ = buffer_id;
             if ctx.coding_systems().is_known_or_derived("utf-8") {
                 Value::symbol("utf-8")
             } else {
@@ -8133,13 +8138,187 @@ pub fn file_name_coding_system<H: TextHost>(ctx: &H) -> Value {
             }
         }
         _ => {
-            let explicit = ctx.visible_variable_value_or_nil(intern("file-name-coding-system"));
+            use neovm_edit::emacs_core::edit_host::EditVariableRead;
+            let vars = ctx.variables();
+            let buf = buffer_id
+                .and_then(|id| ctx.buffers().get(id))
+                .or_else(|| ctx.buffers().current_buffer());
+            let explicit = vars
+                .value_in_buffer(buf, intern("file-name-coding-system"))
+                .unwrap_or(Value::NIL);
             if explicit.is_nil() {
-                ctx.visible_variable_value_or_nil(intern("default-file-name-coding-system"))
+                vars.value_in_buffer(buf, intern("default-file-name-coding-system"))
+                    .unwrap_or(Value::NIL)
             } else {
                 explicit
             }
         }
+    }
+}
+
+/// The coding system GNU's `encode_file_name_1` and `decode_file_name` use,
+/// or nil when names pass through unchanged (coding.c:10410-10470).
+#[doc(hidden)]
+pub fn file_name_coding_system<H: TextHost>(ctx: &H) -> Value {
+    file_name_coding_system_for_buffer(ctx, None)
+}
+
+/// Pure, GC-free snapshot of `ResolvedCodecs` for hook-free `ENCODE_FILE`
+/// (used during read-only layout walks).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PureFileNameCodec {
+    utf7: Option<bool>,
+    hz: Option<SymId>,
+    emacs_mule: bool,
+    no_conv_multibyte: bool,
+    utf8_signature: bool,
+    custom_utf8_plain: bool,
+    custom_utf16: Option<(Utf16Endian, Utf16Bom)>,
+    custom_raw_text: bool,
+    full_iso: Option<(crate::emacs_core::coding::Iso2022Spec, Vec<SymId>)>,
+    euc: Option<(crate::emacs_core::coding::Iso2022Spec, Vec<SymId>)>,
+    sjis: Option<Vec<SymId>>,
+    charset: Option<CharsetCodec>,
+    fallback: NativeFallback,
+    ascii_compatible: bool,
+    default_char: Option<u32>,
+    eol: EolType,
+    eol_conversion: crate::emacs_core::coding::EolConversion,
+}
+
+impl PureFileNameCodec {
+    fn from_resolved(
+        codecs: ResolvedCodecs,
+        eol_conversion: crate::emacs_core::coding::EolConversion,
+    ) -> Self {
+        Self {
+            utf7: codecs.utf7,
+            hz: codecs.hz,
+            emacs_mule: codecs.emacs_mule,
+            no_conv_multibyte: codecs.no_conv_multibyte,
+            utf8_signature: codecs.utf8_signature,
+            custom_utf8_plain: codecs.custom_utf8_plain,
+            custom_utf16: codecs.custom_utf16,
+            custom_raw_text: codecs.custom_raw_text,
+            full_iso: codecs.full_iso,
+            euc: codecs.euc,
+            sjis: codecs.sjis,
+            charset: codecs.charset,
+            fallback: codecs.fallback,
+            ascii_compatible: codecs.ascii_compatible,
+            default_char: codecs.default_char,
+            eol: codecs.eol,
+            eol_conversion,
+        }
+    }
+
+    fn encode_bytes(&self, source: &neovm_value::heap_types::LispString) -> Vec<u8> {
+        let expanded = expand_source_eol_policy(source, self.eol.for_encode(self.eol_conversion));
+        let source = expanded.as_ref().unwrap_or(source);
+        let default_char = self.default_char;
+        if let Some(imap) = self.utf7 {
+            encode_via_utf7(source, imap)
+        } else if let Some(gb2312) = self.hz {
+            encode_via_hz(source, gb2312, default_char)
+        } else if self.emacs_mule {
+            encode_via_emacs_mule(source, default_char)
+        } else if self.no_conv_multibyte || self.custom_utf8_plain {
+            encode_utf8_plain(source)
+        } else if self.custom_raw_text {
+            lisp_string_coding_source_bytes(source).into_owned()
+        } else if let Some((endian, bom)) = self.custom_utf16 {
+            encode_utf16_lisp_string(
+                source,
+                endian,
+                bom != Utf16Bom::Without,
+                default_char.unwrap_or(0x20),
+            )
+        } else if self.utf8_signature {
+            let mut bytes = vec![0xEF, 0xBB, 0xBF];
+            bytes.extend(encode_utf8_plain(source));
+            bytes
+        } else if let Some((spec, charsets)) = &self.full_iso {
+            let mut scratch = CodingEncoderState::default();
+            encode_via_iso2022_with_default(
+                source,
+                spec,
+                charsets,
+                EncodingBoundary::CompleteText,
+                &mut scratch,
+                default_char,
+            )
+        } else if let Some((spec, charsets)) = &self.euc {
+            encode_via_euc(source, spec, charsets, default_char)
+        } else if let Some(charsets) = &self.sjis {
+            encode_via_sjis(source, charsets, default_char)
+        } else if let Some(codec) = &self.charset {
+            codec.encode(source, default_char, self.ascii_compatible)
+        } else {
+            self.fallback.encode(source, default_char)
+        }
+    }
+}
+
+/// Read-only snapshot of a buffer's active `file-name-coding-system` codec,
+/// mirroring GNU `ENCODE_FILE` (`encode_file_name_in_context`) across every
+/// pure codec (`utf-8`, `iso-8859-1`, `japanese-shift-jis`, `euc-jp`,
+/// `iso-2022`, `chinese-gbk`, `big5`, `utf-16`, `charset`, `raw-text`,
+/// `emacs-mule`, `utf-7`, `chinese-hz`, etc.) without mutating evaluator state.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileNameCodecSnapshot {
+    codec: Option<PureFileNameCodec>,
+}
+
+impl FileNameCodecSnapshot {
+    /// Identity snapshot (raw bytes pass through; NUL bytes are still rejected).
+    #[must_use]
+    pub const fn identity() -> Self {
+        Self { codec: None }
+    }
+
+    /// Capture the active `file-name-coding-system` codec visible in `buffer_id`
+    /// (or the current buffer when `None`).
+    #[must_use]
+    pub fn capture_for_buffer<H: TextHost>(
+        ctx: &H,
+        buffer_id: Option<neovm_edit::buffer::BufferId>,
+    ) -> Self {
+        let coding_val = file_name_coding_system_for_buffer(ctx, buffer_id);
+        if coding_val.is_nil() {
+            return Self::identity();
+        }
+        let Ok(coding) = context_coding_name(ctx, coding_val) else {
+            return Self::identity();
+        };
+        let resolved = ResolvedCodecs::resolve(ctx, coding, true, EffectiveDecoder::Configured);
+        Self {
+            codec: Some(PureFileNameCodec::from_resolved(
+                resolved,
+                ctx.eol_conversion(),
+            )),
+        }
+    }
+
+    /// Encode `filename` according to GNU `ENCODE_FILE` rules: unibyte strings
+    /// pass through unchanged, multibyte strings use the captured codec, and
+    /// any NUL byte is rejected (`None`).
+    #[must_use]
+    pub fn encode_file_name(
+        &self,
+        filename: &neovm_value::heap_types::LispString,
+    ) -> Option<Vec<u8>> {
+        let bytes = if !filename.is_multibyte() {
+            filename.as_bytes().to_vec()
+        } else if let Some(codec) = &self.codec {
+            codec.encode_bytes(filename)
+        } else {
+            filename.as_bytes().to_vec()
+        };
+        if bytes.contains(&0) {
+            return None;
+        }
+        Some(bytes)
     }
 }
 

@@ -606,6 +606,62 @@ pub(crate) fn image_resolve_request_from_spec_with_platform(
     )
 }
 
+/// Populate `request.file_plan` / `request.encoded_base_uri` through GNU
+/// `ENCODE_FILE` (`file-name-coding-system`) only when `request` needs
+/// materialization (i.e. has a `:file` or `:base-uri` and is not already cached
+/// in the host image catalog, matching GNU `search_image_cache` running before
+/// `image_find_image_fd`).
+///
+/// Returns `Ok(true)` when `ENCODE_FILE` actually ran (and therefore may have
+/// executed Lisp coding-system hooks), or `Ok(false)` when skipped.
+pub(crate) fn populate_encoded_image_paths_if_uncached(
+    eval: &mut Context,
+    request: &mut ImageResolveRequest,
+    live_roots: &[Value],
+) -> Result<bool, Flow> {
+    if matches!(
+        request.source,
+        ImageResolveSource::Data(ImageDataSource::Isolated(_))
+    ) {
+        return Ok(false);
+    }
+    if eval.image_host_has_cached_entry(request)? {
+        return Ok(false);
+    }
+    let mut roots = neovm_eval::emacs_core::eval::data::file_coding::FileCodingRoots::enter(eval);
+    roots.root_slice(live_roots);
+    super::image_path::populate_encoded_image_paths_in_context(roots.context(), request)?;
+    Ok(true)
+}
+
+/// Build an [`ImageResolveRequest`] and encode its `:file` / `:base-uri`
+/// through GNU `ENCODE_FILE` (`file-name-coding-system`) on a cache miss while
+/// rooting `spec` and `live_roots` across any Lisp coding-system hooks.
+pub(crate) fn image_resolve_request_from_spec_in_context(
+    eval: &mut Context,
+    spec: &Value,
+    live_roots: &[Value],
+    environment: ImageScaleEnvironment,
+    default_colors: (u32, u32),
+    font: ImageFaceFont,
+    platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+) -> Result<Option<ImageResolveRequest>, Flow> {
+    let Some(mut request) = image_resolve_request_from_spec_with_platform(
+        spec,
+        environment,
+        default_colors,
+        font,
+        platform_colors,
+    ) else {
+        return Ok(None);
+    };
+    let mut all_roots = Vec::with_capacity(live_roots.len() + 1);
+    all_roots.push(*spec);
+    all_roots.extend_from_slice(live_roots);
+    let _ = populate_encoded_image_paths_if_uncached(eval, &mut request, &all_roots)?;
+    Ok(Some(request))
+}
+
 /// Descriptor-only unit fixtures explicitly have no editor face/font service.
 #[cfg(test)]
 fn standalone_image_resolve_request_from_spec(
@@ -764,6 +820,8 @@ fn image_resolve_request_with_context(
         realization: environment.resolve(scale),
         identity,
         failed_extent: failed_image_extent_from_items(&items),
+        file_plan: None,
+        encoded_base_uri: None,
     })
 }
 
@@ -1254,13 +1312,19 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: &[Value]) -> Eval
         )
     })?;
     require_image_display_host(eval)?;
-    let Some(request) = image_resolve_request_from_spec_with_platform(
+    let default_colors = eval.face_table().default_face_colors();
+    let font = image_font_context_for_frame(eval, args.get(2))?;
+    let platform_colors = eval.live_platform_colors_arc();
+    let Some(request) = image_resolve_request_from_spec_in_context(
+        eval,
         &args[0],
+        args,
         environment,
-        eval.face_table().default_face_colors(),
-        image_font_context_for_frame(eval, args.get(2))?,
-        &eval.live_platform_colors_arc(),
-    ) else {
+        default_colors,
+        font,
+        &platform_colors,
+    )?
+    else {
         return Err(signal(
             "error",
             vec![Value::string("Invalid image specification")],
@@ -1432,13 +1496,19 @@ pub fn builtin_image_mask_p_in_context(eval: &mut Context, args: &[Value]) -> Ev
         )
     })?;
     require_image_display_host(eval)?;
-    let Some(request) = image_resolve_request_from_spec_with_platform(
+    let default_colors = eval.face_table().default_face_colors();
+    let font = image_font_context_for_frame(eval, args.get(1))?;
+    let platform_colors = eval.live_platform_colors_arc();
+    let Some(request) = image_resolve_request_from_spec_in_context(
+        eval,
         &args[0],
+        args,
         environment,
-        eval.face_table().default_face_colors(),
-        image_font_context_for_frame(eval, args.get(1))?,
-        &eval.live_platform_colors_arc(),
-    ) else {
+        default_colors,
+        font,
+        &platform_colors,
+    )?
+    else {
         return Err(signal(
             "error",
             vec![Value::string("Invalid image specification")],
@@ -1665,7 +1735,7 @@ pub(crate) fn builtin_clear_image_cache(args: &[Value]) -> EvalResult {
             vec![Value::string("Window system frame should be used")],
         ));
     }
-    if filter.is_t() || filter.as_utf8_str().is_some() {
+    if filter.is_t() || filter.is_string() {
         return Ok(Value::NIL);
     }
     expect_frame_designator("clear-image-cache", &filter)?;
@@ -1702,12 +1772,12 @@ pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: &[Value]) 
 
     // Filename / other non-frame filter: clear matching sources on all frames.
     if !filter.is_nil() && !filter.is_t() && !is_frame_designator_value(&filter) {
-        if let Some(path) = filter.as_utf8_str() {
+        if let Some(path) = filter.as_lisp_string() {
             require_image_display_host(eval)?;
             let invalidated = eval
                 .image_host_invalidate(
                     Some(ImageInvalidation::Dependency(ImageResolveSource::File(
-                        ImageFileName::from_utf8(path),
+                        ImageFileName::from(path),
                     ))),
                     Some(ImageAnimationInvalidation::All),
                 )?
@@ -1889,13 +1959,19 @@ pub fn builtin_image_metadata_in_context(eval: &mut Context, args: &[Value]) -> 
             vec![Value::string("Window system frame should be used")],
         )
     })?;
-    let Some(request) = image_resolve_request_from_spec_with_platform(
+    let default_colors = eval.face_table().default_face_colors();
+    let font = image_font_context_for_frame(eval, args.get(1))?;
+    let platform_colors = eval.live_platform_colors_arc();
+    let Some(request) = image_resolve_request_from_spec_in_context(
+        eval,
         &args[0],
+        args,
         environment,
-        eval.face_table().default_face_colors(),
-        image_font_context_for_frame(eval, args.get(1))?,
-        &eval.live_platform_colors_arc(),
-    ) else {
+        default_colors,
+        font,
+        &platform_colors,
+    )?
+    else {
         return Ok(Value::NIL);
     };
     let Some((resolved, diagnostics)) =
@@ -1948,13 +2024,19 @@ pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: &[Value
             vec![Value::string("Window system frame should be used")],
         )
     })?;
-    let Some(request) = image_resolve_request_from_spec_with_platform(
+    let default_colors = eval.face_table().default_face_colors();
+    let font = image_font_context_for_frame(eval, args.get(1))?;
+    let platform_colors = eval.live_platform_colors_arc();
+    let Some(request) = image_resolve_request_from_spec_in_context(
+        eval,
         &args[0],
+        args,
         environment,
-        eval.face_table().default_face_colors(),
-        image_font_context_for_frame(eval, args.get(1))?,
-        &eval.live_platform_colors_arc(),
-    ) else {
+        default_colors,
+        font,
+        &platform_colors,
+    )?
+    else {
         return Ok(Value::NIL);
     };
     let Some((resolved, diagnostics)) =
@@ -2145,6 +2227,11 @@ mod tests;
 pub trait ImageContextExt {
     fn log_pending_image_diagnostics(&mut self);
     fn log_image_diagnostics(&mut self, diagnostics: Vec<String>);
+    fn sync_image_file_path_environment(&self);
+    fn sync_image_file_path_environment_for_buffer(
+        &self,
+        buffer_id: Option<neovm_edit::buffer::BufferId>,
+    );
 }
 
 impl ImageContextExt for Context {
@@ -2176,6 +2263,24 @@ impl ImageContextExt for Context {
 
     fn log_image_diagnostics(&mut self, diagnostics: Vec<String>) {
         log_image_diagnostics(self, diagnostics);
+    }
+
+    fn sync_image_file_path_environment(&self) {
+        self.sync_image_file_path_environment_for_buffer(None);
+    }
+
+    fn sync_image_file_path_environment_for_buffer(
+        &self,
+        buffer_id: Option<neovm_edit::buffer::BufferId>,
+    ) {
+        if let Some(catalog) = self
+            .local_display_host_ref()
+            .and_then(|host| host.image_catalog())
+        {
+            catalog.sync_file_path_environment(
+                super::image_path::capture_image_path_environment_for_buffer(self, buffer_id),
+            );
+        }
     }
 }
 

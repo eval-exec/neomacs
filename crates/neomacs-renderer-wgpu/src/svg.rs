@@ -34,6 +34,9 @@ pub(crate) struct DecodedSvg {
 pub enum SvgResourceContext {
     #[default]
     Isolated,
+    /// Explicit filesystem path (e.g. a file-backed SVG or an `ENCODE_FILE`'d
+    /// `:base-uri`), preserving non-UTF-8 OS path bytes on Unix.
+    BasePath(PathBuf),
     BaseUri(String),
 }
 
@@ -766,6 +769,7 @@ fn restricted_image_href_resolver(
 ) -> usvg::ImageHrefResolver<'static> {
     let base_directory = match resources {
         SvgResourceContext::Isolated => None,
+        SvgResourceContext::BasePath(path) => explicit_base_path(path),
         SvgResourceContext::BaseUri(uri) => explicit_base_directory(uri),
     };
     usvg::ImageHrefResolver {
@@ -774,6 +778,83 @@ fn restricted_image_href_resolver(
             resolve_relative_raster(href, base_directory.as_deref())
         }),
     }
+}
+
+/// Whether `bytes` begins with an RFC 3986 URI scheme prefix (`scheme://`),
+/// distinguishing network URIs like `http://...` from local Unix filesystem
+/// paths that merely contain `://` (e.g. `/tmp/a://b/`).
+#[cfg(any(unix, test))]
+fn has_uri_scheme_prefix_bytes(bytes: &[u8]) -> bool {
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if !first.is_ascii_alphabetic() {
+        return false;
+    }
+    let scheme_end = bytes
+        .iter()
+        .position(|&b| !(b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')))
+        .unwrap_or(bytes.len());
+    bytes.get(scheme_end..scheme_end + 3) == Some(b"://")
+}
+
+/// Strip a `file://` (or Windows slash-converted `file:\\`) prefix from a
+/// non-Unix base URI path and reject any other URI scheme prefix (`scheme://`
+/// or `scheme:\\`).
+#[cfg(any(not(unix), test))]
+fn strip_and_validate_non_unix_base_uri(raw: &str) -> Option<(&str, bool)> {
+    let stripped = raw
+        .strip_prefix("file://")
+        .or_else(|| raw.strip_prefix("file:\\\\"))
+        .unwrap_or(raw);
+    let bytes = stripped.as_bytes();
+    if let Some(&first) = bytes.first()
+        && first.is_ascii_alphabetic()
+    {
+        let scheme_end = bytes
+            .iter()
+            .position(|&b| !(b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')))
+            .unwrap_or(bytes.len());
+        if matches!(
+            bytes.get(scheme_end..scheme_end + 3),
+            Some(b"://" | b":\\\\")
+        ) {
+            return None;
+        }
+    }
+    let trailing = stripped.ends_with(['/', '\\']);
+    Some((stripped, trailing))
+}
+
+fn explicit_base_path(raw: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    let (path, trailing_sep) = {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let bytes = raw.as_os_str().as_bytes();
+        let bytes = bytes.strip_prefix(b"file://").unwrap_or(bytes);
+        // Never fetch network URIs such as `http://...`, while preserving
+        // ordinary local paths that happen to contain `://` (e.g. `/tmp/a://b/`).
+        if has_uri_scheme_prefix_bytes(bytes) {
+            return None;
+        }
+        let trailing = bytes.ends_with(b"/") || bytes.ends_with(b"\\");
+        (
+            PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())),
+            trailing,
+        )
+    };
+    #[cfg(not(unix))]
+    let (path, trailing_sep) = {
+        let s = raw.to_string_lossy();
+        let (stripped, trailing) = strip_and_validate_non_unix_base_uri(&s)?;
+        (PathBuf::from(stripped), trailing)
+    };
+    let directory = if path.is_dir() || trailing_sep {
+        path
+    } else {
+        path.parent()?.to_path_buf()
+    };
+    directory.canonicalize().ok()
 }
 
 fn explicit_base_directory(uri: &str) -> Option<PathBuf> {

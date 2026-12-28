@@ -120,7 +120,12 @@ impl RenderApp {
                 identity,
             } => {
                 self.image_metadata.begin_image_load(load);
-                tracing::info!("Loading image {}: {} (size {:?})", load, path, size);
+                tracing::info!(
+                    "Loading image {}: {} (size {:?})",
+                    load,
+                    path.display(),
+                    size
+                );
                 if let Some(ref mut renderer) = self.renderer {
                     renderer.load_image_file_with_id(
                         load,
@@ -147,6 +152,7 @@ impl RenderApp {
             AssetCommand::ImageLoadData {
                 load,
                 data,
+                encoded_base_uri,
                 size,
                 rotation,
                 realization,
@@ -171,9 +177,12 @@ impl RenderApp {
                         base_uri,
                     } => (
                         data,
-                        neomacs_renderer_wgpu::SvgResourceContext::BaseUri(
-                            base_uri.as_utf8_str().unwrap_or_default().to_owned(),
-                        ),
+                        match encoded_base_uri {
+                            Some(path) => neomacs_renderer_wgpu::SvgResourceContext::BasePath(path),
+                            None => neomacs_renderer_wgpu::SvgResourceContext::BaseUri(
+                                base_uri.as_utf8_str().unwrap_or_default().to_owned(),
+                            ),
+                        },
                     ),
                 };
                 tracing::info!(

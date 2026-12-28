@@ -439,7 +439,7 @@ mod tests {
             // Close before probing; the path guard also removes the file if
             // any of the admission assertions unwinds.
             let path = file.into_temp_path();
-            let source = ImageProbeSource::File(path.to_str().unwrap());
+            let source = ImageProbeSource::File(path.as_ref());
             assert!(admit_frame(source, ImageFrameIndex::new(0), limit).is_ok());
             let error = admit_frame(source, ImageFrameIndex::new(1), limit)
                 .expect_err("unknown filename extension must not bypass BigTIFF admission");

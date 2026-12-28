@@ -1274,6 +1274,9 @@ pub enum ImageHostRequest {
     ResolveSync(Encoded<ImageResolveRequestPayload>),
     /// Nonblocking image catalog lookup (`image_element_extent` in `xdisp`).
     LookupCatalog(Encoded<ImageResolveRequestPayload>),
+    /// Side-effect-free cache residency check (`search_image_cache`) so callers
+    /// skip GNU `ENCODE_FILE` coding hooks on resident/pending/failed entries.
+    HasCachedEntry(Encoded<ImageResolveRequestPayload>),
     /// Atomic image cache and/or animation-cache invalidation (`image-flush`,
     /// `clear-image-cache`).
     InvalidateCache(Encoded<ImageInvalidationRequestPayload>),
@@ -1290,6 +1293,9 @@ pub enum ImageHostReply {
     /// Result of `LookupCatalog`: `None` when the display host has no image
     /// catalog, or `Some(lookup)` when it answered.
     CatalogLookup(Option<Encoded<ImageLookupPayload>>),
+    /// Result of `HasCachedEntry`: whether the catalog already holds a
+    /// non-evicted entry for the request.
+    HasCachedEntry(bool),
     /// Result of `InvalidateCache`: whether the display host had an image
     /// catalog and whether any cache entry changed.
     Invalidated { has_catalog: bool, changed: bool },

@@ -745,7 +745,7 @@ pub enum AssetCommand {
     /// Load image from file (async, ID pre-allocated)
     ImageLoadFile {
         load: ImageLoadToken,
-        path: String,
+        path: std::path::PathBuf,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         /// Immutable logical/device geometry captured for this load.
@@ -780,6 +780,9 @@ pub enum AssetCommand {
     ImageLoadData {
         load: ImageLoadToken,
         data: neovm_core::emacs_core::image_catalog::ImageDataSource,
+        /// Pre-encoded OS path for `:base-uri` after GNU `ENCODE_FILE`
+        /// (`src/image.c:12012, 12031`), preserving non-UTF-8 Unix bytes.
+        encoded_base_uri: Option<std::path::PathBuf>,
         size: ImageSizeSpec,
         rotation: ImageRotation,
         /// Immutable logical/device geometry captured for this load.

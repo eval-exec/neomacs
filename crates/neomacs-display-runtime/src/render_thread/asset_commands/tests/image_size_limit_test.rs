@@ -85,7 +85,7 @@ fn refused(result: Result<(), ImageDiagnostic>) -> String {
 fn an_image_over_the_limit_is_refused_with_gnus_own_diagnostic() {
     // 200x100 under a 100-pixel bound: over on the width axis alone.
     let result = decode(
-        ImageProbeSource::File(&fixture("blank-200x100.png")),
+        ImageProbeSource::File(std::path::Path::new(&fixture("blank-200x100.png"))),
         ImageSizeLimit::from_axis_pixels(100),
     );
 
@@ -109,7 +109,7 @@ fn the_limit_is_inclusive_on_both_axes() {
     let tall = fixture("blank-100x200.png");
     let decoded = |path: &str, pixels: i64| {
         decode(
-            ImageProbeSource::File(path),
+            ImageProbeSource::File(std::path::Path::new(path)),
             ImageSizeLimit::from_axis_pixels(pixels),
         )
     };
@@ -132,7 +132,7 @@ fn the_limit_is_inclusive_on_both_axes() {
 fn unmeasurable_sources_fail_without_the_size_refusal() {
     let limit = ImageSizeLimit::from_axis_pixels(1);
     for source in [
-        ImageProbeSource::File("/nonexistent/neomacs.png"),
+        ImageProbeSource::File(std::path::Path::new("/nonexistent/neomacs.png")),
         ImageProbeSource::Data(b"not an image at all"),
     ] {
         let error = decode(source, limit).expect_err("invalid source must fail decoding");
@@ -161,7 +161,7 @@ fn a_frame_ratio_refuses_the_axis_that_exceeds_its_own_frame_dimension() {
     let wide = fixture("blank-200x100.png");
     let decoded = |ratio: f64| {
         decode(
-            ImageProbeSource::File(&wide),
+            ImageProbeSource::File(std::path::Path::new(&wide)),
             ImageSizeLimit::from_frame_ratio(ratio, Some(ImageNativeExtent::new(300, 1000))),
         )
     };
@@ -179,7 +179,7 @@ fn no_limit_admits_every_fixture() {
     for name in ["blank-100x200.png", "blank-200x100.png", "black.gif"] {
         assert!(
             decode(
-                ImageProbeSource::File(&fixture(name)),
+                ImageProbeSource::File(std::path::Path::new(&fixture(name))),
                 ImageSizeLimit::UNLIMITED
             )
             .is_ok(),

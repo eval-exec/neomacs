@@ -21,6 +21,7 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 
 use neomacs_display_protocol::{
     ImageFrameIndex, ImageIntrinsicExtent, ImageLayoutExtent, ImageNativeExtent, ImageRealization,
@@ -30,8 +31,8 @@ use neomacs_display_protocol::{
 /// Encoded image to measure without decoding it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImageProbeSource<'a> {
-    /// A resolved filesystem path.
-    File(&'a str),
+    /// A resolved filesystem path (preserving non-UTF-8 OS path bytes on Unix).
+    File(&'a Path),
     /// Encoded bytes, as held by an image `:data` spec.
     Data(&'a [u8]),
 }
@@ -176,7 +177,7 @@ pub fn probe_image_layout_for_frame(
 
 /// Raster formats read only their header. Animated sources composite to the
 /// canvas the header names, so frame selection cannot change the extent.
-fn file_intrinsic_extent(path: &str) -> Option<ImageIntrinsicExtent> {
+fn file_intrinsic_extent(path: &Path) -> Option<ImageIntrinsicExtent> {
     let file = File::open(path).ok()?;
     let reader = BufReader::new(file);
     let dimensions = image::ImageReader::new(reader)
