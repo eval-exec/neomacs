@@ -9,14 +9,15 @@ use neovm_value::heap_types::LispString;
 use crate::emacs_core::errno::Errno;
 use crate::emacs_core::timefns::UnixTimestamp;
 
-use super::super::{CopyTimestampPolicy, FileTimeSymlinks, LstatFileIdentity};
+use super::super::local_copy::CopyTimestamps;
+use super::super::{FileTimeSymlinks, LstatFileIdentity};
 use super::non_unix::build_file_times;
 
 pub(in super::super) use super::non_unix::{
-    DirectoryNameReader, access_file, apply_open_creation_mode, create_dir_with_mode,
-    file_accessible_directory, file_executable, file_readable, file_system_info, file_writable,
-    metadata_modes, metadata_nlinks, metadata_permission_bits, query_process_umask, same_file,
-    set_file_modes, set_process_umask,
+    DirectoryNameReader, access_file, add_link, apply_open_creation_mode, copy_local_file,
+    create_dir_with_mode, file_accessible_directory, file_executable, file_readable,
+    file_system_info, file_writable, metadata_modes, metadata_nlinks, metadata_permission_bits,
+    query_process_umask, set_file_modes, set_process_umask,
 };
 
 pub(in super::super) fn copy_symlink_target(
@@ -70,18 +71,27 @@ pub(in super::super) fn symlink_attempt(
     None
 }
 
-pub(in super::super) fn apply_copy_timestamp_policy(
-    policy: CopyTimestampPolicy,
-    source: &fs::Metadata,
+pub(super) fn copy_errno(error: &io::Error) -> Errno {
+    Errno::from_io(error)
+}
+
+pub(in super::super) fn apply_copy_timestamps(
+    policy: CopyTimestamps,
+    source: &Path,
     destination: &Path,
 ) -> io::Result<()> {
     match policy {
-        CopyTimestampPolicy::Refresh => Ok(()),
-        CopyTimestampPolicy::Preserve => {
+        CopyTimestamps::Refresh => Ok(()),
+        CopyTimestamps::Preserve => {
+            let source = fs::metadata(source)?;
             let times = fs::FileTimes::new()
                 .set_accessed(source.accessed()?)
                 .set_modified(source.modified()?);
             fs::File::open(destination)?.set_times(times)
         }
     }
+}
+
+pub(in super::super) fn rename_noreplace(_from: &Path, _to: &Path) -> io::Result<()> {
+    Err(io::Error::from_raw_os_error(libc::ENOSYS))
 }

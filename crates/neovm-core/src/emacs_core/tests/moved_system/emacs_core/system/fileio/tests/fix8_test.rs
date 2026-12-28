@@ -59,7 +59,7 @@ fn insert_file_contents_missing_file_error_shape_matches_gnu() {
         vec![
             "Opening input file".to_string(),
             "No such file or directory".to_string(),
-            missing_str,
+            lisp_file_name(&missing),
         ]
     );
 }
@@ -67,7 +67,8 @@ fn insert_file_contents_missing_file_error_shape_matches_gnu() {
 /// Bug 12: `copy-file` from a NONEXISTENT source fails at the input open with
 /// `(file-missing "Opening input file" STRERROR SRC)` — 3 elements, the
 /// destination is never reported (GNU `report_file_error ("Opening input
-/// file", file)`).
+/// file", file)`).  On Windows the whole copy is one CopyFile call, so GNU
+/// reports `(file-missing "Copying file" STRERROR SRC DST)`.
 #[test]
 fn copy_file_missing_source_error_shape_matches_gnu() {
     let fileio_scratch = scratch_dir();
@@ -90,15 +91,66 @@ fn copy_file_missing_source_error_shape_matches_gnu() {
     .expect_err("missing source must signal");
     let (symbol, data) = signal_strings(flow);
     assert_eq!(symbol, "file-missing");
+    #[cfg(unix)]
+    let expected = vec![
+        "Opening input file".to_string(),
+        "No such file or directory".to_string(),
+        missing_str,
+    ];
+    #[cfg(windows)]
+    let expected = vec![
+        "Copying file".to_string(),
+        "No such file or directory".to_string(),
+        lisp_file_name(&missing),
+        lisp_file_name(&dest),
+    ];
+    assert_eq!(data, expected);
+}
+
+/// GNU's `w32_copy_file` gives a missing target directory EPERM, not ENOENT.
+#[cfg(windows)]
+#[test]
+fn copy_file_into_missing_directory_is_not_permitted() {
+    let fileio_scratch = scratch_dir();
+    crate::test_utils::init_test_tracing();
+    let source = fileio_scratch.path().join("source");
+    std::fs::write(&source, "text").expect("write the source");
+    let dest = fileio_scratch.path().join("nodir").join("x");
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    let flow = builtin_copy_file(
+        &mut eval,
+        &[
+            Value::string(source.to_string_lossy()),
+            Value::string(dest.to_string_lossy()),
+        ],
+    )
+    .expect_err("a missing target directory must signal");
+    let (symbol, data) = signal_strings(flow);
+    assert_eq!(symbol, "file-error");
     assert_eq!(
         data,
         vec![
-            "Opening input file".to_string(),
-            "No such file or directory".to_string(),
-            missing_str,
-        ],
-        "only the source filename is reported, not the destination"
+            "Copying file".to_string(),
+            "Operation not permitted".to_string(),
+            lisp_file_name(&source),
+            lisp_file_name(&dest),
+        ]
     );
+}
+
+/// PATH as `expand-file-name` spells it: on Windows, with forward slashes and
+/// a lower-case drive letter.
+fn lisp_file_name(path: &std::path::Path) -> String {
+    let name = path.to_string_lossy();
+    if cfg!(unix) {
+        return name.into_owned();
+    }
+    let mut name = name.replace('\\', "/");
+    if let Some(drive) = name.get_mut(..1) {
+        drive.make_ascii_lowercase();
+    }
+    name
 }
 
 /// Bug 13: a `write-region` open failure uses the action "Opening output file"
@@ -124,7 +176,7 @@ fn write_region_open_failure_action_matches_gnu() {
         vec![
             "Opening output file".to_string(),
             "No such file or directory".to_string(),
-            nope_str,
+            lisp_file_name(&nope),
         ]
     );
 }

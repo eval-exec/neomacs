@@ -151,6 +151,22 @@ fn encode_wide_str_for_w32(s: &str) -> Result<Vec<u16>, i32> {
     Ok(s.encode_utf16().chain(std::iter::once(0)).collect())
 }
 
+/// Rename FROM to TO, failing with `ERROR_ALREADY_EXISTS` when TO exists.
+/// `std::fs::rename` would replace it.
+#[cfg(windows)]
+pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    let encode = |path| encode_wide_path_for_w32(path).map_err(std::io::Error::from_raw_os_error);
+    let (from, to) = (encode(from)?, encode(to)?);
+    // SAFETY: both buffers are NUL-terminated UTF-16 without interior NULs.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// Create a Windows symbolic link at `link_path` pointing to `target`,
 /// following GNU Emacs 31.1 `symlink` / `create_symbolic_link`
 /// (`src/w32.c:1197-1244, 6106-6225, 7307-7362`).

@@ -55,7 +55,14 @@ use neovm_eval::emacs_core::eval::data::file_name_expand::{
 
 #[cfg(unix)]
 pub(crate) mod directory_stream;
+mod expanded_name;
+mod local_copy;
+mod overwrite;
 mod sys;
+
+use expanded_name::{ExpandedFileName, FileOperation, call_file_handler};
+use local_copy::{CopyOwnership, CopyPermissions, CopyTimestamps, LocalCopy};
+use overwrite::{ExistingTarget, OverwriteConsent, TargetExistence, confirm_overwrite};
 
 // ===========================================================================
 // Path operations (pure, no evaluator needed)
@@ -300,6 +307,13 @@ fn init_default_file_mode_mask() {
             DEFAULT_FILE_MODE_MASK.store(old, Ordering::Relaxed);
         }
     });
+}
+
+/// The umask `set-default-file-modes` last set, GNU's `realmask`.
+#[cfg(unix)]
+fn default_file_mode_mask() -> u32 {
+    init_default_file_mode_mask();
+    DEFAULT_FILE_MODE_MASK.load(Ordering::Relaxed)
 }
 
 // ===========================================================================
@@ -1210,19 +1224,6 @@ pub(crate) fn lisp_string_strip_ascii_prefix(
     } else {
         neovm_value::heap_types::LispString::from_unibyte(rest.to_vec())
     })
-}
-
-fn expand_cp_target_lisp_for_eval(
-    eval: &Context,
-    file: &neovm_value::heap_types::LispString,
-    newname: &neovm_value::heap_types::LispString,
-) -> neovm_value::heap_types::LispString {
-    if lisp_directory_name_p(newname) {
-        let resolved_dir = resolve_filename_lisp_for_eval(eval, newname);
-        expand_file_name_lisp(&lisp_file_name_nondirectory(file), Some(&resolved_dir))
-    } else {
-        resolve_filename_lisp_for_eval(eval, newname)
-    }
 }
 
 fn expand_and_dir_to_file_lisp_for_eval(
@@ -2231,109 +2232,6 @@ pub(crate) fn signal_file_action_error_pair_values(
     get_file_errno_data(&err, action, vec![left, right])
 }
 
-fn signal_existing_path_value(path: &Path, value: Value) -> Flow {
-    if fs::symlink_metadata(path)
-        .map(|metadata| metadata.is_dir())
-        .unwrap_or(false)
-    {
-        signal(
-            LispCondition::FileError,
-            vec![Value::string("File is a directory"), value],
-        )
-    } else {
-        signal(
-            LispCondition::FileAlreadyExists,
-            vec![Value::string("File already exists"), value],
-        )
-    }
-}
-
-/// Faithful port of GNU `barf_or_query_if_file_exists` (`src/fileio.c`).
-///
-/// If FILENAME exists (or `known_to_exist` is set), either signal a
-/// `file-already-exists` error or interactively ask the user whether to
-/// proceed.  Mirrors the C control flow exactly:
-///
-/// * A directory at FILENAME always signals `file-error` with
-///   "File is a directory".
-/// * Non-interactive (`interactive == false`): signal `file-already-exists`
-///   with the message "File already exists".
-/// * Interactive: format the prompt
-///   `"File <name> already exists; <querystring> anyway? "` and dispatch it
-///   through `y-or-n-p` (when `quick`) or `yes-or-no-p`.  A negative answer
-///   signals `file-already-exists` ("File already exists"); a positive answer
-///   returns `Ok(())` so the caller proceeds to overwrite.
-///
-/// `absname` is the already-expanded filename (GNU calls this with the result
-/// of `Fexpand_file_name`).  We keep it as a `LispString` so non-UTF-8
-/// filenames are reproduced byte-for-byte in the prompt and the error data.
-fn barf_or_query_if_file_exists(
-    eval: &mut Context,
-    absname: &LispString,
-    known_to_exist: bool,
-    querystring: &str,
-    interactive: bool,
-    quick: bool,
-) -> Result<(), Flow> {
-    let path = encode_file_path(eval, absname)?;
-    let absname_value = Value::heap_string(absname.clone());
-
-    // `! known_to_exist && stat(...) == 0` in GNU: probe the file with a
-    // non-symlink-following stat so a dangling symlink still counts as
-    // existing, and so a directory is reported distinctly.
-    let mut exists = known_to_exist;
-    if !known_to_exist && let Ok(metadata) = fs::symlink_metadata(&path) {
-        if metadata.is_dir() {
-            return Err(signal(
-                LispCondition::FileError,
-                vec![Value::string("File is a directory"), absname_value],
-            ));
-        }
-        exists = true;
-    }
-
-    if !exists {
-        return Ok(());
-    }
-
-    if !interactive {
-        return Err(signal(
-            LispCondition::FileAlreadyExists,
-            vec![Value::string("File already exists"), absname_value],
-        ));
-    }
-
-    // GNU: AUTO_STRING (format, "File %s already exists; %s anyway? ")
-    //      tem = CALLN (Fformat, format, absname, build_string (querystring));
-    // `y-or-n-p` / `yes-or-no-p` append the "(y or n) " / "(yes or no) "
-    // suffix themselves, so we only build the leading sentence here.
-    let mut prompt_bytes = b"File ".to_vec();
-    prompt_bytes.extend_from_slice(absname.as_bytes());
-    prompt_bytes.extend_from_slice(b" already exists; ");
-    prompt_bytes.extend_from_slice(querystring.as_bytes());
-    prompt_bytes.extend_from_slice(b" anyway? ");
-    let prompt = if absname.is_multibyte() {
-        Value::heap_string(LispString::from_emacs_bytes(prompt_bytes))
-    } else {
-        Value::heap_string(LispString::from_unibyte(prompt_bytes))
-    };
-
-    let answer = if quick {
-        eval.apply(Value::symbol("y-or-n-p"), vec![prompt])?
-    } else {
-        eval.apply(Value::symbol("yes-or-no-p"), vec![prompt])?
-    };
-
-    if answer.is_nil() {
-        return Err(signal(
-            LispCondition::FileAlreadyExists,
-            vec![Value::string("File already exists"), absname_value],
-        ));
-    }
-
-    Ok(())
-}
-
 fn maybe_dispatch_resolved_file_handler(
     eval: &mut Context,
     operation_name: &str,
@@ -3336,36 +3234,38 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: &[Value]) -> 
             ],
         ));
     }
-    let mut target = expect_lisp_string_strict(&args[0])?;
-    if matches!(
-        args.get(2).map(|value| value.kind()),
-        Some(ValueKind::Fixnum(_))
-    ) {
-        if lisp_file_name_is_ascii_text(&target, b"~") || target.as_bytes().starts_with(b"~/") {
-            target = expand_file_name_lisp(&target, None);
+    let ok_if_already_exists = args.optional(2).unwrap_or(Value::NIL);
+    let existing = ExistingTarget::from(ok_if_already_exists);
+    let mut roots = NativeFileRoots::enter(eval);
+    roots.root_value(args[0]);
+    roots.root_value(args[1]);
+    let mut target_value = args[0];
+    let mut target = expect_lisp_string_strict(&target_value)?;
+    if existing == ExistingTarget::Ask {
+        if target.as_bytes().starts_with(b"~") {
+            let expanded = ExpandedFileName::expand(&mut roots, target_value, Value::NIL)?;
+            target_value = expanded.value();
+            target = expanded.text();
         } else if let Some(stripped) = lisp_string_strip_ascii_prefix(&target, b"/:") {
+            target_value = Value::heap_string(stripped.clone());
+            roots.root_value(target_value);
             target = stripped;
         }
     }
-    let linkname_arg = expect_lisp_string_strict(&args[1])?;
-    let linkname = expand_cp_target_lisp_for_eval(eval, &target, &linkname_arg);
-    let handler_args = vec![
-        Value::heap_string(target.clone()),
-        Value::heap_string(linkname.clone()),
-        args.optional(2).unwrap_or(Value::NIL),
-    ];
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
-        eval,
-        "make-symbolic-link",
-        None,
-        Some(&linkname),
-        handler_args,
+    let link = ExpandedFileName::copy_target(&mut roots, target_value, args[1])?;
+    if let Some(result) = call_file_handler(
+        &mut roots,
+        FileOperation::MakeSymbolicLink,
+        &[link],
+        &[target_value, link.value(), ok_if_already_exists],
     )? {
         return Ok(result);
     }
+    let linkname = link.text();
+    let eval = roots.context();
     // GNU `Fmake_symbolic_link` (`src/fileio.c:2951-2963`): EEXIST with nil or a
     // fixnum calls `barf_or_query_if_file_exists(linkname, true, "make it a
-    // link", FIXNUMP, false)`. Nil signals
+    // link", FIXNUMP, false)`, here `ExistingTarget::permit_replacing`. Nil signals
     // `(file-already-exists "File already exists" LINKNAME)` and does not
     // return (`src/fileio.c:2210-2212`). A fixnum asks `yes-or-no-p`. `t`
     // skips that call. The caller then `emacs_unlink` (result ignored),
@@ -3373,8 +3273,6 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: &[Value]) -> 
     // `(file-already-exists STRERROR TARGET LINKNAME)` (`src/fileio.c:265-275`).
     // Windows produces EEXIST when `CreateSymbolicLinkW` fails and privilege
     // restore leaves `ERROR_SUCCESS` (`src/w32.c:1240-1242`, then `6188-6196`).
-    let ok_arg = args.get(2).copied().unwrap_or(Value::NIL);
-    let interactive = matches!(ok_arg.kind(), ValueKind::Fixnum(_));
     let encoded_target = encode_file_name_lisp(eval, &target)?;
     let link_path = encode_file_path(eval, &linkname)?;
 
@@ -3400,16 +3298,7 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: &[Value]) -> 
         Some(Ok(())) => Ok(Value::NIL),
         None => Err(unsupported()),
         Some(Err(err)) if err.get() == libc::EEXIST => {
-            if ok_arg.is_nil() || interactive {
-                barf_or_query_if_file_exists(
-                    eval,
-                    &linkname,
-                    true,
-                    "make it a link",
-                    interactive,
-                    false,
-                )?;
-            }
+            existing.permit_replacing(eval, &linkname, TargetExistence::Known, "make it a link")?;
             let _ = unlink_file_path(&link_path);
             match sys::symlink_attempt(&encoded_target, &link_path) {
                 Some(Ok(())) => Ok(Value::NIL),
@@ -3434,70 +3323,146 @@ pub(crate) fn builtin_rename_file(eval: &mut Context, args: &[Value]) -> EvalRes
             ],
         ));
     }
-    // GNU `Frename_file` expands FROM, applies `directory-file-name` to it (both
-    // dispatch their magic handlers), then expands NEWNAME, before the
-    // rename-file handler. Keep `from_dfn` and original arguments rooted while
-    // later file-name handlers may run arbitrary Lisp and collect garbage.
+    // GNU `Frename_file` (`src/fileio.c:2741-2766`).
+    let ok_if_already_exists = args.optional(2).unwrap_or(Value::NIL);
     let mut roots = NativeFileRoots::enter(eval);
-    let eval = roots.context();
     for value in args {
-        eval.push_specpdl_root(*value);
+        roots.root_value(*value);
     }
-    let from_expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
-    eval.push_specpdl_root(from_expanded);
-    let from = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&from_expanded)?);
-    let from_dfn = builtin_directory_file_name(eval, &[Value::heap_string(from.clone())])?;
-    eval.push_specpdl_root(from_dfn);
-    let to_expanded = builtin_expand_file_name(eval, &[args[1], Value::NIL])?;
-    eval.push_specpdl_root(to_expanded);
-    let to = expand_cp_target_lisp_for_eval(
-        eval,
-        &expect_lisp_string_strict(&from_dfn)?,
-        &expect_lisp_string_strict(&to_expanded)?,
-    );
-    let mut handler_args = Vec::with_capacity(3);
-    handler_args.push(Value::heap_string(from.clone()));
-    handler_args.push(Value::heap_string(to.clone()));
-    if let Some(extra) = args.get(2) {
-        handler_args.push(*extra);
-    }
-    // rename-file arity 3 (FILE NEWNAME OK-IF-ALREADY-EXISTS).
-    while handler_args.len() < 3 {
-        handler_args.push(Value::NIL);
-    }
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
-        eval,
-        "rename-file",
-        Some(&from),
-        Some(&to),
-        handler_args,
+    let file = ExpandedFileName::expand(&mut roots, args[0], Value::NIL)?;
+    let (newname, kind) = rename_target(&mut roots, file, args[1])?;
+    if let Some(result) = call_file_handler(
+        &mut roots,
+        FileOperation::RenameFile,
+        &[file, newname],
+        &[file.value(), newname.value(), ok_if_already_exists],
     )? {
         return Ok(result);
     }
-    let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
-    let to_path = encode_file_path(eval, &to)?;
-    if fs::symlink_metadata(&to_path).is_ok() && !ok_if_exists {
-        return Err(signal_existing_path_value(
-            &to_path,
-            Value::heap_string(to.clone()),
-        ));
-    }
+
+    let (from, to) = (file.text(), newname.text());
+    let eval = roots.context();
     let from_path = encode_file_path(eval, &from)?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "Elisp `rename-file` primitive. GNU moves the path the user named; it is not the publication seam."
-    )]
-    match fs::rename(&from_path, &to_path) {
-        Ok(()) => Ok(Value::NIL),
-        Err(err) if is_cross_device_rename_error(&err) => {
-            rename_file_cross_device(eval, &from, &from_path, &to, &to_path, ok_if_exists, err)
+    let to_path = encode_file_path(eval, &to)?;
+    match rename_local_file(
+        eval,
+        &from_path,
+        &to,
+        &to_path,
+        kind,
+        ExistingTarget::from(ok_if_already_exists),
+    )? {
+        LocalRename::Done => Ok(Value::NIL),
+        LocalRename::Failed { error, permission } if is_cross_device_rename_error(&error) => {
+            rename_file_cross_device(eval, &from, &from_path, &to, &to_path, permission, error)
         }
-        Err(err) => Err(signal_file_action_error_pair_values(
-            err,
+        LocalRename::Failed { error, .. } => Err(signal_file_action_error_pair_values(
+            error,
             "Renaming",
             Value::heap_string(from),
             Value::heap_string(to),
         )),
+    }
+}
+
+/// What `rename-file` was asked to do with its target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RenameKind {
+    /// The names may belong to different files.
+    Move,
+    /// The names differ only in letter case on a file system that ignores it,
+    /// so the target is the source and there is nothing to replace.
+    ChangeLetterCase,
+}
+
+/// The target name of `rename-file` (GNU `src/fileio.c:2743-2758`).
+fn rename_target(
+    roots: &mut NativeFileRoots<'_>,
+    file: ExpandedFileName,
+    newname: Value,
+) -> Result<(ExpandedFileName, RenameKind), Flow> {
+    let mut newname = newname;
+    // GNU compiles this check for `CYGWIN || DOS_NT` only.
+    if cfg!(windows)
+        && builtin_file_name_case_insensitive_p(roots.context(), &[file.value()])?.is_truthy()
+    {
+        let expanded = ExpandedFileName::expand(roots, newname, Value::NIL)?;
+        let eval = roots.context();
+        let old = eval.apply(Value::symbol("downcase"), vec![file.value()])?;
+        let old = expect_lisp_string_strict(&old)?;
+        let new = eval.apply(Value::symbol("downcase"), vec![expanded.value()])?;
+        if old.as_bytes() == expect_lisp_string_strict(&new)?.as_bytes() {
+            return Ok((expanded, RenameKind::ChangeLetterCase));
+        }
+        newname = expanded.value();
+    }
+    let source = builtin_directory_file_name(roots.context(), &[file.value()])?;
+    roots.root_value(source);
+    let target = ExpandedFileName::copy_target(roots, source, newname)?;
+    Ok((target, RenameKind::Move))
+}
+
+/// How the rename system calls ended.
+enum LocalRename {
+    Done,
+    Failed {
+        error: std::io::Error,
+        /// Whether a copy made instead may replace the target.  The user is
+        /// not asked twice.
+        permission: CopyPermission,
+    },
+}
+
+/// Whether the copy that stands in for a cross-device rename may replace an
+/// existing target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopyPermission {
+    Refuse,
+    Replace,
+}
+
+/// GNU `src/fileio.c:2769-2811`.
+fn rename_local_file(
+    eval: &mut Context,
+    from_path: &Path,
+    to: &LispString,
+    to_path: &Path,
+    kind: RenameKind,
+    existing: ExistingTarget,
+) -> Result<LocalRename, Flow> {
+    let replace_at_once =
+        kind == RenameKind::ChangeLetterCase || existing == ExistingTarget::Replace;
+    if !replace_at_once {
+        let Err(error) = sys::rename_noreplace(from_path, to_path) else {
+            return Ok(LocalRename::Done);
+        };
+        let errno = crate::emacs_core::errno::Errno::from_io(&error).get();
+        let existence = if errno == libc::EEXIST {
+            TargetExistence::Known
+        } else if [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&errno) {
+            // This system or file system cannot refuse to replace a file.
+            TargetExistence::Unchecked
+        } else {
+            return Ok(LocalRename::Failed {
+                error,
+                permission: match existing {
+                    ExistingTarget::Refuse => CopyPermission::Refuse,
+                    ExistingTarget::Ask | ExistingTarget::Replace => CopyPermission::Replace,
+                },
+            });
+        };
+        existing.permit_replacing(eval, to, existence, "rename to it")?;
+    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Elisp `rename-file` primitive. GNU moves the path the user named; it is not the publication seam."
+    )]
+    match fs::rename(from_path, to_path) {
+        Ok(()) => Ok(LocalRename::Done),
+        Err(error) => Ok(LocalRename::Failed {
+            error,
+            permission: CopyPermission::Replace,
+        }),
     }
 }
 
@@ -3557,7 +3522,7 @@ fn rename_file_cross_device(
     from_path: &Path,
     to: &LispString,
     to_path: &Path,
-    ok_if_exists: bool,
+    permission: CopyPermission,
     rename_err: std::io::Error,
 ) -> EvalResult {
     let kind = CrossDeviceSourceKind::classify(from, from_path, to, rename_err)?;
@@ -3565,7 +3530,10 @@ fn rename_file_cross_device(
     let to_val = Value::heap_string(to.clone());
     eval.push_specpdl_root(from_val);
     eval.push_specpdl_root(to_val);
-    let ok_val = if ok_if_exists { Value::T } else { Value::NIL };
+    let ok_val = match permission {
+        CopyPermission::Refuse => Value::NIL,
+        CopyPermission::Replace => Value::T,
+    };
 
     match kind {
         CrossDeviceSourceKind::Directory => {
@@ -3634,32 +3602,6 @@ fn rename_file_cross_device(
     eval.unbind_to_with_result(specpdl_count, delete_result.map(|_| Value::NIL))
 }
 
-/// Timestamp behavior requested by `copy-file`'s KEEP-TIME argument.
-///
-/// Keeping this as policy rather than a platform boolean prevents the native
-/// copy primitive from silently deciding Lisp semantics.  In particular,
-/// Windows CopyFileW preserves modification times by default while Unix copy
-/// loops do not.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CopyTimestampPolicy {
-    Refresh,
-    Preserve,
-}
-
-impl CopyTimestampPolicy {
-    fn from_keep_time(value: Option<&Value>) -> Self {
-        if value.is_some_and(|value| value.is_truthy()) {
-            Self::Preserve
-        } else {
-            Self::Refresh
-        }
-    }
-
-    fn apply(self, source: &fs::Metadata, destination: &Path) -> std::io::Result<()> {
-        sys::apply_copy_timestamp_policy(self, source, destination)
-    }
-}
-
 /// `(copy-file FROM TO &optional OK-IF-EXISTS KEEP-TIME PRESERVE-UID-GID PRESERVE-PERMISSIONS)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_copy_file(eval: &mut Context, args: &[Value]) -> EvalResult {
@@ -3670,96 +3612,45 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: &[Value]) -> EvalResul
             vec![Value::symbol("copy-file"), Value::fixnum(args.len() as i64)],
         ));
     }
-    // GNU `Fcopy_file` runs `Fexpand_file_name` on both FROM and TO first,
-    // dispatching the expand-file-name magic handler before the copy-file one.
-    // Root `from_expanded` and input arguments so a handler on TO cannot
-    // reclaim them during GC.
+    // GNU `Fcopy_file` (`src/fileio.c:2304-2316`).
+    let argument = |index| args.optional(index).unwrap_or(Value::NIL);
     let mut roots = NativeFileRoots::enter(eval);
-    let eval = roots.context();
     for value in args {
-        eval.push_specpdl_root(*value);
+        roots.root_value(*value);
     }
-    let from_expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
-    eval.push_specpdl_root(from_expanded);
-    let to_expanded = builtin_expand_file_name(eval, &[args[1], Value::NIL])?;
-    eval.push_specpdl_root(to_expanded);
-    let from = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&from_expanded)?);
-    let to = expand_cp_target_lisp_for_eval(eval, &from, &expect_lisp_string_strict(&to_expanded)?);
-    let mut handler_args = Vec::with_capacity(6);
-    handler_args.push(Value::heap_string(from.clone()));
-    handler_args.push(Value::heap_string(to.clone()));
-    handler_args.extend_from_slice(&args[2..]);
-    // copy-file arity 6 (FROM TO OK-IF-EXISTS KEEP-TIME PRESERVE-UID-GID PRESERVE-PERMISSIONS).
-    while handler_args.len() < 6 {
-        handler_args.push(Value::NIL);
-    }
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
-        eval,
-        "copy-file",
-        Some(&from),
-        Some(&to),
-        handler_args,
+    let file = ExpandedFileName::expand(&mut roots, args[0], Value::NIL)?;
+    let newname = ExpandedFileName::copy_target(&mut roots, file.value(), args[1])?;
+    if let Some(result) = call_file_handler(
+        &mut roots,
+        FileOperation::CopyFile,
+        &[file, newname],
+        &[
+            file.value(),
+            newname.value(),
+            argument(2),
+            argument(3),
+            argument(4),
+            argument(5),
+        ],
     )? {
         return Ok(result);
     }
-    let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
-    let timestamp_policy = CopyTimestampPolicy::from_keep_time(args.get(3));
-    let from_path = encode_file_path(eval, &from)?;
-    let to_path = encode_file_path(eval, &to)?;
 
-    // GNU opens the input first; a failure here is reported as
-    // `report_file_error ("Opening input file", file)` — only the source
-    // filename, before the destination is even considered (fileio.c:2346).
-    let from_meta = fs::metadata(&from_path).map_err(|err| {
-        signal_file_action_error_value(err, "Opening input file", Value::heap_string(from.clone()))
-    })?;
-
-    let dest_exists = fs::symlink_metadata(&to_path).is_ok();
-    if dest_exists && !ok_if_exists {
-        return Err(signal_existing_path_value(
-            &to_path,
-            Value::heap_string(to.clone()),
-        ));
+    let (source, target) = (file.text(), newname.text());
+    let eval = roots.context();
+    let source_path = encode_file_path(eval, &source)?;
+    let target_path = encode_file_path(eval, &target)?;
+    LocalCopy {
+        source: &source,
+        source_path: &source_path,
+        target: &target,
+        target_path: &target_path,
+        existing: ExistingTarget::from(argument(2)),
+        timestamps: CopyTimestamps::from(argument(3)),
+        ownership: CopyOwnership::from(argument(4)),
+        permissions: CopyPermissions::from(argument(5)),
     }
-
-    // GNU's `already_exists` path: after reopening the destination it compares
-    // the input/output `st_dev`+`st_ino` and, when equal, signals
-    // `report_file_errno ("Input and output files are the same",
-    //  list2 (file, newname), 0)` — errno 0, so the message text is the
-    // platform C library's `strerror (0)` (fileio.c:2396-2403), not a fixed
-    // string.
-    if dest_exists && sys::same_file(&from_meta, &to_path) {
-        return Err(get_file_errno_data_from_errno(
-            crate::emacs_core::errno::Errno::new(0),
-            "Input and output files are the same",
-            vec![
-                Value::heap_string(from.clone()),
-                Value::heap_string(to.clone()),
-            ],
-        ));
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
-    )]
-    fs::copy(&from_path, &to_path).map_err(|err| {
-        signal_file_action_error_pair_values(
-            err,
-            "Copying",
-            Value::heap_string(from.clone()),
-            Value::heap_string(to.clone()),
-        )
-    })?;
-    timestamp_policy.apply(&from_meta, &to_path).map_err(|_| {
-        signal(
-            LispCondition::FileDateError,
-            vec![
-                Value::string("Cannot set file date"),
-                Value::heap_string(to),
-            ],
-        )
-    })?;
+    .run(eval)?;
     Ok(Value::NIL)
 }
 
@@ -3776,52 +3667,47 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: &[Value]) -> Ev
             ],
         ));
     }
-    let oldname = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&args[0])?);
-    let newname =
-        expand_cp_target_lisp_for_eval(eval, &oldname, &expect_lisp_string_strict(&args[1])?);
-    let handler_args = vec![
-        Value::heap_string(oldname.clone()),
-        Value::heap_string(newname.clone()),
-        args.optional(2).unwrap_or(Value::NIL),
-    ];
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
-        eval,
-        "add-name-to-file",
-        Some(&oldname),
-        Some(&newname),
-        handler_args,
+    // GNU `Fadd_name_to_file` (`src/fileio.c:2866-2905`).
+    let ok_if_already_exists = args.optional(2).unwrap_or(Value::NIL);
+    let mut roots = NativeFileRoots::enter(eval);
+    for value in args {
+        roots.root_value(*value);
+    }
+    let file = ExpandedFileName::expand(&mut roots, args[0], Value::NIL)?;
+    let newname = ExpandedFileName::copy_target(&mut roots, file.value(), args[1])?;
+    if let Some(result) = call_file_handler(
+        &mut roots,
+        FileOperation::AddNameToFile,
+        &[file, newname],
+        &[file.value(), newname.value(), ok_if_already_exists],
     )? {
         return Ok(result);
     }
-    let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
-    // Encode both names before touching either file: encoding can fail.
-    let oldname_path = encode_file_path(eval, &oldname)?;
-    let newname_path = encode_file_path(eval, &newname)?;
-    if fs::symlink_metadata(&newname_path).is_ok() {
-        if !ok_if_exists {
-            return Err(signal_existing_path_value(
-                &newname_path,
-                Value::heap_string(newname.clone()),
-            ));
+
+    let target = newname.text();
+    let eval = roots.context();
+    let file_path = encode_file_path(eval, &file.text())?;
+    let target_path = encode_file_path(eval, &target)?;
+    let linked = match sys::add_link(&file_path, &target_path) {
+        Err(error) if crate::emacs_core::errno::Errno::from_io(&error).get() == libc::EEXIST => {
+            ExistingTarget::from(ok_if_already_exists).permit_replacing(
+                eval,
+                &target,
+                TargetExistence::Known,
+                "make it a new name",
+            )?;
+            // As in GNU, a failure here shows up in the second attempt.
+            let _ = unlink_file_path(&target_path);
+            sys::add_link(&file_path, &target_path)
         }
-        fs::remove_file(&newname_path).map_err(|err| {
-            signal_file_action_error_value(
-                err,
-                "Removing old name",
-                Value::heap_string(newname.clone()),
-            )
-        })?;
-    }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "direct fn in builtin_add_name_to_file: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
-    )]
-    fs::hard_link(&oldname_path, &newname_path).map_err(|err| {
+        linked => linked,
+    };
+    linked.map_err(|error| {
         signal_file_action_error_pair_values(
-            err,
+            error,
             "Adding new name",
-            Value::heap_string(oldname),
-            Value::heap_string(newname),
+            file.value(),
+            newname.value(),
         )
     })?;
     Ok(Value::NIL)
@@ -7442,7 +7328,13 @@ fn prepare_write_region_call(eval: &mut Context, args: &[Value]) -> Result<Write
         .is_some_and(|name| name == "excl");
     // GNU confirms overwrite after FILENAME expansion, before VISIT expansion.
     if !mustbenew.is_nil() && !mustbenew_is_excl {
-        barf_or_query_if_file_exists(eval, &resolved, false, "overwrite", true, true)?;
+        confirm_overwrite(
+            eval,
+            &resolved,
+            TargetExistence::Unchecked,
+            "overwrite",
+            OverwriteConsent::YOrNP,
+        )?;
     }
     let visit =
         WriteRegionVisit::from_lisp(eval, args.get(4).copied().unwrap_or(Value::NIL), expanded)?;

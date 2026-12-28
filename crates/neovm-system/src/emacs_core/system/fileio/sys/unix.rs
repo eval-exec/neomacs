@@ -16,9 +16,10 @@ use crate::emacs_core::errno::Errno;
 use crate::emacs_core::timefns::UnixTimestamp;
 
 use super::super::directory_stream::{DirectoryNextError, DirectoryStream};
+#[cfg(not(target_vendor = "apple"))]
+use super::super::local_copy::LocalCopy;
 use super::super::{
-    CopyTimestampPolicy, FileTimeSymlinks, LstatFileIdentity, lisp_file_name_to_path_buf,
-    signal_file_action_error_value,
+    FileTimeSymlinks, LstatFileIdentity, lisp_file_name_to_path_buf, signal_file_action_error_value,
 };
 
 fn path_to_cstring(path: &Path) -> Result<CString, std::ffi::NulError> {
@@ -394,24 +395,36 @@ pub(in super::super) fn symlink_attempt(
     )
 }
 
-pub(in super::super) fn same_file(from_meta: &fs::Metadata, to_path: &Path) -> bool {
-    fs::metadata(to_path)
-        .is_ok_and(|to_meta| from_meta.dev() == to_meta.dev() && from_meta.ino() == to_meta.ino())
+/// Give TARGET the mode MODE.  This build has no ACL support to copy more.
+#[cfg(not(target_vendor = "apple"))]
+pub(super) fn copy_permissions(
+    copy: &LocalCopy<'_>,
+    _source: &fs::File,
+    target: &fs::File,
+    mode: u32,
+) -> Result<(), Flow> {
+    target
+        .set_permissions(fs::Permissions::from_mode(mode))
+        .map_err(|error| copy.target_error("Copying permissions to", error))
 }
 
-pub(in super::super) fn apply_copy_timestamp_policy(
-    policy: CopyTimestampPolicy,
-    source: &fs::Metadata,
-    destination: &Path,
-) -> io::Result<()> {
-    match policy {
-        // Writing the destination naturally refreshes its mtime.
-        CopyTimestampPolicy::Refresh => Ok(()),
-        CopyTimestampPolicy::Preserve => {
-            let times = fs::FileTimes::new()
-                .set_accessed(source.accessed()?)
-                .set_modified(source.modified()?);
-            fs::File::open(destination)?.set_times(times)
+/// Rename unless the new name exists, as one atomic step
+/// (`renameat_noreplace`, GNU `src/sysdep.c:2375-2397`).
+pub(in super::super) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    std::cfg_select! {
+        any(target_vendor = "apple", target_os = "linux", target_os = "android") => {
+            use rustix::fs::{CWD, RenameFlags, renameat_with};
+            Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+        }
+        _ => {
+            let _ = (from, to);
+            Err(io::Error::from_raw_os_error(libc::ENOSYS))
         }
     }
+}
+
+/// link(2) itself.  `std::fs::hard_link` avoids it on macOS because it follows
+/// a symbolic link there, which is what GNU `add-name-to-file` does.
+pub(in super::super) fn add_link(from: &Path, to: &Path) -> io::Result<()> {
+    Ok(rustix::fs::link(from, to)?)
 }

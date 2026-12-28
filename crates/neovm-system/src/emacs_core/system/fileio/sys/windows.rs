@@ -6,6 +6,9 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 
 use neovm_value::heap_types::LispString;
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_ENCRYPTION_FAILED, ERROR_FILE_NOT_FOUND,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
@@ -14,14 +17,15 @@ use windows_sys::Win32::Storage::FileSystem::{
 use crate::emacs_core::errno::Errno;
 use crate::emacs_core::timefns::UnixTimestamp;
 
-use super::super::{CopyTimestampPolicy, FileTimeSymlinks, LstatFileIdentity};
+use super::super::local_copy::CopyTimestamps;
+use super::super::{FileTimeSymlinks, LstatFileIdentity};
 use super::non_unix::build_file_times;
 
 pub(in super::super) use super::non_unix::{
-    DirectoryNameReader, access_file, apply_open_creation_mode, create_dir_with_mode,
-    file_accessible_directory, file_executable, file_readable, file_system_info, file_writable,
-    metadata_modes, metadata_nlinks, metadata_permission_bits, query_process_umask, same_file,
-    set_file_modes, set_process_umask,
+    DirectoryNameReader, access_file, add_link, apply_open_creation_mode, copy_local_file,
+    create_dir_with_mode, file_accessible_directory, file_executable, file_readable,
+    file_system_info, file_writable, metadata_modes, metadata_nlinks, metadata_permission_bits,
+    query_process_umask, set_file_modes, set_process_umask,
 };
 
 pub(in super::super) fn copy_symlink_target(
@@ -95,16 +99,36 @@ pub(in super::super) fn symlink_attempt(
     Some(crate::emacs_core::w32::filesystem::symlink(&target_str, link_path).map_err(Errno::new))
 }
 
-pub(in super::super) fn apply_copy_timestamp_policy(
-    policy: CopyTimestampPolicy,
-    _source: &fs::Metadata,
+/// The error number `w32_copy_file` gives a failed CopyFile (GNU
+/// `src/w32.c:6961-6977`), which is not the C library's usual translation: a
+/// missing target directory and a locked file are both EPERM.
+pub(super) fn copy_errno(error: &io::Error) -> Errno {
+    let code = error
+        .raw_os_error()
+        .and_then(|code| u32::try_from(code).ok());
+    Errno::new(match code {
+        Some(ERROR_FILE_NOT_FOUND) => libc::ENOENT,
+        Some(ERROR_ACCESS_DENIED) => libc::EACCES,
+        Some(ERROR_ENCRYPTION_FAILED) => libc::EIO,
+        _ => libc::EPERM,
+    })
+}
+
+pub(in super::super) fn apply_copy_timestamps(
+    policy: CopyTimestamps,
+    _source: &Path,
     destination: &Path,
 ) -> io::Result<()> {
     match policy {
         // CopyFileW already preserves the source modification time.
-        CopyTimestampPolicy::Preserve => Ok(()),
+        CopyTimestamps::Preserve => Ok(()),
         // GNU w32_copy_file explicitly counters CopyFileW's default when
         // KEEP-TIME is nil (src/w32.c:6982-7029).
-        CopyTimestampPolicy::Refresh => set_file_times(destination, None, FileTimeSymlinks::Follow),
+        CopyTimestamps::Refresh => set_file_times(destination, None, FileTimeSymlinks::Follow),
     }
+}
+
+/// `sys_rename_replace (SRC, DST, 0)` (GNU `src/w32.c:4776`).
+pub(in super::super) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    crate::emacs_core::w32::filesystem::rename_noreplace(from, to)
 }

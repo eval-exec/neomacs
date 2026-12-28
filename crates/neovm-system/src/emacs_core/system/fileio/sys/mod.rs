@@ -9,7 +9,9 @@
 std::cfg_select! {
     unix => {
         mod unix;
+        mod unix_copy;
         pub(super) use unix::*;
+        pub(super) use unix_copy::copy_local_file;
     }
     windows => {
         mod non_unix;
@@ -141,9 +143,13 @@ std::cfg_select! {
     target_vendor = "apple" => {
         mod apple_acl;
         pub(super) const HAS_NATIVE_ACL: bool = true;
+        use apple_acl::copy_permissions;
         pub(super) use apple_acl::{native_file_acl, native_set_file_acl};
     }
     _ => {
+        #[cfg(unix)]
+        use unix::copy_permissions;
+
         /// GNU `USE_ACL` is absent here (the Linux oracle reference GNU is
         /// built without libacl and compiles `#if USE_ACL` out of `Ffile_acl`
         /// and `Fset_file_acl`), so callers return nil after the arity check.

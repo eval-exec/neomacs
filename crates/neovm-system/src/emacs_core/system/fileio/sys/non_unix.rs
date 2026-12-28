@@ -11,6 +11,8 @@ use neovm_value::value::Value;
 
 use crate::emacs_core::timefns::UnixTimestamp;
 
+use super::super::local_copy::LocalCopy;
+use super::super::overwrite::TargetExistence;
 use super::super::{path_to_lisp_file_name, signal_file_action_error_value};
 
 pub(in super::super) fn query_process_umask() -> Option<u32> {
@@ -141,6 +143,32 @@ pub(super) fn build_file_times(timestamp: Option<UnixTimestamp>) -> io::Result<f
     Ok(fs::FileTimes::new().set_accessed(t).set_modified(t))
 }
 
-pub(in super::super) fn same_file(_from_meta: &fs::Metadata, _to_path: &Path) -> bool {
-    false
+/// The `WINDOWSNT` arm of GNU `Fcopy_file` (`src/fileio.c:2321-2341`), whose
+/// `w32_copy_file` is CopyFile.
+pub(in super::super) fn copy_local_file(
+    eval: &mut Context,
+    copy: LocalCopy<'_>,
+) -> Result<(), Flow> {
+    copy.existing.permit_replacing(
+        eval,
+        copy.target,
+        TargetExistence::Unchecked,
+        LocalCopy::QUESTION,
+    )?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GNU copy-file: copies onto the user-named target; not the artifact seam."
+    )]
+    fs::copy(copy.source_path, copy.target_path)
+        .map_err(|error| copy.both_error("Copying file", super::copy_errno(&error)))?;
+    super::apply_copy_timestamps(copy.timestamps, copy.source_path, copy.target_path)
+        .map_err(|_| copy.cannot_set_date())
+}
+
+pub(in super::super) fn add_link(from: &Path, to: &Path) -> io::Result<()> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GNU add-name-to-file: links the user-named files; not the artifact seam."
+    )]
+    fs::hard_link(from, to)
 }

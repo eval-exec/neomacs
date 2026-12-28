@@ -2230,6 +2230,37 @@ fn copy_file_keep_time_preserves_source_modification_time() {
     );
 }
 
+/// GNU signals the same error, but only after its O_TRUNC has emptied the
+/// file.  Neomacs keeps the contents.
+#[cfg(unix)]
+#[test]
+fn copy_file_onto_itself_signals_and_keeps_the_contents() {
+    crate::test_utils::init_test_tracing();
+    let directory = tempfile::tempdir().expect("create copy-file fixture");
+    let file = directory.path().join("file.txt");
+    let link = directory.path().join("link.txt");
+    fs::write(&file, "contents").expect("create file");
+    std::os::unix::fs::symlink("file.txt", &link).expect("create link");
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    for target in [&file, &link] {
+        let error = builtin_copy_file(
+            &mut eval,
+            &[
+                Value::string(file.display().to_string()),
+                Value::string(target.display().to_string()),
+                Value::T,
+            ],
+        )
+        .expect_err("a file cannot be copied onto itself");
+        match error.into_kind() {
+            FlowKind::Signal(signal) => assert_eq!(signal.symbol_name(), "file-error"),
+            other => panic!("expected a signal, got {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&file).expect("read file"), "contents");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn builtin_copy_file_handles_raw_unibyte_paths() {
