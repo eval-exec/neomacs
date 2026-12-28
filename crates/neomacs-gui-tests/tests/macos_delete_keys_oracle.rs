@@ -184,6 +184,7 @@ fn editors(root: &Path) -> [(&'static str, PathBuf); 2] {
     [("gnu", oracle.executable_path()), ("neo", neo)]
 }
 
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn run_probe(
     root: &Path,
     scratch: &TestScratchDir,
@@ -227,6 +228,7 @@ fn run_probe(
 }
 
 #[test]
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn macos_appkit_forward_delete_uses_keypad_identity() {
     let root = neomacs_infra::workspace_root();
     let scratch = TestScratchDir::new("macos-delete-raw").expect("create owned scratch");

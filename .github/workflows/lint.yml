@@ -267,7 +267,7 @@ jobs:
         run: |
           nix develop --accept-flake-config --command bash -c "
             set -euo pipefail
-            CC=gcc CXX=g++ cargo clippy --workspace --all-targets -- \
+            CC=gcc CXX=g++ cargo clippy --keep-going --workspace --all-targets -- \
               -A clippy::all \
               -D clippy::disallowed_methods \
               -D clippy::disallowed_types \
@@ -281,7 +281,7 @@ jobs:
         run: |
           nix develop --accept-flake-config --command bash -c "
             set -euo pipefail
-            CC=gcc CXX=g++ cargo clippy -p neomacs-webview \
+            CC=gcc CXX=g++ cargo clippy --keep-going -p neomacs-webview \
               -p neomacs-display-runtime -p neomacs-renderer-wgpu \
               --all-targets --features webview -- \
               -A clippy::all \
@@ -293,7 +293,7 @@ jobs:
       # The webview crate's Windows code is not compiled by the Linux target.
       - name: Publication calls in the Windows webview crate
         run: |
-          cargo clippy --target x86_64-pc-windows-gnu -p neomacs-webview \
+          cargo clippy --keep-going --target x86_64-pc-windows-gnu -p neomacs-webview \
             --all-targets --features webview -- \
             -A clippy::all \
             -D clippy::disallowed_methods \
@@ -308,7 +308,7 @@ jobs:
           for allocator in mimalloc jemalloc jemalloc-profiling; do
             nix develop --accept-flake-config --command bash -c "
               set -euo pipefail
-              CC=gcc CXX=g++ cargo clippy -p neomacs --all-targets \
+              CC=gcc CXX=g++ cargo clippy --keep-going -p neomacs --all-targets \
                 --no-default-features \
                 --features jit,neo-term,sqlite,$allocator -- \
                 -A clippy::all \
@@ -320,7 +320,7 @@ jobs:
 
       - name: Publication calls with release-pdump-tests
         run: |
-          cargo clippy -p neomacs-cli-tests --all-targets \
+          cargo clippy --keep-going -p neomacs-cli-tests --all-targets \
             --features release-pdump-tests -- \
             -A clippy::all \
             -D clippy::disallowed_methods \
@@ -329,13 +329,13 @@ jobs:
 
       - name: Publication calls with the Windows tooling feature
         run: |
-          cargo clippy --target x86_64-pc-windows-gnu -p neomacs --all-targets \
+          cargo clippy --keep-going --target x86_64-pc-windows-gnu -p neomacs --all-targets \
             --features windows-tools -- \
             -A clippy::all \
             -D clippy::disallowed_methods \
             -D clippy::disallowed_types \
             -D unfulfilled_lint_expectations
-          cargo clippy --target x86_64-pc-windows-gnu -p neomacs-cli-tests --all-targets \
+          cargo clippy --keep-going --target x86_64-pc-windows-gnu -p neomacs-cli-tests --all-targets \
             --features windows-tools,release-pdump-tests -- \
             -A clippy::all \
             -D clippy::disallowed_methods \
@@ -349,7 +349,7 @@ jobs:
         run: |
           nix develop --accept-flake-config --command bash -c "
             set -euo pipefail
-            CC=gcc CXX=g++ cargo clippy -p neomacs --all-targets \
+            CC=gcc CXX=g++ cargo clippy --keep-going -p neomacs --all-targets \
               --features dbus-vendored,gc-memory-telemetry,gui-test-control,video,vm-profile,webview,xwidgets -- \
               -A clippy::all \
               -D clippy::disallowed_methods \
@@ -367,7 +367,7 @@ jobs:
           for package in $packages; do
             nix develop --accept-flake-config --command bash -c "
               set -euo pipefail
-              CC=gcc CXX=g++ cargo clippy -p $package --all-targets --all-features -- \
+              CC=gcc CXX=g++ cargo clippy --keep-going -p $package --all-targets --all-features -- \
                 -A clippy::all \
                 -D clippy::disallowed_methods \
                 -D clippy::disallowed_types \
@@ -413,7 +413,7 @@ jobs:
 
       - name: Publication calls in the macOS webview crate
         run: |
-          cargo clippy -p neomacs-webview --all-targets --features webview -- \
+          cargo clippy --keep-going -p neomacs-webview --all-targets --features webview -- \
             -A clippy::all \
             -D clippy::disallowed_methods \
             -D clippy::disallowed_types \

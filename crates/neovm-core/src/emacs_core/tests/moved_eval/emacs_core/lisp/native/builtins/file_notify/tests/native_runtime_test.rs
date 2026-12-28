@@ -121,6 +121,7 @@ fn service_until(
 
 #[test]
 #[cfg(target_os = "macos")]
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn kqueue_directory_rename_reports_both_relative_names() {
     crate::test_utils::init_test_tracing();
     reset_file_notify_thread_locals_for_test();

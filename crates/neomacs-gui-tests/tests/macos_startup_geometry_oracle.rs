@@ -88,6 +88,7 @@ fn parse(output: &str) -> StartupSnap {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe(
     root: &Path,
     dir: &neomacs_gui_tests::TestScratchDir,
@@ -171,6 +172,7 @@ fn macos_startup_frame_native_width_and_scroll_bar_match_gnu() {
 }
 
 #[test]
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn macos_native_display_contract_matches_gnu_system_font_fboundp_and_resizes() {
     let root = neomacs_infra::workspace_root();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();

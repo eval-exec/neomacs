@@ -133,6 +133,7 @@ fn parse(output: &str) -> Vec<GeomSnap> {
         .collect()
 }
 
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe(
     root: &Path,
     artifacts: &neomacs_gui_tests::TestScratchDir,
@@ -374,6 +375,7 @@ fn parse_undec(output: &str) -> Vec<UndecSnap> {
         .collect()
 }
 
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe_undec(
     root: &Path,
     artifacts: &neomacs_gui_tests::TestScratchDir,
