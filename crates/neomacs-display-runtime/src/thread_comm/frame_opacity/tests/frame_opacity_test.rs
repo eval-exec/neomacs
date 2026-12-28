@@ -114,6 +114,8 @@ fn shared_child_reader_projects_redirects_into_applied_native_opacity() {
 
         let result = eval.eval_str(&format!(
             r#"(progn
+            ;; GNU `read_minibuf' calls this window.el function (minibuf.c:692).
+            (fset 'record-window-buffer (lambda (&optional _window) nil))
             (fset 'command-execute (lambda (command &rest ignored) (call-interactively command)))
             (setq read-map (make-sparse-keymap))
             (define-key read-map "\r" (lambda () (interactive) (throw 'exit nil)))

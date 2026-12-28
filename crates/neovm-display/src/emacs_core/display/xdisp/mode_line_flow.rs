@@ -71,7 +71,7 @@ pub(super) fn split_eval_result(form: &Value, result: EvalResult) -> EvalResult 
         Err(FlowKind::Signal(data)) => {
             // The compatibility seam has no mutable Context for *Messages*.
             tracing::debug!(
-                form = %neovm_eval::emacs_core::print::print_value(form),
+                form = %neovm_eval::emacs_core::print::diagnostic_value(form),
                 ?data,
                 "error during redisplay"
             );

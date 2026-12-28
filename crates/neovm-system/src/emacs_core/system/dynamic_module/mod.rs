@@ -40,6 +40,18 @@ pub(crate) type emacs_function = unsafe extern "C" fn(
     data: *mut c_void,
 ) -> emacs_value;
 
+/// [`emacs_function`] as [`apply_module_function`] calls it: the same C ABI,
+/// with an unwinding callee defined behavior.
+type UnwindingEmacsFunction = unsafe extern "C-unwind" fn(
+    env: *mut emacs_env,
+    nargs: isize,
+    args: *mut emacs_value,
+    data: *mut c_void,
+) -> emacs_value;
+
+// SAFETY: `UnwindingEmacsFunction` is a C function-pointer type.
+unsafe impl crate::emacs_core::foreign_fn::ForeignFnAbi for UnwindingEmacsFunction {}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -2693,6 +2705,7 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
     let open_result = if let Some(executor) = main_executor.as_ref() {
         let open_path = path.clone();
         match main_thread::run_on_main_thread_cooperative(
+            ctx,
             std::sync::Arc::clone(executor),
             move || ModuleLibrary::open(&open_path),
         ) {
@@ -2835,16 +2848,12 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
     let active_env = unsafe { ActiveModuleEnv::push(env_priv_ptr) };
     let init_code = if let Some(executor) = main_executor {
         let rt_ptr = main_thread::SendMutPtr::new(&mut *resources.rt as *mut emacs_runtime);
-        let init_ptr = main_thread::SendConstPtr::new(init_fn_ptr as *const c_void);
-        let outcome = with_module_context(ctx, || {
-            main_thread::run_on_main_thread_cooperative(executor, move || {
-                // SAFETY: the export has the Emacs initialization ABI, its
-                // library is retained for the process lifetime, and `rt` plus
-                // its environment stay pinned on the evaluator stack until
-                // this synchronous main-thread call finishes.
-                let init_fn: EmacsInitFn = unsafe { std::mem::transmute(init_ptr.as_ptr()) };
-                unsafe { init_fn(rt_ptr.as_ptr()) }
-            })
+        let outcome = main_thread::run_on_main_thread_cooperative(ctx, executor, move || {
+            // SAFETY: the export has the Emacs initialization ABI, its library
+            // is retained for the process lifetime, and `rt` plus its
+            // environment stay pinned on the evaluator stack until this
+            // synchronous main-thread call finishes.
+            unsafe { init_fn_ptr(rt_ptr.as_ptr()) }
         });
         match outcome {
             main_thread::MainThreadCallOutcome::Returned(code) => code,
@@ -2911,10 +2920,17 @@ pub fn apply_module_function(ctx: &mut Context, func: Value, args: Vec<Value>) -
         return Err(signal(LispCondition::WrongNumberOfArguments, vec![func]));
     }
 
+    // Call the module function through a "C-unwind" view of the stored
+    // pointer: ABI-identical to "C", but a panic propagating out of the callee
+    // becomes defined behavior (it reaches the catch below) instead of UB at
+    // the call site. Real C modules never unwind; host-defined module
+    // functions (and any future same-std ones) may.
+    //
     // SAFETY: module_make_function stores an emacs_function at this address.
     // ModuleLibrary::open keeps native code mapped for the process lifetime,
     // including failed initialization; host-provided callbacks are static.
-    let subr_fn: emacs_function = unsafe { std::mem::transmute(mf.subr) };
+    let subr_fn: UnwindingEmacsFunction =
+        unsafe { crate::emacs_core::foreign_fn::from_pointer(mf.subr) };
     let data = mf.data;
     let affinity = mf.thread_affinity;
     let main_executor = (affinity == ModuleThreadAffinity::MainThreadCooperative)
@@ -2979,60 +2995,39 @@ pub fn apply_module_function(ctx: &mut Context, func: Value, args: Vec<Value>) -
         emacs_args.push(unsafe { lisp_to_value(env_ptr, *arg) });
     }
 
-    // Call the module function through a "C-unwind" view of the stored
-    // pointer: ABI-identical to "C", but a panic propagating out of the callee
-    // becomes defined behavior (it reaches the catch below) instead of UB at
-    // the call site. Real C modules never unwind; host-defined module
-    // functions (and any future same-std ones) may.
-    let subr_fn_unwind: unsafe extern "C-unwind" fn(
-        env: *mut emacs_env,
-        nargs: isize,
-        args: *mut emacs_value,
-        data: *mut c_void,
-    ) -> emacs_value = unsafe { std::mem::transmute(subr_fn) };
-
     let snap = ctx.module_boundary_snapshot();
     // SAFETY: the private env box outlives `active_env`, which drops before `env_priv` is finalized.
     let active_env = unsafe { ActiveModuleEnv::push(priv_ptr) };
     let args_ptr = emacs_args.as_mut_ptr();
     let outcome = if let Some(executor) = main_executor {
-        let subr_ptr = main_thread::SendConstPtr::new(subr_fn_unwind as *const c_void);
         let env_send = main_thread::SendMutPtr::new(env_ptr);
         let args_send = main_thread::SendMutPtr::new(args_ptr);
         let data_send = main_thread::SendMutPtr::new(data);
-        with_module_context(ctx, || {
-            main_thread::run_on_main_thread_cooperative(executor, move || {
-                // SAFETY: `subr_fn_unwind` has the verified module-function
-                // C ABI from a permanently mapped library, `env_ptr` and
-                // `args_ptr[..nargs]` stay pinned on the evaluator stack for
-                // the entire synchronous call, and every `emacs_env` callback
-                // proxies back to the evaluator thread where `MODULE_CTX`
-                // and `active_env` are installed.
-                let subr_fn: unsafe extern "C-unwind" fn(
-                    env: *mut emacs_env,
-                    nargs: isize,
-                    args: *mut emacs_value,
-                    data: *mut c_void,
-                ) -> emacs_value = unsafe { std::mem::transmute(subr_ptr.as_ptr()) };
-                let ret = unsafe {
-                    subr_fn(
-                        env_send.as_ptr(),
-                        nargs,
-                        args_send.as_ptr(),
-                        data_send.as_ptr(),
-                    )
-                };
-                main_thread::SendMutPtr::new(ret)
-            })
+        main_thread::run_on_main_thread_cooperative(ctx, executor, move || {
+            // SAFETY: `subr_fn` has the verified module-function C ABI from a
+            // permanently mapped library, `env_ptr` and `args_ptr[..nargs]`
+            // stay pinned on the evaluator stack for the entire synchronous
+            // call, and every `emacs_env` callback proxies back to the
+            // evaluator thread, where `MODULE_CTX` and `active_env` are
+            // installed for it.
+            let ret = unsafe {
+                subr_fn(
+                    env_send.as_ptr(),
+                    nargs,
+                    args_send.as_ptr(),
+                    data_send.as_ptr(),
+                )
+            };
+            main_thread::SendMutPtr::new(ret)
         })
     } else {
         match with_module_context(ctx, || {
-            // SAFETY: `subr_fn_unwind` has the verified module-function C ABI from
+            // SAFETY: `subr_fn` has the verified module-function C ABI from
             // a permanently mapped library, `env_ptr` and `args_ptr[..nargs]` stay
             // live for this call, and `with_module_context` / `active_env` own the
             // thread-local context and local-value roots.
             catch_unwind(AssertUnwindSafe(|| unsafe {
-                subr_fn_unwind(env_ptr, nargs, args_ptr, data)
+                subr_fn(env_ptr, nargs, args_ptr, data)
             }))
         }) {
             Ok(ret) => {

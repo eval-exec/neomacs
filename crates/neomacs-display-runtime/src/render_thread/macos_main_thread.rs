@@ -42,6 +42,10 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSApplication, NSEvent, NSEventMask, NSEventModifierFlags, NSEventSubtype, NSEventType,
 };
+use objc2_core_foundation::{
+    CFRetained, CFRunLoop, CFRunLoopMode, CFRunLoopSource, CFRunLoopSourceContext,
+    kCFRunLoopDefaultMode,
+};
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint};
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -91,50 +95,16 @@ pub fn is_os_main_thread() -> bool {
     MainThreadMarker::new().is_some()
 }
 
-// CoreFoundation stable C ABI (CoreFoundation.framework is always linked by
-// AppKit/Foundation on macOS).
-#[repr(C)]
-struct CFRunLoopSourceContext {
-    version: isize,
-    info: *mut c_void,
-    retain: Option<extern "C" fn(*const c_void) -> *const c_void>,
-    release: Option<extern "C" fn(*const c_void)>,
-    copy_description: Option<extern "C" fn(*const c_void) -> *const c_void>,
-    equal: Option<extern "C" fn(*const c_void, *const c_void) -> u8>,
-    hash: Option<extern "C" fn(*const c_void) -> usize>,
-    schedule: Option<extern "C" fn(*mut c_void, *mut c_void, *const c_void)>,
-    cancel: Option<extern "C" fn(*mut c_void, *mut c_void, *const c_void)>,
-    perform: Option<extern "C" fn(*mut c_void)>,
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    static kCFRunLoopDefaultMode: *const c_void;
-    fn CFRunLoopGetMain() -> *mut c_void;
-    fn CFRunLoopSourceCreate(
-        allocator: *const c_void,
-        order: isize,
-        context: *mut CFRunLoopSourceContext,
-    ) -> *mut c_void;
-    fn CFRunLoopAddSource(rl: *mut c_void, source: *mut c_void, mode: *const c_void);
-    fn CFRunLoopSourceSignal(source: *mut c_void);
-    fn CFRunLoopWakeUp(rl: *mut c_void);
-    fn CFRunLoopRunInMode(
-        mode: *const c_void,
-        seconds: f64,
-        return_after_source_handled: u8,
-    ) -> i32;
-}
-
 /// Process-global `CFRunLoopSource0` registered on `CFRunLoopGetMain()` in
 /// `kCFRunLoopDefaultMode`. CoreFoundation guarantees `CFRunLoopSourceSignal`
 /// and `CFRunLoopWakeUp` are thread-safe.
-struct MainRunLoopSource(*mut c_void);
+struct MainRunLoopSource(CFRetained<CFRunLoopSource>);
 
-// SAFETY: `CFRunLoopSourceRef` is an immutable, process-lived CoreFoundation
-// object whose signaling API (`CFRunLoopSourceSignal` / `CFRunLoopWakeUp`) is
-// explicitly documented as thread-safe by Apple CoreFoundation.
+// SAFETY: the source is an immutable, process-lived CoreFoundation object whose
+// signaling API (`CFRunLoopSourceSignal` / `CFRunLoopWakeUp`) is explicitly
+// documented as thread-safe by Apple CoreFoundation.
 unsafe impl Send for MainRunLoopSource {}
+// SAFETY: as for `Send`; `signal_and_wake` is the only shared use.
 unsafe impl Sync for MainRunLoopSource {}
 
 impl MainRunLoopSource {
@@ -144,36 +114,34 @@ impl MainRunLoopSource {
             info: std::ptr::null_mut(),
             retain: None,
             release: None,
-            copy_description: None,
+            copyDescription: None,
             equal: None,
             hash: None,
             schedule: None,
             cancel: None,
             perform: Some(run_loop_source_perform),
         };
-        // SAFETY: `CFRunLoopSourceCreate` copies `context` synchronously,
-        // `CFRunLoopGetMain()` and `CFRunLoopAddSource` are thread-safe, and
-        // the returned source lives for the lifetime of the process.
-        let source = unsafe { CFRunLoopSourceCreate(std::ptr::null(), 0, &mut context) };
-        assert!(
-            !source.is_null(),
-            "CFRunLoopSourceCreate failed for Neomacs main-thread scheduler"
-        );
-        unsafe {
-            let main_rl = CFRunLoopGetMain();
-            CFRunLoopAddSource(main_rl, source, kCFRunLoopDefaultMode);
-        }
+        // SAFETY: `CFRunLoopSourceCreate` copies `context` synchronously, and
+        // `run_loop_source_perform` accepts the null `info`.
+        let source = unsafe { CFRunLoopSource::new(None, 0, &mut context) }
+            .expect("CFRunLoopSourceCreate failed for Neomacs main-thread scheduler");
+        main_run_loop().add_source(Some(&source), default_run_loop_mode());
         Self(source)
     }
 
     fn signal_and_wake(&self) {
-        // SAFETY: `self.0` is a valid process-lived `CFRunLoopSourceRef` and
-        // `CFRunLoopSourceSignal` + `CFRunLoopWakeUp` are thread-safe.
-        unsafe {
-            CFRunLoopSourceSignal(self.0);
-            CFRunLoopWakeUp(CFRunLoopGetMain());
-        }
+        self.0.signal();
+        main_run_loop().wake_up();
     }
+}
+
+fn main_run_loop() -> CFRetained<CFRunLoop> {
+    CFRunLoop::main().expect("the process has a main run loop")
+}
+
+fn default_run_loop_mode() -> Option<&'static CFRunLoopMode> {
+    // SAFETY: an immutable string constant CoreFoundation exports.
+    unsafe { kCFRunLoopDefaultMode }
 }
 
 struct MainThreadScheduler {
@@ -250,7 +218,18 @@ fn post_wake_event_on_main() {
     }
 }
 
-extern "C" fn run_loop_source_perform(_info: *mut c_void) {
+/// The source's `perform` callback.
+///
+/// # Safety
+/// Only CoreFoundation calls this, on OS Thread 0, with the source's `info`.
+/// The pointer is not used.
+unsafe extern "C-unwind" fn run_loop_source_perform(_info: *mut c_void) {
+    service_main_run_loop_source();
+}
+
+/// A panic here aborts, as it does at any `extern "C"` boundary, instead of
+/// unwinding through CoreFoundation's frames.
+extern "C" fn service_main_run_loop_source() {
     // Run any pending tasks first. Because CoreFoundation cleared this
     // source's signaled bit before calling `perform`, any task or wake
     // submitted while we are inside `MacOsRunLoopPump` will re-signal the
@@ -279,11 +258,7 @@ pub fn wait_on_macos_main_runloop() {
     const BACKSTOP_SECONDS: f64 = 60.0;
     // Registers the source, so the run loop has something to wait for.
     MainThreadScheduler::global();
-    // SAFETY: the mode is a constant CoreFoundation string, and the call runs
-    // the calling thread's own run loop.
-    unsafe {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, BACKSTOP_SECONDS, 1);
-    }
+    CFRunLoop::run_in_mode(default_run_loop_mode(), BACKSTOP_SECONDS, true);
 }
 
 /// Return OS Thread 0 from [`wait_on_macos_main_runloop`].

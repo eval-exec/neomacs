@@ -146,6 +146,9 @@ const ALLOWED_SAFE_VIEW_RETURN_TYPES: &[&str] = &[
     // Fieldless `Copy` enum `{Listed, DelistedForKill}`: a buffer's place on
     // the buffer list, with no handle to the buffer.
     "BufferListing",
+    // `Copy` enum `{Reused, Created}` over a `BufferId`: whether a name lookup
+    // allocated the buffer, with no handle to it.
+    "BufferAcquisition",
 ];
 
 /// Test-only / harness / tooling workspace crates excluded from production

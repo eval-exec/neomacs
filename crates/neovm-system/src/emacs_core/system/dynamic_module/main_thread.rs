@@ -36,7 +36,7 @@ use std::any::Any;
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -46,6 +46,10 @@ use neovm_eval::emacs_core::eval::protocol::{MainThreadExecutor, MainThreadPump,
 use neovm_value::tagged::header::ModuleThreadAffinity;
 use neovm_value::value::Value;
 use strum::IntoEnumIterator;
+
+use self::erased::{EvalRpcThunk, PumpHandle, RpcSlot};
+
+mod erased;
 
 // ============================================================================
 // Strict-provenance pointer transfer wrappers for synchronous main-thread calls
@@ -77,26 +81,6 @@ impl<T> SendMutPtr<T> {
 // handoffs where the evaluator thread waits in `run_on_main_thread_cooperative`
 // until Thread 0 finishes using the pointer.
 unsafe impl<T> Send for SendMutPtr<T> {}
-
-/// Transfer a raw `*const T` (or function pointer) across the synchronous
-/// main-thread trampoline boundary with strict provenance preserved.
-#[derive(Clone, Copy)]
-pub(super) struct SendConstPtr<T>(*const T);
-
-impl<T> SendConstPtr<T> {
-    #[inline]
-    pub(super) const fn new(ptr: *const T) -> Self {
-        Self(ptr)
-    }
-
-    #[inline]
-    pub(super) const fn as_ptr(self) -> *const T {
-        self.0
-    }
-}
-
-// SAFETY: same synchronous handoff invariant as `SendMutPtr`.
-unsafe impl<T> Send for SendConstPtr<T> {}
 
 // ============================================================================
 // Module thread-affinity classification & Mach-O framework detection
@@ -212,7 +196,7 @@ pub(super) fn main_thread_executor(ctx: &Context) -> Option<Arc<dyn MainThreadEx
 
 /// Resolve the [`ModuleThreadAffinity`] for a dynamic module at `path`.
 pub(super) fn classify_module_affinity(
-    ctx: &Context,
+    ctx: &mut Context,
     path: &Path,
     path_str: &str,
 ) -> ModuleThreadAffinity {
@@ -230,7 +214,10 @@ pub(super) fn classify_module_affinity(
     }
 
     if cfg!(target_os = "macos")
-        && let Some(framework) = path_detect_macos_main_thread_framework(path)
+        && let Some(framework) = ctx.with_reclaim_suspended_for_os_wait(
+            "classify_module_affinity::scan_module_file",
+            |_| path_detect_macos_main_thread_framework(path),
+        )
     {
         tracing::info!(
             ?framework,
@@ -539,60 +526,6 @@ pub(super) enum MainThreadCallOutcome<R> {
     HostUnavailable(String),
 }
 
-/// Type-erased one-shot `emacs_env` callback sent from Thread 0 to
-/// `neomacs-evaluator`.
-struct EvalRpcThunk {
-    /// SAFETY: `data` points to an `RpcSlot<F, R>` pinned on Thread 0's stack.
-    /// Thread 0 waits inside `MainThreadPump::pump_until_ready` until `done`
-    /// is stored `true` (`Ordering::Release`), guaranteeing `data` stays live
-    /// and exclusively owned by `neomacs-evaluator` for the entire invocation.
-    invoke: unsafe fn(*mut ()),
-    data: *mut (),
-    done: Arc<AtomicBool>,
-}
-
-// SAFETY: `EvalRpcThunk` transfers temporary exclusive access to the caller's
-// stack-pinned `RpcSlot` from Thread 0 to `neomacs-evaluator` for the
-// synchronous extent of one RPC, synchronized by `done` (`Release`/`Acquire`).
-unsafe impl Send for EvalRpcThunk {}
-
-/// Lifetime-erased handle to the current main-thread [`MainThreadPump`].
-///
-/// Because [`MainThreadProxySession`] is stored on Thread 0's stack and removed
-/// by an RAII [`TlsScope`] guard before `MainThreadTask::run` returns, the
-/// underlying `&mut dyn MainThreadPump` outlives every use of this handle.
-#[derive(Clone, Copy)]
-struct PumpHandle {
-    /// Pointer to the caller-owned `&mut dyn MainThreadPump` fat-pointer slot
-    /// on Thread 0's stack frame.
-    slot_ptr: *mut (),
-    pump_until_ready: unsafe fn(*mut (), &dyn Fn() -> bool),
-}
-
-impl PumpHandle {
-    /// # Safety
-    /// `pump_slot` must stay pinned on Thread 0's stack for the entire lifetime
-    /// of the [`MainThreadProxySession`] holding this handle.
-    unsafe fn from_slot(pump_slot: &mut &mut dyn MainThreadPump) -> Self {
-        unsafe fn trampoline(raw: *mut (), is_ready: &dyn Fn() -> bool) {
-            // SAFETY: `raw` is the live `&mut &mut dyn MainThreadPump` owned
-            // exclusively while `PumpTakeGuard` holds this handle.
-            let pump: &mut &mut dyn MainThreadPump =
-                unsafe { &mut *raw.cast::<&mut dyn MainThreadPump>() };
-            (*pump).pump_until_ready(is_ready);
-        }
-        Self {
-            slot_ptr: std::ptr::from_mut(pump_slot).cast::<()>(),
-            pump_until_ready: trampoline,
-        }
-    }
-
-    unsafe fn pump_until_ready(self, is_ready: &dyn Fn() -> bool) {
-        // SAFETY: caller holds exclusive access via `PumpTakeGuard`.
-        unsafe { (self.pump_until_ready)(self.slot_ptr, is_ready) };
-    }
-}
-
 /// Active main-thread proxy session installed in thread-local storage on Thread 0
 /// for the dynamic extent of one `MainThreadCooperative` module call.
 struct MainThreadProxySession {
@@ -613,29 +546,6 @@ thread_local! {
 #[inline]
 pub(super) fn in_proxy_session() -> bool {
     PROXY_SESSION.with(|slot| !slot.get().is_null())
-}
-
-struct RpcSlot<F, R> {
-    body: Option<F>,
-    result: Option<R>,
-    panic: Option<Box<dyn Any + Send>>,
-}
-
-unsafe fn invoke_rpc_slot<F, R>(raw: *mut ())
-where
-    F: FnOnce() -> R,
-{
-    // SAFETY: `raw` points to the live stack-pinned `RpcSlot<F, R>` created in
-    // `proxy_env_call`; Thread 0 does not touch it again until `done` is `true`.
-    let slot = unsafe { &mut *raw.cast::<RpcSlot<F, R>>() };
-    let body = slot
-        .body
-        .take()
-        .expect("EvalRpcThunk invoked more than once");
-    match catch_unwind(AssertUnwindSafe(body)) {
-        Ok(value) => slot.result = Some(value),
-        Err(payload) => slot.panic = Some(payload),
-    }
 }
 
 /// RAII guard that temporarily takes the [`PumpHandle`] out of the active
@@ -679,17 +589,11 @@ where
     // Thread 0's call stack above us, kept valid by the `TlsScope` guard.
     let session = unsafe { &*session_ptr };
 
-    let mut slot = RpcSlot {
-        body: Some(body),
-        result: None,
-        panic: None,
-    };
+    let mut slot = RpcSlot::Pending(body);
     let done = Arc::new(AtomicBool::new(false));
-    let thunk = EvalRpcThunk {
-        invoke: invoke_rpc_slot::<F, R>,
-        data: std::ptr::from_mut(&mut slot).cast::<()>(),
-        done: Arc::clone(&done),
-    };
+    // SAFETY: `slot` stays on this frame, untouched, until the pump below has
+    // observed `done`.
+    let thunk = unsafe { EvalRpcThunk::new(&mut slot, Arc::clone(&done)) };
 
     session
         .rpc_tx
@@ -713,21 +617,20 @@ where
         "main-thread pump exited before evaluator completed emacs_env RPC"
     );
 
-    if let Some(payload) = slot.panic.take() {
-        resume_unwind(payload);
-    }
-    slot.result
-        .take()
-        .expect("evaluator RPC completed without populating result")
+    slot.into_result()
 }
 
 /// Dispatch `run_on_main` onto the OS GUI main thread via `executor`, while
 /// serving every `emacs_env` RPC callback synchronously on the current
 /// (evaluator) thread until `run_on_main` returns or unwinds.
 ///
-/// The caller must already have `MODULE_CTX` and `ACTIVE_ENVS` installed on
-/// the current (evaluator) thread.
+/// `MODULE_CTX` names CTX while a callback runs. A caller whose module code can
+/// make callbacks must already have `ACTIVE_ENVS` installed on this thread.
+///
+/// The evaluator blocks here between callbacks with its reclaim pin suspended,
+/// like any other OS wait, so a slow module does not hold back reclamation.
 pub(super) fn run_on_main_thread_cooperative<R, F>(
+    ctx: &mut Context,
     executor: Arc<dyn MainThreadExecutor>,
     run_on_main: F,
 ) -> MainThreadCallOutcome<R>
@@ -751,8 +654,8 @@ where
                 neovm_value::tls_scope::TlsScope::new(&PROXY_SESSION, std::ptr::from_ref(&session));
             catch_unwind(AssertUnwindSafe(run_on_main))
         };
-        // Drop `session` (closing `rpc_tx`) before signaling completion so
-        // `done_rx` cannot race ahead of an unread RPC.
+        // Dropping `session` closes `rpc_tx`, which is how the evaluator learns
+        // that no callback remains and the outcome is next.
         drop(session);
         let _ = done_tx.send(outcome);
     });
@@ -761,44 +664,23 @@ where
         return MainThreadCallOutcome::HostUnavailable(err);
     }
 
-    /// Ensures Thread 0 is always woken even if an RPC unwinds fatally (e.g.
-    /// GC-poisoned abort).
-    struct WakeMainOnDrop<'a> {
-        done: &'a AtomicBool,
-        executor: &'a dyn MainThreadExecutor,
+    // The channel closes when the module call has finished, or when the task was
+    // dropped without running; `done_rx` tells the two apart.
+    while let Ok(thunk) = ctx
+        .with_reclaim_suspended_for_os_wait("run_on_main_thread_cooperative::rpc", |_| {
+            rpc_rx.recv()
+        })
+    {
+        super::with_module_context(ctx, || thunk.run(executor.as_ref()));
     }
-
-    impl Drop for WakeMainOnDrop<'_> {
-        fn drop(&mut self) {
-            self.done.store(true, Ordering::Release);
-            self.executor.wake_pump();
-        }
-    }
-
-    let finish = |outcome: Result<std::thread::Result<R>, _>| match outcome {
+    match ctx.with_reclaim_suspended_for_os_wait("run_on_main_thread_cooperative::done", |_| {
+        done_rx.recv()
+    }) {
         Ok(Ok(value)) => MainThreadCallOutcome::Returned(value),
         Ok(Err(payload)) => MainThreadCallOutcome::Panicked(payload),
-        Err(_) => MainThreadCallOutcome::HostUnavailable(
+        Err(crossbeam_channel::RecvError) => MainThreadCallOutcome::HostUnavailable(
             "main thread exited before completing dynamic module call".to_owned(),
         ),
-    };
-
-    loop {
-        crossbeam_channel::select! {
-            recv(rpc_rx) -> msg => match msg {
-                Ok(thunk) => {
-                    let _wake = WakeMainOnDrop {
-                        done: &thunk.done,
-                        executor: executor.as_ref(),
-                    };
-                    // SAFETY: `thunk` is stack-pinned on Thread 0 and waiting
-                    // for `_wake` to store `done = true` and wake its pump.
-                    unsafe { (thunk.invoke)(thunk.data) };
-                }
-                Err(_) => return finish(done_rx.recv()),
-            },
-            recv(done_rx) -> outcome => return finish(outcome),
-        }
     }
 }
 

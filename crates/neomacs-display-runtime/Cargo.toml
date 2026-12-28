@@ -164,7 +164,11 @@ arboard.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 libloading.workspace = true
 objc2.workspace = true
-objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
+objc2-core-foundation = { workspace = true, features = [
+    "CFCGTypes",
+    "CFDate",
+    "CFRunLoop",
+] }
 objc2-foundation = { workspace = true, features = [
     "NSArray",
     "NSData",
