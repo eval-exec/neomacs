@@ -786,14 +786,100 @@ pub(crate) fn key_with_displayed_window_start(
 /// marker and made any hook observe the wrong transaction.  Return a typed
 /// resolved value so the render walk can replay this exact decision instead of
 /// resolving it a second time.
+enum BackwardDisplayScrollOutcome {
+    /// Display-row motion computed a new window start.
+    Adjusted(ResolvedWindowStart),
+    /// Point sits at or below `scroll_margin_pos` (or already at `BEGV`); no
+    /// backward scroll is needed, so forward-scroll resolution may proceed.
+    NotAboveTopMargin,
+    /// Display-row motion could not run; use the raw-line fallback.
+    Unavailable,
+}
+
+fn resolve_backward_display_scroll(
+    evaluator: &mut neovm_core::emacs_core::Context,
+    buffer_id: neovm_core::buffer::BufferId,
+    window_id: neovm_core::window::WindowId,
+    plan: crate::buffer_source::window_source::BackwardDisplayScrollPlan,
+) -> BackwardDisplayScrollOutcome {
+    let margin = crate::scroll_policy::top_margin(plan.max_rows, plan.scroll_margin);
+    let window_start_pos = neovm_core::buffer::CharPos0::new(plan.window_start.max(0) as usize);
+    let point_pos = neovm_core::buffer::CharPos0::new(plan.point_charpos.max(0) as usize);
+
+    // 1. GNU `scroll_margin_pos` (`src/xdisp.c:19560-19576`):
+    //    `margin` display rows forward from `window_start`.
+    let scroll_margin_pos = if margin > 0 {
+        let Some(pos) =
+            evaluator.redisplay_display_row_offset(buffer_id, window_id, window_start_pos, margin)
+        else {
+            return BackwardDisplayScrollOutcome::Unavailable;
+        };
+        pos
+    } else {
+        window_start_pos
+    };
+
+    // Point at or below `scroll_margin_pos` is not above the top margin.
+    if point_pos >= scroll_margin_pos {
+        return BackwardDisplayScrollOutcome::NotAboveTopMargin;
+    }
+
+    // Cannot scroll above BEGV when point is already at/after window_start.
+    if plan.point_charpos >= plan.window_start && plan.window_start <= plan.accessible_start {
+        return BackwardDisplayScrollOutcome::NotAboveTopMargin;
+    }
+
+    // 2. Measure visible display rows from `point` forward to
+    //    `scroll_margin_pos`, bounded by `scroll_policy.search_limit_lines()`
+    //    (GNU `move_it_to`, `src/xdisp.c:19570-19585`).
+    let limit = plan.scroll_policy.search_limit_lines();
+    let Some(distance) = evaluator.redisplay_display_rows_between_bounded(
+        buffer_id,
+        window_id,
+        point_pos,
+        scroll_margin_pos,
+        limit,
+    ) else {
+        return BackwardDisplayScrollOutcome::Unavailable;
+    };
+    let (lines_back, bounded) = match distance {
+        neovm_core::emacs_core::indent::DisplayRowDistance::Within(rows) => (rows, true),
+        neovm_core::emacs_core::indent::DisplayRowDistance::ExceedsLimit => {
+            (limit.saturating_add(1), false)
+        }
+    };
+
+    // 3. Apply `ScrollPolicy::backward_scroll` (GNU `try_scrolling` ->
+    //    `amount_to_scroll` or `recenter:`).
+    let lines_above_point =
+        plan.scroll_policy
+            .backward_scroll(lines_back, bounded, plan.max_rows, plan.scroll_margin);
+
+    // 4. Move backward from `point` by `lines_above_point` visible display
+    //    rows (GNU `move_it_vertically_backward`, `src/xdisp.c:19615, 21191-21212`).
+    let Some(resolved) = evaluator.redisplay_start_before_point_by_display_rows(
+        buffer_id,
+        window_id,
+        point_pos,
+        lines_above_point,
+    ) else {
+        return BackwardDisplayScrollOutcome::Unavailable;
+    };
+    BackwardDisplayScrollOutcome::Adjusted(ResolvedWindowStart::from_layout_charpos(
+        (resolved.get() as i64).max(plan.accessible_start),
+    ))
+}
+
 fn resolve_leaf_window_start(
-    evaluator: &neovm_core::emacs_core::Context,
+    evaluator: &mut neovm_core::emacs_core::Context,
     params: &WindowParams,
     frame_params: &FrameParams,
     layout_box: &WindowLayoutBox,
     position_publication: WindowPositionPublication,
     incremental_partial_walk: bool,
+    allow_display_motion: bool,
 ) -> ResolvedWindowStart {
+    let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);
     let request_max_rows = |buffer: &neovm_core::buffer::Buffer| {
         let frame_rows = frame_params.height / params.char_height.max(1.0);
         let max_mini_window_rows = if params.is_minibuffer() {
@@ -814,7 +900,7 @@ fn resolve_leaf_window_start(
 
     let request = evaluator
         .buffer_manager()
-        .get(neovm_core::buffer::BufferId(params.buffer_id))
+        .get(buffer_id)
         .map(|buffer| {
             BufferWindowSourceRequest::from_window_params(params, request_max_rows(buffer))
         })
@@ -827,13 +913,43 @@ fn resolve_leaf_window_start(
         return request.resolve_exact();
     }
 
-    let Some(buffer) = evaluator
-        .buffer_manager()
-        .get(neovm_core::buffer::BufferId(params.buffer_id))
-    else {
-        return request.resolve_exact();
+    let plan = {
+        let Some(buffer) = evaluator.buffer_manager().get(buffer_id) else {
+            return request.resolve_exact();
+        };
+        request.resolve_plan(&crate::neovm_bridge::RustBufferAccess::new(buffer))
     };
-    request.resolve(&crate::neovm_bridge::RustBufferAccess::new(buffer))
+
+    match plan {
+        crate::buffer_source::window_source::WindowStartPlan::Resolved(start) => start,
+        crate::buffer_source::window_source::WindowStartPlan::BackwardByDisplayRows(plan) => {
+            if !allow_display_motion {
+                return plan.fallback;
+            }
+            let window_id = neovm_core::window::WindowId(params.window_id as u64);
+            match resolve_backward_display_scroll(evaluator, buffer_id, window_id, plan) {
+                BackwardDisplayScrollOutcome::Adjusted(adjusted) => {
+                    tracing::debug!(
+                        "layout_window_rust: display-row backward-adjusted window_start {} -> {} (point={})",
+                        params.window_start,
+                        adjusted.get(),
+                        params.point,
+                    );
+                    adjusted
+                }
+                BackwardDisplayScrollOutcome::NotAboveTopMargin => {
+                    let Some(buffer) = evaluator.buffer_manager().get(buffer_id) else {
+                        return ResolvedWindowStart::from_layout_charpos(plan.window_start);
+                    };
+                    request.resolve_forward_only(
+                        plan.window_start,
+                        &crate::neovm_bridge::RustBufferAccess::new(buffer),
+                    )
+                }
+                BackwardDisplayScrollOutcome::Unavailable => plan.fallback,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -5362,6 +5478,7 @@ impl LayoutEngine {
                         layout_box,
                         WindowPositionPublication::Redisplay,
                         false,
+                        attempt_mode != FrameAttemptMode::ExhaustionSnapshot,
                     );
                     if resolved_start.get() != key.window_start {
                         let mut prepared_key = key.clone();
@@ -11004,6 +11121,7 @@ impl LayoutEngine {
                             layout_box,
                             position_publication,
                             scroll_replay.is_some(),
+                            attempt_mode != FrameAttemptMode::ExhaustionSnapshot,
                         )
                     }
                 }),

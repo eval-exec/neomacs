@@ -972,3 +972,77 @@ fn measurement_stop_after_skips_display_and_invisible_newlines_914() {
         assert_eq!(source.read_boundary(), BufferWindowReadBoundary::WindowRows);
     }
 }
+
+#[test]
+fn resolve_plan_hands_off_backward_scroll_across_invisible_fold_to_display_rows() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let line = "L00000000\n"; // 10 bytes
+    let text = line.repeat(60);
+    {
+        let buffer = eval
+            .buffer_manager_mut()
+            .get_mut(buffer_id)
+            .expect("current buffer");
+        buffer.insert(&text);
+    }
+    // Fold lines 10..35 (25 hidden lines) with an invisible overlay.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'buffer-invisibility-spec) '(t))
+           (let ((ov (make-overlay 101 351)))
+             (overlay-put ov 'invisible t)))",
+    )
+    .expect("install invisible overlay");
+    let buffer = eval
+        .buffer_manager()
+        .get(buffer_id)
+        .expect("current buffer");
+    let access = RustBufferAccess::new(buffer);
+
+    let mut params = window_params();
+    params.buffer_begv = 0;
+    params.buffer_size = text.len() as i64;
+    params.scroll_conservatively = 10;
+    params.scroll_margin = neovm_core::window::ScrollMargin::default();
+
+    // Crossing the invisible fold backward (`point = 90`, `window_start = 350`)
+    // must hand off to display-row resolution instead of counting 26 raw lines.
+    params.window_start = 350;
+    params.point = 90;
+    let plan = BufferWindowSourceRequest::from_window_params(&params, 20).resolve_plan(&access);
+    assert!(
+        matches!(plan, WindowStartPlan::BackwardByDisplayRows(_)),
+        "expected BackwardByDisplayRows across invisible fold, got {plan:?}"
+    );
+
+    // Scrolling backward inside plain visible text (`point = 490`, `window_start = 500`,
+    // with `scroll_conservatively = 10` and no collapse in the probed prefix) stays on
+    // the source-line fast path.
+    params.window_start = 500;
+    params.point = 490;
+    let plain_plan =
+        BufferWindowSourceRequest::from_window_params(&params, 20).resolve_plan(&access);
+    assert_eq!(
+        plain_plan,
+        WindowStartPlan::Resolved(ResolvedWindowStart::from_layout_charpos(490))
+    );
+
+    // Non-zero top scroll-margin across an invisible fold (`window_start = 90`,
+    // `point = 360` is only 2 visible rows down despite 27 raw newlines) must
+    // also hand off to display-row resolution.
+    params.scroll_conservatively = 101;
+    params.scroll_margin = neovm_core::window::ScrollMargin::from_lisp_values(3, None);
+    params.window_start = 90;
+    params.point = 360;
+    let margin_plan =
+        BufferWindowSourceRequest::from_window_params(&params, 20).resolve_plan(&access);
+    assert!(
+        matches!(margin_plan, WindowStartPlan::BackwardByDisplayRows(_)),
+        "expected BackwardByDisplayRows for top scroll-margin across invisible fold, got {margin_plan:?}"
+    );
+}

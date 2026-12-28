@@ -303,6 +303,38 @@ enum PreviousViewportPointRelation {
     Below { visible_end_exclusive: i64 },
 }
 
+/// Pre-layout viewport start resolution plan for a leaf window.
+///
+/// Mirrors GNU `try_scrolling`'s fast-path vs display-row-iterator boundary:
+/// - `Resolved(start)`: source-line arithmetic was exact (no display-row
+///   collapse in the backward scroll / top-margin span).
+/// - `BackwardByDisplayRows(plan)`: point is above `window_start` or may lie
+///   inside the top `scroll-margin`, and the relevant buffer span contains
+///   display-row collapse (`invisible`, replacing `display`,
+///   `selective-display`), so both the `scroll-margin` / `scroll-conservatively`
+///   distance measurement and the backward `window-start` placement must use
+///   visible display rows (`src/xdisp.c:19558-19613`), not raw buffer newlines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowStartPlan {
+    Resolved(ResolvedWindowStart),
+    BackwardByDisplayRows(BackwardDisplayScrollPlan),
+}
+
+/// Parameters for resolving a backward scroll or top `scroll-margin` check via
+/// visible display-row motion when display-row collapse is present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BackwardDisplayScrollPlan {
+    pub(crate) window_start: i64,
+    pub(crate) point_charpos: i64,
+    pub(crate) accessible_start: i64,
+    pub(crate) max_rows: usize,
+    pub(crate) scroll_margin: ScrollMargin,
+    pub(crate) scroll_policy: ScrollPolicy,
+    /// Raw-line fallback if display-row motion is unavailable (e.g.
+    /// `ExhaustionSnapshot`).
+    pub(crate) fallback: ResolvedWindowStart,
+}
+
 impl BufferWindowSourceRequest {
     pub(crate) fn from_window_params(params: &WindowParams, max_rows: usize) -> Self {
         let mut request = Self::new(
@@ -441,15 +473,144 @@ impl BufferWindowSourceRequest {
     ///
     /// Redisplay uses this preflight before entering Lisp so the selected
     /// value can be committed at GNU's leaf-local scroll-hook boundary.
+    /// Callers with mutable evaluator access should prefer [`Self::resolve_plan`]
+    /// so backward scrolls across `invisible` / replacing `display` regions use
+    /// visible display-row motion rather than raw buffer newlines.
+    #[cfg(test)]
     pub(crate) fn resolve<B: LayoutBufferView>(
         self,
+        access: &RustBufferAccess<'_, B>,
+    ) -> ResolvedWindowStart {
+        match self.resolve_plan(access) {
+            WindowStartPlan::Resolved(start) => start,
+            WindowStartPlan::BackwardByDisplayRows(plan) => plan.fallback,
+        }
+    }
+
+    /// Resolve the pre-layout viewport start, or explicitly hand off backward
+    /// scrolling / top-margin measurement to display-row motion when the
+    /// relevant span contains display-row collapse (`invisible`, replacing
+    /// `display`, `selective-display`).
+    pub(crate) fn resolve_plan<B: LayoutBufferView>(
+        self,
+        access: &RustBufferAccess<'_, B>,
+    ) -> WindowStartPlan {
+        let requested = self
+            .requested_window_start
+            .clamp(self.accessible_start, self.accessible_end);
+        let window_start = self.effective_initial_window_start(requested, access);
+        let margin = top_margin(self.max_rows, self.scroll_margin);
+
+        if self.point_charpos >= self.accessible_start
+            && self.backward_scroll_needs_display_rows(window_start, margin, access)
+        {
+            let forward_measurement = self.forward_scroll_measurement(requested, access);
+            let fallback = ResolvedWindowStart(
+                self.resolve_window_start_with_measurement(access, forward_measurement),
+            );
+            return WindowStartPlan::BackwardByDisplayRows(BackwardDisplayScrollPlan {
+                window_start,
+                point_charpos: self.point_charpos,
+                accessible_start: self.accessible_start,
+                max_rows: self.max_rows,
+                scroll_margin: self.scroll_margin,
+                scroll_policy: self.scroll_policy,
+                fallback,
+            });
+        }
+
+        let measurement = self.forward_scroll_measurement(requested, access);
+        WindowStartPlan::Resolved(ResolvedWindowStart(
+            self.resolve_window_start_with_measurement(access, measurement),
+        ))
+    }
+
+    /// Resolve only the forward-scroll branch after a display-row top-margin
+    /// check proved `point >= scroll_margin_pos`.
+    pub(crate) fn resolve_forward_only<B: LayoutBufferView>(
+        self,
+        window_start: i64,
         access: &RustBufferAccess<'_, B>,
     ) -> ResolvedWindowStart {
         let requested = self
             .requested_window_start
             .clamp(self.accessible_start, self.accessible_end);
         let measurement = self.forward_scroll_measurement(requested, access);
-        ResolvedWindowStart(self.resolve_window_start_with_measurement(access, measurement))
+        ResolvedWindowStart(
+            self.forward_scroll_window_start(window_start, measurement, access)
+                .unwrap_or(window_start),
+        )
+    }
+
+    fn backward_scroll_needs_display_rows<B: LayoutBufferView>(
+        self,
+        window_start: i64,
+        margin: i64,
+        access: &RustBufferAccess<'_, B>,
+    ) -> bool {
+        // Upper bound on lines backward-scroll placement could walk above
+        // point (plus one extra line so an invisible fold ending right before
+        // `point_charpos` is always inside the probed range).
+        let placement_probe_lines = margin
+            .max((self.max_rows as i64 / 2).max(0))
+            .max(self.scroll_policy.search_limit_lines())
+            .saturating_add(1);
+        let probe_start = self.line_start_above_point(placement_probe_lines, access);
+
+        if self.point_charpos < window_start {
+            let span_end = if margin > 0 {
+                line_start_below(window_start, margin, self.accessible_end, access)
+            } else {
+                window_start
+            };
+            return access.forward_scroll_measurement(probe_start, span_end)
+                == ForwardScrollMeasurement::DisplayRowsRequired;
+        }
+
+        if margin <= 0 || window_start <= self.accessible_start {
+            return false;
+        }
+
+        // Point is at or past `window_start` with a non-zero top scroll-margin.
+        // If the previous viewport already proved point sits below the screen,
+        // it cannot be inside the top margin.
+        if matches!(
+            self.previous_viewport_point_relation(),
+            PreviousViewportPointRelation::Below { .. }
+        ) {
+            return false;
+        }
+
+        let raw_within_margin =
+            count_lines_bounded(window_start, self.point_charpos, margin, access).0 < margin;
+        if raw_within_margin {
+            let span_end = line_start_below(window_start, margin, self.accessible_end, access)
+                .max(self.point_charpos);
+            return access.forward_scroll_measurement(probe_start, span_end)
+                == ForwardScrollMeasurement::DisplayRowsRequired;
+        }
+
+        // Raw newline count >= margin, which can over-count if invisible text
+        // or a replacing `display` property collapses lines between
+        // `window_start` and `point_charpos`.
+        access.forward_scroll_measurement(window_start, self.point_charpos)
+            == ForwardScrollMeasurement::DisplayRowsRequired
+    }
+
+    fn effective_initial_window_start(
+        self,
+        requested: i64,
+        text: &(impl LineText + ?Sized),
+    ) -> i64 {
+        let mut window_start = requested.max(self.accessible_start);
+        if window_start > self.accessible_start {
+            let remaining_chars = self.accessible_end - window_start;
+            if remaining_chars < self.max_rows as i64 && self.accessible_end > self.max_rows as i64
+            {
+                window_start = self.line_start_above_point((self.max_rows as i64 / 2).max(1), text);
+            }
+        }
+        window_start
     }
 
     fn forward_scroll_measurement<B: LayoutBufferView>(
@@ -758,15 +919,7 @@ impl BufferWindowSourceRequest {
         text: &(impl LineText + ?Sized),
         forward_measurement: ForwardScrollMeasurement,
     ) -> i64 {
-        let mut window_start = self.requested_window_start.max(self.accessible_start);
-
-        if window_start > self.accessible_start {
-            let remaining_chars = self.accessible_end - window_start;
-            if remaining_chars < self.max_rows as i64 && self.accessible_end > self.max_rows as i64
-            {
-                window_start = self.line_start_above_point((self.max_rows as i64 / 2).max(1), text);
-            }
-        }
+        let window_start = self.effective_initial_window_start(self.requested_window_start, text);
 
         if self.point_charpos >= self.accessible_start
             && self.point_is_above_top_margin(window_start, text)
@@ -803,6 +956,9 @@ impl BufferWindowSourceRequest {
         if self.point_charpos < window_start {
             return true;
         }
+        if window_start <= self.accessible_start {
+            return false;
+        }
         let margin = top_margin(self.max_rows, self.scroll_margin);
         margin > 0 && count_lines_bounded(window_start, self.point_charpos, margin, text).0 < margin
     }
@@ -817,9 +973,15 @@ impl BufferWindowSourceRequest {
         window_start: i64,
         text: &(impl LineText + ?Sized),
     ) -> i64 {
+        let margin = top_margin(self.max_rows, self.scroll_margin);
+        let scroll_margin_pos = if margin > 0 {
+            line_start_below(window_start, margin, self.accessible_end, text)
+        } else {
+            window_start
+        };
         let (lines_back, bounded) = count_lines_bounded(
             self.point_charpos,
-            window_start,
+            scroll_margin_pos,
             self.scroll_policy.search_limit_lines(),
             text,
         );

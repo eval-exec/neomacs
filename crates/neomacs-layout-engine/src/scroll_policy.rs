@@ -165,10 +165,12 @@ impl ScrollPolicy {
         match self {
             Self::Conservative { .. } | Self::Unlimited if within_budget => margin,
             // GNU scrolls the window start back by exactly `scroll-step` lines
-            // (`amount_to_scroll = scroll_max`, xdisp.c:19615), so point lands
-            // wherever that leaves it: `lines - lines_back` rows below the new
-            // start, never above the top margin.
-            Self::Step { lines } if within_budget => (lines - lines_back).max(margin),
+            // (`amount_to_scroll = scroll_max`, xdisp.c:19615). Since `lines_back`
+            // is the distance from point to `scroll_margin_pos` (which sits
+            // `margin` rows below the old start), point sits `margin - lines_back`
+            // rows below the old start and lands at `margin + lines - lines_back`
+            // rows below the new start, never above `margin`.
+            Self::Step { lines } if within_budget => (lines - lines_back + margin).max(margin),
             // `recenter:` again — except that scroll-conservatively > 100 puts
             // point at the top margin rather than the middle when it is
             // scrolling backward (`centering_position = margin`, xdisp.c:21183).

@@ -1933,6 +1933,77 @@ pub fn scan_screen_line_motion_target<H: EditHost>(
     scan_screen_line_motion_target_with_engine(host, current_buffer, point, window, lines, engine)
 }
 
+/// Bounded display-row distance from a starting buffer position forward to a
+/// target position (GNU `try_scrolling`'s `move_it_to` distance check,
+/// `src/xdisp.c:19570-19580`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayRowDistance {
+    /// Reached or passed `target` within `rows` display rows (`rows <= limit`).
+    Within(i64),
+    /// Did not reach `target` within `limit` display rows.
+    ExceedsLimit,
+}
+
+/// Count displayed screen rows from `from` forward to `target`, stopping once
+/// `limit` rows have been crossed without reaching `target`.
+///
+/// Mirrors GNU `try_scrolling`'s backward-branch distance measurement
+/// (`src/xdisp.c:19570-19580`), skipping invisible text, `selective-display`,
+/// and display-string replacements rather than counting raw buffer newlines.
+#[doc(hidden)]
+pub fn count_screen_lines_between_bounded<H: EditHost>(
+    host: &mut H,
+    current_buffer: BufferId,
+    from: EmacsBytePos,
+    target: EmacsBytePos,
+    window: Option<Value>,
+    limit: i64,
+) -> Result<DisplayRowDistance, Flow> {
+    let (from, target) = {
+        let Some(buf) = host.edit_and_vars().0.buffers.get(current_buffer) else {
+            return Ok(DisplayRowDistance::Within(0));
+        };
+        let region = buf.accessible_emacs_byte_region();
+        (region.clamp(from), region.clamp(target))
+    };
+    if from >= target {
+        return Ok(DisplayRowDistance::Within(0));
+    }
+
+    let engine = host.motion_engine();
+    let screen_width = vertical_motion_screen_extent(host, window).last_visible_col;
+    let wrap = host.window_line_wrap(current_buffer, window, engine);
+    let resolved =
+        current_screen_line_start_with_truncation(host, current_buffer, from, screen_width, wrap)?;
+    let mut cursor = resolved.map_or(from, |r| r.start.pos());
+    let mut first_step = resolved.and_then(|r| r.first_step);
+    let mut rows = 0_i64;
+    let limit = limit.max(0);
+
+    while cursor < target {
+        if rows >= limit {
+            return Ok(DisplayRowDistance::ExceedsLimit);
+        }
+        let Some(step) = (match first_step.take() {
+            Some(step) => Some(step),
+            None => next_visible_line_start(host, current_buffer, cursor, screen_width, wrap)?,
+        }) else {
+            break;
+        };
+        if step.next <= cursor {
+            break;
+        }
+        cursor = step.next;
+        rows += 1;
+    }
+
+    if cursor >= target {
+        Ok(DisplayRowDistance::Within(rows))
+    } else {
+        Ok(DisplayRowDistance::ExceedsLimit)
+    }
+}
+
 /// GNU `vmotion` (`src/indent.c:1963`, which calls `compute_motion`): the
 /// motion engine GNU's `window_scroll_for_long_lines` (`src/window.c:6242`)
 /// and `Frecenter`'s long-line fallback (`src/window.c:7434`) use directly,
