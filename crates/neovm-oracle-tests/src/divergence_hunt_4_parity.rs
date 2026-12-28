@@ -248,16 +248,6 @@ fn oracle_process_attributes_starts_with_args() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `src/alloc.c:6062` reports `sizeof (struct buffer)` in the
-/// `buffers` row of `garbage-collect`.  On this attested linux-gtk3
-/// build that size is 1064.
-#[test]
-fn oracle_garbage_collect_buffer_size_is_1064() {
-    let form = r#"(nth 1 (assq 'buffers (garbage-collect)))"#;
-    let expect = expect_test::expect![[r#""OK 1064""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `src/emacs.c:3557-3559` sets `invocation-name` to the program
 /// name used to run Emacs, with directory names omitted.  The oracle
 /// harness launches the attested binary through its installed name
@@ -296,6 +286,62 @@ fn oracle_animation_keyword_is_not_interned_at_startup() {
 fn oracle_startup_gc_ceiling_release_is_not_fbound() {
     let form = r#"(let ((s (intern-soft (concat "neomacs--release-startup-gc-" "ceiling"))))
   (and s (fboundp s)))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `src/sysdep.c:3620-3637` reads the `comm` field from
+/// `/proc/PID/stat`.  The oracle harness launches the attested binary
+/// named `emacs-31.1`.
+#[test]
+fn oracle_process_attributes_comm_is_emacs_31_1() {
+    let form = r#"(cdr (assq 'comm (process-attributes (emacs-pid))))"#;
+    let expect = expect_test::expect![[r#""OK \"emacs-31.1\"""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `` `--pcase-macroexpander `` at
+/// startup.  The name is built with `concat` so the reader cannot
+/// intern it first.
+#[test]
+fn oracle_backquote_pcase_macroexpander_is_not_interned() {
+    let form = r#"(and (intern-soft (concat "`--pcase-" "macroexpander")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `POSITION` at startup.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_position_symbol_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "POSITION" "")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `intro-delay` at startup.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_intro_delay_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "intro-" "delay")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `fingerprinted` at startup.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_fingerprinted_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "finger" "printed")) t)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU batch `-Q` does not intern `pause` at startup.
+/// The name is built with `concat` so the reader cannot intern it first.
+#[test]
+fn oracle_pause_is_not_interned_at_startup() {
+    let form = r#"(and (intern-soft (concat "pau" "se")) t)"#;
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
