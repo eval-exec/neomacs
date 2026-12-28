@@ -460,7 +460,8 @@ fn vm_frame_selected_window_builtins_use_shared_runtime_state() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         vm_eval_str(
-            r#"(let* ((w1 (selected-window))
+            &neovm_display::test_support::window_deletion::with_test_delete_window(
+                r#"(let* ((w1 (selected-window))
                       (w2 ((lambda (old size side normal) (set-window-new-pixel old (- (if (memq side '(t left right)) (window-pixel-width old) (window-pixel-height old)) size)) (split-window-internal old size side normal)) (selected-window) (/ (window-pixel-height (selected-window)) 2) nil nil)))
                  (prog1
                      (list (eq (frame-old-selected-window) nil)
@@ -472,7 +473,8 @@ fn vm_frame_selected_window_builtins_use_shared_runtime_state() {
                    ;; `delete-window' is lisp/window.el:4318 and has no subr any
                    ;; more (DIVERGENCES.md 154); its body ends in this C
                    ;; primitive (src/window.c:5684).
-                   (delete-window-internal w2)))"#
+                   (test-delete-window w2)))"#
+            )
         ),
         "OK (t t t t t)"
     );
@@ -750,7 +752,8 @@ fn vm_window_configuration_builtins_use_shared_runtime_state() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         vm_eval_str(
-            r#"(let* ((w1 (selected-window))
+            &neovm_display::test_support::window_deletion::with_test_delete_window(
+                r#"(let* ((w1 (selected-window))
                       (w2 ((lambda (old size side normal) (set-window-new-pixel old (- (if (memq side '(t left right)) (window-pixel-width old) (window-pixel-height old)) size)) (split-window-internal old size side normal)) w1 (/ (window-pixel-width w1) 2) 'right nil))
                       (b1 (get-buffer-create "vm-wcfg-1"))
                       (b2 (get-buffer-create "vm-wcfg-2")))
@@ -758,7 +761,7 @@ fn vm_window_configuration_builtins_use_shared_runtime_state() {
                  (set-window-buffer w2 b2)
                  (select-window w2)
                  (let ((cfg (current-window-configuration)))
-                   (delete-window-internal w2)
+                   (test-delete-window w2)
                    (set-window-configuration cfg)
                    (list (window-configuration-p cfg)
                          (framep (window-configuration-frame cfg))
@@ -768,6 +771,7 @@ fn vm_window_configuration_builtins_use_shared_runtime_state() {
                          (eq (current-buffer) b2)
                          (eq (window-buffer w1) b1)
                          (eq (window-buffer w2) b2))))"#
+            )
         ),
         "OK (t t t 2 t t t t)"
     );

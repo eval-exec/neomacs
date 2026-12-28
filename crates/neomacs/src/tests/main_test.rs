@@ -584,6 +584,12 @@ fn scroll_hook_window_tree_mutation_restarts_the_frame_plan() {
                                (set-window-start
                                 neomacs-topology-hook-window
                                 neomacs-topology-resume-start t)
+                               ;; The surviving window takes the whole width, as
+                               ;; `delete-window' would arrange.
+                               (let ((width (window-pixel-width (frame-root-window))))
+                                 (set-window-new-pixel (frame-root-window) width)
+                                 (set-window-new-pixel
+                                  neomacs-topology-hook-window width))
                                (delete-window-internal
                                 neomacs-topology-delete-window))))))
            (select-window neomacs-topology-hook-window)
