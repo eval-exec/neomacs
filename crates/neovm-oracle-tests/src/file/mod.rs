@@ -10,6 +10,7 @@ mod has_changed_strict_edge_semantics;
 mod in_directory_strict_edge_semantics;
 mod io_region_strict_edge_semantics;
 mod link_creation_strict_edge_semantics;
+mod lisp_calls;
 mod lock_strict_edge_semantics;
 mod mode_symbolic_strict_edge_semantics;
 mod modes_strict_edge_semantics;
