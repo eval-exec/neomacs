@@ -4,7 +4,71 @@
 //! expectations are GNU's printed results from the attested linux-gtk3
 //! oracle at mirror commit `a360712c9d272d950d8d8255ef74570f7e90b7d9`.
 
-use crate::common::assert_oracle_parity_expect;
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use crate::common::{assert_oracle_parity_expect, assert_oracle_parity_with_env_expect};
+
+/// Private bus supplied as `DBUS_SYSTEM_BUS_ADDRESS` for the system-bus
+/// success case.  On this attested oracle a private bus still makes GNU
+/// return the connection counter 2, while NEO Emacs returns 1.
+struct PrivateBus {
+    child: Child,
+    address: String,
+}
+
+impl PrivateBus {
+    fn start() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+        let mut child = Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--print-address=1"])
+            .arg(format!(
+                "--address=unix:abstract=neomacs-hunt-system-{}-{nonce}",
+                std::process::id()
+            ))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("private dbus-daemon is required");
+        let stdout = child.stdout.take().expect("dbus-daemon stdout is piped");
+        let mut reader = BufReader::new(stdout);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let address = loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => {}
+                Ok(_) if line.ends_with('\n') => break line.trim().to_owned(),
+                Ok(_) => {}
+            }
+            if child.try_wait().expect("dbus-daemon status").is_some() || Instant::now() >= deadline
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("private D-Bus daemon did not publish its address");
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert!(
+            address.starts_with("unix:abstract="),
+            "private bus address: {address}"
+        );
+        Self { child, address }
+    }
+}
+
+impl Drop for PrivateBus {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
 /// GNU `Fset_mouse_pixel_position` (`src/frame.c:3457-3469`) requires
 /// FRAME to be a live frame.  `CHECK_LIVE_FRAME` signals `frame-live-p`
@@ -32,16 +96,20 @@ fn oracle_dbus_init_bus_t_signals_wrong_bus_name() {
 }
 
 /// GNU `Fdbus__init_bus` (`src/dbusbind.c:1288-1292`) returns the D-Bus
-/// connection reference counter.  On this linux-gtk3 batch session the
-/// system bus counter is 2.  The case needs a host system bus; a missing
-/// bus makes GNU and NEO Emacs report the same connection error.
+/// connection reference counter.  A private bus supplied as
+/// `DBUS_SYSTEM_BUS_ADDRESS` makes that counter 2.
 #[test]
 fn oracle_dbus_init_bus_system_returns_two() {
+    let bus = PrivateBus::start();
     let form = r#"(condition-case err
     (dbus--init-bus :system)
   (error err))"#;
     let expect = expect_test::expect![[r#""OK 2""#]];
-    assert_oracle_parity_expect(form, expect);
+    assert_oracle_parity_with_env_expect(
+        form,
+        &[("DBUS_SYSTEM_BUS_ADDRESS", bus.address.as_str())],
+        expect,
+    );
 }
 
 /// GNU `Funencodable_char_position` (`src/coding.c:9245-9249`) validates
