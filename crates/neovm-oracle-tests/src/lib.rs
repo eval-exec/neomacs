@@ -444,6 +444,7 @@ mod setq;
 mod shell;
 mod side_window_semantics;
 mod signal;
+mod signaling_function;
 mod single_key_description_advanced;
 mod skip;
 mod sleep_for_semantics;

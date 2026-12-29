@@ -203,13 +203,15 @@ struct CellAssertionPin {
 /// wrapped-line backward/forward display-row scroll trace oracles
 /// (`wrapped_line_recenter_oracle.rs`) as `LispOracleOrProperty`:
 /// `min_total = 1232, min_text_and_cells = 1004, text_and_face = 2, text_only = 226, blocked_chrome_divergence = 0`.
+/// After the `*Messages*` oracle of unhandled command errors
+/// (`command_error_log_oracle.rs`, `LispOracleOrProperty`): `text_only = 228`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
         min_total: 1232,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 227,
+        text_only: 228,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1308,6 +1310,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "send_string_to_terminal_reaches_the_pty_like_gnu",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "raw PTY byte-stream delivery of send-string-to-terminal",
+    },
+    NonCellAllowance {
+        file: "tests/command_error_log_oracle.rs",
+        test: "command_errors_log_the_function_that_signaled",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "*Messages* contents, which are not on the screen",
     },
     NonCellAllowance {
         file: "tests/terminal_bell_oracle.rs",

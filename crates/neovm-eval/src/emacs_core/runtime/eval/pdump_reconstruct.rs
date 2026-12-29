@@ -296,6 +296,7 @@ impl Context {
             reclaim_participant: Some(Box::new(reclaim_participant)),
             key_reader_scopes: Default::default(),
             graphical_connection_establisher: Default::default(),
+            signaling_function: Value::NIL,
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,

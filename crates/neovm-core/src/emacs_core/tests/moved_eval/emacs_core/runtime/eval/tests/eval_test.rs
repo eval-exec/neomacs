@@ -25970,7 +25970,8 @@ fn command_loop_error_uses_buffer_local_command_error_function() {
         Value::list(vec![
             Value::list(vec![Value::symbol("error"), Value::string("boom")]),
             Value::string(""),
-            Value::NIL,
+            // The caller of `signal`.
+            Value::symbol("neo-signaling-command"),
         ]),
         "GNU cmd_error must dispatch through the current buffer's handler"
     );

@@ -237,7 +237,8 @@ fn minibuffer_quit_does_not_take_down_a_noninteractive_session() {
     eval.set_variable("noninteractive", Value::T);
 
     let minibuffer_quit = Value::list(vec![Value::symbol("minibuffer-quit")]);
-    let reported = eval.command_error_default_report(minibuffer_quit, Value::string(""));
+    let reported =
+        eval.command_error_default_report(minibuffer_quit, Value::string(""), Value::NIL);
     assert!(
         reported.is_ok(),
         "aborting a minibuffer must not unwind the session: {reported:?}"
@@ -248,7 +249,7 @@ fn minibuffer_quit_does_not_take_down_a_noninteractive_session() {
     );
 
     let plain_quit = Value::list(vec![Value::symbol("quit")]);
-    let reported = eval.command_error_default_report(plain_quit, Value::string(""));
+    let reported = eval.command_error_default_report(plain_quit, Value::string(""), Value::NIL);
     assert!(
         matches!(reported.kinded_ref(), Err(FlowRef::Shutdown(_))),
         "a plain quit keeps GNU's stderr-then-exit behavior: {reported:?}"
@@ -298,6 +299,7 @@ fn batch_fatal_report_and_nested_shutdown_share_first_entry_hook_ownership() {
                     Value::string("original fatal"),
                 ]),
                 Value::string(""),
+                Value::NIL,
             )
         } else {
             eval.shutdown_with_hooks(request).map(|_| ())
@@ -361,6 +363,7 @@ fn raw_condition_inheriting_minibuffer_quit_does_not_take_down_session() {
     let reported = eval.command_error_default_report(
         Value::list(vec![Value::from_sym_id(condition)]),
         Value::string(""),
+        Value::NIL,
     );
     assert!(
         reported.is_ok(),
