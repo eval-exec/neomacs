@@ -723,3 +723,107 @@ fn macos_mac_roman_ttc_collections_resolve_as_file_locators() {
         );
     }
 }
+
+#[test]
+fn coretext_orders_all_and_fallback_candidates_with_gnu_preferred_family() {
+    use crate::font_backend::{
+        FontBackend, FontCandidateQuery, FontCandidateScope, RequiredFontCoverage, TextDirection,
+    };
+
+    // 1. Pure family-rank ordering mirrors GNU `src/macfont.m:2347-2385`:
+    // preferred family first, then `available_families` order, preserving
+    // within-family face order.
+    let available = vec![
+        "Arial".to_owned(),
+        "Devanagari MT".to_owned(),
+        "Kohinoor Devanagari".to_owned(),
+        "Shree Devanagari 714".to_owned(),
+    ];
+    let mut items = vec![
+        ("Shree Devanagari 714", "Regular"),
+        ("Kohinoor Devanagari", "Regular"),
+        ("Kohinoor Devanagari", "Bold"),
+        ("Devanagari MT", "Regular"),
+        ("Arial", "Regular"),
+    ];
+    super::core_text_calls::order_candidates_by_family_rank(
+        &mut items,
+        |(family, _)| family,
+        &available,
+        Some("Kohinoor Devanagari"),
+    );
+    assert_eq!(
+        items,
+        vec![
+            ("Kohinoor Devanagari", "Regular"),
+            ("Kohinoor Devanagari", "Bold"),
+            ("Arial", "Regular"),
+            ("Devanagari MT", "Regular"),
+            ("Shree Devanagari 714", "Regular"),
+        ]
+    );
+
+    // 2. Live CoreText `All` and `NativeFallback { base_family: "Menlo" }`
+    // queries must prioritize CoreText's preferred family for Arabic, Hebrew,
+    // Thai, and Devanagari (matching GNU `mac_font_create_preferred_family_for_attributes`).
+    let backend = CoreTextBackend::default();
+    for (script_name, rep_chars, sample_ch, expected_family) in [
+        (
+            "arabic",
+            vec![(0x0628, 0x0628), (0x06C1, 0x06C1)],
+            '\u{0627}',
+            "Geeza Pro",
+        ),
+        (
+            "hebrew",
+            vec![(0x05D0, 0x05D0)],
+            '\u{05E2}',
+            "Lucida Grande",
+        ),
+        ("thai", vec![(0x0E17, 0x0E17)], '\u{0E20}', "Thonburi"),
+        (
+            "devanagari",
+            vec![(0x0915, 0x0915)],
+            '\u{0928}',
+            "Kohinoor Devanagari",
+        ),
+    ] {
+        let all_query = FontCandidateQuery {
+            scope: FontCandidateScope::All,
+            required: RequiredFontCoverage::Any,
+            charset_ranges: rep_chars.clone(),
+            any_of_chars: None,
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: FontSlant::Normal,
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::for_char(sample_ch),
+        };
+        let all_candidates = backend.list_candidates(&all_query);
+        assert_eq!(
+            all_candidates.first().map(|c| c.matched.family()),
+            Some(expected_family),
+            "All-scope CoreText listing for {script_name} must place preferred family {expected_family} first"
+        );
+
+        let fallback_query = FontCandidateQuery {
+            scope: FontCandidateScope::NativeFallback {
+                base_family: FontFamilyName::new("Menlo").unwrap(),
+            },
+            required: RequiredFontCoverage::Character(sample_ch),
+            charset_ranges: rep_chars,
+            any_of_chars: None,
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: FontSlant::Normal,
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::for_char(sample_ch),
+        };
+        let fallback_candidates = backend.list_candidates(&fallback_query);
+        assert_eq!(
+            fallback_candidates.first().map(|c| c.matched.family()),
+            Some(expected_family),
+            "NativeFallback from Menlo for {script_name} must prefer {expected_family} over Menlo's fixed-pitch cascade"
+        );
+    }
+}

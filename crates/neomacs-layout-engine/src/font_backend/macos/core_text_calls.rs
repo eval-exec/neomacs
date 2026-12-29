@@ -13,16 +13,17 @@ use neomacs_display_protocol::font::{
 };
 use neovm_core::emacs_core::display_host::NonPositivePixelSize;
 use objc2_core_foundation::{
-    CFArray, CFCharacterSet, CFDictionary, CFMutableCharacterSet, CFNumber, CFRange, CFRetained,
-    CFString, CFURL, CFURLPathStyle, CGRect, CGSize,
+    CFArray, CFAttributedString, CFCharacterSet, CFDictionary, CFMutableCharacterSet, CFNumber,
+    CFRange, CFRetained, CFString, CFType, CFURL, CFURLPathStyle, CGRect, CGSize,
 };
 use objc2_core_text::{
     CTFont, CTFontCollection, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames,
     CTFontManagerCreateFontDescriptorsFromURL, CTFontOrientation, CTFontSymbolicTraits,
-    CTFontTableOptions, CTFontUIFontType, kCTFontNameAttribute, kCTFontURLAttribute,
-    kCTFontVariationAxisIdentifierKey, kCTFontWeightTrait, kCTFontWidthTrait,
+    CTFontTableOptions, CTFontUIFontType, CTLine, CTRun, kCTFontAttributeName,
+    kCTFontNameAttribute, kCTFontURLAttribute, kCTFontVariationAxisIdentifierKey,
+    kCTFontWeightTrait, kCTFontWidthTrait, kCTLanguageAttributeName,
 };
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
@@ -130,12 +131,23 @@ pub(super) fn candidates(query: &CandidateQueryKey) -> Vec<Candidate> {
             fallback_fonts(base_family.as_str(), query)
         }
     };
-    fonts
+    let mut results: Vec<Candidate> = fonts
         .into_iter()
         .filter(|font| coverage.accepts(font))
         .filter(|font| font_supports_query_languages(font, query))
         .filter_map(candidate_from_font)
-        .collect()
+        .collect();
+    if matches!(query.scope, CandidateScopeKey::All) && results.len() > 1 {
+        let preferred = preferred_family_for_query(query);
+        let families = available_family_names();
+        order_candidates_by_family_rank(
+            &mut results,
+            |candidate| candidate.family.as_str(),
+            &families,
+            preferred.as_deref(),
+        );
+    }
+    results
 }
 
 /// Like [`candidates`], but also snapshots each listed `CTFont`'s own
@@ -160,7 +172,7 @@ pub(super) fn candidates_with_coverage(
             fallback_fonts(base_family.as_str(), query)
         }
     };
-    fonts
+    let mut results: Vec<(Candidate, Option<CoreTextCoverageBitmap>)> = fonts
         .into_iter()
         .filter(|font| coverage.accepts(font))
         .filter(|font| font_supports_query_languages(font, query))
@@ -169,7 +181,18 @@ pub(super) fn candidates_with_coverage(
             let candidate = candidate_from_font(font)?;
             Some((candidate, bitmap))
         })
-        .collect()
+        .collect();
+    if matches!(query.scope, CandidateScopeKey::All) && results.len() > 1 {
+        let preferred = preferred_family_for_query(query);
+        let families = available_family_names();
+        order_candidates_by_family_rank(
+            &mut results,
+            |(candidate, _)| candidate.family.as_str(),
+            &families,
+            preferred.as_deref(),
+        );
+    }
+    results
 }
 
 fn font_character_set_bitmap(font: &CTFont) -> Option<CoreTextCoverageBitmap> {
@@ -343,28 +366,166 @@ fn cascade_fonts(family: &str, languages: &[String]) -> Vec<CFRetained<CTFont>> 
     descriptors.map_or_else(Vec::new, fonts_from_descriptors)
 }
 
+/// Maximum number of scalar codepoints expanded from `charset_ranges` into
+/// CoreText's preferred-family probe string (`MAC_FONT_CHARACTER_SET_STRING_ATTRIBUTE`
+/// in GNU `src/macfont.m:2062-2096`). Representative-char sets (`arabic`,
+/// `hebrew`, `thai`, `devanagari`, `tibetan`, etc.) have 1-6 scalars; huge
+/// block ranges fall back to `query.required` characters instead.
+const MAX_PREFERRED_CHARSET_SCALARS: usize = 64;
+
+pub(super) fn preferred_charset_string(query: &CandidateQueryKey) -> Option<String> {
+    if !query.charset_ranges.is_empty() {
+        let mut total = 0usize;
+        for &(first, second) in &query.charset_ranges {
+            let (from, to) = (first.min(second), first.max(second));
+            total = total.saturating_add((to - from) as usize + 1);
+            if total > MAX_PREFERRED_CHARSET_SCALARS {
+                break;
+            }
+        }
+        if total <= MAX_PREFERRED_CHARSET_SCALARS {
+            let mut text = String::with_capacity(total * 3);
+            for &(first, second) in &query.charset_ranges {
+                let (from, to) = (first.min(second), first.max(second));
+                for cp in from..=to {
+                    if let Some(ch) = char::from_u32(cp) {
+                        text.push(ch);
+                    }
+                }
+            }
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    let required: String = query.required.chars().collect();
+    (!required.is_empty()).then_some(required)
+}
+
+/// Mirror GNU `mac_font_create_preferred_family_for_attributes`
+/// (`src/macfont.m:3617-3700`): lay out `charset_string` via CoreText's
+/// default system cascade (no `kCTFontAttributeName`, optional
+/// `kCTLanguageAttributeName`) and return the resolved family name when every
+/// glyph run resolves to the same font (by PostScript name).
+pub(super) fn preferred_family_for_charset(
+    charset_string: &str,
+    languages: &[String],
+) -> Option<String> {
+    if charset_string.is_empty() {
+        return None;
+    }
+    let text = CFString::from_str(charset_string);
+    let attrs: CFRetained<CFDictionary<CFString, CFString>> =
+        if let Some(first_lang) = languages.first() {
+            let lang = CFString::from_str(first_lang);
+            // SAFETY: `kCTLanguageAttributeName` is a CoreText static CFString key.
+            let key: &CFString = unsafe { kCTLanguageAttributeName };
+            CFDictionary::from_slices(&[key], &[lang.as_ref()])
+        } else {
+            CFDictionary::from_slices(&[], &[])
+        };
+    // SAFETY: `None` selects CoreFoundation's default allocator; `text` and `attrs` are live.
+    let attr_str = unsafe { CFAttributedString::new(None, Some(&text), Some(attrs.as_opaque())) }?;
+    // SAFETY: `attr_str` is a live retained CFAttributedString.
+    let line = unsafe { CTLine::with_attributed_string(&attr_str) };
+    // SAFETY: `CTLineGetGlyphRuns` returns a CFArray of CTRun objects.
+    let runs = unsafe { CFRetained::cast_unchecked::<CFArray<CTRun>>(line.glyph_runs()) };
+    if runs.is_empty() {
+        return None;
+    }
+    let mut first_font: Option<CFRetained<CTFont>> = None;
+    let mut first_ps: Option<String> = None;
+    for index in 0..runs.len() {
+        let run = runs.get(index)?;
+        // SAFETY: `CTRunGetAttributes` returns a CFDictionary keyed by CFString.
+        let run_attrs = unsafe {
+            CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(run.attributes())
+        };
+        // SAFETY: `kCTFontAttributeName` is a CoreText static CFString key.
+        let font_val = run_attrs.get(unsafe { kCTFontAttributeName })?;
+        let font = font_val.downcast::<CTFont>().ok()?;
+        let ps = font_postscript_name(&font)?;
+        match &first_ps {
+            None => {
+                first_ps = Some(ps);
+                first_font = Some(font);
+            }
+            Some(expected) if expected == &ps => {}
+            Some(_) => return None,
+        }
+    }
+    first_font.and_then(|font| font_family_name(&font))
+}
+
+fn preferred_family_for_query(query: &CandidateQueryKey) -> Option<String> {
+    let charset_string = preferred_charset_string(query)?;
+    preferred_family_for_charset(&charset_string, &query.languages)
+}
+
+/// Mirror GNU `macfont_list` family ordering (`src/macfont.m:2347-2385`):
+/// move `preferred_family` (when present) to the front, followed by remaining
+/// families in `CTFontManagerCopyAvailableFontFamilyNames()` order, while
+/// preserving within-family face order via stable sort.
+pub(super) fn order_candidates_by_family_rank<T>(
+    items: &mut [T],
+    family_of: impl Fn(&T) -> &str,
+    available_families: &[String],
+    preferred_family: Option<&str>,
+) {
+    let rank_map: HashMap<&str, usize> = available_families
+        .iter()
+        .enumerate()
+        .map(|(index, family)| (family.as_str(), index))
+        .collect();
+    items.sort_by_key(|item| {
+        let family = family_of(item);
+        let is_not_preferred = preferred_family.is_none_or(|preferred| family != preferred);
+        let rank = rank_map.get(family).copied().unwrap_or(usize::MAX);
+        (is_not_preferred, rank)
+    });
+}
+
 fn fallback_fonts(family: &str, query: &CandidateQueryKey) -> Vec<CFRetained<CTFont>> {
+    let mut fonts = Vec::new();
+    // GNU `macfont_list` (`src/macfont.m:2353-2385, 3617-3700`) prioritizes
+    // CoreText's system-preferred family for the script/characters (e.g.,
+    // Geeza Pro for Arabic, Lucida Grande for Hebrew, Thonburi for Thai) ahead
+    // of the base face's fixed-pitch cascade (Menlo -> Courier New / Ayuthaya).
+    let preferred = preferred_family_for_query(query);
+    if let Some(ref pref_family) = preferred {
+        fonts.extend(family_fonts(pref_family));
+    }
+
     let name = CFString::from_str(family);
     // SAFETY: null is the documented identity matrix.
     let base = unsafe { CTFont::with_name(&name, 0.0, ptr::null()) };
     let required: String = query.required.chars().collect();
-    if required.is_empty() {
-        return cascade_fonts(family, &query.languages);
-    }
-
-    let required = CFString::from_str(&required);
-    let range = CFRange {
-        location: 0,
-        length: required.length(),
+    let extra = if required.is_empty() {
+        cascade_fonts(family, &query.languages)
+    } else {
+        let required = CFString::from_str(&required);
+        let range = CFRange {
+            location: 0,
+            length: required.length(),
+        };
+        let language = query
+            .languages
+            .first()
+            .map(|language| CFString::from_str(language));
+        // SAFETY: the range covers the complete live CFString, and the optional
+        // language is a retained UTS #35 identifier for the duration of the call.
+        vec![unsafe { base.for_string_with_language(&required, range, language.as_deref()) }]
     };
-    let language = query
-        .languages
-        .first()
-        .map(|language| CFString::from_str(language));
-    // SAFETY: the range covers the complete live CFString, and the optional
-    // language is a retained UTS #35 identifier for the duration of the call.
-    let fallback = unsafe { base.for_string_with_language(&required, range, language.as_deref()) };
-    vec![fallback]
+    for font in extra {
+        if preferred
+            .as_deref()
+            .is_some_and(|pref| font_family_name(&font).as_deref() == Some(pref))
+        {
+            continue;
+        }
+        fonts.push(font);
+    }
+    fonts
 }
 
 fn font_supports_query_languages(font: &CTFont, query: &CandidateQueryKey) -> bool {

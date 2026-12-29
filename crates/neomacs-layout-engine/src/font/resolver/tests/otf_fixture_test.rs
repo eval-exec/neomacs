@@ -195,6 +195,62 @@ fn otf_script_only_uses_gnu_script_representative_chars() {
 }
 
 #[test]
+fn list_fonts_script_filters_by_representative_chars() {
+    use neovm_core::emacs_core::fontset::{ScriptRepresentativeChars, StoredFontScript};
+
+    let (dejavu, noto, catalog) = fixture_files();
+    let service = catalog.metrics_service();
+    let dejavu_name = dejavu.to_string_lossy();
+    let noto_name = noto.to_string_lossy();
+
+    // List-valued `script-representative-chars` (`arabic = (#x628 #x6C1)`):
+    // DejaVu Sans covers U+0628 but lacks U+06C1, so it must be excluded.
+    let arab_all = FontEntityQuery::new(None).with_script(StoredFontScript {
+        name: intern("arabic"),
+        representative: ScriptRepresentativeChars::All(vec![0x0628, 0x06C1]),
+    });
+    let listed_all = listed_files(&service, &arab_all);
+    assert!(
+        !listed_all.iter().any(|file| file == dejavu_name.as_ref()),
+        ":script arabic must exclude DejaVu Sans: {listed_all:?}"
+    );
+    assert!(
+        listed_all.iter().any(|file| file == noto_name.as_ref()),
+        ":script arabic must include Noto Sans Arabic: {listed_all:?}"
+    );
+
+    // Vector-valued `script-representative-chars` (`Any([U+06C1, U+10FFFF])`):
+    // requires at least one character, still excluding DejaVu Sans and keeping Noto.
+    let arab_any = FontEntityQuery::new(None).with_script(StoredFontScript {
+        name: intern("arabic"),
+        representative: ScriptRepresentativeChars::Any(vec![0x06C1, 0x10FFFF]),
+    });
+    let listed_any = listed_files(&service, &arab_any);
+    assert!(!listed_any.iter().any(|file| file == dejavu_name.as_ref()));
+    assert!(listed_any.iter().any(|file| file == noto_name.as_ref()));
+
+    // `OpenBySpec` and `DriverMatch` must also reject native driver matches
+    // that cover none of a vector-valued `:script`'s representative chars.
+    for selection in [
+        neovm_core::emacs_core::eval::FontSpecSelection::OpenBySpec,
+        neovm_core::emacs_core::eval::FontSpecSelection::DriverMatch,
+    ] {
+        for missing_any in [vec![0x10FFFF], Vec::new()] {
+            let unmatchable = FontEntityQuery::new(None)
+                .with_selection(selection)
+                .with_script(StoredFontScript {
+                    name: intern("symbol"),
+                    representative: ScriptRepresentativeChars::Any(missing_any),
+                });
+            assert!(
+                resolved_file(&service, &unmatchable).is_none(),
+                "{selection:?} must not bypass vector :script any_of_chars on native driver match"
+            );
+        }
+    }
+}
+
+#[test]
 fn captured_character_policy_adds_the_otf_representative_charset() {
     let spec = StoredFontSpec {
         size: None,

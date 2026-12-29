@@ -60,6 +60,8 @@ pub struct FontEntityQuery {
     selection_size: Option<FontSelectionSize>,
     /// GNU `:otf`: enumerated entities must satisfy this OpenType requirement.
     otf: Option<StoredOtfSpec>,
+    /// GNU `:script`: enumerated entities must cover these `script-representative-chars`.
+    script: Option<neovm_core::emacs_core::fontset::StoredFontScript>,
 }
 
 impl FontEntityQuery {
@@ -97,6 +99,14 @@ impl FontEntityQuery {
 
     pub fn with_otf(mut self, otf: StoredOtfSpec) -> Self {
         self.otf = Some(otf);
+        self
+    }
+
+    pub fn with_script(
+        mut self,
+        script: neovm_core::emacs_core::fontset::StoredFontScript,
+    ) -> Self {
+        self.script = Some(script);
         self
     }
 
@@ -795,12 +805,18 @@ impl FontResolver {
             width: query.width,
             otf: None,
             definition: None,
-            ascii_match: Default::default(),
+            ascii_match: neovm_core::emacs_core::fontset::StoredFontMatchProps {
+                script: query.script.clone(),
+                ..Default::default()
+            },
         };
         let constraints = GnuFontPolicy::constraints_for_entity(&spec);
         let representative = constraints.representative_char();
         let mut charset_ranges = constraints.coverage().ranges().to_vec();
-        if let Some(otf) = query.otf.as_ref() {
+        if charset_ranges.is_empty()
+            && constraints.any_of_chars().is_none()
+            && let Some(otf) = query.otf.as_ref()
+        {
             charset_ranges.extend(otf_representative_ranges(otf, query.registry.as_deref()));
         }
         let languages: Vec<String> = constraints
@@ -850,7 +866,15 @@ impl FontResolver {
                 } else {
                     classified.into_iter().next()?
                 };
-                self.backend.finalize_match(selected.matched)
+                let finalized = self.backend.finalize_match(selected.matched)?;
+                if let Some(any_of) = preferences.any_of_chars.as_deref()
+                    && !any_of.iter().any(|&cp| {
+                        char::from_u32(cp).is_some_and(|ch| self.opened_font_covers(&finalized, ch))
+                    })
+                {
+                    return None;
+                }
+                Some(finalized)
             }
             crate::font_backend::FontDriverMatch::Enumerated(candidates) => self
                 .select_entity_candidates(
