@@ -66,7 +66,7 @@ Test DirectWrite native font replay|windows-only; msvc-staging dispatches build-
 Test Windows w32 and readonly-delete rows|windows-only; msvc-staging dispatches build-gate.yml, which runs this step
 Test Windows serial error shapes|windows-only; msvc-staging dispatches build-gate.yml, which runs this step
 Test CoreText Thin-only font matching|macOS-only; this host has no CoreText
-cargo check opt-in macOS GUI test features|macOS-only; macos-gui-driver-tests only compiles on macOS
+cargo check opt-in macOS GUI test features|macOS-only; local-host-tests macOS modules only compile on macOS
 EOF
 }
 
@@ -345,7 +345,7 @@ step_opt_in() {
     cargo check -p neomacs-layout-engine --tests --features perf-probes
     cargo check -p neomacs-tui-tests --tests --features doom-repro
     cargo check -p neomacs-cli-tests --tests --features release-pdump-tests
-    cargo check -p neomacs-gui-tests --tests --features hardware-gpu-tests,macos-gui-driver-tests,native-resource-font-tests,gui-test-control
+    cargo check -p neomacs-gui-tests --tests --features local-host-tests,gui-test-control
     cargo check --manifest-path crates/neovm-core/tests/host-service-transport/Cargo.toml --locked --all-targets
     cargo check --manifest-path crates/neovm-core/tests/host-wake-transport/Cargo.toml --locked --all-targets
     cargo check --manifest-path crates/neovm-core/tests/intern-shared-models/Cargo.toml --locked --all-targets

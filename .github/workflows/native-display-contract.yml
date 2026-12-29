@@ -165,7 +165,7 @@ jobs:
           NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
           NEOMACS_GUI_RESOURCE_FAMILY: Menlo
           NEOMACS_GUI_RESOURCE_FONT: Menlo-13
-        run: cargo nextest run --locked -p neomacs-gui-tests --features native-resource-font-tests --test native_display --test-threads num-cpus --no-fail-fast
+        run: cargo nextest run --locked -p neomacs-gui-tests --features local-host-tests --test native_display --test-threads num-cpus --no-fail-fast
       - name: Native GUI startup, font, resize, rich scrolling and Windows focus
         if: runner.os == 'Windows'
         # frame_focus_windows.rs posts WM_SETFOCUS/WM_KILLFOCUS and key
@@ -175,7 +175,7 @@ jobs:
           NEOMACS_BIN: ${{ github.workspace }}\target\release-fast\neomacs.exe
           NEOMACS_GUI_RESOURCE_FAMILY: Consolas
           NEOMACS_GUI_RESOURCE_FONT: Consolas-16
-        run: cargo nextest run --locked -p neomacs-gui-tests --features native-resource-font-tests --test native_display --test-threads num-cpus --no-fail-fast
+        run: cargo nextest run --locked -p neomacs-gui-tests --features local-host-tests --test native_display --test-threads num-cpus --no-fail-fast
       - name: Upload native evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -22,15 +22,12 @@ native-video-validation = ["dep:neomacs-video"]
 # Enable tests that drive native macOS NSMenu/NSToolbar via the opt-in
 # `gui-test-control` feature built into the target `neomacs` binary.
 gui-test-control = []
-# Calibrated 120 Hz latency gates and GPU-only Wayland presentation rows that
-# require a hardware GPU/EGL adapter or calibrated benchmark host.
-hardware-gpu-tests = []
-# macOS native menu tests that drive the desktop via the external
-# Accessibility-privileged `NeomacsGuiDriver.app` helper (unavailable on hosted CI).
-macos-gui-driver-tests = []
-# Tests that assert against host-global OS font resource defaults (`defaults write`
-# on macOS / `HKCU\SOFTWARE\GNU\Emacs` on Windows), enabled by `native-display-contract.yml`.
-native-resource-font-tests = []
+# Tests that require non-default host hardware or global OS setup unavailable
+# on standard hosted CI runners:
+# - Linux hardware GPU/EGL & calibrated 120 Hz latency rows (`scroll120-cohort.yml`),
+# - macOS Accessibility-privileged `NeomacsGuiDriver.app` (`macos_native_menus`),
+# - Host-global OS font preference mutation (`native-display-contract.yml`).
+local-host-tests = []
 
 [[test]]
 name = "gui"

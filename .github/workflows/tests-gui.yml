@@ -83,7 +83,7 @@ jobs:
         uses: ./.github/actions/setup-font-fixtures
 
       # Single parallel pass over the GUI test archive.  Hardware GPU / 120 Hz
-      # latency tests live behind `--features hardware-gpu-tests` so default
+      # latency tests live behind `--features local-host-tests` so default
       # package runs need no test-name exclusions.
       - name: Run real GUI tests
         if: ${{ !cancelled() }}

@@ -86,7 +86,7 @@ jobs:
       - name: Archive GUI target
         run: >-
           cargo nextest archive --locked --cargo-profile release-fast
-          -p neomacs-gui-tests --features hardware-gpu-tests --test gui
+          -p neomacs-gui-tests --features local-host-tests --test gui
           --archive-file scroll120-gui.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
