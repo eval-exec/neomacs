@@ -58,6 +58,16 @@ pub enum FunctionSourceIdentity {
     ByteCode(u64),
 }
 
+/// GNU `print_vectorlike_unreadable` (`src/print.c:1969-2006`) prints a
+/// thread/mutex/condvar's Lisp string name when present, otherwise its hex
+/// heap object address.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub enum ThreadingHandlePrintLabel<'a> {
+    Named(&'a LispString),
+    Address(usize),
+}
+
 pub mod buffer_vocab;
 pub(crate) mod bytecode_semantics;
 pub(crate) mod hook_publication;
@@ -4022,6 +4032,80 @@ impl TaggedValue {
                 VecLikeType::Mutex => Some((*(header as *const MutexObj)).payload.id.native_key()),
                 VecLikeType::CondVar => {
                     Some((*(header as *const CondVarObj)).payload.id.native_key())
+                }
+                VecLikeType::Vector
+                | VecLikeType::Bignum
+                | VecLikeType::Marker
+                | VecLikeType::Overlay
+                | VecLikeType::Finalizer
+                | VecLikeType::SymbolWithPos
+                | VecLikeType::UserPtr
+                | VecLikeType::Process
+                | VecLikeType::Frame
+                | VecLikeType::Window
+                | VecLikeType::BoolVector
+                | VecLikeType::Buffer
+                | VecLikeType::HashTable
+                | VecLikeType::Obarray
+                | VecLikeType::Terminal
+                | VecLikeType::WindowConfiguration
+                | VecLikeType::TsNode
+                | VecLikeType::Subr
+                | VecLikeType::Xwidget
+                | VecLikeType::XwidgetView
+                | VecLikeType::ModuleFunction
+                | VecLikeType::Sqlite
+                | VecLikeType::Lambda
+                | VecLikeType::CharTable
+                | VecLikeType::SubCharTable
+                | VecLikeType::Record
+                | VecLikeType::Font
+                | VecLikeType::Macro
+                | VecLikeType::ByteCode
+                | VecLikeType::Timer
+                | VecLikeType::SurfaceHandle
+                | VecLikeType::VideoHandle => None,
+            }
+        }
+    }
+
+    /// GNU `print_vectorlike_unreadable` (`src/print.c:1969-2006`) prints a
+    /// thread/mutex/condvar's Lisp string name when set, otherwise its hex
+    /// heap pointer (`%p`).
+    #[doc(hidden)]
+    pub fn threading_handle_print_label(&self) -> Option<ThreadingHandlePrintLabel<'_>> {
+        use crate::tagged::header::{CondVarObj, MutexObj, ThreadObj};
+        let header = self.as_veclike_ptr()?;
+        // SAFETY: `self` keeps the observed vectorlike header live for the
+        // duration of this borrow, and each exhaustive tag arm reads only the
+        // matching concrete object's immutable name slot or address.
+        unsafe {
+            match (*header).type_tag {
+                VecLikeType::Thread => {
+                    let name = (*(header as *const ThreadObj))
+                        .payload
+                        .children
+                        .name
+                        .stored();
+                    if let Some(str_ptr) = name.as_string_ptr() {
+                        Some(ThreadingHandlePrintLabel::Named(&(*str_ptr).data))
+                    } else {
+                        Some(ThreadingHandlePrintLabel::Address(header as usize))
+                    }
+                }
+                VecLikeType::Mutex => {
+                    if let Some(ls) = (*(header as *const MutexObj)).payload.name.as_ref() {
+                        Some(ThreadingHandlePrintLabel::Named(ls))
+                    } else {
+                        Some(ThreadingHandlePrintLabel::Address(header as usize))
+                    }
+                }
+                VecLikeType::CondVar => {
+                    if let Some(ls) = (*(header as *const CondVarObj)).payload.name.as_ref() {
+                        Some(ThreadingHandlePrintLabel::Named(ls))
+                    } else {
+                        Some(ThreadingHandlePrintLabel::Address(header as usize))
+                    }
                 }
                 VecLikeType::Vector
                 | VecLikeType::Bignum

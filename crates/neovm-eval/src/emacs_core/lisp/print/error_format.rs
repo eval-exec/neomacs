@@ -116,17 +116,12 @@ pub fn format_opaque_handle_in_state(
             let id = value.as_window_id()?;
             Some(format_window_handle_in_state(buffers, frames, WindowId(id)))
         }
-        ValueKind::Veclike(VecLikeType::Thread) => {
-            let id = threads.thread_id_from_handle(value)?;
-            Some(format!("#<thread {id}>"))
-        }
-        ValueKind::Veclike(VecLikeType::Mutex) => {
-            let id = threads.mutex_id_from_handle(value)?;
-            Some(format!("#<mutex {}>", id.native_key()))
-        }
-        ValueKind::Veclike(VecLikeType::CondVar) => {
-            let id = threads.condition_variable_id_from_handle(value)?;
-            Some(format!("#<condvar {}>", id.native_key()))
+        // `Thread`, `Mutex`, and `CondVar` handles carry their own name/address
+        // on the heap object and print via `write_value_stateful_inner` so raw
+        // unibyte bytes in names preserve GNU's `print_string` encoding rules.
+        ValueKind::Veclike(VecLikeType::Thread | VecLikeType::Mutex | VecLikeType::CondVar) => {
+            let _ = threads;
+            None
         }
         ValueKind::Veclike(VecLikeType::Buffer) => {
             let buf_id = value.as_buffer_id()?;
@@ -409,7 +404,7 @@ pub fn format_value_bytes_in_state_with_options(
 /// canonical stateful byte printer.
 #[doc(hidden)]
 pub(crate) fn format_value_bytes_in_state_with_options_indexed(
-    _obarray: &neovm_value::symbol::Obarray,
+    obarray: &neovm_value::symbol::Obarray,
     buffers: &neovm_edit::buffer::BufferManager,
     frames: &crate::emacs_core::eval::data::window_state::FrameManager,
     threads: &crate::emacs_core::threads::ThreadManager,
@@ -419,7 +414,7 @@ pub(crate) fn format_value_bytes_in_state_with_options_indexed(
 ) -> Vec<u8> {
     super::print_value_stateful_bytes_with_env(
         value,
-        super::StandalonePrintEnv::new(buffers, frames, threads),
+        super::StandalonePrintEnv::new(obarray, buffers, frames, threads),
         options,
         number_index,
     )

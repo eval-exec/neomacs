@@ -936,7 +936,7 @@ buffer as BUFFER.
 No argument or nil as argument means do this for the current buffer.
 
 (fn &optional BUFFER)"#),
-    (r#"buffer-file-name"#, r#"Return name of file BUFFER is visiting, or nil if none.
+    (r#"buffer-file-name"#, r#"Return absolute name of file BUFFER is visiting, or nil if none.
 No argument or nil as argument means use the current buffer.
 
 (fn &optional BUFFER)"#),
@@ -3784,8 +3784,7 @@ A file name is handled if one of the regular expressions in
 If OPERATION equals `inhibit-file-name-operation', then ignore
 any handlers that are members of `inhibit-file-name-handlers',
 but still do run any other handlers.  This lets handlers
-#[doc(hidden)]
-pub use the standard functions without calling themselves recursively.
+use the standard functions without calling themselves recursively.
 
 (fn FILENAME OPERATION)"#),
     (r#"find-font"#, r#"Return a font-entity matching with FONT-SPEC on the current frame.
@@ -4338,7 +4337,7 @@ By default, the format is evaluated for the currently selected window.
 Optional second arg FACE specifies the face property to put on all
 characters for which no face is specified.  The value nil means the
 default face.  The value t means whatever face the window's mode line
-currently uses (either `mode-line' or `mode-line-inactive',
+currently uses (either `mode-line-active' or `mode-line-inactive',
 depending on whether the window is the selected window or not).
 An integer value means the value string has no text
 properties.
@@ -6154,8 +6153,7 @@ The "call" to `interactive' is actually a declaration rather than a
 
 Usually the argument of `interactive' is a string containing a code
  letter followed optionally by a prompt.  (Some code letters do not
- #[doc(hidden)]
- pub use I/O to get the argument and do not use prompts.)  To pass several
+ use I/O to get the argument and do not use prompts.)  To pass several
  arguments to the command, concatenate the individual strings,
  separating them by newline characters.
 
@@ -8025,7 +8023,7 @@ before it was killed.
 (fn OBJECT)"#),
     (r#"match-beginning"#, r#"Return position of start of text matched by last search.
 SUBEXP, a number, specifies the parenthesized subexpression in the last
-  regexp for which to return the start position.
+  regexp for which to return the end position.
 Value is nil if SUBEXPth subexpression didn't match, or there were fewer
   than SUBEXP subexpressions.
 SUBEXP zero means the entire text matched by the whole regexp or whole
@@ -8075,7 +8073,7 @@ Return value is undefined if the last search failed.
 (fn N)"#),
     (r#"match-end"#, r#"Return position of end of text matched by last search.
 SUBEXP, a number, specifies the parenthesized subexpression in the last
-  regexp for which to return the start position.
+  regexp for which to return the end position.
 Value is nil if SUBEXPth subexpression didn't match, or there were fewer
   than SUBEXP subexpressions.
 SUBEXP zero means the entire text matched by the whole regexp or whole
@@ -8754,8 +8752,7 @@ windows, eventually ending up back at the window you started with.
 (fn &optional WINDOW MINIBUF ALL-FRAMES)"#),
     (r#"ngettext"#, r#"Return the translation of MSGID (plural MSGID-PLURAL) depending on N.
 MSGID is the singular form of the string to be converted;
-#[doc(hidden)]
-pub use it as the key for the search in the translation catalog.
+use it as the key for the search in the translation catalog.
 MSGID-PLURAL is the plural form.  Use N to select the proper translation.
 If no message catalog is found, MSGID is returned if N is equal to 1,
 otherwise MSGID-PLURAL.
@@ -9579,8 +9576,7 @@ Anything else means consider all windows on WINDOW's frame and no
 others.
 
 If you use consistent values for MINIBUF and ALL-FRAMES, you can
-#[doc(hidden)]
-pub use `previous-window' to iterate through the entire cycle of
+use `previous-window' to iterate through the entire cycle of
 acceptable windows, eventually ending up back at the window you
 started with.  `next-window' traverses the same cycle, in the
 reverse order.
@@ -10900,8 +10896,7 @@ The old restrictions settings are restored even in case of abnormal exit
 The value returned is the value of the last form in BODY.
 
 Note: if you are using both `save-excursion' and `save-restriction',
-#[doc(hidden)]
-pub use `save-excursion' outermost:
+use `save-excursion' outermost:
     (save-excursion (save-restriction ...))
 
 (fn &rest BODY)"#),
@@ -15240,6 +15235,10 @@ WINDOW must be a live window and defaults to the selected one.
 The return value is a list of elements (BUFFER WINDOW-START POS),
 where BUFFER is a buffer, WINDOW-START is the start position of the
 window for that buffer, and POS is a window-specific point value.
+
+In rare ocasions BUFFER may have been already killed.  It's therefore
+advisable to always check the return value for the occurrence of dead
+buffers before using it.
 
 (fn &optional WINDOW)"#),
     (r#"window-prev-sibling"#, r#"Return the previous sibling window of window WINDOW.

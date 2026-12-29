@@ -241,7 +241,7 @@ pub fn init_standard_errors(obarray: &mut Obarray) {
 
     // --- Direct children of `error` ---
 
-    register_simple(obarray, "user-error", "User error", &["error"]);
+    register_simple(obarray, "user-error", "", &["error"]);
     // GNU src/thread.c `syms_of_threads`.
     register_simple(
         obarray,
@@ -316,6 +316,14 @@ pub fn init_standard_errors(obarray: &mut Obarray) {
     register_simple(obarray, "no-catch", "No catch for tag", &["error"]);
     register_simple(obarray, "scan-error", "Scan error", &["error"]);
     register_simple(obarray, "search-failed", "Search failed", &["error"]);
+    // GNU src/search.c:3444-3446 (`syms_of_search`): exact condition order is
+    // `(user-search-failed user-error search-failed error)`.
+    put_error_properties(
+        obarray,
+        "user-search-failed",
+        "Search failed",
+        vec!["user-search-failed", "user-error", "search-failed", "error"],
+    );
     register_simple(
         obarray,
         "malformed-keyword-arg-list",
@@ -351,16 +359,19 @@ pub fn init_standard_errors(obarray: &mut Obarray) {
         "Text is read-only",
         &["buffer-read-only"],
     );
+    // GNU src/data.c:4132-4140: raw `error-message` strings use ASCII
+    // apostrophes; `print_error_message` / `error-message-string` applies
+    // `text-quoting-style` at display time.
     register_simple(
         obarray,
         "void-function",
-        "Symbol\u{2019}s function definition is void",
+        "Symbol's function definition is void",
         &["error"],
     );
     register_simple(
         obarray,
         "void-variable",
-        "Symbol\u{2019}s value as variable is void",
+        "Symbol's value as variable is void",
         &["error"],
     );
     register_simple(
@@ -381,21 +392,30 @@ pub fn init_standard_errors(obarray: &mut Obarray) {
         "Assertion failed",
         &["error"],
     );
-    // GNU fns.c — type-mismatch is signaled by value< for incompatible types.
-    register_simple(obarray, "type-mismatch", "Type mismatch", &["error"]);
+    // GNU src/data.c:4130 — type-mismatch is signaled by value< for incompatible types.
+    register_simple(obarray, "type-mismatch", "Types do not match", &["error"]);
+    // GNU src/xfns.c:10322-10325 / src/w32fns.c:11619-11622.
+    register_simple(obarray, "undefined-color", "Undefined color", &["error"]);
     register_simple(
         obarray,
         "recursion-error",
         "Excessive recursive calling error",
         &["error"],
     );
+    // GNU src/data.c:4192-4193 (obsolete since 29.1, kept for compatibility).
+    register_simple(
+        obarray,
+        "excessive-variable-binding",
+        "Variable binding depth exceeds max-specpdl-size",
+        &["recursion-error"],
+    );
 
-    // --- arith-error family ---
+    // --- arith-error family (GNU src/data.c:4166-4182) ---
     register_simple(obarray, "arith-error", "Arithmetic error", &["error"]);
     register_simple(
         obarray,
-        "overflow-error",
-        "Arithmetic overflow error",
+        "domain-error",
+        "Arithmetic domain error",
         &["arith-error"],
     );
     register_simple(
@@ -406,15 +426,21 @@ pub fn init_standard_errors(obarray: &mut Obarray) {
     );
     register_simple(
         obarray,
-        "domain-error",
-        "Arithmetic domain error",
-        &["arith-error"],
+        "singularity-error",
+        "Arithmetic singularity error",
+        &["domain-error"],
+    );
+    register_simple(
+        obarray,
+        "overflow-error",
+        "Arithmetic overflow error",
+        &["range-error"],
     );
     register_simple(
         obarray,
         "underflow-error",
         "Arithmetic underflow error",
-        &["arith-error"],
+        &["range-error"],
     );
 
     // --- file-error family ---

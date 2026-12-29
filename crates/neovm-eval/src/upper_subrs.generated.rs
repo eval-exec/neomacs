@@ -3113,7 +3113,7 @@ fn upper_subr_0749() -> SubrSpec {
 
 #[cfg(neomacs_have_dbus)]
 fn upper_subr_0750() -> SubrSpec {
-    SubrSpec::variadic("dbus-message-internal", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::dbus-message-internal"), 3)
+    SubrSpec::variadic("dbus-message-internal", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::dbus-message-internal"), 4)
 }
 
 #[cfg(neomacs_have_dbus)]
@@ -4184,7 +4184,7 @@ static UPPER_SUBRS: &[(&str, u16, Option<u16>, fn() -> SubrSpec)] = &[
     #[cfg(neomacs_have_dbus)]
     ("dbus-get-unique-name", 1, Some(1), upper_subr_0749),
     #[cfg(neomacs_have_dbus)]
-    ("dbus-message-internal", 3, None, upper_subr_0750),
+    ("dbus-message-internal", 4, None, upper_subr_0750),
     #[cfg(neomacs_have_dbus)]
     ("dbus--fd-open", 1, Some(1), upper_subr_0751),
     #[cfg(neomacs_have_dbus)]

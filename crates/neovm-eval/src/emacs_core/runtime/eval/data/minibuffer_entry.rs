@@ -1173,11 +1173,15 @@ fn gnu_compare_strings(a: &[u32], b: &[u32], len: usize, ignore_case: bool) -> S
 }
 
 fn is_global_obarray_proxy_in_state(vars: VariableView<'_>, value: &Value) -> bool {
-    vars.value_without_buffer(
+    // Identify the global obarray proxy via the permanent `neovm--obarray-object`
+    // binding (matching `symbols::is_global_obarray_proxy`), never the dynamic
+    // `obarray` variable, so `(let ((obarray (obarray-make))) ...)` routes to
+    // the custom obarray path.
+    vars.value_by_name_without_buffer(
         neovm_value::symbol::BufferlessAccess::ProcessOrFrameGlobal,
-        CompletionStateVariable::Obarray.symbol_id(),
+        "neovm--obarray-object",
     )
-    .is_some_and(|proxy| proxy == *value)
+    .is_some_and(|proxy| proxy.bits() == value.bits())
 }
 
 fn completion_candidates_from_global_obarray_in_state(
@@ -1206,7 +1210,7 @@ pub(crate) fn completion_candidates_from_collection_in_state(
         ValueKind::Veclike(VecLikeType::HashTable) => {
             Some(completion_candidates_from_hash_table(*collection))
         }
-        ValueKind::Veclike(VecLikeType::Vector)
+        ValueKind::Veclike(VecLikeType::Obarray)
             if is_global_obarray_proxy_in_state(vars, collection) =>
         {
             Some(completion_candidates_from_global_obarray_in_state(
@@ -1649,7 +1653,7 @@ fn probe_obarray_completion(
     let obarray = vars.obarray();
     use crate::emacs_core::builtins::symbols as sym;
     let found = match collection.kind() {
-        ValueKind::Veclike(VecLikeType::Vector)
+        ValueKind::Veclike(VecLikeType::Obarray)
             if is_global_obarray_proxy_in_state(vars, &collection) =>
         {
             obarray

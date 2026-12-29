@@ -27,11 +27,11 @@ pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
     obarray.define_int_variable("undo-limit", 160000);
     obarray.define_int_variable("undo-strong-limit", 240000);
 
-    // `undo-outer-limit' (src/undo.c:459-474) defaults to 24000000, but
-    // `--batch' replaces it with nil before anything runs
-    // (src/emacs.c:1700-1707).  A bare Context is a batch evaluator, so nil is
-    // the default here and the binary raises it for interactive sessions.
-    obarray.seed_value("undo-outer-limit", Value::NIL);
+    // GNU `syms_of_undo` (`src/undo.c:459-474`) initializes `undo-outer-limit`
+    // to 24000000 so `cus-start.el` records `(24000000)` as its `standard-value`
+    // during `loadup.el`; `--batch` (`noninteractive`) clears it to nil at
+    // runtime (`src/emacs.c:1700-1707`).
+    obarray.seed_value("undo-outer-limit", Value::fixnum(24_000_000));
     obarray.make_special("undo-outer-limit");
     // `undo-outer-limit-function' (src/undo.c:476-485); lisp/simple.el sets it
     // to `undo-outer-limit-truncate' once that file is loaded.
@@ -233,7 +233,7 @@ pub fn builtin_undo_boundary<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     args: &[Value],
 ) -> EvalResult {
-    expect_args("undo-boundary", &args, 0)?;
+    expect_args("undo-boundary", args, 0)?;
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Err(signal("error", vec![Value::string("No current buffer")]));
     };
@@ -270,8 +270,8 @@ pub fn set_last_boundary_cause_explicit<H: crate::emacs_core::edit_host::EditHos
     static UNDO_AUTO_LAST_BOUNDARY_CAUSE: WellKnown = WellKnown::UndoAutoLastBoundaryCause;
     static EXPLICIT: WellKnown = WellKnown::Explicit;
     host.set_variable(
-        Value::symbol(&UNDO_AUTO_LAST_BOUNDARY_CAUSE),
-        Value::symbol(&EXPLICIT),
+        Value::from_sym_id(UNDO_AUTO_LAST_BOUNDARY_CAUSE.id()),
+        Value::from_sym_id(EXPLICIT.id()),
     )?;
     Ok(())
 }

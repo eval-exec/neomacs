@@ -4843,10 +4843,12 @@ crate::emacs_core::subr::define_subrs! {
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-mouse-absolute-pixel-position", builtin_neomacs_mouse_absolute_pixel_position, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-set-mouse-absolute-pixel-position", builtin_neomacs_set_mouse_absolute_pixel_position, 0)),
     crate::emacs_core::subr::world_subr!(SubrSpec::variadic("neomacs-core-backend", |_ctx, args| builtin_neomacs_core_backend(args), 0)),
+    // GNU `Fdebugger_trap` (`src/eval.c:3133`) has interactive spec `""`.
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed0("debugger-trap", |_ctx| {
         let args = [];
         builtin_debugger_trap(&args)
-    })),
+    }))
+    .interactive(crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec::String("")),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "frame-windows-min-size",
         |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| {

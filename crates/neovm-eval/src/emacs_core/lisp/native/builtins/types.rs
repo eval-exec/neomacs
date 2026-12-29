@@ -379,7 +379,15 @@ pub fn builtin_cl_type_of(args: &[Value]) -> EvalResult {
         ValueKind::Veclike(VecLikeType::TsNode) => "treesit-node",
         ValueKind::Veclike(VecLikeType::HashTable) => "hash-table",
         ValueKind::Veclike(VecLikeType::Obarray) => "obarray",
-        ValueKind::Subr(_) | ValueKind::Veclike(VecLikeType::Subr) => "primitive-function",
+        // GNU `Fcl_type_of` (`src/data.c:243-246`): unevalled special forms
+        // report `special-form`, callable subrs report `primitive-function`.
+        ValueKind::Subr(_) | ValueKind::Veclike(VecLikeType::Subr) => {
+            if super::subr_info::subr_is_callable_function_value(&args[0]) {
+                "primitive-function"
+            } else {
+                "special-form"
+            }
+        }
         ValueKind::Veclike(VecLikeType::Lambda) | ValueKind::Veclike(VecLikeType::Macro) => {
             "interpreted-function"
         }

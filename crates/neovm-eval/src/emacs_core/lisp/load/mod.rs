@@ -4701,6 +4701,16 @@ pub(crate) fn ensure_startup_compat_variables(
     project_root: &Path,
 ) {
     let etc_dir = lisp_directory_name_from_host_path(&project_root.join("etc"));
+    let charsets_dir_path = project_root.join("etc").join("charsets");
+    let charset_map_path = if charsets_dir_path.is_dir() {
+        Value::list(vec![Value::unibyte_string(
+            neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(
+                &charsets_dir_path,
+            ),
+        )])
+    } else {
+        Value::NIL
+    };
     let source_dir = lisp_directory_name_from_host_path(project_root);
     let temporary_file_directory = lisp_directory_name_from_host_path(&std::env::temp_dir());
     let path_separator = if cfg!(windows) { ";" } else { ":" };
@@ -4777,6 +4787,18 @@ pub(crate) fn ensure_startup_compat_variables(
         {
             eval.set_variable(name, value);
         }
+    }
+    // GNU `init_charset` (`src/charset.c:2303-2327`) populates
+    // `charset-map-path` before `loadup.el` so `cus-start.el` records a
+    // directory list in `(get 'charset-map-path 'standard-value)`.
+    // `construct.rs` seeds it as `nil` for bare Contexts, so fill it when nil.
+    if !charset_map_path.is_nil()
+        && eval
+            .obarray()
+            .canonical_value_by_name(CanonicalAccess::BOOTSTRAP, "charset-map-path")
+            .is_none_or(|v| v.is_nil())
+    {
+        eval.set_variable("charset-map-path", charset_map_path);
     }
     for name in [
         "data-directory",
@@ -6993,6 +7015,10 @@ pub fn apply_runtime_startup_state(eval: &mut super::eval::Context) -> Result<()
         .unwrap_or_else(|| eval.edit.buffers.create_buffer("*scratch*"));
     eval.set_current_buffer_unrecorded(scratch_id)
         .map_err(map_flow)?;
+    // GNU `src/emacs.c:1700-1707`: `--batch` (`noninteractive`) clears
+    // `undo-outer-limit` to nil at runtime while preserving `(24000000)` in
+    // `(get 'undo-outer-limit 'standard-value)`.
+    eval.set_variable("undo-outer-limit", Value::NIL);
     crate::emacs_core::eval::lifecycle::seed_batch_startup_frame(eval);
     // GNU's `init_display' (src/dispnew.c:7413-7422) is the first thing after
     // the pdump is loaded that touches the initial frame's faces:
@@ -7363,6 +7389,20 @@ pub fn bootstrap_evaluator_for_loadup(
             "doc-directory",
             Value::unibyte_string(lisp_directory_name_from_host_path(&etc_dir)),
         );
+        // GNU `init_charset` (`src/charset.c:2303-2327`) initializes
+        // `charset-map-path` before `loadup.el`, so `cus-start.el` captures a
+        // directory list in `(get 'charset-map-path 'standard-value)`.
+        let charsets_dir = etc_dir.join("charsets");
+        if charsets_dir.is_dir() {
+            eval.set_variable(
+                "charset-map-path",
+                Value::list(vec![Value::unibyte_string(
+                    neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(
+                        &charsets_dir,
+                    ),
+                )]),
+            );
+        }
         // source-directory: top-level source tree
         eval.set_variable(
             "source-directory",
