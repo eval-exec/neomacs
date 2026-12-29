@@ -295,6 +295,8 @@ fn oracle_call_process_and_make_process_encode_executable_paths() {
                                                                  :command (list "caf\u00e9-tool"))))
                                         (while (process-live-p proc)
                                           (accept-process-output proc 0.1))
+                                        ;; The process can be gone before its output is read.
+                                        (while (accept-process-output proc 0.1))
                                         (prog1 (with-current-buffer buf (buffer-string))
                                           (kill-buffer buf)))))
                        (list disk abs-out path-out async-out)))
@@ -331,6 +333,8 @@ fn oracle_call_process_and_make_process_encode_executable_paths_iso_8859_1() {
                                                                :command (list "caf\u00e9-tool"))))
                                       (while (process-live-p proc)
                                         (accept-process-output proc 0.1))
+                                      ;; The process can be gone before its output is read.
+                                      (while (accept-process-output proc 0.1))
                                       (prog1 (with-current-buffer buf (buffer-string))
                                         (kill-buffer buf)))))
                      (list (mapcar #'string-bytes disk) abs-out path-out async-out)))
