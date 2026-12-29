@@ -2530,6 +2530,12 @@ fn reconcile_gui_frame_host_parent(
                 } else {
                     eval.remove_native_tool_bar_frame(fid.0);
                     eval.frame_host(FrameHostRequest::Destroy { frame: fid.0 })?;
+                    // They described the window that is gone. A new window
+                    // reports its insets only when it has some.
+                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                        frame.native_frame_insets =
+                            neovm_value::display_vocab::NativeFrameInsets::ZERO;
+                    }
                 }
                 let still_owns_transition = match eval.frame_manager_mut().get_mut(fid) {
                     Some(frame)
