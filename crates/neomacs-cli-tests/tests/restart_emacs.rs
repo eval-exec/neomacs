@@ -1,5 +1,4 @@
 #![cfg(feature = "release-pdump-tests")]
-#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 //! End-to-end tests for `(kill-emacs _ RESTART)` / `restart-emacs` (#1548).
 //!
@@ -169,7 +168,10 @@ fn batch_kill_emacs_restart_signals_gnu_error_before_hook_when_executable_missin
     let binary = neomacs_binary(&root);
     let scratch = tempfile::tempdir().expect("create tempdir");
     let copy_path = scratch.path().join("ephemeral-neomacs");
-    if std::fs::hard_link(&binary, &copy_path).is_err() {
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+    let linked = std::fs::hard_link(&binary, &copy_path);
+    if linked.is_err() {
+        #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
         std::fs::copy(&binary, &copy_path).expect("copy neomacs binary into scratch");
     }
 
