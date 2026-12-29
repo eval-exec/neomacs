@@ -2471,6 +2471,71 @@ fn apply_frame_param_redisplay_effect(
     }
 }
 
+/// GNU `store_frame_param` (`src/frame.c:3939-3943`): a parent is a live frame
+/// on the terminal of its child.
+fn can_be_parent_frame(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    parent: Option<FrameId>,
+) -> bool {
+    let terminal = |id| {
+        eval.frame_manager()
+            .get(id)
+            .map(|frame| frame.terminal_id())
+    };
+    parent
+        .and_then(terminal)
+        .is_some_and(|parent_terminal| terminal(fid) == Some(parent_terminal))
+}
+
+/// Move a GUI frame's display to the place its new `parent-frame` gives it.
+///
+/// GNU keeps one native window and changes its parent
+/// (`ns_set_parent_frame`, `src/nsterm.m:1996`; `x_set_parent_frame`,
+/// `src/xterm.c`). Here only a top-level frame owns a native window, and a
+/// child frame is drawn inside its root's window. So the window is created or
+/// destroyed when the frame changes between the two.
+fn move_gui_frame_to_parent(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    old_parent: Option<FrameId>,
+    new_parent: Option<FrameId>,
+) -> Result<(), Flow> {
+    use neovm_eval::emacs_core::eval::frame_host::{FrameHostRequest, realize_request};
+    let grid = eval.resize_grid();
+    let Some((visible, position, request)) = eval.frame_manager().get(fid).and_then(|frame| {
+        frame.effective_window_system()?;
+        Some((
+            frame.visibility.is_visible(),
+            (frame.left_pos, frame.top_pos),
+            neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid),
+        ))
+    }) else {
+        return Ok(());
+    };
+    if old_parent.is_some() {
+        eval.frame_host(FrameHostRequest::RemoveChild { frame: fid.0 })?;
+    } else {
+        eval.remove_native_tool_bar_frame(fid.0);
+        eval.frame_host(FrameHostRequest::Destroy { frame: fid.0 })?;
+    }
+    if new_parent.is_none() {
+        eval.frame_host(realize_request(request, None))?;
+        if let (Ok(x), Ok(y)) = (i32::try_from(position.0), i32::try_from(position.1)) {
+            eval.frame_host(FrameHostRequest::Position { frame: fid.0, x, y })?;
+        }
+        sync_gui_frame_alpha(eval, fid)?;
+        sync_gui_frame_ns_chrome(eval, fid)?;
+    } else if visible {
+        eval.frame_host(FrameHostRequest::ShowChild { frame: fid.0 })?;
+    }
+    sync_gui_frame_focus_redirects(eval)?;
+    for frame in [Some(fid), old_parent, new_parent].into_iter().flatten() {
+        eval.set_frame_garbaged(frame);
+    }
+    Ok(())
+}
+
 #[doc(hidden)]
 pub fn builtin_modify_frame_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -3019,17 +3084,14 @@ fn modify_frame_parameters_rooted(
                                 }
                             }
                             FrameParamKey::Known(FrameParam::ParentFrame) => {
-                                let parent = if pair_cdr
-                                    .as_frame_id()
-                                    .map(|id| eval.frame_manager().get(FrameId(id)).is_some())
-                                    .unwrap_or(false)
-                                {
-                                    pair_cdr
-                                } else {
-                                    Value::NIL
-                                };
+                                let parent = pair_cdr;
                                 let parent_id = parent.as_frame_id().map(FrameId);
-                                // GNU `store_frame_param`, src/frame.c:3946.
+                                // GNU `store_frame_param`, src/frame.c:3930-3951.
+                                if parent.is_truthy() && !can_be_parent_frame(eval, fid, parent_id)
+                                {
+                                    return Err(eval
+                                        .signal_c_error("Invalid `parent-frame' frame parameter"));
+                                }
                                 if parent_id.is_some_and(|parent| {
                                     parent == fid
                                         || eval.frame_manager().frame_ancestor_p(fid, parent)
@@ -3040,12 +3102,17 @@ fn modify_frame_parameters_rooted(
                                 }
                                 let z_order = parent_id
                                     .map(|id| 1 + eval.frame_manager().max_child_z_order(id));
+                                let mut old_parent = Value::NIL;
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                    frame.parent_frame = parent;
+                                    old_parent = std::mem::replace(&mut frame.parent_frame, parent);
                                     if let Some(z_order) = z_order {
                                         frame.z_order = z_order;
                                     }
                                     frame.set_known_parameter(FrameParam::ParentFrame, parent);
+                                }
+                                let old_parent = old_parent.as_frame_id().map(FrameId);
+                                if old_parent != parent_id {
+                                    move_gui_frame_to_parent(eval, fid, old_parent, parent_id)?;
                                 }
                             }
                             FrameParamKey::Known(FrameParam::Visibility) => {

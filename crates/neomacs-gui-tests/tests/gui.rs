@@ -166,6 +166,8 @@ mod macos_make_frame_geometry_oracle;
 mod macos_move_frame_functions_oracle;
 #[path = "macos_ns_appearance_titlebar.rs"]
 mod macos_ns_appearance_titlebar;
+#[path = "macos_parent_frame_oracle.rs"]
+mod macos_parent_frame_oracle;
 #[path = "macos_raise_frame_oracle.rs"]
 mod macos_raise_frame_oracle;
 #[path = "macos_undecorated_oracle.rs"]

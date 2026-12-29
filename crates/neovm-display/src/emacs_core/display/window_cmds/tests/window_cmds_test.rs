@@ -4539,6 +4539,97 @@ fn delete_frame_makes_the_replacement_key_only_on_ns() {
     }
 }
 
+/// A child frame has no native window here, so changing `parent-frame` has to
+/// create or destroy one. GNU changes the parent of the window it has
+/// (`src/nsterm.m:1996`).
+#[test]
+fn parent_frame_change_creates_and_destroys_the_native_window() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let [root, other, moved] = ["root", "other", "moved"].map(|name| {
+        let id = ev.frame_manager_mut().create_frame(name, 800, 500, scratch);
+        let frame = ev.frame_manager_mut().get_mut(id).expect("gui frame");
+        frame.set_window_system(Some(Value::symbol("ns")));
+        id
+    });
+    ev.frame_manager_mut().select_frame(root);
+    let host = RecordingDisplayHost::new();
+    let destroyed = host.destroyed_gui_frames.clone();
+    let removed = host.removed_child_frames.clone();
+    let shown = host.shown_child_frames.clone();
+    let realized = host.realized.clone();
+    let positions = host.positions.clone();
+    ev.set_display_host(Box::new(host));
+    let mut set_parent = |parent: Value| {
+        crate::emacs_core::frame::builtin_modify_frame_parameters(
+            &mut ev,
+            &[
+                Value::make_frame(moved.0),
+                Value::list(vec![Value::cons(Value::symbol("parent-frame"), parent)]),
+            ],
+        )
+    };
+
+    set_parent(Value::make_frame(root.0)).expect("make a child frame");
+    assert_eq!(*destroyed.borrow(), vec![moved]);
+    assert_eq!(*shown.borrow(), vec![moved]);
+    assert!(removed.borrow().is_empty());
+
+    // The same parent again asks the host for nothing.
+    set_parent(Value::make_frame(root.0)).expect("keep the parent");
+    assert_eq!(shown.borrow().len(), 1);
+
+    set_parent(Value::make_frame(other.0)).expect("change the parent");
+    assert_eq!(*removed.borrow(), vec![moved]);
+    assert_eq!(*shown.borrow(), vec![moved, moved]);
+    assert!(realized.borrow().is_empty());
+
+    set_parent(Value::NIL).expect("make a top-level frame");
+    assert_eq!(*removed.borrow(), vec![moved, moved]);
+    let requested: Vec<_> = realized.borrow().iter().map(|r| r.frame_id).collect();
+    assert_eq!(requested, vec![moved]);
+    assert_eq!(*positions.borrow(), vec![(moved, 0, 0)]);
+    assert_eq!(destroyed.borrow().len(), 1);
+}
+
+/// GNU `store_frame_param` (`src/frame.c:3939-3943`).
+#[test]
+fn parent_frame_has_to_be_a_live_frame() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let [root, child, dead] = ["root", "child", "dead"]
+        .map(|name| ev.frame_manager_mut().create_frame(name, 800, 500, scratch));
+    ev.frame_manager_mut().select_frame(root);
+    let mut set_parent = |parent: Value| {
+        crate::emacs_core::frame::builtin_modify_frame_parameters(
+            &mut ev,
+            &[
+                Value::make_frame(child.0),
+                Value::list(vec![Value::cons(Value::symbol("parent-frame"), parent)]),
+            ],
+        )
+    };
+    set_parent(Value::make_frame(root.0)).expect("make a child frame");
+    set_parent(Value::symbol("x")).expect_err("a symbol is no frame");
+    let dead_value = Value::make_frame(dead.0);
+    crate::emacs_core::frame::builtin_delete_frame(&mut ev, &[dead_value]).expect("delete");
+    crate::emacs_core::frame::builtin_modify_frame_parameters(
+        &mut ev,
+        &[
+            Value::make_frame(child.0),
+            Value::list(vec![Value::cons(Value::symbol("parent-frame"), dead_value)]),
+        ],
+    )
+    .expect_err("a dead frame is no parent");
+    assert_eq!(
+        ev.frame_manager().frame_parent_id(child),
+        Some(root),
+        "a refused parent changes nothing"
+    );
+}
+
 #[test]
 fn delete_parent_frame_cascades_to_gui_child_overlays() {
     crate::test_utils::init_test_tracing();
