@@ -2889,30 +2889,62 @@ fn x_gui_display_queries_accept_nil_and_live_frames_when_x_is_active() {
         builtin_x_display_grayscale_p(&mut eval, &[frame]).unwrap(),
         Value::T
     );
-    assert_eq!(
-        builtin_x_display_color_cells(&mut eval, &[Value::NIL]).unwrap(),
-        Value::fixnum(16_777_216)
-    );
-    assert_eq!(
-        builtin_x_display_color_cells(&mut eval, &[frame]).unwrap(),
-        Value::fixnum(16_777_216)
-    );
-    assert_eq!(
-        builtin_x_display_planes(&mut eval, &[Value::NIL]).unwrap(),
-        Value::fixnum(24)
-    );
-    assert_eq!(
-        builtin_x_display_planes(&mut eval, &[frame]).unwrap(),
-        Value::fixnum(24)
-    );
-    assert_eq!(
-        builtin_x_display_visual_class(&mut eval, &[Value::NIL]).unwrap(),
-        Value::symbol("true-color")
-    );
-    assert_eq!(
-        builtin_x_display_visual_class(&mut eval, &[frame]).unwrap(),
-        Value::symbol("true-color")
-    );
+    #[cfg(windows)]
+    {
+        let caps = w32_server::query_active_color_caps();
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &[Value::NIL]).unwrap(),
+            Value::fixnum(caps.color_cells())
+        );
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &[frame]).unwrap(),
+            Value::fixnum(caps.color_cells())
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &[Value::NIL]).unwrap(),
+            Value::fixnum(caps.total_planes())
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &[frame]).unwrap(),
+            Value::fixnum(caps.total_planes())
+        );
+        let expected_visual = caps.visual_class().map_or(Value::NIL, Value::symbol);
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &[Value::NIL]).unwrap(),
+            expected_visual
+        );
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &[frame]).unwrap(),
+            expected_visual
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &[Value::NIL]).unwrap(),
+            Value::fixnum(16_777_216)
+        );
+        assert_eq!(
+            builtin_x_display_color_cells(&mut eval, &[frame]).unwrap(),
+            Value::fixnum(16_777_216)
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &[Value::NIL]).unwrap(),
+            Value::fixnum(24)
+        );
+        assert_eq!(
+            builtin_x_display_planes(&mut eval, &[frame]).unwrap(),
+            Value::fixnum(24)
+        );
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &[Value::NIL]).unwrap(),
+            Value::symbol("true-color")
+        );
+        assert_eq!(
+            builtin_x_display_visual_class(&mut eval, &[frame]).unwrap(),
+            Value::symbol("true-color")
+        );
+    }
 }
 
 #[test]

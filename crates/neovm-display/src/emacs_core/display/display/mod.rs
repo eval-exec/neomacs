@@ -4259,7 +4259,7 @@ mod w32_server {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(super) enum W32DisplayInfo {
         /// Active W32 GUI display carrying the screen DC's measured color
-        /// capabilities (`src/w32term.c:5599-5606`).
+        /// capabilities (`src/w32term.c:8056-8064`).
         ActiveGui(W32ColorCaps),
         /// Uninitialized static `one_w32_display_info` (`src/w32fns.c:394`)
         /// returned when `DISPLAY` is nil/omitted and no W32 GUI display is
@@ -4417,10 +4417,10 @@ mod w32_server {
     }
 
     /// Query the desktop screen DC's live color capabilities
-    /// (`src/w32term.c:5599-5606`), falling back to `ACTIVE_GUI_DEFAULT` if
+    /// (`src/w32term.c:8056-8064`), falling back to `ACTIVE_GUI_DEFAULT` if
     /// `GetDC(NULL)` fails.
     #[cfg(windows)]
-    fn query_active_color_caps() -> W32ColorCaps {
+    pub(super) fn query_active_color_caps() -> W32ColorCaps {
         let Some(dc) = ScreenDcGuard::acquire() else {
             return W32ColorCaps::ACTIVE_GUI_DEFAULT;
         };
