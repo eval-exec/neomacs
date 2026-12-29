@@ -25,7 +25,7 @@ use neovm_edit::emacs_core::edit_host::EditVariableRead;
 use neovm_edit::emacs_core::textprop::CharPropertyResolver;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::heap_types::{GnuStringCharPos, LispString, StringCharacterCountKind};
-use neovm_value::value::{Value, ValueKind, list_to_vec};
+use neovm_value::value::{Value, ValueKind};
 
 mod declared_string;
 pub(crate) mod forwarded_var;
@@ -255,6 +255,7 @@ impl SyntaxPurposeSymbol {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SyntaxStateVariable {
     CommentEndCanBeEscaped,
+    MultibyteSyntaxAsSymbol,
     ParseSexpIgnoreComments,
     ParseSexpLookupProperties,
 }
@@ -267,6 +268,9 @@ impl SyntaxStateVariable {
         // dynamic `let` binding. Never the buffer-blind `variables().value`.
         match self {
             Self::CommentEndCanBeEscaped => GnuForwardedVariable::CommentEndCanBeEscaped
+                .forwarded()
+                .is_truthy(ctx),
+            Self::MultibyteSyntaxAsSymbol => GnuForwardedVariable::MultibyteSyntaxAsSymbol
                 .forwarded()
                 .is_truthy(ctx),
             Self::ParseSexpIgnoreComments => GnuForwardedVariable::ParseSexpIgnoreComments
@@ -341,6 +345,7 @@ impl CommentEndEscapePolicy {
 #[doc(hidden)]
 pub struct SexpScanPolicy {
     ignore_comments: bool,
+    multibyte_syntax_as_symbol: bool,
     pub(crate) comment_end_escape: CommentEndEscapePolicy,
 }
 
@@ -349,8 +354,22 @@ impl SexpScanPolicy {
     pub fn for_context<H: TextHost>(ctx: &H) -> Self {
         Self {
             ignore_comments: SyntaxStateVariable::ParseSexpIgnoreComments.enabled(ctx),
+            multibyte_syntax_as_symbol: SyntaxStateVariable::MultibyteSyntaxAsSymbol.enabled(ctx),
             comment_end_escape: CommentEndEscapePolicy::for_context(ctx),
         }
+    }
+}
+
+/// GNU `syntax_multibyte (c, sexpflag && multibyte_syntax_as_symbol)`
+/// (`src/syntax.c:2649-2652`): when scanning sexps with
+/// `multibyte-syntax-as-symbol` non-nil, every non-ASCII character is
+/// classified as `SyntaxClass::Symbol`.
+#[inline]
+fn sexp_syntax_class(ch: char, class: SyntaxClass, policy: SexpScanPolicy) -> SyntaxClass {
+    if policy.multibyte_syntax_as_symbol && !ch.is_ascii() {
+        SyntaxClass::Symbol
+    } else {
+        class
     }
 }
 
@@ -1792,7 +1811,7 @@ fn skip_sexp_ignored_forward(
     while idx < stop {
         let c = chars.char_at(idx);
         let entry = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache);
-        let class = entry.class;
+        let class = sexp_syntax_class(c, entry.class, policy);
         if policy.ignore_comments
             && let Some(skip) = maybe_skip_comment_forward(
                 buf,
@@ -1834,7 +1853,7 @@ fn skip_sexp_ignored_backward(
         let prev = idx - 1;
         let c = chars.char_at(prev);
         let entry = effective_syntax_entry_for_abs_char(buf, table, c, prev, prop_cache);
-        let class = entry.class;
+        let class = sexp_syntax_class(c, entry.class, policy);
         if policy.ignore_comments
             && let Some(next) = maybe_skip_comment_backward(
                 buf,
@@ -2171,7 +2190,7 @@ fn scan_sexp_forward(
 
     let ch = chars.char_at(idx);
     let syn_entry = effective_syntax_entry_for_abs_char(buf, table, ch, idx, prop_cache);
-    let syn = syn_entry.class;
+    let syn = sexp_syntax_class(ch, syn_entry.class, policy);
 
     match syn {
         SyntaxClass::Open => {
@@ -2181,7 +2200,7 @@ fn scan_sexp_forward(
             while idx < len && depth > 0 {
                 let c = chars.char_at(idx);
                 let entry = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache);
-                let s = entry.class;
+                let s = sexp_syntax_class(c, entry.class, policy);
                 if policy.ignore_comments
                     && let Some(skip) = maybe_skip_comment_forward(
                         buf,
@@ -2279,7 +2298,8 @@ fn scan_sexp_forward(
             // Continue absorbing the rest of the word/symbol, honoring escapes.
             while idx < len {
                 let c = chars.char_at(idx);
-                let s = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache).class;
+                let raw = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache).class;
+                let s = sexp_syntax_class(c, raw, policy);
                 match s {
                     SyntaxClass::Escape | SyntaxClass::CharQuote => {
                         // Skip the escape char, then the quoted char below.
@@ -2339,7 +2359,7 @@ fn scan_sexp_backward(
     let sexp_char = idx;
     let ch = chars.char_at(idx);
     let syn_entry = effective_syntax_entry_for_abs_char(buf, table, ch, idx, prop_cache);
-    let mut syn = syn_entry.class;
+    let mut syn = sexp_syntax_class(ch, syn_entry.class, policy);
 
     // Quoting turns anything except a comment-ender into a word character.
     // Mirrors GNU scan_lists: if the char we landed on is quoted (preceded by
@@ -2359,7 +2379,7 @@ fn scan_sexp_backward(
                 idx -= 1;
                 let c = chars.char_at(idx);
                 let entry = effective_syntax_entry_for_abs_char(buf, table, c, idx, prop_cache);
-                let s = entry.class;
+                let s = sexp_syntax_class(c, entry.class, policy);
                 if policy.ignore_comments
                     && let Some(next) = maybe_skip_comment_backward(
                         buf,
@@ -2465,8 +2485,9 @@ fn scan_sexp_backward(
             while idx > start_bound {
                 let prev = idx - 1;
                 let c1 = chars.char_at(prev);
-                let c1_class =
+                let raw_c1 =
                     effective_syntax_entry_for_abs_char(buf, table, c1, prev, prop_cache).class;
+                let c1_class = sexp_syntax_class(c1, raw_c1, policy);
                 // Don't allow a comment-end to be quoted.
                 if c1_class == SyntaxClass::EndComment {
                     break;
@@ -7378,6 +7399,56 @@ impl CommentResumeSyntax {
     }
 }
 
+/// Element 7 (`comstyle`) of GNU `struct lisp_parse_state`
+/// (`src/syntax.c:136,147,3542-3546,3642-3645`).
+///
+/// Stored independently of `in_comment`: GNU preserves an incoming `comstyle`
+/// from `OLDSTATE` even when `incomment == 0`, and resets it to style A (`0`)
+/// only when a comment actually finishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParseCommentStyle {
+    /// Syntax-table comment style (`0..ST_COMMENT_STYLE`, where `0` is style a,
+    /// `1` is style b, `2` is style c, `3` is b+c, etc.).
+    Syntax(CommentStyle),
+    /// Generic comment-fence style (`ST_COMMENT_STYLE = 257`, printed as
+    /// `syntax-table`).
+    SyntaxTable,
+}
+
+impl Default for ParseCommentStyle {
+    fn default() -> Self {
+        Self::Syntax(CommentStyle::A)
+    }
+}
+
+impl ParseCommentStyle {
+    fn from_oldstate(value: Value) -> Self {
+        if value.is_nil() {
+            return Self::Syntax(CommentStyle::A);
+        }
+        match value.as_fixnum() {
+            Some(style) if (0..CommentStyle::GENERIC_FENCE_SENTINEL).contains(&style) => {
+                Self::Syntax(CommentStyle(style))
+            }
+            _ => Self::SyntaxTable,
+        }
+    }
+
+    fn from_comment_state(state: ParseCommentState) -> Self {
+        match state {
+            ParseCommentState::Fence => Self::SyntaxTable,
+            ParseCommentState::Syntax { flavor, .. } => Self::Syntax(flavor.style),
+        }
+    }
+
+    fn to_parse_state_value(self) -> Value {
+        match self {
+            Self::Syntax(style) => style.to_parse_state_value(),
+            Self::SyntaxTable => syntax_table_prop_symbol(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ParseCommentState {
     Syntax { depth: i64, flavor: CommentFlavor },
@@ -7385,72 +7456,73 @@ enum ParseCommentState {
 }
 
 impl ParseCommentState {
-    /// Decode GNU parse-state elements 4 (comment state) and 7 (style).
-    ///
-    /// GNU uses non-numeric element 7 values, including `syntax-table`, as
-    /// the generic comment-fence sentinel.  Keeping that representation at
-    /// this boundary prevents parser callers from confusing it with style a.
-    fn from_oldstate(comment: &Value, style: Option<&Value>) -> Option<Self> {
+    /// Decode GNU parse-state element 4 (`incomment`) given the already-decoded
+    /// element 7 (`comstyle`), matching GNU `internalize_parse_state`
+    /// (`src/syntax.c:3529-3531,3542-3546`) and `Fparse_partial_sexp`
+    /// (`src/syntax.c:3637-3645`).
+    fn from_oldstate(comment: Value, style: ParseCommentStyle) -> Option<Self> {
         if comment.is_nil() {
             return None;
         }
 
+        // GNU `internalize_parse_state`:
+        //   state->incomment = (!NILP (tem) ? (FIXNUMP (tem) ? XFIXNUM (tem) : -1) : 0);
+        // Zero means outside any comment; positive fixnum is nested depth;
+        // negative fixnum (e.g. -1) or any other non-nil value is a flat
+        // comment (reported back as `t`).
+        let incomment = match comment.as_fixnum() {
+            Some(0) => return None,
+            Some(n) => n,
+            None => -1,
+        };
+
         let syntax_style = match style {
-            None => Some(CommentStyle::A),
-            Some(value) if value.is_nil() => Some(CommentStyle::A),
-            Some(value) => match value.as_fixnum() {
-                Some(style) if (0..CommentStyle::GENERIC_FENCE_SENTINEL).contains(&style) => {
-                    Some(CommentStyle(style))
-                }
-                _ => None,
-            },
+            ParseCommentStyle::Syntax(style) => style,
+            ParseCommentStyle::SyntaxTable => return Some(Self::Fence),
         };
 
-        let Some(style) = syntax_style else {
-            return Some(Self::Fence);
-        };
-
-        match comment.kind() {
-            ValueKind::Fixnum(depth) => Some(Self::Syntax {
-                depth,
+        if incomment > 0 {
+            Some(Self::Syntax {
+                depth: incomment,
                 flavor: CommentFlavor {
-                    style,
+                    style: syntax_style,
                     nesting: CommentNesting::Nested,
                 },
-            }),
-            _ => Some(Self::Syntax {
+            })
+        } else {
+            Some(Self::Syntax {
                 depth: 1,
                 flavor: CommentFlavor {
-                    style,
+                    style: syntax_style,
                     nesting: CommentNesting::Flat,
                 },
-            }),
+            })
         }
     }
 
-    /// Encode GNU parse-state elements 4 (comment state) and 7 (style).
-    fn to_parse_state_values(self) -> (Value, Value) {
+    /// Encode GNU parse-state element 4 (`incomment`).
+    fn to_comment_value(self) -> Value {
         match self {
             Self::Syntax {
                 depth: comment_depth,
                 flavor:
                     CommentFlavor {
-                        style,
                         nesting: CommentNesting::Flat,
+                        ..
                     },
             } => {
                 debug_assert_eq!(comment_depth, 1);
-                (Value::T, style.to_parse_state_value())
+                Value::T
             }
             Self::Syntax {
                 depth: comment_depth,
                 flavor:
                     CommentFlavor {
-                        style,
                         nesting: CommentNesting::Nested,
+                        ..
                     },
-            } => (Value::fixnum(comment_depth), style.to_parse_state_value()),
-            Self::Fence => (Value::T, syntax_table_prop_symbol()),
+            } => Value::fixnum(comment_depth),
+            Self::Fence => Value::T,
         }
     }
 }
@@ -7487,6 +7559,7 @@ pub(crate) struct PartialParseState {
     levels: Vec<PartialParseLevel>,
     in_string: Option<ParseStringState>,
     in_comment: Option<ParseCommentState>,
+    comment_style: ParseCommentStyle,
     comment_or_string_start: Option<i64>,
     quoted: bool,
     in_string_from_oldstate: bool,
@@ -7536,6 +7609,7 @@ impl PartialParseState {
             levels: vec![PartialParseLevel::default()],
             in_string: None,
             in_comment: None,
+            comment_style: ParseCommentStyle::default(),
             comment_or_string_start: None,
             quoted: false,
             in_string_from_oldstate: false,
@@ -7543,17 +7617,30 @@ impl PartialParseState {
         }
     }
 
+    fn enter_comment(&mut self, comment: ParseCommentState, start_pos1: i64) {
+        self.in_comment = Some(comment);
+        self.comment_style = ParseCommentStyle::from_comment_state(comment);
+        self.comment_or_string_start = Some(start_pos1);
+    }
+
+    fn close_comment_fence(&mut self) {
+        self.in_comment = None;
+        self.comment_style = ParseCommentStyle::default();
+        self.comment_or_string_start = None;
+    }
+
     /// Apply one comment-ender sequence to a syntactic comment of `depth`.
     ///
     /// Mirrors GNU `forw_comment`'s nesting counter: an ender pops one level,
-    /// and the comment only ends -- clearing `state->incomment` and
-    /// `state->comstr_start` -- when the last level pops.  Note that GNU keeps
-    /// `comstr_start` at the OUTERMOST comment start throughout, which is what
-    /// element 8 of the parse state reports.
+    /// and the comment only ends -- clearing `state->incomment`,
+    /// `state->comstyle`, and `state->comstr_start` -- when the last level
+    /// pops.  Note that GNU keeps `comstr_start` at the OUTERMOST comment
+    /// start throughout, which is what element 8 of the parse state reports.
     fn close_comment_level(&mut self, depth: i64, flavor: CommentFlavor) -> CommentEnderEffect {
         let next_depth = depth - 1;
         if next_depth <= 0 {
             self.in_comment = None;
+            self.comment_style = ParseCommentStyle::default();
             self.comment_or_string_start = None;
             CommentEnderEffect::CommentClosed
         } else {
@@ -7598,84 +7685,116 @@ impl PartialParseState {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn from_oldstate(oldstate: Option<&Value>) -> Self {
-        let mut state = Self::new();
-        let Some(oldstate) = oldstate else {
-            return state;
-        };
-        let Some(items) = list_to_vec(oldstate) else {
-            return state;
-        };
+        Self::try_from_oldstate(oldstate).unwrap_or_else(|_| Self::new())
+    }
 
-        state.depth = items.first().and_then(|v| v.as_fixnum()).unwrap_or(0);
+    /// GNU `internalize_parse_state` (`src/syntax.c:3498-3559`) + `levelstarts`
+    /// traversal (`src/syntax.c:3225-3236`): validates list structure via
+    /// `Fcar`/`Fcdr`, signaling `(wrong-type-argument listp X)` on non-list
+    /// `OLDSTATE`, dotted tails, or non-list / dotted `levelstarts`.
+    fn try_from_oldstate(oldstate: Option<&Value>) -> Result<Self, Flow> {
+        fn oldstate_car_cdr(cursor: Value) -> Result<(Value, Value), Flow> {
+            if cursor.is_nil() {
+                Ok((Value::NIL, Value::NIL))
+            } else if cursor.is_cons() {
+                Ok((cursor.cons_car(), cursor.cons_cdr()))
+            } else {
+                Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("listp"), cursor],
+                ))
+            }
+        }
+
+        let mut state = Self::new();
+        let Some(&oldstate) = oldstate else {
+            return Ok(state);
+        };
+        if oldstate.is_nil() {
+            return Ok(state);
+        }
+
+        let (depth_val, cur) = oldstate_car_cdr(oldstate)?;
+        let (_, cur) = oldstate_car_cdr(cur)?; // elem 1: thislevelstart (ignored)
+        let (_, cur) = oldstate_car_cdr(cur)?; // elem 2: prevlevelstart (ignored)
+        let (instring_val, cur) = oldstate_car_cdr(cur)?;
+        let (incomment_val, cur) = oldstate_car_cdr(cur)?;
+        let (quoted_val, cur) = oldstate_car_cdr(cur)?;
+        let (_, cur) = oldstate_car_cdr(cur)?; // elem 6: mindepth (ignored)
+        let (comstyle_val, cur) = oldstate_car_cdr(cur)?;
+        let (comstr_start_val, cur) = oldstate_car_cdr(cur)?;
+        let (levelstarts_val, cur) = oldstate_car_cdr(cur)?;
+        let (prev_syntax_val, _) = oldstate_car_cdr(cur)?;
+
+        state.depth = depth_val.as_fixnum().unwrap_or(0);
         // GNU `internalize_parse_state` ignores element 6 of OLDSTATE.
         // `scan_sexps_forward` initializes `mindepth` from the incoming depth.
         state.mindepth = state.depth;
 
-        if let Some(start) = items.get(8).and_then(|v| v.as_fixnum()) {
+        if let Some(start) = comstr_start_val.as_fixnum() {
             state.comment_or_string_start = Some(start);
         }
 
-        if let Some(v) = items.get(5)
-            && v.is_t()
+        state.quoted = !quoted_val.is_nil();
+
+        // GNU `internalize_parse_state`:
+        //   state->instring = (!NILP (tem)
+        //                      ? (CHARACTERP (tem) ? XFIXNAT (tem) : ST_STRING_STYLE)
+        //                      : -1);
+        state.in_string = if instring_val.is_nil() {
+            None
+        } else if let Some(n) = instring_val.as_fixnum()
+            && (0..=neovm_value::emacs_char::MAX_CHAR as i64).contains(&n)
         {
-            state.quoted = true;
-        }
+            char::from_u32(n as u32)
+                .map(ParseStringState::Delim)
+                .or(Some(ParseStringState::Fence))
+        } else {
+            Some(ParseStringState::Fence)
+        };
+        state.in_string_from_oldstate = state.in_string.is_some();
 
-        if let Some(item) = items.get(3) {
-            state.in_string = match item.kind() {
-                ValueKind::Nil => None,
-                ValueKind::T => Some(ParseStringState::Fence),
-                ValueKind::Fixnum(n) => u32::try_from(n)
-                    .ok()
-                    .and_then(char::from_u32)
-                    .map(ParseStringState::Delim),
-                _ => None,
-            };
-            state.in_string_from_oldstate = state.in_string.is_some();
-        }
-
-        if let Some(item) = items.get(4) {
-            state.in_comment = ParseCommentState::from_oldstate(item, items.get(7));
-        }
+        state.comment_style = ParseCommentStyle::from_oldstate(comstyle_val);
+        state.in_comment = ParseCommentState::from_oldstate(incomment_val, state.comment_style);
 
         // GNU `internalize_parse_state`:
         //   tem = Fcar (external);   /* element 8 */
         //   state->comstr_start =
         //     RANGED_FIXNUMP (...) ? XFIXNUM (tem) : -1;
-        // i.e. when element 8 is nil (or not a fixnum) the comment/string
-        // start is normalized to -1, not left unknown.  `scan_sexps_forward`
-        // only ever *reports* `comstr_start` while inside a string/comment
-        // (element 8 of the result is nil otherwise), so this -1 surfaces
-        // exactly when resuming from a from-state that is already inside a
-        // string (element 3) or comment (element 4) but gave no start.
         if state.comment_or_string_start.is_none()
             && (state.in_string.is_some() || state.in_comment.is_some())
         {
             state.comment_or_string_start = Some(-1);
         }
 
-        if let Some(item) = items.get(9)
-            && let Some(stack_items) = list_to_vec(item)
-        {
+        // GNU `scan_sexps_forward` (`src/syntax.c:3225-3236`) walks
+        // `state->levelstarts` with `Fcar`/`Fcdr`, signaling `listp` on any
+        // non-list or dotted tail.
+        if !levelstarts_val.is_nil() {
             state.levels.clear();
             state.levels.push(PartialParseLevel::default());
-            for start in stack_items.into_iter().filter_map(|v| v.as_fixnum()) {
-                if let Some(level) = state.levels.last_mut() {
+            let mut level_cur = levelstarts_val;
+            while !level_cur.is_nil() {
+                let (hd, tl) = oldstate_car_cdr(level_cur)?;
+                if let Some(start) = hd.as_fixnum()
+                    && let Some(level) = state.levels.last_mut()
+                {
                     level.last = Some(start);
                 }
                 state.levels.push(PartialParseLevel::default());
+                level_cur = tl;
             }
         }
 
         // GNU `internalize_parse_state`: element 10 seeds `prev_syntax`
         // (defaulting to Smax when nil), so a continued parse can detect a
         // pending escape/two-char construct that straddled the previous TO.
-        state.prev_syntax = match items.get(10).and_then(|v| v.as_fixnum()) {
+        state.prev_syntax = match prev_syntax_val.as_fixnum() {
             Some(n) => n,
             None => PARSE_PREV_SYNTAX_SMAX,
         };
 
-        state
+        Ok(state)
     }
 
     fn current_level_mut(&mut self) -> &mut PartialParseLevel {
@@ -7779,10 +7898,10 @@ impl PartialParseState {
             None => Value::NIL,
         };
 
-        let (comment_value, comment_style_value) = match self.in_comment {
-            Some(comment_state) => comment_state.to_parse_state_values(),
-            None => (Value::NIL, Value::NIL),
-        };
+        let comment_value = self
+            .in_comment
+            .map_or(Value::NIL, ParseCommentState::to_comment_value);
+        let comment_style_value = self.comment_style.to_parse_state_value();
 
         let elements = [
             Value::fixnum(self.depth),
@@ -7833,6 +7952,7 @@ fn parse_commentstop_mode(arg: Option<&Value>) -> CommentStopMode {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[allow(clippy::too_many_arguments)] // parse-partial-sexp options map directly to GNU semantics
 fn parse_state_from_range_with_options(
@@ -7975,6 +8095,8 @@ pub fn builtin_parse_partial_sexp_6<H: TextHost>(
     };
     let stop_before = args.get(3).is_some_and(|v| v.is_truthy());
     let oldstate = args.get(4).filter(|v| !v.is_nil());
+    let initial_state = PartialParseState::try_from_oldstate(oldstate)?;
+    let from_oldstate = oldstate.is_some();
     let commentstop = parse_commentstop_mode(args.get(5));
     let honor = parse_sexp_lookup_properties_enabled(eval);
     // GNU runs `syntax-propertize` from inside the scan when it enters text
@@ -7987,8 +8109,8 @@ pub fn builtin_parse_partial_sexp_6<H: TextHost>(
             to,
             target_depth,
             stop_before,
-            PartialParseState::from_oldstate(oldstate),
-            oldstate.is_some(),
+            initial_state,
+            from_oldstate,
             commentstop,
         )?;
         let buf = eval
@@ -8071,31 +8193,40 @@ pub fn builtin_parse_partial_sexp_6<H: TextHost>(
             LispCharPos1::new(to).to_char_pos().get(),
         );
     let (state, stop_pos) = if cache_mode == parse_cache::ParseCacheMode::Off || short_miss {
-        let answer = parse_state_from_range_with_options(
+        let (from_char, to_char) = clamped_parse_range(buf, from, to);
+        let (state, stopped_at) = match run_parse_loop(
             buf,
             &table,
-            from,
-            to,
+            Entry::Fresh {
+                from_char,
+                state: initial_state,
+                from_oldstate,
+            },
+            to_char,
             target_depth,
             stop_before,
-            oldstate,
             commentstop,
             props,
             escape_policy,
-        );
+            &mut Plain,
+        ) {
+            ScanEnd::Finished(finish) => (finish.state, finish.stop),
+            ScanEnd::Paused(_) => unreachable!("a plain scan never pauses"),
+        };
         if short_miss {
             parse_cache::note_short_query();
         }
-        answer
+        (state.into_value(), stopped_at)
     } else {
-        let (state, stop) = parse_cache::parse_partial_sexp_cached(
+        let (state, stop) = parse_cache::parse_partial_sexp_cached_with_start(
             buf,
             &table,
             from,
             to,
             target_depth,
             stop_before,
-            oldstate,
+            initial_state,
+            from_oldstate,
             commentstop,
             props,
             escape_policy,

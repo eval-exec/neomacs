@@ -283,6 +283,10 @@ fn define_key_in_rooted_keymap(
 ) -> EvalResult {
     let key = possibly_translate_key_sequence(eval, args[1])?;
     let mut events = expect_key_events(&key, symbol_mode)?;
+    // GNU `Fdefine_key` (`src/keymap.c:1143`): `if (length == 0) return Qnil;`.
+    if events.is_empty() {
+        return Ok(Value::NIL);
+    }
     // GNU `Fdefine_key` converts a Lucid event list such as `(control meta
     // shift up)` to a single event symbol through `Fevent_convert_list`,
     // whose `apply_modifiers` interns the derived name (src/keyboard.c:
@@ -1041,6 +1045,9 @@ pub fn builtin_event_convert_list(eval: &mut super::eval::Context, args: &[Value
     // that stores the result without going through define-key still sees a
     // member, exactly as GNU does.
     crate::emacs_core::reader::publish_derived_symbols(eval, converted);
+    // GNU `Fevent_convert_list` finishes with `apply_modifiers (modifiers, base)`,
+    // which populates `base`'s `modifier-cache` property for symbol events.
+    cache_key_event_symbol_properties(eval, &[converted])?;
     Ok(converted)
 }
 

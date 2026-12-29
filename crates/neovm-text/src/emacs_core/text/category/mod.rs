@@ -222,13 +222,44 @@ fn is_category_table_value_with_symbols(value: &Value, mode: SymbolMode) -> Resu
     Ok(subtype.is_symbol_named("category-table", mode))
 }
 
-fn make_category_table_object() -> EvalResult {
+/// Initialization shape for a GNU Emacs category table.
+///
+/// GNU separates `init_category_once` (`src/category.c:422-433`) from
+/// `Fmake_category_table` (`src/category.c:246-260`): both start from
+/// `(make-char-table 'category-table nil)` (leaving the `ascii` cache slot
+/// `nil`) and install an empty category-set default, while only
+/// `make-category-table` populates the 64 top-level content slots with
+/// distinct empty category sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CategoryTableInit {
+    /// `Vstandard_category_table`: `contents[0..64]` stay `nil` so later
+    /// `modify-category-entry` splits leave untouched slots as `nil`.
+    Standard,
+    /// `(make-category-table)`: each of the 64 top-level slots gets a fresh
+    /// empty category set while `ascii` stays `nil`.
+    Fresh,
+}
+
+fn make_category_table_object(init: CategoryTableInit) -> EvalResult {
     let default = make_empty_category_set()?;
     let table = super::chartable::make_char_table_with_extra_slots(
         Value::symbol("category-table"),
-        default,
+        Value::NIL,
         2,
     );
+    let _ = table.with_char_table_mut(|obj| {
+        obj.set_default(default);
+    });
+    if init == CategoryTableInit::Fresh {
+        let top_len = table
+            .as_char_table_obj()
+            .map(neovm_value::tagged::header::CharTableObj::contents_len)
+            .unwrap_or(0);
+        for idx in 0..top_len {
+            let slot_set = make_empty_category_set()?;
+            neovm_value::chartab::set_char_table_contents(table, idx, slot_set);
+        }
+    }
     super::chartable::builtin_set_char_table_extra_slot(&[
         table,
         Value::fixnum(CATEGORY_DOCSTRING_SLOT),
@@ -249,7 +280,7 @@ pub fn ensure_standard_category_table_object() -> EvalResult {
             return Ok(*table);
         }
 
-        let table = make_category_table_object()?;
+        let table = make_category_table_object(CategoryTableInit::Standard)?;
         *slot.borrow_mut() = Some(table);
         STANDARD_CATEGORY_TABLE_HEAP.with(|owner| {
             owner.set(neovm_value::tagged::gc::current_tagged_heap_identity().unwrap_or(0))
@@ -596,7 +627,7 @@ pub(crate) fn builtin_category_table_p_with_symbols(
 #[doc(hidden)]
 pub fn builtin_make_category_table(args: &[Value]) -> EvalResult {
     expect_max_args("make-category-table", &args, 0)?;
-    make_category_table_object()
+    make_category_table_object(CategoryTableInit::Fresh)
 }
 
 #[cfg(any(test, feature = "test-support"))]

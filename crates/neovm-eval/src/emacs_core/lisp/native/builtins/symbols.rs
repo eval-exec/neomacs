@@ -5285,7 +5285,7 @@ pub fn builtin_internal_event_symbol_parse_modifiers(
     // a detached result; it never calls Lisp or a canonical dispatch writer.
     unsafe {
         eval.obarray.with_legacy_value_write(|obarray| {
-            cache_event_symbol_properties_in_obarray(obarray, symbol)
+            cache_event_symbol_properties_in_obarray(obarray, symbol).map(|_| Value::NIL)
         })
     }?;
     Ok(eval
@@ -5301,19 +5301,60 @@ pub fn cache_event_symbol_value_properties_in_obarray(
     symbol_mode: SymbolMode,
 ) -> EvalResult {
     if let Some(symbol) = symbol_id(&value, symbol_mode) {
-        cache_event_symbol_properties_in_obarray(obarray, symbol)?;
+        reorder_event_symbol_modifiers_in_obarray(obarray, symbol)?;
     } else if value.is_cons()
         && let Some(symbol) = symbol_id(&value.cons_car(), symbol_mode)
     {
-        cache_event_symbol_properties_in_obarray(obarray, symbol)?;
+        reorder_event_symbol_modifiers_in_obarray(obarray, symbol)?;
     }
     Ok(Value::NIL)
+}
+
+/// GNU `apply_modifiers` (`src/keyboard.c:7638-7656`) cache maintenance:
+/// record `(MODIFIERS-WITHOUT-CLICK . SYMBOL)` on `BASE`'s `modifier-cache`
+/// alist if not already present.
+pub(crate) fn record_modifier_cache_in_obarray(
+    obarray: &mut Obarray,
+    base_id: SymId,
+    modifiers_bits: u32,
+    symbol_value: Value,
+) -> EvalResult {
+    const CLICK_MODIFIER: u32 = 1 << 3;
+    let idx = Value::fixnum((modifiers_bits & !CLICK_MODIFIER) as i64);
+    let cache_prop = intern("modifier-cache");
+    let cache = obarray
+        .get_property_id(base_id, cache_prop)
+        .unwrap_or(Value::NIL);
+
+    let mut cur = cache;
+    while cur.is_cons() {
+        let entry = cur.cons_car();
+        if entry.is_cons() && entry.cons_car() == idx {
+            return Ok(Value::NIL);
+        }
+        cur = cur.cons_cdr();
+    }
+
+    let entry = Value::cons(idx, symbol_value);
+    obarray.put_property_id(base_id, cache_prop, Value::cons(entry, cache))?;
+    Ok(Value::NIL)
+}
+
+/// GNU `reorder_modifiers` (`src/keyboard.c:7697-7706`): parse modifiers on
+/// `symbol` (populating `event-symbol-element-mask` and `event-symbol-elements`)
+/// and record the resulting entry in the base symbol's `modifier-cache`.
+pub(crate) fn reorder_event_symbol_modifiers_in_obarray(
+    obarray: &mut Obarray,
+    symbol: SymId,
+) -> EvalResult {
+    let (modifiers_bits, base_id) = cache_event_symbol_properties_in_obarray(obarray, symbol)?;
+    record_modifier_cache_in_obarray(obarray, base_id, modifiers_bits, Value::from_sym_id(symbol))
 }
 
 pub(crate) fn cache_event_symbol_properties_in_obarray(
     obarray: &mut Obarray,
     symbol: SymId,
-) -> EvalResult {
+) -> Result<(u32, SymId), Flow> {
     // GNU creates every derived event symbol in `modify_event_symbol` /
     // `apply_modifiers` with `intern` (src/keyboard.c:7800-7830), so the
     // event heads a keymap or a Lisp caller observes are obarray members.
@@ -5345,7 +5386,7 @@ pub(crate) fn cache_event_symbol_properties_in_obarray(
     obarray.put_property_id(symbol, intern("event-symbol-element-mask"), mask)?;
     obarray.put_property_id(symbol, intern("event-symbol-elements"), elements)?;
 
-    Ok(Value::NIL)
+    Ok((modifiers_bits, base_id))
 }
 
 #[doc(hidden)]
@@ -5450,11 +5491,14 @@ pub fn init_event_symbol_properties(obarray: &mut Obarray) {
         "kp-9",
         "kp-equal",
     ] {
-        init_standard_event_symbol(obarray, name, Some("function-key"));
+        // GNU `syms_of_keyboard` leaves `event-kind` nil on function-key
+        // symbols until a display event synthesizes them via
+        // `modify_event_symbol`.
+        init_standard_event_symbol(obarray, name, None);
     }
 
     for n in 1..=35 {
-        init_standard_event_symbol(obarray, &format!("f{n}"), Some("function-key"));
+        init_standard_event_symbol(obarray, &format!("f{n}"), None);
     }
 
     for n in 1..=5 {
@@ -5549,7 +5593,7 @@ pub fn init_event_symbol_properties(obarray: &mut Obarray) {
 
 fn init_standard_event_symbol(obarray: &mut Obarray, name: &str, kind: Option<&'static str>) {
     let sym = intern(name);
-    let _ = cache_event_symbol_properties_in_obarray(obarray, sym);
+    let _ = reorder_event_symbol_modifiers_in_obarray(obarray, sym);
     if let Some(kind) = kind {
         let _ = obarray.put_property_id(sym, intern("event-kind"), Value::symbol(kind));
     }

@@ -769,6 +769,7 @@ fn agrees(start: &PartialParseState, canon: &LoopState) -> bool {
         && c.in_string.is_none()
         && !c.quoted
         && c.in_comment == start.in_comment
+        && c.comment_style == start.comment_style
         && c.comment_or_string_start == start.comment_or_string_start
         && c.levels.len() == start.levels.len()
         && c.levels[..c.levels.len() - 1]

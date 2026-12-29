@@ -1180,73 +1180,97 @@ fn event_symbol_base_for_mouse_event_filter(mut name: &str) -> String {
     name.to_string()
 }
 
+/// Traverse all prefix keymaps reachable from `keymap` in breadth-first order,
+/// matching GNU `Faccessible_keymaps` (`src/keymap.c:1948-2100`).
+///
+/// Breadth-first order ensures shorter key sequences (e.g. `[8 98]`, `[f1 98]`,
+/// `[help 98]`) are discovered before longer menu-bar paths (e.g.
+/// `[menu-bar help-menu describe list-keybindings]`).
 fn collect_where_is_accessible_maps(
     obarray: &Obarray,
     keymap: &Value,
-    prefix: &mut Vec<Value>,
     out: &mut Vec<(Vec<Value>, Value)>,
-    seen: &mut Vec<Value>,
-    depth: usize,
     symbol_mode: SymbolMode,
 ) {
-    if depth > 50 {
-        return;
+    const MAX_PREFIX_DEPTH: usize = 50;
+
+    fn is_cycle_for_prefix(
+        existing: &[(Vec<Value>, Value)],
+        candidate_prefix: &[Value],
+        candidate_map: &Value,
+    ) -> bool {
+        existing.iter().any(|(seen_prefix, seen_map)| {
+            where_is_keymap_value_eq(seen_map, candidate_map)
+                && seen_prefix.len() <= candidate_prefix.len()
+                && candidate_prefix[..seen_prefix.len()] == seen_prefix[..]
+        })
     }
-    for seen_map in seen.iter() {
-        if where_is_keymap_value_eq(seen_map, keymap) {
-            return;
+
+    let mut queue: std::collections::VecDeque<(Vec<Value>, Value)> =
+        std::collections::VecDeque::new();
+    queue.push_back((Vec::new(), *keymap));
+
+    while let Some((map_prefix, root_map)) = queue.pop_front() {
+        // Expand `root_map` together with any composed submaps and parent
+        // keymaps at the SAME prefix in order (matching GNU `map_keymap`'s
+        // spine traversal at `thisseq`), then enqueue child prefix keymaps
+        // for the next BFS level.
+        let mut same_prefix_stack = vec![root_map];
+        let mut same_prefix_seen: Vec<Value> = Vec::new();
+        while let Some(current_map) = same_prefix_stack.pop() {
+            if same_prefix_seen
+                .iter()
+                .any(|seen| where_is_keymap_value_eq(seen, &current_map))
+            {
+                continue;
+            }
+            if is_cycle_for_prefix(out, &map_prefix, &current_map) {
+                continue;
+            }
+            same_prefix_seen.push(current_map);
+            out.push((map_prefix.clone(), current_map));
+
+            if map_prefix.len() < MAX_PREFIX_DEPTH {
+                let mut bindings = Vec::new();
+                list_keymap_for_each_binding(
+                    &current_map,
+                    Some(obarray),
+                    |event, binding| bindings.push((event, binding)),
+                    symbol_mode,
+                );
+                for (event, binding) in bindings {
+                    let Some(prefix_keymap) =
+                        where_is_binding_prefix_keymap(obarray, &binding, symbol_mode)
+                    else {
+                        continue;
+                    };
+                    let mut child_prefix = Vec::with_capacity(map_prefix.len() + 1);
+                    child_prefix.extend_from_slice(&map_prefix);
+                    child_prefix.push(event);
+                    if is_cycle_for_prefix(out, &child_prefix, &prefix_keymap)
+                        || queue.iter().any(|(qp, qm)| {
+                            where_is_keymap_value_eq(qm, &prefix_keymap)
+                                && qp.len() <= child_prefix.len()
+                                && child_prefix[..qp.len()] == qp[..]
+                        })
+                    {
+                        continue;
+                    }
+                    queue.push_back((child_prefix, prefix_keymap));
+                }
+            }
+
+            // Push siblings in reverse so they pop in original left-to-right order.
+            let siblings = super::keymap::list_keymap_sibling_keymaps_in_obarray(
+                Some(obarray),
+                &current_map,
+                symbol_mode,
+            );
+            for sibling in siblings.into_iter().rev() {
+                same_prefix_stack.push(sibling);
+            }
         }
     }
-
-    seen.push(*keymap);
-    out.push((prefix.clone(), *keymap));
-
-    let mut bindings = Vec::new();
-    list_keymap_for_each_binding(
-        keymap,
-        Some(obarray),
-        |event, binding| bindings.push((event, binding)),
-        symbol_mode,
-    );
-    for (event, binding) in &bindings {
-        let Some(prefix_keymap) = where_is_binding_prefix_keymap(obarray, binding, symbol_mode)
-        else {
-            continue;
-        };
-        prefix.push(*event);
-        collect_where_is_accessible_maps(
-            obarray,
-            &prefix_keymap,
-            prefix,
-            out,
-            seen,
-            depth + 1,
-            symbol_mode,
-        );
-        prefix.pop();
-    }
-
-    // Composed keymaps `(keymap SUBMAP... . PARENT)` embed sibling keymaps that
-    // share this prefix, and plain keymaps carry their parent as the spine tail.
-    // GNU's `map_keymap` / `Faccessible_keymaps` descend into all of them, so a
-    // binding reachable only through a composed submap (e.g. evil/general active
-    // state maps, whose leader `SPC` lives in a `make-composed-keymap` submap)
-    // is still found by the reverse where-is scan. Scan each at the SAME prefix.
-    for sibling in
-        super::keymap::list_keymap_sibling_keymaps_in_obarray(Some(obarray), keymap, symbol_mode)
-    {
-        collect_where_is_accessible_maps(
-            obarray,
-            &sibling,
-            prefix,
-            out,
-            seen,
-            depth + 1,
-            symbol_mode,
-        );
-    }
-
-    seen.pop();
 }
 
 /// Return raw reverse-lookup candidates, selecting GNU's complete lazy index
@@ -1338,17 +1362,7 @@ fn build_where_is_reverse_index(obarray: &Obarray, keymaps: &[Value]) -> WhereIs
 
     for keymap in keymaps {
         let mut maps = Vec::new();
-        let mut prefix = Vec::new();
-        let mut seen = Vec::new();
-        collect_where_is_accessible_maps(
-            obarray,
-            keymap,
-            &mut prefix,
-            &mut maps,
-            &mut seen,
-            0,
-            SymbolMode::Bare,
-        );
+        collect_where_is_accessible_maps(obarray, keymap, &mut maps, SymbolMode::Bare);
 
         for (map_prefix, map) in maps {
             if where_is_prefix_starts_with_mouse_event(&map_prefix, SymbolMode::Bare) {
@@ -1397,21 +1411,11 @@ fn collect_where_is_sequences_value(
     out: &mut Vec<Vec<Value>>,
     no_menu_bindings: bool,
     noindirect: bool,
-    depth: usize,
+    _depth: usize,
     symbol_mode: SymbolMode,
 ) -> bool {
     let mut maps = Vec::new();
-    let mut prefix = Vec::new();
-    let mut seen = Vec::new();
-    collect_where_is_accessible_maps(
-        obarray,
-        keymap,
-        &mut prefix,
-        &mut maps,
-        &mut seen,
-        depth,
-        symbol_mode,
-    );
+    collect_where_is_accessible_maps(obarray, keymap, &mut maps, symbol_mode);
 
     for (map_prefix, map) in maps {
         if no_menu_bindings && where_is_prefix_starts_with_mouse_event(&map_prefix, symbol_mode) {

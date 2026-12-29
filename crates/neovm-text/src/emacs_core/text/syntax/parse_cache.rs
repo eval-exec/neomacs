@@ -1409,6 +1409,7 @@ pub(super) fn note_short_query() {
 /// the stop position. The caller has validated FROM and TO and found no
 /// `syntax-propertize` to run.
 #[allow(clippy::too_many_arguments)] // parse-partial-sexp's arguments
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn parse_partial_sexp_cached(
     buf: &Buffer,
     table: &SyntaxTable,
@@ -1422,9 +1423,40 @@ pub(super) fn parse_partial_sexp_cached(
     escape_policy: CommentEndEscapePolicy,
     mode: ParseCacheMode,
 ) -> (PartialParseState, i64) {
+    parse_partial_sexp_cached_with_start(
+        buf,
+        table,
+        from,
+        to,
+        target_depth,
+        stop_before,
+        PartialParseState::from_oldstate(oldstate),
+        oldstate.is_some(),
+        commentstop,
+        props,
+        escape_policy,
+        mode,
+    )
+}
+
+/// `parse-partial-sexp` of `buf` through the cache with a pre-validated
+/// [`PartialParseState`].
+#[allow(clippy::too_many_arguments)] // parse-partial-sexp's arguments
+pub(super) fn parse_partial_sexp_cached_with_start(
+    buf: &Buffer,
+    table: &SyntaxTable,
+    from: i64,
+    to: i64,
+    target_depth: Option<i64>,
+    stop_before: bool,
+    start: PartialParseState,
+    from_oldstate: bool,
+    commentstop: CommentStopMode,
+    props: SyntaxProperties<'_>,
+    escape_policy: CommentEndEscapePolicy,
+    mode: ParseCacheMode,
+) -> (PartialParseState, i64) {
     let (from_char, to_char) = clamped_parse_range(buf, from, to);
-    let start = PartialParseState::from_oldstate(oldstate);
-    let from_oldstate = oldstate.is_some();
     let plain = |state: PartialParseState| {
         finished(run_parse_loop(
             buf,
