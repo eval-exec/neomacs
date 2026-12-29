@@ -11847,10 +11847,10 @@ mod key_reader_scope_tests {
             .kboard
             .current_key_sequence
             .push_input_event(Value::fixnum(1));
-        ctx.command_loop.keyboard.kboard.key_echo_state = KeyEchoState::Immediate {
-            prompt: Some(neovm_value::heap_types::LispString::from_utf8("outer: ")),
-            text: neovm_value::heap_types::LispString::from_utf8("outer: "),
-        };
+        ctx.command_loop.keyboard.kboard.key_echo_state = KeyEchoState::immediate(
+            Some(neovm_value::heap_types::LispString::from_utf8("outer: ")),
+            neovm_value::heap_types::LispString::from_utf8("outer: "),
+        );
 
         let outer_scope = ctx
             .key_reader_scopes

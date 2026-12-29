@@ -218,17 +218,23 @@ fn every_context_offset_is_mains() {
         GRAPHICAL_ESTABLISHER_EXTRA,
         "GraphicalConnectionEstablisherSlot size"
     );
-    // `command_loop` (offset 464, stored inline) grows 1136 -> 1176 bytes:
-    // GNU `single_kboard` / `kboard_stack` (keyboard.c:112, 862-868) give
-    // `KeyboardRuntime` an `input_lock: KboardInputLock` and a
-    // `kboard_stack: Vec<StackedKboard>`, and #840 folds `CommandLoop`'s two
-    // `Option<Instant>` idle epochs into one `IdleClock`. Every field after
-    // `command_loop` and both totals move +40. JIT Context offsets come from
-    // `offset_of!`, so no baked offset moves with them.
-    const COMMAND_LOOP_GROWTH: usize = 1176 - 1136;
+    // `command_loop` (offset 464, stored inline):
+    // - GNU `single_kboard` / `kboard_stack` + #840 `IdleClock` moved
+    //   `CommandLoop` from 1136 -> 1176 (+40).
+    // - Boxing `KeyEchoState::Immediate(Box<ImmediateKeyEcho>)` shrinks
+    //   `KeyEchoState` from 48B (88B after #1589 added `text: LispString`)
+    //   to 8B (-40 from 1176, -80 from 1216), restoring `CommandLoop` to
+    //   1136 bytes. JIT Context offsets come from `offset_of!`, so no baked
+    //   offset moves with them.
+    const COMMAND_LOOP_GROWTH: usize = 0;
+    assert_eq!(
+        size_of::<crate::emacs_core::eval::data::command_loop::KeyEchoState>(),
+        8,
+        "KeyEchoState size (niche-optimized Box)"
+    );
     assert_eq!(
         size_of::<crate::emacs_core::eval::data::command_loop::CommandLoop>(),
-        1176,
+        1136,
         "CommandLoop size"
     );
     // #1211 replaces `automatic_retired_processes: Option<Vec<ProcessId>>`
