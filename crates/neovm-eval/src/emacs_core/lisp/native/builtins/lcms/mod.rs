@@ -149,7 +149,7 @@ fn lcms_or_nil() -> Result<&'static Lcms, Value> {
 }
 
 fn invalid_object(message: &str, value: Value) -> Flow {
-    signal("error", vec![Value::string(message), value])
+    neovm_value::error::signal_error_with_arg(message, value)
 }
 
 fn parse_number(value: Value) -> Option<f64> {
@@ -339,7 +339,7 @@ pub(crate) fn lcms_cie_de2000(args: &[Value]) -> EvalResult {
     };
 
     let lab1 = parse_lab_list(args[0]).ok_or_else(|| invalid_object("Invalid color", args[0]))?;
-    let lab2 = parse_lab_list(args[1]).ok_or_else(|| invalid_object("Invalid color", args[0]))?;
+    let lab2 = parse_lab_list(args[1]).ok_or_else(|| invalid_object("Invalid color", args[1]))?;
     let kl = if args.get(2).is_none_or(|value| value.is_nil()) {
         1.0
     } else {

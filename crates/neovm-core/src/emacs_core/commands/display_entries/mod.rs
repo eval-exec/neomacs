@@ -317,7 +317,12 @@ pub(crate) fn builtin_xw_display_color_p_ctx(
     {
         Ok(Value::T)
     } else {
-        Ok(Value::NIL)
+        // GNU `Fxw_display_color_p` (`src/xfns.c:5617`) calls
+        // `check_x_display_info`, signaling when no graphical display is open.
+        Err(signal(
+            "error",
+            vec![Value::string("X windows are not in use or not initialized")],
+        ))
     }
 }
 
@@ -440,6 +445,22 @@ fn expect_live_frame_or_nil(
     .map(|_| ())
 }
 
+fn expect_live_frame_id(
+    eval: &crate::emacs_core::eval::Context,
+    value: &Value,
+) -> Result<neovm_value::display_vocab::FrameId, Flow> {
+    if let Some(id) = value.as_frame_id() {
+        let fid = neovm_value::display_vocab::FrameId(id);
+        if eval.frame_manager().get(fid).is_some() {
+            return Ok(fid);
+        }
+    }
+    Err(signal(
+        LispCondition::WrongTypeArgument,
+        vec![Value::symbol("frame-live-p"), *value],
+    ))
+}
+
 fn expect_characterp_from_int(value: &Value) -> Result<char, Flow> {
     match value.kind() {
         ValueKind::Fixnum(n) if n >= 0 => char::from_u32(n as u32).ok_or_else(|| {
@@ -457,10 +478,15 @@ fn expect_characterp_from_int(value: &Value) -> Result<char, Flow> {
 
 pub(crate) fn builtin_fontset_font(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args_range("fontset-font", &args, 2, 3)?;
-    let ch = expect_characterp_from_int(&args[1])?;
+    // GNU `Ffontset_font` (`src/fontset.c:2033-2035`) calls
+    // `check_fontset_name` BEFORE `CHECK_CHARACTER`.
+    let fontset_arg =
+        crate::emacs_core::fontset::fontset_arg_for_set_fontset_font(eval, &args[0], None)?;
     let quoting = eval.effective_text_quoting_style();
+    crate::emacs_core::fontset::validate_fontset_name_arg(&fontset_arg, quoting)?;
+    let ch = expect_characterp_from_int(&args[1])?;
     crate::emacs_core::fontset::fontset_font(
-        &args[0],
+        &fontset_arg,
         ch,
         args.get(2).is_some_and(|value| !value.is_nil()),
         quoting,
@@ -528,13 +554,9 @@ pub(crate) fn builtin_set_mouse_pixel_position(
     args: &[Value],
 ) -> EvalResult {
     expect_args("set-mouse-pixel-position", &args, 3)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = super::window_cmds::resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        Some(&args[0]),
-        neovm_value::display_vocab::FrameDomain::Live,
-    )?;
+    // GNU `Fset_mouse_pixel_position` (`src/frame.c:3469-3471`) validates
+    // FRAME with `CHECK_LIVE_FRAME` (rejecting `nil`) before X and Y.
+    let fid = expect_live_frame_id(eval, &args[0])?;
     let x = expect_int(&args[1])?;
     let y = expect_int(&args[2])?;
     eval.command_loop_mut()
@@ -548,13 +570,9 @@ pub(crate) fn builtin_set_mouse_position(
     args: &[Value],
 ) -> EvalResult {
     expect_args("set-mouse-position", &args, 3)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = super::window_cmds::resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        Some(&args[0]),
-        neovm_value::display_vocab::FrameDomain::Live,
-    )?;
+    // GNU `Fset_mouse_position` (`src/frame.c:3424-3426`) validates FRAME
+    // with `CHECK_LIVE_FRAME` (rejecting `nil`) before X and Y.
+    let fid = expect_live_frame_id(eval, &args[0])?;
     let x = expect_int(&args[1])?;
     let y = expect_int(&args[2])?;
     let Some(frame) = eval.frame_manager().get(fid) else {

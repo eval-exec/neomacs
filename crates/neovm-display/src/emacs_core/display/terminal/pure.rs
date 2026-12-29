@@ -135,6 +135,7 @@ struct TerminalRuntime {
     color_cells: i64,
     controlling_tty: bool,
     suspended: bool,
+    output_buffer_size: usize,
     /// What this terminal can render, from its terminfo entry -- GNU's `TS_*`
     /// capability strings on `struct tty_display_info`. Answers
     /// `display-supports-face-attributes-p` (GNU `tty_capable_p`) with the same
@@ -151,6 +152,7 @@ impl TerminalRuntime {
             color_cells: 0,
             controlling_tty: false,
             suspended: false,
+            output_buffer_size: 0,
             // GNU's initial terminal has no capability strings until a real
             // terminal is initialized from terminfo, which is why
             // `display-supports-face-attributes-p' answers nil for everything in
@@ -631,6 +633,7 @@ fn terminal_configuration_parts(
                 color_cells: config.attribute_capabilities.color_cells().max(0),
                 controlling_tty: true,
                 suspended: false,
+                output_buffer_size: 0,
                 attribute_capabilities: config.attribute_capabilities,
             };
             (
@@ -775,6 +778,7 @@ pub(crate) fn install_opened_tty(
             color_cells: opened.attribute_capabilities.color_cells().max(0),
             controlling_tty: true,
             suspended: false,
+            output_buffer_size: 0,
             attribute_capabilities: opened.attribute_capabilities,
         };
         let terminal = manager.ensure_terminal(
@@ -1970,6 +1974,86 @@ pub fn builtin_controlling_tty_p(
         terminal_id,
         |runtime| runtime.controlling_tty,
     )))
+}
+
+/// True iff any live terminal in the process is a controlling tty
+/// (GNU `get_named_terminal (dev_tty) != NULL`, `src/keyboard.c:12923`).
+pub fn has_controlling_tty() -> bool {
+    with_terminal_manager(|slot| {
+        slot.borrow()
+            .terminals
+            .iter()
+            .any(|terminal| terminal.is_live() && terminal.runtime.controlling_tty)
+    })
+}
+
+/// Validate a live terminal designator (GNU `decode_live_terminal`, `src/terminal.c:238-243`).
+pub fn validate_live_terminal_eval(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    designator: Value,
+) -> Result<(), Flow> {
+    if decode_terminal_id_eval(eval, &designator).is_some() {
+        Ok(())
+    } else {
+        Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("terminal-live-p"), designator],
+        ))
+    }
+}
+
+/// GNU `Ftty__output_buffer_size` (`src/term.c:2624-2638`).
+pub fn builtin_tty_output_buffer_size_eval(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args_range("tty--output-buffer-size", args, 0, 1)?;
+    let designator = args.first().copied().unwrap_or(Value::NIL);
+    let Some(terminal_id) = decode_terminal_id_eval(eval, &designator) else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("terminal-live-p"), designator],
+        ));
+    };
+    let (active, size) = with_terminal_runtime(terminal_id, |runtime| {
+        (runtime.active, runtime.output_buffer_size)
+    });
+    if !active {
+        return Err(signal("error", vec![Value::string("Not a tty terminal")]));
+    }
+    Ok(Value::fixnum(size as i64))
+}
+
+/// GNU `Ftty__set_output_buffer_size` (`src/term.c:2614-2622`).
+pub fn builtin_tty_set_output_buffer_size_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args_range("tty--set-output-buffer-size", args, 1, 2)?;
+    let Some(size_i64) = args[0].as_fixnum() else {
+        return Err(signal(
+            "error",
+            vec![Value::string("Invalid output buffer size")],
+        ));
+    };
+    let Ok(size) = usize::try_from(size_i64) else {
+        return Err(signal(
+            "error",
+            vec![Value::string("Invalid output buffer size")],
+        ));
+    };
+    let tty_arg = args.get(1).copied().unwrap_or(Value::NIL);
+    builtin_suspend_tty(eval, &[tty_arg])?;
+    let Some(terminal_id) = decode_terminal_id_eval(eval, &tty_arg) else {
+        return Err(signal("error", vec![Value::string("Not a tty terminal")]));
+    };
+    with_terminal_manager(|slot| {
+        let mut manager = slot.borrow_mut();
+        if let Some(terminal) = manager.get_mut(terminal_id) {
+            terminal.runtime.output_buffer_size = size;
+        }
+    });
+    builtin_resume_tty(eval, &[tty_arg])
 }
 
 /// (suspend-tty &optional TTY) -> error in GUI/non-text terminal context.

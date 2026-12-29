@@ -289,6 +289,9 @@ pub struct TerminalHooks {
         String,
     )
         -> Result<crate::host_effect::contracts::OpenTtyMainJobOutcome, String>,
+    validate_live_terminal: fn(&Context, Value) -> Result<(), Flow>,
+    tty_output_buffer_size: fn(&Context, &[Value]) -> EvalResult,
+    tty_set_output_buffer_size: fn(&mut Context, &[Value]) -> EvalResult,
 }
 
 impl TerminalHooks {
@@ -322,6 +325,9 @@ impl TerminalHooks {
             crate::host_effect::contracts::OpenTtyMainJobOutcome,
             String,
         >,
+        validate_live_terminal: fn(&Context, Value) -> Result<(), Flow>,
+        tty_output_buffer_size: fn(&Context, &[Value]) -> EvalResult,
+        tty_set_output_buffer_size: fn(&mut Context, &[Value]) -> EvalResult,
     ) -> Self {
         Self {
             handle_value,
@@ -343,6 +349,9 @@ impl TerminalHooks {
             install_owner_registry_handle,
             detach_registry,
             open_tty_main_job,
+            validate_live_terminal,
+            tty_output_buffer_size,
+            tty_set_output_buffer_size,
         }
     }
 }
@@ -725,6 +734,21 @@ impl TerminalHooks {
     #[doc(hidden)]
     pub fn suspend_emacs(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
         self.suspend_emacs
+    }
+
+    #[doc(hidden)]
+    pub fn validate_live_terminal(&self) -> fn(&Context, Value) -> Result<(), Flow> {
+        self.validate_live_terminal
+    }
+
+    #[doc(hidden)]
+    pub fn tty_output_buffer_size(&self) -> fn(&Context, &[Value]) -> EvalResult {
+        self.tty_output_buffer_size
+    }
+
+    #[doc(hidden)]
+    pub fn tty_set_output_buffer_size(&self) -> fn(&mut Context, &[Value]) -> EvalResult {
+        self.tty_set_output_buffer_size
     }
 
     #[doc(hidden)]
@@ -1272,6 +1296,24 @@ pub(crate) fn ring_terminal_bell(
 /// terminal owner (GNU `Fsuspend_emacs`, `src/keyboard.c:12427`).
 pub(crate) fn suspend_emacs(ctx: &mut Context, args: &[Value]) -> EvalResult {
     (lifecycle_hooks().terminal().suspend_emacs())(ctx, args)
+}
+
+/// Validate a live terminal designator through the display terminal owner
+/// (GNU `decode_live_terminal`, `src/terminal.c:238-243`).
+pub(crate) fn validate_live_terminal(ctx: &Context, designator: Value) -> Result<(), Flow> {
+    (lifecycle_hooks().terminal().validate_live_terminal())(ctx, designator)
+}
+
+/// GNU `Ftty__output_buffer_size` (`src/term.c:2624-2638`) through the display
+/// terminal owner.
+pub(crate) fn tty_output_buffer_size(ctx: &Context, args: &[Value]) -> EvalResult {
+    (lifecycle_hooks().terminal().tty_output_buffer_size())(ctx, args)
+}
+
+/// GNU `Ftty__set_output_buffer_size` (`src/term.c:2614-2622`) through the
+/// display terminal owner.
+pub(crate) fn tty_set_output_buffer_size(ctx: &mut Context, args: &[Value]) -> EvalResult {
+    (lifecycle_hooks().terminal().tty_set_output_buffer_size())(ctx, args)
 }
 
 /// Capture a window configuration through the core `current-window-configuration`

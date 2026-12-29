@@ -2226,8 +2226,8 @@ fn vm_x_frame_property_and_tty_stub_builtins_use_direct_dispatch() {
                   (condition-case err (x-get-atom-name 'WM_CLASS f) (error err))
                   (condition-case err (x-window-property "WM_NAME" f) (error err))
                   (condition-case err (x-window-property-attributes "WM_NAME" f) (error err))
-                  (tty--output-buffer-size f)
-                  (tty--set-output-buffer-size f 7)
+                  (condition-case err (tty--output-buffer-size f) (error err))
+                  (condition-case err (tty--set-output-buffer-size f 7) (error err))
                   (tty-display-pixel-height f)
                   (tty-display-pixel-width f)
                   (tty-frame-at 0 0)
@@ -2237,7 +2237,7 @@ fn vm_x_frame_property_and_tty_stub_builtins_use_direct_dispatch() {
                   (condition-case err (tty-frame-restack f f t) (error err))
                   (tty-suppress-bold-inverse-default-colors f)))"#
         ),
-        r#"OK (nil nil (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") nil nil nil nil (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") 0 nil 25 80 (#<frame F1 0x100000000> 0 0) nil nil (#<frame F1 0x100000000>) (error "tty-frame-restack is not implemented") nil)"#
+        r#"OK (nil nil (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") nil nil nil nil (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Window system frame should be used") (error "Not a tty terminal") (error "Invalid output buffer size") 25 80 (#<frame F1 0x100000000> 0 0) nil nil (#<frame F1 0x100000000>) (error "tty-frame-restack is not implemented") nil)"#
     );
 }
 

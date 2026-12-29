@@ -191,6 +191,9 @@ static CANONICAL_LIFECYCLE_HOOKS: LifecycleHooks = LifecycleHooks::new(
         crate::emacs_core::terminal::pure::install_owner_terminal_registry_handle,
         Some(crate::emacs_core::terminal::pure::detach_terminal_registry),
         crate::emacs_core::frame::open_tty_main_job_on_main,
+        crate::emacs_core::terminal::pure::validate_live_terminal_eval,
+        crate::emacs_core::terminal::pure::builtin_tty_output_buffer_size_eval,
+        crate::emacs_core::terminal::pure::builtin_tty_set_output_buffer_size_eval,
     ),
     FontsetHooks::new(
         crate::emacs_core::fontset::fontset_alias_alist_startup_value,

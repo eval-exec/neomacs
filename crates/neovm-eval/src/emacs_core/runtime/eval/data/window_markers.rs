@@ -232,6 +232,24 @@ pub fn set_window_start_with_marker(
     );
 }
 
+/// Unchain the window's start marker (GNU `set_marker_restricted(w->start, nil, w->contents)`).
+pub fn clear_window_start_with_marker(bm: &mut BufferManagerMut<'_>, window: &mut Window) {
+    let Window::Leaf {
+        position_markers, ..
+    } = window
+    else {
+        return;
+    };
+    if let Some(markers) = position_markers.attached() {
+        let raw = markers.start().raw();
+        bm.remove_marker(raw);
+        let _ = markers
+            .start()
+            .root()
+            .with_marker_data_mut(|data| data.detach());
+    }
+}
+
 pub fn set_window_point_with_marker(
     bm: &mut BufferManagerMut<'_>,
     window: &mut Window,

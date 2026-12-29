@@ -393,6 +393,11 @@ pub(crate) fn builtin_set_output_flow_control(args: &[Value]) -> EvalResult {
 /// `(set-quit-char CHAR)`
 ///
 fn set_quit_char_in_context(eval: &mut Context, quit: Value) -> EvalResult {
+    // GNU `Fset_quit_char` (`src/keyboard.c:12923-12927`): when there is no
+    // controlling tty, return nil immediately before validating QUIT.
+    if !crate::emacs_core::terminal::pure::has_controlling_tty() {
+        return Ok(Value::NIL);
+    }
     let Some(quit) = quit.as_fixnum() else {
         return Err(signal(
             "error",

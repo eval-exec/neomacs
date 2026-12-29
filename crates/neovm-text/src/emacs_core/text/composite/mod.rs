@@ -2800,9 +2800,16 @@ fn extract_gstring_codes<H: TextHost>(
 pub fn composition_get_gstring<H: TextHost>(ctx: &mut H, args: &[Value]) -> EvalResult {
     expect_args("composition-get-gstring", args, 4)?;
 
+    let font_object = args[2];
+    // GNU `Fcomposition_get_gstring` (`src/composite.c:1942-1951`) validates
+    // a non-font-object designator via `decode_live_terminal` BEFORE reading
+    // FROM/TO/STRING.
+    if !font_object.is_font_object() {
+        ctx.validate_composition_terminal(font_object)?;
+    }
+
     let codes = extract_gstring_codes(ctx, args[0], args[1], args[3])?;
     let segment = codes.as_slice();
-    let font_object = args[2];
     let header_head = gstring_header_head(font_object);
 
     // GNU `Fcomposition_get_gstring` consults `gstring_hash_table` by the

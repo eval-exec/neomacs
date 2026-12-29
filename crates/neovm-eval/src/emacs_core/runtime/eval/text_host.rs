@@ -260,4 +260,8 @@ impl TextHost for Context {
         self.code_conversion_workspace
             .release(&mut self.edit.buffers, lease);
     }
+
+    fn validate_composition_terminal(&self, designator: Value) -> Result<(), Flow> {
+        crate::emacs_core::eval::lifecycle::validate_live_terminal(self, designator)
+    }
 }

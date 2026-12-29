@@ -1022,6 +1022,15 @@ pub fn query_fontset_registry(pattern: &str, regexpp: bool) -> Option<String> {
     })
 }
 
+/// Public wrapper over `resolve_fontset_name_arg` for Lisp entry points that
+/// must validate `NAME` (`check_fontset_name`) before validating later args.
+pub fn validate_fontset_name_arg(
+    value: &Value,
+    quoting: neovm_text::emacs_core::coding::TextQuotingStyle,
+) -> Result<String, Flow> {
+    resolve_fontset_name_arg(value, quoting)
+}
+
 pub(crate) fn resolve_fontset_name_arg(
     value: &Value,
     quoting: neovm_text::emacs_core::coding::TextQuotingStyle,

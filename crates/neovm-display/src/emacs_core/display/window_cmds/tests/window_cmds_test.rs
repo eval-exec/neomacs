@@ -395,9 +395,9 @@ fn window_at_matches_batch_coordinate_and_error_semantics() {
          (null (window-at 0 25))
          (null (window-at -1 0))
          (null (window-at 0 -1))
-         (windowp (window-at 79.9 0))
-         (null (window-at 80.0 0))
-         (windowp (window-at 0 24.1))
+         (condition-case err (window-at 79.9 0) (error err))
+         (condition-case err (window-at 80.0 0) (error err))
+         (condition-case err (window-at 0 24.1) (error err))
          (condition-case err (window-at 'foo 0) (error err))
          (condition-case err (window-at 0 'foo) (error err))
          (condition-case err (window-at 0 0 999999) (error err))
@@ -415,11 +415,11 @@ fn window_at_matches_batch_coordinate_and_error_semantics() {
     assert_eq!(out[5], "OK t");
     assert_eq!(out[6], "OK t");
     assert_eq!(out[7], "OK t");
-    assert_eq!(out[8], "OK t");
-    assert_eq!(out[9], "OK t");
-    assert_eq!(out[10], "OK t");
-    assert_eq!(out[11], "OK (wrong-type-argument numberp foo)");
-    assert_eq!(out[12], "OK (wrong-type-argument numberp foo)");
+    assert_eq!(out[8], "OK (wrong-type-argument integerp 79.9)");
+    assert_eq!(out[9], "OK (wrong-type-argument integerp 80.0)");
+    assert_eq!(out[10], "OK (wrong-type-argument integerp 24.1)");
+    assert_eq!(out[11], "OK (wrong-type-argument integerp foo)");
+    assert_eq!(out[12], "OK (wrong-type-argument integerp foo)");
     assert_eq!(out[13], "OK (wrong-type-argument frame-live-p 999999)");
     assert_eq!(out[14], "OK wrong-number-of-arguments");
     assert_eq!(out[15], "OK wrong-number-of-arguments");

@@ -7702,9 +7702,9 @@ pub(crate) fn font_shape_gstring(
 ) -> EvalResult {
     expect_args("font-shape-gstring", &args, 2)?;
     if !neovm_text::emacs_core::composite::composition_gstring_p(eval, args[0]) {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid glyph-string: "), args[0]],
+        return Err(neovm_value::error::signal_error_with_arg(
+            "Invalid glyph-string: ",
+            args[0],
         ));
     }
     if !args[0]

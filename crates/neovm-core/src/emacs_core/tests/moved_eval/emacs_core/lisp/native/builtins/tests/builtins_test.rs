@@ -8024,13 +8024,25 @@ fn pure_dispatch_tty_tool_bar_placeholder_cluster_matches_compat_contracts() {
 
     let tty_buf = dispatch_builtin_pure("tty--output-buffer-size", vec![])
         .expect("builtin tty--output-buffer-size should resolve")
-        .expect("builtin tty--output-buffer-size should evaluate");
-    assert_eq!(tty_buf, Value::fixnum(0));
+        .expect_err("tty--output-buffer-size should signal on non-tty terminal");
+    match tty_buf.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "error");
+            assert_eq!(sig.data, vec![Value::string("Not a tty terminal")]);
+        }
+        other => panic!("expected error signal, got {other:?}"),
+    }
 
-    let tty_set = dispatch_builtin_pure("tty--set-output-buffer-size", vec![Value::fixnum(4096)])
+    let tty_set_invalid = dispatch_builtin_pure("tty--set-output-buffer-size", vec![Value::NIL])
         .expect("builtin tty--set-output-buffer-size should resolve")
-        .expect("builtin tty--set-output-buffer-size should evaluate");
-    assert!(tty_set.is_nil());
+        .expect_err("tty--set-output-buffer-size should reject non-fixnum size");
+    match tty_set_invalid.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "error");
+            assert_eq!(sig.data, vec![Value::string("Invalid output buffer size")]);
+        }
+        other => panic!("expected error signal, got {other:?}"),
+    }
 
     let tty_suppress =
         dispatch_builtin_pure("tty-suppress-bold-inverse-default-colors", vec![Value::NIL])
@@ -8631,7 +8643,7 @@ fn pure_dispatch_internal_placeholder_cluster_matches_compat_contracts() {
     match handle_focus_in.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "error");
-            assert_eq!(sig.data, vec![Value::string("invalid focus-in event")]);
+            assert_eq!(sig.data, vec![Value::string("Invalid focus-in event")]);
         }
         other => panic!("unexpected flow: {other:?}"),
     }

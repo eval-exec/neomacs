@@ -4383,10 +4383,41 @@ fn set_output_flow_control_rejects_wrong_arity() {
     });
 }
 
+struct ControllingTtyGuard;
+
+impl ControllingTtyGuard {
+    fn enter() -> Self {
+        crate::emacs_core::terminal::pure::configure_terminal_runtime(
+            crate::emacs_core::terminal::pure::TerminalRuntimeConfig::interactive(
+                Some("xterm".to_string()),
+                neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::none(),
+            ),
+        );
+        Self
+    }
+}
+
+impl Drop for ControllingTtyGuard {
+    fn drop(&mut self) {
+        crate::emacs_core::terminal::pure::configure_terminal_runtime(
+            crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
+        );
+    }
+}
+
 #[test]
 fn set_quit_char_accepts_one_arg_and_returns_nil() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    // Without a controlling tty, GNU `Fset_quit_char` (`src/keyboard.c:12923-12927`)
+    // returns nil immediately without inspecting QUIT or updating input mode.
+    assert!(
+        builtin_set_quit_char(&mut ev, &[Value::NIL])
+            .unwrap()
+            .is_nil()
+    );
+
+    let _tty = ControllingTtyGuard::enter();
     let result = builtin_set_quit_char(&mut ev, &[Value::fixnum(65)]).unwrap();
     assert!(result.is_nil());
     assert_eq!(
@@ -4399,6 +4430,7 @@ fn set_quit_char_accepts_one_arg_and_returns_nil() {
 fn set_quit_char_rejects_non_ascii_values() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    let _tty = ControllingTtyGuard::enter();
     let result = builtin_set_quit_char(&mut ev, &[Value::fixnum(0o401)]);
     assert!(
         if matches!(result.kinded_ref(), Err(FlowRef::Signal(sig)) if sig.symbol_name() == "error")
