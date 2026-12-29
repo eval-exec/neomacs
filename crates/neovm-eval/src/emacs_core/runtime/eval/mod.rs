@@ -7482,34 +7482,13 @@ impl Context {
         Ok(())
     }
 
-    /// Look up a symbol by its SymId without deciding that an unbound cell is
-    /// an error. Uses the SymId directly for lexenv lookup (preserving
-    /// uninterned symbol identity, like Emacs's EQ-based Fassq on
-    /// Vinternal_interpreter_environment).
-    #[doc(hidden)]
-    pub(crate) fn lookup_symbol_value_by_id(
-        &self,
-        sym_id: SymId,
-    ) -> Result<SymbolValueLookup, Flow> {
-        // GNU eval.c checks the lexenv for the ORIGINAL symbol BEFORE
-        // resolving variable aliases and does not rescan declared-special
-        // flags on ordinary reads. Declared-special affects how bindings are
-        // created, not whether an existing lexical cell is readable.
-        if self.lexical_binding()
-            && let Some(value) = self.lexenv_lookup_cached_in(self.lexenv, sym_id)
-        {
-            return Ok(SymbolValueLookup::Bound(value));
-        }
-        self.find_symbol_value_by_id(sym_id)
-    }
-
     /// GNU `find_symbol_value`: the dynamic value alone, no lexenv consult.
-    /// Internal state reads (search options, change hooks) call this — a
-    /// DEFVAR'd special can never have a lexical cell, so the probe
-    /// `lookup_symbol_value_by_id` runs first is pure per-read cost there.
+    /// Internal state reads (search options, change hooks) call this. A
+    /// DEFVAR'd special can have a lexical cell, because a lambda argument is
+    /// always lexical, but GNU's C code never sees that cell.
     /// Value of a variable known to be special (a `defvar`/`DEFVAR_*`
     /// symbol): GNU reads these through `find_symbol_value`, never through a
-    /// lexical environment, so the `eval_symbol_by_id` lexenv scan is skipped.
+    /// lexical environment, so no lexical binding is consulted.
     /// `None` when void.
     #[doc(hidden)]
     pub fn special_variable_value_by_id(&self, sym_id: SymId) -> Option<Value> {
@@ -7678,10 +7657,12 @@ impl Context {
         Ok(SymbolValueLookup::Unbound)
     }
 
-    /// Lisp-visible variable evaluation: unlike optional internal state reads,
-    /// an unbound cell constructs a pinned `void-variable` error.
+    /// Native read of a Lisp variable, as GNU's C code reads the C variable
+    /// behind a `DEFVAR`: the dynamic value, never a lexical binding. Lisp code
+    /// is evaluated through `eval_symbol_with_quit`. Unlike optional internal
+    /// state reads, an unbound cell constructs a pinned `void-variable` error.
     ///
-    /// NO_GC/NO_LISP/NO_PARK: lookup, including lexical/BLV cache misses,
+    /// NO_GC/NO_LISP/NO_PARK: lookup, including BLV cache misses,
     /// aliases, typed forwarder loads and owner projections, neither collects
     /// nor runs Lisp nor enters an owner safepoint/parking transition. A BLV
     /// miss may allocate a buffer handle through `Value::make_buffer`, whose
@@ -7694,7 +7675,7 @@ impl Context {
     /// that publication boundary; a shared Context borrow alone is no proof.
     #[doc(hidden)]
     pub fn eval_symbol_by_id(&self, sym_id: SymId) -> EvalResult {
-        match self.lookup_symbol_value_by_id(sym_id)? {
+        match self.find_symbol_value_by_id(sym_id)? {
             SymbolValueLookup::Bound(value) => Ok(value),
             SymbolValueLookup::Unbound => Err(signal(
                 LispCondition::VoidVariable,

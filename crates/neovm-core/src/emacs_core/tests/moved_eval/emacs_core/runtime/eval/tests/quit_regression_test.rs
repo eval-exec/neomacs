@@ -548,7 +548,12 @@ fn discard_specpdl_runtime_projection_ignores_lexical_shadow() {
         Value::list(vec![Value::cons(Value::from_sym_id(symbol), lexical_tag)]),
     );
     ctx.discard_specpdl_to(depth);
-    assert_eq!(ctx.visible_variable_value_or_nil_by_id(symbol), lexical_tag);
+    // Lisp code sees the shadow; native reads do not.
+    assert_eq!(
+        ctx.lexenv_lookup_cached_in(ctx.lexenv_for_test(), symbol),
+        Some(lexical_tag)
+    );
+    assert_eq!(ctx.visible_variable_value_or_nil_by_id(symbol), Value::NIL);
     assert_eq!(
         ctx.visible_runtime_variable_value_by_id_resolved(symbol),
         Some(Value::NIL)
