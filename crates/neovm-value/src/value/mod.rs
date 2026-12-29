@@ -4776,6 +4776,13 @@ impl TaggedValue {
         }
     }
 
+    /// Replace an opened font-object's extra-property alist (`FONT_EXTRA_INDEX`)
+    /// through the GC write barrier.
+    #[inline]
+    pub fn set_font_extra(self, extra: Value) -> bool {
+        mutate::set_font_extra(self, extra)
+    }
+
     /// Borrow the data slots of a window-configuration pseudovector. Distinct
     /// from `as_vector_data`/`as_record_data` so that a window-configuration is
     /// never mistaken for a vector or a record by the type predicates.

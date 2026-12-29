@@ -2770,6 +2770,132 @@ fn native_font_object_traces_properties() {
     assert!(!heap.owns_non_cons_object(property_ptr));
 }
 
+#[test]
+fn native_font_object_traces_extra_properties() {
+    use neovm_display_identity::font::{FontBackendKind, FontOtfCapability, ResolvedFontIdentity};
+
+    crate::test_utils::init_test_tracing();
+    let mut heap = TaggedHeap::new();
+    set_tagged_heap(&mut heap);
+
+    let font = heap.alloc_font(FontObjectData::new(
+        Vec::new().into(),
+        FontObjectMetrics {
+            pixel_size: 16,
+            height: 19,
+            max_width: 9,
+            ascent: 14,
+            descent: 5,
+            space_width: 8,
+            average_width: 8,
+        },
+        std::num::NonZeroU32::MIN,
+        Some(std::sync::Arc::new(FontOtfCapability::default())),
+        ResolvedFontIdentity::from_memory(
+            FontBackendKind::Fontconfig,
+            "test:native-font-extra".to_string(),
+            0,
+            None,
+        ),
+    ));
+
+    let extra_str = heap.alloc_string(crate::heap_types::LispString::from_utf8("hebrew-cache"));
+    let extra_ptr = extra_str.as_string_ptr().unwrap() as *const u8;
+    let entry = TaggedValue::cons(TaggedValue::symbol("hebrew-precomposed"), extra_str);
+    let alist = TaggedValue::cons(entry, TaggedValue::NIL);
+    assert!(font.set_font_extra(alist));
+
+    heap.collect_rooted(std::iter::once(font));
+    assert!(heap.owns_non_cons_object(extra_ptr));
+    assert_eq!(font.as_font_data().unwrap().extra(), alist);
+
+    heap.collect_rooted(std::iter::empty());
+    assert!(!heap.owns_non_cons_object(extra_ptr));
+}
+
+#[test]
+fn native_font_object_extra_write_barrier_retains_young_and_satb_values() {
+    use neovm_display_identity::font::{FontBackendKind, FontOtfCapability, ResolvedFontIdentity};
+
+    crate::test_utils::init_test_tracing();
+    let mut heap = Box::new(TaggedHeap::new());
+    // SAFETY: serial test fixture; the heap is exclusively borrowed by this test thread.
+    unsafe { heap.publish_barrier_window() };
+    set_tagged_heap(&mut heap);
+
+    let font = heap.alloc_font(FontObjectData::new(
+        Vec::new().into(),
+        FontObjectMetrics {
+            pixel_size: 16,
+            height: 19,
+            max_width: 9,
+            ascent: 14,
+            descent: 5,
+            space_width: 8,
+            average_width: 8,
+        },
+        std::num::NonZeroU32::MIN,
+        Some(std::sync::Arc::new(FontOtfCapability::default())),
+        ResolvedFontIdentity::from_memory(
+            FontBackendKind::Fontconfig,
+            "test:native-font-barrier".to_string(),
+            0,
+            None,
+        ),
+    ));
+
+    // Promote `font` to the old generation across minor collections so a later
+    // store of a young extra-property alist requires the remembered-set barrier.
+    for _ in 0..3 {
+        heap.begin_minor_collection_for_test().unwrap();
+        heap.seed_root(font);
+        heap.complete_minor_collection_for_test();
+        heap.finish_incremental_sweep_now_for_test();
+    }
+
+    let young_str = heap.alloc_string(crate::heap_types::LispString::from_utf8("young-extra"));
+    let young_ptr = young_str.as_string_ptr().unwrap() as *const u8;
+    let young_entry = TaggedValue::cons(TaggedValue::symbol("hebrew-precomposed"), young_str);
+    let young_alist = TaggedValue::cons(young_entry, TaggedValue::NIL);
+    assert!(font.set_font_extra(young_alist));
+
+    // Run a minor GC rooting only the old `font`; `young_alist` and `young_str`
+    // must survive because `set_font_extra` recorded the old->young write barrier.
+    heap.begin_minor_collection_for_test().unwrap();
+    heap.seed_root(font);
+    heap.complete_minor_collection_for_test();
+    heap.finish_incremental_sweep_now_for_test();
+    assert!(
+        heap.owns_non_cons_object(young_ptr),
+        "remembered-set barrier on set_font_extra must keep young extra value alive across minor GC"
+    );
+    assert_eq!(font.as_font_data().unwrap().extra(), young_alist);
+
+    // Overwriting `extra` during an active concurrent mark must snapshot the
+    // previous `extra` pre-image into the SATB buffer and retain the new value.
+    let new_str = heap.alloc_string(crate::heap_types::LispString::from_utf8("new-extra"));
+    let new_ptr = new_str.as_string_ptr().unwrap() as *const u8;
+    let new_alist = TaggedValue::cons(
+        TaggedValue::cons(TaggedValue::symbol("hebrew-precomposed"), new_str),
+        TaggedValue::NIL,
+    );
+    // SAFETY: serial test heap; no concurrent marker thread is running.
+    unsafe { heap.set_concurrent_active_for_test(true) };
+    assert!(font.set_font_extra(new_alist));
+    // SAFETY: serial test heap; no concurrent marker thread is running.
+    let satb = unsafe { heap.take_satb_shared_for_test() };
+    // SAFETY: serial test heap; disarm before subsequent collections.
+    unsafe { heap.set_concurrent_active_for_test(false) };
+    assert!(
+        satb.contains(&young_alist),
+        "SATB barrier on set_font_extra must capture the overwritten extra alist pre-image"
+    );
+
+    heap.collect_rooted(std::iter::once(font));
+    assert!(heap.owns_non_cons_object(new_ptr));
+    assert!(!heap.owns_non_cons_object(young_ptr));
+}
+
 /// Regression test for the O(n²) SATB blow-up: building a large container
 /// (here a hash table) in a loop WHILE a concurrent mark is running must log
 /// each container's pre-image to the SATB buffer at most ONCE per cycle, not
