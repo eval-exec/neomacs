@@ -101,10 +101,10 @@ fn oracle_libxml_parse_html_hex_space_entity_wraps_paragraph() {
 /// slave's attributes are missing.
 #[test]
 fn oracle_file_attribute_modes_dev_pts_0_is_character_device() {
-    if !std::path::Path::new("/dev/pts/0").exists() && !std::path::Path::new("/dev/ptmx").exists() {
-        eprintln!("skipping pty mode check: /dev/pts/0 and /dev/ptmx are absent");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/dev/pts/0").exists() || std::path::Path::new("/dev/ptmx").exists(),
+        "/dev/pts/0 or /dev/ptmx is required for this oracle case"
+    );
     let form = r#"(let ((modes (file-attribute-modes (file-attributes "/dev/pts/0"))))
   (if modes
       (aref modes 0)

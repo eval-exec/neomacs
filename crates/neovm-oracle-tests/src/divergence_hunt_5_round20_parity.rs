@@ -13,10 +13,10 @@ use crate::common::assert_oracle_parity_expect;
 /// (`lisp/files.el:9247-9250`) returns that string.
 #[test]
 fn oracle_file_attribute_modes_dev_null_is_character_device() {
-    if !std::path::Path::new("/dev/null").exists() {
-        eprintln!("skipping /dev/null mode check: device node is absent");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/dev/null").exists(),
+        "/dev/null is required for this oracle case"
+    );
     let form = r#"(aref (file-attribute-modes (file-attributes "/dev/null")) 0)"#;
     let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);
@@ -26,10 +26,10 @@ fn oracle_file_attribute_modes_dev_null_is_character_device() {
 /// character device `/dev/zero` with a leading `c`.
 #[test]
 fn oracle_file_attribute_modes_dev_zero_is_character_device() {
-    if !std::path::Path::new("/dev/zero").exists() {
-        eprintln!("skipping /dev/zero mode check: device node is absent");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/dev/zero").exists(),
+        "/dev/zero is required for this oracle case"
+    );
     let form = r#"(aref (file-attribute-modes (file-attributes "/dev/zero")) 0)"#;
     let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);
@@ -40,10 +40,10 @@ fn oracle_file_attribute_modes_dev_zero_is_character_device() {
 /// `/dev/null` therefore still reports `crw-rw-rw-`.
 #[test]
 fn oracle_file_attribute_modes_dev_null_string_ids_keep_type() {
-    if !std::path::Path::new("/dev/null").exists() {
-        eprintln!("skipping /dev/null string-id mode check: device node is absent");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/dev/null").exists(),
+        "/dev/null is required for this oracle case"
+    );
     let form = r#"(aref (file-attribute-modes (file-attributes "/dev/null" 'string)) 0)"#;
     let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);

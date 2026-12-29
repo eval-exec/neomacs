@@ -72,10 +72,10 @@ fn oracle_category_docstring_31_signals_categoryp() {
 /// character device with `c`, so `/dev/tty` reports `crw-rw-rw-`.
 #[test]
 fn oracle_file_attribute_modes_dev_tty_is_character_device() {
-    if !std::path::Path::new("/dev/tty").exists() {
-        eprintln!("skipping /dev/tty mode check: device node is absent");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/dev/tty").exists(),
+        "/dev/tty is required for this oracle case"
+    );
     let form = r#"(aref (file-attribute-modes (file-attributes "/dev/tty")) 0)"#;
     let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);

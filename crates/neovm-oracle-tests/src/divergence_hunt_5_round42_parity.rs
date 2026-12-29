@@ -72,10 +72,10 @@ fn oracle_xw_color_values_selected_frame_signals_on_tty_frame() {
 /// character device with `c`, so `/dev/random` reports `crw-rw-rw-`.
 #[test]
 fn oracle_file_attribute_modes_dev_random_is_character_device() {
-    if !std::path::Path::new("/dev/random").exists() {
-        eprintln!("skipping /dev/random mode check: device node is absent");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/dev/random").exists(),
+        "/dev/random is required for this oracle case"
+    );
     let form = r#"(aref (file-attribute-modes (file-attributes "/dev/random")) 0)"#;
     let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);

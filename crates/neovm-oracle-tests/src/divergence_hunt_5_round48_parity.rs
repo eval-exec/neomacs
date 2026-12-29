@@ -22,12 +22,10 @@ fn oracle_file_attribute_modes_dev_urandom_is_character_device() {
 /// first present loop device in `/dev/loop0` through `/dev/loop7`.
 #[test]
 fn oracle_file_attribute_modes_dev_loop0_is_block_device() {
-    let loop_device_present =
-        (0..8).any(|index| std::path::Path::new(&format!("/dev/loop{index}")).exists());
-    if !loop_device_present {
-        eprintln!("skipping loop-device mode check: /dev/loop0 through /dev/loop7 are absent");
-        return;
-    }
+    assert!(
+        (0..8).any(|index| std::path::Path::new(&format!("/dev/loop{index}")).exists()),
+        "/dev/loop0 through /dev/loop7 are required for this oracle case"
+    );
     let form = r#"(let ((modes (seq-some
                (lambda (path)
                  (file-attribute-modes (file-attributes path)))
