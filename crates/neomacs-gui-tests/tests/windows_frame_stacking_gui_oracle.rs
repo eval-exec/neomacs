@@ -63,7 +63,37 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 
 fn plain_windows_path(path: &Path) -> String {
     let text = path.to_string_lossy();
+    if text
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"\\?\UNC\"))
+    {
+        return format!(r"\\{}", &text[8..]);
+    }
     text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+}
+
+#[test]
+fn plain_windows_path_strips_verbatim_drive_and_unc_prefixes() {
+    assert_eq!(
+        plain_windows_path(Path::new(r"\\?\C:\Users\dev\neomacs.exe")),
+        r"C:\Users\dev\neomacs.exe"
+    );
+    assert_eq!(
+        plain_windows_path(Path::new(r"\\?\UNC\server\share\neomacs.exe")),
+        r"\\server\share\neomacs.exe"
+    );
+    assert_eq!(
+        plain_windows_path(Path::new(r"\\?\unc\server\share\neomacs.exe")),
+        r"\\server\share\neomacs.exe"
+    );
+    assert_eq!(
+        plain_windows_path(Path::new(r"C:\Users\dev\neomacs.exe")),
+        r"C:\Users\dev\neomacs.exe"
+    );
+    assert_eq!(
+        plain_windows_path(Path::new(r"\\server\share\neomacs.exe")),
+        r"\\server\share\neomacs.exe"
+    );
 }
 
 fn observe(root: &Path, label: &str, binary: &Path) -> String {
