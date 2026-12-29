@@ -574,6 +574,7 @@ fn build_prepared_wrap_gap_fixture() -> PreparedWrapGapFixture {
             r#"(progn
                  (setq mode-line-format nil header-line-format nil tab-line-format nil)
                  (setq truncate-lines nil word-wrap nil)
+                 (put 'display-table 'char-table-extra-slots 18)
                  (setq buffer-display-table (make-char-table 'display-table nil))
                  (aset buffer-display-table 13 [])
                  (erase-buffer)

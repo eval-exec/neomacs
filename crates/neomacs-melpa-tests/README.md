@@ -247,8 +247,8 @@ non-SQLite behaviour are covered, and the store-backed behavior remains
 **UNATTESTED** until the oracle recipe includes SQLite. (Probing them against
 another GNU build would break the oracle pin.)
 
-`etaf-tanks` and `etaf-salvage` launch a Godot project through
-`etaf-gamekit`, and `etaf-solitaire`/`etaf-xiangqi` launch OpenSpiel. Those
+`etaf-tanks` launches a Godot project through `etaf-gamekit`, and
+`etaf-xiangqi` launches OpenSpiel. Those
 runtimes are not part of the pinned package set or the test image, so their
 session behavior is not exercised here: the load surface and the shared
 gamekit adapter contract are covered. `etaf-telega` requires the unpinned

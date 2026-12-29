@@ -7297,6 +7297,12 @@ impl LayoutEngine {
                     }
                     let invalid_face_references = face_resolver.take_invalid_face_references();
                     face_services.note_invalid_face_references(&invalid_face_references);
+                    if !invalid_face_references.is_empty() {
+                        // GNU walks the text for every query and logs an
+                        // invalid face each time.  A cached answer would log
+                        // nothing.
+                        self.query_body_cache_state = QueryBodyCacheState::Disabled;
+                    }
                     log_invalid_face_references(evaluator, &invalid_face_references);
                     frame_window_end_attempts.reject_all(evaluator);
                     evaluator.retire_interaction_presentation(presentation_id);
@@ -11857,6 +11863,7 @@ impl LayoutEngine {
             let composition_resolve_started = std::time::Instant::now();
             let _composition_resolve_misses = layout_buffer.resolve_automatic_composition_advances(
                 evaluator,
+                window_id,
                 buf_id,
                 resolve_start..resolve_end,
                 seeded_ref,

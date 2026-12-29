@@ -5753,6 +5753,9 @@ enum CompositionFontPassState {
 /// the pass cache, built on the first lookup and rebuilt when Lisp ran or the
 /// buffer, overlays or faces changed since.
 struct DisplayCompositionFontMemo {
+    /// GNU `it->w`: the window whose frame and faces supply the fonts. It need
+    /// not display the current buffer.
+    window: WindowId,
     state: CompositionFontPassState,
 }
 
@@ -5778,10 +5781,10 @@ impl neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontMemo
                 if still_valid {
                     Some(cache)
                 } else {
-                    build_composition_font_pass_cache(eval)
+                    build_composition_font_pass_cache(eval, self.window)
                 }
             }
-            CompositionFontPassState::Armed => build_composition_font_pass_cache(eval),
+            CompositionFontPassState::Armed => build_composition_font_pass_cache(eval, self.window),
         };
         let result = match active_cache.as_deref_mut() {
             Some(cache) => composition_font_or_frame_at_with_pass(eval, pos, cache),
@@ -5801,13 +5804,15 @@ impl neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontMemo
     }
 }
 
-/// A fresh composition font pass for one layout window's automatic-composition
-/// resolution, to thread through
+/// A fresh composition font pass for the automatic compositions laid out in
+/// WINDOW, to thread through
 /// `resolve_automatic_composition_gstrings_in_buffer`.
-pub fn composition_font_pass()
--> neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontPass {
+pub fn composition_font_pass(
+    window: WindowId,
+) -> neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontPass {
     neovm_eval::emacs_core::eval::display_query_hooks::CompositionFontPass::new(Box::new(
         DisplayCompositionFontMemo {
+            window,
             state: CompositionFontPassState::Armed,
         },
     ))
@@ -5829,17 +5834,12 @@ fn composition_mode_allowed(eval: &mut neovm_eval::emacs_core::eval::Context) ->
 
 fn build_composition_font_pass_cache(
     eval: &mut neovm_eval::emacs_core::eval::Context,
+    window_id: WindowId,
 ) -> Option<Box<CompositionFontPassCache>> {
     if !composition_mode_allowed(eval) {
         return None;
     }
     let current_buffer_id = eval.edit.buffers.current_buffer_id()?;
-    let window = super::window_cmds::builtin_get_buffer_window(
-        eval,
-        &[Value::make_buffer(current_buffer_id)],
-    )
-    .ok()?;
-    let window_id = window.as_window_id().map(crate::window::WindowId)?;
     let frame_id = eval.frame_manager().find_window_frame_id(window_id)?;
     let has_window_system = eval
         .frame_manager()

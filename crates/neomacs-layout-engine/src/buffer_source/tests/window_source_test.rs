@@ -661,7 +661,7 @@ fn borrowed_buffer_and_newline_predicate_handle_all_collapse_causes() {
 
         // 2. Display-table entry with embedded newline `[?\n ?X]` breaks rows.
         eval.eval_str(
-            "(let ((dt (make-char-table 'display-table nil))) \
+            "(let ((dt (progn (put 'display-table 'char-table-extra-slots 18) (make-char-table 'display-table nil)))) \
                (aset dt ?\\n [?\\n ?X]) \
                (set (make-local-variable 'buffer-display-table) dt))",
         )

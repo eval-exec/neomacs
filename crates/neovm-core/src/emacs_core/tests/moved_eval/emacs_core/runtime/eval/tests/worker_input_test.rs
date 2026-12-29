@@ -658,10 +658,22 @@ fn green_yielding_worker_receives_cg_instead_of_idle_main_read_char() {
             quit.request();
             publisher.notify_wake().expect("wake evaluator for quit");
         });
-        let read_res = main
+        let mut read_res = main
             .read_char_with_timeout(Some(Duration::from_millis(120)))
             .expect("idle read_char");
         sender.join().unwrap();
+        // On a loaded host the read can time out before the sender or the
+        // worker has run. Main stays idle until the worker has taken the C-g;
+        // otherwise the evaluation below, on main, would take it.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while read_res.is_none()
+            && main.quit_requested.is_requested()
+            && std::time::Instant::now() < deadline
+        {
+            read_res = main
+                .read_char_with_timeout(Some(Duration::from_millis(20)))
+                .expect("idle read_char");
+        }
         main.eval_str("(setq w7b-stop t)").expect("stop fallback");
         let worker_val = eval_printed(&mut main, "(thread-join w7b-worker)");
         assert_eq!(

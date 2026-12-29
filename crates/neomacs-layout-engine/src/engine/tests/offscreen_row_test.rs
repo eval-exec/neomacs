@@ -506,6 +506,16 @@ fn first_visit_with_setup_and_gc(
         ))
         .unwrap();
     }
+    // `create_frame` leaves the default face at the terminal height of 1, and
+    // compositions shape at the face's own height.
+    let font_px = eval.frame_manager().get(frame).unwrap().font_pixel_size;
+    let height = crate::font::sizing::FontSizing::native_gui()
+        .face_height_tenths_for_layout_pixels(font_px.round() as u32);
+    eval.eval_str(&format!(
+        "(internal-set-lisp-face-attribute 'default :height {height} (selected-frame))"
+    ))
+    .unwrap();
+    crate::test_composition::install_catalog_shaping(&mut eval);
     if let Some(setup) = setup {
         eval.eval_str(setup).unwrap();
     }
