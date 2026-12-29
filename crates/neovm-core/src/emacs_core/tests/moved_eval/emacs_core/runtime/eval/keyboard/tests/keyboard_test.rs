@@ -85,6 +85,7 @@ fn gc_preserves_parked_keyboard_prompt_interval_plists() {
     neovm_eval::test_support::authority::set_key_echo_state_for_test(
         &mut ctx,
         KeyEchoState::Immediate {
+            text: prompt.clone(),
             prompt: Some(prompt),
         },
     );
@@ -106,6 +107,7 @@ fn gc_preserves_parked_keyboard_prompt_interval_plists() {
     let key_echo = ctx.command_loop().keyboard.kboard.key_echo_state_copied();
     let KeyEchoState::Immediate {
         prompt: Some(prompt),
+        ..
     } = key_echo
     else {
         panic!("restoring the keyboard lost its prompt");
@@ -560,9 +562,9 @@ fn help_prefix_echo_faces_semantic_key_bindings() {
     eval.assign("help-char", Value::fixnum(8));
     eval.assign("help-event-list", Value::list(vec![Value::symbol("help")]));
 
-    let echo = eval
-        .prefix_echo_message(&[Value::fixnum(8)])
-        .expect("help prefix echo");
+    eval.set_read_command_keys(vec![Value::fixnum(8)]);
+    eval.start_key_echo(None).expect("help prefix echo");
+    let echo = eval.current_message().clone().expect("an echo");
     let text = echo.as_utf8_str().expect("UTF-8 help prefix echo");
     assert_eq!(text, "C-h (Type ? for further options, C-q for quick help)");
 
@@ -593,35 +595,93 @@ fn help_prefix_echo_faces_semantic_key_bindings() {
     }
 }
 
-/// GNU `keyboard.c`: `echo_now` decorates the pending key string with a dash
-/// and the keystroke-help hint (`echo_dash`), but the next key rebuilds the
-/// string from `this_command_keys` alone (`echo_update`), which drops both
-/// until the next idle period.  Neomacs rebuilt through the decorated shape
-/// on every key, so `C-q 1 0 1 RET` kept a trailing `- (<f1> for help)` that
-/// GNU never shows at that point (the TUI quoted-insert parity tests).
+/// GNU `echo_dash` ends the echo with a dash and the help hint, and the next
+/// key's `echo_update` drops both. `C-q 1 0 1 RET` therefore does not keep
+/// `- (<f1> for help)`.
 #[test]
-fn pending_key_echo_drops_the_start_decoration_when_the_next_key_arrives() {
+fn pending_key_echo_drops_the_dash_when_the_next_key_arrives() {
     let mut eval = crate::test_utils::new_context();
-    eval.assign("help-char", Value::fixnum(8));
-    eval.assign("help-event-list", Value::list(vec![Value::symbol("help")]));
     eval.assign("echo-keystrokes-help", Value::T);
-    let events = [Value::fixnum(17), Value::fixnum(49)]; // C-q 1
+    eval.eval_str(
+        "(fset 'help--append-keystrokes-help (lambda (str) (concat str \" (C-h for help)\")))",
+    )
+    .expect("a hint");
+    let shown = |eval: &crate::emacs_core::eval::Context| {
+        let text = eval.current_message().as_ref().expect("an echo");
+        text.as_utf8_str().expect("UTF-8 echo").to_owned()
+    };
+    let (control_q, one, two) = (Value::fixnum(17), Value::fixnum(49), Value::fixnum(50));
 
-    let start = eval.prefix_echo_message(&events).expect("start echo");
-    assert_eq!(
-        start.as_utf8_str().expect("UTF-8 start echo"),
-        "C-q 1- (C-h for help)",
-        "an echo that starts is decorated by `echo_dash`"
-    );
+    eval.set_read_command_keys(vec![control_q, one]);
+    eval.start_key_echo(None).expect("echo_now");
+    assert_eq!(shown(&eval), "C-q 1- (C-h for help)");
+    eval.dash_key_echo().expect("echo_dash");
+    assert_eq!(shown(&eval), "C-q 1- (C-h for help)", "one dash is enough");
 
-    let refresh = eval
-        .prefix_echo_plain_message(&events)
-        .expect("refresh echo");
-    assert_eq!(
-        refresh.as_utf8_str().expect("UTF-8 refresh echo"),
-        "C-q 1",
-        "`echo_update` rebuilds the pending keys without the dash and hint"
-    );
+    eval.set_read_command_keys(vec![control_q, one, two]);
+    eval.update_key_echo().expect("echo_update");
+    assert_eq!(shown(&eval), "C-q 1 2");
+}
+
+/// GNU `echo_update` starts with `internal-echo-keystrokes-prefix`, and
+/// `command_loop_1` keeps the echo while that returns a string.
+#[test]
+fn a_prefix_argument_stays_in_the_echo_after_its_command() {
+    let mut eval = crate::test_utils::new_context();
+    eval.assign("echo-keystrokes-help", Value::NIL);
+    eval.eval_str(
+        "(progn (setq echo-prefix \"C-u\") (fset 'internal-echo-keystrokes-prefix (lambda () echo-prefix)))",
+    )
+    .expect("a prefix command");
+    let shown = |eval: &crate::emacs_core::eval::Context| {
+        eval.current_message()
+            .as_ref()
+            .map(|text| text.as_utf8_str().expect("UTF-8 echo").to_owned())
+    };
+
+    eval.start_key_echo(None).expect("echo_now");
+    assert_eq!(shown(&eval).as_deref(), Some("C-u-"));
+    eval.set_read_command_keys(vec![Value::fixnum(24), Value::symbol("f1")]);
+    eval.update_key_echo().expect("echo_update");
+    assert_eq!(shown(&eval).as_deref(), Some("C-u C-x f1"));
+
+    eval.set_translated_command_keys(Vec::new());
+    eval.finish_command_key_echo().expect("end of a command");
+    assert_eq!(shown(&eval).as_deref(), Some("C-u-"));
+
+    // Without a prefix the text stays, and the next key does not extend it.
+    eval.eval_str("(setq echo-prefix nil)").expect("no prefix");
+    eval.finish_command_key_echo().expect("end of a command");
+    eval.set_read_command_keys(vec![Value::fixnum(97)]);
+    eval.update_key_echo().expect("echo_update");
+    assert_eq!(shown(&eval).as_deref(), Some("C-u-"));
+}
+
+/// GNU `message3` cancels echoing, also without text and when
+/// `inhibit-message` hides it: the next key does not extend the old echo.
+#[test]
+fn every_message_ends_the_key_echo() {
+    for message in [
+        "(message nil)",
+        "(message \"\")",
+        "(message \"text\")",
+        "(let ((inhibit-message t)) (message \"hidden\"))",
+        "(let ((inhibit-message t)) (message nil))",
+    ] {
+        let mut eval = crate::test_utils::new_context();
+        eval.assign("echo-keystrokes-help", Value::NIL);
+        eval.set_read_command_keys(vec![Value::fixnum(24)]);
+        eval.start_key_echo(None).expect("echo_now");
+        eval.update_key_echo().expect("echo_update");
+        let echo = |eval: &crate::emacs_core::eval::Context| eval.current_message().clone();
+        assert_eq!(echo(&eval).expect("an echo").as_utf8_str(), Some("C-x"));
+
+        eval.eval_str(message).expect("a message");
+        let after_message = echo(&eval);
+        eval.set_read_command_keys(vec![Value::fixnum(24), Value::fixnum(56)]);
+        eval.update_key_echo().expect("echo_update");
+        assert_eq!(echo(&eval), after_message, "{message}");
+    }
 }
 
 #[test]

@@ -3219,7 +3219,13 @@ pub(crate) fn redisplay_cursor_target(
         return RedisplayCursorTarget::None;
     }
 
-    if evaluator.inactive_echo_area_cursor_requested()
+    // A window system frame shows the cursor in its window while the echo area
+    // is empty (GNU `set_window_cursor_after_update`, src/dispnew.c:5088). A terminal does not
+    // ask for a message (`tty_set_cursor`, src/dispnew.c:5675).
+    let echo_area_takes_cursor =
+        evaluator.has_current_message() || frame.effective_window_system().is_none();
+    if echo_area_takes_cursor
+        && evaluator.inactive_echo_area_cursor_requested()
         && let Some(minibuffer) = frame.minibuffer_window
         && !evaluator.minibuffer_window_is_active(minibuffer)
     {

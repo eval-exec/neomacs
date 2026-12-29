@@ -993,7 +993,7 @@ impl CommandLoopHost for Context {
             // next command's events are not appended to them
             // (`src/keyboard.c:1584-1595`).
             self.set_translated_command_keys(Vec::new());
-            self.cancel_key_echo_state();
+            self.finish_command_key_echo()?;
 
             // An error here reaches `command_loop_2`, as in GNU.
             finish_command_mark(self, before)?;
@@ -1078,6 +1078,7 @@ impl CommandLoopHost for Context {
         self.kset(kb, KeyboardVariable::PrefixArg, Value::NIL);
         self.kset(kb, KeyboardVariable::LastPrefixArg, Value::NIL);
         self.assign_by_id(CommandLoopSymbol::DeactivateMark.id(), Value::NIL);
+        self.cancel_key_echo_state();
 
         // GNU `command_loop_1` clears `this_command_key_count` and
         // `this_single_command_key_start` before its initial

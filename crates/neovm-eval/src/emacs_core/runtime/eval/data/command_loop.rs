@@ -222,25 +222,22 @@ pub(crate) enum KeyEchoState {
         /// it to bytes, so rebuilding a prefix echo must retain faces and
         /// other display properties.
         prompt: Option<LispString>,
+        /// GNU `echo_string`: what the echo area shows, prompt and dash
+        /// included.
+        text: LispString,
     },
 }
 
-/// Which of GNU's two echo shapes a pending key string is built in.
-///
-/// `echo_now` starts echoing and decorates the key string with the "type more"
-/// dash and the keystroke-help hint (`echo_dash`, keyboard.c:552-600).  Every
-/// later key rebuilds the string from `this_command_keys` alone (`echo_update`,
-/// keyboard.c:596-626), which removes the dash and hint; the next read's
-/// `echo_dash` puts them back before it waits (keyboard.c:2759-2768).  A
-/// pending sub-read therefore stays decorated, while a command that completed
-/// keeps the plain string the last `echo_update` displayed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KeyEchoDecoration {
-    /// An echo starts or is resumed for a new read: GNU `echo_now` /
-    /// `read_char` -> `echo_dash`.
-    Start,
-    /// A key arrived while echoing: GNU `echo_update` rebuilds without them.
-    Refresh,
+/// GNU `ok_to_echo_at_next_pause` (`src/keyboard.c:181-184`): whether the echo
+/// on display goes on when the next read starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum KeyEchoContinuation {
+    /// Something other than a key was shown last. The next read leaves it on
+    /// display and starts its echo afresh.
+    #[default]
+    Ends,
+    /// The keyboard recorded a key, and no message came after it.
+    GoesOn,
 }
 
 impl neovm_value::gc_trace::GcTrace for KeyEchoState {
@@ -251,10 +248,11 @@ impl neovm_value::gc_trace::GcTrace for KeyEchoState {
     fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
         match self {
             Self::Inactive => {}
-            Self::Immediate { prompt } => {
-                if let Some(text) = prompt {
-                    text.trace_roots_with(visit);
+            Self::Immediate { prompt, text } => {
+                if let Some(prompt) = prompt {
+                    prompt.trace_roots_with(visit);
                 }
+                text.trace_roots_with(visit);
             }
         }
     }
@@ -592,6 +590,8 @@ pub struct KBoard {
     pub recent_input_events: Vec<Value>,
     /// Whether the current echo-area message is owned by keyboard echoing.
     pub(crate) key_echo_state: KeyEchoState,
+    /// Whether that echo goes on when the next read starts.
+    pub(crate) key_echo_continuation: KeyEchoContinuation,
     /// Terminal-local `input-decode-map`.
     input_decode_map: Value,
     /// Terminal-local `local-function-key-map`.
@@ -758,6 +758,7 @@ impl KBoard {
             raw_command_keys: Vec::new(),
             recent_input_events: Vec::new(),
             key_echo_state: KeyEchoState::Inactive,
+            key_echo_continuation: KeyEchoContinuation::Ends,
             input_decode_map: Value::NIL,
             local_function_key_map: Value::NIL,
             kbd_macro_events: Vec::new(),
@@ -2209,6 +2210,7 @@ mod key_reader_scope_tests {
         keyboard.raw_command_keys.push(Value::fixnum(1));
         keyboard.key_echo_state = KeyEchoState::Immediate {
             prompt: Some(LispString::from_utf8("outer: ")),
+            text: LispString::from_utf8("outer: "),
         };
 
         let mut scopes = KeyReaderScopeStack::default();
