@@ -1485,10 +1485,7 @@ fn resolve_face_name_for_domain(
                     vec![Value::symbol("symbolp"), *face],
                 ))
             } else {
-                Err(signal(
-                    "error",
-                    vec![Value::string("Invalid face"), Value::symbol(name.name())],
-                ))
+                Err(invalid_face_error(Value::symbol(name.name())))
             }
         }
         ResolvedFaceDesignator::Symbol(name) => {
@@ -1511,10 +1508,7 @@ fn resolve_face_name_for_merge(
             if face_exists_for_domain(name, true) {
                 Ok(name)
             } else {
-                Err(signal(
-                    "error",
-                    vec![Value::string("Invalid face"), name.symbol()],
-                ))
+                Err(invalid_face_error(name.symbol()))
             }
         }
         ResolvedFaceDesignator::Symbol(name) => {
@@ -1529,13 +1523,7 @@ fn resolve_face_name_for_merge(
 }
 
 fn invalid_face_error(face: Value) -> Flow {
-    let mut data = vec![Value::string("Invalid face")];
-    if let Some(items) = list_to_vec(&face) {
-        data.extend(items);
-    } else {
-        data.push(face);
-    }
-    signal("error", data)
+    neovm_value::error::signal_error_with_arg("Invalid face", face)
 }
 
 /// Face sentinels are `WellKnown` seeds, the same contract as GNU `DEFSYM`.
@@ -3777,10 +3765,7 @@ fn resolve_known_face_name_for_compare(
             if face_exists_for_domain(name, defaults_frame) {
                 Ok(name)
             } else {
-                Err(signal(
-                    "error",
-                    vec![Value::string("Invalid face"), name.symbol()],
-                ))
+                Err(invalid_face_error(name.symbol()))
             }
         }
         ResolvedFaceDesignator::Other(_) => Err(invalid_face_error(*face)),
@@ -4405,13 +4390,11 @@ pub fn builtin_internal_set_lisp_face_attribute(
         let mut apply_set = |defaults_frame: bool| -> Result<(), Flow> {
             if defaults_frame {
                 if !face_exists_for_domain_id(face_id, &face_name, true) {
-                    if face.is_nil() {
-                        return Err(signal("error", vec![Value::string("Invalid face")]));
-                    }
-                    return Err(signal(
-                        "error",
-                        vec![Value::string("Invalid face"), face_symbol],
-                    ));
+                    return Err(invalid_face_error(if face.is_nil() {
+                        Value::NIL
+                    } else {
+                        face_symbol
+                    }));
                 }
             } else if !face_exists_for_domain_id(face_id, &face_name, false) {
                 mark_selected_created_lisp_face_id(face_id);
@@ -5625,7 +5608,13 @@ pub fn builtin_xw_color_defined_p_ctx(
     expect_max_args("xw-color-defined-p", &args, 2)?;
     expect_optional_color_frame_arg(&args, 1)?;
     if graphic_color_target_frame_id(ctx, args.get(1))?.is_none() {
-        return Ok(Value::NIL);
+        // GNU `Fxw_color_defined_p` (`src/xfns.c:5587`) calls
+        // `decode_window_system_frame` -> `check_window_system` before
+        // `CHECK_STRING`.
+        return Err(signal(
+            "error",
+            vec![Value::string("Window system frame should be used")],
+        ));
     }
     let color_name = match args[0].kind() {
         ValueKind::String => font_string_text(&args[0]).expect("checked string"),
@@ -5782,7 +5771,13 @@ pub fn builtin_xw_color_values_ctx(
     expect_max_args("xw-color-values", &args, 2)?;
     expect_optional_color_frame_arg(&args, 1)?;
     if graphic_color_target_frame_id(ctx, args.get(1))?.is_none() {
-        return Ok(Value::NIL);
+        // GNU `Fxw_color_values` (`src/xfns.c:5603`) calls
+        // `decode_window_system_frame` -> `check_window_system` before
+        // `CHECK_STRING`.
+        return Err(signal(
+            "error",
+            vec![Value::string("Window system frame should be used")],
+        ));
     }
     let color_name = match args[0].kind() {
         ValueKind::String => font_string_text(&args[0]).expect("checked string"),
@@ -5889,7 +5884,7 @@ fn expect_optional_color_distance_frame_arg(
 }
 
 fn invalid_color_error(value: &Value) -> Flow {
-    signal("error", vec![Value::string("Invalid color"), *value])
+    neovm_value::error::signal_error_with_arg("Invalid color", *value)
 }
 
 /// Parse an `(R G B)` list of fixnums, mirroring GNU `parse_rgb_list`
@@ -6241,18 +6236,11 @@ pub fn builtin_face_font(
             ResolvedFaceDesignator::Symbol(name) | ResolvedFaceDesignator::String(name) => {
                 if face_exists_for_domain(name, false) {
                     Ok(Value::NIL)
-                } else if name.symbol().is_nil() {
-                    Err(signal("error", vec![Value::string("Invalid face")]))
                 } else {
-                    Err(signal(
-                        "error",
-                        vec![Value::string("Invalid face"), name.symbol()],
-                    ))
+                    Err(invalid_face_error(name.symbol()))
                 }
             }
-            ResolvedFaceDesignator::Other(value) => {
-                Err(signal("error", vec![Value::string("Invalid face"), value]))
-            }
+            ResolvedFaceDesignator::Other(value) => Err(invalid_face_error(value)),
         };
     }
 

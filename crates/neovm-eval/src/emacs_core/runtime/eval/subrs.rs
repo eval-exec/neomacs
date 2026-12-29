@@ -4544,17 +4544,17 @@ crate::emacs_core::subr::define_subrs! {
     .requires_eval_state(),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "tty--output-buffer-size",
-        |_ctx, fixed_arg_0| {
+        |ctx, fixed_arg_0| {
             let args = [fixed_arg_0];
-            builtin_tty_output_buffer_size(&args)
+            crate::emacs_core::eval::lifecycle::tty_output_buffer_size(ctx, &args)
         },
         FixedMin1::Zero,
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "tty--set-output-buffer-size",
-        |_ctx, fixed_arg_0, fixed_arg_1| {
+        |ctx, fixed_arg_0, fixed_arg_1| {
             let args = [fixed_arg_0, fixed_arg_1];
-            builtin_tty_set_output_buffer_size(&args)
+            crate::emacs_core::eval::lifecycle::tty_set_output_buffer_size(ctx, &args)
         },
         FixedMin2::One,
     )),

@@ -879,3 +879,221 @@ fn oracle_add_text_properties_nil_returns_nil() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// ---------------------------------------------------------------------------
+// Display / window / frame / color / font / tty parity (PR #1581 Subsystem B)
+// ---------------------------------------------------------------------------
+
+/// GNU `Fwindow_at` (`src/window.c:1759-1762`) decodes FRAME, then
+/// checks X with `CHECK_INTEGER`. A nil X therefore signals `integerp`.
+#[test]
+fn oracle_window_at_nil_signals_integerp() {
+    let form = r#"(condition-case err (window-at nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument integerp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_window_start` (`src/window.c:1962-1974`) stores POS with
+/// `set_marker_restricted`. `set_marker_internal` (`src/marker.c:521-524`)
+/// treats a nil POSITION as unchaining the marker, and returns POS; a
+/// subsequent integer position re-attaches `w->start` so edits track it again,
+/// and `current-window-configuration` / `set-window-configuration` preserves
+/// a cleared `nil` start.
+#[test]
+fn oracle_set_window_start_nil_returns_nil() {
+    let form = r#"(with-current-buffer "*scratch*"
+  (insert "abcdef")
+  (let* ((r1 (set-window-start nil nil))
+         (s1 (window-start))
+         (cfg (current-window-configuration))
+         (r2 (set-window-start nil 3))
+         (s2 (window-start)))
+    (goto-char 1)
+    (insert "XX")
+    (let ((s3 (window-start)))
+      (set-window-configuration cfg)
+      (list r1 s1 r2 s2 s3 (window-start)))))"#;
+    let expect = expect_test::expect![[r#""OK (nil nil 3 3 5 nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_mouse_position` (`src/frame.c:3424-3426`) checks FRAME
+/// with `CHECK_LIVE_FRAME` before inspecting X and Y.
+#[test]
+fn oracle_set_mouse_position_nil_signals_frame_live_p() {
+    let form = r#"(condition-case err (set-mouse-position nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument frame-live-p nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_mouse_pixel_position` (`src/frame.c:3469-3471`) checks FRAME
+/// with `CHECK_LIVE_FRAME` before inspecting X and Y.
+#[test]
+fn oracle_set_mouse_pixel_position_nil_signals_frame_live_p() {
+    let form = r#"(condition-case err (set-mouse-pixel-position nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument frame-live-p nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Flcms_cam02_ucs` (`src/lcms.c:512-513`) rejects a non-list COLOR1 via
+/// `signal_error`, which splices proper lists including `nil`.
+#[test]
+fn oracle_lcms_cam02_ucs_nil_signals_invalid_color() {
+    let form = r#"(condition-case err (lcms-cam02-ucs nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid color\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Flcms_xyz_to_jch` (`src/lcms.c:339-340`) signals via `signal_error`.
+#[test]
+fn oracle_lcms_xyz_to_jch_nil_signals_invalid_color() {
+    let form = r#"(condition-case err (lcms-xyz->jch nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid color\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Flcms_jch_to_xyz` (`src/lcms.c:376-377`) signals via `signal_error`.
+#[test]
+fn oracle_lcms_jch_to_xyz_nil_signals_invalid_color() {
+    let form = r#"(condition-case err (lcms-jch->xyz nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid color\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Flcms_jch_to_jab` (`src/lcms.c:416-417`) signals via `signal_error`.
+#[test]
+fn oracle_lcms_jch_to_jab_nil_signals_invalid_color() {
+    let form = r#"(condition-case err (lcms-jch->jab nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid color\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Flcms_jab_to_jch` (`src/lcms.c:457-458`) signals via `signal_error`.
+#[test]
+fn oracle_lcms_jab_to_jch_nil_signals_invalid_color() {
+    let form = r#"(condition-case err (lcms-jab->jch nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid color\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Flcms_cie_de2000` (`src/lcms.c:135-136`) signals via `signal_error`.
+#[test]
+fn oracle_lcms_cie_de2000_nil_signals_invalid_color() {
+    let form = r#"(condition-case err (lcms-cie-de2000 nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid color\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fcolor_distance` (`src/xfaces.c:4807-4814`) signals via `signal_error`.
+#[test]
+fn oracle_color_distance_nil_signals_invalid_color() {
+    let form = r#"(condition-case err (color-distance nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid color\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Finternal_lisp_face_empty_p` (`src/xfaces.c:4563-4564`) resolves FACE
+/// via `lface_from_face_name` -> `signal_error ("Invalid face", face)`.
+#[test]
+fn oracle_internal_lisp_face_empty_p_nil_signals_invalid_face() {
+    let form = r#"(condition-case err (internal-lisp-face-empty-p nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid face\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Ffont_shape_gstring` (`src/font.c:4625-4626`) rejects a non-gstring
+/// via `signal_error ("Invalid glyph-string: ", gstring)`.
+#[test]
+fn oracle_font_shape_gstring_nil_signals_invalid_glyph_string() {
+    let form = r#"(condition-case err (font-shape-gstring nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid glyph-string: \")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Ffontset_font` (`src/fontset.c:2033-2035`) calls `check_fontset_name`
+/// before `CHECK_CHARACTER`. On a non-GUI frame, `nil` signals
+/// `Can't use fontsets in non-GUI frames` with curved quoting.
+#[test]
+fn oracle_fontset_font_nil_signals_non_gui_frames() {
+    let form = r#"(condition-case err (fontset-font nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Can’t use fontsets in non-GUI frames\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fcomposition_get_gstring` (`src/composite.c:1942-1946`) decodes a
+/// non-font-object FONT-OBJECT with `decode_live_terminal`, signaling
+/// `terminal-live-p` for a window before reading FROM/TO/STRING.
+#[test]
+fn oracle_composition_get_gstring_window_signals_terminal_live_p() {
+    let form = r#"(condition-case err
+    (composition-get-gstring 1 2 (selected-window) nil)
+  (error err))"#;
+    let expect = expect_test::expect![[
+        r#""OK (wrong-type-argument terminal-live-p #<window 1 on *scratch*>)""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fxw_color_defined_p` (`src/xfns.c:5587-5589`) calls
+/// `decode_window_system_frame` before `CHECK_STRING`.
+#[test]
+fn oracle_xw_color_defined_p_nil_signals_window_system_frame() {
+    let form = r#"(condition-case err (xw-color-defined-p nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Window system frame should be used\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fxw_color_values` (`src/xfns.c:5603-5605`) calls
+/// `decode_window_system_frame` before `CHECK_STRING`.
+#[test]
+fn oracle_xw_color_values_nil_signals_window_system_frame() {
+    let form = r#"(condition-case err (xw-color-values nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Window system frame should be used\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fxw_display_color_p` (`src/xfns.c:5617`) calls `check_x_display_info`.
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_xw_display_color_p_nil_signals_x_windows_not_in_use() {
+    let form = r#"(condition-case err (xw-display-color-p nil) (error err))"#;
+    let expect =
+        expect_test::expect![[r#""OK (error \"X windows are not in use or not initialized\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Finternal_handle_focus_in` (`src/keyboard.c:7895-7898`) signals
+/// `Invalid focus-in event` unless EVENT is a `(focus-in FRAME ...)` list.
+#[test]
+fn oracle_internal_handle_focus_in_nil_signals_invalid_event() {
+    let form = r#"(condition-case err (internal-handle-focus-in nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid focus-in event\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Ftty__output_buffer_size` (`src/term.c:2634-2637`) decodes TTY with
+/// `decode_tty_terminal` and signals `Not a tty terminal` in batch mode.
+#[test]
+fn oracle_tty_output_buffer_size_nil_signals_not_a_tty_terminal() {
+    let form = r#"(condition-case err (tty--output-buffer-size nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Not a tty terminal\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Ftty__set_output_buffer_size` (`src/term.c:2616-2617`) rejects a
+/// non-fixnum or negative SIZE with `Invalid output buffer size`.
+#[test]
+fn oracle_tty_set_output_buffer_size_nil_signals_invalid_size() {
+    let form = r#"(condition-case err (tty--set-output-buffer-size nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid output buffer size\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_quit_char` (`src/keyboard.c:12923-12927`) returns nil when
+/// there is no controlling tty, before inspecting QUIT.
+#[test]
+fn oracle_set_quit_char_nil_returns_nil_without_controlling_tty() {
+    let form = r#"(condition-case err (set-quit-char nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}

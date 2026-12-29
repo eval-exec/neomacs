@@ -761,6 +761,9 @@ mod unit_runtime {
             s::terminal_install_owner_registry_handle,
             Some(s::terminal_detach_registry),
             s::terminal_open_tty_main_job,
+            s::terminal_validate_live_terminal,
+            s::terminal_tty_output_buffer_size,
+            s::terminal_tty_set_output_buffer_size,
         ),
         FontsetHooks::new(
             s::fontset_alias_alist_startup_value,

@@ -3541,7 +3541,24 @@ pub fn builtin_window_start(
     )?;
     let w = get_leaf(frames, fid, wid)?;
     match w {
-        Window::Leaf { window_start, .. } => Ok(Value::fixnum(window_start.as_i64())),
+        Window::Leaf {
+            window_start,
+            position_markers,
+            ..
+        } => {
+            // GNU `Fwindow_start` (`src/window.c:1927`) returns `Fmarker_position (w->start)`,
+            // which is `nil` when `w->start` was unchained by `(set-window-start W nil)`.
+            if let Some(markers) = position_markers.attached()
+                && markers
+                    .start()
+                    .root()
+                    .as_marker_data()
+                    .is_some_and(|data| data.buffer_id().is_none())
+            {
+                return Ok(Value::NIL);
+            }
+            Ok(Value::fixnum(window_start.as_i64()))
+        }
         _ => Ok(Value::fixnum(0)),
     }
 }
@@ -3701,7 +3718,14 @@ pub fn builtin_set_window_start(
             args.first(),
             WindowDomain::Live,
         )?;
-        let pos = parse_integer_or_marker_arg(&args[1])?;
+        // GNU `Fset_window_start` (`src/window.c:1962-1974`) passes POS to
+        // `set_marker_restricted`, which accepts `nil` (unchaining `w->start`)
+        // in addition to an integer or marker.
+        let pos = if args[1].is_nil() {
+            None
+        } else {
+            Some(parse_integer_or_marker_arg(&args[1])?)
+        };
         // GNU Fset_window_start: w->force_start = !NILP (noforce) ? 0 : 1 —
         // an explicit start is honored by the next redisplay (point moves
         // into the window if needed) unless NOFORCE asks for the soft mode.
@@ -3714,7 +3738,21 @@ pub fn builtin_set_window_start(
             .get(fid)
             .is_some_and(|frame| frame.minibuffer_window == Some(wid));
         match pos {
-            IntegerOrMarkerArg::Int(pos) => {
+            None => {
+                if !is_minibuffer
+                    && let Some(window) = frames
+                        .get_mut(fid)
+                        .and_then(|frame| frame.find_window_mut(wid))
+                {
+                    crate::window::window_markers::clear_window_start_with_marker(
+                        &mut buffers,
+                        window,
+                    );
+                    set_window_force_start(window, force_start_p);
+                }
+                Value::NIL
+            }
+            Some(IntegerOrMarkerArg::Int(pos)) => {
                 if !is_minibuffer
                     && let Some(clamped) =
                         clamped_window_position_in_state(frames, &buffers, fid, wid, pos)
@@ -3731,21 +3769,29 @@ pub fn builtin_set_window_start(
                 }
                 Value::fixnum(pos)
             }
-            IntegerOrMarkerArg::Marker { raw, position } => {
-                if !is_minibuffer
-                    && let Some(pos) = position
-                    && let Some(clamped) =
+            Some(IntegerOrMarkerArg::Marker { raw, position }) => {
+                if !is_minibuffer {
+                    let clamped = position.and_then(|pos| {
                         clamped_window_position_in_state(frames, &buffers, fid, wid, pos)
-                    && let Some(window) = frames
+                    });
+                    if let Some(window) = frames
                         .get_mut(fid)
                         .and_then(|frame| frame.find_window_mut(wid))
-                {
-                    crate::window::window_markers::set_window_start_with_marker(
-                        &mut buffers,
-                        window,
-                        clamped,
-                    );
-                    set_window_force_start(window, force_start_p);
+                    {
+                        if let Some(clamped) = clamped {
+                            crate::window::window_markers::set_window_start_with_marker(
+                                &mut buffers,
+                                window,
+                                clamped,
+                            );
+                        } else if position.is_none() {
+                            crate::window::window_markers::clear_window_start_with_marker(
+                                &mut buffers,
+                                window,
+                            );
+                        }
+                        set_window_force_start(window, force_start_p);
+                    }
                 }
                 raw
             }
@@ -5413,14 +5459,16 @@ pub fn builtin_window_at(
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("window-at", &args, 2)?;
     expect_max_args("window-at", &args, 3)?;
-    let x = expect_number(&args[0])?;
-    let y = expect_number(&args[1])?;
+    // GNU `Fwindow_at` (`src/window.c:1759-1762`) decodes FRAME first, then
+    // checks X and Y with `CHECK_INTEGER`.
     let fid = resolve_frame_id_in_state(
         frames,
         &mut buffers,
         args.get(2),
         crate::emacs_core::window_cmds::FrameDomain::Live,
     )?;
+    let x = expect_int(&args[0])? as f64;
+    let y = expect_int(&args[1])? as f64;
     let frame = frames
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;

@@ -3967,18 +3967,6 @@ pub fn builtin_transpose_regions(
 }
 
 #[doc(hidden)]
-pub fn builtin_tty_output_buffer_size(args: &[Value]) -> EvalResult {
-    expect_args_range("tty--output-buffer-size", &args, 0, 1)?;
-    Ok(Value::fixnum(0))
-}
-
-#[doc(hidden)]
-pub fn builtin_tty_set_output_buffer_size(args: &[Value]) -> EvalResult {
-    expect_args_range("tty--set-output-buffer-size", &args, 1, 2)?;
-    Ok(Value::NIL)
-}
-
-#[doc(hidden)]
 pub fn builtin_tty_suppress_bold_inverse_default_colors(args: &[Value]) -> EvalResult {
     expect_args("tty-suppress-bold-inverse-default-colors", &args, 1)?;
     Ok(Value::NIL)
@@ -5677,7 +5665,7 @@ pub fn builtin_internal_handle_focus_in(
     if !args[0].is_cons() {
         return Err(signal(
             "error",
-            vec![Value::string("invalid focus-in event")],
+            vec![Value::string("Invalid focus-in event")],
         ));
     };
     let pair_car = args[0].cons_car();
@@ -5685,20 +5673,20 @@ pub fn builtin_internal_handle_focus_in(
     if pair_car.as_symbol_name(symbol_mode) != Some("focus-in") {
         return Err(signal(
             "error",
-            vec![Value::string("invalid focus-in event")],
+            vec![Value::string("Invalid focus-in event")],
         ));
     }
     if !pair_cdr.is_cons() {
         return Err(signal(
             "error",
-            vec![Value::string("invalid focus-in event")],
+            vec![Value::string("Invalid focus-in event")],
         ));
     };
     let frame_value = pair_cdr.cons_car();
     if !frame_value.is_frame() {
         return Err(signal(
             "error",
-            vec![Value::string("invalid focus-in event")],
+            vec![Value::string("Invalid focus-in event")],
         ));
     };
 

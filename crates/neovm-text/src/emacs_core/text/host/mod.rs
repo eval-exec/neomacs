@@ -259,6 +259,12 @@ pub trait TextHost: EditHost {
 
     /// Release the lease. TEXT-HOST row.
     fn release_code_conversion_buffer(&mut self, lease: CodeConversionBufferLease);
+
+    /// Validate a non-font-object terminal designator for
+    /// `composition-get-gstring` (GNU `decode_live_terminal`, `src/composite.c:1945`).
+    fn validate_composition_terminal(&self, _designator: Value) -> Result<(), Flow> {
+        Ok(())
+    }
 }
 
 /// The write surface a text phase may use over one owner's variables

@@ -434,6 +434,65 @@ macro_rules! eval_absent_layer_slots {
                 Ok(Value::NIL)
             }
 
+            pub(crate) fn terminal_validate_live_terminal(
+                ctx: &Context,
+                designator: Value,
+            ) -> Result<(), Flow> {
+                if designator.is_nil() {
+                    return Ok(());
+                }
+                if let Some(id) = designator.as_frame_id()
+                    && ctx
+                        .frame_manager()
+                        .get(neovm_value::display_vocab::FrameId(id))
+                        .is_some()
+                {
+                    return Ok(());
+                }
+                Err(neovm_value::error::signal(
+                    neovm_value::error::LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("terminal-live-p"), designator],
+                ))
+            }
+
+            pub(crate) fn terminal_tty_output_buffer_size(
+                ctx: &Context,
+                args: &[Value],
+            ) -> EvalResult {
+                neovm_value::error::expect_args_range("tty--output-buffer-size", args, 0, 1)?;
+                let designator = args.first().copied().unwrap_or(Value::NIL);
+                terminal_validate_live_terminal(ctx, designator)?;
+                Err(neovm_value::error::signal(
+                    "error",
+                    vec![Value::string("Not a tty terminal")],
+                ))
+            }
+
+            pub(crate) fn terminal_tty_set_output_buffer_size(
+                ctx: &mut Context,
+                args: &[Value],
+            ) -> EvalResult {
+                neovm_value::error::expect_args_range("tty--set-output-buffer-size", args, 1, 2)?;
+                let Some(size) = args[0].as_fixnum() else {
+                    return Err(neovm_value::error::signal(
+                        "error",
+                        vec![Value::string("Invalid output buffer size")],
+                    ));
+                };
+                if usize::try_from(size).is_err() {
+                    return Err(neovm_value::error::signal(
+                        "error",
+                        vec![Value::string("Invalid output buffer size")],
+                    ));
+                }
+                let designator = args.get(1).copied().unwrap_or(Value::NIL);
+                terminal_validate_live_terminal(ctx, designator)?;
+                Err(neovm_value::error::signal(
+                    "error",
+                    vec![Value::string("Attempt to suspend a non-text terminal device")],
+                ))
+            }
+
             pub(crate) fn terminal_print_handle(_value: &Value) -> Option<String> {
                 // F-2: None is the exact answer only while the terminal
                 // registry is empty; a record can exist (ensure_terminal(7)),

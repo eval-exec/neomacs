@@ -2454,5 +2454,85 @@ fn tty_mode_strings_circular_list_terminates_without_hanging() {
     );
 }
 
+struct OutputBufferRecordingHost {
+    events: Rc<RefCell<Vec<String>>>,
+}
+
+impl TerminalHost for OutputBufferRecordingHost {
+    fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+        self.events.borrow_mut().push("suspend".to_string());
+        Ok(())
+    }
+
+    fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+        self.events.borrow_mut().push("resume".to_string());
+        Ok(())
+    }
+
+    fn set_output_buffer_size(&mut self, size: usize) {
+        self.events.borrow_mut().push(format!("buffer:{size}"));
+    }
+}
+
+#[test]
+fn tty_output_buffer_size_updates_pinned_terminal_and_notifies_host() {
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    configure_terminal_runtime(TerminalRuntimeConfig::interactive(
+        Some("xterm".to_string()),
+        neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::none(),
+    ));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    set_terminal_host(Box::new(OutputBufferRecordingHost {
+        events: Rc::clone(&events),
+    }));
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    eval.edit.buffers.set_current(scratch);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 80, 24, scratch);
+    let _ = eval.frame_manager_mut().select_frame(f1);
+
+    assert_eq!(
+        builtin_tty_output_buffer_size_eval(&eval, &[Value::NIL]).unwrap(),
+        Value::fixnum(0)
+    );
+    builtin_tty_set_output_buffer_size_eval(&mut eval, &[Value::fixnum(4096), Value::NIL])
+        .expect("set output buffer size on live tty");
+    assert_eq!(
+        builtin_tty_output_buffer_size_eval(&eval, &[Value::NIL]).unwrap(),
+        Value::fixnum(4096)
+    );
+    assert_eq!(
+        events.borrow().as_slice(),
+        &["suspend", "buffer:4096", "resume"]
+    );
+}
+
+#[test]
+fn has_controlling_tty_matches_only_dev_tty_not_secondary_devices() {
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    assert!(!has_controlling_tty());
+
+    configure_terminal_runtime(
+        TerminalRuntimeConfig::interactive(
+            Some("xterm".to_string()),
+            neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::none(),
+        )
+        .with_name("/dev/pts/42"),
+    );
+    assert!(
+        !has_controlling_tty(),
+        "secondary tty device must not satisfy controlling dev_tty check"
+    );
+
+    configure_terminal_runtime(TerminalRuntimeConfig::interactive(
+        Some("xterm".to_string()),
+        neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::none(),
+    ));
+    assert!(has_controlling_tty());
+}
+
 #[path = "gc_heap_ownership_test.rs"]
 mod gc_heap_ownership;
