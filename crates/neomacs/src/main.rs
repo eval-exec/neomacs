@@ -3313,6 +3313,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             | neovm_core::emacs_core::GuiFrameFocusActivation::ActivateNoRaise => {
                 neomacs_display_runtime::thread_comm::WindowFocusActivation::ActivateNative
             }
+            neovm_core::emacs_core::GuiFrameFocusActivation::KeyWindowOnly => {
+                neomacs_display_runtime::thread_comm::WindowFocusActivation::KeyWindowOnly
+            }
             neovm_core::emacs_core::GuiFrameFocusActivation::LogicalOnly => {
                 neomacs_display_runtime::thread_comm::WindowFocusActivation::LogicalOnly
             }

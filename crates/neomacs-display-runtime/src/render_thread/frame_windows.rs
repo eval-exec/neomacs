@@ -4587,6 +4587,14 @@ impl GuiFrameWindowManager {
             && let Some(window_state) = self.windows.get_mut(&key)
         {
             let transition = window_state.set_input_focus(desired_focus);
+            #[cfg(target_os = "macos")]
+            if activation == WindowFocusActivation::KeyWindowOnly
+                && let Some(window) = window_state.window()
+                && let Some(mtm) = objc2::MainThreadMarker::new()
+                && let Some(window) = crate::window_icon::macos_ns_window(window.as_ref(), mtm)
+            {
+                window.makeKeyWindow();
+            }
             if activate_native {
                 match window_state.window().cloned() {
                     Some(window) => {

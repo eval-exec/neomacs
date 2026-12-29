@@ -10846,6 +10846,46 @@ fn release_native_frame(
     eval.frame_host(request).map(|_| ())
 }
 
+/// Give the keyboard to the frame that `delete-frame` selects.
+///
+/// GNU `delete_frame` (`src/frame.c:2811-2822`) does this before it closes the
+/// window, and only on macOS. If the key window closes first, AppKit chooses
+/// another window, brings it to the front and focuses it.
+fn make_replacement_frame_key(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    replacement: crate::window::FrameId,
+) -> Result<(), Flow> {
+    use neovm_eval::emacs_core::eval::frame_host::{
+        FrameFocusActivation, FrameFocusTarget, FrameHostRequest,
+    };
+    let symbol_mode = eval.symbol_mode();
+    let is_ns = eval
+        .frame_manager()
+        .get(replacement)
+        .and_then(|frame| frame.effective_window_system())
+        .is_some_and(|system| system.is_symbol_named("ns", symbol_mode));
+    if !is_ns {
+        return Ok(());
+    }
+    let root = eval
+        .frame_manager()
+        .root_frame_id(replacement)
+        .unwrap_or(replacement);
+    let target = if root == replacement {
+        FrameFocusTarget::TopLevel { frame: root.0 }
+    } else {
+        FrameFocusTarget::Child {
+            root_frame: root.0,
+            child_frame: replacement.0,
+        }
+    };
+    eval.frame_host(FrameHostRequest::Focus {
+        target,
+        activation: FrameFocusActivation::KeyWindowOnly,
+    })?;
+    Ok(())
+}
+
 pub(crate) fn delete_frame_owned(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: crate::window::FrameId,
@@ -11024,6 +11064,7 @@ pub(crate) fn delete_frame_owned(
                 let _ = eval.frame_manager_mut().note_window_selected(selected_wid);
             }
             select_selected_window_buffer(eval, replacement);
+            make_replacement_frame_key(eval, replacement)?;
         }
     }
     // Once the frame is deleted the AppKit side may never report a discard
