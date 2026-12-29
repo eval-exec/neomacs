@@ -561,6 +561,69 @@ fn ding_rings_the_selected_terminal_in_the_style_visible_bell_asks_for() {
 }
 
 #[test]
+fn ding_rings_the_native_window_of_the_selected_child_frame() {
+    use crate::emacs_core::display_host::DisplayHost;
+    use neovm_eval::emacs_core::eval::GuiFrameHostRequest;
+
+    struct WindowBellHost {
+        rung: Rc<RefCell<Vec<(crate::window::FrameId, BellStyle)>>>,
+    }
+
+    impl DisplayHost for WindowBellHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn ring_gui_bell(
+            &mut self,
+            frame_id: crate::window::FrameId,
+            style: BellStyle,
+        ) -> Result<(), String> {
+            self.rung.borrow_mut().push((frame_id, style));
+            Err("a bell that fails is not a Lisp error".to_string())
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    configure_terminal_runtime(TerminalRuntimeConfig::Graphical(
+        neomacs_display_protocol::GraphicalDisplayIdentity::anonymous_connection(
+            neomacs_display_protocol::GraphicalBackend::X11,
+        ),
+    ));
+    let rung = Rc::new(RefCell::new(Vec::new()));
+    eval.set_display_host(Box::new(WindowBellHost {
+        rung: Rc::clone(&rung),
+    }));
+    let buffer = eval.buffer_manager().current_buffer_id().expect("buffer");
+    let root = eval
+        .frame_manager_mut()
+        .create_frame("root", 800, 600, buffer);
+    let child = eval
+        .frame_manager_mut()
+        .create_frame("child", 200, 100, buffer);
+    eval.frame_manager_mut()
+        .get_mut(child)
+        .expect("child")
+        .parent_frame = Value::make_frame(root.0);
+    eval.frame_manager_mut().select_frame(child);
+
+    eval.ring_bell().expect("audible bell");
+    eval.set_variable("visible-bell", Value::T);
+    eval.ring_bell().expect("visible bell");
+
+    assert_eq!(
+        *rung.borrow(),
+        [(root, BellStyle::Audible), (root, BellStyle::Visible)]
+    );
+}
+
+#[test]
 fn resume_tty_runs_hook_after_terminal_host_resume() {
     crate::test_utils::init_test_tracing();
     reset_terminal_thread_locals();

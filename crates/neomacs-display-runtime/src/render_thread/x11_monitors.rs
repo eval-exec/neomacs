@@ -139,6 +139,7 @@ mod native {
     use x11rb::connection::Connection;
     use x11rb::protocol::Event;
     use x11rb::protocol::randr::{self, ConnectionExt as RandrConnectionExt};
+    use x11rb::protocol::xkb::{self, ConnectionExt as XkbConnectionExt};
     use x11rb::protocol::xproto::{
         Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as XprotoConnectionExt, EventMask,
         Window,
@@ -181,6 +182,8 @@ mod native {
         cached_workareas: X11WorkareaState,
         randr_dirty: bool,
         workareas_dirty: bool,
+        /// Whether the server speaks XKB, asked at the first bell.
+        has_xkb: std::cell::OnceCell<bool>,
         #[cfg(test)]
         workarea_refreshes: usize,
     }
@@ -249,6 +252,7 @@ mod native {
                 cached_workareas: X11WorkareaState::default(),
                 randr_dirty: true,
                 workareas_dirty: true,
+                has_xkb: std::cell::OnceCell::new(),
                 #[cfg(test)]
                 workarea_refreshes: 0,
             })
@@ -595,6 +599,42 @@ mod native {
                 .ok()
                 .and_then(|cookie| cookie.check().ok())
                 .is_some()
+        }
+
+        fn has_xkb(&self) -> bool {
+            *self.has_xkb.get_or_init(|| {
+                self.conn
+                    .xkb_use_extension(1, 0)
+                    .ok()
+                    .and_then(|cookie| cookie.reply().ok())
+                    .is_some_and(|reply| reply.supported)
+            })
+        }
+
+        /// GNU `XTring_bell` (`src/xterm.c:11660-11690`): `XkbBell`, which is
+        /// the core bell on a server without XKB. GNU ignores the errors of
+        /// this request.
+        pub(crate) fn ring_bell(&self, window: Window) {
+            let sent = if self.has_xkb() {
+                self.conn.xkb_bell(
+                    xkb::ID::USE_CORE_KBD.into(),
+                    xkb::ID::DFLT_XI_CLASS.into(),
+                    xkb::ID::DFLT_XI_ID.into(),
+                    0,
+                    false,
+                    false,
+                    0,
+                    0,
+                    x11rb::NONE,
+                    window,
+                )
+            } else {
+                self.conn.bell(0)
+            };
+            let sent = sent.map(|cookie| cookie.ignore_error());
+            if sent.and_then(|()| self.conn.flush()).is_err() {
+                tracing::debug!("the X server did not take the bell");
+            }
         }
 
         #[cfg(test)]

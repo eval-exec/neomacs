@@ -6,6 +6,7 @@
 //! compile-time and runtime seam so the render loop and evaluator protocol stay
 //! free of per-OS `#[cfg]` branches.
 
+pub(crate) mod bell;
 pub(crate) mod frame_stacking;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod linux;

@@ -673,6 +673,11 @@ pub enum WindowCommand {
     RemoveChildFrame { frame_id: u64 },
     /// Request window attention (urgency hint / taskbar flash)
     RequestAttention { urgent: bool },
+    /// Ring the bell for a frame (GNU `ring_bell_hook`).
+    RingBell {
+        frame: FrameRef,
+        style: neomacs_display_protocol::bell::BellStyle,
+    },
     /// Activate or retarget logical focus for a GUI frame (GNU `x-focus-frame`).
     FocusWindow {
         target: WindowFocusTarget,

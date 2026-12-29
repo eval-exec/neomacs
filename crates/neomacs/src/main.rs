@@ -3488,6 +3488,25 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn ring_gui_bell(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        style: neomacs_display_protocol::bell::BellStyle,
+    ) -> Result<(), String> {
+        // `Beep` returns when the sound ends. As in GNU, Lisp waits for it.
+        #[cfg(windows)]
+        if style == neomacs_display_protocol::bell::BellStyle::Audible {
+            return tty_output::ring_bell(style)
+                .map_err(|error| format!("failed to ring the bell: {error}"));
+        }
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command_with_policy(
+            RenderCommand::Window(WindowCommand::RingBell { frame, style }),
+            "failed to ring the bell",
+            DisconnectedRenderPolicy::Ignore,
+        )
+    }
+
     fn set_gui_frame_title(
         &mut self,
         frame_id: neovm_core::window::FrameId,
