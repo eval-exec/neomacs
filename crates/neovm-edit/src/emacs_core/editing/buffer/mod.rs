@@ -1277,22 +1277,34 @@ fn replace_region_contents_type_predicate() -> Value {
     ])
 }
 
+/// Resolved source payload for `replace-region-contents` (GNU `src/editfns.c:2002-2050`).
+///
+/// Captures whether the source came from the current buffer and whether it is
+/// empty so `builtin_replace_region_contents` can apply GNU's empty-region
+/// short-circuit (`a_empty && b_empty -> t`) before the same-buffer check.
+#[doc(hidden)]
+pub struct ReplaceRegionSource {
+    pub value: Value,
+    pub same_buffer: bool,
+    pub is_empty: bool,
+}
+
 #[doc(hidden)]
 pub fn replace_region_source_value_in_state(
     buffers: &BufferManager,
     source: &Value,
     current_id: BufferId,
-) -> Result<Value, Flow> {
+) -> Result<ReplaceRegionSource, Flow> {
     match source.kind() {
-        ValueKind::String => Ok(*source),
+        ValueKind::String => Ok(ReplaceRegionSource {
+            value: *source,
+            same_buffer: false,
+            is_empty: source
+                .as_lisp_string()
+                .is_none_or(|ls| ls.as_bytes().is_empty()),
+        }),
         ValueKind::Veclike(VecLikeType::Buffer) => {
             let id = source.as_buffer_id().unwrap();
-            if id == current_id {
-                return Err(signal(
-                    "error",
-                    vec![Value::string("Cannot replace a buffer with itself")],
-                ));
-            }
             let Some(buf) = buffers.get(id) else {
                 return Err(signal(
                     "error",
@@ -1301,14 +1313,19 @@ pub fn replace_region_source_value_in_state(
             };
             let start = buf.point_min_lisp_char_pos();
             let end = buf.point_max_lisp_char_pos();
-            checked_buffer_substring_for_char_region_in_manager(
+            let value = checked_buffer_substring_for_char_region_in_manager(
                 buffers,
                 Some(id),
                 start,
                 end,
                 Value::fixnum(start.as_i64()),
                 Value::fixnum(end.as_i64()),
-            )
+            )?;
+            Ok(ReplaceRegionSource {
+                value,
+                same_buffer: id == current_id,
+                is_empty: start == end,
+            })
         }
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = source.as_vector_data().unwrap().clone();
@@ -1319,24 +1336,23 @@ pub fn replace_region_source_value_in_state(
                 ));
             }
             let buffer_id = expect_buffer_id(&items[0])?;
-            if buffer_id == current_id {
-                return Err(signal(
-                    "error",
-                    vec![Value::string("Cannot replace a buffer with itself")],
-                ));
-            }
             let start = expect_integer_or_marker_in_buffers(buffers, &items[1])?;
             let end = expect_integer_or_marker_in_buffers(buffers, &items[2])?;
             let start = LispCharPos1::new(start);
             let end = LispCharPos1::new(end);
-            checked_buffer_substring_for_char_region_in_manager(
+            let value = checked_buffer_substring_for_char_region_in_manager(
                 buffers,
                 Some(buffer_id),
                 start,
                 end,
                 items[1],
                 items[2],
-            )
+            )?;
+            Ok(ReplaceRegionSource {
+                value,
+                same_buffer: buffer_id == current_id,
+                is_empty: start == end,
+            })
         }
         _other => Err(signal(
             LispCondition::WrongTypeArgument,

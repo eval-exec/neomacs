@@ -3582,10 +3582,18 @@ pub fn builtin_translate_region_internal<H: crate::emacs_core::edit_host::EditHo
 
     let table = &table_val;
 
+    // ----- Resolve region in the current buffer ------------------------------
+    // GNU `Ftranslate_region_internal` (`src/editfns.c:2519`) runs
+    // `validate_region (&start, &end)` BEFORE validating TABLE.
+    let (buffer_id, byte_range) = normalize_current_buffer_region_bounds_in_manager(
+        &host.edit_and_vars().0.buffers,
+        &start,
+        &end,
+    )?;
+
     // ----- Validate TABLE ----------------------------------------------------
-    // The epoch-checked borrow is materialized to owned bytes up front: its
-    // validation order is kept (a non-table signals before the region is
-    // resolved), while no string borrow spans the edit phases below.
+    // The epoch-checked borrow is materialized to owned bytes up front so no
+    // string borrow spans the edit phases below.
     let table_bytes = host
         .lisp_string(*table)
         .map(|s| (s.as_bytes().to_vec(), s.is_multibyte()));
@@ -3615,12 +3623,6 @@ pub fn builtin_translate_region_internal<H: crate::emacs_core::edit_host::EditHo
         }
     }
 
-    // ----- Resolve region in the current buffer ------------------------------
-    let (buffer_id, byte_range) = normalize_current_buffer_region_bounds_in_manager(
-        &host.edit_and_vars().0.buffers,
-        &start,
-        &end,
-    )?;
     if byte_range.is_empty() {
         return Ok(Value::fixnum(0));
     }

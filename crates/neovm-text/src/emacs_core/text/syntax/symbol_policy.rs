@@ -164,9 +164,25 @@ pub(crate) fn modify_syntax_entry_in_buffers_with_symbols(
             ],
         ));
     }
-    let descriptor = syntax_runtime_string(&args[1])?;
-    let entry =
-        string_to_syntax(&descriptor).map_err(|msg| signal("error", vec![Value::string(&msg)]))?;
+    // GNU `Fmodify_syntax_entry` (`src/syntax.c:1272-1285`) validates CHAR
+    // (or `(MIN . MAX)` cons of characters) BEFORE SYNTAX-TABLE and NEWENTRY.
+    let check_character = |value: Value| -> Result<(), Flow> {
+        match value.kind() {
+            ValueKind::Fixnum(c) if (0..=neovm_value::emacs_char::MAX_CHAR as i64).contains(&c) => {
+                Ok(())
+            }
+            _ => Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("characterp"), value],
+            )),
+        }
+    };
+    if args[0].is_cons() {
+        check_character(args[0].cons_car())?;
+        check_character(args[0].cons_cdr())?;
+    } else {
+        check_character(args[0])?;
+    }
     let target_table = if let Some(table) = args.get(2).filter(|table| !table.is_nil()) {
         if builtin_syntax_table_p_with_symbols(&[*table], mode)?.is_nil() {
             return Err(signal(
@@ -178,6 +194,9 @@ pub(crate) fn modify_syntax_entry_in_buffers_with_symbols(
     } else {
         current_buffer_syntax_table_object_in_buffers_with_symbols(buffers.reborrow(), mode)?
     };
+    let descriptor = syntax_runtime_string(&args[1])?;
+    let entry =
+        string_to_syntax(&descriptor).map_err(|msg| signal("error", vec![Value::string(&msg)]))?;
     let current_table = current_buffer_syntax_table_object_in_buffers_with_symbols(buffers, mode)?;
     let update_current_buffer_table = target_table == current_table;
 

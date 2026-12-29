@@ -67,8 +67,24 @@ pub(crate) fn builtin_replace_region_contents(
         source = narrow_result?;
     }
 
-    let source_value =
+    let resolved_source =
         replace_region_source_value_in_state(&eval.edit.buffers, &source, current_id)?;
+    let a_empty = start == end;
+    // GNU `Freplace_region_contents` (`src/editfns.c:2038-2050`):
+    // 1. When both target region and source are empty, return `t` immediately
+    //    (before `buffer-read-only` and before the same-buffer check).
+    // 2. Reject replacing a non-empty region with a non-empty slice of the
+    //    same buffer.
+    if a_empty && resolved_source.is_empty {
+        return Ok(Value::T);
+    }
+    if !a_empty && !resolved_source.is_empty && resolved_source.same_buffer {
+        return Err(signal(
+            "error",
+            vec![Value::string("Cannot replace a buffer with itself")],
+        ));
+    }
+    let source_value = resolved_source.value;
     // When SOURCE is a buffer, source_value is a FRESH substring held only
     // in this Rust local while modification hooks run arbitrary Lisp during
     // the replacement below; root it for the rest of the function. Normal

@@ -335,6 +335,13 @@ pub fn init_standard_errors(obarray: &mut Obarray) {
         "Attempt to set a constant symbol",
         &["error"],
     );
+    // GNU data.c: PUT_ERROR (Qtrapping_constant, error_tail, ...).
+    register_simple(
+        obarray,
+        "trapping-constant",
+        "Attempt to trap writes to a constant symbol",
+        &["error"],
+    );
     // GNU data.c: PUT_ERROR (Qtext_read_only, Fcons (Qbuffer_read_only,
     // error_tail), ...) -- text-read-only is a subcondition of
     // buffer-read-only, so a `(buffer-read-only ...)' handler catches it.

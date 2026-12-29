@@ -515,3 +515,367 @@ fn oracle_set_window_configuration_deletes_dead_dedicated_window() {
     let expect = expect_test::expect![[r#""OK (1 1)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+/// GNU `set_initial_minibuffer_mode` (`src/emacs.c:2635`,
+/// `src/minibuf.c:2248-2251`, `1005-1021`) puts ` *Minibuf-0*` in
+/// `minibuffer-inactive-mode` before the command loop.
+#[test]
+fn oracle_minibuf0_starts_in_minibuffer_inactive_mode() {
+    let form = r#"(with-current-buffer " *Minibuf-0*" major-mode)"#;
+    let expect = expect_test::expect![[r#""OK minibuffer-inactive-mode""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `read_char` (`src/keyboard.c:3389-3397`) calls `help-form-show`
+/// when `help-form` is non-nil and the next event is `help-char`.
+#[test]
+fn oracle_read_char_calls_help_form_show() {
+    let form = r#"(let (log)
+  (fset 'help-form-show (lambda () (push 'shown log)))
+  (let ((help-form t)
+        (unread-command-events (list help-char ?a)))
+    (list (read-char) log)))"#;
+    let expect = expect_test::expect![[r#""OK (97 (shown))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fread_buffer` (`src/minibuf.c:1565-1571`) builds its prompt with
+/// `format-prompt` and records history in `buffer-name-history`.
+#[test]
+fn oracle_read_buffer_calls_format_prompt_and_buffer_name_history() {
+    let form = r#"(let (calls)
+  (advice-add 'format-prompt :before
+              (lambda (&rest a) (push a calls)))
+  (setq buffer-name-history nil
+        minibuffer-history nil)
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (read-buffer "B: " '("*scratch*" "x"))))
+  (execute-kbd-macro [f5 return])
+  (list calls buffer-name-history))"#;
+    let expect = expect_test::expect![[r#""OK (((\"B\" \"*scratch*\")) (\"*scratch*\"))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `read_minibuf` (`src/minibuf.c:692`) calls `record-window-buffer`
+/// on the minibuffer window before reading.
+#[test]
+fn oracle_read_from_minibuffer_calls_record_window_buffer() {
+    let form = r#"(let (calls)
+  (advice-add 'record-window-buffer :before
+              (lambda (&rest a) (push a calls)))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (read-from-minibuffer "x: ")))
+  (execute-kbd-macro [f5 ?a return])
+  (length calls))"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `read_minibuf` (`src/minibuf.c:772-778`, `897-899`) inherits
+/// `current-input-method` and calls `activate-input-method` when
+/// INHERIT-INPUT-METHOD is non-nil.
+#[test]
+fn oracle_read_from_minibuffer_inherits_input_method() {
+    let form = r#"(let (calls)
+  (advice-add 'activate-input-method :override
+              (lambda (im) (push im calls)))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (with-temp-buffer
+                      (setq current-input-method "probe-im")
+                      (read-from-minibuffer "x: " nil nil nil nil nil t))))
+  (execute-kbd-macro [f5 ?a return])
+  calls)"#;
+    let expect = expect_test::expect![[r#""OK (\"probe-im\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fread_from_minibuffer` (`src/minibuf.c:1370-1373`, `973-974`)
+/// treats HIST `t` as the history variable `t` and still calls
+/// `add-to-history`, passing the same string object it returns.
+#[test]
+fn oracle_read_from_minibuffer_hist_t_still_calls_add_to_history() {
+    let form = r#"(let (calls r)
+  (defvar probe-h nil)
+  (advice-add 'add-to-history :before
+              (lambda (&rest a) (push (car a) calls)))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (read-from-minibuffer "x: " nil nil nil t)))
+  (global-set-key [f6]
+                  (lambda () (interactive)
+                    (setq r (read-from-minibuffer "x: " nil nil nil 'probe-h))))
+  (execute-kbd-macro [f5 ?a return f6 ?b return])
+  (list calls (eq r (car probe-h))))"#;
+    let expect = expect_test::expect![[r#""OK ((probe-h t) t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `read_minibuf` (`src/minibuf.c:822-823`) puts ` *Minibuf-0*` in
+/// `minibuffer-inactive-mode` before each read, then the exit path
+/// (`src/minibuf.c:1220`) does the same for the expired minibuffer.
+#[test]
+fn oracle_read_from_minibuffer_runs_minibuffer_inactive_mode() {
+    let form = r#"(let (calls)
+  (advice-add 'minibuffer-inactive-mode :before
+              (lambda (&rest _)
+                (push (list (minibuffer-depth) (buffer-name)) calls)))
+  (global-set-key [f5]
+                  (lambda () (interactive)
+                    (read-from-minibuffer "x: ")))
+  (execute-kbd-macro [f5 ?a return])
+  (nreverse calls))"#;
+    let expect = expect_test::expect![[r#""OK ((1 \" *Minibuf-0*\") (0 \" *Minibuf-1*\"))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+// ---------------------------------------------------------------------------
+// Core Elisp / text / edit argument-validation & edge-case parity
+// (PR #1581 Subsystem A + PR #1492 `charset-after` raw byte)
+// ---------------------------------------------------------------------------
+
+/// GNU `Fput_unicode_property_internal` (`src/chartab.c:1336-1337`)
+/// checks CHAR-TABLE with `CHECK_CHAR_TABLE` before `CHECK_CHARACTER`.
+#[test]
+fn oracle_put_unicode_property_internal_nil_signals_char_table_p() {
+    let form = r#"(condition-case err (put-unicode-property-internal nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument char-table-p nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fget_unicode_property_internal` (`src/chartab.c:1321-1322`)
+/// checks CHAR-TABLE with `CHECK_CHAR_TABLE` before `CHECK_CHARACTER`.
+#[test]
+fn oracle_get_unicode_property_internal_nil_signals_char_table_p() {
+    let form = r#"(condition-case err (get-unicode-property-internal nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument char-table-p nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fchar_table_extra_slot` (`src/chartab.c:552-553`) checks
+/// CHAR-TABLE with `CHECK_CHAR_TABLE` before `CHECK_FIXNUM`.
+#[test]
+fn oracle_char_table_extra_slot_nil_signals_char_table_p() {
+    let form = r#"(condition-case err (char-table-extra-slot nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument char-table-p nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fset_char_table_extra_slot` (`src/chartab.c:567-568`) checks
+/// CHAR-TABLE with `CHECK_CHAR_TABLE` before `CHECK_FIXNUM`.
+#[test]
+fn oracle_set_char_table_extra_slot_nil_signals_char_table_p() {
+    let form = r#"(condition-case err (set-char-table-extra-slot nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument char-table-p nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Ftranslate_region_internal` (`src/editfns.c:2519`) calls
+/// `validate_region` before it inspects TABLE, so a nil START signals
+/// `integer-or-marker-p`.
+#[test]
+fn oracle_translate_region_internal_nil_start_signals_integer_or_marker_p() {
+    let form = r#"(condition-case err (translate-region-internal nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument integer-or-marker-p nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Funify_charset` (`src/charset.c:1349-1353`) rejects a charset
+/// whose method is not OFFSET or whose code offset is below `#x110000`
+/// before it inspects UNIFY-MAP. `ascii` therefore signals
+/// `Can't unify charset: ascii`, and C `error` quoting curves the
+/// apostrophe.
+#[test]
+fn oracle_unify_charset_ascii_unicode_signals_cant_unify() {
+    let form = r#"(condition-case err (unify-charset 'ascii 'unicode) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Can’t unify charset: ascii\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Funify_charset` (`src/charset.c:1349-1353`) likewise rejects
+/// `iso-8859-1` before it inspects a non-string, non-vector UNIFY-MAP.
+#[test]
+fn oracle_unify_charset_iso_8859_1_unicode_signals_cant_unify() {
+    let form = r#"(condition-case err (unify-charset 'iso-8859-1 'unicode) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Can’t unify charset: iso-8859-1\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fencode_char` (`src/charset.c:1866-1867`) checks CHARSET with
+/// `CHECK_CHARSET_GET_ID` before `CHECK_CHARACTER`. `nil` therefore
+/// signals `charsetp`.
+#[test]
+fn oracle_encode_char_nil_signals_charsetp() {
+    let form = r#"(condition-case err (encode-char nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument charsetp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `charset-after` (`src/charset.c:2071-2085`) returns the charset of
+/// the character at POS. Inserting raw byte 173 into a multibyte buffer
+/// yields an eight-bit character.
+#[test]
+fn oracle_charset_after_raw_byte_is_eight_bit() {
+    let form = r#"(with-temp-buffer
+  (insert (unibyte-string 173))
+  (list (charset-after 1) (char-after 1)))"#;
+    let expect = expect_test::expect![[r#""OK (eight-bit 4194221)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fccl_execute` (`src/ccl.c:2071-2072`) calls `setup_ccl_program`
+/// before `CHECK_VECTOR` of REGISTERS. A non-vector, non-symbol
+/// CCL-PROGRAM therefore signals `Invalid CCL program`.
+#[test]
+fn oracle_ccl_execute_string_signals_invalid_ccl_program() {
+    let form = r#"(condition-case err (ccl-execute "a" "a") (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Invalid CCL program\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fregister_ccl_program` (`src/ccl.c:2257-2301`) accepts NAME
+/// with `CHECK_SYMBOL`. `nil` is a symbol, and a nil CCL-PROG just
+/// reserves that name. The first unused `ccl-program-table` slot is 0.
+#[test]
+fn oracle_register_ccl_program_nil_returns_zero() {
+    let form = r#"(condition-case err (register-ccl-program nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK 0""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Feval_region` (`src/lread.c:2451-2457`) reads through
+/// `readevalloop`, which calls `Fnarrow_to_region` (`src/editfns.c:2971-2972`).
+/// Position 0 is outside the buffer, so the signal data is `(1 0)`.
+#[test]
+fn oracle_eval_region_zero_signals_args_out_of_range_from_point_min() {
+    let form = r#"(condition-case err (eval-region 0 0) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (args-out-of-range 1 0)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Flocate_file_internal` (`src/lread.c:1603`) searches through
+/// `openp`. `openp` (`src/lread.c:1779`) checks STR with
+/// `CHECK_STRING`, so a nil FILENAME signals `stringp`.
+#[test]
+fn oracle_locate_file_internal_nil_signals_stringp() {
+    let form = r#"(condition-case err (locate-file-internal nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument stringp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fget_variable_watchers` (`src/data.c:1909-1911`) returns nil
+/// unless SYMBOL is trapped for writing. A non-symbol is not trapped,
+/// so the attested oracle returns nil.
+#[test]
+fn oracle_get_variable_watchers_string_returns_nil() {
+    let form = r#"(condition-case err (get-variable-watchers "a") (error err))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fadd_variable_watcher` (`src/data.c:1873-1875`) resolves SYMBOL
+/// and then calls `set_symbol_trapped_write`. `nil` is a constant, so
+/// `set_symbol_trapped_write` (`src/data.c:1837-1838`) signals
+/// `trapping-constant`.
+#[test]
+fn oracle_add_variable_watcher_nil_signals_trapping_constant() {
+    let form = r#"(condition-case err (add-variable-watcher nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (trapping-constant nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fremove_variable_watcher` (`src/data.c:1892-1898`) resolves
+/// SYMBOL and, when no watchers remain, calls
+/// `set_symbol_trapped_write`. `nil` is a constant, so that helper
+/// (`src/data.c:1837-1838`) signals `trapping-constant`.
+#[test]
+fn oracle_remove_variable_watcher_nil_signals_trapping_constant() {
+    let form = r#"(condition-case err (remove-variable-watcher nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (trapping-constant nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdefalias` (`src/data.c:1015-1026`) calls `defalias`, which
+/// uses `Ffset`. `Ffset` (`src/data.c:905-908`) signals
+/// `setting-constant` only when SYMBOL is nil and DEFINITION is
+/// non-nil. `(defalias nil nil)` therefore returns nil.
+#[test]
+fn oracle_defalias_nil_nil_returns_nil() {
+    let form = r#"(condition-case err (defalias nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fsubr_type` (`src/data.c:1094`) checks SUBR with `CHECK_SUBR`
+/// before it reports a native-compilation type.
+#[test]
+fn oracle_subr_type_nil_signals_subrp() {
+    let form = r#"(condition-case err (subr-type nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument subrp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fsubr_native_lambda_list` (`src/data.c:1080`) checks SUBR with
+/// `CHECK_SUBR` before it reports a native lambda list.
+#[test]
+fn oracle_subr_native_lambda_list_nil_signals_subrp() {
+    let form = r#"(condition-case err (subr-native-lambda-list nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument subrp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `replace-buffer-contents` (`lisp/subr.el:4961-4972`) calls
+/// `replace-region-contents`. `Freplace_region_contents`
+/// (`src/editfns.c:2038-2039`) returns t when both accessible
+/// portions are empty, before the same-buffer check at
+/// `src/editfns.c:2049-2050`.
+#[test]
+fn oracle_replace_buffer_contents_empty_current_buffer_returns_t() {
+    let form = r#"(condition-case err
+    (with-temp-buffer (replace-buffer-contents (current-buffer)))
+  (error err))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fcategory_docstring` (`src/category.c:132-133`) checks CATEGORY
+/// with `CHECK_CATEGORY` before it inspects TABLE. `CHECK_CATEGORY`
+/// (`src/category.h:64-65`) signals `categoryp`.
+#[test]
+fn oracle_category_docstring_nil_signals_categoryp() {
+    let form = r#"(condition-case err (category-docstring nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument categoryp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fmodify_category_entry` (`src/category.c:332-339`) accepts a
+/// character or a cons range. A nil CHARACTER is not a fixnum, so the
+/// function signals `consp` before it inspects CATEGORY.
+#[test]
+fn oracle_modify_category_entry_nil_signals_consp() {
+    let form = r#"(condition-case err (modify-category-entry nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument consp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fmodify_syntax_entry` (`src/syntax.c:1272-1278`) checks CHAR
+/// with `CHECK_CHARACTER` before it inspects NEWENTRY.
+#[test]
+fn oracle_modify_syntax_entry_nil_signals_characterp() {
+    let form = r#"(condition-case err (modify-syntax-entry nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument characterp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `add_text_properties_1` (`src/textprop.c:1192-1194`) validates
+/// PROPERTIES first. `validate_plist` (`src/textprop.c:195-196`)
+/// accepts nil, and a nil property list returns nil before START and
+/// END are inspected.
+#[test]
+fn oracle_add_text_properties_nil_returns_nil() {
+    let form = r#"(condition-case err (add-text-properties nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
