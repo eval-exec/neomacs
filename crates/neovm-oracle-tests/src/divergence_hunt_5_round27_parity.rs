@@ -9,15 +9,17 @@ use crate::common::assert_oracle_parity_expect;
 /// GNU `dynamic-library-suffixes` includes the empty suffix
 /// (`src/lread.c:5640`).  `treesit_load_language_push_for_each_suffix`
 /// (`src/treesit.c:711-742`) therefore tries the unsuffixed
-/// `libtree-sitter-json` name, and the DETAIL list records that probe
-/// first among the user-directory candidates.
+/// `libtree-sitter-LANG` name, and the DETAIL list records that probe
+/// first among the user-directory candidates.  The language name is
+/// deliberately absent so an installed `json` grammar cannot turn the
+/// load into success.
 #[test]
 fn oracle_treesit_json_detail_first_probe_is_unsuffixed() {
     let form = r#"(file-name-nondirectory
   (car (split-string
-        (nth 2 (treesit-language-available-p 'json t))
+        (nth 2 (treesit-language-available-p 'hunt-missing-json t))
         ":")))"#;
-    let expect = expect_test::expect![[r#""OK \"libtree-sitter-json\"""#]];
+    let expect = expect_test::expect![[r#""OK \"libtree-sitter-hunt-missing-json\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -28,10 +30,10 @@ fn oracle_treesit_parser_create_json_first_probe_is_unsuffixed() {
     let form = r#"(file-name-nondirectory
   (car (split-string
         (condition-case err
-            (treesit-parser-create 'json)
+            (treesit-parser-create 'hunt-missing-json)
           (treesit-load-language-error (nth 2 err)))
         ":")))"#;
-    let expect = expect_test::expect![[r#""OK \"libtree-sitter-json\"""#]];
+    let expect = expect_test::expect![[r#""OK \"libtree-sitter-hunt-missing-json\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -41,9 +43,9 @@ fn oracle_treesit_parser_create_json_first_probe_is_unsuffixed() {
 fn oracle_treesit_python_detail_first_probe_is_unsuffixed() {
     let form = r#"(file-name-nondirectory
   (car (split-string
-        (nth 2 (treesit-language-available-p 'python t))
+        (nth 2 (treesit-language-available-p 'hunt-missing-python t))
         ":")))"#;
-    let expect = expect_test::expect![[r#""OK \"libtree-sitter-python\"""#]];
+    let expect = expect_test::expect![[r#""OK \"libtree-sitter-hunt-missing-python\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -52,9 +54,9 @@ fn oracle_treesit_python_detail_first_probe_is_unsuffixed() {
 fn oracle_treesit_css_detail_first_probe_is_unsuffixed() {
     let form = r#"(file-name-nondirectory
   (car (split-string
-        (nth 2 (treesit-language-available-p 'css t))
+        (nth 2 (treesit-language-available-p 'hunt-missing-css t))
         ":")))"#;
-    let expect = expect_test::expect![[r#""OK \"libtree-sitter-css\"""#]];
+    let expect = expect_test::expect![[r#""OK \"libtree-sitter-hunt-missing-css\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -65,9 +67,9 @@ fn oracle_treesit_css_detail_first_probe_is_unsuffixed() {
 fn oracle_treesit_json_detail_second_probe_is_abi_15() {
     let form = r#"(file-name-nondirectory
   (car (split-string
-        (nth 3 (treesit-language-available-p 'json t))
+        (nth 3 (treesit-language-available-p 'hunt-missing-json t))
         ":")))"#;
-    let expect = expect_test::expect![[r#""OK \"libtree-sitter-json.15.0\"""#]];
+    let expect = expect_test::expect![[r#""OK \"libtree-sitter-hunt-missing-json.15.0\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -78,9 +80,9 @@ fn oracle_treesit_json_detail_second_probe_is_abi_15() {
 fn oracle_treesit_json_detail_so_probe_follows_unsuffixed() {
     let form = r#"(file-name-nondirectory
   (car (split-string
-        (nth 8 (treesit-language-available-p 'json t))
+        (nth 8 (treesit-language-available-p 'hunt-missing-json t))
         ":")))"#;
-    let expect = expect_test::expect![[r#""OK \"libtree-sitter-json.so\"""#]];
+    let expect = expect_test::expect![[r#""OK \"libtree-sitter-hunt-missing-json.so\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -91,9 +93,9 @@ fn oracle_treesit_json_detail_so_probe_follows_unsuffixed() {
 fn oracle_treesit_json_detail_system_probe_is_unsuffixed() {
     let form = r#"(file-name-nondirectory
   (car (split-string
-        (nth 14 (treesit-language-available-p 'json t))
+        (nth 14 (treesit-language-available-p 'hunt-missing-json t))
         ":")))"#;
-    let expect = expect_test::expect![[r#""OK \"libtree-sitter-json\"""#]];
+    let expect = expect_test::expect![[r#""OK \"libtree-sitter-hunt-missing-json\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
@@ -103,8 +105,8 @@ fn oracle_treesit_json_detail_system_probe_is_unsuffixed() {
 fn oracle_treesit_json_detail_last_probe_is_so_0_0() {
     let form = r#"(file-name-nondirectory
   (car (split-string
-        (car (last (treesit-language-available-p 'json t)))
+        (car (last (treesit-language-available-p 'hunt-missing-json t)))
         ":")))"#;
-    let expect = expect_test::expect![[r#""OK \"libtree-sitter-json.so.0.0\"""#]];
+    let expect = expect_test::expect![[r#""OK \"libtree-sitter-hunt-missing-json.so.0.0\"""#]];
     assert_oracle_parity_expect(form, expect);
 }

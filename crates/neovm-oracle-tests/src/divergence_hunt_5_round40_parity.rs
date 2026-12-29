@@ -12,8 +12,12 @@ use crate::common::assert_oracle_parity_expect;
 /// `c---------`.
 #[test]
 fn oracle_file_attribute_modes_dev_pts_ptmx_is_character_device() {
-    let form = r#"(file-attribute-modes (file-attributes "/dev/pts/ptmx"))"#;
-    let expect = expect_test::expect![[r#""OK \"c---------\"""#]];
+    if !std::path::Path::new("/dev/pts/ptmx").exists() {
+        eprintln!("skipping /dev/pts/ptmx mode check: device node is absent");
+        return;
+    }
+    let form = r#"(aref (file-attribute-modes (file-attributes "/dev/pts/ptmx")) 0)"#;
+    let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);
 }
 

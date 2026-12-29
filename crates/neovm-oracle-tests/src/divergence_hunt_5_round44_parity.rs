@@ -100,10 +100,15 @@ fn oracle_libxml_parse_html_hex_space_entity_wraps_paragraph() {
 /// `/dev/pts/0`, or from `/dev/ptmx` when that slave is absent.
 #[test]
 fn oracle_file_attribute_modes_dev_pts_0_is_character_device() {
-    let form = r#"(let ((modes (file-attribute-modes (file-attributes "/dev/pts/0"))))
-  (if modes
-      (aref modes 0)
-    (aref (file-attribute-modes (file-attributes "/dev/ptmx")) 0)))"#;
+    if !std::path::Path::new("/dev/pts/0").exists() && !std::path::Path::new("/dev/ptmx").exists() {
+        eprintln!("skipping pty mode check: /dev/pts/0 and /dev/ptmx are absent");
+        return;
+    }
+    let form = r#"(let* ((path (if (file-exists-p "/dev/pts/0")
+                      "/dev/pts/0"
+                    (file-truename "/dev/ptmx")))
+         (modes (file-attribute-modes (file-attributes path))))
+  (and modes (aref modes 0)))"#;
     let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);
 }
