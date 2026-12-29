@@ -314,10 +314,11 @@ pub(crate) fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray
     obarray.define_special_variable("translation-hash-table-vector", Value::NIL);
 
     // printable-chars: a char-table of printable characters.
-    // Official Emacs (character.c) creates it with default t.
+    // GNU `syms_of_character` (`src/character.c:1128-1136`): subtype nil,
+    // default nil, with 32..=126 and 160..=MAX_5_BYTE_CHAR set to t.
     obarray.seed_value(
         "printable-chars",
-        make_char_table_value(Value::symbol("printable-chars"), Value::T),
+        neovm_text::encoding::default_printable_chars_table(),
     );
 
     // default-process-coding-system: cons of coding systems for process I/O.

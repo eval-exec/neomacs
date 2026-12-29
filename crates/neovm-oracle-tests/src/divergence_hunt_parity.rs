@@ -1294,3 +1294,160 @@ fn oracle_treesit_parse_string_nil_signals_stringp() {
     ]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// ---------------------------------------------------------------------------
+// Startup defaults, char-tables, syntax tables, load-path, and error messages
+// (PRs #1492, #1500, #1515 genuine core runtime fixes)
+// ---------------------------------------------------------------------------
+
+/// GNU `syms_of_character` (`src/character.c:1128-1136`) creates
+/// `printable-chars` with subtype nil, default nil, and printable ranges
+/// `32..=126` and `160..=MAX_5_BYTE_CHAR` set to t.
+#[test]
+fn oracle_printable_chars_subtype_and_control_characters() {
+    let form = r#"(list (char-table-subtype printable-chars)
+      (aref printable-chars 0)
+      (aref printable-chars 9)
+      (aref printable-chars 10)
+      (aref printable-chars 65)
+      (aref printable-chars 127)
+      (aref printable-chars 160))"#;
+    let expect = expect_test::expect![[r#""OK (nil nil nil nil t nil t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `syms_of_character` (`src/character.c:1115`) creates
+/// `char-width-table` with subtype nil.
+#[test]
+fn oracle_char_width_table_subtype_is_nil() {
+    let form = r#"(char-table-subtype char-width-table)"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/minibuffer.el:3986` defines `minibuffer-local-filename-syntax` as
+/// a distinct child of `standard-syntax-table` with `/` as punctuation.
+#[test]
+fn oracle_minibuffer_local_filename_syntax_table() {
+    let form = r#"(list (eq minibuffer-local-filename-syntax (standard-syntax-table))
+      (eq (char-table-parent minibuffer-local-filename-syntax)
+          (standard-syntax-table))
+      (with-syntax-table minibuffer-local-filename-syntax
+        (mapcar #'char-syntax '(?/ ?: ?\\ ?. ?a ?-))))"#;
+    let expect = expect_test::expect![[r#""OK (nil t (46 46 46 95 119 95))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/window.el:9983` defines `fit-frame-to-buffer-margins` as
+/// `(nil nil nil nil)`, and `lisp/help.el:1964` defines
+/// `temp-buffer-max-height` and `temp-buffer-max-width` as functions.
+#[test]
+fn oracle_window_and_help_defcustom_defaults() {
+    let form = r#"(list fit-frame-to-buffer-margins
+      (functionp temp-buffer-max-height)
+      (functionp temp-buffer-max-width))"#;
+    let expect = expect_test::expect![[r#""OK ((nil nil nil nil) t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `lisp/files.el:1198` and `lisp/vc/vc-hooks.el:102` keep single
+/// backslashes inside `[\/]` in `locate-dominating-stop-dir-regexp` and
+/// `vc-ignore-dir-regexp`.
+#[test]
+fn oracle_locate_dominating_and_vc_ignore_dir_regexp_defaults() {
+    let form = r#"(list locate-dominating-stop-dir-regexp vc-ignore-dir-regexp)"#;
+    let expect = expect_test::expect![[
+        r#""OK (\"\\\\`\\\\(?:[\\\\/][\\\\/][^\\\\/]+[\\\\/]\\\\|/\\\\(?:net\\\\|afs\\\\|\\\\.\\\\.\\\\.\\\\)/\\\\)\\\\'\" \"\\\\`\\\\(?:[\\\\/][\\\\/][^\\\\/]+[\\\\/]\\\\|/\\\\(?:net\\\\|afs\\\\|\\\\.\\\\.\\\\.\\\\)/\\\\)\\\\'\")""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `syms_of_keyboard` (`src/keyboard.c:14359-14360`) initializes
+/// `selection-inhibit-update-commands` to
+/// `(handle-switch-frame handle-select-window)`.
+#[test]
+fn oracle_selection_inhibit_update_commands_default() {
+    let form = r#"selection-inhibit-update-commands"#;
+    let expect = expect_test::expect![[r#""OK (handle-switch-frame handle-select-window)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU C binds `coding-system-history` (`src/coding.c:11766-11767`),
+/// `yes-or-no-p-history` (`src/fns.c:6798`), and `custom-variable-history`
+/// (`src/minibuf.c:2500-2501`) to nil at startup.
+#[test]
+fn oracle_history_variables_are_bound_at_startup() {
+    let form = r#"(list (boundp 'coding-system-history)
+      (boundp 'yes-or-no-p-history)
+      (boundp 'custom-variable-history))"#;
+    let expect = expect_test::expect![[r#""OK (t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `init_buffer_once` (`src/buffer.c:4816-4818`) leaves the global
+/// `default-value` of `mode-name` and `default-directory` nil while live
+/// buffers have their own local values.
+#[test]
+fn oracle_mode_name_and_default_directory_default_values_are_nil() {
+    let form = r#"(list (default-value 'mode-name)
+      (default-value 'default-directory)
+      (stringp default-directory)
+      (with-temp-buffer (list mode-name (stringp default-directory))))"#;
+    let expect = expect_test::expect![[r#""OK (nil nil t (\"Fundamental\" t))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fframe_parameter` (`src/frame.c:4150`) reports `modeline` as t on a
+/// normal batch/TTY frame, matching `(assq 'modeline (frame-parameters))`.
+#[test]
+fn oracle_batch_frame_parameter_modeline_is_t() {
+    let form = r#"(frame-parameter nil 'modeline)"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `init_tty` (`src/term.c:4401-4402`) signals `"Unknown terminal type"`
+/// when `make-terminal-frame` is given a `tty` without `tty-type`.
+#[test]
+fn oracle_make_terminal_frame_without_tty_type_signals_unknown_terminal_type() {
+    let form = r#"(condition-case err
+      (make-terminal-frame '((tty . "/dev/null")))
+    (error (list (car err) (cadr err))))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Unknown terminal type\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `play-sound` (`lisp/subr.el:4679`) signals
+/// `"This Emacs binary lacks sound support"` when sound support is not linked.
+#[test]
+fn oracle_play_sound_reports_gnu_missing_sound_message() {
+    let form = r#"(condition-case err
+    (play-sound '(sound :file "/tmp/no-such-sound.wav"))
+  (error (list (car err) (cadr err))))"#;
+    let expect =
+        expect_test::expect![[r#""OK (error \"This Emacs binary lacks sound support\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `init_lread` + `lisp/subdirs.el` adds each `lisp/` subdirectory to
+/// `load-path` once, with unique directory names.
+#[test]
+fn oracle_load_path_directory_names_are_unique() {
+    let form = r#"(let ((names (mapcar (lambda (p)
+                         (file-name-nondirectory (directory-file-name p)))
+                       load-path)))
+  (equal names (delete-dups (copy-sequence names))))"#;
+    let expect = expect_test::expect![[r#""OK t""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU builds the pdump under `LC_ALL=C`, so `leim-list-header` (evaluated via
+/// `format-message` during `loadup`) preserves ASCII grave/apostrophe quotes.
+#[test]
+fn oracle_leim_list_header_keeps_ascii_quotes() {
+    let form = r#"(substring leim-list-header
+             (string-match "See the function" leim-list-header)
+             (+ 40 (string-match "See the function" leim-list-header)))"#;
+    let expect = expect_test::expect![[r#""OK \"See the function `register-input-method'\"""#]];
+    assert_oracle_parity_expect(form, expect);
+}

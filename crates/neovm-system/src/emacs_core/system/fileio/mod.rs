@@ -7696,10 +7696,10 @@ pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
     obarray.make_special("version-control");
     obarray.seed_value("backup-directory-alist", Value::NIL);
     obarray.make_special("backup-directory-alist");
-    // files.el: defvar for vc-hooks.el and locate-dominating-file
+    // files.el:1198: defvar for vc-hooks.el and locate-dominating-file
     obarray.seed_value(
         "locate-dominating-stop-dir-regexp",
-        Value::string(r"\`\(?:[\\/][\\/][^\\/]+[\\/]\|/\(?:net\|afs\|\.\.\.\)/\)\'"),
+        Value::string(r"\`\(?:[\/][\/][^\/]+[\/]\|/\(?:net\|afs\|\.\.\.\)/\)\'"),
     );
     obarray.make_special("locate-dominating-stop-dir-regexp");
 }

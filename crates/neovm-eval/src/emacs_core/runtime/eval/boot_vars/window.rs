@@ -75,15 +75,9 @@ pub(crate) fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray
     // them, as the port must, keeps the value's source identical to GNU's.
     obarray.seed_value("fit-window-to-buffer-horizontally", Value::NIL);
     obarray.seed_value("fit-frame-to-buffer", Value::NIL);
-    obarray.seed_value(
-        "fit-frame-to-buffer-margins",
-        Value::list(vec![
-            Value::fixnum(0),
-            Value::fixnum(0),
-            Value::fixnum(0),
-            Value::fixnum(0),
-        ]),
-    );
+    // `fit-frame-to-buffer-margins`, `temp-buffer-max-height`, and
+    // `temp-buffer-max-width` are Lisp `defcustom`s (`window.el`, `help.el`);
+    // do not pre-seed them here so their Lisp defaults win.
     obarray.seed_value("window-min-height", Value::fixnum(4));
     obarray.seed_value("window-min-width", Value::fixnum(10));
     obarray.seed_value("window-safe-min-height", Value::fixnum(1));
@@ -94,11 +88,6 @@ pub(crate) fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray
     // window.c:9247 DEFVAR_INT, init 2.
     obarray.define_int_variable("next-screen-context-lines", 2);
     obarray.seed_value("scroll-error-top-bottom", Value::NIL);
-    obarray.seed_value(
-        "temp-buffer-max-height",
-        Value::make_float(1.0 / 3.0), // (/ (frame-height) 3) approximation
-    );
-    obarray.seed_value("temp-buffer-max-width", Value::NIL);
     // `even-window-sizes' is NOT a C variable in GNU -- it is defined purely by
     // `(defcustom even-window-sizes t)' in window.el. A Rust bootstrap value
     // here would win (defcustom never overwrites an already-bound variable) and

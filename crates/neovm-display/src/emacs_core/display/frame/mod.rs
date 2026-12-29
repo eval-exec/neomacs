@@ -1333,7 +1333,7 @@ pub fn open_tty_main_job_on_main(
         return Err("Invalid terminal device".to_string());
     }
     if terminal_type.is_empty() {
-        return Err("Invalid terminal type".to_string());
+        return Err("Unknown terminal type".to_string());
     }
     if let Some(terminal_id) = super::terminal::pure::active_tty_terminal_id_by_name(&device) {
         return Ok(
@@ -1412,8 +1412,10 @@ pub fn builtin_make_terminal_frame(
     let tty_type = terminal_frame_string_parameter(args[0], "tty-type")?;
 
     if let Some(device) = tty_device {
+        // GNU `init_tty` (`src/term.c:4401-4402`) signals `"Unknown terminal type"`
+        // when no terminal type is supplied or the type is empty.
         let terminal_type = tty_type
-            .ok_or_else(|| signal("error", vec![Value::string("Invalid terminal type")]))?;
+            .ok_or_else(|| signal("error", vec![Value::string("Unknown terminal type")]))?;
         if let Some(terminal_id) = super::terminal::pure::active_tty_terminal_id_by_name(&device) {
             return make_terminal_frame_on_existing_terminal(eval, args, terminal_id);
         }
@@ -1454,7 +1456,7 @@ pub fn builtin_make_terminal_frame(
             let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
                 "error",
-                vec![Value::string("Invalid terminal type")],
+                vec![Value::string("Unknown terminal type")],
             ));
         }
         let routed = eval.host_route_tier().is_routed();
@@ -2014,7 +2016,10 @@ pub fn builtin_frame_parameters(
     alist.insert(FrameParam::Name.symbol(), frame.name_value());
     alist.insert(Value::symbol("height"), height);
     alist.insert(Value::symbol("width"), width);
-    alist.insert(Value::symbol("modeline"), Value::T);
+    alist.insert(
+        Value::symbol("modeline"),
+        Value::bool_val(!frame.is_minibuffer_only()),
+    );
     alist.insert(
         FrameParam::Unsplittable.symbol(),
         Value::bool_val(frame.no_split),
@@ -4245,6 +4250,10 @@ pub(crate) fn frame_parameter_value(
         "height" => frame
             .fixed_parameter(crate::window::FrameQueryParam::Height)
             .unwrap_or(Value::fixnum(frame.lines() as i64)),
+        // GNU `Fframe_parameters` (`src/frame.c:4150`) reports `modeline` =
+        // `FRAME_WANTS_MODELINE_P (f)` (nil for minibuffer-only frames, t for
+        // normal frames, matching `builtin_frame_parameters`).
+        "modeline" => Value::bool_val(!frame.is_minibuffer_only()),
         // GNU frame.c:4117 — buffer-list frame parameter stored
         // directly from f->buffer_list (most-recently-shown first).
         "buffer-list" => {

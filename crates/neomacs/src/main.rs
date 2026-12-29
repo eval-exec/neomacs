@@ -7482,6 +7482,11 @@ pub unsafe fn run(mode: RuntimeMode) {
     // decision here, before any runtime image is activated and derives
     // `load-path` from it.
     neovm_core::emacs_core::load::set_no_site_lisp(startup.no_site_lisp);
+    neovm_core::emacs_core::load::set_load_path_subdir_policy(if mode == RuntimeMode::FinalRun {
+        neovm_core::emacs_core::load::LoadPathSubdirPolicy::DeferToSubdirsEl
+    } else {
+        neovm_core::emacs_core::load::LoadPathSubdirPolicy::IncludeBootstrapSubdirs
+    });
 
     // Initialize tracing with a writer target appropriate to the
     // binary:

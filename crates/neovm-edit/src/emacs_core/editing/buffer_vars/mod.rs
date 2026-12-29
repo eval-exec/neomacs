@@ -130,7 +130,7 @@ pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
     obarray.seed_value("find-file-hook", Value::NIL);
     obarray.seed_value("find-file-not-found-functions", Value::NIL);
     obarray.seed_value("major-mode", Value::symbol("fundamental-mode"));
-    obarray.seed_value("mode-name", Value::string("Fundamental"));
+    obarray.seed_value("mode-name", Value::NIL);
     obarray.seed_value("local-abbrev-table", Value::NIL);
     obarray.seed_value("fill-column", Value::fixnum(70));
     obarray.seed_value("left-margin", Value::fixnum(0));

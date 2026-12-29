@@ -944,13 +944,13 @@ pub fn register_bootstrap_vars(obarray: &mut crate::symbol::Obarray) {
     obarray.make_special("tab-bar-separator-image-expression");
     obarray.seed_value("tool-bar-separator-image-expression", Value::NIL);
     obarray.make_special("tool-bar-separator-image-expression");
+    // GNU `syms_of_keyboard` (`src/keyboard.c:14359-14360`):
+    // `list2 (Qhandle_switch_frame, Qhandle_select_window)`.
     obarray.seed_value(
         "selection-inhibit-update-commands",
         Value::list(vec![
             Value::symbol("handle-switch-frame"),
             Value::symbol("handle-select-window"),
-            Value::symbol("handle-focus-in"),
-            Value::symbol("handle-focus-out"),
         ]),
     );
     obarray.seed_value("minor-mode-map-alist", Value::NIL);
