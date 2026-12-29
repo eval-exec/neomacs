@@ -929,6 +929,21 @@ impl GuiFrameNativeWindowState {
         self.content_insets().content_size(self.width, self.height)
     }
 
+    /// The screen decides the size of the window, not its content.
+    fn is_fullscreen_or_maximized(&self) -> bool {
+        self.window.fullscreen().is_some()
+            || self.window.is_maximized()
+            || matches!(
+                self.last_reported_fullscreen,
+                Some(
+                    WindowFullscreenMode::Maximized
+                        | WindowFullscreenMode::Fullscreen
+                        | WindowFullscreenMode::Fullboth
+                        | WindowFullscreenMode::Fullheight
+                )
+            )
+    }
+
     pub(super) fn surface_state(&self) -> SurfaceState {
         match SurfaceState::from_device_size(
             self.width,
@@ -3194,17 +3209,7 @@ impl GuiFrameWindowState {
         let old_surface = (native.width, native.height);
         let old_content = native.content_size();
         let inhibit_implied_resize = snapshot.inhibit_implied_resize;
-        let is_fullscreen_or_maximized = native.window.fullscreen().is_some()
-            || native.window.is_maximized()
-            || matches!(
-                native.last_reported_fullscreen,
-                Some(
-                    WindowFullscreenMode::Maximized
-                        | WindowFullscreenMode::Fullscreen
-                        | WindowFullscreenMode::Fullboth
-                        | WindowFullscreenMode::Fullheight
-                )
-            );
+        let is_fullscreen_or_maximized = native.is_fullscreen_or_maximized();
         let decorated = native.chrome.decorations_enabled;
         if !host.apply_snapshot(
             native.window.as_ref(),
@@ -3246,6 +3251,17 @@ impl GuiFrameWindowState {
         // `native.content_insets` / `native.width` / `native.height`) so Lisp
         // always receives `WindowResize` when toolbar toggle changes content height
         // (e.g., under `frame-inhibit-implied-resize = t` or maximized).
+        self.publish_content_size_since(old_content, comms);
+    }
+
+    /// Settle the window chrome, and tell Lisp if the content size is no longer
+    /// OLD_CONTENT.
+    fn publish_content_size_since(
+        &mut self,
+        old_content: (u32, u32),
+        comms: &crate::thread_comm::RenderComms,
+    ) {
+        let target_fid = self.render.emacs_frame_id;
         let _ = self.synchronize_window_chrome();
         let new_content = self.content_size();
         if new_content != old_content {
@@ -3696,6 +3712,54 @@ impl GuiFrameWindowState {
         }
     }
 
+    /// Apply the `undecorated` frame parameter. The text keeps its size, and the
+    /// window grows or shrinks by the title bar, as in GNU `ns_set_undecorated`
+    /// (`src/nsterm.m:1961`).
+    fn set_decorations_and_publish(
+        &mut self,
+        decorated: bool,
+        #[cfg(target_os = "macos")] tool_bar_host: &mut super::macos_tool_bar::MacosToolBarHost,
+        comms: &crate::thread_comm::RenderComms,
+    ) {
+        let old_content = self.content_size();
+        #[cfg(target_os = "macos")]
+        let old_position = self.outer_position();
+        self.set_decorations(decorated);
+        #[cfg(target_os = "macos")]
+        self.sync_macos_tool_bar_decorations(tool_bar_host, decorated);
+        let _ = self.synchronize_window_chrome();
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle
+            && !native.is_fullscreen_or_maximized()
+            && native.content_size() != old_content
+        {
+            let (width, height) = native
+                .content_insets
+                .surface_size(old_content.0, old_content.1);
+            let requested = winit::dpi::PhysicalSize::new(width, height);
+            if let Some(applied) = native.window.request_surface_size(requested.into()) {
+                native.width = applied.width;
+                native.height = applied.height;
+            }
+        }
+        // AppKit keeps the top edge of a visible window, but not of a hidden one.
+        #[cfg(target_os = "macos")]
+        if let Some(position) = old_position
+            && self.outer_position() != Some(position)
+            && let FrameLifecycle::Active { native, .. } = &self.lifecycle
+        {
+            native.window.set_outer_position(position.into());
+        }
+        self.publish_content_size_since(old_content, comms);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn outer_position(&self) -> Option<winit::dpi::PhysicalPosition<i32>> {
+        match &self.lifecycle {
+            FrameLifecycle::Active { native, .. } => native.window.outer_position().ok(),
+            FrameLifecycle::Pending { .. } => None,
+        }
+    }
+
     pub(super) fn set_decorations(&mut self, decorated: bool) {
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => {
@@ -4066,6 +4130,8 @@ pub(crate) struct PendingWindow {
     pub transparent_titlebar: Option<bool>,
     /// Optional initial linear frame background + alpha for pre-reveal styling.
     pub background: Option<neomacs_display_protocol::Color>,
+    /// Whether the window gets the platform's title bar and border.
+    pub decorated: bool,
 }
 
 impl GuiFrameWindowManager {
@@ -4130,14 +4196,6 @@ impl GuiFrameWindowManager {
             );
         } else {
             self.macos_tool_bar.queue_pending_snapshot(snapshot);
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(super) fn sync_primary_macos_tool_bar_decorations(&mut self, decorated: bool) {
-        let key = self.primary_frame_key();
-        if let Some(window) = self.windows.get_mut(&key) {
-            window.sync_macos_tool_bar_decorations(&mut self.macos_tool_bar, decorated);
         }
     }
 
@@ -4385,6 +4443,7 @@ impl GuiFrameWindowManager {
             geometry_hints,
             override_redirect,
             visibility,
+            true,
             None,
         );
     }
@@ -4400,6 +4459,7 @@ impl GuiFrameWindowManager {
         geometry_hints: GuiFrameGeometryHints,
         override_redirect: bool,
         visibility: WindowVisibility,
+        decorated: bool,
         background: Option<neomacs_display_protocol::Color>,
     ) {
         self.pending_creates.push(PendingWindow {
@@ -4416,6 +4476,7 @@ impl GuiFrameWindowManager {
             appearance: self.chrome_defaults.appearance,
             transparent_titlebar: self.chrome_defaults.transparent_titlebar,
             background,
+            decorated: self.chrome_defaults.decorations_enabled && decorated,
         });
     }
 
@@ -4506,6 +4567,40 @@ impl GuiFrameWindowManager {
             .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
         {
             pending.appearance = appearance;
+            found = true;
+        }
+        found
+    }
+
+    /// Apply the `undecorated` parameter to one frame's window. False if the
+    /// frame has none.
+    pub(super) fn set_decorations(
+        &mut self,
+        emacs_frame_id: u64,
+        decorated: bool,
+        comms: &crate::thread_comm::RenderComms,
+    ) -> bool {
+        let key = if self.is_primary_frame_id(emacs_frame_id) {
+            self.primary_frame_key()
+        } else {
+            FrameKey::Adopted(emacs_frame_id)
+        };
+        if let Some(window) = self.windows.get_mut(&key) {
+            window.set_decorations_and_publish(
+                decorated,
+                #[cfg(target_os = "macos")]
+                &mut self.macos_tool_bar,
+                comms,
+            );
+            return true;
+        }
+        let mut found = false;
+        for pending in self
+            .pending_creates
+            .iter_mut()
+            .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
+        {
+            pending.decorated = decorated;
             found = true;
         }
         found
@@ -4776,7 +4871,7 @@ impl GuiFrameWindowManager {
                 .with_visible(presentation_policy.create_visible(req.visibility))
                 .with_surface_size(window_size_from_emacs_pixels(req.width, req.height))
                 .with_transparent(true)
-                .with_decorations(self.chrome_defaults.decorations_enabled);
+                .with_decorations(req.decorated);
             // Place the window where Lisp asked before it first appears.
             let attrs = match req.position {
                 Some((x, y)) => attrs.with_position(window_position_from_emacs_pixels(x, y)),
@@ -4784,7 +4879,7 @@ impl GuiFrameWindowManager {
             };
             let attrs = crate::window_chrome::WindowChromeController::prepare(
                 attrs,
-                self.chrome_defaults.decorations_enabled,
+                req.decorated,
                 req.transparent_titlebar,
             );
             let attrs = crate::window_identity::apply_platform_window_identity(
@@ -4816,7 +4911,7 @@ impl GuiFrameWindowManager {
                     let phys =
                         crate::window_chrome::WindowChromeController::request_initial_content_size(
                             window.as_ref(),
-                            self.chrome_defaults.decorations_enabled,
+                            req.decorated,
                             req.transparent_titlebar,
                             window_size_from_emacs_pixels(req.width, req.height)
                                 .to_physical(raw_scale_factor),
@@ -4902,6 +4997,7 @@ impl GuiFrameWindowManager {
                         transparent_titlebar: req.transparent_titlebar,
                         resize_edge: None,
                         initial_background: req.background,
+                        decorations_enabled: req.decorated,
                         ..self.chrome_defaults.clone()
                     };
                     let mut render = GuiFrameRenderState::new(

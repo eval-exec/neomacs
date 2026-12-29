@@ -932,6 +932,7 @@ fn destroy_window_defers_when_referenced_by_queued_restack() {
         },
         override_redirect: false,
         visibility: crate::thread_comm::WindowVisibility::Visible,
+        decorated: true,
         background: None,
     });
     app.handle_window(WindowCommand::FrameStacking(
@@ -985,6 +986,62 @@ fn focus_request_waits_for_the_raise_sent_before_it() {
     }));
     app.handle_window(focus(0x1000));
     assert!(app.frame_stacking.references_frame(0x1000));
+}
+
+#[test]
+fn window_decorations_change_only_the_named_frame() {
+    let mut app = make_test_app();
+    app.handle_window(WindowCommand::AdoptPrimaryFrame {
+        frame: FrameRef::Frame(0x1000),
+    });
+    for (frame, decorated) in [(0x2000, true), (0x3000, false)] {
+        app.handle_window(WindowCommand::CreateWindow {
+            frame: FrameRef::Frame(frame),
+            width: 640,
+            height: 480,
+            title: "Later".to_string(),
+            geometry_hints: GuiFrameGeometryHints {
+                base_width: 0,
+                base_height: 0,
+                min_width: 1,
+                min_height: 1,
+                width_inc: 8,
+                height_inc: 16,
+            },
+            override_redirect: false,
+            visibility: crate::thread_comm::WindowVisibility::Visible,
+            decorated,
+            background: None,
+        });
+    }
+    let decorated = |app: &RenderApp| {
+        let primary = app.frame_windows.primary_window().expect("primary");
+        let mut states = vec![primary.chrome().decorations_enabled];
+        states.extend(
+            app.frame_windows
+                .pending_creates
+                .iter()
+                .map(|w| w.decorated),
+        );
+        states
+    };
+    assert_eq!(decorated(&app), [true, true, false]);
+
+    app.handle_window(WindowCommand::SetWindowDecorations {
+        frame: FrameRef::Frame(0x2000),
+        decorated: false,
+    });
+    assert_eq!(decorated(&app), [true, false, false]);
+
+    app.handle_window(WindowCommand::SetWindowDecorations {
+        frame: FrameRef::Frame(0x1000),
+        decorated: false,
+    });
+    app.handle_window(WindowCommand::SetWindowDecorations {
+        frame: FrameRef::Frame(0x3000),
+        decorated: true,
+    });
+    assert_eq!(decorated(&app), [false, false, true]);
 }
 
 #[test]
@@ -1111,6 +1168,7 @@ fn set_frame_appearance_and_transparent_titlebar_update_primary_and_pending_wind
         },
         visibility: crate::thread_comm::WindowVisibility::Visible,
         override_redirect: false,
+        decorated: true,
         background: None,
     });
     app.handle_window(WindowCommand::SetFrameAppearance {

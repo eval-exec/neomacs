@@ -2165,6 +2165,7 @@ impl PrimaryWindowDisplayHost {
                     geometry_hints: request.geometry_hints,
                     override_redirect: request.override_redirect,
                     visibility: request.visibility.into(),
+                    decorated: request.decorated,
                     background: request
                         .background
                         .map(neovm_core::emacs_core::InitialFrameBackground::to_linear_color),
@@ -3457,6 +3458,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         }
         self.send_render_command(
             RenderCommand::Window(WindowCommand::SetWindowDecorations {
+                frame: self.frame_ref_for_gui_frame(frame_id),
                 decorated: !undecorated,
             }),
             "failed to update GUI frame decorations",

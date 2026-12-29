@@ -552,7 +552,7 @@ pub enum WindowCommand {
     },
     /// Show or hide the window manager's title bar and border -- the
     /// `undecorated` frame parameter.
-    SetWindowDecorations { decorated: bool },
+    SetWindowDecorations { frame: FrameRef, decorated: bool },
     /// Show or hide the platform window's mouse pointer for a specific GUI
     /// frame (`frame_make_pointer_invisible` / `frame_make_pointer_visible`,
     /// GNU `src/frame.c:6973-6998`).
@@ -664,6 +664,8 @@ pub enum WindowCommand {
         /// window manager never adopts Emacs's own frames as clients.
         override_redirect: bool,
         visibility: WindowVisibility,
+        /// False for a frame created with a non-nil `undecorated` parameter.
+        decorated: bool,
         /// Optional initial linear frame background + alpha for pre-reveal native
         /// window styling before the first GPU frame arrives.
         background: Option<neomacs_display_protocol::Color>,
