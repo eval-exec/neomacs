@@ -1535,7 +1535,7 @@ fn read_from_minibuffer_converts_unibyte_initial_input_to_buffer_text() {
         ])),
     ];
 
-    let result = finish_read_from_minibuffer_in_vm_runtime(&mut ev, &args)
+    let result = builtin_read_from_minibuffer(&mut ev, &args)
         .expect("read-from-minibuffer should return initial input");
 
     let result_text = result

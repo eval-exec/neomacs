@@ -1,5 +1,5 @@
 use super::*;
-use crate::emacs_core::error::{FlowKind, FlowRef};
+use crate::emacs_core::error::{FlowKind, FlowRef, FlowResultExt};
 use crate::emacs_core::eval::SubrValueExt;
 use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::symbol::CanonicalAccess;
@@ -14,9 +14,7 @@ use crate::emacs_core::subr::SubrSpec;
 use crate::emacs_core::value::{ValueKind, VecLikeType};
 use crate::emacs_core::{Context, format_eval_result};
 use crate::test_utils::{eval_with_ldefs_boot_autoloads, runtime_startup_eval_all};
-use std::collections::HashSet;
 use std::fs;
-use strum::IntoEnumIterator;
 
 /// Create evaluator with minimal Elisp shims for interactive testing.
 fn eval_with_interactive_shims() -> Context {
@@ -40,6 +38,11 @@ fn eval_with_interactive_shims() -> Context {
     ev
 }
 
+/// `call-interactively` through its function cell, as Lisp calls it.
+fn call_interactively(ev: &mut Context, args: &[Value]) -> EvalResult {
+    ev.apply(Value::symbol("call-interactively"), args.to_vec())
+}
+
 fn eval_all(src: &str) -> Vec<String> {
     let mut ev = eval_with_interactive_shims();
     ev.eval_str_each(src)
@@ -50,60 +53,6 @@ fn eval_all(src: &str) -> Vec<String> {
 
 fn eval_one(src: &str) -> String {
     eval_all(src).into_iter().next().expect("at least one form")
-}
-
-fn plan_call_interactively_for_test(
-    eval: &mut Context,
-    args: &[Value],
-) -> Result<CallInteractivelyPlan, Flow> {
-    validate_call_interactively_args(args)?;
-    let command_identity = CallInteractivelyCommandIdentity::capture(eval);
-    let interactive_form =
-        crate::emacs_core::builtins::symbols::builtin_interactive_form(eval, &[args[0]])?;
-    plan_call_interactively_after_interactive_form_in_state(
-        &eval.obarray(),
-        eval.read_command_keys(),
-        args,
-        interactive_form,
-        command_identity,
-        crate::tagged::SymbolMode::Bare,
-    )
-}
-
-#[test]
-fn parse_interactive_code_entries_preserves_raw_unibyte_prompt_bytes() {
-    let spec = crate::heap_types::LispString::from_unibyte(vec![b'a', 0xFF, b':', b' ']);
-    let parsed = parse_interactive_code_entries(&spec);
-
-    let prefix_flags = parsed.prefix_flags();
-    let entries = parsed.entries();
-    assert!(prefix_flags.is_empty());
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].0, 'a');
-    assert_eq!(entries[0].1.as_bytes(), &[0xFF, b':', b' ']);
-    assert!(!entries[0].1.is_multibyte());
-}
-
-#[test]
-fn interactive_control_letter_domain_matches_gnu_callint() {
-    let expected = [
-        'a', 'b', 'B', 'c', 'C', 'd', 'D', 'e', 'f', 'F', 'G', 'i', 'k', 'K', 'U', 'm', 'M', 'N',
-        'n', 'P', 'p', 'R', 'r', 's', 'S', 'v', 'x', 'X', 'Z', 'z',
-    ];
-    let expected_set: HashSet<char> = expected.into_iter().collect();
-    let actual_set: HashSet<char> = InteractiveControlLetter::iter()
-        .map(InteractiveControlLetter::letter)
-        .collect();
-
-    assert_eq!(actual_set, expected_set);
-    for letter in expected {
-        assert_eq!(
-            InteractiveControlLetter::from_char(letter).map(InteractiveControlLetter::letter),
-            Some(letter)
-        );
-    }
-    assert_eq!(InteractiveControlLetter::from_char('+'), None);
-    assert_eq!(InteractiveControlLetter::from_char('q'), None);
 }
 
 fn eval_all_with(ev: &mut Context, src: &str) -> Vec<String> {
@@ -533,7 +482,7 @@ fn call_interactively_evaluates_registry_form_specs() {
         InteractiveSpec::from_value(Value::list(vec![Value::symbol("list"), Value::fixnum(7)])),
     );
 
-    let result = builtin_call_interactively(&mut ev, &vec![Value::symbol("registry-form-command")])
+    let result = call_interactively(&mut ev, &vec![Value::symbol("registry-form-command")])
         .expect("call-interactively should evaluate registry form spec");
     assert_eq!(result, Value::fixnum(7));
 }
@@ -647,9 +596,8 @@ fn defalias_replaces_stale_noarg_registry_spec_with_live_interactive_form() {
     )
     .expect("install live interactive form");
 
-    let result =
-        builtin_call_interactively(&mut ev, &vec![Value::symbol("vm-stale-interactive-form")])
-            .expect("call-interactively should use the live interactive form");
+    let result = call_interactively(&mut ev, &vec![Value::symbol("vm-stale-interactive-form")])
+        .expect("call-interactively should use the live interactive form");
     assert_eq!(result, Value::fixnum(7));
 }
 
@@ -1588,263 +1536,6 @@ fn commandp_true_for_quoted_lambda_with_interactive_form() {
         .expect("quoted lambda should evaluate");
     let result = builtin_commandp_interactive(&mut ev, &[quoted_lambda]);
     assert!(result.unwrap().is_truthy());
-}
-
-#[test]
-fn call_interactively_state_resolution_defers_motion_but_handles_noarg_cases() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::runtime_startup_context();
-    unsafe {
-        ev.obarray_view_mut().with_legacy_value_write(|obarray| {
-            obarray.set_symbol_value("current-prefix-arg", Value::list(vec![Value::fixnum(4)]));
-        });
-    }
-
-    let mut builtin_plan =
-        plan_call_interactively_for_test(&mut ev, &[Value::symbol("forward-char")])
-            .expect("plan builtin default interactive command");
-    let builtin_resolution = unsafe {
-        // SAFETY: this split-state resolver handles only native string-code/
-        // no-argument cases; Lisp/prompting cases are deferred. Its writes are
-        // buffer/runtime Values, not function or canonical descriptor metadata.
-        // No collection, replacement or manager/interior borrow can escape.
-        let custom = crate::emacs_core::custom::CustomManager::new();
-        let (mut buffers, mut obarray_view) = ev.buffer_view_and_obarray_view_mut();
-        obarray_view.with_legacy_value_write(|obarray| {
-            resolve_call_interactively_target_and_args_in_state(
-                VariableView::canonical(CanonicalAccess::TEST, obarray),
-                &mut Vec::new(),
-                &mut buffers,
-                &custom,
-                &[],
-                &mut builtin_plan,
-            )
-        })
-    }
-    .expect("resolve builtin default args");
-    assert!(
-        builtin_resolution.is_none(),
-        "motion requires Lisp shift-selection policy"
-    );
-
-    let lambda = ev
-        .eval_str("(lambda () (interactive) 1)")
-        .expect("eval lambda");
-    let mut lambda_plan =
-        plan_call_interactively_for_test(&mut ev, &[lambda]).expect("plan interactive lambda");
-    let (_, lambda_args) = unsafe {
-        // SAFETY: this split-state resolver handles only native string-code/
-        // no-argument cases; Lisp/prompting cases are deferred. Its writes are
-        // buffer/runtime Values, not function or canonical descriptor metadata.
-        // No collection, replacement or manager/interior borrow can escape.
-        let custom = crate::emacs_core::custom::CustomManager::new();
-        let (mut buffers, mut obarray_view) = ev.buffer_view_and_obarray_view_mut();
-        obarray_view.with_legacy_value_write(|obarray| {
-            resolve_call_interactively_target_and_args_in_state(
-                VariableView::canonical(CanonicalAccess::TEST, obarray),
-                &mut Vec::new(),
-                &mut buffers,
-                &custom,
-                &[],
-                &mut lambda_plan,
-            )
-        })
-    }
-    .expect("resolve lambda args")
-    .expect("shared-state no-arg lambda path");
-    assert!(lambda_args.is_empty());
-}
-
-#[test]
-fn call_interactively_state_resolution_defers_prompting_specs_to_eval() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::runtime_startup_context();
-    let lambda = ev
-        .eval_str("(lambda (x) (interactive \"sPrompt: \") x)")
-        .expect("eval prompting lambda");
-    let mut plan =
-        plan_call_interactively_for_test(&mut ev, &[lambda]).expect("plan prompting lambda");
-    let resolved = unsafe {
-        // SAFETY: this split-state resolver handles only native string-code/
-        // no-argument cases; Lisp/prompting cases are deferred. Its writes are
-        // buffer/runtime Values, not function or canonical descriptor metadata.
-        // No collection, replacement or manager/interior borrow can escape.
-        let custom = crate::emacs_core::custom::CustomManager::new();
-        let (mut buffers, mut obarray_view) = ev.buffer_view_and_obarray_view_mut();
-        obarray_view.with_legacy_value_write(|obarray| {
-            resolve_call_interactively_target_and_args_in_state(
-                VariableView::canonical(CanonicalAccess::TEST, obarray),
-                &mut Vec::new(),
-                &mut buffers,
-                &custom,
-                &[],
-                &mut plan,
-            )
-        })
-    }
-    .expect("resolve prompting lambda");
-    assert!(resolved.is_none());
-}
-
-#[test]
-fn call_interactively_state_resolution_handles_simple_string_codes_without_eval() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::new_context();
-    unsafe {
-        ev.obarray_view_mut().with_legacy_value_write(|obarray| {
-            obarray.set_symbol_value("current-prefix-arg", Value::list(vec![Value::fixnum(4)]));
-        });
-    }
-    let current = ev.edit.buffers.current_buffer_id().expect("current buffer");
-    let _ = ev.edit.buffers.replace_buffer_contents(current, "abcd");
-    let _ = ev
-        .edit
-        .buffers
-        .goto_buffer_emacs_byte_pos(current, crate::buffer::EmacsBytePos::new(2));
-    let _ = ev
-        .edit
-        .buffers
-        .set_buffer_mark_emacs_byte_pos(current, crate::buffer::EmacsBytePos::new(1));
-
-    let event = ev
-        .eval_str("(list 'mouse-1 (list (list (selected-window) (point) '(0 . 0) 0)))")
-        .expect("eval event");
-    let lambda = ev
-        .eval_str(
-            "(lambda (raw num pt mk beg end evt up ignored)
-           (interactive \"P\np\nd\nm\nr\ne\nU\ni\")
-           (list raw num pt mk beg end evt up ignored))",
-        )
-        .expect("eval lambda");
-    let mut plan = plan_call_interactively_for_test(
-        &mut ev,
-        &[lambda, Value::NIL, Value::vector(vec![event])],
-    )
-    .expect("plan simple string-code lambda");
-    let (_, args) = resolve_call_interactively_target_and_args_in_vm_runtime(&mut ev, &mut plan)
-        .expect("resolve simple string-code args")
-        .expect("shared-state simple string-code path");
-    assert_eq!(
-        args,
-        vec![
-            Value::list(vec![Value::fixnum(4)]),
-            Value::fixnum(4),
-            Value::fixnum(3),
-            Value::fixnum(2),
-            Value::fixnum(2),
-            Value::fixnum(3),
-            event,
-            Value::NIL,
-            Value::NIL,
-        ]
-    );
-}
-
-#[test]
-fn call_interactively_state_resolution_defers_shift_selection_without_effects() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::new_context();
-    let current = ev.edit.buffers.current_buffer_id().expect("current buffer");
-    let _ = ev.edit.buffers.replace_buffer_contents(current, "abcd");
-    let _ = ev
-        .edit
-        .buffers
-        .goto_buffer_emacs_byte_pos(current, crate::buffer::EmacsBytePos::new(2));
-    unsafe {
-        ev.obarray_view_mut().with_legacy_value_write(|obarray| {
-            obarray.set_symbol_value("this-command-keys-shift-translated", Value::T);
-        });
-    }
-    unsafe {
-        ev.obarray_view_mut().with_legacy_value_write(|obarray| {
-            obarray.set_symbol_value("shift-select-mode", Value::T)
-        });
-    }
-
-    let lambda = ev
-        .eval_str("(lambda (pt) (interactive \"^d\") pt)")
-        .expect("eval lambda");
-    let mut plan =
-        plan_call_interactively_for_test(&mut ev, &[lambda]).expect("plan shift-selection lambda");
-    let resolution = unsafe {
-        // SAFETY: this split-state resolver handles only native string-code/
-        // no-argument cases; Lisp/prompting cases are deferred. Its writes are
-        // buffer/runtime Values, not function or canonical descriptor metadata.
-        // No collection, replacement or manager/interior borrow can escape.
-        let custom = crate::emacs_core::custom::CustomManager::new();
-        let (mut buffers, mut obarray_view) = ev.buffer_view_and_obarray_view_mut();
-        obarray_view.with_legacy_value_write(|obarray| {
-            resolve_call_interactively_target_and_args_in_state(
-                VariableView::canonical(CanonicalAccess::TEST, obarray),
-                &mut Vec::new(),
-                &mut buffers,
-                &custom,
-                &[],
-                &mut plan,
-            )
-        })
-    }
-    .expect("resolve shift-selection args");
-    assert!(resolution.is_none());
-
-    let buf = ev.edit.buffers.current_buffer().expect("current buffer");
-    assert_eq!(buf.mark_emacs_byte_pos().map(|pos| pos.get()), None);
-    assert_eq!(buf.get_buffer_local("mark-active"), Some(Value::NIL));
-}
-
-#[test]
-fn call_interactively_state_resolution_handles_optional_coding_without_prefix() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::new_context();
-    let lambda = ev
-        .eval_str("(lambda (coding) (interactive \"ZCoding: \") coding)")
-        .expect("eval lambda");
-    let mut plan =
-        plan_call_interactively_for_test(&mut ev, &[lambda]).expect("plan optional coding lambda");
-    let (_, args) = resolve_call_interactively_target_and_args_in_vm_runtime(&mut ev, &mut plan)
-        .expect("resolve optional coding args")
-        .expect("shared-state optional coding path");
-    assert_eq!(args, vec![Value::NIL]);
-}
-
-#[test]
-fn interactive_lambda_r_capital_spec_uses_use_region_p_semantics() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::new_context();
-    let current = ev.edit.buffers.current_buffer_id().expect("current buffer");
-    let _ = ev.edit.buffers.replace_buffer_contents(current, "abcd");
-    let _ = ev
-        .edit
-        .buffers
-        .goto_buffer_emacs_byte_pos(current, crate::buffer::EmacsBytePos::new(2));
-    let _ = ev
-        .edit
-        .buffers
-        .set_buffer_mark_emacs_byte_pos(current, crate::buffer::EmacsBytePos::new(1));
-
-    let mut context = InteractiveInvocationContext::default();
-    let _ = ev.eval_str("(fset 'use-region-p (lambda () nil))");
-    let region_spec = crate::heap_types::LispString::from_utf8("R");
-    let args = interactive_args_from_string_code(
-        &mut ev,
-        &region_spec,
-        CommandInvocationKind::CallInteractively,
-        &mut context,
-    )
-    .expect("resolve inactive R")
-    .expect("R should produce args");
-    assert_eq!(args, vec![Value::NIL, Value::NIL]);
-
-    let _ = ev.eval_str("(fset 'use-region-p (lambda () t))");
-    let args = interactive_args_from_string_code(
-        &mut ev,
-        &region_spec,
-        CommandInvocationKind::CallInteractively,
-        &mut context,
-    )
-    .expect("resolve active R")
-    .expect("R should produce args");
-    assert_eq!(args, vec![Value::fixnum(2), Value::fixnum(3)]);
 }
 
 // -------------------------------------------------------------------
@@ -3314,7 +3005,7 @@ fn call_interactively_builtin_delete_char_uses_default_prefix_arg() {
 fn call_interactively_rejects_non_vector_keys_argument() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_call_interactively(
+    let result = call_interactively(
         &mut ev,
         &vec![Value::symbol("ignore"), Value::NIL, Value::string("b")],
     )
@@ -3335,7 +3026,7 @@ fn call_interactively_accepts_vector_keys_argument() {
     let command = ev
         .eval_str("'(lambda () (interactive) nil)")
         .expect("quoted lambda command");
-    let result = builtin_call_interactively(
+    let result = call_interactively(
         &mut ev,
         &vec![command, Value::NIL, Value::vector(vec![Value::fixnum(98)])],
     )
@@ -3350,7 +3041,7 @@ fn call_interactively_does_not_record_keys_argument_in_recent_history() {
     let command = ev
         .eval_str("'(lambda () (interactive) nil)")
         .expect("quoted lambda command");
-    let result = builtin_call_interactively(
+    let result = call_interactively(
         &mut ev,
         &vec![command, Value::NIL, Value::vector(vec![Value::fixnum(98)])],
     )
@@ -3371,7 +3062,7 @@ fn call_interactively_keys_vector_keeps_this_command_keys_empty_in_batch() {
                   (list (this-command-keys) (this-command-keys-vector))))",
     );
 
-    let result = builtin_call_interactively(
+    let result = call_interactively(
         &mut ev,
         &vec![
             Value::symbol("neo-rk-loop-probe"),
@@ -3390,9 +3081,8 @@ fn call_interactively_rejects_list_keys_argument_without_recording_recent_histor
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let keys = Value::list(vec![Value::fixnum(97), Value::fixnum(98)]);
-    let result =
-        builtin_call_interactively(&mut ev, &vec![Value::symbol("ignore"), Value::NIL, keys])
-            .expect_err("call-interactively should reject list keys argument");
+    let result = call_interactively(&mut ev, &vec![Value::symbol("ignore"), Value::NIL, keys])
+        .expect_err("call-interactively should reject list keys argument");
     match result.into_kind() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "wrong-type-argument");
@@ -3407,7 +3097,7 @@ fn call_interactively_rejects_list_keys_argument_without_recording_recent_histor
 fn call_interactively_rejects_too_many_arguments() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_call_interactively(
+    let result = call_interactively(
         &mut ev,
         &vec![Value::symbol("ignore"), Value::NIL, Value::NIL, Value::NIL],
     )
@@ -4771,7 +4461,7 @@ fn interactive_at_prefix_selects_mouse_window_from_explicit_command_keys() {
                     (w2 ((lambda (old size side normal) (set-window-new-pixel old (- (if (memq side '(t left right)) (window-pixel-width old) (window-pixel-height old)) size)) (split-window-internal old size side normal)) w1 (/ (window-pixel-width w1) 2) 'right nil))
                     (b1 (get-buffer-create "iat-prefix-b1"))
                     (b2 (get-buffer-create "iat-prefix-b2"))
-                    (evt (list 'mouse-1 (list (list w2 2 '(0 . 0) 0)))))
+                    (evt (list 'mouse-1 (list w2 2 '(0 . 0) 0))))
                (set-window-buffer w1 b1)
                (set-window-buffer w2 b2)
                (select-window w1)
@@ -4796,7 +4486,7 @@ fn interactive_at_prefix_selects_mouse_window_from_explicit_command_keys() {
                     (w2 ((lambda (old size side normal) (set-window-new-pixel old (- (if (memq side '(t left right)) (window-pixel-width old) (window-pixel-height old)) size)) (split-window-internal old size side normal)) w1 (/ (window-pixel-width w1) 2) 'right nil))
                     (b1 (get-buffer-create "iat-prefix-ce-b1"))
                     (b2 (get-buffer-create "iat-prefix-ce-b2"))
-                    (evt (list 'mouse-1 (list (list w2 2 '(0 . 0) 0)))))
+                    (evt (list 'mouse-1 (list w2 2 '(0 . 0) 0))))
                (set-window-buffer w1 b1)
                (set-window-buffer w2 b2)
                (select-window w1)
@@ -4925,7 +4615,7 @@ fn interactive_lambda_e_spec_prefers_existing_command_keys_context() {
 fn call_interactively_non_command_signals_commandp_error() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
-    let result = builtin_call_interactively(&mut ev, &vec![Value::symbol("car")])
+    let result = call_interactively(&mut ev, &vec![Value::symbol("car")])
         .expect_err("call-interactively should reject non-command symbols");
     match result.into_kind() {
         FlowKind::Signal(sig) => {
@@ -4950,9 +4640,8 @@ fn call_interactively_propagates_noninteractive_autoload_failure_before_commandp
     )
     .expect("install non-interactive autoload");
 
-    let result =
-        builtin_call_interactively(&mut ev, &vec![Value::symbol("neovm-ci-missing-plain")])
-            .expect_err("call-interactively should propagate the autoload failure");
+    let result = call_interactively(&mut ev, &vec![Value::symbol("neovm-ci-missing-plain")])
+        .expect_err("call-interactively should propagate the autoload failure");
     match result.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "file-missing"),
         other => panic!("unexpected flow: {other:?}"),
@@ -4963,7 +4652,7 @@ fn call_interactively_propagates_noninteractive_autoload_failure_before_commandp
 fn call_interactively_eval_expression_reads_stdin_in_batch() {
     crate::test_utils::init_test_tracing();
     let mut ev = gnu_simple_eval_expression_eval();
-    let result = builtin_call_interactively(&mut ev, &vec![Value::symbol("eval-expression")])
+    let result = call_interactively(&mut ev, &vec![Value::symbol("eval-expression")])
         .expect_err("call-interactively eval-expression should signal end-of-file in batch");
     match result.into_kind() {
         FlowKind::Signal(sig) => {
@@ -5057,7 +4746,7 @@ fn call_interactively_eval_expression_executes_read_expression_result() {
         "#,
     );
 
-    let result = builtin_call_interactively(&mut ev, &vec![Value::symbol("eval-expression")])
+    let result = call_interactively(&mut ev, &vec![Value::symbol("eval-expression")])
         .expect("call-interactively eval-expression should succeed");
     let rendered = crate::emacs_core::print::print_value(&result);
     let current_message = ev
@@ -7156,53 +6845,6 @@ fn command_history_applies_interactive_args_and_trims_trailing_optional_nils() {
     );
 }
 
-/// The `history_forms` slice length is a letter's argument count, so the table
-/// must agree with the arguments the spec walk actually pushes.  Checked here
-/// for every letter that reads no input, which covers both letters GNU gives a
-/// two-argument entry.
-#[test]
-fn every_letter_reports_one_history_form_per_argument_it_pushes() {
-    crate::test_utils::init_test_tracing();
-    for letter in InteractiveControlLetter::iter() {
-        let forms = letter.history_forms().len();
-        let expected = match letter {
-            InteractiveControlLetter::Region | InteractiveControlLetter::ActiveRegion => 2,
-            _ => 1,
-        };
-        assert_eq!(
-            forms,
-            expected,
-            "history_forms arity for spec letter {}",
-            letter.letter()
-        );
-    }
-
-    // The letters that resolve without reading input, walked for real.
-    let result = bootstrap_eval_one(
-        r#"(with-temp-buffer
-             (defun p9-arity (&rest args) (interactive "d\nm\nr\nR\ni\nP\np\nU") (length args))
-             (insert "hello world")
-             (set-mark 3)
-             (goto-char 8)
-             (call-interactively 'p9-arity t))"#,
-    );
-    let walked: usize = result
-        .strip_prefix("OK ")
-        .expect("spec walk should succeed")
-        .parse()
-        .expect("argument count");
-    let tabled: usize = "dmrRiPpU"
-        .chars()
-        .map(|letter| {
-            InteractiveControlLetter::from_char(letter)
-                .expect("known spec letter")
-                .history_forms()
-                .len()
-        })
-        .sum();
-    assert_eq!(walked, tabled, "spec walk arity vs history_forms arity");
-}
-
 /// GNU `internal_self_insert' (src/cmds.c:484-492) fills the line a
 /// self-inserted newline just terminated: point steps back over the newline so
 /// `internal-auto-fill' sees the finished line's column, and steps forward
@@ -7435,53 +7077,6 @@ fn invalid_control_letter_error_follows_text_quoting_style_like_gnu() {
             " \"Invalid control letter \u{2018}`\u{2019} (#o140, #x0060) in interactive calling string\"",
             " \"Invalid control letter `\u{1}' (#o001, #x0001) in interactive calling string\")"
         )
-    );
-}
-
-/// GNU `Fcall_interactively` (src/callint.c) reads a `c` argument with `Fread_char` and the up
-/// event that follows a down event with `Fread_event`, and both call
-/// `barf_if_interaction_inhibited` first, so neither consumes an unread event.
-#[test]
-fn shared_state_interactive_reads_honour_inhibit_interaction() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::new_context();
-    ev.eval_str("(setq inhibit-interaction t unread-command-events (list ?a '(mouse-1)))")
-        .expect("set up input");
-    let expect_inhibited = |result: Result<(), Flow>| match result
-        .expect_err("the read should be inhibited")
-        .into_kind()
-    {
-        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "inhibited-interaction"),
-        other => panic!("expected a signal, got {other:?}"),
-    };
-
-    let lambda = ev
-        .eval_str("(lambda (c) (interactive \"c\") c)")
-        .expect("eval lambda");
-    let mut plan = plan_call_interactively_for_test(&mut ev, &[lambda]).expect("plan c lambda");
-    expect_inhibited(
-        resolve_call_interactively_target_and_args_in_vm_runtime(&mut ev, &mut plan).map(|_| ()),
-    );
-
-    let down = ev
-        .eval_str("[(down-mouse-1)]")
-        .expect("down event sequence");
-    let mut context = InteractiveInvocationContext::default();
-    expect_inhibited(interactive_capture_up_event_in_vm_batch_runtime(
-        &mut ev,
-        &down,
-        &mut context,
-    ));
-
-    // Without a down event there is no read, so no error either.
-    let key = ev.eval_str("[?x]").expect("key sequence");
-    interactive_capture_up_event_in_vm_batch_runtime(&mut ev, &key, &mut context)
-        .expect("no up event to read");
-
-    let unread = ev.eval_str("unread-command-events").expect("unread events");
-    assert_eq!(
-        crate::emacs_core::print::print_value(&unread),
-        "(97 (mouse-1))"
     );
 }
 

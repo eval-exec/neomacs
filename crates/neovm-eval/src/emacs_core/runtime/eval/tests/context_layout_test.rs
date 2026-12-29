@@ -619,8 +619,8 @@ fn every_context_offset_is_mains() {
         ),
         (
             6200,
-            offset_of!(Context, interactive_minibuffer_read_count),
-            "interactive_minibuffer_read_count",
+            offset_of!(Context, num_input_events),
+            "num_input_events",
         ),
         (6208, offset_of!(Context, quit_char), "quit_char"),
         (6216, offset_of!(Context, redisplay_fn), "redisplay_fn"),

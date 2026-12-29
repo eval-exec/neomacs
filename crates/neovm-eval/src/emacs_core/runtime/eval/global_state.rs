@@ -133,8 +133,8 @@ global_state! {
     interactive: InteractiveRegistry,
     /// minibuf.c `minibuf_level`, `Vminibuffer_list`.
     minibuffers: MinibufferManager,
-    /// minibuf.c reads (global with `minibuf_level`).
-    interactive_minibuffer_read_count: u64,
+    /// keyboard.c `num_input_events`.
+    num_input_events: u64,
     /// xdisp.c echo area message.
     current_message: Option<neovm_value::heap_types::LispString>,
     /// xdisp.c `echo_area_buffer[]`.
@@ -296,7 +296,7 @@ impl GlobalState {
             rectangle: RectangleState::new(),
             interactive: InteractiveRegistry::new(),
             minibuffers: MinibufferManager::new(),
-            interactive_minibuffer_read_count: 0,
+            num_input_events: 0,
             current_message: None,
             echo_area_buffers: EchoAreaBuffers::default(),
             minibuffer_selected_window: None,
@@ -396,7 +396,7 @@ impl GlobalState {
             native_menu_bar_dispatch,
             native_tool_bar_dispatch,
             // Non-`Value` scalar / Rust-only fields (no GC roots):
-            interactive_minibuffer_read_count: _,
+            num_input_events: _,
             echo_area_buffers: _,
             minibuffer_selected_window: _,
             active_minibuffer_window: _,

@@ -8,13 +8,14 @@
 
 use crate::buffer::{EmacsBytePos, EmacsByteRange};
 use crate::emacs_core::error::{
-    EvalResult, Flow, FlowKind, FlowResultExt, LispCondition, expect_args, expect_max_args,
-    expect_min_args, signal,
+    EvalResult, Flow, FlowKind, FlowResultExt, LispCondition, expect_args, expect_args_range,
+    expect_max_args, expect_min_args, signal,
 };
 use crate::emacs_core::eval::{Context, VariableView};
-use crate::emacs_core::intern::{intern, resolve_sym};
+use crate::emacs_core::intern::intern;
 use crate::emacs_core::keyboard::CommandLoopHost;
 use crate::emacs_core::minibuffer::MinibufferManagerExt;
+use crate::heap_types::LispString;
 use std::io::Write;
 
 use strum::{EnumString, IntoStaticStr};
@@ -750,17 +751,6 @@ pub(crate) fn finish_read_from_minibuffer_in_eval(
     finish_read_from_minibuffer_in_eval_with_setup(eval, args, |_| Ok(Value::NIL))
 }
 
-pub(crate) fn finish_read_from_minibuffer_in_eval_with_setup(
-    eval: &mut Context,
-    args: &[Value],
-    run_before_setup_hook: impl FnMut(&mut Context) -> EvalResult,
-) -> EvalResult {
-    // There is one production lifecycle implementation for interpreted and
-    // byte-compiled callers.  Keeping the evaluator path as a thin adapter
-    // prevents the two paths from acquiring different early-return holes.
-    finish_read_from_minibuffer_in_vm_runtime_interactive(eval, args, run_before_setup_hook)
-}
-
 pub(crate) fn builtin_read_from_minibuffer_in_runtime(
     runtime: &mut Context,
     args: &[Value],
@@ -1003,38 +993,10 @@ pub(crate) fn completing_read_function_value(eval: &Context) -> Option<Value> {
         .filter(|function| !function.is_nil())
 }
 
-pub(crate) fn finish_read_from_minibuffer_in_vm_runtime(
-    shared: &mut Context,
-    args: &[Value],
-) -> EvalResult {
-    finish_read_from_minibuffer_in_vm_runtime_with_setup(shared, args, |_| Ok(Value::NIL))
-}
-
-/// Same-crate test route for the reader-session setup hook. The production
-/// function stays private. Core's moved tests are in this crate, so this is
-/// not a cross-crate visibility item.
-#[cfg(test)]
-pub(crate) fn finish_read_from_minibuffer_in_vm_runtime_with_setup_for_test(
-    shared: &mut Context,
-    args: &[Value],
-    run_before_setup_hook: impl FnMut(&mut Context) -> EvalResult,
-) -> EvalResult {
-    finish_read_from_minibuffer_in_vm_runtime_with_setup(shared, args, run_before_setup_hook)
-}
-
-fn finish_read_from_minibuffer_in_vm_runtime_with_setup(
-    shared: &mut Context,
-    args: &[Value],
-    run_before_setup_hook: impl FnMut(&mut Context) -> EvalResult,
-) -> EvalResult {
-    if let Some(result) = builtin_read_from_minibuffer_in_runtime(shared, args)? {
-        return Ok(result);
-    }
-
-    finish_read_from_minibuffer_in_vm_runtime_interactive(shared, args, run_before_setup_hook)
-}
-
-fn finish_read_from_minibuffer_in_vm_runtime_interactive(
+/// The one minibuffer read of the command loop, for interpreted and compiled
+/// callers alike.  RUN_BEFORE_SETUP_HOOK runs once the minibuffer is ready,
+/// before `minibuffer-setup-hook`.
+pub(crate) fn finish_read_from_minibuffer_in_eval_with_setup(
     shared: &mut Context,
     args: &[Value],
     mut run_before_setup_hook: impl FnMut(&mut Context) -> EvalResult,
@@ -1402,48 +1364,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         shared.restore_specpdl_roots(roots);
         finished
     });
-    if result.is_ok() {
-        shared.note_interactive_minibuffer_read();
-    }
     result
-}
-
-pub(crate) fn finish_completing_read_in_vm_runtime(
-    shared: &mut Context,
-    args: &[Value],
-) -> EvalResult {
-    if let Some(result) = builtin_completing_read_in_runtime(shared, args)? {
-        return Ok(result);
-    }
-    let minibuffer_args = completing_read_minibuffer_args(
-        shared.variables(),
-        shared.edit.buffers.current_buffer(),
-        args,
-    );
-    let collection = args[1];
-    let predicate = args.get(2).copied().unwrap_or(Value::NIL);
-    let require_match = args.get(3).copied().unwrap_or(Value::NIL);
-    let original_buffer = shared
-        .edit
-        .buffers
-        .current_buffer_id()
-        .map(Value::make_buffer)
-        .unwrap_or(Value::NIL);
-    let completion_ignore_case = shared
-        .eval_symbol("completion-ignore-case")
-        .unwrap_or(Value::NIL);
-
-    finish_read_from_minibuffer_in_vm_runtime_with_setup(shared, &minibuffer_args, move |shared| {
-        install_completing_read_minibuffer_locals(
-            shared,
-            collection,
-            predicate,
-            require_match,
-            original_buffer,
-            completion_ignore_case,
-        );
-        Ok(Value::NIL)
-    })
 }
 
 /// Map the `REQUIRE-MATCH` argument of `completing-read` to the value
@@ -1667,93 +1588,64 @@ fn yes_or_no_p_should_use_dialog(runtime: &impl KeyboardInputRuntime) -> bool {
         || (from_tty_menu.is_truthy() && from_tty_menu.as_bare_symbol_name() != Some("unbound"))
 }
 
-/// `(read-coding-system PROMPT &optional DEFAULT-CODING-SYSTEM)`
-///
-/// Faithful port of GNU's `Fread_coding_system` (src/coding.c): binds
-/// `completion-ignore-case' to t and delegates to `completing-read', then
-/// interns the (non-empty) result.  In batch mode `completing-read' writes the
-/// prompt to stdout and signals `end-of-file' on empty stdin, matching GNU.
+/// `(completing-read PROMPT coding-system-alist nil t nil
+/// coding-system-history DEFAULT nil)`: the read that both coding-system
+/// readers share.
+fn complete_coding_system_name(eval: &mut Context, prompt: Value, default: Value) -> EvalResult {
+    let collection = eval.visible_variable_value_or_nil("coding-system-alist");
+    let name = builtin_completing_read(
+        eval,
+        &[
+            prompt,
+            collection,
+            Value::NIL,
+            Value::T,
+            Value::NIL,
+            Value::symbol("coding-system-history"),
+            default,
+            Value::NIL,
+        ],
+    )?;
+    // GNU takes the answer's length without a check of its type.
+    expect_lisp_string(&name)?;
+    Ok(name)
+}
+
+fn is_empty_name(name: Value) -> bool {
+    name.as_lisp_string().is_some_and(LispString::is_empty)
+}
+
+/// `(read-coding-system PROMPT &optional DEFAULT-CODING-SYSTEM)`, GNU
+/// `Fread_coding_system` (src/coding.c:8629-8654).
 pub(crate) fn builtin_read_coding_system(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_min_args("read-coding-system", &args, 1)?;
-    expect_max_args("read-coding-system", &args, 2)?;
-    if !args[0].is_string() {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
-        ));
-    }
-    read_coding_system_via_completing_read(eval, &args, false)
-}
-
-/// `(read-non-nil-coding-system PROMPT)`
-///
-/// Like `read-coding-system' but rejects null input.  GNU loops in Lisp until a
-/// non-empty coding system is read; in batch mode the underlying
-/// `completing-read' signals `end-of-file' before any such check.
-pub(crate) fn builtin_read_non_nil_coding_system(eval: &mut Context, args: &[Value]) -> EvalResult {
-    if args.len() != 1 {
-        return Err(signal(
-            LispCondition::WrongNumberOfArguments,
-            vec![
-                Value::symbol("read-non-nil-coding-system"),
-                Value::fixnum(args.len() as i64),
-            ],
-        ));
-    }
-    if !args[0].is_string() {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("stringp"), args[0]],
-        ));
-    }
-    read_coding_system_via_completing_read(eval, &args, true)
-}
-
-/// Shared body for `read-coding-system` / `read-non-nil-coding-system`.
-fn read_coding_system_via_completing_read(
-    eval: &mut Context,
-    args: &[Value],
-    require_match: bool,
-) -> EvalResult {
-    let symbol_mode = eval.symbol_mode();
-    // GNU passes the symbol-name string of a symbolic DEFAULT-CODING-SYSTEM.
-    let default = match args.get(1).copied() {
-        Some(value) if value.is_symbol(symbol_mode) && !value.is_nil() => Value::string(
-            resolve_sym(value.as_symbol_id(symbol_mode).expect("checked symbol")),
-        ),
-        Some(value) => value,
-        None => Value::NIL,
+    expect_args_range("read-coding-system", args, 1, 2)?;
+    let default = args.get(1).copied().unwrap_or(Value::NIL);
+    // A symbol stands for its name, and nil is a symbol here too.
+    let default = if default.is_symbol(eval.symbol_mode()) {
+        neovm_eval::emacs_core::builtins::misc_pure::builtin_symbol_name_1(eval, default)?
+    } else {
+        default
     };
-    let collection = eval
-        .eval_symbol("coding-system-alist")
-        .unwrap_or(Value::NIL);
-    // GNU's `Fread_coding_system` always passes REQUIRE-MATCH = t.
-    let _ = require_match;
-    let completing_args = vec![
-        args[0],
-        collection,
-        Value::NIL,
-        Value::T,
-        Value::NIL,
-        Value::symbol("coding-system-history"),
-        default,
-    ];
-    // GNU `specbind`s `completion-ignore-case` to t around the call; use the
-    // specpdl so the binding is unwound even when `completing-read' signals
-    // (e.g. end-of-file on empty stdin in batch mode).
     let count = eval.specpdl().len();
     eval.try_specbind_or_unwind_to(count, intern("completion-ignore-case"), Value::T)?;
-    let val = builtin_completing_read(eval, &completing_args);
-    let val = eval.unbind_to_with_result(count, val)?;
-    let Some(name) = eval.lisp_string(val) else {
-        return Ok(Value::NIL);
-    };
-    if name.schars() == 0 {
+    let name = complete_coding_system_name(eval, args[0], default);
+    let name = eval.unbind_to_with_result(count, name)?;
+    if is_empty_name(name) {
         return Ok(Value::NIL);
     }
-    Ok(Value::from_sym_id(intern(
-        (crate::emacs_core::emacs_char::to_utf8_lossy(name.as_bytes())).as_ref(),
-    )))
+    neovm_eval::emacs_core::builtins::symbols::builtin_intern_slice(eval, &[name])
+}
+
+/// `(read-non-nil-coding-system PROMPT)`, GNU `Fread_non_nil_coding_system`
+/// (src/coding.c:8613-8627): ask until the answer is not empty.
+pub(crate) fn builtin_read_non_nil_coding_system(eval: &mut Context, args: &[Value]) -> EvalResult {
+    expect_args("read-non-nil-coding-system", args, 1)?;
+    loop {
+        let name = complete_coding_system_name(eval, args[0], Value::NIL)?;
+        if !is_empty_name(name) {
+            return neovm_eval::emacs_core::builtins::symbols::builtin_intern_slice(eval, &[name]);
+        }
+    }
 }
 
 #[cfg(test)]

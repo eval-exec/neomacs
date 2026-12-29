@@ -2580,7 +2580,7 @@ impl Context {
             interactive: world.global.interactive,
             treesit: world.treesit,
             minibuffers: world.global.minibuffers,
-            interactive_minibuffer_read_count: world.global.interactive_minibuffer_read_count,
+            num_input_events: world.global.num_input_events,
             current_message: world.global.current_message,
             echo_area_buffers: world.global.echo_area_buffers,
             echo_area_resize_exact_pending: false,

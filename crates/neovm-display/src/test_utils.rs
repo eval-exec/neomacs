@@ -536,7 +536,6 @@ mod unit_runtime {
 
     use neovm_eval::emacs_core::eval::Context;
     use neovm_eval::emacs_core::eval::buffer_kill::BufferKillHooks;
-    use neovm_eval::emacs_core::eval::call_interactively::CallInteractivelyHooks;
     use neovm_eval::emacs_core::eval::case_tables::CaseTableHooks;
     use neovm_eval::emacs_core::eval::hooks_proof::{
         DisplayServiceHooks, EvalHookSet, EvalHooksInstalled, FileNotifyHostQueries,
@@ -1629,9 +1628,6 @@ mod unit_runtime {
         display_unit_terminate_with_abort,
     );
 
-    static CALL_INTERACTIVELY: CallInteractivelyHooks =
-        CallInteractivelyHooks::new(s::call_interactively_resolve);
-
     static CASE_TABLES: CaseTableHooks = CaseTableHooks::new(
         // The real adapter, exactly as eval's unit table installs it; the
         // refusal stand-ins are gone (they were never a product behaviour).
@@ -1739,7 +1735,6 @@ mod unit_runtime {
                 &LIFECYCLE,
                 &PROCESS,
                 &INPUT,
-                &CALL_INTERACTIVELY,
                 &CASE_TABLES,
                 &BUFFER_KILL,
                 &AUTO_SAVE,
