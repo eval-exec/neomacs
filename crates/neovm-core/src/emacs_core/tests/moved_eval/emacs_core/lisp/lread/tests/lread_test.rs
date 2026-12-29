@@ -1128,8 +1128,10 @@ fn read_event_echoes_invoking_keys_and_new_event_after_gnu_delay() {
     ev.assign("noninteractive", Value::NIL);
     ev.assign("echo-keystrokes", Value::make_float(0.005));
     ev.assign("echo-keystrokes-help", Value::T);
-    ev.assign("help-char", Value::fixnum(8));
-    ev.assign("help-event-list", Value::list(vec![Value::symbol("help")]));
+    ev.eval_str(
+        "(fset 'help--append-keystrokes-help (lambda (str) (concat str \" (C-h for help)\")))",
+    )
+    .expect("a hint");
     ev.set_read_command_keys(vec![Value::fixnum(17)]); // C-q
 
     const DECORATED: &str = "C-q- (C-h for help)";

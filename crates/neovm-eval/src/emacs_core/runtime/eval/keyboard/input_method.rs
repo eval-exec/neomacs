@@ -1,6 +1,6 @@
 //! Ownership of the outer key reader while Lisp runs an input method.
 
-use super::{KBoard, KeyEchoState, SuspendedKeyReaderState};
+use super::{KBoard, KeyEchoContinuation, KeyEchoState, SuspendedKeyReaderState};
 use crate::emacs_core::eval::Context;
 use neovm_value::{error::EvalResult, value::Value};
 
@@ -19,6 +19,7 @@ struct InputMethodKeyboardSnapshot {
     command_keys: Vec<Value>,
     raw_command_keys: Vec<Value>,
     echo: KeyEchoState,
+    echo_continuation: KeyEchoContinuation,
 }
 
 impl InputMethodKeyboardSnapshot {
@@ -27,6 +28,7 @@ impl InputMethodKeyboardSnapshot {
             command_keys: std::mem::take(&mut keyboard.command_keys),
             raw_command_keys: std::mem::take(&mut keyboard.raw_command_keys),
             echo: std::mem::take(&mut keyboard.key_echo_state),
+            echo_continuation: std::mem::take(&mut keyboard.key_echo_continuation),
         }
     }
 
@@ -41,6 +43,7 @@ impl InputMethodKeyboardSnapshot {
         keyboard.command_keys = self.command_keys;
         keyboard.raw_command_keys = self.raw_command_keys;
         keyboard.key_echo_state = self.echo;
+        keyboard.key_echo_continuation = self.echo_continuation;
     }
 }
 

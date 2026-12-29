@@ -12078,6 +12078,47 @@ fn inactive_echo_area_owns_cursor_at_message_end_when_requested() {
     assert_eq!(cursor.col, "prompt".len() as u16);
 }
 
+/// GNU `tty_set_cursor` follows `cursor-in-echo-area` also while the echo area
+/// is empty. A window system frame needs a message.
+#[test]
+fn an_empty_echo_area_takes_the_cursor_on_a_terminal_only() {
+    for on_terminal in [true, false] {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let root = eval
+            .buffer_manager()
+            .current_buffer()
+            .expect("current buffer")
+            .id();
+        let frame_id =
+            eval.frame_manager_mut()
+                .create_frame("layout-empty-echo-cursor", 320, 120, root);
+        if on_terminal {
+            let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+            frame.set_window_system(None);
+        } else {
+            realize_test_gui_frame(&mut eval, frame_id);
+        }
+        let frame = eval.frame_manager().get(frame_id).expect("frame");
+        let (selected, minibuffer) = (
+            frame.selected_window,
+            frame.minibuffer_window.expect("a mini-window"),
+        );
+        eval.store_variable_by_name("cursor-in-echo-area", Value::T);
+
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        let state = engine
+            .last_frame_display_state
+            .as_ref()
+            .expect("display state");
+        let cursor = state.phys_cursor.as_ref().expect("active cursor");
+        let owner = if on_terminal { minibuffer } else { selected };
+        assert_eq!(cursor.window_id.get(), owner.0 as i64, "{on_terminal}");
+        assert_eq!((cursor.row, cursor.col), (0, 0));
+    }
+}
+
 #[test]
 fn inactive_echo_area_grows_to_contain_tall_display_image() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();

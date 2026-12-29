@@ -1604,8 +1604,8 @@ impl Context {
         self.current_message.is_some()
     }
 
-    /// Whether redisplay should move the active cursor into an inactive echo
-    /// area while displaying the current message.
+    /// Whether Lisp asks redisplay to move the active cursor into an inactive
+    /// echo area. Whether that also takes a message depends on the frame.
     ///
     /// GNU's `get_window_cursor_type` reads the dynamically visible value of
     /// `cursor-in-echo-area`; exposing the semantic request here keeps layout
@@ -1613,8 +1613,7 @@ impl Context {
     /// An active minibuffer already owns the live selected-window cursor and
     /// therefore is not an inactive echo-area redirection.
     pub fn inactive_echo_area_cursor_requested(&self) -> bool {
-        self.current_message.is_some()
-            && !self.minibuffer_is_active()
+        !self.minibuffer_is_active()
             && self
                 .visible_variable_value_or_nil("cursor-in-echo-area")
                 .is_truthy()

@@ -290,5 +290,7 @@ mod issue_963_overlay_string_posn_tui_oracle;
 
 #[path = "command_error_log_oracle.rs"]
 mod command_error_log_oracle;
+#[path = "prefix_echo_oracle.rs"]
+mod prefix_echo_oracle;
 #[path = "terminal_bell_oracle.rs"]
 mod terminal_bell_oracle;
