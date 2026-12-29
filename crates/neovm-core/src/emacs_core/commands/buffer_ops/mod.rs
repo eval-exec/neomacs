@@ -31,13 +31,23 @@ pub(crate) fn builtin_replace_region_contents(
     args: &[Value],
 ) -> EvalResult {
     expect_args_range("replace-region-contents", &args, 3, 6)?;
-    let current_id = eval
-        .edit
-        .buffers
-        .current_buffer_id()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    // GNU `Freplace_region_contents` (`src/editfns.c:1979`): validate BEG and
+    // END against the current buffer's accessible region `[BEGV, ZV]` before
+    // invoking a function SOURCE or short-circuiting empty ranges.
+    let (current_id, validated_range) =
+        crate::emacs_core::editfns::normalize_current_buffer_region_bounds_in_manager(
+            &eval.edit.buffers,
+            &args[0],
+            &args[1],
+        )?;
     let start = expect_integer_or_marker_in_buffers(&eval.edit.buffers, &args[0])?;
     let end = expect_integer_or_marker_in_buffers(&eval.edit.buffers, &args[1])?;
+    let (start, end) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let a_empty = validated_range.is_empty();
 
     // GNU editfns.c `Freplace_region_contents`: if SOURCE is a function, call
     // it with no arguments and the current buffer narrowed to BEG..END, and use
@@ -67,8 +77,23 @@ pub(crate) fn builtin_replace_region_contents(
         source = narrow_result?;
     }
 
-    let source_value =
-        replace_region_source_value_in_state(&eval.edit.buffers, &source, current_id)?;
+    let resolved_source = replace_region_source_value_in_state(&eval.edit.buffers, &source)?;
+    let b_empty = resolved_source.is_empty();
+    // GNU `Freplace_region_contents` (`src/editfns.c:2038-2050`):
+    // 1. When both target region and source are empty, return `t` immediately
+    //    (before `buffer-read-only`, same-buffer rejection, and copying).
+    // 2. Reject replacing a non-empty region with a non-empty slice of the
+    //    same buffer before materializing a substring copy.
+    if a_empty && b_empty {
+        return Ok(Value::T);
+    }
+    if !a_empty && !b_empty && resolved_source.is_same_buffer(current_id) {
+        return Err(signal(
+            "error",
+            vec![Value::string("Cannot replace a buffer with itself")],
+        ));
+    }
+    let source_value = resolved_source.materialize(&eval.edit.buffers)?;
     // When SOURCE is a buffer, source_value is a FRESH substring held only
     // in this Rust local while modification hooks run arbitrary Lisp during
     // the replacement below; root it for the rest of the function. Normal

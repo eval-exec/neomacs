@@ -3743,12 +3743,28 @@ fn levenshtein_distance_bytes(a: &[u8], b: &[u8]) -> usize {
 #[doc(hidden)]
 pub fn builtin_subr_native_lambda_list(args: &[Value]) -> EvalResult {
     expect_args("subr-native-lambda-list", &args, 1)?;
-    Ok(Value::NIL)
+    // GNU `Fsubr_native_lambda_list` (`src/data.c:1080-1086`): `CHECK_SUBR`
+    // then return `t` for non-native-compiled subrs.
+    if !args[0].is_subr() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("subrp"), args[0]],
+        ));
+    }
+    Ok(Value::T)
 }
 
 #[doc(hidden)]
 pub fn builtin_subr_type(args: &[Value]) -> EvalResult {
     expect_args("subr-type", &args, 1)?;
+    // GNU `Fsubr_type` (`src/data.c:1094-1099`): `CHECK_SUBR` then return nil
+    // when not native-compiled.
+    if !args[0].is_subr() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("subrp"), args[0]],
+        ));
+    }
     Ok(Value::NIL)
 }
 

@@ -76,10 +76,6 @@ const CATEGORY_DOCSTRING_COUNT: usize = 95;
 const CATEGORY_MIN: i64 = 0x20;
 const CATEGORY_MAX: i64 = 0x7e;
 
-fn is_category_letter(ch: char) -> bool {
-    (CATEGORY_MIN as u8 as char..=CATEGORY_MAX as u8 as char).contains(&ch)
-}
-
 /// GNU's `CHECK_CATEGORY` (category.h): a category must be a fixnum in the
 /// printable ASCII range `0x20..=0x7E`; otherwise signal
 /// `(wrong-type-argument categoryp VALUE)`.
@@ -91,28 +87,6 @@ fn check_category(value: &Value) -> Result<i64, Flow> {
             vec![Value::symbol("categoryp"), *value],
         )),
     }
-}
-
-fn extract_char_opt(value: &Value, _fn_name: &str) -> Result<Option<char>, Flow> {
-    match value.kind() {
-        ValueKind::Fixnum(c) => Ok(neovm_value::emacs_char::character_code_to_rust_char(c)),
-        _ => Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("characterp"), *value],
-        )),
-    }
-}
-
-fn extract_char(value: &Value, fn_name: &str) -> Result<char, Flow> {
-    extract_char_opt(value, fn_name)?.ok_or_else(|| {
-        signal(
-            "error",
-            vec![Value::string(format!(
-                "{}: Invalid character code",
-                fn_name
-            ))],
-        )
-    })
 }
 
 fn extract_char_code(value: &Value, _fn_name: &str) -> Result<i64, Flow> {
@@ -709,27 +683,19 @@ pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: &[Value]) 
     expect_min_args("modify-category-entry", &args, 2)?;
     expect_max_args("modify-category-entry", &args, 4)?;
 
-    let category = extract_char(&args[1], "modify-category-entry")?;
-    if !is_category_letter(category) {
-        return Err(signal(
-            "error",
-            vec![Value::string(format!(
-                "Invalid category character '{}': must be 0x20..0x7E",
-                category
-            ))],
-        ));
-    }
-
-    let table = check_category_table(host, args.get(2).copied())?;
-    if category_docstring_in_table(table, category)?.is_nil() {
-        return Err(signal(
-            "error",
-            vec![Value::string(format!("Undefined category: {}", category))],
-        ));
-    }
-    let reset = args.get(3).is_some_and(|v| v.is_truthy());
-
+    // GNU `Fmodify_category_entry` (`src/category.c:332-347`) validates
+    // CHARACTER (fixnum -> `CHECK_CHARACTER`, else `CHECK_CONS` + car/cdr
+    // `CHECK_CHARACTER`) BEFORE `CHECK_CATEGORY` and `check_category_table`.
     let (start, end) = match args[0].kind() {
+        ValueKind::Fixnum(c) => {
+            if !(0..=neovm_value::emacs_char::MAX_CHAR as i64).contains(&c) {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("characterp"), args[0]],
+                ));
+            }
+            (c, c)
+        }
         ValueKind::Cons => {
             let car = args[0].cons_car();
             let cdr = args[0].cons_cdr();
@@ -739,10 +705,22 @@ pub fn builtin_modify_category_entry<H: TextHost>(host: &mut H, args: &[Value]) 
             )
         }
         _ => {
-            let ch = extract_char_code(&args[0], "modify-category-entry")?;
-            (ch, ch)
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("consp"), args[0]],
+            ));
         }
     };
+
+    let category = char::from_u32(check_category(&args[1])? as u32).expect("ASCII category code");
+    let table = check_category_table(host, args.get(2).copied())?;
+    if category_docstring_in_table(table, category)?.is_nil() {
+        return Err(signal(
+            "error",
+            vec![Value::string(format!("Undefined category: {}", category))],
+        ));
+    }
+    let reset = args.get(3).is_some_and(|v| v.is_truthy());
 
     if start > end {
         return Ok(Value::NIL);
@@ -816,7 +794,8 @@ pub fn builtin_category_docstring<H: TextHost>(host: &mut H, args: &[Value]) -> 
     expect_min_args("category-docstring", &args, 1)?;
     expect_max_args("category-docstring", &args, 2)?;
 
-    let category = extract_char(&args[0], "category-docstring")?;
+    // GNU `Fcategory_docstring` (`src/category.c:132`): `CHECK_CATEGORY`.
+    let category = char::from_u32(check_category(&args[0])? as u32).expect("ASCII category code");
     let table = check_category_table(host, args.get(1).copied())?;
     category_docstring_in_table(table, category)
 }

@@ -81,7 +81,7 @@ impl CclRegistry {
             programs: HashMap::new(),
             code_conversion_maps: HashMap::new(),
             translation_hashes: Vec::new(),
-            next_program_id: 1,
+            next_program_id: 0,
             next_code_conversion_map_id: 0,
         }
     }
@@ -1427,6 +1427,14 @@ pub(crate) fn builtin_ccl_execute_impl(args: &[Value]) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_ccl_execute_impl_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("ccl-execute", &args, 2)?;
+    // GNU `Fccl_execute` (`src/ccl.c:2071-2074`) validates CCL-PROGRAM via
+    // `setup_ccl_program` BEFORE checking `CHECK_VECTOR (reg)`.
+    let Some(program) = resolve_ccl_program_designator(&args[0], mode) else {
+        return Err(signal("error", vec![Value::string("Invalid CCL program")]));
+    };
+    if !is_valid_ccl_program(&program, mode) {
+        return Err(signal("error", vec![Value::string("Invalid CCL program")]));
+    }
     if !args[1].is_vector() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
@@ -1443,13 +1451,6 @@ pub fn builtin_ccl_execute_impl_with_symbols(args: &[Value], mode: SymbolMode) -
             "error",
             vec![Value::string("Length of vector REGISTERS is not 8")],
         ));
-    }
-
-    let Some(program) = resolve_ccl_program_designator(&args[0], mode) else {
-        return Err(signal("error", vec![Value::string("Invalid CCL program")]));
-    };
-    if !is_valid_ccl_program(&program, mode) {
-        return Err(signal("error", vec![Value::string("Invalid CCL program")]));
     }
 
     let status = args[1]

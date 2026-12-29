@@ -60,7 +60,7 @@ mod tests {
         let parked = current();
         assert!(!same(&original, &parked));
         assert_eq!(parked.heap_identity(), 0);
-        assert_eq!(parked.borrow().next_program_id, 1);
+        assert_eq!(parked.borrow().next_program_id, 0);
         assert_eq!(original.borrow().next_program_id, 99);
         restore_ccl_registry(receipt).expect("matched original slot restore");
         assert!(same(&original, &current()));

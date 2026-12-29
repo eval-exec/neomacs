@@ -717,13 +717,15 @@ pub(crate) fn plan_defalias_in_obarray(
     // Unwrap symbol-with-pos transparently via symbol_id, which handles
     // bare symbols, nil, t, and symbol-with-pos objects.
     let symbol = super::symbols::expect_symbol_id(&args[0], mode)?;
-    if symbol == intern("nil") {
+    let definition = args[1];
+    // GNU `Ffset` (called by `Fdefalias`, `src/data.c:1017`) only rejects
+    // setting `nil`'s function slot to a non-nil definition.
+    if symbol == intern("nil") && !definition.is_nil() {
         return Err(signal(
             LispCondition::SettingConstant,
             vec![Value::symbol("nil")],
         ));
     }
-    let definition = args[1];
     if super::symbols::would_create_function_alias_cycle_in_obarray(
         obarray,
         symbol,

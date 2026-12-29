@@ -4619,8 +4619,9 @@ pub fn builtin_encode_char_in_state<H: TextHost>(eval: &mut H, args: &[Value]) -
 
 fn builtin_encode_char_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("encode-char", &args, 2)?;
-    let ch = encode_char_input(&args[0])?;
+    // GNU `Fencode_char` (`src/charset.c:1866-1867`) validates CHARSET before CH.
     let name = require_known_charset(&args[1], mode)?;
+    let ch = encode_char_input(&args[0])?;
 
     let encoded = CHARSET_REGISTRY.with(|slot| slot.borrow().encode_char(name, ch));
 
@@ -4632,17 +4633,28 @@ fn builtin_encode_char_with_symbols(args: &[Value], mode: SymbolMode) -> EvalRes
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_unify_charset(args: &[Value]) -> EvalResult {
-    builtin_unify_charset_with_symbols(&args, SymbolMode::Bare)
+    builtin_unify_charset_with_symbols(args, SymbolMode::Bare, &|template, name| {
+        signal("error", vec![Value::string(template.replace("%s", name))])
+    })
 }
 
 #[doc(hidden)]
 pub fn builtin_unify_charset_in_state<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
-    builtin_unify_charset_with_symbols(args, eval.symbol_mode())
+    let mode = eval.symbol_mode();
+    builtin_unify_charset_with_symbols(args, mode, &|template, name| {
+        eval.signal_c_error(neovm_value::errors::CErrorMessage::with_string_arg(
+            template, name,
+        ))
+    })
 }
 
-fn builtin_unify_charset_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
-    expect_min_args("unify-charset", &args, 1)?;
-    expect_max_args("unify-charset", &args, 3)?;
+fn builtin_unify_charset_with_symbols(
+    args: &[Value],
+    mode: SymbolMode,
+    signal_c_error: &dyn Fn(&'static str, &str) -> Flow,
+) -> EvalResult {
+    expect_min_args("unify-charset", args, 1)?;
+    expect_max_args("unify-charset", args, 3)?;
     let name = require_known_charset(&args[0], mode)?;
 
     CHARSET_REGISTRY.with(|slot| {
@@ -4653,6 +4665,18 @@ fn builtin_unify_charset_with_symbols(args: &[Value], mode: SymbolMode) -> EvalR
         if args.get(2).is_some_and(|value| value.is_truthy()) {
             info.unified_p = false;
             return Ok(Value::NIL);
+        }
+
+        // GNU `Funify_charset` (`src/charset.c:1351-1361`) checks whether the
+        // charset is an offset charset with offset >= 0x110000 BEFORE
+        // validating `unify-map`. Pass the charset name as a `%s` argument so
+        // `CErrorMessage` requotes only the template and preserves apostrophes
+        // inside custom charset names verbatim.
+        match info.method {
+            CharsetMethod::Offset(offset) if offset >= 0x110000 => {}
+            _ => {
+                return Err(signal_c_error("Can't unify charset: %s", resolve_sym(name)));
+            }
         }
 
         if let Some(unify_map) = args.get(1).filter(|value| !value.is_nil()) {
@@ -4666,19 +4690,8 @@ fn builtin_unify_charset_with_symbols(args: &[Value], mode: SymbolMode) -> EvalR
             }
         }
 
-        match info.method {
-            CharsetMethod::Offset(offset) if offset >= 0x110000 => {
-                info.unified_p = true;
-                Ok(Value::NIL)
-            }
-            _ => Err(signal(
-                "error",
-                vec![Value::string(format!(
-                    "Can't unify charset: {}",
-                    resolve_sym(name)
-                ))],
-            )),
-        }
+        info.unified_p = true;
+        Ok(Value::NIL)
     })
 }
 
@@ -4714,14 +4727,18 @@ pub fn builtin_charset_after<H: TextHost>(h: &mut H, args: &[Value]) -> EvalResu
         return Ok(Value::NIL);
     }
 
-    let Some(ch) = buf.char_after_emacs_byte_pos(target_byte) else {
+    // Read the raw Emacs character codepoint (u32), not Rust `char`, so
+    // raw-byte characters (`0x3FFF80..=0x3FFFFF`) in multibyte buffers report
+    // `eight-bit` instead of `nil` (matching GNU `Fcharset_after`).
+    let Some(cp) = buf.char_code_after_emacs_byte_pos(target_byte) else {
         return Ok(Value::NIL);
     };
-    let cp = ch as u32;
     // GNU `Fcharset_after` returns `CHAR_CHARSET (ch)`, which canonicalizes
     // every Unicode char to the dimension-3 `unicode` charset and never
     // surfaces the internal `unicode-bmp` subset (see `char_charset_name`).
-    let charset = if (RAW_BYTE_SENTINEL_MIN..=RAW_BYTE_SENTINEL_MAX).contains(&cp) {
+    let charset = if (RAW_BYTE_SENTINEL_MIN..=RAW_BYTE_SENTINEL_MAX).contains(&cp)
+        || neovm_value::emacs_char::char_byte8_p(cp)
+    {
         "eight-bit"
     } else if (UNIBYTE_BYTE_SENTINEL_MIN..=UNIBYTE_BYTE_SENTINEL_MAX).contains(&cp) {
         let byte = cp - UNIBYTE_BYTE_SENTINEL_MIN;

@@ -231,7 +231,7 @@ fn register_ccl_program_accepts_nil_program() {
     let result = builtin_register_ccl_program_impl(&[Value::symbol("foo-nil"), Value::NIL])
         .expect("register-ccl-program should accept nil");
     match result.kind() {
-        ValueKind::Fixnum(id) => assert!(id > 0),
+        ValueKind::Fixnum(id) => assert!(id >= 0),
         other => panic!("expected integer id, got {other:?}"),
     }
     let programp = builtin_ccl_program_p_impl(&[Value::symbol("foo-nil")])
@@ -268,7 +268,7 @@ fn register_ccl_program_accepts_eof_header_within_vector_length() {
         ]),
     ])
     .expect("EOF instruction counter may point to vector length");
-    assert!(result.as_int().is_some_and(|id| id > 0));
+    assert!(result.as_int().is_some_and(|id| id >= 0));
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn register_ccl_program_returns_success_code() {
     .expect("repeat registration should keep id");
     assert_eq!(first, second);
     match first.kind() {
-        ValueKind::Fixnum(id) => assert!(id > 0),
+        ValueKind::Fixnum(id) => assert!(id >= 0),
         other => panic!("expected integer id, got {other:?}"),
     }
 }

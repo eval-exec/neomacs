@@ -514,11 +514,10 @@ pub(crate) fn optimize_char_table(table: &Value, test: OptimizeCharTableTest) ->
 pub fn builtin_char_table_extra_slot(args: &[Value]) -> EvalResult {
     expect_args("char-table-extra-slot", &args, 2)?;
     let table = &args[0];
-    let n = expect_fixnump(&args[1])?;
-
     if !is_char_table(table) {
         return Err(wrong_type("char-table-p", table));
     }
+    let n = expect_fixnump(&args[1])?;
     let obj = table.as_char_table_obj().unwrap();
     if n < 0 || n as usize >= obj.extras.len() {
         return Err(signal(
@@ -534,12 +533,11 @@ pub fn builtin_set_char_table_extra_slot(args: &[Value]) -> EvalResult {
     expect_args("set-char-table-extra-slot", &args, 3)?;
     bump_char_table_write_tick();
     let table = &args[0];
-    let n = expect_fixnump(&args[1])?;
-    let value = &args[2];
-
     if !is_char_table(table) {
         return Err(wrong_type("char-table-p", table));
     }
+    let n = expect_fixnump(&args[1])?;
+    let value = &args[2];
     let extra_len = table.as_char_table_obj().unwrap().extras.len();
     if n < 0 || n as usize >= extra_len {
         return Err(signal(
@@ -591,11 +589,10 @@ pub(crate) fn builtin_get_unicode_property_internal_with_symbols(
 ) -> EvalResult {
     expect_args("get-unicode-property-internal", &args, 2)?;
     let table = args[0];
-    let ch = expect_character(&args[1])?;
-
     if !is_char_table(&table) {
         return Err(wrong_type("char-table-p", &table));
     }
+    let ch = expect_character(&args[1])?;
     if !is_char_code_property_table(&table, mode) {
         return Err(invalid_unicode_property_table());
     }
@@ -705,12 +702,11 @@ pub(crate) fn builtin_put_unicode_property_internal_with_symbols(
 ) -> EvalResult {
     expect_args("put-unicode-property-internal", &args, 3)?;
     let table = args[0];
-    let ch = expect_character(&args[1])?;
-    let value = args[2];
-
     if !is_char_table(&table) {
         return Err(wrong_type("char-table-p", &table));
     }
+    let ch = expect_character(&args[1])?;
+    let value = args[2];
     if !is_char_code_property_table(&table, mode) {
         return Err(invalid_unicode_property_table());
     }
