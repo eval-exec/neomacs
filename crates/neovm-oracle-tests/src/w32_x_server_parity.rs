@@ -49,3 +49,25 @@ fn oracle_w32_x_server_and_nnimap_map_port_parity() {
 fn oracle_w32_x_server_version_matches_host_os_exactly() {
     assert_oracle_parity("(list (x-server-version) (x-server-version 42))");
 }
+
+#[cfg(windows)]
+#[test]
+fn oracle_w32_check_display_info_queries_match_gnu_w32fns() {
+    assert_oracle_parity(
+        r#"(let ((fns '(x-display-grayscale-p
+                        x-display-pixel-width
+                        x-display-pixel-height
+                        x-display-planes
+                        x-display-color-cells
+                        x-display-visual-class
+                        x-display-mm-width
+                        x-display-mm-height)))
+             (mapcar (lambda (fn)
+                       (list fn
+                             (condition-case e (funcall fn) (error (cons 'err e)))
+                             (condition-case e (funcall fn 42) (error (cons 'err e)))
+                             (condition-case e (funcall fn (selected-frame)) (error (cons 'err e)))
+                             (condition-case e (funcall fn (frame-terminal)) (error (cons 'err e)))))
+                     fns))"#,
+    );
+}

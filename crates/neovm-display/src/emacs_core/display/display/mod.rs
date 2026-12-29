@@ -4131,16 +4131,27 @@ mod ns_server {
     }
 }
 
-/// What GNU's W32 build reports about the window server (`src/w32fns.c:6806-6903`).
+/// What GNU's W32 build reports about the window server and display
+/// (`src/w32fns.c:384-417, 6746-6903`, `src/w32term.c:620-641`).
 ///
-/// Unlike X11 (`src/xfns.c`) and NS (`src/nsfns.m`), GNU's `w32fns.c` answers
-/// `x-server-version`, `x-server-vendor`, `x-server-max-request-size`,
-/// `x-display-screens`, `x-display-backing-store`, and `x-display-save-under`
-/// directly without calling `check_x_display_info`, so they succeed in batch,
-/// TUI, and GUI sessions alike (which `lisp/gnus/nnimap.el`'s
-/// `nnimap-map-port` relies on unconditionally on `windows-nt`).
+/// GNU's `w32fns.c` splits its `x-*` display queries into two groups:
+/// 1. Unconditional queries (`x-server-version`, `x-server-vendor`,
+///    `x-server-max-request-size`, `x-display-screens`,
+///    `x-display-backing-store`, `x-display-save-under`) that return directly
+///    without calling `check_x_display_info`.
+/// 2. `check_x_display_info` queries (`x-display-grayscale-p`,
+///    `x-display-pixel-width`, `x-display-pixel-height`, `x-display-planes`,
+///    `x-display-color-cells`, `x-display-visual-class`, `x-display-mm-width`,
+///    `x-display-mm-height`) that resolve `nil` to the active W32 GUI display
+///    or, when no W32 display is initialized (batch / `-nw`), to the static
+///    zero-initialized `one_w32_display_info` struct, while rejecting non-W32
+///    frames (`"Non-W32 frame used"`) and non-W32 terminals
+///    (`"Terminal %d is not a W32 display"`).
 #[cfg(any(windows, test))]
 mod w32_server {
+    #[cfg(windows)]
+    use super::*;
+
     pub(super) const VENDOR: &str = "Microsoft Corp.";
     pub(super) const MAX_REQUEST_SIZE: i64 = 1;
     pub(super) const SCREENS: i64 = 1;
@@ -4161,6 +4172,98 @@ mod w32_server {
         }
     }
 
+    /// Color-depth and palette capabilities of a `w32_display_info` struct
+    /// (`src/w32fns.c:6746-6804, 6877-6895`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct W32ColorCaps {
+        pub(super) planes: i32,
+        pub(super) bits_per_pixel: i32,
+        pub(super) has_palette: bool,
+    }
+
+    impl W32ColorCaps {
+        pub(super) const ZERO: Self = Self {
+            planes: 0,
+            bits_per_pixel: 0,
+            has_palette: false,
+        };
+
+        pub(super) const ACTIVE_GUI_DEFAULT: Self = Self {
+            planes: 1,
+            bits_per_pixel: super::GUI_X_DISPLAY_PLANES as i32,
+            has_palette: false,
+        };
+
+        /// `dpyinfo->n_planes * dpyinfo->n_cbits` (`src/w32fns.c:6786`).
+        pub(super) const fn total_planes(self) -> i64 {
+            (self.planes as i64).saturating_mul(self.bits_per_pixel as i64)
+        }
+
+        /// `1 << min (dpyinfo->n_planes * dpyinfo->n_cbits, 24)` (`src/w32fns.c:6802`).
+        pub(super) const fn color_cells(self) -> i64 {
+            let depth = self.total_planes();
+            let capped = if depth <= 0 {
+                0
+            } else if depth > 24 {
+                24
+            } else {
+                depth as u32
+            };
+            1i64 << capped
+        }
+
+        /// `(dpyinfo->n_planes * dpyinfo->n_cbits) > 1` (`src/w32fns.c:6753-6756`).
+        pub(super) const fn is_grayscale(self) -> bool {
+            self.total_planes() > 1
+        }
+
+        /// GNU `Fx_display_visual_class` (`src/w32fns.c:6885-6894`).
+        pub(super) const fn visual_class(self) -> Option<&'static str> {
+            if self.has_palette {
+                Some("pseudo-color")
+            } else {
+                match self.total_planes() {
+                    1 => Some("static-gray"),
+                    4 => Some("static-color"),
+                    depth if depth > 8 => Some("true-color"),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Resolved W32 display target from GNU `check_x_display_info`
+    /// (`src/w32fns.c:384-417`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum W32DisplayInfo {
+        /// Active W32 GUI display (live GUI frame or terminal).
+        ActiveGui,
+        /// Uninitialized static `one_w32_display_info` (`src/w32fns.c:394`)
+        /// returned when `DISPLAY` is nil/omitted outside a live W32 GUI frame.
+        UninitializedStatic,
+    }
+
+    impl W32DisplayInfo {
+        #[cfg_attr(not(windows), allow(dead_code))]
+        pub(super) const fn color_caps(self) -> W32ColorCaps {
+            match self {
+                Self::ActiveGui => W32ColorCaps::ACTIVE_GUI_DEFAULT,
+                Self::UninitializedStatic => W32ColorCaps::ZERO,
+            }
+        }
+    }
+
+    /// Compute physical millimeter extent using GNU's `w32fns.c:6846-6866`
+    /// formula: `pixels * ((double) size_mm / res_px) + 0.5`.
+    pub(super) fn mm_from_device_caps(pixels: i64, size_mm: i32, res_px: i32) -> i64 {
+        if pixels <= 0 || size_mm <= 0 || res_px <= 0 {
+            return 0;
+        }
+        let mm_per_pixel = f64::from(size_mm) / f64::from(res_px);
+        ((pixels as f64) * mm_per_pixel + 0.5) as i64
+    }
+
     #[cfg(windows)]
     #[repr(C)]
     struct RtlOsVersionInfoW {
@@ -4176,9 +4279,186 @@ mod w32_server {
     const _: () = assert!(std::mem::size_of::<RtlOsVersionInfoW>() == 276);
 
     #[cfg(windows)]
+    const SM_CXSCREEN: i32 = 0;
+    #[cfg(windows)]
+    const SM_CYSCREEN: i32 = 1;
+    #[cfg(windows)]
+    const SM_CXVIRTUALSCREEN: i32 = 78;
+    #[cfg(windows)]
+    const SM_CYVIRTUALSCREEN: i32 = 79;
+    #[cfg(windows)]
+    const HORZSIZE: i32 = 4;
+    #[cfg(windows)]
+    const VERTSIZE: i32 = 6;
+    #[cfg(windows)]
+    const HORZRES: i32 = 8;
+    #[cfg(windows)]
+    const VERTRES: i32 = 10;
+
+    #[cfg(windows)]
     #[link(name = "ntdll")]
     unsafe extern "system" {
         fn RtlGetVersion(lp_version_information: *mut RtlOsVersionInfoW) -> i32;
+    }
+
+    #[cfg(windows)]
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn GetDC(hwnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn ReleaseDC(hwnd: *mut std::ffi::c_void, hdc: *mut std::ffi::c_void) -> i32;
+    }
+
+    #[cfg(windows)]
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetDeviceCaps(hdc: *mut std::ffi::c_void, index: i32) -> i32;
+    }
+
+    /// RAII guard for the desktop screen DC (`GetDC(NULL)` / `ReleaseDC(NULL, hdc)`).
+    #[cfg(windows)]
+    struct ScreenDcGuard(*mut std::ffi::c_void);
+
+    #[cfg(windows)]
+    impl ScreenDcGuard {
+        fn acquire() -> Option<Self> {
+            // SAFETY: `GetDC(NULL)` acquires a shared DC for the entire screen.
+            let hdc = unsafe { GetDC(std::ptr::null_mut()) };
+            (!hdc.is_null()).then_some(Self(hdc))
+        }
+
+        fn device_caps(&self, index: i32) -> i32 {
+            // SAFETY: `self.0` is a valid non-null screen DC owned by this guard.
+            unsafe { GetDeviceCaps(self.0, index) }
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for ScreenDcGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` was returned by `GetDC(NULL)` and has not been released.
+            unsafe {
+                ReleaseDC(std::ptr::null_mut(), self.0);
+            }
+        }
+    }
+
+    /// GNU `w32_display_pixel_width` (`src/w32term.c:632-641`).
+    #[cfg(windows)]
+    pub(super) fn virtual_screen_pixel_width() -> i64 {
+        // SAFETY: `GetSystemMetrics` is a pure Win32 screen metric query.
+        let mut pixels = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+        if pixels == 0 {
+            pixels = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+        }
+        i64::from(pixels)
+    }
+
+    /// GNU `w32_display_pixel_height` (`src/w32term.c:620-629`).
+    #[cfg(windows)]
+    pub(super) fn virtual_screen_pixel_height() -> i64 {
+        // SAFETY: `GetSystemMetrics` is a pure Win32 screen metric query.
+        let mut pixels = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+        if pixels == 0 {
+            pixels = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+        }
+        i64::from(pixels)
+    }
+
+    /// GNU `Fx_display_mm_width` (`src/w32fns.c:6853-6867`).
+    #[cfg(windows)]
+    pub(super) fn display_mm_width() -> i64 {
+        let pixels = virtual_screen_pixel_width();
+        let Some(dc) = ScreenDcGuard::acquire() else {
+            return 0;
+        };
+        mm_from_device_caps(pixels, dc.device_caps(HORZSIZE), dc.device_caps(HORZRES))
+    }
+
+    /// GNU `Fx_display_mm_height` (`src/w32fns.c:6836-6851`).
+    #[cfg(windows)]
+    pub(super) fn display_mm_height() -> i64 {
+        let pixels = virtual_screen_pixel_height();
+        let Some(dc) = ScreenDcGuard::acquire() else {
+            return 0;
+        };
+        mm_from_device_caps(pixels, dc.device_caps(VERTSIZE), dc.device_caps(VERTRES))
+    }
+
+    /// GNU `check_x_display_info` (`src/w32fns.c:384-417`).
+    #[cfg(windows)]
+    pub(super) fn check_display_info(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+        name: &'static str,
+        args: &[Value],
+    ) -> Result<W32DisplayInfo, Flow> {
+        expect_max_args(name, args, 1)?;
+        match args.first() {
+            None => {
+                if display_window_system_symbol_eval(eval, None)?
+                    .is_some_and(gui_window_system_active_value)
+                {
+                    Ok(W32DisplayInfo::ActiveGui)
+                } else {
+                    Ok(W32DisplayInfo::UninitializedStatic)
+                }
+            }
+            Some(arg) if arg.is_nil() => {
+                if display_window_system_symbol_eval(eval, None)?
+                    .is_some_and(gui_window_system_active_value)
+                {
+                    Ok(W32DisplayInfo::ActiveGui)
+                } else {
+                    Ok(W32DisplayInfo::UninitializedStatic)
+                }
+            }
+            Some(arg) if terminal_designator_p(arg) => {
+                let Some(terminal_id) =
+                    crate::emacs_core::terminal::pure::decode_terminal_id_eval(eval, arg)
+                else {
+                    return Err(signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("terminal-live-p"), *arg],
+                    ));
+                };
+                if display_window_system_symbol_eval(eval, Some(arg))?
+                    .is_some_and(gui_window_system_active_value)
+                {
+                    Ok(W32DisplayInfo::ActiveGui)
+                } else {
+                    Err(signal(
+                        "error",
+                        vec![Value::string(format!(
+                            "Terminal {terminal_id} is not a W32 display"
+                        ))],
+                    ))
+                }
+            }
+            Some(arg) if arg.is_string() => {
+                if display_window_system_symbol_eval(eval, Some(arg))?
+                    .is_some_and(gui_window_system_active_value)
+                {
+                    Ok(W32DisplayInfo::ActiveGui)
+                } else {
+                    Err(x_display_query_first_arg_error(arg))
+                }
+            }
+            Some(arg) => {
+                if !live_frame_designator_p(eval, arg) {
+                    return Err(signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("frame-live-p"), *arg],
+                    ));
+                }
+                if display_window_system_symbol_eval(eval, Some(arg))?
+                    .is_some_and(gui_window_system_active_value)
+                {
+                    Ok(W32DisplayInfo::ActiveGui)
+                } else {
+                    Err(signal("error", vec![Value::string("Non-W32 frame used")]))
+                }
+            }
+        }
     }
 
     /// Query the true host Windows OS version via `ntdll!RtlGetVersion` and
@@ -4326,10 +4606,18 @@ pub fn builtin_x_display_grayscale_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-grayscale-p", &args)? {
-        return Ok(Value::T);
+    #[cfg(windows)]
+    {
+        let info = w32_server::check_display_info(eval, "x-display-grayscale-p", args)?;
+        return Ok(Value::bool_val(info.color_caps().is_grayscale()));
     }
-    x_optional_display_query_error_eval(eval, "x-display-grayscale-p", args)
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "x-display-grayscale-p", &args)? {
+            return Ok(Value::T);
+        }
+        x_optional_display_query_error_eval(eval, "x-display-grayscale-p", args)
+    }
 }
 
 /// Context-aware variant of `x-display-backing-store`.
@@ -4368,10 +4656,18 @@ pub fn builtin_x_display_color_cells(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-color-cells", &args)? {
-        return Ok(Value::fixnum(GUI_X_DISPLAY_COLOR_CELLS));
+    #[cfg(windows)]
+    {
+        let info = w32_server::check_display_info(eval, "x-display-color-cells", args)?;
+        return Ok(Value::fixnum(info.color_caps().color_cells()));
     }
-    x_optional_display_query_error_eval(eval, "x-display-color-cells", args)
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "x-display-color-cells", &args)? {
+            return Ok(Value::fixnum(GUI_X_DISPLAY_COLOR_CELLS));
+        }
+        x_optional_display_query_error_eval(eval, "x-display-color-cells", args)
+    }
 }
 
 /// Context-aware variant of `x-display-mm-height`.
@@ -4380,14 +4676,32 @@ pub fn builtin_x_display_mm_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-mm-height", &args)? {
-        return Ok(desktop::DesktopMmExtent::current(
-            &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
-        )
-        .and_then(|extent| extent.height)
-        .map_or(Value::NIL, Value::fixnum));
+    #[cfg(windows)]
+    {
+        match w32_server::check_display_info(eval, "x-display-mm-height", args)? {
+            w32_server::W32DisplayInfo::ActiveGui => {
+                return Ok(desktop::DesktopMmExtent::current(
+                    &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
+                )
+                .and_then(|extent| extent.height)
+                .map_or(Value::NIL, Value::fixnum));
+            }
+            w32_server::W32DisplayInfo::UninitializedStatic => {
+                return Ok(Value::fixnum(w32_server::display_mm_height()));
+            }
+        }
     }
-    x_optional_display_query_error_eval(eval, "x-display-mm-height", args)
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "x-display-mm-height", &args)? {
+            return Ok(desktop::DesktopMmExtent::current(
+                &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
+            )
+            .and_then(|extent| extent.height)
+            .map_or(Value::NIL, Value::fixnum));
+        }
+        x_optional_display_query_error_eval(eval, "x-display-mm-height", args)
+    }
 }
 
 /// Context-aware variant of `x-display-mm-width`.
@@ -4396,14 +4710,32 @@ pub fn builtin_x_display_mm_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-mm-width", &args)? {
-        return Ok(desktop::DesktopMmExtent::current(
-            &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
-        )
-        .and_then(|extent| extent.width)
-        .map_or(Value::NIL, Value::fixnum));
+    #[cfg(windows)]
+    {
+        match w32_server::check_display_info(eval, "x-display-mm-width", args)? {
+            w32_server::W32DisplayInfo::ActiveGui => {
+                return Ok(desktop::DesktopMmExtent::current(
+                    &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
+                )
+                .and_then(|extent| extent.width)
+                .map_or(Value::NIL, Value::fixnum));
+            }
+            w32_server::W32DisplayInfo::UninitializedStatic => {
+                return Ok(Value::fixnum(w32_server::display_mm_width()));
+            }
+        }
     }
-    x_optional_display_query_error_eval(eval, "x-display-mm-width", args)
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "x-display-mm-width", &args)? {
+            return Ok(desktop::DesktopMmExtent::current(
+                &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
+            )
+            .and_then(|extent| extent.width)
+            .map_or(Value::NIL, Value::fixnum));
+        }
+        x_optional_display_query_error_eval(eval, "x-display-mm-width", args)
+    }
 }
 
 /// Context-aware variant of `x-display-monitor-attributes-list`.
@@ -4430,10 +4762,18 @@ pub fn builtin_x_display_planes(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-planes", &args)? {
-        return Ok(Value::fixnum(GUI_X_DISPLAY_PLANES));
+    #[cfg(windows)]
+    {
+        let info = w32_server::check_display_info(eval, "x-display-planes", args)?;
+        return Ok(Value::fixnum(info.color_caps().total_planes()));
     }
-    x_optional_display_query_error_eval(eval, "x-display-planes", args)
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "x-display-planes", &args)? {
+            return Ok(Value::fixnum(GUI_X_DISPLAY_PLANES));
+        }
+        x_optional_display_query_error_eval(eval, "x-display-planes", args)
+    }
 }
 
 /// Context-aware variant of `x-display-save-under`.
@@ -4495,10 +4835,21 @@ pub fn builtin_x_display_visual_class(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if gui_x_query_target_eval(eval, "x-display-visual-class", &args)? {
-        return Ok(Value::from_sym_id(intern(GUI_X_VISUAL_CLASS)));
+    #[cfg(windows)]
+    {
+        let info = w32_server::check_display_info(eval, "x-display-visual-class", args)?;
+        return Ok(info
+            .color_caps()
+            .visual_class()
+            .map_or(Value::NIL, |sym| Value::from_sym_id(intern(sym))));
     }
-    x_optional_display_query_error_eval(eval, "x-display-visual-class", args)
+    #[cfg(not(windows))]
+    {
+        if gui_x_query_target_eval(eval, "x-display-visual-class", &args)? {
+            return Ok(Value::from_sym_id(intern(GUI_X_VISUAL_CLASS)));
+        }
+        x_optional_display_query_error_eval(eval, "x-display-visual-class", args)
+    }
 }
 
 /// Context-aware variant of `x-server-input-extension-version`.
@@ -5181,18 +5532,33 @@ pub fn builtin_x_display_pixel_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-pixel-width", args)? {
-        // The winit monitor snapshot can be empty (for example a nested Xephyr
-        // server before any monitor event); fall back to the X server's own
-        // root geometry, which is what GNU reports.
-        if let Some(display) = gui_x_display_for_target(eval, target)
-            && let Ok((width, _)) = x11_compat::screen_size(&display)
-        {
-            return Ok(Value::fixnum(width));
+    #[cfg(windows)]
+    {
+        match w32_server::check_display_info(eval, "x-display-pixel-width", args)? {
+            w32_server::W32DisplayInfo::ActiveGui => {
+                return Ok(Value::fixnum(graphical_desktop_extent()?.width));
+            }
+            w32_server::W32DisplayInfo::UninitializedStatic => {
+                return Ok(Value::fixnum(w32_server::virtual_screen_pixel_width()));
+            }
         }
-        return Ok(Value::fixnum(graphical_desktop_extent()?.width));
     }
-    x_optional_display_query_error_eval(eval, "x-display-pixel-width", args)
+    #[cfg(not(windows))]
+    {
+        if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-pixel-width", args)?
+        {
+            // The winit monitor snapshot can be empty (for example a nested Xephyr
+            // server before any monitor event); fall back to the X server's own
+            // root geometry, which is what GNU reports.
+            if let Some(display) = gui_x_display_for_target(eval, target)
+                && let Ok((width, _)) = x11_compat::screen_size(&display)
+            {
+                return Ok(Value::fixnum(width));
+            }
+            return Ok(Value::fixnum(graphical_desktop_extent()?.width));
+        }
+        x_optional_display_query_error_eval(eval, "x-display-pixel-width", args)
+    }
 }
 
 /// Context-aware variant of `x-display-pixel-height`.
@@ -5204,18 +5570,33 @@ pub fn builtin_x_display_pixel_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-pixel-height", args)? {
-        // Match x-display-pixel-width: ask the X server for the root geometry
-        // rather than reporting a monitor-derived extent, which can differ
-        // from the screen size EXWM lays workspaces out against.
-        if let Some(display) = gui_x_display_for_target(eval, target)
-            && let Ok((_, height)) = x11_compat::screen_size(&display)
-        {
-            return Ok(Value::fixnum(height));
+    #[cfg(windows)]
+    {
+        match w32_server::check_display_info(eval, "x-display-pixel-height", args)? {
+            w32_server::W32DisplayInfo::ActiveGui => {
+                return Ok(Value::fixnum(graphical_desktop_extent()?.height));
+            }
+            w32_server::W32DisplayInfo::UninitializedStatic => {
+                return Ok(Value::fixnum(w32_server::virtual_screen_pixel_height()));
+            }
         }
-        return Ok(Value::fixnum(graphical_desktop_extent()?.height));
     }
-    x_optional_display_query_error_eval(eval, "x-display-pixel-height", args)
+    #[cfg(not(windows))]
+    {
+        if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-display-pixel-height", args)?
+        {
+            // Match x-display-pixel-width: ask the X server for the root geometry
+            // rather than reporting a monitor-derived extent, which can differ
+            // from the screen size EXWM lays workspaces out against.
+            if let Some(display) = gui_x_display_for_target(eval, target)
+                && let Ok((_, height)) = x11_compat::screen_size(&display)
+            {
+                return Ok(Value::fixnum(height));
+            }
+            return Ok(Value::fixnum(graphical_desktop_extent()?.height));
+        }
+        x_optional_display_query_error_eval(eval, "x-display-pixel-height", args)
+    }
 }
 
 // ---------------------------------------------------------------------------
