@@ -156,6 +156,7 @@ mod divergence_hunt_5_round35_parity;
 mod divergence_hunt_5_round36_parity;
 mod divergence_hunt_5_round37_parity;
 mod divergence_hunt_5_round38_parity;
+mod divergence_hunt_5_round39_parity;
 mod divergence_hunt_parity;
 mod dlet_semantics;
 mod docstring_format_semantics;
