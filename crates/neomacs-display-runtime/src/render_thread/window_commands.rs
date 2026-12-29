@@ -443,7 +443,19 @@ impl RenderApp {
                     .or_else(|| self.frame_windows.primary_window())
                     .and_then(|state| state.window())
                     .map(|window| window.as_ref());
-                self.bell.ring(style, window, &mut self.monitor_tracker);
+                let flash = self.bell.ring(style, window, &mut self.monitor_tracker);
+                let window_state = if self.frame_windows.get(frame.raw_id()).is_some() {
+                    self.frame_windows.get_mut(frame.raw_id())
+                } else {
+                    self.frame_windows.primary_window_mut()
+                };
+                if let Some(window_state) = window_state {
+                    window_state.render.show_bell(
+                        flash,
+                        &self.effects,
+                        neomacs_display_protocol::frame_time::observe_platform_now(),
+                    );
+                }
             }
             WindowCommand::FocusWindow { target, activation } => {
                 match self.frame_windows.focus(target, activation) {

@@ -1332,7 +1332,7 @@ pub(crate) struct ChromeState {
 
 /// Transient overlay state for a frame window.
 pub(crate) struct OverlayState {
-    pub visual_bell_start: Option<neomacs_display_protocol::frame_time::EventTime>,
+    pub bell_flash: super::bell_flash::BellFlashState,
     pub(super) fps: FpsCounter,
     pub(super) typing_speed: TypingSpeedState,
     pub(super) idle_dim: IdleDimState,
@@ -1658,7 +1658,7 @@ impl GuiFrameRenderState {
             pointer_damage_appearance_lookups: 0,
             deferred_pointer_retirements: Vec::new(),
             overlays: OverlayState {
-                visual_bell_start: None,
+                bell_flash: super::bell_flash::BellFlashState::default(),
                 fps: FpsCounter {
                     enabled: fps_enabled,
                     ..FpsCounter::default()

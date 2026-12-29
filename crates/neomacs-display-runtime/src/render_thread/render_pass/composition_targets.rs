@@ -27,6 +27,8 @@ fn native_content_required(
 ) -> bool {
     surface.content_insets() != Default::default()
         || render.applied_frame_alpha != 1.0
+        // The flash is drawn from the finished picture.
+        || render.overlays.bell_flash.is_on()
         || render
             .compositor
             .current_frame
@@ -75,10 +77,19 @@ pub(super) fn native_content_target(
         .is_some_and(|lease| lease.size() == size)
     {
         render.native_content_src = None;
-        render.native_content_src = Some(renderer.acquire_snapshot(size).map_err(|exceeded| {
-            note_refused_full_frame_texture(&exceeded, "native content viewport");
-            super::surface::FrameRenderFailure::WindowNotReady
-        })?);
+        match renderer.acquire_snapshot(size) {
+            Ok(lease) => render.native_content_src = Some(lease),
+            Err(exceeded) => {
+                note_refused_full_frame_texture(&exceeded, "native content viewport");
+                // A flash is not worth a frame.
+                if render.overlays.bell_flash.cancel()
+                    && !native_content_required(renderer, render, surface, plan)
+                {
+                    return Ok(None);
+                }
+                return Err(super::surface::FrameRenderFailure::WindowNotReady);
+            }
+        }
     }
     Ok(render.native_content_src.clone())
 }

@@ -386,6 +386,30 @@ fn native_inset_clear_matches_completed_content_opacity() {
                         .all(|c| *c <= center[3].saturating_add(1)),
                     "RGB must not exceed alpha"
                 );
+
+                // The visible bell inverts the stored colors of a region and
+                // leaves everything else, alpha included, as it was.
+                h.renderer.invert_native_content(
+                    placement,
+                    [neomacs_display_protocol::types::Rect::new(
+                        0.0, 0.0, cw as f32, 10.0,
+                    )],
+                    alpha,
+                );
+                let flashed = read_back(&h);
+                let row = 8 + 10;
+                assert_eq!(px(&flashed, 48, row), center, "below the region");
+                assert_eq!(px(&flashed, 2, 12), inset, "beside the content");
+                for y in [8, row - 1] {
+                    let inverted = px(&flashed, 48, y);
+                    assert_eq!(inverted[3], center[3], "the coverage stays");
+                    for (got, was) in inverted[..3].iter().zip(center) {
+                        assert!(
+                            got.abs_diff(center[3].saturating_sub(was)) <= 1,
+                            "inverted {format:?}/{alpha} row {y}: {center:?} became {inverted:?}"
+                        );
+                    }
+                }
             }
         }
     }

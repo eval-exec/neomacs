@@ -1388,7 +1388,7 @@ fn popup_menu_for_unknown_secondary_does_not_fall_back_to_primary() {
 }
 
 #[test]
-fn adopted_primary_frame_id_targets_primary_visual_bell() {
+fn a_bell_for_the_adopted_primary_frame_runs_the_effects_of_a_bell() {
     let mut app = make_test_app();
     let Some(device) = make_test_device() else {
         return;
@@ -1407,26 +1407,26 @@ fn adopted_primary_frame_id_targets_primary_visual_bell() {
     }
     app.frame_windows.adopt_primary_frame_id(0x1000);
 
-    app.handle_ui(UiCommand::VisualBell {
+    app.effects.cursor_error_pulse.enabled = true;
+
+    // Without a native window no window system can flash or beep.
+    app.handle_window(WindowCommand::RingBell {
         frame: FrameRef::Frame(0x1000),
+        style: neomacs_display_protocol::bell::BellStyle::Visible,
     });
 
-    assert!(
-        app.frame_windows
-            .primary_window()
-            .map(|ws| &ws.render)
-            .and_then(|frame| frame.overlays.visual_bell_start)
-            .is_some()
-    );
-    assert!(
-        app.frame_windows
-            .primary_window()
-            .is_some_and(|ws| ws.render.compositor.dirty)
-    );
+    let render = &app
+        .frame_windows
+        .primary_window()
+        .expect("primary window")
+        .render;
+    assert!(render.compositor.renderer_effects.has_transient_effects());
+    assert!(render.compositor.dirty);
+    assert!(!render.overlays.bell_flash.is_on());
 }
 
 #[test]
-fn managed_primary_visual_bell_uses_frame_renderer_effects() {
+fn a_bell_starts_the_flash_and_the_effects_of_its_own_frame() {
     let mut render = make_test_device().map(|device| {
         super::frame_windows::GuiFrameRenderState::new(
             0x1000,
@@ -1463,14 +1463,16 @@ fn managed_primary_visual_bell_uses_frame_renderer_effects() {
     );
     render.compositor.current_frame = Some(frame);
 
-    render.trigger_visual_bell(
-        true,
-        true,
-        120,
+    let mut effects = EffectsConfig::default();
+    effects.cursor_error_pulse.enabled = true;
+    effects.edge_snap.enabled = true;
+    render.show_bell(
+        Some(crate::platform::bell::BellFlash::X11),
+        &effects,
         neomacs_display_protocol::frame_time::observe_platform_now(),
     );
 
-    assert!(render.overlays.visual_bell_start.is_some());
+    assert!(render.overlays.bell_flash.is_on());
     assert!(render.compositor.renderer_effects.has_transient_effects());
     assert!(render.compositor.dirty);
 }

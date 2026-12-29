@@ -295,6 +295,29 @@ fn render_frame_window_contents(
     Ok(())
 }
 
+/// Copy a picture that was composed off the surface onto it, and draw the
+/// visible bell over it. `None` means the picture is on the surface already;
+/// a frame that flashes is always composed off it.
+fn place_on_surface(
+    renderer: &mut WgpuRenderer,
+    render: &mut GuiFrameRenderState,
+    placement: Option<neomacs_renderer_wgpu::renderer::NativeContentPlacement<'_>>,
+    frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+) {
+    let Some(placement) = placement else {
+        return;
+    };
+    let opacity = render.applied_frame_alpha;
+    renderer.place_native_content_with_opacity(placement, frame.background, opacity);
+    if render.overlays.bell_flash.is_on() {
+        if let Some(areas) = neomacs_display_protocol::bell::BellFlashAreas::of_frame(frame) {
+            renderer.invert_native_content(placement, areas.rects(), opacity);
+        }
+        // The frame that takes the flash away again.
+        render.mark_dirty();
+    }
+}
+
 fn composition_surface(
     render: &mut GuiFrameRenderState,
     surface_state: neomacs_display_protocol::SurfaceState,
@@ -337,6 +360,11 @@ fn render_frame_window_contents_to_surface(
         .render
         .pending_theme_change()
         .ok_or(FrameRenderFailure::AwaitingContent)?;
+    window_state
+        .render
+        .overlays
+        .bell_flash
+        .advance(renderer.frame_sample());
     let feature_plan =
         render_policy.plan_frame(frame_has_theme_transition, renderer.has_frame_post());
     let targets = composition_targets::prepare_frame_targets_for_scene(
@@ -607,13 +635,7 @@ fn render_frame_window_contents_reserved(
             );
         }
         render.finish_pointer_paint_render();
-        if let Some(placement) = native_placement {
-            renderer.place_native_content_with_opacity(
-                placement,
-                frame.background,
-                render.applied_frame_alpha,
-            );
-        }
+        place_on_surface(renderer, render, native_placement, &frame);
         let next_frame_seq = render.presented_frame_seq.wrapping_add(1);
         let last_presented_frame = build_last_presented_frame_summary(
             render,
@@ -697,13 +719,7 @@ fn render_frame_window_contents_reserved(
         );
     }
     render.finish_pointer_paint_render();
-    if let Some(placement) = native_placement {
-        renderer.place_native_content_with_opacity(
-            placement,
-            frame.background,
-            render.applied_frame_alpha,
-        );
-    }
+    place_on_surface(renderer, render, native_placement, &frame);
     let render_path = if render.compositor.input_scroll.active() {
         neomacs_display_protocol::PresentedRenderPath::RetainedScroll
     } else {

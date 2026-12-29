@@ -313,6 +313,16 @@ impl RenderApp {
         ) {
             return;
         }
+        if matches!(
+            &event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::PointerButton { .. }
+                | WindowEvent::PointerMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+        ) && let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id)
+        {
+            window_state.render.note_input_for_bell();
+        }
         if let (Some(gpu), Some(renderer)) = (&self.gpu, &mut self.renderer)
             && self
                 .tooltips

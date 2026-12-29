@@ -1023,11 +1023,6 @@ pub enum UiCommand {
     HidePopupMenu {
         token: neomacs_display_protocol::menu::MenuToken,
     },
-    /// Trigger visual bell flash
-    VisualBell {
-        /// Emacs frame_id of the flashing top-level frame
-        frame: FrameRef,
-    },
 }
 
 /// Config and styling commands.

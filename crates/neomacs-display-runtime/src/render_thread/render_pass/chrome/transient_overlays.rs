@@ -1,22 +1,21 @@
 //! The overlays that exist because of something that just happened: the
-//! IME pre-edit box, the visual-bell flash, the FPS
-//! readout and the typing-speed readout.
+//! IME pre-edit box, the FPS readout and the typing-speed readout.
 //!
-//! Owns: how each one is drawn, and the small pieces of state three of them
-//! carry across frames — the bell's start time, the FPS counter's smoothed
-//! frame time, the typing-speed window of keypress times.
+//! Owns: how each one is drawn, and the small pieces of state two of them
+//! carry across frames — the FPS counter's smoothed frame time and the
+//! typing-speed window of keypress times.
 //!
 //! What makes an overlay transient: it is not part of the window's shape. It
-//! appears over the picture in response to composition starting, a bell ringing, a
-//! key being pressed, and it goes away on its own. Three of them are still
-//! *animating* while they are drawn — the bell ramps down, the FPS number and
-//! the typing-speed number decay towards a target — so they report by setting
-//! the frame-dirty flag rather than by scheduling anything themselves. That is
-//! the whole reason this phase runs last in the draw order: there is nothing
-//! after it to invalidate.
+//! appears over the picture in response to composition starting or a
+//! key being pressed, and it goes away on its own. Two of them are still
+//! *animating* while they are drawn — the FPS number and the typing-speed
+//! number decay towards a target — so they report by setting the frame-dirty
+//! flag rather than by scheduling anything themselves. That is the whole
+//! reason this phase runs last in the draw order: there is nothing after it to
+//! invalidate.
 //!
 //! Must not: own the order it is drawn in. The corner mask goes on between the
-//! visual bell and the FPS readout, so this is not one contiguous run; `super`
+//! pre-edit box and the FPS readout, so this is not one contiguous run; `super`
 //! keeps the sequence.
 
 use crate::render_thread::child_frames::ChildFrameManager;
@@ -25,9 +24,6 @@ use crate::render_thread::frame_windows::{GuiFrameRenderState, ImePreedit};
 use crate::render_thread::state::TypingSpeedState;
 use neomacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use neomacs_renderer_wgpu::WgpuRenderer;
-
-/// How long the visual-bell flash ramps down over.
-const VISUAL_BELL_DURATION_SECS: f32 = 0.15;
 
 struct GuiFrameImeOverlay<'a> {
     text: &'a str,
@@ -123,34 +119,6 @@ pub(super) fn draw_panels(
             width,
             height,
         );
-    }
-}
-
-/// Flash the whole window, fading out over [`VISUAL_BELL_DURATION_SECS`].
-///
-/// Clears its own start time when the ramp is done, and keeps the frame dirty
-/// until then so the fade is actually drawn rather than jumping to its end.
-pub(super) fn draw_visual_bell(
-    renderer: &mut WgpuRenderer,
-    render: &mut GuiFrameRenderState,
-    surface_view: &wgpu::TextureView,
-    width: u32,
-    height: u32,
-) {
-    let Some(start) = render.overlays.visual_bell_start else {
-        return;
-    };
-    let elapsed = renderer
-        .frame_sample()
-        .since_at_presentation(start)
-        .as_secs_f32();
-    let duration = VISUAL_BELL_DURATION_SECS;
-    if elapsed < duration {
-        let alpha = (1.0 - elapsed / duration) * 0.3;
-        renderer.render_visual_bell(surface_view, width, height, alpha);
-        render.compositor.dirty = true;
-    } else {
-        render.overlays.visual_bell_start = None;
     }
 }
 

@@ -6,6 +6,7 @@ mod app_handler;
 #[cfg(any(target_os = "macos", test))]
 mod application_quit;
 mod asset_commands;
+mod bell_flash;
 mod bootstrap;
 pub(crate) mod child_frames;
 mod command_processing;

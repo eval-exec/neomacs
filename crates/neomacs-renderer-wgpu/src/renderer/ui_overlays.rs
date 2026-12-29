@@ -720,7 +720,6 @@ impl WgpuRenderer {
         self.render_overlay_glyphs(view, &mut overlay_glyphs, glyph_atlas, &draw);
     }
 
-    /// Render a visual bell flash overlay (semi-transparent white rectangle fading out).
     /// Render an FPS counter overlay in the top-right corner.
     /// Render a corner mask to clip the window to a rounded rectangle.
     /// Uses dst = dst * src_alpha blend mode to zero out pixels outside
@@ -1368,78 +1367,6 @@ impl WgpuRenderer {
             }
         }
         self.render_overlay_glyphs(view, &mut overlay_glyphs, glyph_atlas, &draw);
-    }
-
-    pub fn render_visual_bell(
-        &mut self,
-        view: &wgpu::TextureView,
-        surface_width: u32,
-        surface_height: u32,
-        alpha: f32,
-    ) {
-        let logical_w = surface_width as f32 / self.scale_factor;
-        let logical_h = surface_height as f32 / self.scale_factor;
-        let uniforms = Uniforms {
-            screen_size: [logical_w, logical_h],
-            time: 0.0,
-            content_alpha: 1.0,
-            content_scale: 1.0,
-            _pivot_padding: 0.0,
-            content_pivot: [0.0; 2],
-        };
-        let Ok(draw) = self.parameters(uniforms.screen_size, uniforms.time) else {
-            return;
-        };
-
-        // Semi-transparent white overlay in linear space
-        let flash_color = Color::new(1.0, 1.0, 1.0, alpha).srgb_to_linear();
-
-        let mut rect_vertices: Vec<RectVertex> = Vec::new();
-        self.add_rect(
-            &mut rect_vertices,
-            0.0,
-            0.0,
-            logical_w,
-            logical_h,
-            &flash_color,
-        );
-
-        let Some(rect_buffer) = self
-            .arenas
-            .rect
-            .upload(&self.device, &self.queue, &rect_vertices)
-        else {
-            return;
-        };
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Visual Bell Encoder"),
-            });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Visual Bell Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.pipelines.rect);
-            pass.set_bind_group(0, draw.binding(), &[]);
-            pass.set_vertex_buffer(0, rect_buffer.buffer_slice());
-            pass.draw(0..rect_vertices.len() as u32, 0..1);
-        }
-        self.queue.submit(Some(encoder.finish()));
     }
 
     /// Render the GPU menu bar overlay at the top of the frame.
