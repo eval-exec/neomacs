@@ -87,7 +87,10 @@ fn async_proc_process_filter_default_buffer() {
     let expect = expect_test::expect![[r#""OK (\"XMIDY\\nProcess neo-pfd-xxx finished\\n\" t)""#]];
     crate::common::assert_oracle_parity_expect(
         r##"(let ((buf (generate-new-buffer " neo-pfd-xxx")))
-  (let ((proc (start-process "neo-pfd-xxx" buf "printf" "X%sY" "MID")))
+  ;; A pipe, because GNU on macOS sometimes gets no output from a
+  ;; short-lived child on a PTY.
+  (let* ((process-connection-type nil)
+         (proc (start-process "neo-pfd-xxx" buf "printf" "X%sY" "MID")))
     (set-process-query-on-exit-flag proc nil)
     ;; A terminal status does not imply the final filter bytes or the
     ;; default sentinel have been delivered.  SIGCHLD can be processed at

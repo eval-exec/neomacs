@@ -65,7 +65,8 @@ fn combo_process_filter_insert_with_markers_overlays() {
         (overlay-put ov 'scope 'all)
         (put-text-property 1 6 'kind 'init)
         (undo-boundary)
-        (let ((proc (start-process "seq-test" buf "seq" "1" "5")))
+        (let* ((process-connection-type nil)
+               (proc (start-process "seq-test" buf "seq" "1" "5")))
           (set-process-filter proc
             (lambda (p output)
               (push (list output
@@ -73,8 +74,8 @@ fn combo_process_filter_insert_with_markers_overlays() {
                           (marker-position m-end)
                           (and (overlay-start ov) t))
                     filter-outputs)))
-          ;; `start-process' uses a PTY, so `seq' is line-buffered and each
-          ;; line may arrive in its own filter call; the split is a wakeup
+          ;; A pipe, because GNU on macOS sometimes gets no output from a
+          ;; short-lived child on a PTY.  How the output is split is a wakeup
           ;; race in both editors.  Wait for the child to exit and drain, then
           ;; assert the aggregate output and the per-call facts, never the
           ;; chunking.
