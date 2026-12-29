@@ -190,6 +190,8 @@ use neomacs_display_runtime::shader_surface::{
     SurfaceShaderLanguage as RendererShaderLanguage, SurfaceUniformInit, validate_surface_glsl,
     validate_surface_wgsl,
 };
+#[cfg(target_os = "macos")]
+use neomacs_display_runtime::thread_comm::FrameStackingRequest;
 use neomacs_display_runtime::thread_comm::{
     AssetCommand, ClipboardCommand, ConfigCommand, EmacsComms, FrameRef, FrameShaderAvailability,
     FrameShaderExecution, FrameShaderRequestId, InputEvent as DisplayInputEvent, LifecycleCommand,
@@ -2671,6 +2673,50 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .recv()
             .map_err(|err| format!("failed to receive the AppleScript result: {err}"))?
             .ok_or_else(|| neomacs_display_protocol::NS_APPLESCRIPT_ERROR.to_owned())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ns_frame_stacking_order(&mut self) -> Result<Vec<FrameId>, String> {
+        // The render thread answers only after it has made the first window,
+        // which waits for Lisp.
+        if self
+            .gui_startup
+            .as_ref()
+            .is_some_and(|startup| startup.publisher.is_waiting())
+        {
+            return Ok(Vec::new());
+        }
+        /// Creating the windows queued ahead of the query is the slow part.
+        const STACKING_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
+        let (reply, order) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsFrameStacking(
+                FrameStackingRequest::Query { reply },
+            )),
+            "failed to query the frame stacking order",
+        )?;
+        let order = order
+            .recv_timeout(STACKING_REPLY_TIMEOUT)
+            .map_err(|err| format!("No reply to the frame stacking query: {err}"))?;
+        Ok(order.into_iter().map(FrameId).collect())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ns_restack_frame(
+        &mut self,
+        frame: FrameId,
+        sibling: FrameId,
+        above: bool,
+    ) -> Result<(), String> {
+        let request = FrameStackingRequest::Restack {
+            frame: self.frame_ref_for_gui_frame(frame),
+            sibling: self.frame_ref_for_gui_frame(sibling),
+            above,
+        };
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsFrameStacking(request)),
+            "failed to restack frames",
+        )
     }
 
     #[cfg(target_os = "macos")]

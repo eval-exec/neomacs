@@ -703,6 +703,8 @@ impl RenderApp {
                 let _ = self.frame_coordinator.set_focused(id, created.os_focused);
             }
         }
+        #[cfg(target_os = "macos")]
+        self.macos_frame_stacking.drain(&self.frame_windows);
         let destroyed = self.frame_windows.process_destroys();
         for frame_id in &destroyed {
             crate::thread_comm::remove_native_window_ids(&self.comms.native_window_ids, *frame_id);

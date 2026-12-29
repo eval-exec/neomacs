@@ -239,6 +239,8 @@ ns-badge	1	1	display	macos
 ns-request-user-attention	1	1	display	macos
 ns-progress-indicator	1	1	display	macos
 ns-do-applescript	1	1	display	macos
+ns-frame-list-z-order	0	1	display	macos
+ns-frame-restack	2	3	display	macos
 x-list-fonts	1	5	display	always
 window-system	0	1	display	always
 x-server-version	0	1	display	always

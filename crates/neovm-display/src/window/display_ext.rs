@@ -1887,6 +1887,16 @@ pub trait DisplayFrameManagerExt {
 
     fn raise_or_lower_child_frame(&mut self, id: FrameId, raise: bool);
 
+    /// ROOT and its descendants, topmost first. As with nested AppKit
+    /// windows, a frame sits directly below its own descendants.
+    #[cfg(target_os = "macos")]
+    fn frame_tree_top_to_bottom(&self, root: FrameId) -> Vec<FrameId>;
+
+    /// Put child frame ID directly above or below SIBLING among the children
+    /// of their shared parent. The other children keep their relative order.
+    #[cfg(target_os = "macos")]
+    fn restack_child_frame(&mut self, id: FrameId, sibling: FrameId, above: bool);
+
     fn frame_origin_in_root(&self, id: FrameId) -> Option<(f32, f32)>;
 
     fn place_active_frame(
@@ -2606,6 +2616,55 @@ impl DisplayFrameManagerExt for FrameManager {
 
         if let Some(frame) = self.frames.get_mut(&id) {
             frame.z_order = if raise { next_z } else { 0 };
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn frame_tree_top_to_bottom(&self, root: FrameId) -> Vec<FrameId> {
+        // Visit each frame before its descendants, and the lowest child first,
+        // then reverse.
+        let mut bottom_to_top = Vec::new();
+        let mut seen = HashSet::default();
+        let mut pending = vec![root];
+        while let Some(parent) = pending.pop() {
+            if !seen.insert(parent) {
+                continue;
+            }
+            bottom_to_top.push(parent);
+            let mut children: Vec<FrameId> = self
+                .frames
+                .keys()
+                .copied()
+                .filter(|frame| self.frame_parent_id(*frame) == Some(parent))
+                .collect();
+            children.sort_by(|a, b| self.frame_z_order_cmp(*b, *a));
+            pending.append(&mut children);
+        }
+        bottom_to_top.reverse();
+        bottom_to_top
+    }
+
+    #[cfg(target_os = "macos")]
+    fn restack_child_frame(&mut self, id: FrameId, sibling: FrameId, above: bool) {
+        let parent = self.frame_parent_id(id);
+        if id == sibling || parent.is_none() || parent != self.frame_parent_id(sibling) {
+            return;
+        }
+        let mut children: Vec<FrameId> = self
+            .frames
+            .keys()
+            .copied()
+            .filter(|frame| *frame != id && self.frame_parent_id(*frame) == parent)
+            .collect();
+        children.sort_by(|a, b| self.frame_z_order_cmp(*a, *b));
+        let Some(index) = children.iter().position(|frame| *frame == sibling) else {
+            return;
+        };
+        children.insert(if above { index + 1 } else { index }, id);
+        for (z_order, child) in (0..).zip(children) {
+            if let Some(frame) = self.frames.get_mut(&child) {
+                frame.z_order = z_order;
+            }
         }
     }
 

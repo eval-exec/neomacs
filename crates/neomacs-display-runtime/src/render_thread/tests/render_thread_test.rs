@@ -863,6 +863,107 @@ fn destroy_adopted_primary_window_by_real_frame_id_prevents_lifecycle_recreate()
 }
 
 #[test]
+fn request_destroy_preserving_create_keeps_pending_create_and_schedules_destroy() {
+    let mut app = make_test_app();
+    app.frame_windows.request_create(
+        0x2000,
+        640,
+        480,
+        "secondary".to_owned(),
+        GuiFrameGeometryHints {
+            base_width: 0,
+            base_height: 0,
+            min_width: 1,
+            min_height: 1,
+            width_inc: 8,
+            height_inc: 16,
+        },
+        false,
+        crate::thread_comm::WindowVisibility::Visible,
+    );
+
+    app.frame_windows.request_destroy_preserving_create(0x2000);
+
+    assert_eq!(app.frame_windows.pending_creates.len(), 1);
+    assert_eq!(app.frame_windows.pending_creates[0].emacs_frame_id, 0x2000);
+    assert!(app.frame_windows.destroy_pending(0x2000));
+
+    // If `process_creates` was skipped (e.g. GPU unavailable during recovery),
+    // `process_destroys` must still drop the preserved creation so a later
+    // recovery cannot materialize a window for the deleted frame.
+    let destroyed = app.frame_windows.process_destroys();
+    assert!(destroyed.is_empty());
+    assert!(app.frame_windows.pending_creates.is_empty());
+    assert!(!app.frame_windows.destroy_pending(0x2000));
+}
+
+#[test]
+fn process_destroys_tears_down_deferred_primary_window() {
+    let mut app = make_test_app();
+    app.frame_windows.adopt_primary_frame_id(0x1000);
+    app.frame_windows.request_destroy(0x1000);
+
+    assert!(app.frame_windows.primary_window().is_some());
+    assert!(app.frame_windows.destroy_pending(0x1000));
+
+    let destroyed = app.frame_windows.process_destroys();
+    assert_eq!(destroyed, vec![0x1000]);
+    assert!(app.frame_windows.primary_window().is_none());
+    assert_eq!(app.frame_windows.primary_frame_id(), None);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_destroy_window_defers_when_referenced_by_queued_restack() {
+    let mut app = make_test_app();
+    app.frame_windows.adopt_primary_frame_id(0x1000);
+
+    app.handle_window(WindowCommand::CreateWindow {
+        frame: FrameRef::Frame(0x2000),
+        width: 640,
+        height: 480,
+        title: "B".to_owned(),
+        geometry_hints: GuiFrameGeometryHints {
+            base_width: 0,
+            base_height: 0,
+            min_width: 1,
+            min_height: 1,
+            width_inc: 8,
+            height_inc: 16,
+        },
+        override_redirect: false,
+        visibility: crate::thread_comm::WindowVisibility::Visible,
+        background: None,
+    });
+    app.handle_window(WindowCommand::NsFrameStacking(
+        crate::thread_comm::FrameStackingRequest::Restack {
+            frame: FrameRef::Frame(0x2000),
+            sibling: FrameRef::Frame(0x1000),
+            above: true,
+        },
+    ));
+    // Destroying the secondary frame in the same batch must preserve its
+    // pending create so `process_creates` -> `macos_frame_stacking.drain` ->
+    // `process_destroys` preserves create-before-restack-before-destroy.
+    app.handle_window(WindowCommand::DestroyWindow {
+        frame: FrameRef::Frame(0x2000),
+    });
+    assert_eq!(app.frame_windows.pending_creates.len(), 1);
+    assert!(app.frame_windows.destroy_pending(0x2000));
+
+    // Destroying the primary frame in the same batch must defer primary
+    // removal to `process_destroys` rather than draining early before
+    // `process_creates` has materialized frame 0x2000.
+    app.handle_window(WindowCommand::DestroyWindow {
+        frame: FrameRef::Frame(0x1000),
+    });
+    assert!(app.frame_windows.primary_window().is_some());
+    assert!(app.frame_windows.destroy_pending(0x1000));
+    assert!(app.macos_frame_stacking.references_frame(0x1000));
+    assert!(app.macos_frame_stacking.references_frame(0x2000));
+}
+
+#[test]
 fn pending_dirty_primary_window_is_not_redrawable_active_work() {
     let mut app = make_test_app();
     let primary = app.frame_windows.primary_window_mut().unwrap();

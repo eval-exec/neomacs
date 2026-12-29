@@ -287,6 +287,8 @@ mod macos_daemon_windows;
 mod macos_dock;
 #[cfg(all(test, target_os = "macos"))]
 mod macos_file_name_encoding;
+#[cfg(all(test, target_os = "macos"))]
+mod macos_frame_stacking;
 #[cfg(target_os = "macos")]
 mod macos_locale_environment;
 #[cfg(all(test, target_os = "macos"))]

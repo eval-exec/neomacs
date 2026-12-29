@@ -2569,6 +2569,129 @@ pub fn builtin_tty_frame_list_z_order(
     ))
 }
 
+/// `(ns-frame-list-z-order &optional TERMINAL)`, GNU `src/nsfns.m:1626`.
+///
+/// AppKit orders the top-level windows. Child frames are drawn inside their
+/// root's window, so the frame manager orders those.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_frame_list_z_order(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    use crate::window::DisplayFrameManagerExt;
+    expect_max_args("ns-frame-list-z-order", args, 1)?;
+    let ancestor = args
+        .first()
+        .and_then(|terminal| terminal.as_frame_id())
+        .map(FrameId)
+        .filter(|frame| eval.frame_manager().get(*frame).is_some());
+    let topmost_first = if let Some(ancestor) = ancestor {
+        let frames = eval.frame_manager();
+        let mut tree = frames.frame_tree_top_to_bottom(ancestor);
+        tree.retain(|frame| *frame != ancestor && frames.frame_ancestors_visible_p(*frame));
+        tree
+    } else if eval
+        .frame_manager()
+        .frames()
+        .all(|frame| frame.effective_window_system().is_none())
+    {
+        // early-init.el runs before the first window can answer the query.
+        Vec::new()
+    } else {
+        let roots = eval.platform_ns_frame_stacking_order()?;
+        let frames = eval.frame_manager();
+        let mut seen_roots = std::collections::HashSet::new();
+        let mut ordered_roots: Vec<FrameId> = Vec::new();
+        for root in roots {
+            // The native window of a deleted frame, or of a top-level frame
+            // that became a child, can still be open. The new root lists
+            // such a child.
+            if frames
+                .get(root)
+                .is_some_and(|frame| frame.effective_window_system().is_some())
+                && frames.frame_parent_id(root).is_none()
+                && seen_roots.insert(root)
+            {
+                ordered_roots.push(root);
+            }
+        }
+        // Append any live top-level GUI frames omitted from AppKit's reply
+        // (for instance, a child frame promoted to top-level by clearing its
+        // `parent-frame` parameter or a frame without a realized native window)
+        // in deterministic frame-id order so neither they nor their children
+        // disappear from the result.
+        let mut omitted_roots: Vec<FrameId> = frames
+            .frames()
+            .filter(|frame| {
+                frame.effective_window_system().is_some()
+                    && frames.frame_parent_id(frame.id).is_none()
+                    && !seen_roots.contains(&frame.id)
+            })
+            .map(|frame| frame.id)
+            .collect();
+        omitted_roots.sort_by_key(|frame| frame.0);
+        ordered_roots.extend(omitted_roots);
+        let (mut shown, mut hidden): (Vec<FrameId>, Vec<FrameId>) = ordered_roots
+            .into_iter()
+            .flat_map(|root| frames.frame_tree_top_to_bottom(root))
+            .partition(|frame| {
+                frames.frame_parent_id(*frame).is_none() || frames.frame_ancestors_visible_p(*frame)
+            });
+        // `orderedWindows` already ends with the top-level windows that are
+        // not on screen. Hidden children are at its end too, in the order of
+        // their creation.
+        hidden.sort_by_key(|frame| frame.0);
+        shown.append(&mut hidden);
+        shown
+    };
+    Ok(Value::list(
+        topmost_first
+            .into_iter()
+            .map(|frame| Value::make_frame(frame.0))
+            .collect(),
+    ))
+}
+
+/// `(ns-frame-restack FRAME1 FRAME2 &optional ABOVE)`, GNU `src/nsfns.m:1657`
+/// and `restackWindow:above:` (`src/nsterm.m:10084`).
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_frame_restack(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    use crate::window::DisplayFrameManagerExt;
+    expect_args_range("ns-frame-restack", args, 2, 3)?;
+    let domain = crate::emacs_core::window_cmds::FrameDomain::Live;
+    let frame = resolve_frame_id(eval, args.first(), domain)?;
+    let sibling = resolve_frame_id(eval, args.get(1), domain)?;
+    let above = args.get(2).is_some_and(|above| above.is_truthy());
+
+    let frames = eval.frame_manager();
+    let has_window = |id| {
+        frames
+            .get(id)
+            .is_some_and(|frame| frame.effective_window_system().is_some())
+    };
+    if !has_window(frame) || !has_window(sibling) {
+        return Err(signal(
+            LispCondition::Error,
+            vec![Value::string("Cannot restack frames")],
+        ));
+    }
+    let parent = frames.frame_parent_id(frame);
+    if parent != frames.frame_parent_id(sibling) {
+        return Ok(Value::NIL);
+    }
+    if parent.is_none() {
+        eval.platform_ns_restack_frame(frame, sibling, above)?;
+    } else {
+        eval.frame_manager_mut()
+            .restack_child_frame(frame, sibling, above);
+        eval.invalidate_redisplay();
+    }
+    Ok(Value::T)
+}
+
 /// `(tty-frame-at X Y)` -> (FRAME CX CY), respecting TTY child-frame z-order.
 #[doc(hidden)]
 pub fn builtin_tty_frame_at(

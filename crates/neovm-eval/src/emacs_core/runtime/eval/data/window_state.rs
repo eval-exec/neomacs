@@ -10638,7 +10638,7 @@ impl FrameManager {
         Some(offset.display_origin((root.left_pos, root.top_pos)))
     }
 
-    pub(crate) fn frame_ancestors_visible_p(&self, id: FrameId) -> bool {
+    pub fn frame_ancestors_visible_p(&self, id: FrameId) -> bool {
         let mut current = Some(id);
         let mut seen = HashSet::default();
         while let Some(frame_id) = current {

@@ -34,6 +34,8 @@ mod macos_applescript;
 #[cfg(target_os = "macos")]
 mod macos_dock;
 #[cfg(target_os = "macos")]
+mod macos_frame_stacking;
+#[cfg(target_os = "macos")]
 pub mod macos_main_thread;
 #[cfg(target_os = "macos")]
 mod macos_menu_bar;
