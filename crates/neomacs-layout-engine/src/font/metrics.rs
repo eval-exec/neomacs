@@ -1968,15 +1968,30 @@ impl FontMetricsService {
         else {
             return GstringShapeOutcome::NotShapable;
         };
-        let chars: Vec<char> = header[1..]
-            .iter()
-            .filter_map(|char_slot| {
-                char_slot
-                    .as_int()
-                    .and_then(|code| u32::try_from(code).ok())
-                    .and_then(char::from_u32)
-            })
-            .collect();
+        // GNU `hbfont_shape` (`src/hbfont.c:420-434`) and `macfont_shape`
+        // (`src/macfont.m:3107-3135`) shape the active glyph slots
+        // (`LGSTRING_GLYPH(gstring, i)` up to the first `nil`) rather than
+        // `header[1..]`. Lisp composers such as `hebrew-shape-gstring`
+        // (`lisp/language/hebrew.el:200-220`) substitute precomposed glyphs
+        // and shorten the active glyph run before calling `font-shape-gstring`.
+        let mut chars = Vec::new();
+        for glyph_slot in slots.iter().skip(2) {
+            if glyph_slot.is_nil() {
+                break;
+            }
+            let Some(lglyph) = glyph_slot.as_vector_data() else {
+                return GstringShapeOutcome::NotShapable;
+            };
+            let Some(ch) = lglyph
+                .get(2)
+                .and_then(|v| v.as_int())
+                .and_then(|code| u32::try_from(code).ok())
+                .and_then(char::from_u32)
+            else {
+                return GstringShapeOutcome::NotShapable;
+            };
+            chars.push(ch);
+        }
         if chars.is_empty() {
             return GstringShapeOutcome::NotShapable;
         }

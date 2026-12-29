@@ -76,9 +76,14 @@ fn langsys(tag: Option<&str>, feature_tags: &[&str]) -> OtfLangSys {
 }
 
 fn script(tag: &str, lang_syses: Vec<OtfLangSys>) -> OtfScript {
+    let declared_named_langs = lang_syses
+        .iter()
+        .filter_map(|lang| lang.tag.clone())
+        .collect();
     OtfScript {
         tag: tag.to_owned(),
         lang_syses,
+        declared_named_langs,
     }
 }
 
@@ -255,7 +260,169 @@ fn otf_spec_matches_checks_gsub_and_gpos_independently() {
 
 // --- GNU ftfont list-level `:otf` filter (src/ftfont.c:1026-1041) ---
 
-use super::{otf_listing_side_matches, otf_representative_ranges, otf_spec_matches_for_listing};
+use super::{
+    otf_listing_side_matches, otf_representative_ranges, otf_spec_matches_for_backend,
+    otf_spec_matches_for_listing,
+};
+
+#[test]
+fn otf_backend_policy_matches_gnu_platform_drivers() {
+    use neomacs_display_protocol::font::FontOtfDriverPolicy;
+
+    // 1. Indic v2-only font (like Windows Nirmala UI: `dev2` in GSUB+GPOS, no `deva`).
+    let nirmala_like = OtfCapability {
+        gsub: vec![script("dev2", vec![langsys(None, &["rphf", "akhn"])])],
+        gpos: vec![script("dev2", vec![langsys(None, &["abvm", "blwm"])])],
+    };
+    let deva_rphf = spec(
+        "deva",
+        StoredOtfLangsys::Default,
+        Some(features(&["rphf"], &[])),
+        None,
+    );
+    assert!(
+        !otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::HarfBuzzStrictTables,
+            &deva_rphf,
+            &nirmala_like
+        ),
+        "Linux ftcrhb requires exact `deva` script in both GSUB and GPOS"
+    );
+    assert!(
+        otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &deva_rphf,
+            &nirmala_like
+        ),
+        "Windows Uniscribe exposes `dev2` fonts for `deva` queries"
+    );
+    let deva_missing_feature = spec(
+        "deva",
+        StoredOtfLangsys::Default,
+        Some(features(&["zzzz"], &[])),
+        None,
+    );
+    assert!(
+        !otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &deva_missing_feature,
+            &nirmala_like
+        ),
+        "Windows Uniscribe must still reject missing required features"
+    );
+
+    // 2. GSUB-only font (script absent from GPOS) with nil GPOS feature spec.
+    let gsub_only = OtfCapability {
+        gsub: vec![script(
+            "tibt",
+            vec![langsys(None, &["ccmp", "blws", "abvs"])],
+        )],
+        gpos: vec![],
+    };
+    let tibt_spec = spec(
+        "tibt",
+        StoredOtfLangsys::Default,
+        Some(features(&["ccmp", "blws", "abvs"], &[])),
+        None,
+    );
+    assert!(!otf_spec_matches_for_backend(
+        FontOtfDriverPolicy::HarfBuzzStrictTables,
+        &tibt_spec,
+        &gsub_only
+    ));
+    assert!(otf_spec_matches_for_backend(
+        FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+        &tibt_spec,
+        &gsub_only
+    ));
+
+    // 3. AAT-only font (no GSUB, no GPOS, like macOS Devanagari Sangam MN / Kailasa).
+    let aat_only = OtfCapability {
+        gsub: vec![],
+        gpos: vec![],
+    };
+    assert!(!otf_spec_matches_for_backend(
+        FontOtfDriverPolicy::HarfBuzzStrictTables,
+        &deva_rphf,
+        &aat_only
+    ));
+    assert!(!otf_spec_matches_for_backend(
+        FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+        &deva_rphf,
+        &aat_only
+    ));
+    assert!(
+        otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::ScriptRepresentativeCharsOnly,
+            &deva_rphf,
+            &aat_only
+        ),
+        "macOS mac-ct never rejects AAT-only fonts on OpenType GSUB/GPOS"
+    );
+
+    // 4. Uniscribe empty-feature named language system: a font with default
+    //    `liga` plus an empty declared named language (`JAN `) must NOT borrow
+    //    default `liga` for a different missing language (`ZZZ `).
+    let with_empty_named_lang = OtfCapability {
+        gsub: vec![OtfScript {
+            tag: "latn".to_owned(),
+            lang_syses: vec![langsys(None, &["liga"])],
+            declared_named_langs: vec!["JAN ".to_owned()],
+        }],
+        gpos: vec![],
+    };
+    let missing_lang_liga = spec(
+        "latn",
+        StoredOtfLangsys::Named("ZZZ ".to_owned()),
+        Some(features(&["liga"], &[])),
+        None,
+    );
+    assert!(
+        !otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &missing_lang_liga,
+            &with_empty_named_lang
+        ),
+        "declared empty named language must prevent missing-language fallback to default"
+    );
+    let present_empty_lang_no_features = spec(
+        "latn",
+        StoredOtfLangsys::Named("JAN ".to_owned()),
+        None,
+        None,
+    );
+    assert!(
+        otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &present_empty_lang_no_features,
+            &with_empty_named_lang
+        ),
+        "declared empty named language still matches when no GSUB features are requested"
+    );
+
+    // 5. Uniscribe nil-GSUB GPOS-only exclusion (`src/w32uniscribe.c:936-961`):
+    //    for `(arab nil nil (nil init))`, `uniscribe_check_otf_1` checks
+    //    features only when `features[0]` (GSUB) is non-nil, so an Arabic font
+    //    with `init` in GSUB and `kern` in GPOS is accepted.
+    let arab_gsub_init_gpos_kern = OtfCapability {
+        gsub: vec![script("arab", vec![langsys(None, &["init"])])],
+        gpos: vec![script("arab", vec![langsys(None, &["kern"])])],
+    };
+    let gpos_forbid_init = spec(
+        "arab",
+        StoredOtfLangsys::Default,
+        None,
+        Some(features(&[], &["init"])),
+    );
+    assert!(
+        otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &gpos_forbid_init,
+            &arab_gsub_init_gpos_kern
+        ),
+        "Uniscribe skips feature checks when GSUB request is nil (src/w32uniscribe.c:936)"
+    );
+}
 
 #[test]
 fn otf_listing_requires_the_script_in_both_tables() {

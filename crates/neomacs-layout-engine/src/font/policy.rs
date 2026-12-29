@@ -632,6 +632,147 @@ pub(super) fn otf_spec_matches_for_listing(
     )
 }
 
+/// OpenType v2 Indic/Myanmar script tag that Windows Uniscribe's
+/// `ScriptGetFontScriptTags` (`src/w32uniscribe.c:876-878`) also exposes under
+/// the corresponding legacy v1 tag.
+fn uniscribe_v2_script_equivalent(requested: &str) -> Option<&'static str> {
+    match requested {
+        "deva" => Some("dev2"),
+        "beng" => Some("bng2"),
+        "guru" => Some("gur2"),
+        "gujr" => Some("gjr2"),
+        "orya" => Some("ory2"),
+        "taml" => Some("tml2"),
+        "telu" => Some("tel2"),
+        "knda" => Some("knd2"),
+        "mlym" => Some("mlm2"),
+        "mymr" => Some("mym2"),
+        _ => None,
+    }
+}
+
+fn uniscribe_script_matches(requested: &str, font_tag: &str) -> bool {
+    font_tag == requested || uniscribe_v2_script_equivalent(requested) == Some(font_tag)
+}
+
+/// GNU `uniscribe_check_otf_1` / `uniscribe_check_otf` (`src/w32uniscribe.c:835-967, 973-1141`):
+/// checks script presence across `GSUB ∪ GPOS` (including Uniscribe's Indic/Myanmar
+/// v2->v1 script compatibility), matches named or default langsys across the union,
+/// and validates requested required/forbidden features against the combined tag set.
+pub(super) fn otf_spec_matches_for_uniscribe(
+    spec: &StoredOtfSpec,
+    capability: &OtfCapability,
+) -> bool {
+    let matching_scripts: Vec<&OtfScript> = capability
+        .gsub
+        .iter()
+        .chain(capability.gpos.iter())
+        .filter(|entry| uniscribe_script_matches(&spec.script, &entry.tag))
+        .collect();
+    if matching_scripts.is_empty() {
+        return false;
+    }
+
+    let feature_tags: Vec<&str> = match &spec.langsys {
+        StoredOtfLangsys::Unmatchable => return false,
+        StoredOtfLangsys::Default => matching_scripts
+            .iter()
+            .flat_map(|script| {
+                script
+                    .lang_syses
+                    .iter()
+                    .find(|lang| lang.tag.is_none())
+                    .into_iter()
+                    .flat_map(|lang| lang.features.iter().map(String::as_str))
+            })
+            .collect(),
+        StoredOtfLangsys::Named(requested_lang) => {
+            let has_any_named = matching_scripts
+                .iter()
+                .any(|script| script.has_named_languages());
+            if !has_any_named {
+                // `src/w32uniscribe.c:922-923`: when the font defines no named
+                // language systems for this script, Uniscribe falls back to `dflt`.
+                matching_scripts
+                    .iter()
+                    .flat_map(|script| {
+                        script
+                            .lang_syses
+                            .iter()
+                            .find(|lang| lang.tag.is_none())
+                            .into_iter()
+                            .flat_map(|lang| lang.features.iter().map(String::as_str))
+                    })
+                    .collect()
+            } else {
+                let found_named = matching_scripts
+                    .iter()
+                    .any(|script| script.declares_named_language(requested_lang.as_str()));
+                if !found_named {
+                    return false;
+                }
+                matching_scripts
+                    .iter()
+                    .flat_map(|script| {
+                        script
+                            .lang_syses
+                            .iter()
+                            .filter(|lang| lang.tag.as_deref() == Some(requested_lang.as_str()))
+                            .flat_map(|lang| lang.features.iter().map(String::as_str))
+                    })
+                    .collect()
+            }
+        }
+    };
+
+    // GNU `uniscribe_check_otf_1` (`src/w32uniscribe.c:936-961`): feature
+    // filtering (for both `features[0]` and `features[1]` against the combined
+    // `ScriptGetFontFeatureTags` union) runs only when `features[0]` (GSUB) is
+    // non-nil. When GSUB is omitted (e.g. `(arab nil nil (nil init))` or
+    // `(thai nil nil (mark))`), script and language-system validation suffice.
+    let Some(gsub) = &spec.gsub else {
+        return true;
+    };
+
+    let check_features = |features: &StoredOtfFeatures| -> bool {
+        features
+            .required
+            .iter()
+            .all(|required| feature_tags.iter().any(|tag| *tag == required.as_str()))
+            && !features
+                .forbidden
+                .iter()
+                .any(|forbidden| feature_tags.iter().any(|tag| *tag == forbidden.as_str()))
+    };
+
+    if !check_features(gsub) {
+        return false;
+    }
+    if let Some(gpos) = &spec.gpos
+        && !check_features(gpos)
+    {
+        return false;
+    }
+    true
+}
+
+/// Backend-aware `:otf` listing/fontset filter dispatching exhaustively on
+/// [`neomacs_display_protocol::font::FontOtfDriverPolicy`].
+pub(super) fn otf_spec_matches_for_backend(
+    policy: neomacs_display_protocol::font::FontOtfDriverPolicy,
+    spec: &StoredOtfSpec,
+    capability: &OtfCapability,
+) -> bool {
+    use neomacs_display_protocol::font::FontOtfDriverPolicy;
+    match policy {
+        FontOtfDriverPolicy::HarfBuzzStrictTables => otf_spec_matches_for_listing(spec, capability),
+        FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability => {
+            otf_spec_matches_for_uniscribe(spec, capability)
+        }
+        FontOtfDriverPolicy::ScriptRepresentativeCharsOnly => true,
+    }
+}
+
 /// Outcome of translating a fontset `FONT-DEF` specification into native
 /// catalog constraints (`src/ftfont.c:713-725`, `src/macfont.m:1998-2010`,
 /// `src/w32font.c:923-933`).

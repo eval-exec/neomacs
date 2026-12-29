@@ -8057,12 +8057,32 @@ fn shape_gstring_through_font_preserves_opened_font_identity_weight_and_slant() 
         materialized.font.identity.clone(),
     ));
 
+    let make_lglyph = |idx: i64, ch: char| {
+        Value::vector(vec![
+            Value::fixnum(idx),
+            Value::fixnum(idx),
+            Value::fixnum(ch as i64),
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(15),
+            Value::fixnum(5),
+            Value::NIL,
+        ])
+    };
     let header = Value::vector(vec![
         font_obj,
         Value::fixnum('A' as i64),
         Value::fixnum('V' as i64),
     ]);
-    let mut gstring = Value::vector(vec![header, Value::NIL, Value::NIL, Value::NIL]);
+    let mut gstring = Value::vector(vec![
+        header,
+        Value::NIL,
+        make_lglyph(0, 'A'),
+        make_lglyph(1, 'V'),
+        Value::NIL,
+    ]);
 
     let observed = Arc::new(std::sync::Mutex::new(None));
     svc.shaper = Box::new(RecordingShapeCallShaper {
@@ -8282,6 +8302,21 @@ fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
         materialized.font.identity.clone(),
     ));
 
+    let make_lglyph = |idx: i64, ch: char| {
+        Value::vector(vec![
+            Value::fixnum(idx),
+            Value::fixnum(idx),
+            Value::fixnum(ch as i64),
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(15),
+            Value::fixnum(5),
+            Value::NIL,
+        ])
+    };
+
     // 1. GNU `hbfont_shape` (`src/hbfont.c:588-593`): every shaped lglyph must
     //    carry integer width, lbearing, rbearing, ascent, and descent (not nil).
     let header = Value::vector(vec![
@@ -8289,7 +8324,13 @@ fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
         Value::fixnum('A' as i64),
         Value::fixnum('g' as i64),
     ]);
-    let mut gstring = Value::vector(vec![header, Value::NIL, Value::NIL, Value::NIL]);
+    let mut gstring = Value::vector(vec![
+        header,
+        Value::NIL,
+        make_lglyph(0, 'A'),
+        make_lglyph(1, 'g'),
+        Value::NIL,
+    ]);
     let outcome = svc.shape_gstring_through_font(&mut gstring, Value::symbol("L2R"));
     assert_eq!(
         outcome,
@@ -8414,7 +8455,13 @@ fn shape_gstring_through_font_populates_extents_adjustment_and_direction() {
         Value::fixnum('A' as i64),
         Value::fixnum('B' as i64),
     ]);
-    let mut gstring_rtl = Value::vector(vec![header_rtl, Value::NIL, Value::NIL, Value::NIL]);
+    let mut gstring_rtl = Value::vector(vec![
+        header_rtl,
+        Value::NIL,
+        make_lglyph(0, 'A'),
+        make_lglyph(1, 'B'),
+        Value::NIL,
+    ]);
     let outcome_rtl = svc.shape_gstring_through_font(&mut gstring_rtl, Value::symbol("R2L"));
     assert_eq!(
         outcome_rtl,
@@ -8501,7 +8548,19 @@ fn shape_gstring_through_font_forwards_explicit_direction_and_keys_cache() {
 
     let shape_one = |svc: &mut FontMetricsService, ch: char, dir: Value| -> i64 {
         let header = Value::vector(vec![font_obj, Value::fixnum(ch as i64)]);
-        let mut gstring = Value::vector(vec![header, Value::NIL, Value::NIL, Value::NIL]);
+        let lglyph = Value::vector(vec![
+            Value::fixnum(0),
+            Value::fixnum(0),
+            Value::fixnum(ch as i64),
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(15),
+            Value::fixnum(5),
+            Value::NIL,
+        ]);
+        let mut gstring = Value::vector(vec![header, Value::NIL, lglyph, Value::NIL]);
         let outcome = svc.shape_gstring_through_font(&mut gstring, dir);
         assert_eq!(
             outcome,
@@ -8623,5 +8682,118 @@ fn shape_run_for_realized_face_honors_sub_one_logical_px_at_hidpi() {
         (low_call.font_size - 2.0).abs() < 0.01,
         "TextShaper must receive 2.0 logical px (1 device px) at 0.5x scale, got {}",
         low_call.font_size
+    );
+}
+
+#[test]
+fn shape_gstring_through_font_shapes_active_glyph_slots_and_preserves_wider_to() {
+    use neovm_core::Value;
+    use neovm_value::tagged::header::{FontObjectData, FontObjectMetrics};
+    use std::num::NonZeroU32;
+
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut svc = make_svc();
+    let materialized = svc
+        .materialized_font_for_face("Monospace", 400, false, 16.0)
+        .expect("fixture monospace font");
+    let fields = vec![
+        Value::keyword("font-object"),
+        Value::keyword("family"),
+        Value::from_sym_id(neovm_core::emacs_core::intern::intern(
+            &materialized.font.family,
+        )),
+        Value::keyword("weight"),
+        Value::symbol("normal"),
+        Value::keyword("slant"),
+        Value::symbol("normal"),
+        Value::keyword("size"),
+        Value::fixnum(16),
+    ];
+    let font_obj = Value::make_font(FontObjectData::new(
+        fields.into(),
+        FontObjectMetrics {
+            pixel_size: 16,
+            height: 20,
+            max_width: 10,
+            ascent: 15,
+            descent: 5,
+            space_width: 10,
+            average_width: 10,
+        },
+        NonZeroU32::new(16).unwrap(),
+        None,
+        materialized.font.identity.clone(),
+    ));
+
+    let make_lglyph = |from: i64, to: i64, ch: char| {
+        Value::vector(vec![
+            Value::fixnum(from),
+            Value::fixnum(to),
+            Value::fixnum(ch as i64),
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(0),
+            Value::fixnum(10),
+            Value::fixnum(15),
+            Value::fixnum(5),
+            Value::NIL,
+        ])
+    };
+
+    // 1. GNU `hbfont_shape` (`src/hbfont.c:420-434, 568-571`) and `macfont_shape`
+    //    (`src/macfont.m:3107-3135`) shape the active glyph slots up to the
+    //    first `nil`, not `header[1..]`. When a Lisp composer such as
+    //    `hebrew-shape-gstring` substitutes a precomposed character and
+    //    shortens a 3-char header ("abc") to 2 active glyphs ("XY") with
+    //    `LGLYPH_TO = 2`, shaping must produce 2 glyphs for 'X' and 'Y' and
+    //    preserve `to = 2` on the final glyph.
+    let header = Value::vector(vec![
+        font_obj,
+        Value::fixnum('a' as i64),
+        Value::fixnum('b' as i64),
+        Value::fixnum('c' as i64),
+    ]);
+    let mut rewritten = Value::vector(vec![
+        header,
+        Value::NIL,
+        make_lglyph(0, 2, 'X'),
+        make_lglyph(0, 2, 'Y'),
+        Value::NIL,
+        Value::NIL,
+    ]);
+    let outcome = svc.shape_gstring_through_font(&mut rewritten, Value::symbol("L2R"));
+    assert_eq!(
+        outcome,
+        neovm_core::emacs_core::font::GstringShapeOutcome::Shaped(2),
+        "must shape only the 2 active glyph slots, not the 3 header characters"
+    );
+    let slots = rewritten.as_vector_data().expect("rewritten gstring");
+    let g0_val = slots.at(2);
+    let g0 = g0_val.as_vector_data().expect("glyph 0");
+    let g1_val = slots.at(3);
+    let g1 = g1_val.as_vector_data().expect("glyph 1");
+    assert_eq!(g0.at(0).as_int(), Some(0));
+    assert_eq!(g0.at(1).as_int(), Some(0));
+    assert_eq!(g0.at(2).as_int(), Some('X' as i64));
+    assert_eq!(g1.at(0).as_int(), Some(1));
+    assert_eq!(
+        g1.at(1).as_int(),
+        Some(2),
+        "final shortened glyph must preserve wider LGLYPH_TO=2"
+    );
+    assert_eq!(g1.at(2).as_int(), Some('Y' as i64));
+
+    // 2. Empty active glyph run (`slots[2] == nil`) must return NotShapable
+    //    (GNU `if (!text_len) return Qnil;`), never falling back to header chars.
+    let empty_header = Value::vector(vec![
+        font_obj,
+        Value::fixnum('a' as i64),
+        Value::fixnum('b' as i64),
+    ]);
+    let mut empty = Value::vector(vec![empty_header, Value::NIL, Value::NIL, Value::NIL]);
+    assert_eq!(
+        svc.shape_gstring_through_font(&mut empty, Value::symbol("L2R")),
+        neovm_core::emacs_core::font::GstringShapeOutcome::NotShapable,
+        "empty active glyph run must return NotShapable like GNU hbfont_shape"
     );
 }

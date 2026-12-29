@@ -4078,12 +4078,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 .open_platform_entity_metrics(&matched, query_opening.render.get(), fallback_weight)
             {
                 let file = matched.file_path().map(LispString::from_utf8);
-                let capability = match &matched.asset {
-                    neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
-                        .font_otf_capability(file.path(), file.face_index())
-                        .ok()
-                        .flatten(),
-                    asset => font_otf_capability_for_asset(asset),
+                let capability = if matched.identity.backend.has_otf_capability() {
+                    match &matched.asset {
+                        neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
+                            .font_otf_capability(file.path(), file.face_index())
+                            .ok()
+                            .flatten(),
+                        asset => font_otf_capability_for_asset(asset),
+                    }
+                } else {
+                    None
                 };
                 return Ok(Some(ResolvedFontEntityMetrics {
                     driver_pixel_size: query_opening.reported_for_strike(metrics.pixel_size),
@@ -4133,12 +4137,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 .open_font_entity(&query, query_opening.render.get())
         {
             let file = opened.entity.matched.file_path().map(LispString::from_utf8);
-            let capability = match &opened.entity.matched.asset {
-                neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
-                    .font_otf_capability(file.path(), file.face_index())
-                    .ok()
-                    .flatten(),
-                asset => font_otf_capability_for_asset(asset),
+            let capability = if opened.entity.matched.identity.backend.has_otf_capability() {
+                match &opened.entity.matched.asset {
+                    neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
+                        .font_otf_capability(file.path(), file.face_index())
+                        .ok()
+                        .flatten(),
+                    asset => font_otf_capability_for_asset(asset),
+                }
+            } else {
+                None
             };
             return Ok(Some(ResolvedFontEntityMetrics {
                 driver_pixel_size: query_opening.reported_for_strike(opened.metrics.pixel_size),
@@ -8665,9 +8673,15 @@ fn core_opened_font_from_selection(
 ) -> ResolvedOpenedFont {
     let identity = &font.resolved.identity;
     let capability = identity
-        .file_path
-        .as_deref()
-        .and_then(|file| capability_for_file(file, identity.file_face_index()));
+        .backend
+        .has_otf_capability()
+        .then(|| {
+            identity
+                .file_path
+                .as_deref()
+                .and_then(|file| capability_for_file(file, identity.file_face_index()))
+        })
+        .flatten();
     ResolvedOpenedFont {
         resolved: font.resolved,
         foundry: font.foundry.as_deref().map(LispString::from_utf8),

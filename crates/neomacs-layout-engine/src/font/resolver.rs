@@ -15,7 +15,7 @@ pub(crate) use worker_policy::{
 
 use crate::font::policy::{
     CapturedFontFamilyPolicy, FontFamilyCandidate, FontFamilySource, GnuFontPolicy,
-    otf_representative_ranges, otf_spec_matches_for_listing,
+    otf_representative_ranges, otf_spec_matches_for_backend,
 };
 use crate::font::probe::OtfCapability;
 use crate::font::selection::{
@@ -2020,15 +2020,23 @@ impl FontResolver {
             .equal_score_sort_ranks(&policy.requested_family, lang, candidates)
     }
 
-    /// GNU `font_spec_match`'s `:otf` arm: the candidate must advertise the
-    /// required script/language-system features. A candidate without a file
-    /// asset cannot be inspected and therefore fails the requirement.
+    /// Backend-aware `:otf` listing/fontset filter (`FontOtfDriverPolicy`):
+    /// - Linux (`HarfBuzzStrictTables`): candidate must satisfy GSUB and GPOS.
+    /// - Windows (`UniscribeListingWithHarfBuzzCapability`): Uniscribe union +
+    ///   v2->v1 script compatibility.
+    /// - macOS (`ScriptRepresentativeCharsOnly`): `mac-ct` never rejects AAT
+    ///   (`morx`) or Native-locator fonts on OpenType GSUB/GPOS; script
+    ///   representative characters are already enforced via `charset_ranges`.
     fn candidate_satisfies_otf(&self, otf: &StoredOtfSpec, candidate: &FontCandidate) -> bool {
-        self.asset_satisfies_otf(otf, candidate.matched.locator.file())
+        let policy = self.backend.kind().otf_driver_policy();
+        if !policy.filters_listing_by_otf_tables() {
+            return true;
+        }
+        self.asset_satisfies_otf(policy, otf, candidate.matched.locator.file())
     }
 
     /// Filter enumerated entities by the query's `:otf` requirement, the way
-    /// `font_spec_match` drops a font that cannot satisfy the spec.
+    /// the active GNU font driver filters `:otf` candidates.
     fn filter_entity_candidates(
         &self,
         query: &FontEntityQuery,
@@ -2037,6 +2045,14 @@ impl FontResolver {
         let Some(otf) = query.otf.as_ref() else {
             return candidates;
         };
+        if !self
+            .backend
+            .kind()
+            .otf_driver_policy()
+            .filters_listing_by_otf_tables()
+        {
+            return candidates;
+        }
         candidates
             .into_iter()
             .filter(|candidate| self.candidate_satisfies_otf(otf, candidate))
@@ -2048,20 +2064,32 @@ impl FontResolver {
         query: &FontEntityQuery,
         matched: &PlatformFontMatch,
     ) -> bool {
+        let policy = self.backend.kind().otf_driver_policy();
+        if !policy.filters_listing_by_otf_tables() {
+            return true;
+        }
         query
             .otf
             .as_ref()
-            .is_none_or(|otf| self.asset_satisfies_otf(otf, matched.asset.file()))
+            .is_none_or(|otf| self.asset_satisfies_otf(policy, otf, matched.asset.file()))
     }
 
-    fn asset_satisfies_otf(&self, otf: &StoredOtfSpec, asset: Option<&FontFileAsset>) -> bool {
+    fn asset_satisfies_otf(
+        &self,
+        policy: neomacs_display_protocol::font::FontOtfDriverPolicy,
+        otf: &StoredOtfSpec,
+        asset: Option<&FontFileAsset>,
+    ) -> bool {
+        if !policy.filters_listing_by_otf_tables() {
+            return true;
+        }
         let Some(asset) = asset else {
             return false;
         };
         let Some(capability) = self.otf_capability(asset) else {
             return false;
         };
-        otf_spec_matches_for_listing(otf, &capability)
+        otf_spec_matches_for_backend(policy, otf, &capability)
     }
 
     fn otf_capability(&self, asset: &FontFileAsset) -> Option<Arc<OtfCapability>> {
@@ -2087,6 +2115,9 @@ impl FontResolver {
         file: &str,
         face_index: u32,
     ) -> Option<Arc<neovm_core::emacs_core::eval::FontOtfCapability>> {
+        if !self.backend.kind().has_otf_capability() {
+            return None;
+        }
         self.otf_capability_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

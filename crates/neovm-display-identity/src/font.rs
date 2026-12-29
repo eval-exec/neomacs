@@ -23,6 +23,49 @@ pub enum FontBackendKind {
     DirectWrite,
 }
 
+/// How a GNU Emacs 31.1 font driver evaluates OpenType `:otf` capabilities and
+/// listing constraints (`a360712c9d272d950d8d8255ef74570f7e90b7d9`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FontOtfDriverPolicy {
+    /// Linux `ftcrhb` (`src/ftcrfont.c:819`, `src/ftfont.c:1018-1041, 3025-3086`):
+    /// exposes `hbfont_otf_capability`, and listing requires the script (and
+    /// any named langsys / features) in both GSUB and GPOS.
+    HarfBuzzStrictTables,
+    /// Windows `harfbuzz` + `w32uniscribe` (`src/w32uniscribe.c:873-967, 973-1141, 1618`):
+    /// exposes `hbfont_otf_capability`, while listing applies Uniscribe's
+    /// script/feature semantics (script in GSUB∪GPOS, Indic/Myanmar v2->v1
+    /// script compatibility such as `dev2` satisfying `deva`, and checking
+    /// requested feature lists across the GSUB∪GPOS union).
+    UniscribeListingWithHarfBuzzCapability,
+    /// macOS `mac-ct` (`src/macfont.m:1773-1790, 2051-2096, 2177-2183`,
+    /// `src/font.c:2528, 4260, 5330, 5688`): `.otf_capability = NULL`.
+    /// Listing uses `:otf`'s script only for `script-representative-chars`
+    /// coverage and never filters out Apple AAT (`morx`) fonts for lacking
+    /// OpenType GSUB/GPOS tables.
+    ScriptRepresentativeCharsOnly,
+}
+
+impl FontOtfDriverPolicy {
+    /// Whether opened fonts expose GNU's `font->driver->otf_capability` hook
+    /// (`font-get :otf`, `font-info` slot 13, `query-font` slot 8, and
+    /// `font-match-p` `:otf` arm).
+    pub const fn exposes_otf_capability(self) -> bool {
+        match self {
+            Self::HarfBuzzStrictTables | Self::UniscribeListingWithHarfBuzzCapability => true,
+            Self::ScriptRepresentativeCharsOnly => false,
+        }
+    }
+
+    /// Whether candidate listing and fontset selection filter candidates by
+    /// inspecting OpenType GSUB/GPOS tables.
+    pub const fn filters_listing_by_otf_tables(self) -> bool {
+        match self {
+            Self::HarfBuzzStrictTables | Self::UniscribeListingWithHarfBuzzCapability => true,
+            Self::ScriptRepresentativeCharsOnly => false,
+        }
+    }
+}
+
 impl FontBackendKind {
     /// GNU Emacs 31.1 `FONT_TYPE_INDEX` driver symbol name for this backend.
     ///
@@ -36,6 +79,20 @@ impl FontBackendKind {
             Self::CoreText => "mac-ct",
             Self::DirectWrite => "harfbuzz",
         }
+    }
+
+    /// OpenType `:otf` driver policy for this backend in GNU Emacs 31.1.
+    pub const fn otf_driver_policy(self) -> FontOtfDriverPolicy {
+        match self {
+            Self::Fontconfig => FontOtfDriverPolicy::HarfBuzzStrictTables,
+            Self::DirectWrite => FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            Self::CoreText => FontOtfDriverPolicy::ScriptRepresentativeCharsOnly,
+        }
+    }
+
+    /// Whether this font driver exposes GNU's `font->driver->otf_capability`.
+    pub const fn has_otf_capability(self) -> bool {
+        self.otf_driver_policy().exposes_otf_capability()
     }
 
     /// Whether this font driver advertises GNU's `:combining-capability`
