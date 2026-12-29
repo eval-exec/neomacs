@@ -28,12 +28,6 @@ mod input;
 mod input_backpressure_test;
 pub(crate) mod lifecycle;
 #[cfg(target_os = "macos")]
-mod macos_app_presence;
-#[cfg(target_os = "macos")]
-mod macos_applescript;
-#[cfg(target_os = "macos")]
-mod macos_dock;
-#[cfg(target_os = "macos")]
 pub mod macos_main_thread;
 #[cfg(target_os = "macos")]
 mod macos_menu_bar;
@@ -54,13 +48,14 @@ mod monitor_tracker;
 mod native_size_move;
 pub(crate) mod native_visibility;
 mod pinch_input;
-mod platform_pointer;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
 mod render_quality;
 mod scroll_input;
 mod startup;
 mod state;
+#[cfg(target_os = "windows")]
+pub(crate) use state::effective_window_scale_factor;
 mod surface_readback;
 mod terminal_commands;
 #[cfg(feature = "neo-term")]

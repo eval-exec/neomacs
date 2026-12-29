@@ -6,10 +6,10 @@
 //!
 //! Reuses the render thread's persistent [`X11MonitorTracker`] `x11rb::RustConnection`
 //! (zero `unsafe`, zero per-call `XOpenDisplay`/`XCloseDisplay`). Wayland windows
-//! never reach this module because [`super::classify_display_handle`] routes
-//! `RawDisplayHandle::Wayland` to [`super::PlatformPointerBackend::LinuxWayland`].
+//! never reach this module because [`crate::platform::classify_display_handle`] routes
+//! `RawDisplayHandle::Wayland` to [`crate::platform::PlatformWindowBackend::LinuxWayland`].
 
-use super::AbsolutePointerPoint;
+use crate::platform::pointer::AbsolutePointerPoint;
 
 /// A point in X11 core protocol root-window pixel coordinates (`QueryPointer` /
 /// `WarpPointer`), where the wire format uses signed 16-bit integers (`INT16`).
@@ -40,11 +40,11 @@ impl X11RootPoint {
 
 #[cfg(target_os = "linux")]
 mod native {
-    use super::super::{AbsolutePointerPoint, PointerWarpOutcome};
     use super::X11RootPoint;
+    use crate::platform::pointer::{AbsolutePointerPoint, PointerWarpOutcome};
     use crate::render_thread::lifecycle::PlatformMonitorTracker;
 
-    pub(in super::super) fn query_pointer(
+    pub(crate) fn query_pointer(
         tracker: &mut PlatformMonitorTracker,
         screen: Option<usize>,
     ) -> Option<AbsolutePointerPoint> {
@@ -53,7 +53,7 @@ mod native {
         Some(X11RootPoint { x, y }.to_emacs())
     }
 
-    pub(in super::super) fn query_pointer_if_connected(
+    pub(crate) fn query_pointer_if_connected(
         tracker: &PlatformMonitorTracker,
     ) -> Option<AbsolutePointerPoint> {
         let x11 = tracker.existing_x11_tracker()?;
@@ -61,7 +61,7 @@ mod native {
         Some(X11RootPoint { x, y }.to_emacs())
     }
 
-    pub(in super::super) fn warp_pointer(
+    pub(crate) fn warp_pointer(
         tracker: &mut PlatformMonitorTracker,
         screen: Option<usize>,
         pos: AbsolutePointerPoint,
@@ -79,7 +79,7 @@ mod native {
         }
     }
 
-    pub(in super::super) fn warp_pointer_if_connected(
+    pub(crate) fn warp_pointer_if_connected(
         tracker: &PlatformMonitorTracker,
         pos: AbsolutePointerPoint,
     ) -> PointerWarpOutcome {
@@ -98,7 +98,7 @@ mod native {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) use native::{
+pub(crate) use native::{
     query_pointer, query_pointer_if_connected, warp_pointer, warp_pointer_if_connected,
 };
 
@@ -143,8 +143,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn live_x11_warp_and_query_roundtrip_on_xvfb() {
+        use crate::render_thread::X11MonitorTracker;
         use crate::render_thread::lifecycle::PlatformMonitorTracker;
-        use crate::render_thread::x11_monitors::X11MonitorTracker;
 
         let dir = tempfile::tempdir().expect("tempdir");
         let session = neomacs_infra::display::start_xvfb_with_dpi(dir.path(), 1280, 800, 100)
@@ -170,14 +170,14 @@ mod tests {
         let target = AbsolutePointerPoint { x: 17, y: 23 };
         assert_eq!(
             warp_pointer(&mut tracker, Some(0), target),
-            super::super::PointerWarpOutcome::Warped
+            crate::platform::pointer::PointerWarpOutcome::Warped
         );
         assert_eq!(query_pointer(&mut tracker, Some(0)), Some(target));
 
         let target2 = AbsolutePointerPoint { x: 401, y: 301 };
         assert_eq!(
             warp_pointer(&mut tracker, None, target2),
-            super::super::PointerWarpOutcome::Warped
+            crate::platform::pointer::PointerWarpOutcome::Warped
         );
         assert_eq!(query_pointer(&mut tracker, None), Some(target2));
 
@@ -191,7 +191,7 @@ mod tests {
                     y: 50,
                 }
             ),
-            super::super::PointerWarpOutcome::OutOfRange
+            crate::platform::pointer::PointerWarpOutcome::OutOfRange
         );
         assert_eq!(query_pointer(&mut tracker, Some(0)), Some(target2));
 

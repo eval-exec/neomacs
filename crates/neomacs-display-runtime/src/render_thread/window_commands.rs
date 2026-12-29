@@ -262,7 +262,7 @@ impl RenderApp {
             WindowCommand::NsDock(request) => self.macos_dock.apply(request),
             #[cfg(target_os = "macos")]
             WindowCommand::NsRunAppleScript { source, reply } => {
-                super::macos_applescript::serve(&source, &reply);
+                crate::platform::macos::applescript::serve(&source, &reply);
             }
             WindowCommand::FrameStacking(request) => self.frame_stacking.push(request),
             WindowCommand::QueryMouseAbsolutePixelPosition { frame, reply } => {
@@ -272,7 +272,7 @@ impl RenderApp {
                     .or_else(|| self.frame_windows.primary_window())
                     .and_then(|ws| ws.window())
                     .map(|w| w.as_ref());
-                let pos = super::platform_pointer::query_mouse_absolute_pixel_position(
+                let pos = crate::platform::pointer::query_mouse_absolute_pixel_position(
                     window,
                     &mut self.monitor_tracker,
                 )
@@ -286,9 +286,9 @@ impl RenderApp {
                     .or_else(|| self.frame_windows.primary_window())
                     .and_then(|ws| ws.window())
                     .map(|w| w.as_ref());
-                let outcome = super::platform_pointer::set_mouse_absolute_pixel_position(
+                let outcome = crate::platform::pointer::set_mouse_absolute_pixel_position(
                     window,
-                    super::platform_pointer::AbsolutePointerPoint { x, y },
+                    crate::platform::pointer::AbsolutePointerPoint { x, y },
                     &mut self.monitor_tracker,
                 );
                 let _ = reply.send(outcome.succeeded());

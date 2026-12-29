@@ -1799,7 +1799,13 @@ pub fn builtin_x_frame_restack_eval(
     if !has_window(frame) || !has_window(sibling) {
         return Err(x_window_system_frame_error());
     }
-    crate::emacs_core::window_cmds::gui_frame_restack_live(eval, frame, sibling, above)
+    crate::emacs_core::window_cmds::gui_frame_restack_live(
+        eval,
+        frame,
+        sibling,
+        above,
+        crate::emacs_core::window_cmds::MismatchedParentRestackOutcome::ReturnT,
+    )
 }
 
 /// `(w32-frame-list-z-order &optional DISPLAY)`, GNU `src/w32fns.c:9597-9621`.
@@ -1833,7 +1839,12 @@ pub(crate) fn builtin_w32_frame_restack(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    crate::emacs_core::window_cmds::gui_frame_restack(eval, "w32-frame-restack", args)
+    crate::emacs_core::window_cmds::gui_frame_restack(
+        eval,
+        "w32-frame-restack",
+        args,
+        crate::emacs_core::window_cmds::MismatchedParentRestackOutcome::ReturnT,
+    )
 }
 
 fn selected_live_x_frame_id(

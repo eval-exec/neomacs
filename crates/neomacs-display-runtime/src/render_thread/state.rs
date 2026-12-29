@@ -750,7 +750,7 @@ pub(super) fn backend_uses_winit_logical_pixels() -> bool {
     }
 }
 
-pub(super) fn effective_window_scale_factor(raw_scale_factor: f64) -> f64 {
+pub(crate) fn effective_window_scale_factor(raw_scale_factor: f64) -> f64 {
     // On X11 fontconfig already handles DPI — the font metrics returned are
     // already scaled for the display.  Only Wayland needs us to apply the
     // compositor scale factor to rendering.
@@ -1536,7 +1536,7 @@ pub(super) struct RenderApp {
     #[cfg(target_os = "macos")]
     pub(super) macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost,
     #[cfg(target_os = "macos")]
-    pub(super) macos_dock: super::macos_dock::MacosDock,
+    pub(super) macos_dock: crate::platform::macos::dock::MacosDock,
     pub(super) frame_stacking: crate::platform::frame_stacking::FrameStackingQueue,
     pub(super) bell: crate::platform::bell::WindowBell,
     /// Latest child snapshots whose immediate ancestry has not been presented
@@ -1773,7 +1773,7 @@ impl RenderApp {
             #[cfg(target_os = "macos")]
             macos_menu_bar: super::macos_menu_bar::MacosMenuBarHost::default(),
             #[cfg(target_os = "macos")]
-            macos_dock: super::macos_dock::MacosDock::default(),
+            macos_dock: crate::platform::macos::dock::MacosDock::default(),
             frame_stacking: crate::platform::frame_stacking::FrameStackingQueue::default(),
             bell: crate::platform::bell::WindowBell::default(),
             pending_child_frames: HashMap::new(),

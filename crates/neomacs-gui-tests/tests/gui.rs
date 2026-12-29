@@ -168,6 +168,10 @@ mod macos_ns_appearance_titlebar;
 mod monitor_workarea_x11_gui_oracle;
 #[path = "scroll_paging_914_gui_oracle.rs"]
 mod scroll_paging_914_gui_oracle;
+#[path = "windows_frame_stacking_gui_oracle.rs"]
+mod windows_frame_stacking_gui_oracle;
+#[path = "x11_frame_stacking_gui_oracle.rs"]
+mod x11_frame_stacking_gui_oracle;
 
 #[path = "vertical_motion_pixel_goal_985.rs"]
 mod vertical_motion_pixel_goal_985;

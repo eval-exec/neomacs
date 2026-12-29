@@ -2692,6 +2692,39 @@ pub(crate) fn gui_frame_list_z_order(
     ))
 }
 
+/// How a backend's `*-frame-restack` reports a request between two live GUI
+/// frames that do not share the same parent, matching GNU Emacs 31.1:
+/// - **macOS AppKit (`src/nsfns.m:1676-1679`):** returns `nil`.
+/// - **X11 (`src/xfns.c:7198-7201`) & Win32 (`src/w32fns.c:9685-9689`):**
+///   returns `t` while leaving Z-order unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MismatchedParentRestackOutcome {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    ReturnNil,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    ReturnT,
+}
+
+impl MismatchedParentRestackOutcome {
+    const fn for_current_platform() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self::ReturnNil
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::ReturnT
+        }
+    }
+
+    const fn lisp_value(self) -> Value {
+        match self {
+            Self::ReturnNil => Value::NIL,
+            Self::ReturnT => Value::T,
+        }
+    }
+}
+
 /// Restack two already-validated live GUI frames (`frame` above or below
 /// `sibling`), routing top-level frames to the native platform host and child
 /// frames to `FrameManager`.
@@ -2700,12 +2733,13 @@ pub(crate) fn gui_frame_restack_live(
     frame: FrameId,
     sibling: FrameId,
     above: bool,
+    mismatched_parent: MismatchedParentRestackOutcome,
 ) -> EvalResult {
     use crate::window::DisplayFrameManagerExt;
     let frames = eval.frame_manager();
     let parent = frames.frame_parent_id(frame);
     if parent != frames.frame_parent_id(sibling) {
-        return Ok(Value::NIL);
+        return Ok(mismatched_parent.lisp_value());
     }
     if parent.is_none() {
         eval.platform_restack_frame(frame, sibling, above)?;
@@ -2723,6 +2757,7 @@ pub(crate) fn gui_frame_restack(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &'static str,
     args: &[Value],
+    mismatched_parent: MismatchedParentRestackOutcome,
 ) -> EvalResult {
     expect_args_range(name, args, 2, 3)?;
     let domain = crate::emacs_core::window_cmds::FrameDomain::Live;
@@ -2742,7 +2777,7 @@ pub(crate) fn gui_frame_restack(
             vec![Value::string("Cannot restack frames")],
         ));
     }
-    gui_frame_restack_live(eval, frame, sibling, above)
+    gui_frame_restack_live(eval, frame, sibling, above, mismatched_parent)
 }
 
 /// `(neomacs-frame-list-z-order &optional DISPLAY)` — unified Neomacs `'neo`
@@ -2768,7 +2803,12 @@ pub(crate) fn builtin_neomacs_frame_restack(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    gui_frame_restack(eval, "neomacs-frame-restack", args)
+    gui_frame_restack(
+        eval,
+        "neomacs-frame-restack",
+        args,
+        MismatchedParentRestackOutcome::for_current_platform(),
+    )
 }
 
 /// `(ns-frame-list-z-order &optional TERMINAL)`, GNU `src/nsfns.m:1626`.
@@ -2793,7 +2833,12 @@ pub(crate) fn builtin_ns_frame_restack(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    gui_frame_restack(eval, "ns-frame-restack", args)
+    gui_frame_restack(
+        eval,
+        "ns-frame-restack",
+        args,
+        MismatchedParentRestackOutcome::ReturnNil,
+    )
 }
 
 /// `(tty-frame-at X Y)` -> (FRAME CX CY), respecting TTY child-frame z-order.

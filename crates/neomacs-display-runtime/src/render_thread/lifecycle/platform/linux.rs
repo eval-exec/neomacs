@@ -79,7 +79,7 @@ impl PlatformMonitorTracker {
     }
 
     /// Return the persistent X11 tracker only if an X11 session is already active.
-    pub(in crate::render_thread) fn existing_x11_tracker(&self) -> Option<&X11MonitorTracker> {
+    pub(crate) fn existing_x11_tracker(&self) -> Option<&X11MonitorTracker> {
         match self {
             Self::X11(tracker) => Some(tracker),
             Self::Wayland(_) | Self::Uninitialized | Self::Unavailable => None,
@@ -111,7 +111,7 @@ impl PlatformMonitorTracker {
     }
 
     #[cfg(test)]
-    pub(in crate::render_thread) fn from_x11(tracker: X11MonitorTracker) -> Self {
+    pub(crate) fn from_x11(tracker: X11MonitorTracker) -> Self {
         Self::X11(Box::new(tracker))
     }
 }

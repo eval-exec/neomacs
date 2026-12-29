@@ -443,7 +443,7 @@ fn dispatch_held_command(
         }
         #[cfg(target_os = "macos")]
         HeldCommandClass::NsRunAppleScript { source, reply } => {
-            super::macos_applescript::serve(&source, &reply);
+            crate::platform::macos::applescript::serve(&source, &reply);
         }
         HeldCommandClass::WakePump => {}
         HeldCommandClass::Deferred(command) => deferred.push_back(command),

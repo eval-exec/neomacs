@@ -728,13 +728,24 @@ fn frame_stacking_combines_native_windows_and_child_frames() {
         r#"("Other" "Root")"#
     );
 
-    // Frames with different parents cannot be restacked.
+    // Frames with different parents do not trigger native restacking: macOS
+    // AppKit returns nil (`src/nsfns.m:1676-1679`), while X11 and Win32 return
+    // t without changing Z-order (`src/xfns.c:7198-7201`, `src/w32fns.c:9685`).
+    #[cfg(target_os = "macos")]
     assert_eq!(
         eval_printed(
             &mut ev,
             "(list (neomacs-frame-restack f-1 f-other) (neomacs-frame-restack f-g f-1 t))"
         ),
         "(nil nil)"
+    );
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(
+        eval_printed(
+            &mut ev,
+            "(list (neomacs-frame-restack f-1 f-other) (neomacs-frame-restack f-g f-1 t))"
+        ),
+        "(t t)"
     );
     assert!(state.frame_restacks.borrow().is_empty());
     assert_eq!(

@@ -1,10 +1,11 @@
 //! Cross-platform OS window-system abstraction layer.
 //!
 //! Centralizes platform classification (`RawDisplayHandle` ->
-//! [`PlatformWindowBackend`]) and OS-specific capabilities (starting with
-//! native top-level window Z-order / restacking) under one strongly-typed
-//! compile-time and runtime seam so the render loop and evaluator protocol stay
-//! free of per-OS `#[cfg]` branches.
+//! [`PlatformWindowBackend`]) and OS-specific capabilities (native top-level
+//! window Z-order / restacking, live absolute pointer query / warp, and
+//! platform host integrations) under one strongly-typed compile-time and
+//! runtime seam so the render loop and evaluator protocol stay free of per-OS
+//! `#[cfg]` branches.
 
 pub(crate) mod bell;
 pub(crate) mod frame_stacking;
@@ -12,6 +13,7 @@ pub(crate) mod frame_stacking;
 pub(crate) mod linux;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod macos;
+pub(crate) mod pointer;
 #[cfg(any(target_os = "windows", test))]
 pub(crate) mod windows;
 
