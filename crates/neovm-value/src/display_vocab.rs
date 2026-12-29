@@ -2058,6 +2058,49 @@ pub fn font_value_type_symbol(val: &Value) -> Option<&'static str> {
     }
 }
 
+/// Classification of a Lisp font property key under GNU `enum font_property_index`
+/// (`src/font.h:114-142`) and `Ffont_get`/`Ffont_put`/`font_make_object` (`src/font.c`).
+///
+/// Single source of truth shared between `neovm-display` (`list-fonts`, `find-font`)
+/// and `neovm-eval` (`open-font`) for which properties belong in `FONT_EXTRA_INDEX`
+/// and propagate `font-spec -> font-entity -> font-object`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontPropertySlot {
+    /// Fixed `FONT_SPEC_MAX` vector slot (`:type`, `:foundry`, `:family`,
+    /// `:adstyle`, `:registry`, `:weight`, `:slant`, `:width`, `:size`,
+    /// `:dpi`, `:spacing`, `:avgwidth`).
+    SpecSlot,
+    /// Internal Neomacs entity bookkeeping slot (`:neomacs-entity-handle`,
+    /// `:neomacs-opened-fonts`, `:neomacs-entity-file`,
+    /// `:neomacs-entity-postscript-name`), never exposed in `FONT_EXTRA_INDEX`.
+    InternalSlot,
+    /// `FONT_EXTRA_INDEX` property (`:name`, `:otf`, `:lang`, `:script`,
+    /// `:user-spec`, `:file`, `:full-name`, `:postscript-name`, `:antialias`,
+    /// `:minspace`, `:destination`, and any custom keyword or plain symbol).
+    Extra,
+}
+
+impl FontPropertySlot {
+    pub fn classify(key: &Value) -> Self {
+        let Some(id) = key.as_bare_keyword_id() else {
+            return Self::Extra;
+        };
+        match resolve_sym(id) {
+            ":type" | ":foundry" | ":family" | ":adstyle" | ":registry" | ":weight" | ":slant"
+            | ":width" | ":size" | ":dpi" | ":spacing" | ":avgwidth" => Self::SpecSlot,
+            ":neomacs-entity-handle"
+            | ":neomacs-opened-fonts"
+            | ":neomacs-entity-file"
+            | ":neomacs-entity-postscript-name" => Self::InternalSlot,
+            _ => Self::Extra,
+        }
+    }
+
+    pub const fn is_extra(self) -> bool {
+        matches!(self, Self::Extra)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Image type vocabulary (stage-4 K2 display boot: values shared with the
 // evaluator bootstrap, which must not name the display image module).

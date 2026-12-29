@@ -3018,14 +3018,16 @@ pub fn builtin_native_comp_available_p(args: &[Value]) -> EvalResult {
     Ok(Value::NIL)
 }
 
-/// Look up one keyword property on a font entity/spec field vector. Entity
-/// keys are keywords, so the `:` prefix is stripped before matching.
+/// Look up one keyword property on a font entity/spec field vector. Matches
+/// exact `:NAME` keywords only so plain-symbol user extras such as
+/// `'neomacs-opened-fonts` or `'size` never collide with entity slots or
+/// internal bookkeeping fields.
 fn font_entity_field(fields: &[Value], name: &str, symbol_mode: SymbolMode) -> Option<Value> {
     let mut index = 1;
     while index + 1 < fields.len() {
         if fields[index]
             .as_symbol_name(symbol_mode)
-            .is_some_and(|key| key.trim_start_matches(':') == name)
+            .is_some_and(|key| key.strip_prefix(':') == Some(name))
         {
             return Some(fields[index + 1]);
         }
@@ -3044,7 +3046,7 @@ fn font_entity_set_field(
     while index + 1 < fields.len() {
         if fields[index]
             .as_symbol_name(symbol_mode)
-            .is_some_and(|key| key.trim_start_matches(':') == name)
+            .is_some_and(|key| key.strip_prefix(':') == Some(name))
         {
             fields[index + 1] = value;
             return;
@@ -3253,9 +3255,34 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
         return Ok(cached);
     }
     let opened = crate::emacs_core::eval::display_query_hooks::font_object_from_opened(&opened);
+    // GNU `font_make_object` (`src/font.c:233-235`) copies `entity`'s
+    // `FONT_EXTRA_INDEX` via `Fcopy_alist` onto every freshly opened
+    // `font-object` so extra properties (e.g. `:otf`, `:lang`, `:script`,
+    // `:name`, custom `font-put` entries) propagate without aliasing mutations
+    // back onto the entity.
+    let roots = eval.save_vm_roots();
+    eval.push_vm_frame_root(opened);
+    let mut extra_alist = Value::NIL;
+    let mut idx = 1 + (entity_fields.len().saturating_sub(1) / 2) * 2;
+    while idx >= 3 {
+        let val = entity_fields[idx - 1];
+        let key = entity_fields[idx - 2];
+        idx -= 2;
+        if neovm_value::display_vocab::FontPropertySlot::classify(&key).is_extra() {
+            eval.push_vm_frame_root(extra_alist);
+            let pair = Value::cons(key, val);
+            eval.push_vm_frame_root(pair);
+            extra_alist = Value::cons(pair, extra_alist);
+        }
+    }
+    if !extra_alist.is_nil() {
+        opened.set_font_extra(extra_alist);
+    }
 
     let cache_entry = Value::cons(size_key, opened);
+    eval.push_vm_frame_root(cache_entry);
     let cache = Value::cons(cache_entry, cache);
+    eval.push_vm_frame_root(cache);
     font_entity_set_field(
         &mut entity_fields,
         "neomacs-opened-fonts",
@@ -3263,6 +3290,7 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: &[Value]) -> Eva
         symbol_mode,
     );
     let _ = entity.replace_vector_data(entity_fields);
+    eval.restore_vm_roots(roots);
     Ok(opened)
 }
 

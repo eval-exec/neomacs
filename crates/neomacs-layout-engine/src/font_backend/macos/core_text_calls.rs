@@ -118,28 +118,89 @@ pub(super) fn family_prefers_monospace(family: &str) -> bool {
         })
 }
 
+enum FamilyRankPolicy {
+    Preserve,
+    ByAvailableFamilies {
+        families: Vec<String>,
+        preferred: Option<String>,
+    },
+}
+
+fn matching_fonts(
+    query: &CandidateQueryKey,
+    coverage: &CoverageFilter,
+) -> (Vec<CFRetained<CTFont>>, FamilyRankPolicy) {
+    let filter_fonts = |fonts: Vec<CFRetained<CTFont>>| -> Vec<CFRetained<CTFont>> {
+        fonts
+            .into_iter()
+            .filter(|font| coverage.accepts(font))
+            .filter(|font| font_supports_query_languages(font, query))
+            .collect()
+    };
+    match &query.scope {
+        CandidateScopeKey::Family(family) => (
+            filter_fonts(family_fonts(family.as_str())),
+            FamilyRankPolicy::Preserve,
+        ),
+        CandidateScopeKey::All => (
+            filter_fonts(all_fonts()),
+            FamilyRankPolicy::ByAvailableFamilies {
+                families: available_family_names(),
+                preferred: preferred_family_for_query(query),
+            },
+        ),
+        CandidateScopeKey::NativeFallback { base_family } => {
+            let families = available_family_names();
+            // GNU `macfont_list` (`src/macfont.m:2347-2385`) only promotes
+            // `mac_font_create_preferred_family_for_attributes` when that
+            // family exists in `CTFontManagerCopyAvailableFontFamilyNames()`.
+            // Hidden system cascade families (e.g., `Noto Sans Myanmar` for
+            // Burmese) are absent from `available_family_names()`, so GNU
+            // selects the first matching available family (`Myanmar MN`).
+            let preferred_available = preferred_family_for_query(query)
+                .filter(|pref| families.iter().any(|available| available == pref));
+            if let Some(pref) = preferred_available {
+                let mut matched = filter_fonts(family_fonts(pref.as_str()));
+                if !matched.is_empty() {
+                    let extra = filter_fonts(base_fallback_fonts(base_family.as_str(), query))
+                        .into_iter()
+                        .filter(|font| font_family_name(font).as_deref() != Some(pref.as_str()));
+                    matched.extend(extra);
+                    return (matched, FamilyRankPolicy::Preserve);
+                }
+            }
+            let available_matches = filter_fonts(all_fonts());
+            if !available_matches.is_empty() {
+                return (
+                    available_matches,
+                    FamilyRankPolicy::ByAvailableFamilies {
+                        families,
+                        preferred: None,
+                    },
+                );
+            }
+            (
+                filter_fonts(base_fallback_fonts(base_family.as_str(), query)),
+                FamilyRankPolicy::Preserve,
+            )
+        }
+    }
+}
+
 pub(super) fn candidates(query: &CandidateQueryKey) -> Vec<Candidate> {
     #[cfg(test)]
     CANDIDATE_ENUMERATIONS.with(|count| count.set(count.get() + 1));
     let Some(coverage) = CoverageFilter::new(query) else {
         return Vec::new();
     };
-    let fonts = match &query.scope {
-        CandidateScopeKey::Family(family) => family_fonts(family.as_str()),
-        CandidateScopeKey::All => all_fonts(),
-        CandidateScopeKey::NativeFallback { base_family } => {
-            fallback_fonts(base_family.as_str(), query)
-        }
-    };
-    let mut results: Vec<Candidate> = fonts
-        .into_iter()
-        .filter(|font| coverage.accepts(font))
-        .filter(|font| font_supports_query_languages(font, query))
-        .filter_map(candidate_from_font)
-        .collect();
-    if matches!(query.scope, CandidateScopeKey::All) && results.len() > 1 {
-        let preferred = preferred_family_for_query(query);
-        let families = available_family_names();
+    let (fonts, rank_policy) = matching_fonts(query, &coverage);
+    let mut results: Vec<Candidate> = fonts.into_iter().filter_map(candidate_from_font).collect();
+    if let FamilyRankPolicy::ByAvailableFamilies {
+        families,
+        preferred,
+    } = rank_policy
+        && results.len() > 1
+    {
         order_candidates_by_family_rank(
             &mut results,
             |candidate| candidate.family.as_str(),
@@ -165,26 +226,21 @@ pub(super) fn candidates_with_coverage(
     let Some(coverage) = CoverageFilter::new(query) else {
         return Vec::new();
     };
-    let fonts = match &query.scope {
-        CandidateScopeKey::Family(family) => family_fonts(family.as_str()),
-        CandidateScopeKey::All => all_fonts(),
-        CandidateScopeKey::NativeFallback { base_family } => {
-            fallback_fonts(base_family.as_str(), query)
-        }
-    };
+    let (fonts, rank_policy) = matching_fonts(query, &coverage);
     let mut results: Vec<(Candidate, Option<CoreTextCoverageBitmap>)> = fonts
         .into_iter()
-        .filter(|font| coverage.accepts(font))
-        .filter(|font| font_supports_query_languages(font, query))
         .filter_map(|font| {
             let bitmap = font_character_set_bitmap(&font);
             let candidate = candidate_from_font(font)?;
             Some((candidate, bitmap))
         })
         .collect();
-    if matches!(query.scope, CandidateScopeKey::All) && results.len() > 1 {
-        let preferred = preferred_family_for_query(query);
-        let families = available_family_names();
+    if let FamilyRankPolicy::ByAvailableFamilies {
+        families,
+        preferred,
+    } = rank_policy
+        && results.len() > 1
+    {
         order_candidates_by_family_rank(
             &mut results,
             |(candidate, _)| candidate.family.as_str(),
@@ -485,22 +541,12 @@ pub(super) fn order_candidates_by_family_rank<T>(
     });
 }
 
-fn fallback_fonts(family: &str, query: &CandidateQueryKey) -> Vec<CFRetained<CTFont>> {
-    let mut fonts = Vec::new();
-    // GNU `macfont_list` (`src/macfont.m:2353-2385, 3617-3700`) prioritizes
-    // CoreText's system-preferred family for the script/characters (e.g.,
-    // Geeza Pro for Arabic, Lucida Grande for Hebrew, Thonburi for Thai) ahead
-    // of the base face's fixed-pitch cascade (Menlo -> Courier New / Ayuthaya).
-    let preferred = preferred_family_for_query(query);
-    if let Some(ref pref_family) = preferred {
-        fonts.extend(family_fonts(pref_family));
-    }
-
+fn base_fallback_fonts(family: &str, query: &CandidateQueryKey) -> Vec<CFRetained<CTFont>> {
     let name = CFString::from_str(family);
     // SAFETY: null is the documented identity matrix.
     let base = unsafe { CTFont::with_name(&name, 0.0, ptr::null()) };
     let required: String = query.required.chars().collect();
-    let extra = if required.is_empty() {
+    if required.is_empty() {
         cascade_fonts(family, &query.languages)
     } else {
         let required = CFString::from_str(&required);
@@ -515,17 +561,7 @@ fn fallback_fonts(family: &str, query: &CandidateQueryKey) -> Vec<CFRetained<CTF
         // SAFETY: the range covers the complete live CFString, and the optional
         // language is a retained UTS #35 identifier for the duration of the call.
         vec![unsafe { base.for_string_with_language(&required, range, language.as_deref()) }]
-    };
-    for font in extra {
-        if preferred
-            .as_deref()
-            .is_some_and(|pref| font_family_name(&font).as_deref() == Some(pref))
-        {
-            continue;
-        }
-        fonts.push(font);
     }
-    fonts
 }
 
 fn font_supports_query_languages(font: &CTFont, query: &CandidateQueryKey) -> bool {

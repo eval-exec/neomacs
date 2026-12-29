@@ -606,3 +606,7 @@ mod backdrop_blur_gui;
 
 #[path = "macos_heic_images_oracle.rs"]
 mod macos_heic_images_oracle;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "hello_complex_scripts_gui_oracle.rs"]
+mod hello_complex_scripts_gui_oracle;

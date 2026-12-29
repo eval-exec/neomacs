@@ -841,12 +841,10 @@ fn find_font_eval_requests_exact_registry_match_from_display_host() {
             .as_bare_symbol_name(),
         Some("iso10646-1")
     );
-    assert_eq!(
-        font_get(&[font, Value::keyword("file")])
-            .unwrap()
-            .as_utf8_str(),
-        Some("/tmp/NotoSansMonoCJKsc-Regular.otf")
-    );
+    // GNU `Ffont_get` on a `font-entity` returns `nil` for `:file` unless a
+    // custom `:file` extra was explicitly set via `font-put`; the backing file
+    // path is exposed via `font-info` element 12.
+    assert!(font_get(&[font, Value::keyword("file")]).unwrap().is_nil());
     assert!(
         fontp(&[font, Value::symbol("font-entity")])
             .unwrap()
