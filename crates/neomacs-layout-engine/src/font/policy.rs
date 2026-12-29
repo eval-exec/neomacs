@@ -689,7 +689,7 @@ pub(super) fn otf_spec_matches_for_uniscribe(
         StoredOtfLangsys::Named(requested_lang) => {
             let has_any_named = matching_scripts
                 .iter()
-                .any(|script| script.lang_syses.iter().any(|lang| lang.tag.is_some()));
+                .any(|script| script.has_named_languages());
             if !has_any_named {
                 // `src/w32uniscribe.c:922-923`: when the font defines no named
                 // language systems for this script, Uniscribe falls back to `dflt`.
@@ -705,24 +705,33 @@ pub(super) fn otf_spec_matches_for_uniscribe(
                     })
                     .collect()
             } else {
-                let mut found_named = false;
-                let mut tags = Vec::new();
-                for script in &matching_scripts {
-                    if let Some(lang) = script
-                        .lang_syses
-                        .iter()
-                        .find(|lang| lang.tag.as_deref() == Some(requested_lang.as_str()))
-                    {
-                        found_named = true;
-                        tags.extend(lang.features.iter().map(String::as_str));
-                    }
-                }
+                let found_named = matching_scripts
+                    .iter()
+                    .any(|script| script.declares_named_language(requested_lang.as_str()));
                 if !found_named {
                     return false;
                 }
-                tags
+                matching_scripts
+                    .iter()
+                    .flat_map(|script| {
+                        script
+                            .lang_syses
+                            .iter()
+                            .filter(|lang| lang.tag.as_deref() == Some(requested_lang.as_str()))
+                            .flat_map(|lang| lang.features.iter().map(String::as_str))
+                    })
+                    .collect()
             }
         }
+    };
+
+    // GNU `uniscribe_check_otf_1` (`src/w32uniscribe.c:936-961`): feature
+    // filtering (for both `features[0]` and `features[1]` against the combined
+    // `ScriptGetFontFeatureTags` union) runs only when `features[0]` (GSUB) is
+    // non-nil. When GSUB is omitted (e.g. `(arab nil nil (nil init))` or
+    // `(thai nil nil (mark))`), script and language-system validation suffice.
+    let Some(gsub) = &spec.gsub else {
+        return true;
     };
 
     let check_features = |features: &StoredOtfFeatures| -> bool {
@@ -736,9 +745,7 @@ pub(super) fn otf_spec_matches_for_uniscribe(
                 .any(|forbidden| feature_tags.iter().any(|tag| *tag == forbidden.as_str()))
     };
 
-    if let Some(gsub) = &spec.gsub
-        && !check_features(gsub)
-    {
+    if !check_features(gsub) {
         return false;
     }
     if let Some(gpos) = &spec.gpos

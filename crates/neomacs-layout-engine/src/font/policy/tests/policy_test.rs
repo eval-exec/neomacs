@@ -76,9 +76,14 @@ fn langsys(tag: Option<&str>, feature_tags: &[&str]) -> OtfLangSys {
 }
 
 fn script(tag: &str, lang_syses: Vec<OtfLangSys>) -> OtfScript {
+    let declared_named_langs = lang_syses
+        .iter()
+        .filter_map(|lang| lang.tag.clone())
+        .collect();
     OtfScript {
         tag: tag.to_owned(),
         lang_syses,
+        declared_named_langs,
     }
 }
 
@@ -353,6 +358,69 @@ fn otf_backend_policy_matches_gnu_platform_drivers() {
             &aat_only
         ),
         "macOS mac-ct never rejects AAT-only fonts on OpenType GSUB/GPOS"
+    );
+
+    // 4. Uniscribe empty-feature named language system: a font with default
+    //    `liga` plus an empty declared named language (`JAN `) must NOT borrow
+    //    default `liga` for a different missing language (`ZZZ `).
+    let with_empty_named_lang = OtfCapability {
+        gsub: vec![OtfScript {
+            tag: "latn".to_owned(),
+            lang_syses: vec![langsys(None, &["liga"])],
+            declared_named_langs: vec!["JAN ".to_owned()],
+        }],
+        gpos: vec![],
+    };
+    let missing_lang_liga = spec(
+        "latn",
+        StoredOtfLangsys::Named("ZZZ ".to_owned()),
+        Some(features(&["liga"], &[])),
+        None,
+    );
+    assert!(
+        !otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &missing_lang_liga,
+            &with_empty_named_lang
+        ),
+        "declared empty named language must prevent missing-language fallback to default"
+    );
+    let present_empty_lang_no_features = spec(
+        "latn",
+        StoredOtfLangsys::Named("JAN ".to_owned()),
+        None,
+        None,
+    );
+    assert!(
+        otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &present_empty_lang_no_features,
+            &with_empty_named_lang
+        ),
+        "declared empty named language still matches when no GSUB features are requested"
+    );
+
+    // 5. Uniscribe nil-GSUB GPOS-only exclusion (`src/w32uniscribe.c:936-961`):
+    //    for `(arab nil nil (nil init))`, `uniscribe_check_otf_1` checks
+    //    features only when `features[0]` (GSUB) is non-nil, so an Arabic font
+    //    with `init` in GSUB and `kern` in GPOS is accepted.
+    let arab_gsub_init_gpos_kern = OtfCapability {
+        gsub: vec![script("arab", vec![langsys(None, &["init"])])],
+        gpos: vec![script("arab", vec![langsys(None, &["kern"])])],
+    };
+    let gpos_forbid_init = spec(
+        "arab",
+        StoredOtfLangsys::Default,
+        None,
+        Some(features(&[], &["init"])),
+    );
+    assert!(
+        otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &gpos_forbid_init,
+            &arab_gsub_init_gpos_kern
+        ),
+        "Uniscribe skips feature checks when GSUB request is nil (src/w32uniscribe.c:936)"
     );
 }
 

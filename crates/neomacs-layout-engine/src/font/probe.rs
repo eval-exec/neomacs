@@ -97,6 +97,28 @@ pub struct OtfLangSys {
 pub struct OtfScript {
     pub tag: String,
     pub lang_syses: Vec<OtfLangSys>,
+    /// All named language-system tags declared on this script in the OpenType
+    /// table, including any whose feature list is empty (which `lang_syses`
+    /// omits to match GNU `hbfont_otf_capability`).
+    pub declared_named_langs: Vec<String>,
+}
+
+impl OtfScript {
+    /// Whether this script declares at least one named language system in the
+    /// OpenType table (even if its feature list is empty).
+    pub fn has_named_languages(&self) -> bool {
+        !self.declared_named_langs.is_empty()
+            || self.lang_syses.iter().any(|lang| lang.tag.is_some())
+    }
+
+    /// Whether this script declares the named language system `tag`.
+    pub fn declares_named_language(&self, tag: &str) -> bool {
+        self.declared_named_langs.iter().any(|lang| lang == tag)
+            || self
+                .lang_syses
+                .iter()
+                .any(|lang| lang.tag.as_deref() == Some(tag))
+    }
 }
 
 /// GSUB/GPOS capability of a font file, shaped like GNU's
@@ -309,12 +331,16 @@ fn otf_table_scripts(table: ttf_parser::opentype_layout::LayoutTable) -> Vec<Otf
         if let Some(default) = script.default_language {
             push_langsys(None, default);
         }
+        let mut declared_named_langs = Vec::new();
         for lang in script.languages {
-            push_langsys(Some(tag_string(lang.tag)), lang);
+            let lang_tag = tag_string(lang.tag);
+            declared_named_langs.push(lang_tag.clone());
+            push_langsys(Some(lang_tag), lang);
         }
         scripts.push(OtfScript {
             tag: tag_string(script.tag),
             lang_syses,
+            declared_named_langs,
         });
     }
     scripts
