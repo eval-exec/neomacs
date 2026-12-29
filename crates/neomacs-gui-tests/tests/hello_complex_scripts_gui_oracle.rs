@@ -37,7 +37,7 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
           (let* ((f (font-at beg))
                  (fam (and f (symbol-name (font-get f :family)))))
             (list label fam (nreverse comps))))
-      (list label 'missing nil))))
+      (error "Missing HELLO label: %s" label))))
 
 (defun hello-oracle-run ()
   (condition-case err
