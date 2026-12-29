@@ -308,7 +308,7 @@ pub fn upcase_word_predicate<H: super::text_host::TextHost>(
     casetab: &CaseTableOverride,
 ) -> impl Fn(u32) -> bool + Copy + 'static {
     let word = casetab
-        .is_custom()
+        .has_table()
         .then(|| crate::emacs_core::syntax::casing_word_predicate(ctx));
     move |code| word.is_some_and(|word| word(code))
 }
@@ -549,7 +549,7 @@ pub(crate) fn casify_text_with_extents(
 ) -> LispString {
     let multibyte = text.is_multibyte();
     let bytes = text.as_bytes();
-    if !multibyte && !casetab.is_custom() {
+    if !multibyte && !casetab.has_table() {
         return casify_standard_unibyte_with_extents(bytes, action, is_word, extent);
     }
     let mut out = Vec::with_capacity(bytes.len());
@@ -624,7 +624,7 @@ pub(crate) fn casify_text_with_extents(
             output_chars += 1;
         };
         let mut expanded = false;
-        if multibyte && code < 0x80 && !casetab.is_custom() {
+        if multibyte && code < 0x80 && !casetab.has_table() {
             // GNU's standard Unicode tables map ASCII one-to-one. Keep the
             // word-state decision and extent sink, but avoid Unicode iterator
             // construction for each ASCII source character. Installed tables
@@ -641,7 +641,7 @@ pub(crate) fn casify_text_with_extents(
             match char_action {
                 CharacterCaseAction::Up => {
                     let upper = ch.to_uppercase();
-                    if !casetab.is_custom() {
+                    if !casetab.has_table() {
                         if code == 0x0131 || preserve_upcase_case_string_payload(code as i64) {
                             emit(code);
                         } else {
@@ -657,7 +657,7 @@ pub(crate) fn casify_text_with_extents(
                 }
                 CharacterCaseAction::Down => {
                     let lower = ch.to_lowercase();
-                    if !casetab.is_custom() {
+                    if !casetab.has_table() {
                         if code == 0x03a3 && was_inword && !next_word {
                             emit(0x03c2);
                         } else if code == 0x212a
@@ -730,7 +730,7 @@ pub(crate) fn casify_text_with_extents(
         });
         source_index += 1;
         word_state = match action {
-            CaseAction::Up if !casetab.is_custom() => CasingWordState::Outside,
+            CaseAction::Up if !casetab.has_table() => CasingWordState::Outside,
             CaseAction::Down if !multibyte => CasingWordState::Outside,
             CaseAction::Up | CaseAction::Down | CaseAction::Capitalize | CaseAction::Initials => {
                 if is_word(code) {

@@ -283,6 +283,10 @@ fn define_key_in_rooted_keymap(
 ) -> EvalResult {
     let key = possibly_translate_key_sequence(eval, args[1])?;
     let mut events = expect_key_events(&key, symbol_mode)?;
+    // GNU `Fdefine_key` (`src/keymap.c:1143`): `if (length == 0) return Qnil;`.
+    if events.is_empty() {
+        return Ok(Value::NIL);
+    }
     // GNU `Fdefine_key` converts a Lucid event list such as `(control meta
     // shift up)` to a single event symbol through `Fevent_convert_list`,
     // whose `apply_modifiers` interns the derived name (src/keyboard.c:
@@ -1034,14 +1038,32 @@ pub(crate) fn builtin_keymapp_impl(
 pub fn builtin_event_convert_list(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("event-convert-list", &args, 1)?;
     let symbol_mode = eval.symbol_mode();
-    let converted = convert_event_description(args[0], symbol_mode)
+    let converted = convert_event_description_with_cache(args[0], symbol_mode)
         .map_err(EventDescriptionError::into_flow)?;
     // GNU `Fevent_convert_list` derives the name in `apply_modifiers`, which
     // interns it (keyboard.c:7800-7830). Publish at the producer so a caller
     // that stores the result without going through define-key still sees a
     // member, exactly as GNU does.
-    crate::emacs_core::reader::publish_derived_symbols(eval, converted);
-    Ok(converted)
+    crate::emacs_core::reader::publish_derived_symbols(eval, converted.event);
+    // GNU `Fevent_convert_list` (`src/keyboard.c:7638-7665,7882-7883`) calls
+    // `apply_modifiers (modifiers, base)` on the description's original base
+    // symbol and mask, updating `base`'s `modifier-cache` WITHOUT reparsing
+    // the converted symbol or populating `event-symbol-elements`.
+    if let Some((base_id, modifiers_bits)) = converted.symbol_modifier_cache {
+        // SAFETY: only updates `base_id`'s `modifier-cache` property; invokes
+        // no Lisp and leaves no interior borrow alive.
+        unsafe {
+            eval.obarray.with_legacy_value_write(|obarray| {
+                super::symbols::record_modifier_cache_in_obarray(
+                    obarray,
+                    base_id,
+                    modifiers_bits,
+                    converted.event,
+                )
+            })
+        }?;
+    }
+    Ok(converted.event)
 }
 
 /// `(text-char-description CHARACTER)` -> printable text description.

@@ -49,6 +49,8 @@ pub(crate) enum GnuForwardedVariable {
     SyntaxPropertizeDone,
     /// `DEFVAR_BOOL` src/syntax.c:3780.
     WordsIncludeEscapes,
+    /// `DEFVAR_BOOL` src/syntax.c:3783.
+    MultibyteSyntaxAsSymbol,
     /// `DEFVAR_LISP` src/syntax.c:3793.
     FindWordBoundaryFunctionTable,
     /// `DEFVAR_LISP` src/character.c:1138.
@@ -67,6 +69,7 @@ impl GnuForwardedVariable {
             Self::CommentEndCanBeEscaped => "comment-end-can-be-escaped",
             Self::SyntaxPropertizeDone => "syntax-propertize--done",
             Self::WordsIncludeEscapes => "words-include-escapes",
+            Self::MultibyteSyntaxAsSymbol => "multibyte-syntax-as-symbol",
             Self::FindWordBoundaryFunctionTable => "find-word-boundary-function-table",
             Self::CharScriptTable => "char-script-table",
             Self::WordCombiningCategories => "word-combining-categories",
@@ -84,6 +87,7 @@ impl GnuForwardedVariable {
         static COMMENT_END_CAN_BE_ESCAPED: OnceLock<SymId> = OnceLock::new();
         static SYNTAX_PROPERITIZE_DONE: OnceLock<SymId> = OnceLock::new();
         static WORDS_INCLUDE_ESCAPES: OnceLock<SymId> = OnceLock::new();
+        static MULTIBYTE_SYNTAX_AS_SYMBOL: OnceLock<SymId> = OnceLock::new();
         static FIND_WORD_BOUNDARY_FUNCTION_TABLE: OnceLock<SymId> = OnceLock::new();
         static CHAR_SCRIPT_TABLE: OnceLock<SymId> = OnceLock::new();
         static WORD_COMBINING_CATEGORIES: OnceLock<SymId> = OnceLock::new();
@@ -105,6 +109,9 @@ impl GnuForwardedVariable {
             }
             Self::WordsIncludeEscapes => {
                 *WORDS_INCLUDE_ESCAPES.get_or_init(|| neovm_value::intern::intern(name))
+            }
+            Self::MultibyteSyntaxAsSymbol => {
+                *MULTIBYTE_SYNTAX_AS_SYMBOL.get_or_init(|| neovm_value::intern::intern(name))
             }
             Self::FindWordBoundaryFunctionTable => {
                 *FIND_WORD_BOUNDARY_FUNCTION_TABLE.get_or_init(|| neovm_value::intern::intern(name))

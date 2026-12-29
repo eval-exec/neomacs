@@ -1635,3 +1635,246 @@ fn oracle_raw_docstrings_match_gnu_31_1() {
     let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// ---------------------------------------------------------------------------
+// PR #1528 Batch 6: syntax / parse-partial-sexp / keymap / where-is /
+// case-table / event-properties / category-table parity
+// ---------------------------------------------------------------------------
+
+/// GNU `Fupcase` / `casify_object` / `Fchar_equal` (`src/casefiddle.c`,
+/// `src/editfns.c:4440`) consult `(standard-case-table)` directly so in-place
+/// mutations via `set-case-syntax` take effect immediately for characters,
+/// strings, and case-folded comparisons.
+#[test]
+fn oracle_standard_case_table_in_place_mutation_affects_upcase_and_char_equal() {
+    let form = r#"(let ((orig (copy-case-table (standard-case-table))))
+  (unwind-protect
+      (progn
+        (set-case-syntax ?a "w" (standard-case-table))
+        (let ((after-lower (list (upcase ?a)
+                                 (upcase "abc")
+                                 (char-equal ?a ?A))))
+          (set-case-syntax ?A "w" (standard-case-table))
+          (append after-lower
+                  (list (downcase ?A)
+                        (downcase "ABC")
+                        (char-equal ?a ?A)
+                        (char-equal ?b ?B)))))
+    (set-standard-case-table orig)))"#;
+    let expect = expect_test::expect![[r#""OK (97 \"aBC\" t 65 \"Abc\" nil t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Faccessible_keymaps` (`src/keymap.c:1948-2100`) traverses prefix
+/// keymaps breadth-first, so shorter key sequences (`[8 98]`, `[f1 98]`,
+/// `[help 98]`) precede longer `[menu-bar ...]` paths in `where-is-internal`.
+#[test]
+fn oracle_where_is_internal_breadth_first_prefix_order() {
+    let form = r#"(list (where-is-internal 'describe-bindings)
+      (where-is-internal 'describe-key)
+      (where-is-internal 'describe-function (current-global-map))
+      (where-is-internal 'describe-coding-system (current-global-map))
+      (let ((p (make-sparse-keymap))
+            (m (make-sparse-keymap)))
+        (define-key p "k" 'review-cmd)
+        (set-keymap-parent m p)
+        (define-key m "k" 'other-cmd)
+        (define-key m "x" p)
+        (where-is-internal 'review-cmd (list m))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (([8 98] [f1 98] [help 98] [menu-bar help-menu describe list-keybindings]) ([8 107] [f1 107] [help 107] [menu-bar help-menu describe describe-key-1]) ([8 102] [f1 102] [help 102] [menu-bar help-menu describe describe-function]) ([8 67] [f1 67] [help 67] [menu-bar help-menu describe describe-coding-system] [menu-bar options mule describe-coding-system]) ([120 107]))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `scan_lists` (`src/syntax.c:2649-2675,2723-2724,2895-2896`) applies
+/// `syntax_multibyte` when `sexpflag && multibyte_syntax_as_symbol`,
+/// classifying non-ASCII chars as `Ssymbol` while preserving raw `p` prefix
+/// skipping in both directions.
+#[test]
+fn oracle_scan_sexps_honors_multibyte_syntax_as_symbol() {
+    let form = r#"(list (with-temp-buffer
+        (setq-local multibyte-syntax-as-symbol t)
+        (insert "。")
+        (scan-sexps 1 1))
+      (with-temp-buffer
+        (setq-local multibyte-syntax-as-symbol t)
+        (insert "。")
+        (scan-sexps 2 -1))
+      (with-temp-buffer
+        (emacs-lisp-mode)
+        (insert "。")
+        (scan-sexps 1 1))
+      (with-temp-buffer
+        (setq-local multibyte-syntax-as-symbol t)
+        (insert "中。")
+        (scan-sexps 1 1))
+      (with-temp-buffer
+        (set-syntax-table (copy-syntax-table))
+        (modify-syntax-entry ?。 ". p")
+        (setq-local multibyte-syntax-as-symbol t)
+        (insert "。 a")
+        (list (scan-sexps 1 1) (scan-sexps 2 -1))))"#;
+    let expect = expect_test::expect![[r#""OK (2 1 2 3 (4 nil))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `internalize_parse_state` (`src/syntax.c:3498-3559`) and
+/// `scan_sexps_forward` (`src/syntax.c:3225-3236`) walk `OLDSTATE` and
+/// `levelstarts` with `Fcar`/`Fcdr`, signaling `(wrong-type-argument listp X)`
+/// for non-lists and dotted tails.
+#[test]
+fn oracle_parse_partial_sexp_oldstate_list_validation() {
+    let form = r#"(mapcar
+  (lambda (oldstate)
+    (condition-case err
+        (with-temp-buffer
+          (insert "(a)")
+          (parse-partial-sexp 1 4 nil nil oldstate))
+      (error err)))
+  '(0 t "x" []
+    (0 . 1)
+    (0 nil . 1)
+    (0 nil nil . foo)
+    (0 nil nil nil nil nil nil nil . 1)
+    (0 nil nil nil nil nil nil nil nil foo)
+    (0 nil nil nil nil nil nil nil nil (1 . 2))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((wrong-type-argument listp 0) (wrong-type-argument listp t) (wrong-type-argument listp \"x\") (wrong-type-argument listp []) (wrong-type-argument listp 1) (wrong-type-argument listp 1) (wrong-type-argument listp foo) (wrong-type-argument listp 1) (wrong-type-argument listp foo) (wrong-type-argument listp 2))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `internalize_parse_state` (`src/syntax.c:3521-3558`) and
+/// `scan_sexps_forward` (`src/syntax.c:3256-3325`): non-char truthy `instring`
+/// is generic fence, `incomment` `0` is outside / negative is flat (`t`),
+/// truthy `quoted` enters `startquoted:` -> `symstarted:` without setting
+/// `curlevel->last`, and `comstyle` is preserved independently of `incomment`.
+#[test]
+fn oracle_parse_partial_sexp_oldstate_semantics() {
+    let form = r#"(list (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil "x")))
+      (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil foo)))
+      (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil nil nil foo)))
+      (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil nil nil t)))
+      (with-temp-buffer
+        (parse-partial-sexp 1 1 nil nil '(0 nil nil nil nil t)))
+      (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil nil 0)))
+      (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil nil -1)))
+      (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil nil nil nil nil "b")))
+      (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil nil nil nil nil 1)))
+      (with-temp-buffer
+        (insert "(a)")
+        (parse-partial-sexp 1 4 nil nil '(0 nil nil nil nil nil nil 2))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((0 nil nil t nil nil 0 nil -1 nil nil) (0 nil nil t nil nil 0 nil -1 nil nil) (-1 nil nil nil nil nil -1 nil nil nil nil) (-1 nil nil nil nil nil -1 nil nil nil nil) (0 nil nil nil nil t 0 nil nil nil nil) (0 nil 1 nil nil nil 0 nil nil nil nil) (0 nil nil nil t nil 0 nil -1 nil nil) (0 nil 1 nil nil nil 0 syntax-table nil nil nil) (0 nil 1 nil nil nil 0 1 nil nil nil) (0 nil 1 nil nil nil 0 2 nil nil nil))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdefine_key` (`src/keymap.c:1143`) returns `nil` when `KEY` has zero
+/// length (`""` or `[]`).
+#[test]
+fn oracle_define_key_empty_sequence_returns_nil() {
+    let form = r#"(list (define-key (make-sparse-keymap) "" 'x)
+      (define-key (make-sparse-keymap) [] 'x))"#;
+    let expect = expect_test::expect![[r#""OK (nil nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `syms_of_keyboard` leaves `event-kind` nil on function-key symbols such
+/// as `backspace` and `f1`, and `reorder_modifiers` / `apply_modifiers`
+/// populates `modifier-cache` on event base symbols including `nil` and
+/// `backspace`.
+#[test]
+fn oracle_event_symbol_kind_and_modifier_cache() {
+    let form = r#"(let ((m (make-sparse-keymap))
+      (ev (event-convert-list '(control M-review-event))))
+  (define-key m [M-C-review-ev2] 'ignore)
+  (list (get 'backspace 'event-kind)
+        (get 'f1 'event-kind)
+        (and (get 'backspace 'modifier-cache) t)
+        (get nil 'modifier-cache)
+        ev
+        (get 'M-review-event 'modifier-cache)
+        (get 'review-event 'modifier-cache)
+        (get ev 'event-symbol-elements)
+        (event-basic-type (event-convert-list '(control fresh-review-ev)))
+        (get 'review-ev2 'modifier-cache)))"#;
+    let expect = expect_test::expect![[
+        r#""OK (nil nil t ((0)) C-M-review-event ((67108864 . C-M-review-event)) nil nil nil ((201326592 . C-M-review-ev2)))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Faccessible_keymaps` / `accessible_keymaps_1` (`src/keymap.c:1983-2006`)
+/// folds `[ESC key]` prefix maps into metized single-event prefixes of the same
+/// length and inserts them immediately after the current map so `where-is-internal`
+/// visits `M-a k` before sibling two-key prefix maps such as `x k`.
+#[test]
+fn oracle_where_is_internal_meta_prefix_queue_order() {
+    let form = r#"(list
+  (where-is-internal
+   'cmd
+   '((keymap
+      (27 keymap (97 keymap (107 . cmd)))
+      (120 keymap (107 . cmd))))
+   'non-ascii)
+  (where-is-internal
+   'cmd
+   '((keymap
+      (27 keymap (97 keymap (107 . cmd)) (98 keymap (107 . cmd)))
+      (120 keymap (107 . cmd))))
+   nil)
+  (let ((meta-prefix-char 24))
+    (where-is-internal
+     'cmd
+     '((keymap (27 keymap (97 keymap (107 . cmd)))))
+     nil))
+  (let ((meta-prefix-char 24))
+    (where-is-internal
+     'cmd
+     '((keymap
+        (24 keymap (97 keymap (107 . cmd)))
+        (120 keymap (107 . cmd))))
+     'non-ascii))
+  (let ((meta-prefix-char nil))
+    (where-is-internal
+     'cmd
+     '((keymap (27 keymap (97 keymap (107 . cmd)))))
+     nil))
+  (let ((s (make-symbol "review-event")))
+    (event-convert-list (list s))
+    (get s 'modifier-cache)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ([134217825 107] ([134217826 107] [134217825 107] [120 107]) ([27 97 107]) [134217825 107] ([27 97 107]) ((0 . review-event)))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fmake_category_table` (`src/category.c:254-259`) leaves the `ascii`
+/// cache slot `nil`, and `init_category_once` (`src/category.c:428-432`) leaves
+/// `standard-category-table` top-level content slots `nil` so split ASCII
+/// sub-char-tables preserve `nil` entries for unmodified control chars.
+#[test]
+fn oracle_category_table_printed_layout_matches_gnu() {
+    let form = r#"(list (and (string-match-p "category-table nil" (prin1-to-string (make-category-table))) t)
+      (and (string-match-p "\\[3 0 nil" (prin1-to-string (standard-category-table))) t))"#;
+    let expect = expect_test::expect![[r#""OK (t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}

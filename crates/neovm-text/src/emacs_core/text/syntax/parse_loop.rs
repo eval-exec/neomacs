@@ -27,6 +27,22 @@
 
 use super::*;
 
+/// Pending atom state carried across characters inside `run_parse_loop`.
+///
+/// GNU `scan_sexps_forward` (`src/syntax.c:3256-3325`) distinguishes a symbol
+/// started inside the current scan (recording `curlevel->last = prev_from`)
+/// from a symbol continued after resuming with `start_quoted = true`
+/// (`goto startquoted; ... goto symstarted;`, where `curlevel->last` stays `-1`
+/// so finishing the symbol does not overwrite `curlevel->prev`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(super) enum ActiveAtom {
+    /// Atom began within this scan at 1-based Lisp character position.
+    StartedAt(i64),
+    /// Atom continued from an incoming `quoted` flag before `FROM`.
+    ContinuedFromQuote,
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 /// The loop-carried state of a scan at a loop top: everything the iterations
 /// after it read.
@@ -44,7 +60,7 @@ pub(super) struct LoopState {
     pub(super) pps: PartialParseState,
     /// Start of the symbol or word run still being scanned (GNU's pending
     /// `curlevel->last` before `symdone`).
-    pub(super) atom_start: Option<i64>,
+    pub(super) atom_start: Option<ActiveAtom>,
     /// GNU `forw_comment`'s `prev_syntax` for a resumed comment. Consumed by
     /// the first iteration of a fresh scan, so it is `None` at every later
     /// loop top.
@@ -67,7 +83,7 @@ pub struct LoopState {
     pub(super) pps: PartialParseState,
     /// Start of the symbol or word run still being scanned (GNU's pending
     /// `curlevel->last` before `symdone`).
-    pub(super) atom_start: Option<i64>,
+    pub(super) atom_start: Option<ActiveAtom>,
     /// GNU `forw_comment`'s `prev_syntax` for a resumed comment. Consumed by
     /// the first iteration of a fresh scan, so it is `None` at every later
     /// loop top.
@@ -139,7 +155,7 @@ pub(super) struct LoopTop<'a> {
     pub(super) char_pos: usize,
     pub(super) byte_pos: EmacsBytePos,
     pub(super) pps: &'a PartialParseState,
-    pub(super) atom_start: Option<i64>,
+    pub(super) atom_start: Option<ActiveAtom>,
 }
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -148,7 +164,7 @@ pub struct LoopTop<'a> {
     pub(crate) char_pos: usize,
     pub(super) byte_pos: EmacsBytePos,
     pub(super) pps: &'a PartialParseState,
-    pub(super) atom_start: Option<i64>,
+    pub(super) atom_start: Option<ActiveAtom>,
 }
 
 impl LoopTop<'_> {
@@ -384,11 +400,18 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
     let mut idx = 0;
     let mut comment_exit = ParseCommentExit::RangeBoundary;
 
-    let finish_atom = |state: &mut PartialParseState, atom_start: &mut Option<i64>| {
-        if let Some(start) = atom_start.take() {
+    let finish_atom = |state: &mut PartialParseState, atom_start: &mut Option<ActiveAtom>| {
+        if let Some(ActiveAtom::StartedAt(start)) = atom_start.take() {
             state.finish_current_level_sexp(start);
         }
     };
+
+    // GNU `scan_sexps_forward` (`src/syntax.c:3240-3248`): `state->quoted = 0;`
+    // before jumping to `startincomment`. Inside a comment, an incoming quoted
+    // bit describes how the previous range ended, not a pending top-level quote.
+    if state.in_comment.is_some() {
+        state.quoted = false;
+    }
 
     // GNU `scan_sexps_forward` enters its loop through `in_2char_comment_start`
     // (src/syntax.c:3265): a parse RESUMED from an OLDSTATE whose element 10
@@ -409,13 +432,13 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
             let (_, next_flags) =
                 syntax_class_and_flags(buf, table, chars.peek(), from_char, &prop_cache);
             if next_flags.contains(SyntaxFlags::COMMENT_START_SECOND) {
-                state.in_comment = Some(ParseCommentState::Syntax {
-                    depth: 1,
-                    flavor: CommentFlavor::two_char_start(prev_flags, next_flags),
-                });
-                // GNU `comstr_start = prev_from`: the Lisp position of the
-                // pair's first character, the one before FROM.
-                state.comment_or_string_start = Some(from_char as i64);
+                state.enter_comment(
+                    ParseCommentState::Syntax {
+                        depth: 1,
+                        flavor: CommentFlavor::two_char_start(prev_flags, next_flags),
+                    },
+                    from_char as i64,
+                );
                 chars.skip();
                 idx = 1;
                 state.prev_syntax = PARSE_PREV_SYNTAX_SMAX;
@@ -508,6 +531,13 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
         if state.quoted {
             state.quoted = false;
             if state.in_comment.is_none() {
+                if state.in_string.is_none() {
+                    // GNU `startquoted:` -> `INC_FROM; goto symstarted;` with
+                    // `curlevel->last == -1`: subsequent word/symbol/quote
+                    // characters continue the quoted symbol without recording
+                    // a new start position in element 2.
+                    atom_start.get_or_insert(ActiveAtom::ContinuedFromQuote);
+                }
                 idx += 1;
                 continue;
             }
@@ -558,8 +588,7 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
                 ParseCommentState::Fence => {
                     if class == SyntaxClass::CommentFence {
                         idx += 1;
-                        state.in_comment = None;
-                        state.comment_or_string_start = None;
+                        state.close_comment_fence();
                         state.prev_syntax = PARSE_PREV_SYNTAX_SMAX;
                         if commentstop == CommentStopMode::SyntaxTable {
                             break;
@@ -743,8 +772,7 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
                 // completed sexp after the comment scan.
                 atom_start = None;
             }
-            state.in_comment = Some(ParseCommentState::Syntax { depth: 1, flavor });
-            state.comment_or_string_start = Some(pos1);
+            state.enter_comment(ParseCommentState::Syntax { depth: 1, flavor }, pos1);
             chars.skip();
             idx += 2;
             state.prev_syntax = PARSE_PREV_SYNTAX_SMAX;
@@ -829,11 +857,13 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
                 continue;
             }
             SyntaxClass::Comment => {
-                state.in_comment = Some(ParseCommentState::Syntax {
-                    depth: 1,
-                    flavor: CommentFlavor::single(flags),
-                });
-                state.comment_or_string_start = Some(pos1);
+                state.enter_comment(
+                    ParseCommentState::Syntax {
+                        depth: 1,
+                        flavor: CommentFlavor::single(flags),
+                    },
+                    pos1,
+                );
                 idx += 1;
                 if commentstop != CommentStopMode::None {
                     comment_exit = ParseCommentExit::StoppedAtEntry;
@@ -842,8 +872,7 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
                 continue;
             }
             SyntaxClass::CommentFence => {
-                state.in_comment = Some(ParseCommentState::Fence);
-                state.comment_or_string_start = Some(pos1);
+                state.enter_comment(ParseCommentState::Fence, pos1);
                 idx += 1;
                 if commentstop != CommentStopMode::None {
                     comment_exit = ParseCommentExit::StoppedAtEntry;
@@ -858,7 +887,7 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
                 // then continues scanning the symbol.  The atom is only promoted
                 // to a *completed* sexp (`curlevel->prev`, our element 2) when a
                 // non-symbol char ends the run via `symdone'.
-                atom_start.get_or_insert(pos1);
+                atom_start.get_or_insert(ActiveAtom::StartedAt(pos1));
                 if idx + 1 < to_idx {
                     chars.skip();
                     idx += 2;
@@ -875,7 +904,7 @@ pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
                 continue;
             }
             SyntaxClass::Word | SyntaxClass::Symbol => {
-                atom_start.get_or_insert(pos1);
+                atom_start.get_or_insert(ActiveAtom::StartedAt(pos1));
             }
             SyntaxClass::Quote => {
                 // GNU `scan_sexps_forward`: a top-level Squote (expression

@@ -154,11 +154,15 @@ impl WhereIsIndexEpoch {
 /// The keymap state from which a reverse index was derived.
 ///
 /// GNU compares the active keymap list with `equal` and separately flushes its
-/// cache at keymap mutation chokepoints. Storing both inputs makes stale reuse
-/// unrepresentable through this interface.
+/// cache at keymap mutation chokepoints. Storing the active keymaps, mutation
+/// epoch, and effective `meta-prefix-char` makes stale reuse unrepresentable
+/// through this interface while keeping `WhereIsKeymapState` at 32 bytes
+/// (matching `Context`'s pinned release layout).
 pub struct WhereIsKeymapState {
     epoch_and_flags: WhereIsIndexEpoch,
-    keymaps: Vec<Value>,
+    /// Immediate fixnum or `Value::NIL` (never a heap object).
+    meta_prefix_char: Value,
+    keymaps: Box<[Value]>,
 }
 
 impl WhereIsKeymapState {
@@ -166,16 +170,20 @@ impl WhereIsKeymapState {
         keymaps: &[Value],
         epoch: KeymapMutationEpoch,
         has_unloaded_autoload_member: bool,
+        meta_prefix_char: Option<i64>,
     ) -> Self {
         Self {
             epoch_and_flags: WhereIsIndexEpoch::new(epoch, has_unloaded_autoload_member),
-            keymaps: keymaps.to_vec(),
+            meta_prefix_char: meta_prefix_char.map_or(Value::NIL, Value::fixnum),
+            keymaps: keymaps.to_vec().into_boxed_slice(),
         }
     }
 
     #[doc(hidden)]
-    pub fn matches(&self, keymaps: &[Value]) -> bool {
-        self.epoch_and_flags.matches_epoch(keymap_mutation_epoch()) && self.keymaps == keymaps
+    pub fn matches(&self, keymaps: &[Value], meta_prefix_char: Option<i64>) -> bool {
+        self.epoch_and_flags.matches_epoch(keymap_mutation_epoch())
+            && self.meta_prefix_char == meta_prefix_char.map_or(Value::NIL, Value::fixnum)
+            && self.keymaps.as_ref() == keymaps
     }
 }
 
@@ -472,16 +480,21 @@ impl InteractiveRegistry {
     pub fn cached_where_is_sequences(
         &self,
         keymaps: &[Value],
+        meta_prefix_char: Option<i64>,
         definition: Value,
     ) -> Option<Vec<Vec<Value>>> {
-        self.cached_where_is_reverse_index(keymaps)
+        self.cached_where_is_reverse_index(keymaps, meta_prefix_char)
             .map(|index| index.sequences_for(definition))
     }
 
-    pub fn cached_where_is_reverse_index(&self, keymaps: &[Value]) -> Option<&WhereIsReverseIndex> {
+    pub fn cached_where_is_reverse_index(
+        &self,
+        keymaps: &[Value],
+        meta_prefix_char: Option<i64>,
+    ) -> Option<&WhereIsReverseIndex> {
         self.where_is_reverse_index
             .as_ref()
-            .filter(|index| index.state.matches(keymaps))
+            .filter(|index| index.state.matches(keymaps, meta_prefix_char))
     }
 
     pub fn install_where_is_reverse_index(&mut self, index: WhereIsReverseIndex) {

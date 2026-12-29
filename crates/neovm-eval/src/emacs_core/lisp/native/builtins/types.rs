@@ -583,7 +583,7 @@ pub fn builtin_char_equal_2(eval: &mut super::eval::Context, c1: Value, c2: Valu
     // fall through to the hardwired Unicode case-fold mapping.
     let casetab =
         crate::emacs_core::eval::case_tables::case_table_override_for_current_buffer(eval)?;
-    if casetab.is_custom() {
+    if casetab.has_table() {
         let down_left = casetab
             .map(neovm_text::emacs_core::casetab::CaseMap::Down, left)
             .unwrap_or_else(|| downcase_char_code_emacs_compat(left));

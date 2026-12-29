@@ -361,13 +361,22 @@ pub enum CaseMap {
     Canon,
 }
 
-/// Call-local case-table projection. Standard Unicode and installed tables
-/// are distinct modes: a missing entry in an installed table means identity,
-/// never fallback to Unicode (GNU buffer.h:1649-1663). Installed heap handles
-/// remain on the mutator that resolved them; no shared cache is added.
+/// Call-local case-table projection. Pure fallback, `(standard-case-table)`,
+/// and custom installed tables are distinct modes:
+/// - `None`: pure built-in Unicode mapping (no runtime table attached).
+/// - `Standard`: consults `STANDARD_CASE_TABLE_OBJECT` for explicit entries
+///   (so in-place mutations such as `set-case-syntax` take effect immediately),
+///   falling back to built-in Unicode only for unpopulated `nil` slots (such as
+///   non-ASCII characters in bare pre-`characters.el` test contexts).
+/// - `Installed`: a custom table where a missing entry means identity, never
+///   fallback to Unicode (GNU `buffer.h:1649-1663`).
+///
+/// Installed heap handles remain on the mutator that resolved them; no shared
+/// cache is added.
 #[derive(Clone, Copy, Debug)]
 #[doc(hidden)]
 pub enum CaseTableOverride {
+    None,
     Standard(SymbolMode),
     Installed(InstalledCaseTables),
 }
@@ -410,7 +419,7 @@ impl CaseTableOverride {
     /// default path so the hardwired Unicode mapping is used verbatim.
     #[doc(hidden)]
     pub fn none() -> Self {
-        Self::Standard(SymbolMode::Bare)
+        Self::None
     }
 
     #[doc(hidden)]
@@ -418,16 +427,19 @@ impl CaseTableOverride {
         Self::Standard(mode)
     }
 
-    /// True when a non-standard case table is installed.
+    /// True when a runtime case table (either `(standard-case-table)` or a
+    /// custom buffer-local table) is attached and must be consulted instead of
+    /// assuming hardcoded ASCII/Unicode rules.
     #[doc(hidden)]
-    pub fn is_custom(&self) -> bool {
-        matches!(self, Self::Installed(_))
+    pub fn has_table(&self) -> bool {
+        !matches!(self, Self::None)
     }
 
     /// Object identity for per-lookup caches (the active standard or installed
     /// downcase char-table's tagged bits, or `0` when no table is cached yet).
     pub(crate) fn cache_identity(&self) -> usize {
         match *self {
+            Self::None => 0,
             Self::Standard(_) => {
                 STANDARD_CASE_TABLE_OBJECT.with(|slot| slot.borrow().map_or(0, |v| v.bits()))
             }
@@ -471,6 +483,7 @@ impl CaseTableOverride {
     pub(crate) fn is_upper(&self, ch: char) -> bool {
         let code = ch as i64;
         match *self {
+            Self::None => neovm_value::emacs_char::downcase_char_code_emacs_compat(code) != code,
             Self::Standard(mode) => standard_case_table_is_upper(ch, mode),
             Self::Installed(tables) => self.map(CaseMap::Down, code).map_or_else(
                 || standard_case_table_is_upper(ch, tables.symbol_mode),
@@ -487,6 +500,7 @@ impl CaseTableOverride {
         }
         let code = ch as i64;
         match *self {
+            Self::None => neovm_value::emacs_char::upcase_char_code_emacs_compat(code) != code,
             Self::Standard(mode) => standard_case_table_is_lower(ch, mode),
             Self::Installed(tables) => self.map(CaseMap::Up, code).map_or_else(
                 || standard_case_table_is_lower(ch, tables.symbol_mode),
@@ -495,27 +509,50 @@ impl CaseTableOverride {
         }
     }
 
-    /// Standard tables defer to the built-in Unicode mapping; installed tables
-    /// return their natnum entry or the original character for every lookup.
+    /// Look up `code` in the active case table.
+    ///
+    /// - `None`: always defers to the built-in Unicode mapping (`None`).
+    /// - `Standard`: consults `STANDARD_CASE_TABLE_OBJECT` (honoring in-place
+    ///   mutations like `set-case-syntax`), returning `None` only when the
+    ///   slot is unpopulated (`nil`) so bare pre-`characters.el` contexts fall
+    ///   back to built-in Unicode.
+    /// - `Installed`: returns the table's natnum entry or `Some(code)`
+    ///   (identity) for every lookup.
     #[doc(hidden)]
     pub fn map(&self, which: CaseMap, code: i64) -> Option<i64> {
-        let Self::Installed(tables) = *self else {
-            return None;
-        };
-        let table = match which {
-            CaseMap::Down => tables.down,
-            CaseMap::Up => tables.up,
-            CaseMap::Canon => tables.canon,
-        };
-        if !is_case_table_subsidiary(&table) {
-            return Some(code);
+        match *self {
+            Self::None => None,
+            Self::Standard(mode) => {
+                let standard = STANDARD_CASE_TABLE_OBJECT.with(|slot| *slot.borrow())?;
+                let table = match which {
+                    CaseMap::Down => standard,
+                    CaseMap::Up => case_table_extra(standard, 0),
+                    CaseMap::Canon => case_table_extra(standard, 1),
+                };
+                if !is_case_table_subsidiary(&table) {
+                    return None;
+                }
+                super::chartable::ct_lookup_with_symbols(&table, code, mode)
+                    .ok()
+                    .and_then(fixnum_char)
+            }
+            Self::Installed(tables) => {
+                let table = match which {
+                    CaseMap::Down => tables.down,
+                    CaseMap::Up => tables.up,
+                    CaseMap::Canon => tables.canon,
+                };
+                if !is_case_table_subsidiary(&table) {
+                    return Some(code);
+                }
+                Some(
+                    super::chartable::ct_lookup_with_symbols(&table, code, tables.symbol_mode)
+                        .ok()
+                        .and_then(fixnum_char)
+                        .unwrap_or(code),
+                )
+            }
         }
-        Some(
-            super::chartable::ct_lookup_with_symbols(&table, code, tables.symbol_mode)
-                .ok()
-                .and_then(fixnum_char)
-                .unwrap_or(code),
-        )
     }
 }
 

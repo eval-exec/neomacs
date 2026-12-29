@@ -470,11 +470,17 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
         // function-cell mutations, and other-mode `where-is` flushes) so cached
         // per-candidate M-x queries avoid remap spine walks (paying only the
         // active-keymap list equality check).
+        static META_PREFIX_CHAR_SYM: std::sync::LazyLock<SymId> =
+            std::sync::LazyLock::new(|| intern("meta-prefix-char"));
+        let meta_prefix_char = eval
+            .visible_variable_value_or_nil_by_id(*META_PREFIX_CHAR_SYM)
+            .as_fixnum();
+
         if let Some(command_name) = command_remapping_command_name(&definition, symbol_mode) {
             let indexed_mode = no_menu_bindings && !noindirect && symbol_mode == SymbolMode::Bare;
             let cached_hit = if indexed_mode {
                 eval.interactive()
-                    .cached_where_is_reverse_index(&keymaps)
+                    .cached_where_is_reverse_index(&keymaps, meta_prefix_char)
                     .map(|index| {
                         (
                             index.has_unloaded_autoload_member(),
@@ -544,7 +550,12 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
                         CommandRemappingProbe::Found(raw) => {
                             if !no_remap {
                                 let target = if indexed_mode {
-                                    where_is_indexed_command_remapping(eval, &keymaps, command_name)
+                                    where_is_indexed_command_remapping(
+                                        eval,
+                                        &keymaps,
+                                        meta_prefix_char,
+                                        command_name,
+                                    )
                                 } else {
                                     Some(command_remapping_normalize_target(raw, symbol_mode))
                                 };
@@ -556,9 +567,13 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
                         }
                         CommandRemappingProbe::NotFound => {
                             if !no_remap && indexed_mode {
-                                if let Some(target) =
-                                    where_is_indexed_command_remapping(eval, &keymaps, command_name)
-                                        .filter(|target| !target.is_nil())
+                                if let Some(target) = where_is_indexed_command_remapping(
+                                    eval,
+                                    &keymaps,
+                                    meta_prefix_char,
+                                    command_name,
+                                )
+                                .filter(|target| !target.is_nil())
                                 {
                                     definition = target;
                                     eval.push_specpdl_root(definition);
@@ -600,8 +615,14 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
         // menu-item `:filter` / autoload GC cannot collect pending candidates
         // stored in Rust `Vec`s (`work`, `remapped_sequences`, `found`,
         // `first_unshadowed`; r3-L2).
-        let sequences =
-            where_is_raw_sequences(eval, &keymaps, definition, no_menu_bindings, noindirect);
+        let sequences = where_is_raw_sequences(
+            eval,
+            &keymaps,
+            definition,
+            no_menu_bindings,
+            noindirect,
+            meta_prefix_char,
+        );
         for seq in &sequences {
             for ev in seq {
                 if ev.is_heap_object() {
@@ -643,8 +664,14 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
                 && !remapped
                 && let Some(function) = where_is_remap_pseudo_key_command(&sequence, symbol_mode)
             {
-                let mut seqs =
-                    where_is_raw_sequences(eval, &keymaps, function, no_menu_bindings, noindirect);
+                let mut seqs = where_is_raw_sequences(
+                    eval,
+                    &keymaps,
+                    function,
+                    no_menu_bindings,
+                    noindirect,
+                    meta_prefix_char,
+                );
                 for seq in &seqs {
                     for ev in seq {
                         if ev.is_heap_object() {
@@ -690,7 +717,7 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
                 continue;
             }
 
-            let sequence = metize_key_sequence(&sequence);
+            let sequence = metize_key_sequence(&sequence, meta_prefix_char);
             // GNU records the first unshadowed match before any filtering, because
             // its `firstonly = non-ascii` early return (keymap.c:2756-2757) sits
             // OUTSIDE the `non-key-event` filter below and hands back whatever it
@@ -740,18 +767,21 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
     where_is_result
 }
 
-/// Collapse an internal `ESC`-prefixed key sequence into GNU's meta-bit form:
-/// the `meta-prefix-char` (ESC, 27) immediately followed by a character event is
-/// replaced by that character with the meta modifier set (dropping the ESC),
-/// mirroring GNU `where_is_internal`'s `is_metized` handling. So `[27 120]`
-/// (ESC x) becomes `[134217848]` (M-x) -- the same collapse GNU applies to both
-/// `M-x` and explicitly-bound `ESC x` sequences in the where-is result.
-fn metize_key_sequence(seq: &[Value]) -> Vec<Value> {
+/// Collapse an internal `meta-prefix-char`-prefixed key sequence into GNU's
+/// meta-bit form: when `meta_prefix_char` is `Some(prefix)`, `prefix`
+/// immediately followed by a character event is replaced by that character
+/// with the meta modifier set, mirroring GNU `where_is_internal`'s
+/// `last_is_meta` handling. When `meta-prefix-char` is not a fixnum (`None`),
+/// no folding occurs.
+fn metize_key_sequence(seq: &[Value], meta_prefix_char: Option<i64>) -> Vec<Value> {
+    let Some(meta_prefix) = meta_prefix_char else {
+        return seq.to_vec();
+    };
     let mut out = Vec::with_capacity(seq.len());
     let mut i = 0;
     while i < seq.len() {
         if i + 1 < seq.len()
-            && seq[i].as_fixnum() == Some(27)
+            && seq[i].as_fixnum() == Some(meta_prefix)
             && let Some(next) = seq[i + 1].as_fixnum()
             && next & KEY_CHAR_META == 0
         {
@@ -1180,73 +1210,129 @@ fn event_symbol_base_for_mouse_event_filter(mut name: &str) -> String {
     name.to_string()
 }
 
+/// Traverse all prefix keymaps reachable from `keymap` in breadth-first order,
+/// matching GNU `Faccessible_keymaps` (`src/keymap.c:1948-2100`).
+///
+/// Breadth-first order ensures shorter key sequences (e.g. `[8 98]`, `[f1 98]`,
+/// `[help 98]`) are discovered before longer menu-bar paths (e.g.
+/// `[menu-bar help-menu describe list-keybindings]`).
 fn collect_where_is_accessible_maps(
     obarray: &Obarray,
     keymap: &Value,
-    prefix: &mut Vec<Value>,
     out: &mut Vec<(Vec<Value>, Value)>,
-    seen: &mut Vec<Value>,
-    depth: usize,
+    meta_prefix_char: Option<i64>,
     symbol_mode: SymbolMode,
 ) {
-    if depth > 50 {
-        return;
+    const MAX_PREFIX_DEPTH: usize = 50;
+
+    fn is_cycle_for_prefix(
+        existing: &[(Vec<Value>, Value)],
+        candidate_prefix: &[Value],
+        candidate_map: &Value,
+    ) -> bool {
+        existing.iter().any(|(seen_prefix, seen_map)| {
+            where_is_keymap_value_eq(seen_map, candidate_map)
+                && seen_prefix.len() <= candidate_prefix.len()
+                && candidate_prefix[..seen_prefix.len()] == seen_prefix[..]
+        })
     }
-    for seen_map in seen.iter() {
-        if where_is_keymap_value_eq(seen_map, keymap) {
-            return;
+
+    let mut queue: std::collections::VecDeque<(Vec<Value>, Value)> =
+        std::collections::VecDeque::new();
+    // Track ONLY true accessible prefix roots separately from inherited parent
+    // and composed sibling maps scanned at the same prefix. Mirrors GNU
+    // `accessible_keymaps_1` (`src/keymap.c:1962-1981`): a parent map scanned
+    // at `[]` is NOT a prefix ancestor of `[120]`, so binding `"x"` to that
+    // parent map remains reachable.
+    let mut accessible_roots: Vec<(Vec<Value>, Value)> = Vec::new();
+    queue.push_back((Vec::new(), *keymap));
+
+    while let Some((map_prefix, root_map)) = queue.pop_front() {
+        if is_cycle_for_prefix(&accessible_roots, &map_prefix, &root_map) {
+            continue;
+        }
+        accessible_roots.push((map_prefix.clone(), root_map));
+
+        // Expand `root_map` together with any composed submaps and parent
+        // keymaps at the SAME prefix in order (matching GNU `map_keymap`'s
+        // spine traversal at `thisseq`), then enqueue child prefix keymaps
+        // for the next BFS level.
+        let mut same_prefix_stack = vec![root_map];
+        let mut same_prefix_seen: Vec<Value> = Vec::new();
+        while let Some(current_map) = same_prefix_stack.pop() {
+            if same_prefix_seen
+                .iter()
+                .any(|seen| where_is_keymap_value_eq(seen, &current_map))
+            {
+                continue;
+            }
+            same_prefix_seen.push(current_map);
+            out.push((map_prefix.clone(), current_map));
+
+            if map_prefix.len() < MAX_PREFIX_DEPTH {
+                // GNU `Faccessible_keymaps` / `accessible_keymaps_1`
+                // (`src/keymap.c:1983-2006, 2078-2082`): when the current
+                // prefix ends in `meta-prefix-char`, a fixnum key folds into a
+                // metized keystroke of the same length and is inserted
+                // immediately after the current map (`push_front`) instead of
+                // at the tail of the BFS queue.
+                let last_is_meta = meta_prefix_char.is_some()
+                    && map_prefix.last().copied().and_then(Value::as_fixnum) == meta_prefix_char;
+                let mut bindings = Vec::new();
+                list_keymap_for_each_binding(
+                    &current_map,
+                    Some(obarray),
+                    |event, binding| bindings.push((event, binding)),
+                    symbol_mode,
+                );
+                for (event, binding) in bindings {
+                    let Some(prefix_keymap) =
+                        where_is_binding_prefix_keymap(obarray, &binding, symbol_mode)
+                    else {
+                        continue;
+                    };
+                    let (is_metized, child_prefix) =
+                        if last_is_meta && let Some(key_code) = event.as_fixnum() {
+                            let mut metized = map_prefix.clone();
+                            if let Some(last) = metized.last_mut() {
+                                *last = Value::fixnum(key_code | KEY_CHAR_META);
+                            }
+                            (true, metized)
+                        } else {
+                            let mut extended = Vec::with_capacity(map_prefix.len() + 1);
+                            extended.extend_from_slice(&map_prefix);
+                            extended.push(event);
+                            (false, extended)
+                        };
+                    if is_cycle_for_prefix(&accessible_roots, &map_prefix, &prefix_keymap)
+                        || is_cycle_for_prefix(&accessible_roots, &child_prefix, &prefix_keymap)
+                        || queue.iter().any(|(qp, qm)| {
+                            where_is_keymap_value_eq(qm, &prefix_keymap)
+                                && qp.len() <= child_prefix.len()
+                                && child_prefix[..qp.len()] == qp[..]
+                        })
+                    {
+                        continue;
+                    }
+                    if is_metized {
+                        queue.push_front((child_prefix, prefix_keymap));
+                    } else {
+                        queue.push_back((child_prefix, prefix_keymap));
+                    }
+                }
+            }
+
+            // Push siblings in reverse so they pop in original left-to-right order.
+            let siblings = super::keymap::list_keymap_sibling_keymaps_in_obarray(
+                Some(obarray),
+                &current_map,
+                symbol_mode,
+            );
+            for sibling in siblings.into_iter().rev() {
+                same_prefix_stack.push(sibling);
+            }
         }
     }
-
-    seen.push(*keymap);
-    out.push((prefix.clone(), *keymap));
-
-    let mut bindings = Vec::new();
-    list_keymap_for_each_binding(
-        keymap,
-        Some(obarray),
-        |event, binding| bindings.push((event, binding)),
-        symbol_mode,
-    );
-    for (event, binding) in &bindings {
-        let Some(prefix_keymap) = where_is_binding_prefix_keymap(obarray, binding, symbol_mode)
-        else {
-            continue;
-        };
-        prefix.push(*event);
-        collect_where_is_accessible_maps(
-            obarray,
-            &prefix_keymap,
-            prefix,
-            out,
-            seen,
-            depth + 1,
-            symbol_mode,
-        );
-        prefix.pop();
-    }
-
-    // Composed keymaps `(keymap SUBMAP... . PARENT)` embed sibling keymaps that
-    // share this prefix, and plain keymaps carry their parent as the spine tail.
-    // GNU's `map_keymap` / `Faccessible_keymaps` descend into all of them, so a
-    // binding reachable only through a composed submap (e.g. evil/general active
-    // state maps, whose leader `SPC` lives in a `make-composed-keymap` submap)
-    // is still found by the reverse where-is scan. Scan each at the SAME prefix.
-    for sibling in
-        super::keymap::list_keymap_sibling_keymaps_in_obarray(Some(obarray), keymap, symbol_mode)
-    {
-        collect_where_is_accessible_maps(
-            obarray,
-            &sibling,
-            prefix,
-            out,
-            seen,
-            depth + 1,
-            symbol_mode,
-        );
-    }
-
-    seen.pop();
 }
 
 /// Return raw reverse-lookup candidates, selecting GNU's complete lazy index
@@ -1257,13 +1343,14 @@ fn where_is_raw_sequences(
     definition: Value,
     no_menu_bindings: bool,
     noindirect: bool,
+    meta_prefix_char: Option<i64>,
 ) -> Vec<Vec<Value>> {
     let symbol_mode = eval.symbol_mode();
     if no_menu_bindings && !noindirect && eval.symbol_mode() == SymbolMode::Bare {
-        ensure_where_is_reverse_index(eval, keymaps);
+        ensure_where_is_reverse_index(eval, keymaps, meta_prefix_char);
         return eval
             .interactive()
-            .cached_where_is_sequences(keymaps, definition)
+            .cached_where_is_sequences(keymaps, meta_prefix_char, definition)
             .expect("where-is reverse index was just ensured");
     }
 
@@ -1279,6 +1366,7 @@ fn where_is_raw_sequences(
             &mut sequences,
             no_menu_bindings,
             noindirect,
+            meta_prefix_char,
             0,
             symbol_mode,
         );
@@ -1286,22 +1374,27 @@ fn where_is_raw_sequences(
     sequences
 }
 
-fn ensure_where_is_reverse_index(eval: &mut Context, keymaps: &[Value]) {
+fn ensure_where_is_reverse_index(
+    eval: &mut Context,
+    keymaps: &[Value],
+    meta_prefix_char: Option<i64>,
+) {
     if eval
         .interactive()
-        .cached_where_is_reverse_index(keymaps)
+        .cached_where_is_reverse_index(keymaps, meta_prefix_char)
         .is_some()
     {
         return;
     }
 
-    let index = build_where_is_reverse_index(eval.obarray(), keymaps);
+    let index = build_where_is_reverse_index(eval.obarray(), keymaps, meta_prefix_char);
     eval.interactive_mut().install_where_is_reverse_index(index);
 }
 
 fn where_is_indexed_command_remapping(
     eval: &mut Context,
     keymaps: &[Value],
+    meta_prefix_char: Option<i64>,
     command: SymId,
 ) -> Option<Value> {
     let symbol_mode = eval.symbol_mode();
@@ -1314,12 +1407,12 @@ fn where_is_indexed_command_remapping(
             symbol_mode,
         );
     }
-    ensure_where_is_reverse_index(eval, keymaps);
+    ensure_where_is_reverse_index(eval, keymaps, meta_prefix_char);
     #[cfg(test)]
     eval.interactive_mut()
         .note_where_is_reverse_index_remapping_lookup();
     eval.interactive()
-        .cached_where_is_reverse_index(keymaps)
+        .cached_where_is_reverse_index(keymaps, meta_prefix_char)
         .expect("where-is reverse index was just ensured")
         .remapping_for(command)
 }
@@ -1327,7 +1420,11 @@ fn where_is_indexed_command_remapping(
 /// Scan every accessible binding once and group its key sequences by command.
 /// In contrast, calling `collect_where_is_sequences_value` for every M-x
 /// candidate scans the same map graph thousands of times.
-fn build_where_is_reverse_index(obarray: &Obarray, keymaps: &[Value]) -> WhereIsReverseIndex {
+fn build_where_is_reverse_index(
+    obarray: &Obarray,
+    keymaps: &[Value],
+    meta_prefix_char: Option<i64>,
+) -> WhereIsReverseIndex {
     // Snapshot the mutation epoch BEFORE scanning so any concurrent thread's
     // `define-key` or keymap-autoload mutation during the walk invalidates the
     // resulting index rather than being stamped as already observed.
@@ -1338,15 +1435,11 @@ fn build_where_is_reverse_index(obarray: &Obarray, keymaps: &[Value]) -> WhereIs
 
     for keymap in keymaps {
         let mut maps = Vec::new();
-        let mut prefix = Vec::new();
-        let mut seen = Vec::new();
         collect_where_is_accessible_maps(
             obarray,
             keymap,
-            &mut prefix,
             &mut maps,
-            &mut seen,
-            0,
+            meta_prefix_char,
             SymbolMode::Bare,
         );
 
@@ -1386,7 +1479,12 @@ fn build_where_is_reverse_index(obarray: &Obarray, keymaps: &[Value]) -> WhereIs
 
     let has_unloaded_autoload_member =
         keymaps_have_unloaded_autoload_member(obarray, keymaps, SymbolMode::Bare);
-    let state = WhereIsKeymapState::new(keymaps, epoch, has_unloaded_autoload_member);
+    let state = WhereIsKeymapState::new(
+        keymaps,
+        epoch,
+        has_unloaded_autoload_member,
+        meta_prefix_char,
+    );
     WhereIsReverseIndex::from_parts(state, sequences_by_definition, remapping_by_command)
 }
 
@@ -1397,21 +1495,12 @@ fn collect_where_is_sequences_value(
     out: &mut Vec<Vec<Value>>,
     no_menu_bindings: bool,
     noindirect: bool,
-    depth: usize,
+    meta_prefix_char: Option<i64>,
+    _depth: usize,
     symbol_mode: SymbolMode,
 ) -> bool {
     let mut maps = Vec::new();
-    let mut prefix = Vec::new();
-    let mut seen = Vec::new();
-    collect_where_is_accessible_maps(
-        obarray,
-        keymap,
-        &mut prefix,
-        &mut maps,
-        &mut seen,
-        depth,
-        symbol_mode,
-    );
+    collect_where_is_accessible_maps(obarray, keymap, &mut maps, meta_prefix_char, symbol_mode);
 
     for (map_prefix, map) in maps {
         if no_menu_bindings && where_is_prefix_starts_with_mouse_event(&map_prefix, symbol_mode) {
