@@ -1097,3 +1097,181 @@ fn oracle_set_quit_char_nil_returns_nil_without_controlling_tty() {
     let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// ---------------------------------------------------------------------------
+// Process / D-Bus / GnuTLS / Tree-sitter / batch frame-parameters parity
+// (PR #1581 Subsystem C + PR #1492/#1515 shared batch/process/D-Bus fixes)
+// ---------------------------------------------------------------------------
+
+/// GNU `Finternal_default_signal_process` (`src/process.c:7356-7397`) resolves
+/// PROCESS via `get_process` before checking SIGCODE. With nil PROCESS,
+/// `*scratch*` has no process, so that error fires before `sigcode` is checked.
+#[test]
+fn oracle_internal_default_signal_process_nil_reports_scratch_has_no_process() {
+    let form = r#"(condition-case err (internal-default-signal-process nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Buffer *scratch* has no process\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `signal-process` delegates through `signal-process-functions` to
+/// `internal-default-signal-process`, resolving PROCESS before SIGCODE.
+#[test]
+fn oracle_signal_process_nil_reports_scratch_has_no_process() {
+    let form = r#"(condition-case err (signal-process nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (error \"Buffer *scratch* has no process\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU Linux `procfs_system_process_attributes` (`src/sysdep.c:3588-3788`)
+/// prepends each attribute in order, yielding `args` first and `euid` last.
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_process_attributes_key_order() {
+    let form = r#"(mapcar #'car (process-attributes (emacs-pid)))"#;
+    let expect = expect_test::expect![[
+        r#""OK (args pmem rss vsize thcount nice pri pcpu etime start ctime cstime cutime time stime utime cmajflt cminflt majflt minflt tpgid ttname sess pgrp ppid state comm group egid user euid)""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fframe_parameters` (`src/frame.c:4097-4169`) on a batch/TTY frame
+/// reports `unsplittable` and omits `icon-name` and `title` unless set via
+/// `modify-frame-parameters`.
+#[test]
+fn oracle_frame_parameters_sorted_keys() {
+    let form = r#"(sort (mapcar #'car (frame-parameters)) #'string<)"#;
+    let expect = expect_test::expect![[
+        r#""OK (background-color background-mode buffer-list buried-buffer-list cursor-color display-type font foreground-color height menu-bar-lines minibuffer modeline name no-accept-focus tab-bar-lines unsplittable visibility width)""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fframe_parameters` (`src/frame.c:4165`) stores `no-accept-focus` last
+/// via `store_in_alist`, placing it at the front of a fresh batch frame's alist.
+#[test]
+fn oracle_frame_parameters_first_key_is_no_accept_focus() {
+    let form = r#"(car (mapcar #'car (frame-parameters)))"#;
+    let expect = expect_test::expect![[r#""OK no-accept-focus""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// On a batch/TTY frame, `title` is absent from `frame-parameters` initially,
+/// present after `modify-frame-parameters` sets it, and retained as `(title)`
+/// when set back to nil (GNU `store_frame_param`).
+#[test]
+fn oracle_frame_parameters_title_appears_after_modify() {
+    let form = r#"(let ((f (selected-frame)))
+  (list (assq 'title (frame-parameters f))
+        (assq 'icon-name (frame-parameters f))
+        (progn (modify-frame-parameters f '((title . "probe")))
+               (assq 'title (frame-parameters f)))
+        (progn (modify-frame-parameters f '((title . nil)))
+               (assq 'title (frame-parameters f)))))"#;
+    let expect = expect_test::expect![[r#""OK (nil nil (title . \"probe\") (title))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `XD_DBUS_VALIDATE_BUS_ADDRESS` (`src/dbusbind.c:307-311`) accepts nil
+/// as a symbol and signals `(dbus-error "Wrong bus name" nil)`.
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_dbus_init_bus_nil_signals_wrong_bus_name() {
+    let form = r#"(condition-case err (dbus--init-bus nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (dbus-error \"Wrong bus name\" nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdbus_get_unique_name` validates BUS with `XD_DBUS_VALIDATE_BUS_ADDRESS`
+/// and includes the bus argument in both `Wrong bus name` and
+/// `No connection to bus` errors (`src/dbusbind.c:311, 315, 1035`).
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_dbus_get_unique_name_nil_signals_wrong_bus_name() {
+    let form = r#"(list (condition-case err (dbus-get-unique-name nil) (error err))
+      (condition-case err (dbus-get-unique-name :session) (error err)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((dbus-error \"Wrong bus name\" nil) (dbus-error \"No connection to bus\" :session))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdbus_message_internal` (`src/dbusbind.c:1373-1376`) checks
+/// MESSAGE-TYPE with `CHECK_FIXNAT` (signaling `wholenump` on non-fixnum or
+/// negative integers) and includes the invalid integer in `Invalid message type`.
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_dbus_message_internal_nil_signals_wholenump() {
+    let form = r#"(list (condition-case err (dbus-message-internal nil nil nil nil nil) (error err))
+      (condition-case err (dbus-message-internal -1 :session "a" nil) (error err))
+      (condition-case err (dbus-message-internal 99 :session "a" nil) (error err)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((wrong-type-argument wholenump nil) (wrong-type-argument wholenump -1) (dbus-error \"Invalid message type\" 99))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdbus__fd_close` (`src/dbusbind.c:1693`) checks FD with `CHECK_FIXNUM`.
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_dbus_fd_close_nil_signals_fixnump() {
+    let form = r#"(condition-case err (dbus--fd-close nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument fixnump nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fgnutls_hash_digest` (`src/gnutls.c:2879-2882`) validates INPUT's
+/// buffer/string/cons shape before resolving DIGEST-METHOD.
+#[test]
+fn oracle_gnutls_hash_digest_nil_signals_consp() {
+    let form = r#"(condition-case err (gnutls-hash-digest nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument consp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fgnutls_hash_mac` (`src/gnutls.c:2784-2792`) validates INPUT, then
+/// KEY, before resolving HASH-METHOD.
+#[test]
+fn oracle_gnutls_hash_mac_nil_signals_consp() {
+    let form = r#"(list (condition-case err (gnutls-hash-mac nil nil nil) (error err))
+      (condition-case err (gnutls-hash-mac nil 1 2) (error err))
+      (condition-case err (gnutls-hash-mac nil 1 "ok") (error err)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((wrong-type-argument consp nil) (wrong-type-argument consp 2) (wrong-type-argument consp 1))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `gnutls_symmetric` (`src/gnutls.c:2497-2510`) validates KEY, then
+/// INPUT, then IV before resolving CIPHER.
+#[test]
+fn oracle_gnutls_symmetric_encrypt_nil_signals_consp() {
+    let form = r#"(list (condition-case err (gnutls-symmetric-encrypt nil nil nil nil) (error err))
+      (condition-case err (gnutls-symmetric-encrypt nil 1 2 3) (error err))
+      (condition-case err (gnutls-symmetric-encrypt nil "k" 2 3) (error err))
+      (condition-case err (gnutls-symmetric-encrypt nil "k" 2 "in") (error err)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((wrong-type-argument consp nil) (wrong-type-argument consp 1) (wrong-type-argument consp 3) (wrong-type-argument consp 2))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fgnutls_symmetric_decrypt` shares `gnutls_symmetric`'s KEY -> INPUT ->
+/// IV `CHECK_CONS` validation order before resolving CIPHER.
+#[test]
+fn oracle_gnutls_symmetric_decrypt_nil_signals_consp() {
+    let form = r#"(condition-case err (gnutls-symmetric-decrypt nil nil nil nil) (error err))"#;
+    let expect = expect_test::expect![[r#""OK (wrong-type-argument consp nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Ftreesit_parse_string` (`src/treesit.c:2867-2868`) runs
+/// `CHECK_SYMBOL (language)` (accepting nil) and then `CHECK_STRING (string)`.
+#[test]
+fn oracle_treesit_parse_string_nil_signals_stringp() {
+    let form = r#"(list (condition-case err (treesit-parse-string nil nil) (error err))
+      (condition-case err (treesit-parse-string nil 123) (error err)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((wrong-type-argument stringp nil) (wrong-type-argument symbolp 123))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}

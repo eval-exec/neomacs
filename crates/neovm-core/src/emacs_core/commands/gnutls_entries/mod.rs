@@ -255,6 +255,9 @@ pub(crate) fn builtin_gnutls_format_certificate(args: &[Value]) -> EvalResult {
 
 pub(crate) fn builtin_gnutls_hash_digest(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-hash-digest", &args, 2)?;
+    // GNU `Fgnutls_hash_digest` (`src/gnutls.c:2879-2882`) validates INPUT's
+    // buffer/string/cons shape before resolving DIGEST-METHOD.
+    validate_gnutls_crypto_input_shape(args[1])?;
     let algorithm = gnutls_digest_algorithm(&args[0], mode)?;
     let input = gnutls_crypto_input_bytes(&args[1], "digest input")?;
     Ok(unibyte_value(&algorithm.digest(&input)))
@@ -262,6 +265,10 @@ pub(crate) fn builtin_gnutls_hash_digest(args: &[Value], mode: SymbolMode) -> Ev
 
 pub(crate) fn builtin_gnutls_hash_mac(args: &[Value], mode: SymbolMode) -> EvalResult {
     expect_args("gnutls-hash-mac", &args, 3)?;
+    // GNU `Fgnutls_hash_mac` (`src/gnutls.c:2784-2792`) validates INPUT, then
+    // KEY, before resolving HASH-METHOD.
+    validate_gnutls_crypto_input_shape(args[2])?;
+    validate_gnutls_crypto_input_shape(args[1])?;
     let algorithm = gnutls_mac_algorithm(&args[0], mode)?;
     let key = gnutls_crypto_input_bytes(&args[1], "MAC key")?;
     let input = gnutls_crypto_input_bytes(&args[2], "MAC input")?;
@@ -530,6 +537,12 @@ fn gnutls_symmetric_cipher(
     operation: GnutlsCipherOperation,
     mode: SymbolMode,
 ) -> Result<Value, crate::emacs_core::error::Flow> {
+    // GNU `gnutls_symmetric` (`src/gnutls.c:2497-2510`) validates KEY, then
+    // INPUT, then IV as buffer/string/cons before resolving CIPHER.
+    validate_gnutls_crypto_input_shape(args[1])?;
+    validate_gnutls_crypto_input_shape(args[3])?;
+    validate_gnutls_crypto_input_shape(args[2])?;
+
     let algorithm = gnutls_cipher_algorithm(&args[0], mode)?;
     let aead_auth_arg = args.get(4).filter(|v| !v.is_nil());
 
@@ -827,12 +840,33 @@ fn invalid_gnutls_algorithm(description: &str, value: Value) -> crate::emacs_cor
     )
 }
 
+/// GNU `src/gnutls.c` wraps a buffer or string in a 1-element list and runs
+/// `CHECK_CONS` on the result before resolving the digest/MAC/cipher
+/// algorithm (`gnutls_symmetric`, `Fgnutls_hash_mac`, `Fgnutls_hash_digest`).
+fn validate_gnutls_crypto_input_shape(value: Value) -> Result<(), crate::emacs_core::error::Flow> {
+    if value.is_buffer() || value.is_string() || value.is_cons() {
+        Ok(())
+    } else {
+        Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("consp"), value],
+        ))
+    }
+}
+
 fn gnutls_crypto_input_bytes(
     value: &Value,
     description: &str,
 ) -> Result<Vec<u8>, crate::emacs_core::error::Flow> {
     if let Some(string) = value.as_lisp_string() {
         return Ok(string.as_bytes().to_vec());
+    }
+
+    if !value.is_cons() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("consp"), *value],
+        ));
     }
 
     let Some(items) = list_to_vec(value) else {

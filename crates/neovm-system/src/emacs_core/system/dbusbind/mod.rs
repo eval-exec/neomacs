@@ -49,7 +49,7 @@ pub mod test_support {
     }
 
     pub fn get_unique_name(args: &[Value]) -> Result<Value, Flow> {
-        super::connection::get_unique_name(&args)
+        super::connection::get_unique_name(&args, neovm_value::tagged::value::SymbolMode::Bare)
     }
 
     pub fn pump(channel: &dbus::channel::Channel) -> Result<(), Flow> {

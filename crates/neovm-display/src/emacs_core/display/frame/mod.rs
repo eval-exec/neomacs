@@ -1916,6 +1916,17 @@ pub fn builtin_frame_parameter(
     Ok(frame_parameter_value(frame, param_key))
 }
 
+/// Update an existing `(key . value)` entry in place or prepend a new entry at
+/// the front, matching GNU `store_in_alist` (`src/fns.c`) as used by
+/// `Fframe_parameters` (`src/frame.c:4097-4169`).
+fn store_in_frame_param_alist(pairs: &mut Vec<(Value, Value)>, key: Value, value: Value) {
+    if let Some((_, existing)) = pairs.iter_mut().find(|(k, _)| *k == key) {
+        *existing = value;
+    } else {
+        pairs.insert(0, (key, value));
+    }
+}
+
 /// `(frame-parameters &optional FRAME)` -> alist.
 #[doc(hidden)]
 pub fn builtin_frame_parameters(
@@ -1933,20 +1944,37 @@ pub fn builtin_frame_parameters(
     let frame = frames
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let mut pairs: Vec<Value> = Vec::new();
-    // Built-in parameters.
-    pairs.push(Value::cons(FrameParam::Name.symbol(), frame.name_value()));
-    pairs.push(Value::cons(
-        FrameParam::IconName.symbol(),
-        frame.icon_name_value(),
-    ));
-    pairs.push(Value::cons(FrameParam::Title.symbol(), frame.title_value()));
-    if frame.effective_window_system().is_some() {
-        pairs.push(Value::cons(
-            Value::symbol("explicit-name"),
-            frame.explicit_name_value(),
-        ));
+    let is_gui = frame.effective_window_system().is_some();
+
+    // Seed with stored frame parameters (mirroring GNU `Fcopy_alist (f->param_alist)`
+    // at `src/frame.c:4097`), then overlay computed/built-in parameters with
+    // `store_in_frame_param_alist` in GNU's exact order so keys that are absent
+    // from `frame.parameters` are prepended in the same relative order (putting
+    // `no-accept-focus` first on fresh batch/TTY frames).
+    let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(frame.parameters.len() + 12);
+    let mut saw_icon_type = false;
+    for (k, v) in &frame.parameters {
+        let known = k
+            .as_symbol_id(symbol_mode)
+            .and_then(FrameParam::from_symbol_id);
+        if !is_gui && known == Some(FrameParam::Font) {
+            continue;
+        }
+        if known == Some(FrameParam::IconType) {
+            saw_icon_type = true;
+        }
+        let value = if known == Some(FrameParam::Font) {
+            super::font::public_frame_font_parameter_value(*v)
+        } else {
+            *v
+        };
+        pairs.push((*k, value));
     }
+
+    if !is_gui {
+        store_in_frame_param_alist(&mut pairs, FrameParam::Font.symbol(), Value::string("tty"));
+    }
+
     let width = if frame_uses_window_system_pixels(frame) {
         gui_frame_width_parameter(frame)
     } else if frame_is_top_level_non_window(frame) {
@@ -1965,88 +1993,81 @@ pub fn builtin_frame_parameters(
             .fixed_parameter(crate::window::FrameQueryParam::Height)
             .unwrap_or(Value::fixnum(frame.lines() as i64))
     };
-    pairs.push(Value::cons(Value::symbol("width"), width));
-    pairs.push(Value::cons(Value::symbol("height"), height));
-    pairs.push(Value::cons(
-        FrameParam::Visibility.symbol(),
-        frame.visibility.lisp_value(),
-    ));
-    if frame.effective_window_system().is_none() {
-        pairs.push(Value::cons(FrameParam::Font.symbol(), Value::string("tty")));
-    }
-    // GNU `Fframe_parameters` (frame.c:4150) stores `modeline' =
-    // FRAME_WANTS_MODELINE_P (f).  A normal (non-tooltip, non-minibuffer-only)
-    // frame wants a mode line, so this is t.
-    pairs.push(Value::cons(Value::symbol("modeline"), Value::T));
-    // GNU stores `no-accept-focus' = FRAME_NO_ACCEPT_FOCUS (f) in the tty
-    // branch (frame.c:4165).  It defaults to nil.
-    if frame.effective_window_system().is_none() {
-        pairs.push(Value::cons(
-            Value::symbol("no-accept-focus"),
+    let blist: Vec<Value> = frame
+        .buffer_list
+        .iter()
+        .map(|id| Value::make_buffer(*id))
+        .collect();
+    let buried: Vec<Value> = frame
+        .buried_buffer_list
+        .iter()
+        .map(|id| Value::make_buffer(*id))
+        .collect();
+
+    // GNU `src/frame.c:4133-4153`.
+    store_in_frame_param_alist(&mut pairs, FrameParam::Name.symbol(), frame.name_value());
+    store_in_frame_param_alist(&mut pairs, Value::symbol("height"), height);
+    store_in_frame_param_alist(&mut pairs, Value::symbol("width"), width);
+    store_in_frame_param_alist(&mut pairs, Value::symbol("modeline"), Value::T);
+    store_in_frame_param_alist(
+        &mut pairs,
+        FrameParam::Unsplittable.symbol(),
+        Value::bool_val(frame.no_split),
+    );
+    store_in_frame_param_alist(&mut pairs, Value::symbol("buffer-list"), Value::list(blist));
+    store_in_frame_param_alist(
+        &mut pairs,
+        Value::symbol("buried-buffer-list"),
+        Value::list(buried),
+    );
+
+    if is_gui {
+        // GNU `gui_report_frame_params` (`src/frame.c:4157-4158`).
+        store_in_frame_param_alist(
+            &mut pairs,
+            FrameParam::IconName.symbol(),
+            frame.icon_name_value(),
+        );
+        store_in_frame_param_alist(&mut pairs, FrameParam::Title.symbol(), frame.title_value());
+        store_in_frame_param_alist(
+            &mut pairs,
+            Value::symbol("explicit-name"),
+            frame.explicit_name_value(),
+        );
+        store_in_frame_param_alist(
+            &mut pairs,
+            FrameParam::Visibility.symbol(),
+            frame.visibility.lisp_value(),
+        );
+        // A GUI frame that has not stored `icon-type` still reports the
+        // platform default, the same value `frame-parameter` reads.
+        if !saw_icon_type {
+            store_in_frame_param_alist(
+                &mut pairs,
+                FrameParam::IconType.symbol(),
+                icon_type::effective_icon_type(frame),
+            );
+        }
+    } else {
+        // GNU non-window branch (`src/frame.c:4161-4166`): omits `icon-name`
+        // and `title` unless explicitly stored in `frame.parameters`, and
+        // stores `visibility` then `no-accept-focus` last so `no-accept-focus`
+        // appears first on a fresh batch/TTY frame.
+        store_in_frame_param_alist(
+            &mut pairs,
+            FrameParam::Visibility.symbol(),
+            frame.visibility.lisp_value(),
+        );
+        store_in_frame_param_alist(
+            &mut pairs,
+            FrameParam::NoAcceptFocus.symbol(),
             Value::bool_val(frame.no_accept_focus),
-        ));
+        );
     }
-    // GNU frame.c:4152-4153 — buffer-list and buried-buffer-list are
-    // stored as frame parameters.
-    {
-        let blist: Vec<Value> = frame
-            .buffer_list
-            .iter()
-            .map(|id| Value::make_buffer(*id))
-            .collect();
-        pairs.push(Value::cons(
-            Value::symbol("buffer-list"),
-            Value::list(blist),
-        ));
-    }
-    {
-        let buried: Vec<Value> = frame
-            .buried_buffer_list
-            .iter()
-            .map(|id| Value::make_buffer(*id))
-            .collect();
-        pairs.push(Value::cons(
-            Value::symbol("buried-buffer-list"),
-            Value::list(buried),
-        ));
-    }
-    // User parameters.
-    let mut saw_icon_type = false;
-    for (k, v) in &frame.parameters {
-        if frame.effective_window_system().is_none()
-            && k.as_symbol_id(symbol_mode)
-                .and_then(FrameParam::from_symbol_id)
-                .is_some_and(|param| param == FrameParam::Font)
-        {
-            continue;
-        }
-        if k.as_symbol_name(symbol_mode)
-            .is_some_and(|name| name == "width" || name == "height" || name == "visibility")
-        {
-            continue;
-        }
-        if k.as_symbol_id(symbol_mode)
-            .and_then(FrameParam::from_symbol_id)
-            == Some(FrameParam::IconType)
-        {
-            saw_icon_type = true;
-        }
-        let value = k
-            .as_symbol_id(symbol_mode)
-            .and_then(FrameParam::from_symbol_id)
-            .filter(|param| *param == FrameParam::Font)
-            .map_or(*v, |_| super::font::public_frame_font_parameter_value(*v));
-        pairs.push(Value::cons(*k, value));
-    }
-    // A GUI frame that has not stored `icon-type` still reports the platform
-    // default, the same value `frame-parameter` reads.
-    if !saw_icon_type && frame.effective_window_system().is_some() {
-        pairs.push(Value::cons(
-            FrameParam::IconType.symbol(),
-            icon_type::effective_icon_type(frame),
-        ));
-    }
-    Ok(Value::list(pairs))
+
+    Ok(Value::list(
+        pairs.into_iter().map(|(k, v)| Value::cons(k, v)).collect(),
+    ))
 }
 
 /// Store `icon-type`, then ask the host. GNU `gui_set_frame_parameters_1`
@@ -2949,25 +2970,27 @@ fn modify_frame_parameters_rooted(
                             }
                             FrameParamKey::Known(FrameParam::Title) => {
                                 if let Some(title) = frame_title_parameter_value(&pair_cdr) {
-                                    // GNU `x_set_title` (src/xfns.c:2374-2390):
-                                    // push the new title (or fallback name when nil) to the
-                                    // native window immediately; when clearing `title` to
-                                    // nil with `!explicit_name`, also mark `update_mode_lines`
-                                    // so `frame-title-format` re-evaluates on redisplay.
+                                    // GNU `x_set_title` (src/xfns.c:2374-2390) +
+                                    // `store_frame_param` (`src/frame.c`): record
+                                    // `title` in `frame.parameters` so non-window
+                                    // `frame-parameters` reports it once modified,
+                                    // and push the new title (or fallback name when
+                                    // nil) to the native window immediately.
                                     let mut mark_mode_lines = false;
                                     let mut host_title = None;
-                                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid)
-                                        && frame.title != title
-                                    {
-                                        let is_top_level_gui =
-                                            frame.effective_window_system().is_some()
-                                                && frame.parent_frame.as_frame_id().is_none();
-                                        frame.title = title;
-                                        if is_top_level_gui {
-                                            if title.is_nil() && !frame.explicit_name {
-                                                mark_mode_lines = true;
+                                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                        frame.set_known_parameter(FrameParam::Title, title);
+                                        if frame.title != title {
+                                            let is_top_level_gui =
+                                                frame.effective_window_system().is_some()
+                                                    && frame.parent_frame.as_frame_id().is_none();
+                                            frame.title = title;
+                                            if is_top_level_gui {
+                                                if title.is_nil() && !frame.explicit_name {
+                                                    mark_mode_lines = true;
+                                                }
+                                                host_title = Some(frame.host_title_lisp_string());
                                             }
-                                            host_title = Some(frame.host_title_lisp_string());
                                         }
                                     }
                                     if mark_mode_lines {
@@ -2988,6 +3011,7 @@ fn modify_frame_parameters_rooted(
                                 if let Some(icon_name) = frame_icon_name_parameter_value(&pair_cdr)
                                     && let Some(frame) = eval.frame_manager_mut().get_mut(fid)
                                 {
+                                    frame.set_known_parameter(FrameParam::IconName, icon_name);
                                     frame.icon_name = icon_name;
                                 }
                             }

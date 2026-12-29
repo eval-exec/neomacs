@@ -4281,10 +4281,11 @@ pub fn builtin_treesit_parser_set_embed_level(
 #[doc(hidden)]
 pub fn builtin_treesit_parse_string(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_args("treesit-parse-string", &args, 2)?;
+    // GNU `Ftreesit_parse_string` (`src/treesit.c:2867-2868`) runs
+    // `CHECK_SYMBOL (language)` (which accepts `nil`) and then
+    // `CHECK_STRING (string)`, forwarding `language` to
+    // `Ftreesit_parser_create`.
     let language = expect_symbol_or_nil("treesit-parse-string", args[1], eval.symbol_mode())?;
-    if language.is_nil() {
-        return Err(query_type_error("treesit-parse-string", language));
-    }
     // Anchored on the heap rather than on the whole `Context`: the borrow
     // still blocks every safepoint (all of them are `&mut Context`) while
     // leaving the disjoint `eval.buffers` mutations below alone.  This is

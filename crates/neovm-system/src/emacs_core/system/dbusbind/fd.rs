@@ -34,10 +34,11 @@ pub(super) fn fd_open(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow> 
 
 pub(super) fn fd_close(args: &[Value]) -> Result<Value, Flow> {
     expect_args("dbus--fd-close", &args, 1)?;
+    // GNU `Fdbus__fd_close` (`src/dbusbind.c:1693`): `CHECK_FIXNUM (fd)`.
     let Some(fd) = args[0].as_fixnum() else {
         return Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("integerp"), args[0]],
+            vec![Value::symbol("fixnump"), args[0]],
         ));
     };
     let found = REGISTERED.with(|slot| {
