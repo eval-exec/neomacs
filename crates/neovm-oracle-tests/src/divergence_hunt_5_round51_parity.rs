@@ -33,7 +33,7 @@ impl PrivateBus {
             .duration_since(UNIX_EPOCH)
             .expect("system clock is after the Unix epoch")
             .as_nanos();
-        let mut child = Command::new("dbus-daemon")
+        let child = Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--print-address=1"])
             .arg(format!(
                 "--address=unix:abstract=neomacs-hunt-system-{}-{nonce}",
@@ -43,7 +43,17 @@ impl PrivateBus {
             .stderr(Stdio::null())
             .spawn()
             .expect("private dbus-daemon is required");
-        let mut stdout = child.stdout.take().expect("dbus-daemon stdout is piped");
+        // Own the child before any later step can panic.  Dropping a bare
+        // `Child` does not terminate the daemon.
+        let mut bus = Self {
+            child,
+            address: String::new(),
+        };
+        let mut stdout = bus
+            .child
+            .stdout
+            .take()
+            .expect("dbus-daemon stdout is piped");
         let fd = stdout.as_raw_fd();
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         assert!(flags >= 0, "read dbus-daemon stdout flags");
@@ -65,10 +75,9 @@ impl PrivateBus {
                     .trim()
                     .to_owned();
             }
-            if child.try_wait().expect("dbus-daemon status").is_some() || Instant::now() >= deadline
+            if bus.child.try_wait().expect("dbus-daemon status").is_some()
+                || Instant::now() >= deadline
             {
-                let _ = child.kill();
-                let _ = child.wait();
                 panic!("private D-Bus daemon did not publish its address");
             }
             thread::sleep(Duration::from_millis(10));
@@ -77,7 +86,8 @@ impl PrivateBus {
             address.starts_with("unix:abstract="),
             "private bus address: {address}"
         );
-        Self { child, address }
+        bus.address = address;
+        bus
     }
 }
 
