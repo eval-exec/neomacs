@@ -7,22 +7,25 @@ use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, LispCondition, expect_min_args, signal};
 use neovm_value::value::Value;
 
-use super::connection::{self, BusKey, dbus_error};
+use super::connection::{self, BusKey, dbus_error, dbus_error_with_arg};
 use super::types::{append_arg, is_type_keyword, object_to_arg_type};
 
 pub(super) fn message_internal(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow> {
     expect_min_args("dbus-message-internal", &args, 3)?;
-    let mtype = args[0].as_fixnum().ok_or_else(|| {
-        signal(
+    // GNU `Fdbus_message_internal` (`src/dbusbind.c:1373-1376`):
+    // `CHECK_FIXNAT (message_type)` signals `wholenump` for non-fixnum or
+    // negative values, then `XD_SIGNAL2 ("Invalid message type", message_type)`.
+    let Some(mtype) = args[0].as_fixnum().filter(|&n| n >= 0) else {
+        return Err(signal(
             LispCondition::WrongTypeArgument,
-            vec![Value::symbol("natnump"), args[0]],
-        )
-    })?;
+            vec![Value::symbol("wholenump"), args[0]],
+        ));
+    };
     if !(0..=4).contains(&mtype) {
-        return Err(dbus_error("Invalid message type"));
+        return Err(dbus_error_with_arg("Invalid message type", args[0]));
     }
     let bus = args[1];
-    let key = BusKey::from_lisp(bus, false)?;
+    let key = BusKey::from_lisp(bus, false, ctx.symbol_mode())?;
     let service = args[2];
 
     let (path, interface, member, serial, error_name, handler, mut count) = match mtype {
@@ -61,12 +64,18 @@ pub(super) fn message_internal(ctx: &mut Context, args: &[Value]) -> Result<Valu
             )
         }
         2 | 3 => {
+            let min_args = if mtype == 3 { 5 } else { 4 };
+            if args.len() < min_args {
+                return Err(signal(
+                    LispCondition::WrongNumberOfArguments,
+                    vec![
+                        Value::symbol("dbus-message-internal"),
+                        Value::fixnum(args.len() as i64),
+                    ],
+                ));
+            }
             let serial = args[3].as_fixnum().unwrap_or(0) as u32;
-            let error_name = if mtype == 3 {
-                args.get(4).copied().unwrap_or(Value::NIL)
-            } else {
-                Value::NIL
-            };
+            let error_name = if mtype == 3 { args[4] } else { Value::NIL };
             (
                 Value::NIL,
                 Value::NIL,
@@ -74,7 +83,7 @@ pub(super) fn message_internal(ctx: &mut Context, args: &[Value]) -> Result<Valu
                 serial,
                 error_name,
                 Value::NIL,
-                if mtype == 3 { 5 } else { 4 },
+                min_args,
             )
         }
         _ => (
@@ -133,7 +142,7 @@ pub(super) fn message_internal(ctx: &mut Context, args: &[Value]) -> Result<Valu
         return Ok(Value::T);
     }
 
-    let serial = connection::with_channel(&key, |channel| {
+    let serial = connection::with_channel(&key, bus, |channel| {
         let serial = dbus::channel::Channel::send(channel, message)
             .map_err(|()| dbus_error("Cannot send message"))?;
         channel.flush();

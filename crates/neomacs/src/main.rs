@@ -8959,7 +8959,7 @@ fn bootstrap_buffers_with_font(
         // `neomacs-display-runtime`) and never goes through this code,
         // so we only need to set the parameter for `FrontendKind::Tty`.
         if display.frontend() == FrontendKind::Tty {
-            frame.set_parameter(
+            frame.set_initial_default_parameter(
                 FrameParam::MenuBarLines.symbol(),
                 neovm_core::emacs_core::Value::fixnum(1),
             );

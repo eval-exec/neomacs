@@ -8,6 +8,7 @@ use dbus::channel::{BusType, Channel};
 
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, LispCondition, expect_args, expect_args_range, signal};
+use neovm_value::tagged::value::SymbolMode;
 use neovm_value::value::Value;
 
 use super::watch;
@@ -44,7 +45,7 @@ impl BusKey {
         }
     }
 
-    pub(super) fn from_lisp(bus: Value, private: bool) -> Result<Self, Flow> {
+    pub(super) fn from_lisp(bus: Value, private: bool, mode: SymbolMode) -> Result<Self, Flow> {
         if bus.is_string() {
             let address = string_arg(bus)?;
             if std::env::var("DBUS_SESSION_BUS_ADDRESS")
@@ -59,26 +60,33 @@ impl BusKey {
             }
             return Ok(Self::Address(address));
         }
-        if !bus.is_bare_symbol() {
+        // GNU `XD_DBUS_VALIDATE_BUS_ADDRESS` (`src/dbusbind.c:307-316`):
+        // `CHECK_SYMBOL (bus)` accepts `nil` and `t`, then any symbol other
+        // than the four well-known bus keywords signals
+        // `(dbus-error "Wrong bus name" bus)`.
+        if !bus.is_symbol(mode) {
             return Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("symbolp"), bus],
             ));
         }
-        let key = if bus == Value::keyword_by_name(":session") {
+        let bus_sym = mode.unwrap(bus);
+        let key = if bus_sym == Value::keyword_by_name(":session") {
             Self::Session
-        } else if bus == Value::keyword_by_name(":system") {
+        } else if bus_sym == Value::keyword_by_name(":system") {
             Self::System
-        } else if bus == Value::keyword_by_name(":session-private") {
+        } else if bus_sym == Value::keyword_by_name(":session-private") {
             Self::SessionPrivate
-        } else if bus == Value::keyword_by_name(":system-private") {
+        } else if bus_sym == Value::keyword_by_name(":system-private") {
             Self::SystemPrivate
         } else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("keywordp"), bus],
-            ));
+            return Err(dbus_error_with_arg("Wrong bus name", bus));
         };
+        if matches!(key, Self::Session | Self::SessionPrivate)
+            && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
+        {
+            return Err(dbus_error_with_arg("No connection to bus", bus));
+        }
         Ok(match (key, private) {
             (Self::Session, true) => Self::SessionPrivate,
             (Self::System, true) => Self::SystemPrivate,
@@ -88,10 +96,9 @@ impl BusKey {
 }
 
 pub(super) fn init_bus(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow> {
-    let _ = ctx;
     expect_args_range("dbus--init-bus", &args, 1, 2)?;
     let private = args.get(1).copied().is_some_and(Value::is_truthy);
-    let key = BusKey::from_lisp(args[0], private)?;
+    let key = BusKey::from_lisp(args[0], private, ctx.symbol_mode())?;
     let channel = open_channel(&key)?;
     let refs = BUSES.with(|slot| {
         let mut buses = slot.borrow_mut();
@@ -102,13 +109,14 @@ pub(super) fn init_bus(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow>
     Ok(Value::fixnum(refs))
 }
 
-pub(super) fn get_unique_name(args: &[Value]) -> Result<Value, Flow> {
+pub(super) fn get_unique_name(args: &[Value], mode: SymbolMode) -> Result<Value, Flow> {
     expect_args("dbus-get-unique-name", &args, 1)?;
-    let key = BusKey::from_lisp(args[0], false)?;
+    let bus = args[0];
+    let key = BusKey::from_lisp(bus, false, mode)?;
     BUSES.with(|slot| {
         let buses = slot.borrow();
         let Some(conn) = buses.get(&key) else {
-            return Err(dbus_error("No connection to bus"));
+            return Err(dbus_error_with_arg("No connection to bus", bus));
         };
         let Some(name) = conn.channel.unique_name() else {
             return Err(dbus_error("No unique name available"));
@@ -119,12 +127,13 @@ pub(super) fn get_unique_name(args: &[Value]) -> Result<Value, Flow> {
 
 pub(super) fn with_channel<T>(
     key: &BusKey,
+    bus: Value,
     f: impl FnOnce(&Channel) -> Result<T, Flow>,
 ) -> Result<T, Flow> {
     BUSES.with(|slot| {
         let buses = slot.borrow();
         let Some(conn) = buses.get(key) else {
-            return Err(dbus_error("No connection to bus"));
+            return Err(dbus_error_with_arg("No connection to bus", bus));
         };
         f(&conn.channel)
     })
@@ -169,6 +178,10 @@ fn open_channel(key: &BusKey) -> Result<Channel, Flow> {
 
 pub(super) fn dbus_error(message: &str) -> Flow {
     signal("dbus-error", vec![Value::string(message.to_owned())])
+}
+
+pub(super) fn dbus_error_with_arg(message: &str, arg: Value) -> Flow {
+    signal("dbus-error", vec![Value::string(message.to_owned()), arg])
 }
 
 fn string_arg(value: Value) -> Result<String, Flow> {

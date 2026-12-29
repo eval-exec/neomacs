@@ -85,7 +85,6 @@ pub(crate) fn builtin_internal_default_signal_process_impl(
         ));
     }
 
-    let signal_num = parse_signal_number(&args[1])?;
     match resolve_signal_process_target_in_state(processes, buffers, args.first())? {
         SignalProcessTarget::Process(id) => {
             // Early child status: GNU's async handler has already reaped an
@@ -93,12 +92,15 @@ pub(crate) fn builtin_internal_default_signal_process_impl(
             // returns -1 without a kill. Record the same before signalling.
             processes.reap_observed_child(id);
             // `get_any_mut`, not `get_mut`: GNU's `CHECK_PROCESS` +
-            // `XPROCESS (process)->pid` (src/process.c:7379-7382) does not ask
-            // whether the process is still in `Vprocess_alist`.
+            // `XPROCESS (process)->pid` (src/process.c:7379-7382) checks
+            // `pid <= 0` BEFORE validating `sigcode` (:7385-7397).
+            if let Some(proc) = processes.get_any_mut(id)
+                && proc.kind != ProcessKind::Real
+            {
+                return Err(signal_cannot_signal_process(proc));
+            }
+            let signal_num = parse_signal_number(&args[1])?;
             if let Some(proc) = processes.get_any_mut(id) {
-                if proc.kind != ProcessKind::Real {
-                    return Err(signal_cannot_signal_process(proc));
-                }
                 return Ok(Value::fixnum(signal_process_or_unbacked_success(
                     proc,
                     signal_num.into(),
@@ -109,6 +111,7 @@ pub(crate) fn builtin_internal_default_signal_process_impl(
         }
         SignalProcessTarget::MissingNamedProcess => Ok(Value::NIL),
         SignalProcessTarget::Pid(pid) => {
+            let signal_num = parse_signal_number(&args[1])?;
             // A numeric pid that names one of this World's live children is
             // reaped first, matching the handler: after the reap `kill` sees
             // no process and returns -1, as GNU does.
@@ -4037,10 +4040,10 @@ pub(crate) fn builtin_signal_process_impl(
         && !process.is_nil()
         && is_stale_real_process_designator_in_manager(processes, process)
     {
+        let _ = parse_signal_number(&args[1])?;
         return Ok(Value::fixnum(-1));
     }
 
-    let signal_num = parse_signal_number(&args[1])?;
     match resolve_signal_process_target_in_state(processes, buffers, args.first())? {
         SignalProcessTarget::Process(id) => {
             // Early child status, as in `internal-default-signal-process`:
@@ -4048,14 +4051,15 @@ pub(crate) fn builtin_signal_process_impl(
             processes.reap_observed_child(id);
             // `get_any_mut`, matching `internal-default-signal-process` above:
             // GNU's `CHECK_PROCESS` + `XPROCESS (process)->pid`
-            // (src/process.c:7379-7382) asks the object, not the alist.  This
-            // twin is only reachable from tests, but it carried the shape the
-            // rest of this file no longer has, which is how the class comes
-            // back.
+            // (src/process.c:7379-7382) checks `pid <= 0` before validating
+            // `sigcode` (:7385-7397).
+            if let Some(proc) = processes.get_any_mut(id)
+                && proc.kind != ProcessKind::Real
+            {
+                return Err(signal_cannot_signal_process(proc));
+            }
+            let signal_num = parse_signal_number(&args[1])?;
             if let Some(proc) = processes.get_any_mut(id) {
-                if proc.kind != ProcessKind::Real {
-                    return Err(signal_cannot_signal_process(proc));
-                }
                 return Ok(Value::fixnum(signal_process_or_unbacked_success(
                     proc,
                     signal_num.into(),
@@ -4066,6 +4070,7 @@ pub(crate) fn builtin_signal_process_impl(
         }
         SignalProcessTarget::MissingNamedProcess => Ok(Value::NIL),
         SignalProcessTarget::Pid(pid) => {
+            let signal_num = parse_signal_number(&args[1])?;
             // A numeric pid that names one of this World's live children is
             // reaped first, matching the handler: after the reap `kill` sees
             // no process and returns -1, as GNU does.
@@ -4220,113 +4225,57 @@ pub(crate) fn builtin_process_attributes_impl(args: &[Value]) -> EvalResult {
         return Ok(Value::NIL);
     }
 
+    // Gather attributes in GNU Linux `procfs_system_process_attributes`
+    // (`src/sysdep.c:3588-3788`) order, then reverse once to match GNU's
+    // `Fcons (Fcons (key, val), attrs)` prepending (just like
+    // `darwin_attributes.rs`).
     let mut attrs = Vec::new();
+    let mut add = |key: &'static str, value| attrs.push(Value::cons(Value::symbol(key), value));
     if let Some((euid, egid)) = sys::process_effective_ids(pid) {
-        attrs.push(Value::cons(
-            Value::symbol("group"),
-            Value::string(sys::group_name(egid).unwrap_or_else(|| egid.to_string())),
-        ));
-        attrs.push(Value::cons(
-            Value::symbol("egid"),
-            Value::fixnum(egid as i64),
-        ));
-        attrs.push(Value::cons(
-            Value::symbol("user"),
+        add("euid", Value::fixnum(euid as i64));
+        add(
+            "user",
             Value::string(sys::user_name(euid).unwrap_or_else(|| euid.to_string())),
-        ));
-        attrs.push(Value::cons(
-            Value::symbol("euid"),
-            Value::fixnum(euid as i64),
-        ));
+        );
+        add("egid", Value::fixnum(egid as i64));
+        add(
+            "group",
+            Value::string(sys::group_name(egid).unwrap_or_else(|| egid.to_string())),
+        );
     }
 
     let stat = sys::process_stat(pid).unwrap_or_else(|| sys::ProcStatSnapshot::fallback(pid));
-    attrs.push(Value::cons(
-        Value::symbol("comm"),
-        Value::string(stat.comm.clone()),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("state"),
-        Value::string(stat.state),
-    ));
-    attrs.push(Value::cons(Value::symbol("ppid"), Value::fixnum(stat.ppid)));
-    attrs.push(Value::cons(Value::symbol("pgrp"), Value::fixnum(stat.pgrp)));
-    attrs.push(Value::cons(Value::symbol("sess"), Value::fixnum(stat.sess)));
-    attrs.push(Value::cons(
-        Value::symbol("tpgid"),
-        Value::fixnum(stat.tpgid),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("minflt"),
-        Value::fixnum(stat.minflt),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("majflt"),
-        Value::fixnum(stat.majflt),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("cminflt"),
-        Value::fixnum(stat.cminflt),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("cmajflt"),
-        Value::fixnum(stat.cmajflt),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("utime"),
-        time_list_from_ticks(stat.utime_ticks, sys::clock_ticks_per_second()),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("stime"),
-        time_list_from_ticks(stat.stime_ticks, sys::clock_ticks_per_second()),
-    ));
-    let total_ticks = stat.utime_ticks.saturating_add(stat.stime_ticks);
-    attrs.push(Value::cons(
-        Value::symbol("time"),
-        time_list_from_ticks(total_ticks, sys::clock_ticks_per_second()),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("cutime"),
-        time_list_from_ticks(stat.cutime_ticks, sys::clock_ticks_per_second()),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("cstime"),
-        time_list_from_ticks(stat.cstime_ticks, sys::clock_ticks_per_second()),
-    ));
-    let total_child_ticks = stat.cutime_ticks.saturating_add(stat.cstime_ticks);
-    attrs.push(Value::cons(
-        Value::symbol("ctime"),
-        time_list_from_ticks(total_child_ticks, sys::clock_ticks_per_second()),
-    ));
-    attrs.push(Value::cons(Value::symbol("pri"), Value::fixnum(stat.pri)));
-    attrs.push(Value::cons(Value::symbol("nice"), Value::fixnum(stat.nice)));
-    attrs.push(Value::cons(
-        Value::symbol("thcount"),
-        Value::fixnum(stat.thcount),
-    ));
+    add("comm", Value::string(stat.comm.clone()));
+    add("state", Value::string(stat.state));
+    add("ppid", Value::fixnum(stat.ppid));
+    add("pgrp", Value::fixnum(stat.pgrp));
+    add("sess", Value::fixnum(stat.sess));
+    add("ttname", Value::string(stat.ttname));
+    add("tpgid", Value::fixnum(stat.tpgid));
+    add("minflt", Value::fixnum(stat.minflt));
+    add("majflt", Value::fixnum(stat.majflt));
+    add("cminflt", Value::fixnum(stat.cminflt));
+    add("cmajflt", Value::fixnum(stat.cmajflt));
     let hz = sys::clock_ticks_per_second();
+    add("utime", time_list_from_ticks(stat.utime_ticks, hz));
+    add("stime", time_list_from_ticks(stat.stime_ticks, hz));
+    let total_ticks = stat.utime_ticks.saturating_add(stat.stime_ticks);
+    add("time", time_list_from_ticks(total_ticks, hz));
+    add("cutime", time_list_from_ticks(stat.cutime_ticks, hz));
+    add("cstime", time_list_from_ticks(stat.cstime_ticks, hz));
+    let total_child_ticks = stat.cutime_ticks.saturating_add(stat.cstime_ticks);
+    add("ctime", time_list_from_ticks(total_child_ticks, hz));
     let start_epoch_time = sys::boot_time_secs().map(|boot_secs| {
         let (start_rel_secs, start_rel_usecs) = ticks_to_secs_usecs(stat.start_ticks, hz);
         (boot_secs.saturating_add(start_rel_secs), start_rel_usecs)
     });
     let (start_secs, start_usecs) = start_epoch_time.unwrap_or((0, 0));
-    attrs.push(Value::cons(
-        Value::symbol("start"),
-        time_list_from_secs_usecs(start_secs, start_usecs),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("vsize"),
-        Value::fixnum(stat.vsize / 1024),
-    ));
-    attrs.push(Value::cons(Value::symbol("rss"), Value::fixnum(stat.rss)));
+    add("start", time_list_from_secs_usecs(start_secs, start_usecs));
     let elapsed = match (now_epoch_secs_usecs(), start_epoch_time) {
         (Some(now), Some(start)) => nonnegative_time_diff(now, start),
         _ => (0, 0),
     };
-    attrs.push(Value::cons(
-        Value::symbol("etime"),
-        time_list_from_secs_usecs(elapsed.0, elapsed.1),
-    ));
+    add("etime", time_list_from_secs_usecs(elapsed.0, elapsed.1));
     let elapsed_secs = elapsed.0 as f64 + (elapsed.1 as f64 / 1_000_000.0);
     let total_cpu_secs = if hz > 0 {
         (total_ticks as f64) / (hz as f64)
@@ -4338,27 +4287,26 @@ pub(crate) fn builtin_process_attributes_impl(args: &[Value]) -> EvalResult {
     } else {
         0.0
     };
-    attrs.push(Value::cons(
-        Value::symbol("pcpu"),
+    add(
+        "pcpu",
         Value::make_float(if pcpu.is_finite() { pcpu.max(0.0) } else { 0.0 }),
-    ));
+    );
+    add("pri", Value::fixnum(stat.pri));
+    add("nice", Value::fixnum(stat.nice));
+    add("thcount", Value::fixnum(stat.thcount));
+    add("vsize", Value::fixnum(stat.vsize / 1024));
+    add("rss", Value::fixnum(stat.rss));
     let pmem = sys::total_memory_kb()
         .filter(|mem_total_kb| *mem_total_kb > 0)
         .map(|mem_total_kb| (stat.rss as f64 * 100.0) / mem_total_kb as f64)
         .unwrap_or(0.0);
-    attrs.push(Value::cons(
-        Value::symbol("pmem"),
+    add(
+        "pmem",
         Value::make_float(if pmem.is_finite() { pmem.max(0.0) } else { 0.0 }),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("args"),
-        Value::string(sys::process_cmdline(pid, &stat.comm)),
-    ));
-    attrs.push(Value::cons(
-        Value::symbol("ttname"),
-        Value::string(stat.ttname),
-    ));
+    );
+    add("args", Value::string(sys::process_cmdline(pid, &stat.comm)));
 
+    attrs.reverse();
     Ok(Value::list(attrs))
 }
 
