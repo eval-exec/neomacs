@@ -782,6 +782,13 @@ well_known_table! {
     HashTableTest = "hash-table-test",
     KeyOrValue = "key-or-value",
     KeyAndValue = "key-and-value",
+    ActivateMarkHook = "activate-mark-hook",
+    GuiSetSelection = "gui-set-selection",
+    PostSelectRegionHook = "post-select-region-hook",
+    Primary = "PRIMARY",
+    SavedRegionSelection = "saved-region-selection",
+    TtySelectActiveRegions = "tty-select-active-regions",
+    XtermSetSelection = "xterm--set-selection",
 }
 
 #[cfg(test)]
@@ -1021,8 +1028,23 @@ mod image_keyword_tests {
                 WellKnown::SetBufferMultibyte.id().0 + 1 + offset as u32
             );
         }
+        let after_command_syms = [
+            WellKnown::ActivateMarkHook,
+            WellKnown::GuiSetSelection,
+            WellKnown::PostSelectRegionHook,
+            WellKnown::Primary,
+            WellKnown::SavedRegionSelection,
+            WellKnown::TtySelectActiveRegions,
+            WellKnown::XtermSetSelection,
+        ];
+        for (offset, sym) in after_command_syms.into_iter().enumerate() {
+            assert_eq!(
+                sym.id().0,
+                WellKnown::KeyAndValue.id().0 + 1 + offset as u32
+            );
+        }
         assert_eq!(
-            WellKnown::KeyAndValue.id().0,
+            WellKnown::XtermSetSelection.id().0,
             FIRST_ID + WellKnown::COUNT as u32 - 1,
         );
     }
