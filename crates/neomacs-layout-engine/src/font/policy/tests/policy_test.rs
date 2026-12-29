@@ -255,7 +255,106 @@ fn otf_spec_matches_checks_gsub_and_gpos_independently() {
 
 // --- GNU ftfont list-level `:otf` filter (src/ftfont.c:1026-1041) ---
 
-use super::{otf_listing_side_matches, otf_representative_ranges, otf_spec_matches_for_listing};
+use super::{
+    otf_listing_side_matches, otf_representative_ranges, otf_spec_matches_for_backend,
+    otf_spec_matches_for_listing,
+};
+
+#[test]
+fn otf_backend_policy_matches_gnu_platform_drivers() {
+    use neomacs_display_protocol::font::FontOtfDriverPolicy;
+
+    // 1. Indic v2-only font (like Windows Nirmala UI: `dev2` in GSUB+GPOS, no `deva`).
+    let nirmala_like = OtfCapability {
+        gsub: vec![script("dev2", vec![langsys(None, &["rphf", "akhn"])])],
+        gpos: vec![script("dev2", vec![langsys(None, &["abvm", "blwm"])])],
+    };
+    let deva_rphf = spec(
+        "deva",
+        StoredOtfLangsys::Default,
+        Some(features(&["rphf"], &[])),
+        None,
+    );
+    assert!(
+        !otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::HarfBuzzStrictTables,
+            &deva_rphf,
+            &nirmala_like
+        ),
+        "Linux ftcrhb requires exact `deva` script in both GSUB and GPOS"
+    );
+    assert!(
+        otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &deva_rphf,
+            &nirmala_like
+        ),
+        "Windows Uniscribe exposes `dev2` fonts for `deva` queries"
+    );
+    let deva_missing_feature = spec(
+        "deva",
+        StoredOtfLangsys::Default,
+        Some(features(&["zzzz"], &[])),
+        None,
+    );
+    assert!(
+        !otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+            &deva_missing_feature,
+            &nirmala_like
+        ),
+        "Windows Uniscribe must still reject missing required features"
+    );
+
+    // 2. GSUB-only font (script absent from GPOS) with nil GPOS feature spec.
+    let gsub_only = OtfCapability {
+        gsub: vec![script(
+            "tibt",
+            vec![langsys(None, &["ccmp", "blws", "abvs"])],
+        )],
+        gpos: vec![],
+    };
+    let tibt_spec = spec(
+        "tibt",
+        StoredOtfLangsys::Default,
+        Some(features(&["ccmp", "blws", "abvs"], &[])),
+        None,
+    );
+    assert!(!otf_spec_matches_for_backend(
+        FontOtfDriverPolicy::HarfBuzzStrictTables,
+        &tibt_spec,
+        &gsub_only
+    ));
+    assert!(otf_spec_matches_for_backend(
+        FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+        &tibt_spec,
+        &gsub_only
+    ));
+
+    // 3. AAT-only font (no GSUB, no GPOS, like macOS Devanagari Sangam MN / Kailasa).
+    let aat_only = OtfCapability {
+        gsub: vec![],
+        gpos: vec![],
+    };
+    assert!(!otf_spec_matches_for_backend(
+        FontOtfDriverPolicy::HarfBuzzStrictTables,
+        &deva_rphf,
+        &aat_only
+    ));
+    assert!(!otf_spec_matches_for_backend(
+        FontOtfDriverPolicy::UniscribeListingWithHarfBuzzCapability,
+        &deva_rphf,
+        &aat_only
+    ));
+    assert!(
+        otf_spec_matches_for_backend(
+            FontOtfDriverPolicy::ScriptRepresentativeCharsOnly,
+            &deva_rphf,
+            &aat_only
+        ),
+        "macOS mac-ct never rejects AAT-only fonts on OpenType GSUB/GPOS"
+    );
+}
 
 #[test]
 fn otf_listing_requires_the_script_in_both_tables() {

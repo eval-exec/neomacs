@@ -1884,12 +1884,19 @@ impl<'a> OpenedFont<'a> {
         font_vector_get_flexible(self.fields(), name).unwrap_or(Value::NIL)
     }
 
+    fn otf_capability(self) -> Option<&'a neovm_eval::emacs_core::eval::FontOtfCapability> {
+        self.data
+            .identity
+            .backend
+            .has_otf_capability()
+            .then(|| self.data.capability.as_deref())
+            .flatten()
+    }
+
     fn query_vector(self) -> Value {
         let m = self.data.metrics;
         let capability = self
-            .data
-            .capability
-            .as_deref()
+            .otf_capability()
             .map(otf_capability_to_lisp)
             .unwrap_or(Value::NIL);
         Value::vector(vec![
@@ -1907,9 +1914,7 @@ impl<'a> OpenedFont<'a> {
 
     fn info_vector(self) -> Value {
         let capability = self
-            .data
-            .capability
-            .as_deref()
+            .otf_capability()
             .map(otf_capability_to_lisp)
             .unwrap_or(Value::NIL);
         self.data.metrics.info_vector(
@@ -3337,8 +3342,11 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
                 {
                     return Ok(match prop {
                         FontObjectDynamicProperty::Otf => data
-                            .capability
-                            .as_deref()
+                            .identity
+                            .backend
+                            .has_otf_capability()
+                            .then(|| data.capability.as_deref())
+                            .flatten()
                             .map(otf_capability_pair_to_lisp)
                             .unwrap_or(Value::NIL),
                         FontObjectDynamicProperty::CombiningCapability => {
@@ -7392,6 +7400,9 @@ fn font_spec_matches_font_inner(
     let Some(data) = font.as_font_data() else {
         return Ok(false);
     };
+    if !data.identity.backend.has_otf_capability() {
+        return Ok(false);
+    }
     Ok(font_check_otf(otf, data.capability.as_deref()))
 }
 

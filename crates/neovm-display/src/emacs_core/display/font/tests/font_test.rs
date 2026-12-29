@@ -5141,6 +5141,111 @@ fn font_get_combining_capability_matches_gnu_driver_contract() {
 }
 
 #[test]
+fn coretext_opened_fonts_omit_otf_capability_like_gnu_mac_ct() {
+    use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
+    use neovm_value::tagged::header::{FontObjectData, FontObjectMetrics};
+    use std::num::NonZeroU32;
+    use std::sync::Arc;
+
+    crate::test_utils::init_test_tracing();
+    let capability = arab_capability();
+    let make_opened = |backend: FontBackendKind| {
+        let fields = vec![
+            Value::keyword("font-object"),
+            Value::keyword("family"),
+            Value::symbol("TestFamily"),
+            Value::keyword("name"),
+            Value::string("-Test-TestFamily-regular-normal-normal-*-14-*-*-*-p-0-iso10646-1"),
+            Value::keyword("full-name"),
+            Value::string("TestFamily:pixelsize=14"),
+            Value::keyword("file"),
+            Value::string("/tmp/test-otf-capability.ttf"),
+            Value::keyword("size"),
+            Value::fixnum(14),
+        ];
+        let identity = ResolvedFontIdentity::from_platform_file_with_variations(
+            backend,
+            "/tmp/test-otf-capability.ttf",
+            0,
+            None,
+            Vec::new(),
+        );
+        Value::make_font(FontObjectData::new(
+            fields.into(),
+            FontObjectMetrics {
+                pixel_size: 14,
+                height: 16,
+                max_width: 8,
+                ascent: 12,
+                descent: 4,
+                space_width: 8,
+                average_width: 8,
+            },
+            NonZeroU32::new(14).unwrap(),
+            Some(Arc::new(capability.clone())),
+            identity,
+        ))
+    };
+
+    // GNU `src/macfont.m:1773-1790` + `src/font.c:2528, 4260, 5330, 5688`:
+    // `macfont_driver.otf_capability == NULL`, so macOS (`CoreText`) opened
+    // fonts expose `nil` for `:otf`, `font-info` slot 13, `query-font` slot 8,
+    // and fail `font-match-p` on `:otf` specs.
+    let coretext_font = make_opened(FontBackendKind::CoreText);
+    assert_eq!(
+        font_get(&[coretext_font, Value::keyword("otf")]).unwrap(),
+        Value::NIL,
+        "macOS CoreText opened font must return nil for (font-get font :otf)"
+    );
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let _fid = ensure_selected_gui_frame(&mut eval);
+    let ct_info = font_info(&mut eval, &[coretext_font]).unwrap();
+    let ct_info_vec = ct_info.as_vector_data().expect("font-info vector");
+    assert_eq!(
+        ct_info_vec.at(13),
+        Value::NIL,
+        "macOS CoreText font-info slot 13 must be nil"
+    );
+    let ct_query = query_font(&mut eval, &[coretext_font]).unwrap();
+    let ct_query_vec = ct_query.as_vector_data().expect("query-font vector");
+    assert_eq!(
+        ct_query_vec.at(8),
+        Value::NIL,
+        "macOS CoreText query-font slot 8 must be nil"
+    );
+    let arab_spec = font_spec(&[
+        Value::keyword("otf"),
+        Value::list(vec![
+            Value::symbol("arab"),
+            Value::NIL,
+            Value::list(vec![Value::symbol("init")]),
+        ]),
+    ])
+    .unwrap();
+    assert_eq!(
+        font_match_p(&mut eval, &[arab_spec, coretext_font]).unwrap(),
+        Value::NIL,
+        "macOS CoreText opened font must return nil for (font-match-p :otf font)"
+    );
+
+    // Linux (`Fontconfig`) and Windows (`DirectWrite`) continue to expose OTF.
+    for backend in [FontBackendKind::Fontconfig, FontBackendKind::DirectWrite] {
+        let font = make_opened(backend);
+        let expected_pair = otf_capability_to_lisp(&capability).cons_cdr();
+        assert_eq!(
+            font_get(&[font, Value::keyword("otf")]).unwrap(),
+            expected_pair,
+            "{backend:?} must expose (font-get font :otf)"
+        );
+        assert_eq!(
+            font_match_p(&mut eval, &[arab_spec, font]).unwrap(),
+            Value::T,
+            "{backend:?} must match satisfied :otf spec"
+        );
+    }
+}
+
+#[test]
 fn find_font_named_langsys_request_neither_errors_nor_crashes() {
     crate::test_utils::init_test_tracing();
     // GNU Emacs 31.1 segfaults when find-font/list-fonts reaches

@@ -272,3 +272,185 @@ fn otf_named_langsys_form_matches_without_crashing() {
     // A language system the font does not advertise matches no font.
     assert_eq!(resolved_file(&service, &named("ZZZ ")), None);
 }
+
+#[test]
+fn coretext_otf_listing_keeps_non_otf_covering_fonts_and_enforces_representative_chars() {
+    use crate::font_backend::{
+        FontBackend, FontCandidate, FontCandidateQuery, FontFamilyName, PlatformFontCandidate,
+        PlatformFontCandidateLocator, PlatformFontMatch, PlatformFontMetadata, PlatformFontSize,
+    };
+    use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
+
+    /// Minimal macOS CoreText stub with one AAT-only (no OpenType GSUB/GPOS)
+    /// Devanagari face represented as a `Native` locator (matching macOS system
+    /// fonts like `Devanagari Sangam MN` / `Kailasa`) and one Latin-only face.
+    struct CoreTextAatStub {
+        deva_path: PathBuf,
+    }
+
+    impl FontBackend for CoreTextAatStub {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::CoreText
+        }
+
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![FontFamilyName::new("Devanagari Sangam MN").unwrap()]
+        }
+
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            // Respect GNU `macfont_create_attributes_with_spec` representative
+            // charset filtering (`Vscript_representative_chars`: Devanagari = U+0915).
+            let requires_other_script = query
+                .charset_ranges
+                .iter()
+                .any(|&(lo, hi)| !(lo <= 0x0915 && 0x0915 <= hi));
+            if requires_other_script {
+                return Vec::new();
+            }
+            // Use a file that lacks `dev2` OTF tables (DejaVuSans.ttf) to prove
+            // CoreText does not reject AAT/non-OTF fonts on GSUB/GPOS, AND also
+            // include a `Native` locator candidate with no file path.
+            let deva_path = self.deva_path.to_string_lossy().into_owned();
+            let file_candidate = FontCandidate {
+                matched: PlatformFontCandidate {
+                    identity: ResolvedFontIdentity::from_platform_file_with_variations(
+                        FontBackendKind::CoreText,
+                        &deva_path,
+                        0,
+                        Some("DevanagariSangamMN".to_owned()),
+                        Vec::new(),
+                    ),
+                    metadata: PlatformFontMetadata {
+                        family: "Devanagari Sangam MN".to_owned(),
+                        foundry: Some("apple".to_owned()),
+                        weight: Some(400),
+                        slant: FontSlant::Normal,
+                        width: Some(FontWidth::Normal),
+                        spacing: None,
+                        size: PlatformFontSize::Scalable,
+                        design_metrics: None,
+                    },
+                    locator: PlatformFontCandidateLocator::File(
+                        neomacs_display_protocol::font::FontFileAsset::new(&deva_path, 0)
+                            .expect("fixture file asset"),
+                    ),
+                },
+            };
+            let native_candidate = FontCandidate {
+                matched: PlatformFontCandidate {
+                    identity: ResolvedFontIdentity::from_native_with_variations(
+                        FontBackendKind::CoreText,
+                        "coretext:Kailasa".to_owned(),
+                        0,
+                        Some("Kailasa".to_owned()),
+                        Vec::new(),
+                    ),
+                    metadata: PlatformFontMetadata {
+                        family: "Kailasa".to_owned(),
+                        foundry: Some("apple".to_owned()),
+                        weight: Some(400),
+                        slant: FontSlant::Normal,
+                        width: Some(FontWidth::Normal),
+                        spacing: None,
+                        size: PlatformFontSize::Scalable,
+                        design_metrics: None,
+                    },
+                    locator: PlatformFontCandidateLocator::Native,
+                },
+            };
+            vec![file_candidate, native_candidate]
+        }
+
+        fn finalize_listed(
+            &self,
+            matched: PlatformFontCandidate,
+        ) -> Option<crate::font_backend::ListedFace> {
+            match &matched.locator {
+                PlatformFontCandidateLocator::File(_) => matched
+                    .into_file_match()
+                    .map(crate::font_backend::ListedFace::Finalized),
+                PlatformFontCandidateLocator::Native => {
+                    Some(crate::font_backend::ListedFace::Deferred(matched))
+                }
+            }
+        }
+
+        fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
+            matched.into_file_match()
+        }
+
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+
+        fn advance_catalog_generation(&mut self) {}
+    }
+
+    let dejavu = neomacs_test_fonts::desktop_fonts_cached()
+        .directory()
+        .join("DejaVuSans.ttf");
+    let resolver = FontResolver::new(Box::new(CoreTextAatStub { deva_path: dejavu }));
+
+    // GNU `src/macfont.m:1773-1790, 2051-2096`: CoreText (`mac-ct`) has no
+    // `otf_capability` and never filters out AAT (`morx`) or Native-locator
+    // fonts for lacking OpenType GSUB/GPOS `dev2`/`rphf`.
+    let dev2_query = query(
+        None,
+        Some(StoredOtfSpec {
+            script: "dev2".to_owned(),
+            langsys: StoredOtfLangsys::Default,
+            gsub: Some(StoredOtfFeatures {
+                required: vec!["rphf".to_owned()],
+                forbidden: Vec::new(),
+            }),
+            gpos: None,
+        }),
+    );
+    let mut families = Vec::new();
+    let _ = resolver.try_visit_entities::<std::convert::Infallible>(
+        &dev2_query,
+        &FontEntityListConstraints::default(),
+        None,
+        None,
+        None,
+        &mut |entity| {
+            families.push(entity.face.metadata().family.clone());
+            std::ops::ControlFlow::Continue(())
+        },
+    );
+    assert!(
+        families.iter().any(|f| f == "Devanagari Sangam MN"),
+        "CoreText must not reject AAT/non-OTF file font on :otf dev2/rphf: {families:?}"
+    );
+    assert!(
+        families.iter().any(|f| f == "Kailasa"),
+        "CoreText must not reject Native-locator AAT font on :otf dev2/rphf: {families:?}"
+    );
+
+    // Representative character filtering for another script (`arab`) still runs.
+    let arab_query = query(None, Some(arab_requirement(&["init"])));
+    let mut arab_families = Vec::new();
+    let _ = resolver.try_visit_entities::<std::convert::Infallible>(
+        &arab_query,
+        &FontEntityListConstraints::default(),
+        None,
+        None,
+        None,
+        &mut |entity| {
+            arab_families.push(entity.face.metadata().family.clone());
+            std::ops::ControlFlow::Continue(())
+        },
+    );
+    assert!(
+        arab_families.is_empty(),
+        "CoreText must still enforce :otf script representative characters: {arab_families:?}"
+    );
+}
