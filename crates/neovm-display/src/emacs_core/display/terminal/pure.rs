@@ -1976,14 +1976,16 @@ pub fn builtin_controlling_tty_p(
     )))
 }
 
-/// True iff any live terminal in the process is a controlling tty
-/// (GNU `get_named_terminal (dev_tty) != NULL`, `src/keyboard.c:12923`).
+/// True iff a live, active controlling termcap tty (`dev_tty`) exists in the
+/// process (GNU `get_named_terminal (dev_tty) != NULL`, `src/keyboard.c:12923`,
+/// `src/terminal.c:263-277`), excluding secondary TTYs opened on other devices.
 pub fn has_controlling_tty() -> bool {
     with_terminal_manager(|slot| {
-        slot.borrow()
-            .terminals
-            .iter()
-            .any(|terminal| terminal.is_live() && terminal.runtime.controlling_tty)
+        slot.borrow().terminals.iter().any(|terminal| {
+            terminal.output_method == TerminalOutputMethod::Termcap
+                && terminal.name == CONTROLLING_DEV_TTY_NAME
+                && terminal.is_active()
+        })
     })
 }
 
@@ -2043,17 +2045,27 @@ pub fn builtin_tty_set_output_buffer_size_eval(
         ));
     };
     let tty_arg = args.get(1).copied().unwrap_or(Value::NIL);
-    builtin_suspend_tty(eval, &[tty_arg])?;
+    // Resolve the target terminal identity before calling `suspend-tty` so a
+    // `suspend-tty-functions` hook that switches frames cannot redirect the
+    // buffer-size update or `resume-tty` to a different terminal.
     let Some(terminal_id) = decode_terminal_id_eval(eval, &tty_arg) else {
-        return Err(signal("error", vec![Value::string("Not a tty terminal")]));
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("terminal-live-p"), tty_arg],
+        ));
     };
+    let pinned_tty = terminal_handle_value_for_id(terminal_id).unwrap_or(tty_arg);
+    builtin_suspend_tty(eval, &[pinned_tty])?;
     with_terminal_manager(|slot| {
         let mut manager = slot.borrow_mut();
         if let Some(terminal) = manager.get_mut(terminal_id) {
             terminal.runtime.output_buffer_size = size;
+            if let Some(host) = terminal.host.as_deref_mut() {
+                host.set_output_buffer_size(size);
+            }
         }
     });
-    builtin_resume_tty(eval, &[tty_arg])
+    builtin_resume_tty(eval, &[pinned_tty])
 }
 
 /// (suspend-tty &optional TTY) -> error in GUI/non-text terminal context.

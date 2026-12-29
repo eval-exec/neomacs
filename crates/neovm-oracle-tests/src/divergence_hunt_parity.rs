@@ -895,13 +895,25 @@ fn oracle_window_at_nil_signals_integerp() {
 
 /// GNU `Fset_window_start` (`src/window.c:1962-1974`) stores POS with
 /// `set_marker_restricted`. `set_marker_internal` (`src/marker.c:521-524`)
-/// treats a nil POSITION as unchaining the marker, and returns POS.
+/// treats a nil POSITION as unchaining the marker, and returns POS; a
+/// subsequent integer position re-attaches `w->start` so edits track it again,
+/// and `current-window-configuration` / `set-window-configuration` preserves
+/// a cleared `nil` start.
 #[test]
 fn oracle_set_window_start_nil_returns_nil() {
-    let form = r#"(condition-case err
-    (list (set-window-start nil nil) (window-start))
-  (error err))"#;
-    let expect = expect_test::expect![[r#""OK (nil nil)""#]];
+    let form = r#"(with-current-buffer "*scratch*"
+  (insert "abcdef")
+  (let* ((r1 (set-window-start nil nil))
+         (s1 (window-start))
+         (cfg (current-window-configuration))
+         (r2 (set-window-start nil 3))
+         (s2 (window-start)))
+    (goto-char 1)
+    (insert "XX")
+    (let ((s3 (window-start)))
+      (set-window-configuration cfg)
+      (list r1 s1 r2 s2 s3 (window-start)))))"#;
+    let expect = expect_test::expect![[r#""OK (nil nil 3 3 5 nil)""#]];
     assert_oracle_parity_expect(form, expect);
 }
 

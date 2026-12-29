@@ -10722,11 +10722,22 @@ impl BufferManager {
         marker: MarkerRef,
         position: TextPositionAnchor,
     ) -> Option<()> {
-        self.storage_mut()
-            .buffers
-            .get_mut(&buffer_id)?
-            .move_marker_ref_to_anchor(marker, position);
-        Some(())
+        if marker.is_chained() && marker.buffer_id() == Some(buffer_id) {
+            self.storage_mut()
+                .buffers
+                .get_mut(&buffer_id)?
+                .move_marker_ref_to_anchor(marker, position);
+            return Some(());
+        }
+        let insertion_type = marker.insertion_type();
+        if marker.is_chained() || marker.buffer_id().is_some() {
+            self.remove_marker(marker);
+        }
+        // SAFETY: `marker` is a live `MarkerRef` under the rooting contract,
+        // and any prior chain membership was removed above.
+        unsafe {
+            self.register_marker_at_anchor(marker.as_ptr(), buffer_id, position, insertion_type)
+        }
     }
 
     pub(crate) fn unchain_marker_value(&mut self, marker: &Value) {

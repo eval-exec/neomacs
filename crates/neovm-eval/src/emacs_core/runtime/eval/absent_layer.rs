@@ -456,10 +456,12 @@ macro_rules! eval_absent_layer_slots {
             }
 
             pub(crate) fn terminal_tty_output_buffer_size(
-                _ctx: &Context,
+                ctx: &Context,
                 args: &[Value],
             ) -> EvalResult {
                 neovm_value::error::expect_args_range("tty--output-buffer-size", args, 0, 1)?;
+                let designator = args.first().copied().unwrap_or(Value::NIL);
+                terminal_validate_live_terminal(ctx, designator)?;
                 Err(neovm_value::error::signal(
                     "error",
                     vec![Value::string("Not a tty terminal")],
@@ -467,7 +469,7 @@ macro_rules! eval_absent_layer_slots {
             }
 
             pub(crate) fn terminal_tty_set_output_buffer_size(
-                _ctx: &mut Context,
+                ctx: &mut Context,
                 args: &[Value],
             ) -> EvalResult {
                 neovm_value::error::expect_args_range("tty--set-output-buffer-size", args, 1, 2)?;
@@ -483,6 +485,8 @@ macro_rules! eval_absent_layer_slots {
                         vec![Value::string("Invalid output buffer size")],
                     ));
                 }
+                let designator = args.get(1).copied().unwrap_or(Value::NIL);
+                terminal_validate_live_terminal(ctx, designator)?;
                 Err(neovm_value::error::signal(
                     "error",
                     vec![Value::string("Attempt to suspend a non-text terminal device")],
