@@ -5,7 +5,7 @@
 //! oracle at mirror commit `a360712c9d272d950d8d8255ef74570f7e90b7d9`.
 
 use std::{
-    io::{BufRead, BufReader},
+    fs::File,
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -27,30 +27,32 @@ impl PrivateBus {
             .duration_since(UNIX_EPOCH)
             .expect("system clock is after the Unix epoch")
             .as_nanos();
+        let address_file = std::env::temp_dir().join(format!(
+            "neomacs-hunt-system-{}-{nonce}.address",
+            std::process::id()
+        ));
         let mut child = Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--print-address=1"])
             .arg(format!(
                 "--address=unix:abstract=neomacs-hunt-system-{}-{nonce}",
                 std::process::id()
             ))
-            .stdout(Stdio::piped())
+            .stdout(File::create(&address_file).expect("private bus address file"))
             .stderr(Stdio::null())
             .spawn()
             .expect("private dbus-daemon is required");
-        let stdout = child.stdout.take().expect("dbus-daemon stdout is piped");
-        let mut reader = BufReader::new(stdout);
         let deadline = Instant::now() + Duration::from_secs(5);
         let address = loop {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
-                Ok(0) | Err(_) => {}
-                Ok(_) if line.ends_with('\n') => break line.trim().to_owned(),
-                Ok(_) => {}
+            let address = std::fs::read_to_string(&address_file).unwrap_or_default();
+            if address.ends_with('\n') {
+                let _ = std::fs::remove_file(&address_file);
+                break address.trim().to_owned();
             }
             if child.try_wait().expect("dbus-daemon status").is_some() || Instant::now() >= deadline
             {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = std::fs::remove_file(&address_file);
                 panic!("private D-Bus daemon did not publish its address");
             }
             thread::sleep(Duration::from_millis(10));
