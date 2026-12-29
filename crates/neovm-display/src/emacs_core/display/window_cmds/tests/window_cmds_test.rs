@@ -4788,8 +4788,10 @@ fn parent_frame_change_preserves_policy_and_resumes_failed_host_transitions() {
     let host = RecordingDisplayHost::new();
     let fail_remove_child = host.fail_remove_child.clone();
     let fail_realize = host.fail_realize.clone();
+    let fail_focus_sync = host.fail_focus_sync.clone();
     let removed = host.removed_child_frames.clone();
     let realized = host.realized.clone();
+    let positions = host.positions.clone();
     ev.set_display_host(Box::new(host));
 
     let set_parent = |ev: &mut Context, parent: Value| {
@@ -4834,22 +4836,46 @@ fn parent_frame_change_preserves_policy_and_resumes_failed_host_transitions() {
     assert_eq!(removed.borrow().len(), 2);
     assert!(realized.borrow().is_empty());
 
-    // 3. Retry with the same `nil` parent: must skip `RemoveChild` (already
-    // detached), invoke `Realize` with `override_redirect = true` and
-    // `decorated = false`, and finish `Synced`.
+    // 3. Allow `Realize` + `Position`/alpha/chrome to succeed, but fail
+    // `sync_gui_frame_focus_redirects`: must remain at `NeedsFocusRedirectSync`
+    // rather than prematurely marking `Synced`.
     fail_realize.set(false);
-    set_parent(&mut ev, Value::NIL).expect("same-value retry completes realization");
+    fail_focus_sync.set(true);
+    set_parent(&mut ev, Value::NIL).expect_err("focus redirect failure propagates");
     assert_eq!(
         ev.frame_manager().get(moved).unwrap().host_parent_state,
-        GuiFrameHostParentState::Synced
+        GuiFrameHostParentState::NeedsFocusRedirectSync {
+            previous_parent: Some(root),
+        }
     );
     assert_eq!(
         removed.borrow().len(),
         2,
         "retry from Detached must not repeat completed RemoveChild"
     );
+    assert_eq!(realized.borrow().len(), 1);
+    assert_eq!(positions.borrow().len(), 1);
+
+    // 4. Retry with the same `nil` parent once focus sync succeeds: must skip
+    // `RemoveChild`, `Realize`, and `Position`, and finish `Synced`.
+    fail_focus_sync.set(false);
+    set_parent(&mut ev, Value::NIL).expect("same-value retry finishes focus sync");
+    assert_eq!(
+        ev.frame_manager().get(moved).unwrap().host_parent_state,
+        GuiFrameHostParentState::Synced
+    );
+    assert_eq!(removed.borrow().len(), 2);
     let requests = realized.borrow();
-    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests.len(),
+        1,
+        "retry from NeedsFocusRedirectSync must not repeat Realize"
+    );
+    assert_eq!(
+        positions.borrow().len(),
+        1,
+        "retry from NeedsFocusRedirectSync must not repeat Position"
+    );
     assert_eq!(requests[0].frame_id, moved);
     assert!(
         requests[0].override_redirect,

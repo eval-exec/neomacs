@@ -2511,17 +2511,18 @@ fn reconcile_gui_frame_host_parent(
     use neovm_eval::emacs_core::eval::frame_host::{FrameHostRequest, realize_request};
 
     loop {
-        let Some((state, target_parent)) = eval.frame_manager().get(fid).and_then(|frame| {
+        let Some((state, target_parent, epoch)) = eval.frame_manager().get(fid).and_then(|frame| {
             frame.effective_window_system()?;
             Some((
                 frame.host_parent_state,
                 frame.parent_frame.as_frame_id().map(FrameId),
+                frame.host_parent_epoch,
             ))
         }) else {
             return Ok(());
         };
 
-        let previous_parent = match state {
+        match state {
             GuiFrameHostParentState::Synced => return Ok(()),
             GuiFrameHostParentState::NeedsTeardown { previous_parent } => {
                 if previous_parent.is_some() {
@@ -2530,108 +2531,161 @@ fn reconcile_gui_frame_host_parent(
                     eval.remove_native_tool_bar_frame(fid.0);
                     eval.frame_host(FrameHostRequest::Destroy { frame: fid.0 })?;
                 }
-                let Some(current_parent) =
-                    eval.frame_manager_mut().get_mut(fid).and_then(|frame| {
-                        frame.effective_window_system()?;
+                let still_owns_transition = match eval.frame_manager_mut().get_mut(fid) {
+                    Some(frame)
+                        if frame.effective_window_system().is_some()
+                            && frame.host_parent_epoch == epoch =>
+                    {
                         frame.host_parent_state =
                             GuiFrameHostParentState::Detached { previous_parent };
-                        Some(frame.parent_frame.as_frame_id().map(FrameId))
+                        true
+                    }
+                    _ => false,
+                };
+                if !still_owns_transition {
+                    // Another thread already took ownership of a newer
+                    // `parent-frame` transition while we were parked; do not
+                    // overwrite its state.
+                    return Ok(());
+                }
+            }
+            GuiFrameHostParentState::Detached { previous_parent } => {
+                let grid = eval.resize_grid();
+                let override_redirect = eval
+                    .visible_variable_value_or_nil("x-no-window-manager")
+                    .is_truthy();
+                let Some((visible, mut request)) =
+                    eval.frame_manager().get(fid).and_then(|frame| {
+                        frame.effective_window_system()?;
+                        if frame.host_parent_epoch != epoch {
+                            return None;
+                        }
+                        Some((
+                            frame.visibility.is_visible(),
+                            neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(
+                                frame, grid,
+                            ),
+                        ))
                     })
                 else {
                     return Ok(());
                 };
-                // Another Lisp thread changed `parent-frame` while we were
-                // parked on teardown; let that thread (or the next loop pass)
-                // install the latest target instead of realizing a stale one.
-                if current_parent != target_parent {
+                request.override_redirect = override_redirect;
+
+                if target_parent.is_none() {
+                    eval.frame_host(realize_request(request, None))?;
+                    let keep_reconciling = match eval.frame_manager_mut().get_mut(fid) {
+                        Some(frame) if frame.effective_window_system().is_some() => {
+                            if frame.host_parent_epoch == epoch {
+                                frame.host_parent_state =
+                                    GuiFrameHostParentState::NeedsTopLevelSync { previous_parent };
+                                true
+                            } else if frame.parent_frame.as_frame_id().is_some() {
+                                // A concurrent thread turned this frame into a
+                                // child while `Realize` was in flight; tear
+                                // down the stray native window we just created.
+                                frame.host_parent_epoch = frame.host_parent_epoch.wrapping_add(1);
+                                frame.host_parent_state = GuiFrameHostParentState::NeedsTeardown {
+                                    previous_parent: None,
+                                };
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        _ => false,
+                    };
+                    if !keep_reconciling {
+                        return Ok(());
+                    }
+                } else {
+                    if visible {
+                        eval.frame_host(FrameHostRequest::ShowChild { frame: fid.0 })?;
+                    }
+                    let keep_reconciling = match eval.frame_manager_mut().get_mut(fid) {
+                        Some(frame) if frame.effective_window_system().is_some() => {
+                            if frame.host_parent_epoch == epoch {
+                                frame.host_parent_state =
+                                    GuiFrameHostParentState::NeedsFocusRedirectSync {
+                                        previous_parent,
+                                    };
+                                true
+                            } else if visible
+                                && frame.parent_frame.as_frame_id().map(FrameId) != target_parent
+                            {
+                                // A concurrent thread changed `parent-frame`
+                                // while `ShowChild` was in flight; reconcile
+                                // from teardown so no stale child overlay stays
+                                // visible.
+                                frame.host_parent_epoch = frame.host_parent_epoch.wrapping_add(1);
+                                frame.host_parent_state = GuiFrameHostParentState::NeedsTeardown {
+                                    previous_parent: target_parent,
+                                };
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        _ => false,
+                    };
+                    if !keep_reconciling {
+                        return Ok(());
+                    }
+                }
+            }
+            GuiFrameHostParentState::NeedsTopLevelSync { previous_parent } => {
+                let Some(position) = eval.frame_manager().get(fid).and_then(|frame| {
+                    frame.effective_window_system()?;
+                    if frame.host_parent_epoch != epoch {
+                        return None;
+                    }
+                    Some((frame.left_pos, frame.top_pos))
+                }) else {
+                    return Ok(());
+                };
+                if let (Ok(x), Ok(y)) = (i32::try_from(position.0), i32::try_from(position.1)) {
+                    eval.frame_host(FrameHostRequest::Position { frame: fid.0, x, y })?;
+                }
+                sync_gui_frame_alpha(eval, fid)?;
+                sync_gui_frame_ns_chrome(eval, fid)?;
+                let still_owns_transition = match eval.frame_manager_mut().get_mut(fid) {
+                    Some(frame)
+                        if frame.effective_window_system().is_some()
+                            && frame.host_parent_epoch == epoch =>
+                    {
+                        frame.host_parent_state =
+                            GuiFrameHostParentState::NeedsFocusRedirectSync { previous_parent };
+                        true
+                    }
+                    _ => false,
+                };
+                if !still_owns_transition {
                     return Ok(());
                 }
-                previous_parent
             }
-            GuiFrameHostParentState::Detached { previous_parent } => previous_parent,
-        };
-
-        let grid = eval.resize_grid();
-        let override_redirect = eval
-            .visible_variable_value_or_nil("x-no-window-manager")
-            .is_truthy();
-        let Some((visible, position, mut request)) =
-            eval.frame_manager().get(fid).and_then(|frame| {
-                frame.effective_window_system()?;
-                if frame.parent_frame.as_frame_id().map(FrameId) != target_parent {
-                    return None;
-                }
-                Some((
-                    frame.visibility.is_visible(),
-                    (frame.left_pos, frame.top_pos),
-                    neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(frame, grid),
-                ))
-            })
-        else {
-            return Ok(());
-        };
-        request.override_redirect = override_redirect;
-
-        if target_parent.is_none() {
-            eval.frame_host(realize_request(request, None))?;
-            // The host now holds a top-level native window for `fid`. If
-            // `parent-frame` changed while `Realize` was parked, mark the
-            // newly realized top-level window for teardown and reconcile
-            // immediately so no stray native window survives.
-            let parent_changed_while_parked = match eval.frame_manager_mut().get_mut(fid) {
-                Some(frame) if frame.effective_window_system().is_some() => {
-                    let current_parent = frame.parent_frame.as_frame_id().map(FrameId);
-                    if current_parent == target_parent {
+            GuiFrameHostParentState::NeedsFocusRedirectSync { previous_parent } => {
+                sync_gui_frame_focus_redirects(eval)?;
+                let still_owns_transition = match eval.frame_manager_mut().get_mut(fid) {
+                    Some(frame)
+                        if frame.effective_window_system().is_some()
+                            && frame.host_parent_epoch == epoch =>
+                    {
                         frame.host_parent_state = GuiFrameHostParentState::Synced;
-                        false
-                    } else {
-                        frame.host_parent_state = GuiFrameHostParentState::NeedsTeardown {
-                            previous_parent: None,
-                        };
                         true
                     }
-                }
-                _ => return Ok(()),
-            };
-            if parent_changed_while_parked {
-                continue;
-            }
-            if let (Ok(x), Ok(y)) = (i32::try_from(position.0), i32::try_from(position.1)) {
-                eval.frame_host(FrameHostRequest::Position { frame: fid.0, x, y })?;
-            }
-            sync_gui_frame_alpha(eval, fid)?;
-            sync_gui_frame_ns_chrome(eval, fid)?;
-        } else {
-            if visible {
-                eval.frame_host(FrameHostRequest::ShowChild { frame: fid.0 })?;
-            }
-            let parent_changed_while_parked = match eval.frame_manager_mut().get_mut(fid) {
-                Some(frame) if frame.effective_window_system().is_some() => {
-                    let current_parent = frame.parent_frame.as_frame_id().map(FrameId);
-                    if current_parent == target_parent {
-                        frame.host_parent_state = GuiFrameHostParentState::Synced;
-                        false
-                    } else {
-                        frame.host_parent_state = GuiFrameHostParentState::NeedsTeardown {
-                            previous_parent: target_parent,
-                        };
-                        true
+                    _ => false,
+                };
+                if still_owns_transition {
+                    for frame in [Some(fid), previous_parent, target_parent]
+                        .into_iter()
+                        .flatten()
+                    {
+                        eval.set_frame_garbaged(frame);
                     }
                 }
-                _ => return Ok(()),
-            };
-            if parent_changed_while_parked {
-                continue;
+                return Ok(());
             }
         }
-        sync_gui_frame_focus_redirects(eval)?;
-        for frame in [Some(fid), previous_parent, target_parent]
-            .into_iter()
-            .flatten()
-        {
-            eval.set_frame_garbaged(frame);
-        }
-        return Ok(());
     }
 }
 
@@ -3203,6 +3257,7 @@ fn modify_frame_parameters_rooted(
                                     .map(|id| 1 + eval.frame_manager().max_child_z_order(id));
                                 let mut needs_host_reconcile = false;
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    use neovm_eval::emacs_core::eval::data::window_state::GuiFrameHostParentState;
                                     let old_parent =
                                         std::mem::replace(&mut frame.parent_frame, parent)
                                             .as_frame_id()
@@ -3213,19 +3268,33 @@ fn modify_frame_parameters_rooted(
                                     frame.set_known_parameter(FrameParam::ParentFrame, parent);
                                     if frame.effective_window_system().is_some() {
                                         if old_parent != parent_id {
-                                            if matches!(
-                                                frame.host_parent_state,
-                                                neovm_eval::emacs_core::eval::data::window_state::GuiFrameHostParentState::Synced
-                                            ) {
-                                                frame.host_parent_state = neovm_eval::emacs_core::eval::data::window_state::GuiFrameHostParentState::NeedsTeardown {
+                                            frame.host_parent_epoch =
+                                                frame.host_parent_epoch.wrapping_add(1);
+                                            frame.host_parent_state = match frame.host_parent_state
+                                            {
+                                                GuiFrameHostParentState::Synced
+                                                | GuiFrameHostParentState::NeedsTopLevelSync { .. }
+                                                | GuiFrameHostParentState::NeedsFocusRedirectSync {
+                                                    ..
+                                                } => GuiFrameHostParentState::NeedsTeardown {
                                                     previous_parent: old_parent,
-                                                };
-                                            }
+                                                },
+                                                GuiFrameHostParentState::NeedsTeardown {
+                                                    previous_parent,
+                                                } => GuiFrameHostParentState::NeedsTeardown {
+                                                    previous_parent,
+                                                },
+                                                GuiFrameHostParentState::Detached {
+                                                    previous_parent,
+                                                } => GuiFrameHostParentState::Detached {
+                                                    previous_parent,
+                                                },
+                                            };
                                             needs_host_reconcile = true;
                                         } else {
                                             needs_host_reconcile = !matches!(
                                                 frame.host_parent_state,
-                                                neovm_eval::emacs_core::eval::data::window_state::GuiFrameHostParentState::Synced
+                                                GuiFrameHostParentState::Synced
                                             );
                                         }
                                     }

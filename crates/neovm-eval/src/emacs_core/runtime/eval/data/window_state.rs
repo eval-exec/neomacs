@@ -4827,13 +4827,14 @@ impl IntoIterator for FrameParamAlist {
 /// parameter changed.
 ///
 /// Lisp commits `Frame::parent_frame` before invoking host effects. Tracking
-/// the host-side state separately ensures that if teardown or re-realization
-/// fails or is interrupted across a parked worker hop, a retry or follow-up
-/// resumes from the exact last completed host step rather than stranding the
-/// frame without a window or repeating completed teardown.
+/// the host-side state separately ensures that if teardown, re-realization, or
+/// post-realize window synchronization fails or is interrupted across a parked
+/// worker hop, a retry resumes from the exact last completed host step rather
+/// than stranding the frame without a window or repeating completed steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GuiFrameHostParentState {
-    /// Host representation matches Lisp `Frame::parent_frame`.
+    /// Host representation and post-transition properties match
+    /// [`Frame::parent_frame`].
     #[default]
     Synced,
     /// Lisp `Frame::parent_frame` changed, and the previous host representation
@@ -4844,6 +4845,12 @@ pub enum GuiFrameHostParentState {
     /// representation (`Realize` for top-level or `ShowChild` for visible
     /// child) is still pending.
     Detached { previous_parent: Option<FrameId> },
+    /// Top-level `Realize` succeeded; `Position`, alpha, NS chrome, and
+    /// focus-redirect synchronization still need to complete.
+    NeedsTopLevelSync { previous_parent: Option<FrameId> },
+    /// Native window or child overlay is in place; `sync_gui_frame_focus_redirects`
+    /// still needs to complete.
+    NeedsFocusRedirectSync { previous_parent: Option<FrameId> },
 }
 
 /// A frame (top-level window/screen).
@@ -4896,6 +4903,9 @@ pub struct Frame {
     pub parent_frame: Value,
     /// Host-side reparenting progress relative to [`Self::parent_frame`].
     pub host_parent_state: GuiFrameHostParentState,
+    /// Monotonic generation bumped on every `parent-frame` change so an older
+    /// parked worker hop cannot overwrite a newer completed transition.
+    pub host_parent_epoch: u64,
     /// Terminal owner id for GNU `frame-terminal` / terminal lifecycle.
     /// Private so that every change goes through
     /// [`FrameManager::move_frame_to_terminal`], which keeps the input
@@ -10232,6 +10242,7 @@ impl Frame {
             focus_frame: Value::NIL,
             parent_frame: Value::NIL,
             host_parent_state: GuiFrameHostParentState::Synced,
+            host_parent_epoch: 0,
             terminal_id,
             initial: false,
             // Logical/TTY creation is complete here (GNU frame.c:1472).
