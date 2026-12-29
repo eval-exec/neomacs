@@ -68,18 +68,6 @@ fn oracle_x_create_frame_nil_signals_x_windows_not_in_use() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `Fx_frame_restack` (`src/xfns.c:7195-7196`) decodes both frames
-/// with `decode_live_frame`.  The symbol `t` is not a live frame, so
-/// GNU signals `frame-live-p`.
-#[test]
-fn oracle_x_frame_restack_t_signals_frame_live_p() {
-    let form = r#"(condition-case err
-    (x-frame-restack t t)
-  (error err))"#;
-    let expect = expect_test::expect![[r#""OK (wrong-type-argument frame-live-p t)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `Fframe_parameters` (`src/frame.c:4151`) always stores
 /// `unsplittable` from `FRAME_NO_SPLIT_P`.  A batch tty frame therefore
 /// includes `(unsplittable)`.
