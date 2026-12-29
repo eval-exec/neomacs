@@ -106,6 +106,110 @@ fn composed_atlas_tracks_the_preedit_fallback_across_frames() {
 }
 
 #[test]
+fn composed_atlas_honors_rescaled_resolved_font_pixel_size_for_unpublished_preedit() {
+    let (device, queue, mut atlas) = super::tests::try_test_device_and_atlas().unwrap();
+    let (face, _) = face_and_key(); // Face::font_size = 16.0
+    let mut frame = neomacs_display_protocol::FrameGlyphBuffer::default();
+
+    let base = blank_font(); // pixel_size = 16.0
+    frame.fonts.insert(base.id, base);
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let base_width = atlas
+        .get_or_create_composed_atlas_result(
+            &device,
+            &queue,
+            "ben",
+            face.id,
+            face.font_size.to_bits(),
+            Some(&face),
+            SubpixelBin::Zero,
+            SubpixelBin::Zero,
+            SubpixelRequest::Disabled,
+        )
+        .unwrap()[0]
+        .advance_width;
+
+    // Rescale the resolved font (as `face-font-rescale-alist` or a fontset
+    // size override does) while `Face::font_size` stays 16.0.
+    let mut rescaled = blank_font();
+    rescaled.pixel_size = 32.0;
+    frame.fonts.insert(rescaled.id, rescaled);
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let rescaled_width = atlas
+        .get_or_create_composed_atlas_result(
+            &device,
+            &queue,
+            "ben",
+            face.id,
+            face.font_size.to_bits(),
+            Some(&face),
+            SubpixelBin::Zero,
+            SubpixelBin::Zero,
+            SubpixelRequest::Disabled,
+        )
+        .unwrap()[0]
+        .advance_width;
+
+    assert!(
+        rescaled_width > base_width * 1.75,
+        "rescaled resolved font must shape at 32px, got {rescaled_width} vs {base_width}"
+    );
+}
+
+#[test]
+fn composed_atlas_identity_distinguishes_non_representative_char_fallback_changes() {
+    use neomacs_display_protocol::font::ResolvedCharGlyph;
+    let (_device, _queue, mut atlas) = super::tests::try_test_device_and_atlas().unwrap();
+    let (face, _) = face_and_key();
+    let mut frame = neomacs_display_protocol::FrameGlyphBuffer::default();
+    let sans = blank_font();
+    let mut mono = fixture_font(
+        neomacs_test_fonts::dejavu_2_37().mono_regular(),
+        "DejaVu Sans Mono",
+    );
+    mono.id = ResolvedFontId(818);
+    frame.fonts.insert(sans.id, sans);
+    frame.fonts.insert(mono.id, mono);
+
+    // Representative char 'é' stays pinned to font 817 while non-representative
+    // char 'ö' switches from font 817 to font 818.
+    frame.char_fonts.entry(face.id).or_default().insert(
+        'é',
+        ResolvedCharGlyph {
+            resolved_font_id: ResolvedFontId(817),
+            glyph_id: ResolvedGlyphId::new(171),
+            advance_px: 10.0,
+        },
+    );
+    frame.char_fonts.entry(face.id).or_default().insert(
+        'ö',
+        ResolvedCharGlyph {
+            resolved_font_id: ResolvedFontId(817),
+            glyph_id: ResolvedGlyphId::new(172),
+            advance_px: 10.0,
+        },
+    );
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let before = atlas.unpublished_composed_font_identity(&face, "éö");
+
+    frame.char_fonts.entry(face.id).or_default().insert(
+        'ö',
+        ResolvedCharGlyph {
+            resolved_font_id: ResolvedFontId(818),
+            glyph_id: ResolvedGlyphId::new(172),
+            advance_px: 10.0,
+        },
+    );
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let after = atlas.unpublished_composed_font_identity(&face, "éö");
+
+    assert_ne!(
+        before, after,
+        "changing a non-representative char's fallback binding must change the composed atlas key"
+    );
+}
+
+#[test]
 fn braille_blank_is_a_successful_empty_raster_and_never_retried() {
     let (device, queue, mut atlas) = super::tests::try_test_device_and_atlas()
         .expect("#817 regression requires a real GPU adapter");

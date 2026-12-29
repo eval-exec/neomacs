@@ -24,12 +24,73 @@ use crate::render_thread::frame_windows::{GuiFrameRenderState, ImePreedit};
 use crate::render_thread::state::TypingSpeedState;
 use neomacs_display_protocol::Face;
 use neomacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
-use neomacs_renderer_wgpu::WgpuRenderer;
+use neomacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
+use std::ops::{Deref, DerefMut};
+
+/// Which frame's font bindings govern an IME preedit overlay.
+///
+/// `Child` can only be constructed after proving the child's font catalog and
+/// desktop render options match `root`, making mismatched child overlays and
+/// child-without-root states unrepresentable.
+enum PreeditFrameBindings<'a> {
+    Root,
+    Child {
+        child: &'a FrameGlyphBuffer,
+        root: &'a FrameGlyphBuffer,
+    },
+}
+
+/// RAII scope guard that temporarily installs a child frame's font bindings on
+/// `WgpuGlyphAtlas` and unconditionally restores `root`'s bindings on drop.
+struct ScopedFrameFonts<'a> {
+    atlas: &'a mut WgpuGlyphAtlas,
+    restore_root: Option<&'a FrameGlyphBuffer>,
+}
+
+impl<'a> ScopedFrameFonts<'a> {
+    fn enter(atlas: &'a mut WgpuGlyphAtlas, bindings: PreeditFrameBindings<'a>) -> Self {
+        match bindings {
+            PreeditFrameBindings::Root => Self {
+                atlas,
+                restore_root: None,
+            },
+            PreeditFrameBindings::Child { child, root } => {
+                atlas.set_current_frame_fonts(child.font_bindings());
+                Self {
+                    atlas,
+                    restore_root: Some(root),
+                }
+            }
+        }
+    }
+}
+
+impl Deref for ScopedFrameFonts<'_> {
+    type Target = WgpuGlyphAtlas;
+
+    fn deref(&self) -> &Self::Target {
+        self.atlas
+    }
+}
+
+impl DerefMut for ScopedFrameFonts<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.atlas
+    }
+}
+
+impl Drop for ScopedFrameFonts<'_> {
+    fn drop(&mut self) {
+        if let Some(root) = self.restore_root {
+            self.atlas.set_current_frame_fonts(root.font_bindings());
+        }
+    }
+}
 
 struct GuiFrameImeOverlay<'a> {
     text: &'a str,
     face: Option<&'a Face>,
-    child: Option<&'a FrameGlyphBuffer>,
+    bindings: PreeditFrameBindings<'a>,
     x: f32,
     y: f32,
     height: f32,
@@ -73,11 +134,26 @@ fn frame_ime_preedit_overlay<'a>(
     let preedit = preedit?;
 
     let target = target?;
-    let (frame, offset_x, offset_y) = if target.frame_id != root_frame_id {
+    let (frame, bindings, offset_x, offset_y) = if target.frame_id != root_frame_id {
+        let root = root_frame?;
         let entry = child_frames.frames.get(&target.frame_id)?;
-        (&entry.frame, entry.abs_x, entry.abs_y)
+        // Match `scene::render_frame_child_frames`: skip stale retained child
+        // frames whose font catalog or desktop render options differ from root,
+        // avoiding repeated glyph-atlas resets and preedit over skipped frames.
+        if !super::super::scene::child_font_environment_matches(&entry.frame, root) {
+            return None;
+        }
+        (
+            &entry.frame,
+            PreeditFrameBindings::Child {
+                child: &entry.frame,
+                root,
+            },
+            entry.abs_x,
+            entry.abs_y,
+        )
     } else {
-        (root_frame?, 0.0, 0.0)
+        (root_frame?, PreeditFrameBindings::Root, 0.0, 0.0)
     };
     let cursor = frame.active_cursor()?;
     if cursor.window_id.get() != target.window_id {
@@ -87,7 +163,7 @@ fn frame_ime_preedit_overlay<'a>(
     Some(GuiFrameImeOverlay {
         text: &preedit.text,
         face: frame.cursor_face(cursor),
-        child: (target.frame_id != root_frame_id).then_some(frame),
+        bindings,
         x: target.x + offset_x,
         y: target.y + offset_y,
         height: target.height,
@@ -113,10 +189,9 @@ pub(super) fn draw_panels(
     let glyph_atlas = render.compositor.glyph_atlas.as_mut().unwrap();
 
     if let Some(preedit) = ime_preedit {
-        // The scene restores the root bindings after drawing children. Face ids are frame-local.
-        if let Some(child) = preedit.child {
-            glyph_atlas.set_current_frame_fonts(child.font_bindings());
-        }
+        // Face ids are frame-local; RAII scope installs child bindings and
+        // unconditionally restores the root bindings on exit.
+        let mut scoped_atlas = ScopedFrameFonts::enter(glyph_atlas, preedit.bindings);
         renderer.render_ime_preedit_with_face(
             surface_view,
             preedit.text,
@@ -125,15 +200,10 @@ pub(super) fn draw_panels(
             preedit.height,
             preedit.baseline,
             preedit.face,
-            glyph_atlas,
+            &mut scoped_atlas,
             width,
             height,
         );
-        if preedit.child.is_some()
-            && let Some(root) = render.compositor.current_frame.as_ref()
-        {
-            glyph_atlas.set_current_frame_fonts(root.font_bindings());
-        }
     }
 }
 
