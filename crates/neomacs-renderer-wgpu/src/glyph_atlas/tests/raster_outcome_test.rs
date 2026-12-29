@@ -207,6 +207,19 @@ fn composed_atlas_identity_distinguishes_non_representative_char_fallback_change
         before, after,
         "changing a non-representative char's fallback binding must change the composed atlas key"
     );
+
+    // Color fonts (COLR foreground / SVG currentColor) must also mix the
+    // face's foreground color into the unpublished composed atlas key.
+    atlas.color_font_ids.insert(ResolvedFontId(818));
+    let mut face_a = face.clone();
+    face_a.foreground = neomacs_display_protocol::Color::rgb(1.0, 0.0, 0.0);
+    let mut face_b = face;
+    face_b.foreground = neomacs_display_protocol::Color::rgb(0.0, 0.0, 1.0);
+    assert_ne!(
+        atlas.unpublished_composed_font_identity(&face_a, "éö"),
+        atlas.unpublished_composed_font_identity(&face_b, "éö"),
+        "color-font unpublished composed runs must distinguish foreground colors"
+    );
 }
 
 #[test]

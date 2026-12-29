@@ -3858,10 +3858,14 @@ impl WgpuGlyphAtlas {
         self.cached_face_font_identity(Some(face))
             .base_identity
             .hash(&mut hasher);
+        let mut has_color_font = false;
         if let Some(primary) = self.face_resolved_font(face) {
             primary.id.hash(&mut hasher);
             primary.identity.hash(&mut hasher);
             primary.pixel_size.to_bits().hash(&mut hasher);
+            if self.color_font_ids.contains(&primary.id) {
+                has_color_font = true;
+            }
         }
         if let Some(by_char) = self.frame_char_fonts.get(&face.id) {
             for ch in text.chars() {
@@ -3872,9 +3876,15 @@ impl WgpuGlyphAtlas {
                     if let Some(font) = self.frame_fonts.get(&binding.resolved_font_id) {
                         font.identity.hash(&mut hasher);
                         font.pixel_size.to_bits().hash(&mut hasher);
+                        if self.color_font_ids.contains(&binding.resolved_font_id) {
+                            has_color_font = true;
+                        }
                     }
                 }
             }
+        }
+        if has_color_font {
+            hash_foreground(face.foreground).hash(&mut hasher);
         }
         hasher.finish()
     }
