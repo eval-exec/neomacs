@@ -5412,6 +5412,23 @@ fn w32_server_version_formats_major_minor_build_triplet() {
     assert_eq!(w32_server::mm_from_device_caps(1024, 271, 1024), 271);
     assert_eq!(w32_server::mm_from_device_caps(768, 203, 768), 203);
     assert_eq!(w32_server::mm_from_device_caps(1024, 271, 0), 0);
+
+    // Verify `W32ColorCaps::from_device_caps` (measured screen DC readings +
+    // fallback to ACTIVE_GUI_DEFAULT on invalid/non-positive readings).
+    let measured_16 = w32_server::W32ColorCaps::from_device_caps(1, 16, 0);
+    assert_eq!(measured_16.total_planes(), 16);
+    assert_eq!(measured_16.color_cells(), 65_536);
+    assert_eq!(measured_16.visual_class(), Some("true-color"));
+
+    let measured_pal8 = w32_server::W32ColorCaps::from_device_caps(1, 8, 0x0100);
+    assert_eq!(measured_pal8.total_planes(), 8);
+    assert_eq!(measured_pal8.color_cells(), 256);
+    assert_eq!(measured_pal8.visual_class(), Some("pseudo-color"));
+
+    assert_eq!(
+        w32_server::W32ColorCaps::from_device_caps(0, 32, 0),
+        w32_server::W32ColorCaps::ACTIVE_GUI_DEFAULT
+    );
 }
 
 #[cfg(windows)]
@@ -5560,7 +5577,46 @@ fn w32_server_and_display_queries_match_gnu_w32fns_without_gui() {
             }
             other => panic!("expected Terminal 0 is not a W32 display, got {other:?}"),
         }
+        match query(&mut eval, &[Value::string("bad")]).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(sig.symbol_name(), "error");
+                assert_eq!(sig.data, vec![Value::string("Display bad can’t be opened")]);
+            }
+            other => panic!("expected Display bad can’t be opened, got {other:?}"),
+        }
     }
+
+    // When a second live GUI frame exists (e.g. a Windows daemon with a TTY
+    // frame currently selected), nil/omitted resolves to the live W32 GUI
+    // display rather than the zero-initialized static struct.
+    let gui_frame_id =
+        eval.frame_manager_mut()
+            .create_frame("gui", 80, 24, neovm_value::BufferId(1));
+    eval.frame_manager_mut()
+        .get_mut(gui_frame_id)
+        .expect("gui frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+    assert!(
+        builtin_x_display_planes(&mut eval, &[])
+            .unwrap()
+            .as_fixnum()
+            .is_some_and(|planes| planes > 0)
+    );
+    assert!(
+        builtin_x_display_color_cells(&mut eval, &[Value::NIL])
+            .unwrap()
+            .as_fixnum()
+            .is_some_and(|cells| cells > 1)
+    );
+    assert_eq!(
+        builtin_x_display_grayscale_p(&mut eval, &[]).unwrap(),
+        Value::T
+    );
+    assert!(
+        builtin_x_display_visual_class(&mut eval, &[])
+            .unwrap()
+            .is_truthy()
+    );
 }
 
 #[test]

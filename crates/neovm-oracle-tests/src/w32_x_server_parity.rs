@@ -52,6 +52,34 @@ fn oracle_w32_x_server_version_matches_host_os_exactly() {
 
 #[cfg(windows)]
 #[test]
+fn oracle_w32_check_display_info_stable_results_match_expectation() {
+    assert_oracle_parity_expect(
+        r#"(list
+             (x-display-grayscale-p)
+             (x-display-planes)
+             (x-display-color-cells)
+             (x-display-visual-class)
+             (mapcar (lambda (fn)
+                       (list fn
+                             (condition-case e (funcall fn 42) (error (cons 'err e)))
+                             (condition-case e (funcall fn (selected-frame)) (error (cons 'err e)))
+                             (condition-case e (funcall fn (frame-terminal)) (error (cons 'err e)))))
+                     '(x-display-grayscale-p
+                       x-display-pixel-width
+                       x-display-pixel-height
+                       x-display-planes
+                       x-display-color-cells
+                       x-display-visual-class
+                       x-display-mm-width
+                       x-display-mm-height)))"#,
+        expect_test::expect![[
+            r#""OK (nil 0 1 nil ((x-display-grayscale-p (err wrong-type-argument frame-live-p 42) (err error \"Non-W32 frame used\") (err error \"Terminal 0 is not a W32 display\")) (x-display-pixel-width (err wrong-type-argument frame-live-p 42) (err error \"Non-W32 frame used\") (err error \"Terminal 0 is not a W32 display\")) (x-display-pixel-height (err wrong-type-argument frame-live-p 42) (err error \"Non-W32 frame used\") (err error \"Terminal 0 is not a W32 display\")) (x-display-planes (err wrong-type-argument frame-live-p 42) (err error \"Non-W32 frame used\") (err error \"Terminal 0 is not a W32 display\")) (x-display-color-cells (err wrong-type-argument frame-live-p 42) (err error \"Non-W32 frame used\") (err error \"Terminal 0 is not a W32 display\")) (x-display-visual-class (err wrong-type-argument frame-live-p 42) (err error \"Non-W32 frame used\") (err error \"Terminal 0 is not a W32 display\")) (x-display-mm-width (err wrong-type-argument frame-live-p 42) (err error \"Non-W32 frame used\") (err error \"Terminal 0 is not a W32 display\")) (x-display-mm-height (err wrong-type-argument frame-live-p 42) (err error \"Non-W32 frame used\") (err error \"Terminal 0 is not a W32 display\"))))""#
+        ]],
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn oracle_w32_check_display_info_queries_match_gnu_w32fns() {
     assert_oracle_parity(
         r#"(let ((fns '(x-display-grayscale-p

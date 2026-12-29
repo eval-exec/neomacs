@@ -4194,6 +4194,24 @@ mod w32_server {
             has_palette: false,
         };
 
+        /// Construct color capabilities from Win32 `GetDeviceCaps` readings
+        /// (`PLANES`, `BITSPIXEL`, `RASTERCAPS`), falling back to
+        /// [`Self::ACTIVE_GUI_DEFAULT`] if the DC returned non-positive values.
+        pub(super) const fn from_device_caps(
+            planes: i32,
+            bits_per_pixel: i32,
+            raster_caps: i32,
+        ) -> Self {
+            if planes <= 0 || bits_per_pixel <= 0 {
+                return Self::ACTIVE_GUI_DEFAULT;
+            }
+            Self {
+                planes,
+                bits_per_pixel,
+                has_palette: (raster_caps & RC_PALETTE) != 0,
+            }
+        }
+
         /// `dpyinfo->n_planes * dpyinfo->n_cbits` (`src/w32fns.c:6786`).
         pub(super) const fn total_planes(self) -> i64 {
             (self.planes as i64).saturating_mul(self.bits_per_pixel as i64)
@@ -4237,10 +4255,12 @@ mod w32_server {
     #[cfg_attr(not(windows), allow(dead_code))]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(super) enum W32DisplayInfo {
-        /// Active W32 GUI display (live GUI frame or terminal).
-        ActiveGui,
+        /// Active W32 GUI display carrying the screen DC's measured color
+        /// capabilities (`src/w32term.c:5599-5606`).
+        ActiveGui(W32ColorCaps),
         /// Uninitialized static `one_w32_display_info` (`src/w32fns.c:394`)
-        /// returned when `DISPLAY` is nil/omitted outside a live W32 GUI frame.
+        /// returned when `DISPLAY` is nil/omitted and no W32 GUI display is
+        /// active.
         UninitializedStatic,
     }
 
@@ -4248,7 +4268,7 @@ mod w32_server {
         #[cfg_attr(not(windows), allow(dead_code))]
         pub(super) const fn color_caps(self) -> W32ColorCaps {
             match self {
-                Self::ActiveGui => W32ColorCaps::ACTIVE_GUI_DEFAULT,
+                Self::ActiveGui(caps) => caps,
                 Self::UninitializedStatic => W32ColorCaps::ZERO,
             }
         }
@@ -4278,6 +4298,8 @@ mod w32_server {
     #[cfg(windows)]
     const _: () = assert!(std::mem::size_of::<RtlOsVersionInfoW>() == 276);
 
+    const RC_PALETTE: i32 = 0x0100;
+
     #[cfg(windows)]
     const SM_CXSCREEN: i32 = 0;
     #[cfg(windows)]
@@ -4294,6 +4316,12 @@ mod w32_server {
     const HORZRES: i32 = 8;
     #[cfg(windows)]
     const VERTRES: i32 = 10;
+    #[cfg(windows)]
+    const BITSPIXEL: i32 = 12;
+    #[cfg(windows)]
+    const PLANES: i32 = 14;
+    #[cfg(windows)]
+    const RASTERCAPS: i32 = 38;
 
     #[cfg(windows)]
     #[link(name = "ntdll")]
@@ -4385,6 +4413,39 @@ mod w32_server {
         mm_from_device_caps(pixels, dc.device_caps(VERTSIZE), dc.device_caps(VERTRES))
     }
 
+    /// Query the desktop screen DC's live color capabilities
+    /// (`src/w32term.c:5599-5606`), falling back to `ACTIVE_GUI_DEFAULT` if
+    /// `GetDC(NULL)` fails.
+    #[cfg(windows)]
+    fn query_active_color_caps() -> W32ColorCaps {
+        let Some(dc) = ScreenDcGuard::acquire() else {
+            return W32ColorCaps::ACTIVE_GUI_DEFAULT;
+        };
+        W32ColorCaps::from_device_caps(
+            dc.device_caps(PLANES),
+            dc.device_caps(BITSPIXEL),
+            dc.device_caps(RASTERCAPS),
+        )
+    }
+
+    /// True if any live W32 GUI display exists in this session (including a
+    /// daemon whose selected frame is currently a TTY client).
+    #[cfg(windows)]
+    fn has_any_live_gui_display(
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+    ) -> Result<bool, Flow> {
+        if display_window_system_symbol_eval(eval, None)?
+            .is_some_and(gui_window_system_active_value)
+        {
+            return Ok(true);
+        }
+        Ok(eval.frame_manager().frames().any(|frame| {
+            frame
+                .effective_window_system()
+                .is_some_and(gui_window_system_active_value)
+        }))
+    }
+
     /// GNU `check_x_display_info` (`src/w32fns.c:384-417`).
     #[cfg(windows)]
     pub(super) fn check_display_info(
@@ -4395,19 +4456,15 @@ mod w32_server {
         expect_max_args(name, args, 1)?;
         match args.first() {
             None => {
-                if display_window_system_symbol_eval(eval, None)?
-                    .is_some_and(gui_window_system_active_value)
-                {
-                    Ok(W32DisplayInfo::ActiveGui)
+                if has_any_live_gui_display(eval)? {
+                    Ok(W32DisplayInfo::ActiveGui(query_active_color_caps()))
                 } else {
                     Ok(W32DisplayInfo::UninitializedStatic)
                 }
             }
             Some(arg) if arg.is_nil() => {
-                if display_window_system_symbol_eval(eval, None)?
-                    .is_some_and(gui_window_system_active_value)
-                {
-                    Ok(W32DisplayInfo::ActiveGui)
+                if has_any_live_gui_display(eval)? {
+                    Ok(W32DisplayInfo::ActiveGui(query_active_color_caps()))
                 } else {
                     Ok(W32DisplayInfo::UninitializedStatic)
                 }
@@ -4424,7 +4481,7 @@ mod w32_server {
                 if display_window_system_symbol_eval(eval, Some(arg))?
                     .is_some_and(gui_window_system_active_value)
                 {
-                    Ok(W32DisplayInfo::ActiveGui)
+                    Ok(W32DisplayInfo::ActiveGui(query_active_color_caps()))
                 } else {
                     Err(signal(
                         "error",
@@ -4435,10 +4492,12 @@ mod w32_server {
                 }
             }
             Some(arg) if arg.is_string() => {
-                if display_window_system_symbol_eval(eval, Some(arg))?
+                if display_window_system_symbol_eval(eval, Some(arg))
+                    .ok()
+                    .flatten()
                     .is_some_and(gui_window_system_active_value)
                 {
-                    Ok(W32DisplayInfo::ActiveGui)
+                    Ok(W32DisplayInfo::ActiveGui(query_active_color_caps()))
                 } else {
                     Err(x_display_query_first_arg_error(arg))
                 }
@@ -4453,7 +4512,7 @@ mod w32_server {
                 if display_window_system_symbol_eval(eval, Some(arg))?
                     .is_some_and(gui_window_system_active_value)
                 {
-                    Ok(W32DisplayInfo::ActiveGui)
+                    Ok(W32DisplayInfo::ActiveGui(query_active_color_caps()))
                 } else {
                     Err(signal("error", vec![Value::string("Non-W32 frame used")]))
                 }
@@ -4679,12 +4738,13 @@ pub fn builtin_x_display_mm_height(
     #[cfg(windows)]
     {
         match w32_server::check_display_info(eval, "x-display-mm-height", args)? {
-            w32_server::W32DisplayInfo::ActiveGui => {
-                return Ok(desktop::DesktopMmExtent::current(
+            w32_server::W32DisplayInfo::ActiveGui(_) => {
+                let mm = desktop::DesktopMmExtent::current(
                     &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
                 )
                 .and_then(|extent| extent.height)
-                .map_or(Value::NIL, Value::fixnum));
+                .unwrap_or_else(w32_server::display_mm_height);
+                return Ok(Value::fixnum(mm));
             }
             w32_server::W32DisplayInfo::UninitializedStatic => {
                 return Ok(Value::fixnum(w32_server::display_mm_height()));
@@ -4713,12 +4773,13 @@ pub fn builtin_x_display_mm_width(
     #[cfg(windows)]
     {
         match w32_server::check_display_info(eval, "x-display-mm-width", args)? {
-            w32_server::W32DisplayInfo::ActiveGui => {
-                return Ok(desktop::DesktopMmExtent::current(
+            w32_server::W32DisplayInfo::ActiveGui(_) => {
+                let mm = desktop::DesktopMmExtent::current(
                     &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
                 )
                 .and_then(|extent| extent.width)
-                .map_or(Value::NIL, Value::fixnum));
+                .unwrap_or_else(w32_server::display_mm_width);
+                return Ok(Value::fixnum(mm));
             }
             w32_server::W32DisplayInfo::UninitializedStatic => {
                 return Ok(Value::fixnum(w32_server::display_mm_width()));
@@ -5535,7 +5596,7 @@ pub fn builtin_x_display_pixel_width(
     #[cfg(windows)]
     {
         match w32_server::check_display_info(eval, "x-display-pixel-width", args)? {
-            w32_server::W32DisplayInfo::ActiveGui => {
+            w32_server::W32DisplayInfo::ActiveGui(_) => {
                 return Ok(Value::fixnum(graphical_desktop_extent()?.width));
             }
             w32_server::W32DisplayInfo::UninitializedStatic => {
@@ -5573,7 +5634,7 @@ pub fn builtin_x_display_pixel_height(
     #[cfg(windows)]
     {
         match w32_server::check_display_info(eval, "x-display-pixel-height", args)? {
-            w32_server::W32DisplayInfo::ActiveGui => {
+            w32_server::W32DisplayInfo::ActiveGui(_) => {
                 return Ok(Value::fixnum(graphical_desktop_extent()?.height));
             }
             w32_server::W32DisplayInfo::UninitializedStatic => {
