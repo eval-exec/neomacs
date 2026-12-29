@@ -577,7 +577,7 @@ fn issue_1312_forward_scroll_replay_with_hidden_cr_and_relative_line_numbers_mat
         "(progn \
            (make-local-variable 'display-line-numbers) \
            (setq display-line-numbers 'relative) \
-           (setq buffer-display-table (make-char-table 'display-table)) \
+           (setq buffer-display-table (progn (put 'display-table 'char-table-extra-slots 18) (make-char-table 'display-table))) \
            (aset buffer-display-table ?\\r []) \
            (set-window-start (selected-window) {}) \
            (goto-char {}))",
@@ -646,7 +646,7 @@ fn issue_1312_forward_scroll_replay_with_hidden_cr_in_tty_matches_cold() {
         "(progn \
            (make-local-variable 'display-line-numbers) \
            (setq display-line-numbers 'relative) \
-           (setq buffer-display-table (make-char-table 'display-table)) \
+           (setq buffer-display-table (progn (put 'display-table 'char-table-extra-slots 18) (make-char-table 'display-table))) \
            (aset buffer-display-table ?\\r []) \
            (set-window-start (selected-window) {}) \
            (goto-char {}))",

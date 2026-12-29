@@ -3837,7 +3837,7 @@ fn backward_scroll_position_chains_multi_hop_text_extent_prefixes_and_fails_clos
         realize_test_gui_frame(&mut eval, frame_id);
         eval.eval_str(&format!(
             "(progn \
-               (let ((dt (make-char-table 'display-table))) \
+               (let ((dt (progn (put 'display-table 'char-table-extra-slots 18) (make-char-table 'display-table)))) \
                  (aset dt ?a [?b]) \
                  (set-window-display-table (selected-window) dt)) \
                (set-window-start (selected-window) {start0} t) \
@@ -6263,7 +6263,7 @@ fn newer_partial_pixels_geometry_with_invalid_hop_boundary_falls_back_to_older_f
         "(progn
            (setq truncate-lines t)
            (setq auto-hscroll-mode nil)
-           (set-window-display-table (selected-window) (make-char-table 'display-table))
+           (set-window-display-table (selected-window) (progn (put 'display-table 'char-table-extra-slots 18) (make-char-table 'display-table)))
            (set-window-start (selected-window) {start0} t)
            (goto-char {}))",
         target.as_i64()
