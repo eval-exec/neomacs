@@ -650,7 +650,7 @@ fn iso2022_encoding_boundary_controls_final_ascii_reset() {
         &source,
         &spec,
         &[intern("ascii"), jis],
-        EncodingBoundary::FileRegion,
+        EncodingBoundary::FileRegion(CarriageReturn::Literal),
         &mut CodingEncoderState::default(),
     );
 

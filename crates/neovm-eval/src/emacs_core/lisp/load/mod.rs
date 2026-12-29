@@ -1197,17 +1197,23 @@ pub(crate) fn resolve_load_path_file_in_context(
     file: &LispString,
     requirement: LoadSuffixRequirement,
 ) -> Result<Option<ResolvedLoadFile>, Flow> {
-    let vars = eval.variables();
-    let buf = eval.edit.buffers.current_buffer();
-    let candidates = requirement.candidates(vars, buf, file)?;
+    if file.is_empty() {
+        // GNU does not search for "" and does not call the filter.
+        return Ok(None);
+    }
+    let candidates =
+        requirement.candidates(eval.variables(), eval.edit.buffers.current_buffer(), file)?;
+    let load_path = filtered_load_path(eval, file, &candidates)?;
     let (exact_name_only, suffixes) = match candidates {
         LoadCandidates::ExactName => (true, Vec::new()),
         LoadCandidates::AppendSuffixes(suffixes) => (false, suffixes),
     };
+    let vars = eval.variables();
+    let buf = eval.edit.buffers.current_buffer();
     let prefer_newer = vars
         .value_in_buffer(buf, intern("load-prefer-newer"))
         .is_some_and(|value| value.is_truthy());
-    let load_path = get_load_path(vars, buf);
+    let load_path = search_directories(load_path, &default_directory_for_load(vars, buf));
     let default_dir = default_directory_for_load(vars, buf);
     let home_dir =
         crate::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment(
@@ -1226,6 +1232,59 @@ pub(crate) fn resolve_load_path_file_in_context(
     )
 }
 
+/// The directories to search: `load-path`, or what
+/// `load-path-filter-function` returns for it (GNU `Fload`, lread.c:1206).
+fn filtered_load_path(
+    eval: &mut super::eval::Context,
+    file: &LispString,
+    candidates: &LoadCandidates,
+) -> Result<Value, Flow> {
+    let load_path = eval.visible_variable_value_or_nil("load-path");
+    let filter = eval.visible_variable_value_or_nil("load-path-filter-function");
+    if filter.is_nil() || super::builtins::types::builtin_functionp_1(eval, filter)?.is_nil() {
+        return Ok(load_path);
+    }
+    let suffixes = match candidates {
+        LoadCandidates::ExactName => Value::NIL,
+        LoadCandidates::AppendSuffixes(suffixes) => {
+            Value::list(suffixes.iter().cloned().map(Value::heap_string).collect())
+        }
+    };
+    let file = Value::heap_string(file.clone());
+    eval.funcall_general(filter, vec![load_path, file, suffixes])
+}
+
+/// The directories that GNU `openp` tries for PATH.
+///
+/// A nil PATH means the name as it is given, and a nil element means the
+/// current directory; both are DEFAULT_DIR. `expand-file-name` reads an
+/// element that is not a string as "/". A tail that is not a list, or that
+/// leads back into the list, ends the search.
+fn search_directories(path: Value, default_dir: &LispString) -> Vec<LispString> {
+    if path.is_nil() {
+        return vec![default_dir.clone()];
+    }
+    let mut directories = Vec::new();
+    let mut cycle = neovm_value::list_scan::GnuTailCycle::new(path);
+    let mut tail = path;
+    while tail.is_cons() {
+        let element = tail.cons_car();
+        directories.push(if element.is_nil() {
+            default_dir.clone()
+        } else {
+            element
+                .as_lisp_string()
+                .cloned()
+                .unwrap_or_else(|| LispString::from_unibyte(b"/".to_vec()))
+        });
+        tail = tail.cons_cdr();
+        if tail.is_cons() && cycle.check(tail).is_err() {
+            break;
+        }
+    }
+    directories
+}
+
 fn find_lisp_file_in_load_path_in_context(
     eval: &mut super::eval::Context,
     name: &LispString,
@@ -1237,6 +1296,9 @@ fn find_lisp_file_in_load_path_in_context(
     suffixes: &[LispString],
 ) -> Result<Option<ResolvedLoadFile>, Flow> {
     if neovm_value::system_vocab::file_names::file_name_absolute_bytes_p(name.as_bytes()) {
+        if load_path.is_empty() {
+            return Ok(None);
+        }
         let expanded =
             crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
                 name,
@@ -1450,20 +1512,10 @@ pub fn get_load_path(
     vars: VariableView<'_>,
     buf: Option<&neovm_edit::buffer::Buffer>,
 ) -> Vec<LispString> {
-    let default_directory = default_directory_for_load(vars, buf);
-
-    let val = vars
+    let path = vars
         .value_in_buffer(buf, intern("load-path"))
         .unwrap_or(Value::NIL);
-    neovm_value::value::list_to_vec(&val)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|v| match v {
-            v if v.is_nil() => Some(default_directory.clone()),
-            _ if v.is_string() => v.as_lisp_string().cloned(),
-            _ => None,
-        })
-        .collect()
+    search_directories(path, &default_directory_for_load(vars, buf))
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]

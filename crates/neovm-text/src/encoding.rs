@@ -363,6 +363,25 @@ pub(crate) fn coding_name_eol(coding_system: &str) -> EolType {
     }
 }
 
+/// SOURCE with each carriage return as a newline, or `None` without any.
+fn show_hidden_newlines(
+    source: &neovm_value::heap_types::LispString,
+) -> Option<neovm_value::heap_types::LispString> {
+    let bytes = source.as_bytes();
+    if !bytes.contains(&b'\r') {
+        return None;
+    }
+    let shown = bytes
+        .iter()
+        .map(|&byte| if byte == b'\r' { b'\n' } else { byte })
+        .collect();
+    Some(if source.is_multibyte() {
+        neovm_value::heap_types::LispString::from_emacs_bytes(shown)
+    } else {
+        neovm_value::heap_types::LispString::from_unibyte(shown)
+    })
+}
+
 /// The `&str` twin of `expand_source_eol`: the single EOL pass for the
 /// `encode_string` entry point.  Same rule, same GNU reference
 /// (`consume_chars`, src/coding.c:7607) -- convert the SOURCE once, above the
@@ -2169,6 +2188,18 @@ impl CodingEntry {
     }
 }
 
+/// How `write-region` writes a carriage return
+/// (GNU `CODING_MODE_SELECTIVE_DISPLAY`).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CarriageReturn {
+    /// As it is.
+    Literal,
+    /// As a newline, because `selective-display` is t in the buffer: the
+    /// carriage return only hides the line after it.
+    HiddenNewline,
+}
+
 /// Whether an encoding operation owns the end of the input stream.
 ///
 /// GNU sets `CODING_MODE_LAST_BLOCK` for string and region conversion, but
@@ -2178,7 +2209,7 @@ impl CodingEntry {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum EncodingBoundary {
     CompleteText,
-    FileRegion,
+    FileRegion(CarriageReturn),
     /// GNU `send_process` does not finish its coding stream after a write.
     ProcessChunk {
         process: neovm_value::heap_types::ProcessId,
@@ -7687,6 +7718,13 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
     // `standard-translation-table-for-encode` runs into the source every codec
     // then reads.
     if encode {
+        // GNU maps a hidden newline first, so the end-of-line conversion
+        // below sees a newline (src/coding.c:7681).
+        if encoding_boundary == EncodingBoundary::FileRegion(CarriageReturn::HiddenNewline)
+            && let Some(shown) = args[0].as_lisp_string().and_then(show_hidden_newlines)
+        {
+            args[0] = Value::heap_string(shown);
+        }
         let coding_type = Some(resolve_sym(codecs.coding_type));
         let skips_encode_translation = codecs.custom_raw_text
             || matches!(codecs.fallback, NativeFallback::RawText)
@@ -7781,7 +7819,9 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                     EncodingBoundary::ProcessChunk { process } => {
                         ctx.process_encoder_state(process)?
                     }
-                    EncodingBoundary::CompleteText | EncodingBoundary::FileRegion => &mut scratch,
+                    EncodingBoundary::CompleteText | EncodingBoundary::FileRegion(_) => {
+                        &mut scratch
+                    }
                 };
                 let mut bytes = if matches!(state, CodingEncoderState::Utf8SignatureStarted) {
                     Vec::new()
@@ -7813,7 +7853,9 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                     EncodingBoundary::ProcessChunk { process } => {
                         ctx.process_encoder_state(process)?
                     }
-                    EncodingBoundary::CompleteText | EncodingBoundary::FileRegion => &mut scratch,
+                    EncodingBoundary::CompleteText | EncodingBoundary::FileRegion(_) => {
+                        &mut scratch
+                    }
                 };
                 let bytes = encode_via_iso2022_with_default(
                     source,
@@ -8553,14 +8595,14 @@ impl RuntimeCodingSystem {
 #[derive(Clone, Copy)]
 enum ExternalEncodingBoundary {
     CompleteText,
-    FileRegion,
+    FileRegion(CarriageReturn),
 }
 
 impl ExternalEncodingBoundary {
     fn encoding_boundary(self) -> EncodingBoundary {
         match self {
             Self::CompleteText => EncodingBoundary::CompleteText,
-            Self::FileRegion => EncodingBoundary::FileRegion,
+            Self::FileRegion(carriage_return) => EncodingBoundary::FileRegion(carriage_return),
         }
     }
 }
@@ -8648,8 +8690,14 @@ pub fn encode_file_region_in_context<H: TextHost>(
     ctx: &mut H,
     text: neovm_value::heap_types::LispString,
     coding: RuntimeCodingSystem,
+    carriage_return: CarriageReturn,
 ) -> Result<EncodedTextBytes, neovm_value::error::Flow> {
-    encode_external_text_with_boundary(ctx, text, coding, ExternalEncodingBoundary::FileRegion)
+    encode_external_text_with_boundary(
+        ctx,
+        text,
+        coding,
+        ExternalEncodingBoundary::FileRegion(carriage_return),
+    )
 }
 
 /// A file decode result whose coding-system selection remains an interned

@@ -68,6 +68,7 @@ use expanded_name::{
 };
 use live_tail::LiveTail;
 use local_copy::{CopyOwnership, CopyPermissions, CopyTimestamps, LocalCopy};
+use neovm_text::encoding::CarriageReturn;
 use overwrite::{ExistingTarget, OverwriteConsent, TargetExistence, confirm_overwrite};
 use write_annotations::WriteAnnotations;
 use write_coding::{WriteCodingRequest, choose_write_coding_system};
@@ -6760,8 +6761,25 @@ fn write_region_without_handler(
             lockname: lock_name,
         },
     )?;
-    let encoded =
-        neovm_text::encoding::encode_file_region_in_context(eval, content, coding_system)?;
+    // GNU looks at `selective-display` of the buffer that is current now.
+    let carriage_return = match prepared.source {
+        WriteRegionSource::BufferRegion { .. }
+            if eval
+                .visible_variable_value_or_nil("selective-display")
+                .is_t() =>
+        {
+            CarriageReturn::HiddenNewline
+        }
+        WriteRegionSource::BufferRegion { .. } | WriteRegionSource::Literal { .. } => {
+            CarriageReturn::Literal
+        }
+    };
+    let encoded = neovm_text::encoding::encode_file_region_in_context(
+        eval,
+        content,
+        coding_system,
+        carriage_return,
+    )?;
 
     // GNU `write_region' locks LOCKNAME after coding-system selection and
     // keeps that lock scoped to the native open/write/close operation.  The

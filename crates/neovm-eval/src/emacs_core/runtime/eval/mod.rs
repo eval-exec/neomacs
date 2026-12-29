@@ -8968,19 +8968,21 @@ impl Context {
         }
     }
 
+    /// The value native code sees where GNU's C code reads a `DEFVAR` global:
+    /// the dynamic value in the current buffer, or nil when it is void.
+    ///
+    /// A lexical binding of the same name is not visible here. Only the
+    /// evaluation of a symbol in Lisp code looks at the lexical environment.
     pub fn visible_variable_value_or_nil(&self, name: &str) -> Value {
         self.visible_variable_value_or_nil_by_id(intern(name))
     }
 
     #[doc(hidden)]
     pub fn visible_variable_value_or_nil_by_id(&self, sym_id: SymId) -> Value {
-        if let Some(value) = self.lexenv_lookup_cached_in(self.lexenv, sym_id) {
-            return value;
-        }
-        if let Ok(Some(value)) = self.visible_runtime_variable_value_by_id(sym_id) {
-            return value;
-        }
-        Value::NIL
+        self.visible_runtime_variable_value_by_id(sym_id)
+            .ok()
+            .flatten()
+            .unwrap_or(Value::NIL)
     }
 
     /// Read one of the variables `truncate_undo_list' consults, the way GNU's

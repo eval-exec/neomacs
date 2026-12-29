@@ -224,10 +224,8 @@ pub trait EditHost {
         false
     }
 
-    /// GNU's visible variable read by id in the lexical-then-visible
-    /// order (`find_symbol_value` through the lexenv cache): the read
-    /// the buffer-access property gate uses for its policy variables.
-    /// Pure delegation, semantics unchanged. M3a.
+    /// The dynamic value of a variable in the current buffer, or nil when it
+    /// is void: what GNU's C code reads. Lexical bindings are not visible.
     fn visible_variable_value_or_nil(&self, id: SymId) -> Value;
 
     /// The void-signalling visible read of `id` (GNU `symbol-value`

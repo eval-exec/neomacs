@@ -234,7 +234,8 @@ mod tests;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[inline(never)]
 #[doc(hidden)]
-pub(crate) fn builtin_substring(args: &[Value]) -> EvalResult {
+#[doc(hidden)]
+pub fn builtin_substring(args: &[Value]) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(crate::emacs_core::eval::perf::PerfOp::Substring, || {
         neovm_value::strings_core::substring_impl("substring", args, true)
     })

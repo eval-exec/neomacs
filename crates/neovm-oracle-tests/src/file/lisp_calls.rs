@@ -5,6 +5,8 @@
 //! `write-region-annotate-functions` itself, as live lists. It merges the
 //! annotation lists destructively and reads an element only when it writes
 //! the text there. `choose_write_coding_system` picks the coding system.
+//! `Fload` (`src/lread.c`) lets `load-path-filter-function` choose the
+//! directories.
 
 use crate::common::assert_oracle_parity_expect;
 
@@ -245,6 +247,191 @@ fn oracle_write_region_checks_the_coding_variables() {
         &form,
         expect_test::expect![[
             r#""OK ((((coding-system-error nosuch-coding) (coding-system-error nosuch-coding) (coding-system-error nosuch-coding) (coding-system-error nosuch-coding) (coding-system-error nosuch-coding)) nil) (((wrong-type-argument symbolp \"utf-8\") (wrong-type-argument symbolp \"utf-8\") (wrong-type-argument symbolp \"utf-8\") (wrong-type-argument symbolp \"utf-8\") (wrong-type-argument symbolp \"utf-8\")) nil) (((wrong-type-argument symbolp 5) (wrong-type-argument symbolp 5) (wrong-type-argument symbolp 5) (wrong-type-argument symbolp 5) (wrong-type-argument symbolp 5)) nil) (((wrong-type-argument symbolp (utf-8)) (wrong-type-argument symbolp (utf-8)) (wrong-type-argument symbolp (utf-8)) (wrong-type-argument symbolp (utf-8)) (wrong-type-argument symbolp (utf-8))) nil) (((coding-system-error t) (coding-system-error t) (coding-system-error t) (coding-system-error t) (coding-system-error t)) nil) (((raw-text-unix \"ab\\n\") (raw-text-unix \"ab\\n\") (raw-text-unix \"ab\\n\") (raw-text-unix \"ab\\n\") (raw-text-unix \"ab\\n\")) nil) (((latin-1-dos \"ab\\r\\n\") (latin-1-dos \"ab\\r\\n\") (latin-1-dos \"ab\\r\\n\") (wrong-type-argument symbolp 7) (latin-1-dos \"ab\\r\\n\")) nil))""#
+        ]],
+    );
+}
+
+#[test]
+fn oracle_write_region_writes_hidden_newlines_as_newlines() {
+    let form = for_each_case(
+        "",
+        r#"(let (cases)
+             (dolist (selective '(nil t 2) (nreverse cases))
+               (dolist (coding '(utf-8-unix utf-8-dos utf-8-mac raw-text-unix no-conversion utf-16le-dos))
+                 (push (list selective coding) cases))))"#,
+        r#"(with-temp-buffer
+             (insert "ab\rcd\r\nef\n")
+             (setq selective-display (car it))
+             (let ((coding-system-for-write (cadr it))
+                   (write-region-annotate-functions
+                    (list (lambda (_ _) (list (cons 2 "X\rY"))))))
+               (mapcar (lambda (bounds)
+                         (write-region (car bounds) (cadr bounds) out nil 'silent)
+                         (append (written) nil))
+                       '((nil nil) (1 4) ("p\rq\n" nil)))))"#,
+    );
+    assert_oracle_parity_expect(
+        &form,
+        expect_test::expect![[
+            r#""OK ((((97 88 13 89 98 13 99 100 13 10 101 102 10) (97 88 13 89 98 13) (112 13 113 10)) nil) (((97 88 13 89 98 13 99 100 13 13 10 101 102 13 10) (97 88 13 89 98 13) (112 13 113 13 10)) nil) (((97 88 13 89 98 13 99 100 13 13 101 102 13) (97 88 13 89 98 13) (112 13 113 13)) nil) (((97 88 13 89 98 13 99 100 13 10 101 102 10) (97 88 13 89 98 13) (112 13 113 10)) nil) (((97 88 13 89 98 13 99 100 13 10 101 102 10) (97 88 13 89 98 13) (112 13 113 10)) nil) (((97 0 88 0 13 0 89 0 98 0 13 0 99 0 100 0 13 0 13 0 10 0 101 0 102 0 13 0 10 0) (97 0 88 0 13 0 89 0 98 0 13 0) (112 0 13 0 113 0 13 0 10 0)) nil) (((97 88 10 89 98 10 99 100 10 10 101 102 10) (97 88 10 89 98 10) (112 13 113 10)) nil) (((97 88 13 10 89 98 13 10 99 100 13 10 13 10 101 102 13 10) (97 88 13 10 89 98 13 10) (112 13 113 13 10)) nil) (((97 88 13 89 98 13 99 100 13 13 101 102 13) (97 88 13 89 98 13) (112 13 113 13)) nil) (((97 88 10 89 98 10 99 100 10 10 101 102 10) (97 88 10 89 98 10) (112 13 113 10)) nil) (((97 88 10 89 98 10 99 100 10 10 101 102 10) (97 88 10 89 98 10) (112 13 113 10)) nil) (((97 0 88 0 13 0 10 0 89 0 98 0 13 0 10 0 99 0 100 0 13 0 10 0 13 0 10 0 101 0 102 0 13 0 10 0) (97 0 88 0 13 0 10 0 89 0 98 0 13 0 10 0) (112 0 13 0 113 0 13 0 10 0)) nil) (((97 88 13 89 98 13 99 100 13 10 101 102 10) (97 88 13 89 98 13) (112 13 113 10)) nil) (((97 88 13 89 98 13 99 100 13 13 10 101 102 13 10) (97 88 13 89 98 13) (112 13 113 13 10)) nil) (((97 88 13 89 98 13 99 100 13 13 101 102 13) (97 88 13 89 98 13) (112 13 113 13)) nil) (((97 88 13 89 98 13 99 100 13 10 101 102 10) (97 88 13 89 98 13) (112 13 113 10)) nil) (((97 88 13 89 98 13 99 100 13 10 101 102 10) (97 88 13 89 98 13) (112 13 113 10)) nil) (((97 0 88 0 13 0 89 0 98 0 13 0 99 0 100 0 13 0 13 0 10 0 101 0 102 0 13 0 10 0) (97 0 88 0 13 0 89 0 98 0 13 0) (112 0 13 0 113 0 13 0 10 0)) nil))""#
+        ]],
+    );
+}
+
+/// C code reads the C variable, so a lexical binding of the same name does not
+/// reach it. A lambda argument is lexical even when the variable is special.
+#[test]
+fn oracle_native_code_does_not_see_lexical_bindings() {
+    let form = for_each_case(
+        "",
+        "'(nil)",
+        r#"(let ((insert (lambda ()
+                             (with-temp-buffer
+                               (list (cdr (insert-file-contents file))
+                                     last-coding-system-used)))))
+             (list
+              (with-temp-buffer
+                (insert "a\n")
+                (funcall (lambda (coding-system-for-write)
+                           (write-region nil nil out nil 'silent)
+                           (list coding-system-for-write (written)))
+                         'utf-8-dos))
+              (funcall (lambda (coding-system-for-read)
+                         (list coding-system-for-read (funcall insert)))
+                       'utf-8-dos)
+              (funcall (lambda (after-insert-file-functions)
+                         (list after-insert-file-functions (funcall insert)))
+                       '(t))
+              (funcall (lambda (completion-regexp-list completion-ignored-extensions)
+                         (list completion-regexp-list completion-ignored-extensions
+                               (file-name-completion "in" directory)))
+                       '("no") 5)
+              (funcall (lambda (load-path)
+                         (list (length load-path)
+                               (condition-case err (load "in.txt" nil t t) (error (car err)))))
+                       (list directory))))"#,
+    );
+    assert_oracle_parity_expect(
+        &form,
+        expect_test::expect![[
+            r#""OK ((((utf-8-dos \"a\\n\") (utf-8-dos ((12) utf-8-unix)) ((t) ((12) utf-8-unix)) ((\"no\") 5 \"in.txt\") (1 file-missing)) nil))""#
+        ]],
+    );
+}
+
+/// Bind `a` and `b`, directories with the libraries `lc-both` and `lc-only`
+/// (in `b` alone), and collect the value or error of each element of BODIES.
+/// `here` holds `lc-here` and is the default directory.
+fn in_load_directories(bodies: &str) -> String {
+    format!(
+        r#"
+(let* ((here (file-name-as-directory (make-temp-file "lisp-calls-" t)))
+       (a (concat here "a/")) (b (concat here "b/"))
+       (default-directory here)
+       (log nil) (from nil))
+  (unwind-protect
+      (progn
+        (make-directory a)
+        (make-directory b)
+        (dolist (it (list (cons here "lc-here") (cons a "lc-both") (cons b "lc-both")
+                          (cons b "lc-only")))
+          (write-region
+           (format ";; -*- lexical-binding: t -*-\n(setq lc-from %S)\n(provide 'lc-both)\n"
+                   (file-relative-name (car it) here))
+           nil (concat (car it) (cdr it) ".el") nil 'silent))
+        (defvar lc-from nil)
+        (let ((show (lambda (value)
+                      (car (read-from-string
+                            (replace-regexp-in-string
+                             (regexp-quote here) "HERE/" (prin1-to-string value) t t)))))
+              (try (lambda (function)
+                     (setq lc-from nil)
+                     (let ((value (condition-case err (funcall function) (error err))))
+                       (list value lc-from)))))
+          (funcall show (list {bodies}))))
+    (setq features (delq 'lc-both features))
+    (delete-directory here t)))"#
+    )
+}
+
+#[test]
+fn oracle_load_path_filter_function_chooses_the_directories() {
+    let form = in_load_directories(
+        r#"(let ((load-path (list a)))
+             (mapcar
+              (lambda (path)
+                (setq log nil)
+                (setq features (delq 'lc-both features))
+                (let ((load-path-filter-function
+                       (lambda (directories file suffixes)
+                         (push (list (eq directories load-path) file
+                                     (cond ((null suffixes) nil)
+                                           ((equal suffixes (get-load-suffixes)) 'must-suffix)
+                                           ((equal suffixes (append (get-load-suffixes)
+                                                                    load-file-rep-suffixes))
+                                            'any)
+                                           (t suffixes)))
+                               log)
+                         path)))
+                  (list path
+                        (mapcar (lambda (arguments)
+                                  (funcall try (lambda () (apply #'load arguments))))
+                                (list '("lc-both" nil t) '("lc-only" nil t) '("lc-here" nil t)
+                                      '("lc-both.el" nil t t) '("lc-both" nil t nil t)
+                                      (list (concat b "lc-only.el") nil t t) '("" t)))
+                        (funcall try (lambda () (require 'lc-both)))
+                        (funcall try (lambda () (require 'lc-both)))
+                        (funcall try (lambda () (locate-library "lc-only")))
+                        (reverse log))))
+              (list (list a b) (list b a) nil (list nil) (list 5 b) (cons b 7) "name" 5
+                    (list "b"))))"#,
+    );
+    assert_oracle_parity_expect(
+        &form,
+        expect_test::expect![[
+            r#""OK ((((\"HERE/a/\" \"HERE/b/\") ((t \"a/\") (t \"b/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil) (t \"a/\") (t \"a/\") (t \"b/\") (nil nil)) (lc-both nil) (lc-both nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil))) ((\"HERE/b/\" \"HERE/a/\") ((t \"b/\") (t \"b/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil) (t \"b/\") (t \"b/\") (t \"b/\") (nil nil)) (lc-both nil) (lc-both nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil))) (nil (((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-only\") nil) (t \"./\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both.el\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) (t \"b/\") (nil nil)) (lc-both nil) (lc-both nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil))) ((nil) (((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-only\") nil) (t \"./\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both.el\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) (t \"b/\") (nil nil)) (lc-both nil) (lc-both nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil))) ((5 \"HERE/b/\") ((t \"b/\") (t \"b/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil) (t \"b/\") (t \"b/\") (t \"b/\") (nil nil)) (lc-both nil) (lc-both nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil))) ((\"HERE/b/\" . 7) ((t \"b/\") (t \"b/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil) (t \"b/\") (t \"b/\") (t \"b/\") (nil nil)) (lc-both nil) (lc-both nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil))) (\"name\" (((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-only\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both.el\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"HERE/b/lc-only.el\") nil) (nil nil)) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil) (t \"lc-both\" must-suffix) (t \"lc-both\" must-suffix))) (5 (((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-only\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both.el\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"HERE/b/lc-only.el\") nil) (nil nil)) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil) (t \"lc-both\" must-suffix) (t \"lc-both\" must-suffix))) ((\"b\") ((t \"b/\") (t \"b/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil) (t \"b/\") (t \"b/\") (t \"b/\") (nil nil)) (lc-both nil) (lc-both nil) (nil nil) ((t \"lc-both\" any) (t \"lc-only\" any) (t \"lc-here\" any) (t \"lc-both.el\" nil) (t \"lc-both\" must-suffix) (t \"HERE/b/lc-only.el\" nil)))))""#
+        ]],
+    );
+}
+
+#[test]
+fn oracle_load_path_filter_function_must_be_a_function() {
+    let form = in_load_directories(
+        r#"(let ((load-path (list a)))
+             (mapcar
+              (lambda (filter)
+                (let ((load-path-filter-function filter))
+                  (funcall try (lambda () (load "lc-both" nil t)))))
+              (list nil t 5 'lc-no-such-function "name" 'when '(lambda (path _ _) path)
+                    (lambda (&rest _) (error "Filter")) (lambda (_ _ _) (list b)))))
+           (mapcar
+            (lambda (path)
+              (let ((load-path path))
+                (mapcar (lambda (file) (funcall try (lambda () (load file nil t))))
+                        '("lc-both" "lc-only" "lc-here"))))
+            (list (list a b) nil (list nil) (list 5 b) (cons a 7) "name" (list "b")))"#,
+    );
+    assert_oracle_parity_expect(
+        &form,
+        expect_test::expect![[
+            r#""OK (((t \"a/\") (t \"a/\") (t \"a/\") (t \"a/\") (t \"a/\") (t \"a/\") (t \"a/\") ((error \"Filter\") nil) (t \"b/\")) (((t \"a/\") (t \"b/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil)) (((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-only\") nil) (t \"./\")) (((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-only\") nil) (t \"./\")) ((t \"b/\") (t \"b/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil)) ((t \"a/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-only\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil)) (((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-both\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-only\") nil) ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil)) ((t \"b/\") (t \"b/\") ((file-missing \"Cannot open load file\" \"No such file or directory\" \"lc-here\") nil))))""#
+        ]],
+    );
+}
+
+#[test]
+fn oracle_autoload_names_the_file_that_did_not_define_the_function() {
+    let form = in_load_directories(
+        r#"(let ((load-path (list a)))
+             (autoload 'lc-undefined "lc-both")
+             (unwind-protect
+                 (funcall try (lambda () (lc-undefined)))
+               (fmakunbound 'lc-undefined)))"#,
+    );
+    assert_oracle_parity_expect(
+        &form,
+        expect_test::expect![[
+            r#""OK (((error \"Autoloading file HERE/a/lc-both.el failed to define function lc-undefined\") \"a/\"))""#
         ]],
     );
 }
