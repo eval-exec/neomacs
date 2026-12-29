@@ -107,3 +107,36 @@ fn x_popup_menu_and_dialog_decode_positions_like_gnu() {
         ]],
     );
 }
+
+/// `x_popup_menu_1` runs `x-pre-popup-menu-hook` once POSITION and MENU are
+/// decoded (`src/menu.c:1393`), whether or not the frame can show the menu.
+#[test]
+fn x_popup_menu_runs_the_pre_popup_hook_like_gnu() {
+    assert_oracle_parity_expect(
+        r#"(progn
+  (defvar probe-log nil)
+  (defun probe-popup (position menu)
+    (setq probe-log nil)
+    (let ((result (condition-case e (x-popup-menu position menu) (error (car e)))))
+      (list result probe-log)))
+  (let* ((at (list '(1 1) (selected-window)))
+         (click (list 'down-mouse-1 (list (selected-window) 1 '(0 . 0) 0)))
+         (full (make-sparse-keymap "Pick"))
+         (x-pre-popup-menu-hook (list (lambda () (push 'hook probe-log)))))
+    (define-key full [one] '(menu-item "First" ignore))
+    (list (probe-popup at full)
+          (probe-popup click full)
+          (probe-popup at (make-sparse-keymap))
+          (probe-popup at (list full full))
+          (probe-popup at '("T" ("P" ("a" . 1))))
+          (probe-popup at '(1 2))
+          (probe-popup nil full)
+          (probe-popup (list '(1 1) 5) full)
+          (let ((x-pre-popup-menu-hook
+                 (list (lambda () (error "Stop")) (lambda () (push 'late probe-log)))))
+            (probe-popup at full)))))"#,
+        expect_test::expect![[
+            r#""OK ((nil (hook)) (nil (hook)) (nil (hook)) (nil (hook)) (nil (hook)) (wrong-type-argument nil) (nil nil) (wrong-type-argument nil) (error nil))""#
+        ]],
+    );
+}

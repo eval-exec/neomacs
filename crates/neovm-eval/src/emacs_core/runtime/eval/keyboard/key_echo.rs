@@ -3,15 +3,15 @@
 //! (`src/keyboard.c:484-664`).
 
 use super::{
-    ECHO_KEYSTROKES, ECHO_KEYSTROKES_HELP, KeyEchoContinuation, KeyEchoState, ReadCommandBinding,
-    ReadKeySequenceOptions, help_event_echo_suffix,
+    ECHO_KEYSTROKES, ECHO_KEYSTROKES_HELP, KeyEchoContinuation, KeyEchoState, LAST_NONMENU_EVENT,
+    ReadCommandBinding, ReadKeySequenceOptions, help_event_echo_suffix,
 };
 use crate::emacs_core::builtins::keymaps::builtin_single_key_description;
 use crate::emacs_core::eval::Context;
 use neovm_value::error::Flow;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::heap_types::LispString;
-use neovm_value::intern::intern;
+use neovm_value::intern::{WellKnown, intern};
 use neovm_value::value::Value;
 use std::time::{Duration, Instant};
 
@@ -145,21 +145,48 @@ impl Context {
         &mut self,
         timeout: Option<Duration>,
     ) -> Result<Option<Instant>, Flow> {
-        if timeout.is_some()
-            || self.active_minibuffer_window_id().is_some()
-            || !self.keyboard_input_is_interactive()
-            || self.command_loop.keyboard.kboard.key_echo_state != KeyEchoState::Inactive
-        {
-            return Ok(None);
-        }
-        let pending = !self.command_loop.read_command_keys().is_empty()
-            || self.prefix_command_echo()?.is_some();
-        if !pending || self.current_message_value().is_some() {
+        if timeout.is_some() || !self.key_echo_may_start()? {
             return Ok(None);
         }
         Ok(self
             .echo_keystrokes_delay()
             .and_then(|delay| Instant::now().checked_add(delay)))
+    }
+
+    /// Echo the keys at once if the last one was a mouse event: "we are
+    /// probably about to display a menu, and we don't want to delay before
+    /// doing so" (GNU `read_char`, `src/keyboard.c:2874-2878`). An event that
+    /// waits to be read again comes before any echo.
+    pub(super) fn echo_keys_before_mouse_menu(&mut self) -> Result<(), Flow> {
+        let after_mouse_event = self
+            .eval_symbol_by_id(LAST_NONMENU_EVENT.id())
+            .is_ok_and(Value::is_cons);
+        let unread = self
+            .eval_symbol_by_id(WellKnown::UnreadCommandEvents.id())
+            .is_ok_and(Value::is_cons);
+        if after_mouse_event
+            && !unread
+            && self.key_echo_may_start()?
+            && self.echo_keystrokes_delay().is_some()
+        {
+            self.start_key_echo(None)?;
+            self.redisplay()?;
+        }
+        Ok(())
+    }
+
+    /// Whether a read may start an echo: keys or a prefix argument are
+    /// pending, and neither the minibuffer nor a message uses the echo area.
+    fn key_echo_may_start(&mut self) -> Result<bool, Flow> {
+        if self.active_minibuffer_window_id().is_some()
+            || !self.keyboard_input_is_interactive()
+            || self.command_loop.keyboard.kboard.key_echo_state != KeyEchoState::Inactive
+            || self.current_message_value().is_some()
+        {
+            return Ok(false);
+        }
+        Ok(!self.command_loop.read_command_keys().is_empty()
+            || self.prefix_command_echo()?.is_some())
     }
 
     /// GNU `echo_keystrokes_p`, with the delay that it allows.

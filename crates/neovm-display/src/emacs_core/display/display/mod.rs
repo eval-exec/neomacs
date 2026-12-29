@@ -2645,6 +2645,16 @@ impl NativePopupSession<'_> {
         for event in self.events {
             ctx.push_specpdl_root(*event);
         }
+        let is_tty = ctx
+            .frame_manager()
+            .get(self.frame_id)
+            .is_some_and(|frame| frame.effective_window_system().is_none());
+        // Redisplay stays inhibited while the menu is up, so a text frame has
+        // to show its present state first (GNU `tty_menu_activate`,
+        // src/term.c:3583-3590).
+        if is_tty && let Err(flow) = ctx.redisplay() {
+            return ctx.unbind_to_with_result(specpdl_count, Err(flow));
+        }
         // GNU's native popup is modal in the display layer.  Its terminal
         // driver consumes navigation without exposing mouse tracking or an
         // overriding terminal map to ordinary key dispatch.
@@ -2660,10 +2670,7 @@ impl NativePopupSession<'_> {
         ctx.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
         // GNU `tty_menu_show` (src/term.c:3964): a tty menu reads only from
         // its frame's keyboard, so another client's input cannot interleave.
-        if ctx
-            .frame_manager()
-            .get(self.frame_id)
-            .is_some_and(|frame| frame.effective_window_system().is_none())
+        if is_tty
             && let Err(flow) = ctx.lock_input_to_single_kboard(
                 neovm_eval::emacs_core::eval::SingleKboardScope::TtyMenu(self.frame_id),
             )
@@ -2835,8 +2842,13 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
     // list of keymaps, or an old-fashioned `(TITLE PANE...)` list -- for
     // both window-system and TTY frames (src/menu.c:1294-1364).
     let resolved = super::menu::resolve_popup(ctx, menu, is_tty, keymap_pane_title);
+    // `resolved` keeps its own events rooted while the hook runs.
+    let prepared = resolved.and_then(|resolved| {
+        run_pre_popup_menu_hook(ctx)?;
+        Ok(resolved)
+    });
     ctx.restore_vm_roots(position_root_scope);
-    let resolved = resolved?;
+    let resolved = prepared?;
     let entries = resolved.entries();
     let events = resolved.events();
     if entries.is_empty() {
@@ -3258,15 +3270,17 @@ fn decode_popup_menu_keymap_argument(ctx: &mut Context, menu: Value) -> Result<b
     Ok(false)
 }
 
-pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("x-popup-menu", args, 2)?;
-    let position = &args[0];
-    let menu = &args[1];
+/// Run `x-pre-popup-menu-hook`, as GNU `x_popup_menu_1` does once the menu is
+/// decoded (`src/menu.c:1393`): also for an empty menu, and for a frame that
+/// cannot show one. An error in the hook ends the call. On a text terminal
+/// `tooltip-hide` clears the echo area here, which the menu then may cover.
+fn run_pre_popup_menu_hook(ctx: &mut Context) -> Result<(), Flow> {
+    ctx.run_hook_if_bound("x-pre-popup-menu-hook").map(drop)
+}
 
-    if position.is_nil() {
-        return Ok(Value::NIL);
-    }
-
+/// Signal what GNU signals while it decodes POSITION and MENU, for a session
+/// that cannot show the menu.
+fn validate_popup_menu(ctx: &mut Context, position: &Value, menu: &Value) -> Result<(), Flow> {
     // GNU `x_popup_menu_1` handles t before decoding list/event positions:
     // it means "use the current mouse position".  The initial batch frame
     // cannot display a menu, but GNU still validates the menu descriptor and
@@ -3282,7 +3296,7 @@ pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: &[Value]) -> E
     // exactly that branch: `imenu--mouse-menu` builds a keymap and
     // `popup-menu` hands it over as `(indirect-function map)`.
     if decode_popup_menu_keymap_argument(ctx, *menu)? {
-        return Ok(Value::NIL);
+        return Ok(());
     }
 
     // The remaining branch is GNU's "old-fashioned menu":
@@ -3312,7 +3326,7 @@ pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: &[Value]) -> E
     }
 
     if rest.is_nil() {
-        return Ok(Value::NIL);
+        return Ok(());
     }
 
     let pane = if rest.is_cons() {
@@ -3349,7 +3363,7 @@ pub(crate) fn builtin_x_popup_menu_batch(ctx: &mut Context, args: &[Value]) -> E
         ));
     }
 
-    Ok(Value::NIL)
+    Ok(())
 }
 
 /// (x-popup-menu POSITION MENU) -> selected event, nil, or GNU-compatible error.
@@ -3367,7 +3381,12 @@ pub fn builtin_x_popup_menu(ctx: &mut Context, args: &[Value]) -> EvalResult {
         return x_popup_menu_interactive(ctx, position, menu);
     }
 
-    builtin_x_popup_menu_batch(ctx, args)
+    if position.is_nil() {
+        return Ok(Value::NIL);
+    }
+    validate_popup_menu(ctx, &position, &menu)?;
+    run_pre_popup_menu_hook(ctx)?;
+    Ok(Value::NIL)
 }
 
 /// Validate an optional `TERMINAL` argument the way GNU `check_x_display_info`
