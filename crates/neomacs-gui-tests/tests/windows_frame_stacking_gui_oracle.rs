@@ -31,7 +31,7 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
     (sit-for 0.3)
     (w32-step "restack-then-delete"
               (progn (frame-restack a d nil)
-                     (delete-frame d)
+                     (delete-frame d t)
                      (sit-for 0.2)
                      (w32-order)))
     (setq c1 (w32-child a "c1" 10)
@@ -50,7 +50,7 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
               (list (frame-restack c1 b t)
                     (frame-restack g c1 t)
                     (frame-restack b g)))
-    (delete-frame b)
+    (delete-frame b t)
     (sit-for 0.1)
     (w32-step "dead-frame" (w32-frame-restack a b)))
   (with-temp-file (getenv "NEOMACS_W32_STACK_RESULT")
