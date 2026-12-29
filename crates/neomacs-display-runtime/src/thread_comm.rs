@@ -725,6 +725,10 @@ impl WindowFocusTarget {
 pub enum WindowFocusActivation {
     /// Request OS-level window activation (`Window::focus_window`).
     ActivateNative,
+    /// Make the owning native window the key window, where it is in the
+    /// stacking order and without activating the application. Only AppKit
+    /// separates the two.
+    KeyWindowOnly,
     /// Update logical input focus within the owning native window without
     /// issuing an OS activation request (X11 `NOACTIVATE`).
     LogicalOnly,

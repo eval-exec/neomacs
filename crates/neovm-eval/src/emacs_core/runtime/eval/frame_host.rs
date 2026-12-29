@@ -162,6 +162,7 @@ pub(crate) fn perform_frame_host(
             match activation {
                 FrameFocusActivation::Activate => GuiFrameFocusActivation::Activate,
                 FrameFocusActivation::ActivateNoRaise => GuiFrameFocusActivation::ActivateNoRaise,
+                FrameFocusActivation::KeyWindowOnly => GuiFrameFocusActivation::KeyWindowOnly,
                 FrameFocusActivation::LogicalOnly => GuiFrameFocusActivation::LogicalOnly,
             },
         ),
