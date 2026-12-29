@@ -658,15 +658,17 @@ fn x11_signal(error: x11_compat::X11Error) -> Flow {
 }
 
 /// Resolve a display name string against already-open graphical terminals or
-/// live GUI frames (`display_identity` / `'display` frame parameter), matching
-/// the open-display scan in GNU `x_display_info_for_name` (`src/xfns.c:7614`)
-/// and `w32_display_info_for_name` (`src/w32fns.c:7137`).
+/// live GUI frames' immutable connection identity (`display_identity`),
+/// matching the open-display scan in GNU `x_display_info_for_name`
+/// (`src/xfns.c:7614`) and `w32_display_info_for_name` (`src/w32fns.c:7137`).
+///
+/// Deliberately ignores the user-writable `'display` frame parameter so
+/// `(modify-frame-parameters nil '((display . ":404")))` cannot spoof an open
+/// connection.
 fn resolve_open_gui_display_name(
     eval: &neovm_eval::emacs_core::eval::Context,
     display_name: &str,
 ) -> Option<GuiDisplayTarget> {
-    use crate::window::DisplayFrameExt;
-
     if let Some(terminal_id) =
         crate::emacs_core::terminal::pure::live_graphical_terminal_id_by_name(display_name)
     {
@@ -678,13 +680,7 @@ fn resolve_open_gui_display_name(
             frame
                 .effective_window_system()
                 .is_some_and(gui_window_system_active_value)
-                && (frame.display_identity().native_display() == Some(display_name)
-                    || frame
-                        .parameter("display")
-                        .as_ref()
-                        .and_then(display_string_text)
-                        .as_deref()
-                        == Some(display_name))
+                && frame.display_identity().native_display() == Some(display_name)
         })
         .map(|frame| GuiDisplayTarget::Terminal(frame.terminal_id()))
 }

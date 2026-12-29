@@ -808,6 +808,7 @@ fn x_frame_stacking_routes_live_gui_frames_through_platform_host() {
     use crate::emacs_core::display::{
         builtin_x_frame_list_z_order_eval, builtin_x_frame_restack_eval,
     };
+    use crate::window::DisplayFrameExt;
 
     let (mut ev, state) = hosted();
     let buffer = ev.edit.buffers.current_buffer_id().expect("current buffer");
@@ -821,10 +822,17 @@ fn x_frame_stacking_routes_live_gui_frames_through_platform_host() {
     let child_b = ev
         .frame_manager_mut()
         .create_frame("ChildB", 120, 80, buffer);
+    let x_identity = crate::window::FrameDisplayIdentity::Graphical(
+        neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::X11,
+            ":99",
+        )
+        .expect("valid X11 display name"),
+    );
     for id in [root, other, child_a, child_b] {
         let frame = ev.frame_manager_mut().get_mut(id).unwrap();
         frame.set_window_system(Some(Value::symbol("x")));
-        frame.set_parameter(Value::symbol("display"), Value::string(":99"));
+        frame.set_display_identity(x_identity.clone());
     }
     ev.frame_manager_mut()
         .get_mut(child_a)
@@ -847,13 +855,18 @@ fn x_frame_stacking_routes_live_gui_frames_through_platform_host() {
     let top = builtin_x_frame_list_z_order_eval(&mut ev, &[]).expect("top-level x z-order");
     assert_eq!(names(&mut ev, top), r#"("Other" "Root")"#);
 
-    // An already-open display name string (such as `(frame-parameter nil 'display)`)
-    // resolves to top-level frames instead of signaling "Display ... can't be opened".
+    // An already-open display name string (from connection identity) resolves
+    // to top-level frames instead of signaling "Display ... can't be opened".
     let by_display_name =
         builtin_x_frame_list_z_order_eval(&mut ev, &[Value::string(":99")]).expect("display name");
     assert_eq!(names(&mut ev, by_display_name), r#"("Other" "Root")"#);
 
-    // An unknown display name still falls through to GNU's error path.
+    // An unknown display name still falls through to GNU's error path even if
+    // the user-writable `'display` frame parameter is overwritten to match it.
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .unwrap()
+        .set_parameter(Value::symbol("display"), Value::string(":404"));
     assert!(builtin_x_frame_list_z_order_eval(&mut ev, &[Value::string(":404")]).is_err());
 
     assert_eq!(
