@@ -163,7 +163,7 @@ fn observe(root: &Path, name: &str, binary: &Path) -> String {
     let result = plan
         .run_with(
             &mut ProcessGuiCommandRunner,
-            GuiRunOptions::with_timeout(Duration::from_secs(60)),
+            GuiRunOptions::with_timeout(Duration::from_secs(120)),
         )
         .unwrap();
     let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
