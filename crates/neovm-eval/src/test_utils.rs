@@ -4251,6 +4251,8 @@ mod plan_consistency {
                     "system",
                     "windows"
                 ),
+                ("w32-frame-list-z-order", 0, Some(1), "display", "windows"),
+                ("w32-frame-restack", 2, Some(3), "display", "windows"),
                 (
                     "w32-use-virtual-terminal-p",
                     0,

@@ -400,6 +400,7 @@ pub(super) static INVENTORY: &[InventoryEntry] = &[
     InventoryEntry { kind: CatalogKind::Primitive, name: "w32-use-virtual-terminal-p", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "get-screen-color", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "set-screen-color", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
+    InventoryEntry { kind: CatalogKind::Primitive, name: "set-message-beep", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "internal-lisp-face-p", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "internal-make-lisp-face", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
     InventoryEntry { kind: CatalogKind::Primitive, name: "internal-set-lisp-face-attribute", source: "crates/neovm-display/src/emacs_core/display/display_subrs/mod.rs", authority: Authority::World, class: ParallelClass::World, variant: None, target: None },
@@ -1785,6 +1786,7 @@ pub(super) static INVENTORY: &[InventoryEntry] = &[
 /// E4-T is dormant: no serial dispatcher reads this table.
 #[allow(dead_code)]
 pub(crate) static PARALLEL_CLASSES: &[ParallelClass] = &[
+    ParallelClass::World,
     ParallelClass::World,
     ParallelClass::World,
     ParallelClass::World,
@@ -4559,6 +4561,7 @@ pub(crate) static PARALLEL_VARIANTS: &[Option<ParallelVariant>] = &[
     None,
     None,
     None,
+    None,
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
     Some(ParallelVariant::Arith(ArithOperands::Numeric)),
@@ -5523,6 +5526,7 @@ pub(crate) static PARALLEL_DISPATCH: &[DispatchSlot] = &[
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Arith(ArithOperands::Numeric)), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Arith(ArithOperands::Numeric)), reentry: FastPathReentry::CannotReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Arith(ArithOperands::Numeric)), reentry: FastPathReentry::MayReenter },
+    DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },
     DispatchSlot { arm: ParallelArm::World(WorldSplit::Escape), reentry: FastPathReentry::MayReenter },

@@ -1727,6 +1727,15 @@ const SPEC_FRAME_PARAMETER_SET_SCREEN_COLOR: SubrSpec =
         },
         FixedMin3::Two,
     ));
+#[cfg(windows)]
+const SPEC_FRAME_PARAMETER_SET_MESSAGE_BEEP: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "set-message-beep",
+        |ctx, sound| {
+            crate::emacs_core::terminal::w32bell::builtin_set_message_beep(ctx, &[sound])
+        },
+        FixedMin1::One,
+    ));
 #[doc(hidden)]
 pub fn register_frame_parameter(ctx: &mut Context) {
     ctx.register_subr(SPEC_FRAME_PARAMETER_00);
@@ -1757,6 +1766,8 @@ pub fn register_frame_parameter(ctx: &mut Context) {
     ctx.register_subr(SPEC_FRAME_PARAMETER_GET_SCREEN_COLOR);
     #[cfg(windows)]
     ctx.register_subr(SPEC_FRAME_PARAMETER_SET_SCREEN_COLOR);
+    #[cfg(windows)]
+    ctx.register_subr(SPEC_FRAME_PARAMETER_SET_MESSAGE_BEEP);
 }
 
 /// Canonical display step `internal_lisp_face_p` (3 registrations).

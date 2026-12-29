@@ -6,6 +6,7 @@ use crossterm_winapi::{Console, ConsoleMode, ScreenBuffer};
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
 use neomacs_display_runtime::backend::tty::rif::painter::TtyPainter;
 use neomacs_display_runtime::backend::tty::rif::{CellAttrs, TerminalCursorShape, TtyCell, TtyRif};
+use neovm_core::emacs_core::terminal::w32bell::{MessageBeep, message_beep};
 use neovm_core::emacs_core::terminal::w32console::{
     W32VirtualTerminalMode, w32_console_legacy_char_attr,
 };
@@ -337,10 +338,30 @@ fn legacy_attributes(attrs: &CellAttrs, default: u16) -> u16 {
     (default & 0xff00) | foreground | (background << 4)
 }
 
-/// GNU `w32_sys_ring_bell` (`src/w32fns.c:10279`) with the default sound.
+/// GNU `w32_sys_ring_bell` (`src/w32fns.c:10278-10291`).
 pub(crate) fn ring_bell() -> io::Result<()> {
-    // SAFETY: `Beep` takes two integers and keeps nothing.
-    if unsafe { windows_sys::Win32::System::Diagnostics::Debug::Beep(666, 100) } == 0 {
+    use windows_sys::Win32::System::Diagnostics::Debug::{Beep, MessageBeep as message_beep_sound};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONASTERISK, MB_ICONEXCLAMATION, MB_ICONHAND, MB_ICONQUESTION, MB_OK,
+    };
+
+    let system_sound = match message_beep() {
+        MessageBeep::Tone => None,
+        MessageBeep::Asterisk => Some(MB_ICONASTERISK),
+        MessageBeep::Exclamation => Some(MB_ICONEXCLAMATION),
+        MessageBeep::Hand => Some(MB_ICONHAND),
+        MessageBeep::Question => Some(MB_ICONQUESTION),
+        MessageBeep::Ok => Some(MB_OK),
+        MessageBeep::Silent => return Ok(()),
+    };
+    // SAFETY: both functions take integers and keep nothing.
+    let rang = unsafe {
+        match system_sound {
+            Some(sound) => message_beep_sound(sound),
+            None => Beep(666, 100),
+        }
+    };
+    if rang == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())

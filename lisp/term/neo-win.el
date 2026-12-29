@@ -336,6 +336,11 @@ DISPLAY is the name of the display Emacs should connect to."
   (when (eq system-type 'darwin)
     (menu-bar-mode (if (get-lisp-resource nil "Menus") 1 -1)))
 
+  ;; GNU `lisp/term/w32-win.el:341': graphical frames ring with the system's
+  ;; default sound instead of a plain tone.
+  (when (fboundp 'set-message-beep)
+    (set-message-beep 'ok))
+
   (add-hook 'suspend-hook #'neomacs-suspend-error)
   (add-hook 'window-setup-hook #'neomacs--window-setup)
 

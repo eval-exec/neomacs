@@ -21,7 +21,7 @@ fn generated_dispatch_is_dense_and_equals_the_catalog_projection() {
     // Eleven World Bcall leaves from #1154: hash-table-count/-p/-size/-test/
     // -weakness, puthash, remhash and the four sxhash variants. Two World
     // opcodes: `Obsolete` and `InvalidOpcode`.
-    assert_eq!(entries.len(), 1_779);
+    assert_eq!(entries.len(), 1_780);
     for (index, entry) in entries.iter().enumerate() {
         let slot = primitive_slot(index).expect("dense row");
         assert_eq!(
