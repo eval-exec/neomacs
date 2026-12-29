@@ -26,20 +26,18 @@ jobs:
   # macOS
   # ============================================================================
 
-  # The host-hermetic oracle-parity families on macOS, split into three hash
-  # partitions.  Each shard runs its partition from neomacs-macos-test-build's
-  # archive and runtime (the oracle tests need NEOMACS_BIN), so no shard
-  # compiles; nextest's hash partition is disjoint, exhaustive and
-  # deterministic, so every selected case still runs exactly once.
+  # Full neovm-oracle-tests suite on macOS, split into ten shards matching
+  # Linux (`nextest-shards.yml`).  Each shard runs its partition from
+  # neomacs-macos-test-build's archive and runtime without compiling.
   macos-oracle-families:
-    name: neovm-oracle families (macos aarch64) shard ${{ matrix.partition }}/3
+    name: oracle tests shard ${{ matrix.partition < 10 && format('0{0}', matrix.partition) || matrix.partition }}/10 (macos aarch64)
     if: ${{ inputs.platform == 'macos' }}
     runs-on: macos-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2, 3]
+        partition: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: "1"
@@ -117,9 +115,9 @@ jobs:
           NEOVM_LIBFAKETIME_SO: ${{ steps.oracle.outputs.libfaketime }}
         run: >-
           cargo nextest run
-          --profile ci-macos-oracle
           --archive-file neomacs-macos-tests.tar.zst
           --extract-to "$TMPDIR/nextest"
+          -E 'package(neovm-oracle-tests)'
           --workspace-remap "$GITHUB_WORKSPACE"
-          --partition hash:${{ matrix.partition }}/3 --no-fail-fast
-          --test-threads num-cpus
+          --partition slice:${{ matrix.partition }}/10 --no-fail-fast
+          --test-threads num-cpus --no-tests fail

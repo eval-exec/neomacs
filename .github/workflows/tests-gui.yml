@@ -82,16 +82,16 @@ jobs:
       - name: Set up pinned font fixtures
         uses: ./.github/actions/setup-font-fixtures
 
-      # Single parallel pass over the GUI test archive.  Excludes calibrated
-      # 120 Hz latency gates (scroll120-cohort) and GPU-only rows (no hardware
-      # GPU/EGL on hosted runners).
+      # Single parallel pass over the GUI test archive.  Hardware GPU / 120 Hz
+      # latency tests live behind `--features hardware-gpu-tests` so default
+      # package runs need no test-name exclusions.
       - name: Run real GUI tests
         if: ${{ !cancelled() }}
         run: |
           cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
-            -E 'package(neomacs-gui-tests) and not test(~continuous_120hz_) and not test(~gpu_only_)' \
+            -E 'package(neomacs-gui-tests)' \
             --workspace-remap "$GITHUB_WORKSPACE" \
             --test-threads 4 \
             --no-fail-fast
@@ -276,19 +276,12 @@ jobs:
       - name: Set up pinned font fixtures
         uses: ./.github/actions/setup-font-fixtures
 
-      - name: Run the scenario-tier GUI tests
-        run: |
-          cargo nextest run -p neomacs-gui-tests --test gui \
-            --profile ci-macos-gui \
-            --test-threads num-cpus --no-fail-fast --success-output final
-
       - name: Build the gui-test-control runtime for native macOS AppKit tests
         run: cargo xtask fresh-build --profile release-fast --features gui-test-control
 
-      - name: Run native macOS AppKit oracle and gui-test-control tests
+      - name: Run real GUI tests
         run: |
-          cargo nextest run -p neomacs-gui-tests --features gui-test-control --test gui \
-            --profile ci-macos-gui-control \
+          cargo nextest run --package neomacs-gui-tests --features gui-test-control \
             --test-threads num-cpus --no-fail-fast --success-output final
 
       - name: Upload GUI artifacts

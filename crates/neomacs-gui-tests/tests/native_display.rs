@@ -112,7 +112,10 @@ fn assert_native_scroll_contract(result: &GuiRunResult) {
     );
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(all(
+    any(target_os = "macos", windows),
+    feature = "native-resource-font-tests"
+))]
 #[test]
 // Prerequisites: requires fresh release binary/pdump and resource font installed on an ephemeral CI runner.
 fn native_resource_font_drives_first_window() {

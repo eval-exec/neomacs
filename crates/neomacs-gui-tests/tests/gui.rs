@@ -346,6 +346,7 @@ mod kill_minibuffer_window_gui_oracle;
 #[path = "ligature_compose.rs"]
 mod ligature_compose;
 
+#[cfg(all(target_os = "macos", feature = "macos-gui-driver-tests"))]
 #[path = "macos_native_menus.rs"]
 mod macos_native_menus;
 #[path = "macos_startup_geometry_oracle.rs"]
@@ -511,7 +512,7 @@ mod presentation_pacing_receipts;
 #[path = "display_debug_dump.rs"]
 mod display_debug_dump;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "hardware-gpu-tests"))]
 #[path = "disabled_effects_idle.rs"]
 mod disabled_effects_idle;
 

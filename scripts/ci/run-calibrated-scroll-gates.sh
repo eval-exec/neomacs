@@ -541,5 +541,5 @@ fi
 echo "calibrated scroll gate: provenance=$prov_tag host=$prov_host pin=$pin gov=$prov_governor load_start=\"$prov_load_start\" tier $tier_line"
 
 cd "$repo_root"
-taskset -c "$pin" cargo nextest run -p neomacs-gui-tests \
+taskset -c "$pin" cargo nextest run -p neomacs-gui-tests --features hardware-gpu-tests \
     -E 'test(continuous_120hz_)' --no-fail-fast

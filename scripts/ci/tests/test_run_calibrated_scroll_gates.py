@@ -165,7 +165,7 @@ class RunCalibratedScrollGatesTests(unittest.TestCase):
             self.assertIn("provenance=local-UNTRUSTED", result.stdout)
             self.assertIn("provenance=local-UNTRUSTED", result.stderr)
             expected_cmd = (
-                "nextest run -p neomacs-gui-tests -E test(continuous_120hz_) --no-fail-fast"
+                "nextest run -p neomacs-gui-tests --features hardware-gpu-tests -E test(continuous_120hz_) --no-fail-fast"
             )
             self.assertIn(expected_cmd, cargo_log.read_text(encoding="utf-8"))
             doc = json.loads(artifact.read_text(encoding="utf-8"))
