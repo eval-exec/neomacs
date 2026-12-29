@@ -61,12 +61,21 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 (run-at-time 0.5 nil #'w32-run)
 "##;
 
+fn plain_windows_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
+}
+
 fn observe(root: &Path, label: &str, binary: &Path) -> String {
     let artifacts = neomacs_test_env::TestScratchDir::new(label).expect("create owned GUI scratch");
     let script = artifacts.join("probe.el");
     let result_path = artifacts.join("result.txt");
     #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, PROBE_EL).expect("write probe script");
+
+    let binary_plain = std::path::PathBuf::from(plain_windows_path(binary));
+    let script_plain = plain_windows_path(&script);
+    let result_plain = plain_windows_path(&result_path);
 
     let plan = GuiTestPlan::new(
         GuiBackend::Windows,
@@ -75,16 +84,9 @@ fn observe(root: &Path, label: &str, binary: &Path) -> String {
         GuiScenario::new("windows-frame-stacking", &script),
     )
     .without_paint_proof()
-    .with_program(binary.to_path_buf())
-    .with_args([
-        "-Q".to_string(),
-        "-l".to_string(),
-        script.display().to_string(),
-    ])
-    .with_env(
-        "NEOMACS_W32_STACK_RESULT",
-        result_path.to_string_lossy().into_owned(),
-    );
+    .with_program(binary_plain)
+    .with_args(["-Q".to_string(), "-l".to_string(), script_plain])
+    .with_env("NEOMACS_W32_STACK_RESULT", result_plain);
     let result = plan
         .run_with(
             &mut ProcessGuiCommandRunner,
