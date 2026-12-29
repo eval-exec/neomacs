@@ -3647,13 +3647,14 @@ fn list_fonts_for_pattern(
         // every match in the host's sorted order: filter ignored fonts here,
         // where the Lisp patterns live, then truncate to NUM, GNU's Flist_fonts
         // order.
+        let spec_extras = font_extra_pairs_from_spec(&args[0]);
         let mut fonts = Vec::new();
         for entity in &listed {
             if maximum.is_some_and(|maximum| fonts.len() >= maximum) {
                 break;
             }
             if patterns.is_empty() || accept(entity)? {
-                fonts.push(listed_font_entity(entity));
+                fonts.push(listed_font_entity_with_extras(entity, &spec_extras));
             }
         }
         return Ok(Value::list(fonts));
@@ -3678,11 +3679,12 @@ fn list_fonts_for_pattern(
         return Ok(Value::NIL);
     };
     let fonts = fonts?;
+    let spec_extras = font_extra_pairs_from_spec(&args[0]);
     Ok(Value::list(
         fonts
             .iter()
             .take(maximum.unwrap_or(usize::MAX))
-            .map(listed_font_entity)
+            .map(|entity| listed_font_entity_with_extras(entity, &spec_extras))
             .collect(),
     ))
 }
@@ -3717,7 +3719,44 @@ fn routed_font_listing(
     }
 }
 
+fn font_extra_pairs_from_spec(spec: &Value) -> Vec<(Value, Value)> {
+    let Some(fields) = font_value_fields(spec) else {
+        return Vec::new();
+    };
+    let mut extras = Vec::new();
+    let mut i = 1;
+    while i + 1 < fields.len() {
+        let key = fields.at(i);
+        if neovm_value::display_vocab::FontPropertySlot::classify(&key).is_extra() {
+            extras.push((key, fields.at(i + 1)));
+        }
+        i += 2;
+    }
+    extras
+}
+
+fn append_font_entity_extras(entity: Value, extras: &[(Value, Value)]) {
+    if extras.is_empty() {
+        return;
+    }
+    let mut fields = entity
+        .as_vector_data()
+        .expect("font entity fields")
+        .to_vec();
+    for &(key, val) in extras {
+        font_vector_put_raw(&mut fields, key, val);
+    }
+    let _ = entity.replace_vector_data(fields);
+}
+
 fn listed_font_entity(listed: &neovm_eval::emacs_core::eval::ListedFontEntity) -> Value {
+    listed_font_entity_with_extras(listed, &[])
+}
+
+fn listed_font_entity_with_extras(
+    listed: &neovm_eval::emacs_core::eval::ListedFontEntity,
+    spec_extras: &[(Value, Value)],
+) -> Value {
     let entity = build_font_entity_for_spec_match(&listed.font);
     font_put_entity_field(
         entity,
@@ -3727,6 +3766,7 @@ fn listed_font_entity(listed: &neovm_eval::emacs_core::eval::ListedFontEntity) -
             .map(|width| Value::fixnum(i64::from(width)))
             .unwrap_or(Value::NIL),
     );
+    append_font_entity_extras(entity, spec_extras);
     entity
 }
 
@@ -4094,7 +4134,12 @@ pub(crate) fn find_font(
 
     let request =
         font_spec_resolve_request(eval, &args[0], Some(&Value::make_frame(frame.id().0)))?;
-    match_font_spec_request(eval, request)
+    let entity = match_font_spec_request(eval, request)?;
+    if is_font_entity(&entity) {
+        let spec_extras = font_extra_pairs_from_spec(&args[0]);
+        append_font_entity_extras(entity, &spec_extras);
+    }
+    Ok(entity)
 }
 
 fn match_font_spec_request(

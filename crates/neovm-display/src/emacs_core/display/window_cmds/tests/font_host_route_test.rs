@@ -1219,3 +1219,44 @@ fn open_font_uses_a_fixed_entity_size_and_caches_by_final_pixel_size() {
                         (eq (open-font mono 0) (open-font mono 120))))";
     assert_eq!(on_fresh_main(form).0, "(18 18 18 t t t)");
 }
+
+/// GNU `ftfont_pattern_entity` (`src/ftfont.c:235,307`),
+/// `macfont_descriptor_entity` (`src/macfont.m:969`), and `font_make_object`
+/// (`src/font.c:233-235`) propagate `FONT_EXTRA_INDEX` from `font-spec` to
+/// `font-entity` (`list-fonts` / `find-font`) and copy it via `Fcopy_alist`
+/// onto each newly opened `font-object`.
+#[test]
+fn font_extra_properties_propagate_through_list_find_and_open_font() {
+    let form = "(let* ((spec (font-spec :family \"Neo Mono\" :lang 'en :script 'latin :user-spec \"u\" :otf '(dev2 nil (rphf)))) \
+                       (_ (font-put spec 'spec-custom '(1 2))) \
+                       (listed (car (list-fonts spec))) \
+                       (found (find-font spec)) \
+                       (_ (font-put found 'entity-prop '(3 4))) \
+                       (_ (font-put found 'family 'plain-sym)) \
+                       (f14 (open-font found 14)) \
+                       (g-lang (font-get f14 :lang)) \
+                       (g-script (font-get f14 :script)) \
+                       (g-user (font-get f14 :user-spec)) \
+                       (g-otf (font-get f14 :otf)) \
+                       (g-spec-custom (font-get f14 'spec-custom)) \
+                       (g-entity-prop (font-get f14 'entity-prop)) \
+                       (g-fam-sym (font-get f14 'family)) \
+                       (g-fam-kw (font-get f14 :family)) \
+                       (g-file (font-get f14 :file)) \
+                       (_ (font-put f14 'entity-prop 'mutated-on-obj)) \
+                       (e-after-obj-mut (font-get found 'entity-prop)) \
+                       (_ (font-put found 'entity-prop 'updated-on-entity)) \
+                       (f14-cached (open-font found 14)) \
+                       (f14-eq (eq f14 f14-cached)) \
+                       (f14-after-ent-mut (font-get f14-cached 'entity-prop)) \
+                       (f16 (open-font found 16)) \
+                       (f16-prop (font-get f16 'entity-prop))) \
+                  (list (font-get listed :lang) (font-get listed :otf) (font-get listed 'spec-custom) \
+                        g-lang g-script g-user g-otf g-spec-custom g-entity-prop \
+                        g-fam-sym g-fam-kw g-file \
+                        e-after-obj-mut f14-eq f14-after-ent-mut f16-prop))";
+    assert_eq!(
+        on_fresh_main(form).0,
+        "(en (dev2 nil (rphf)) (1 2) en latin \"u\" (dev2 nil (rphf)) (1 2) (3 4) plain-sym Neo\\ Mono nil (3 4) t mutated-on-obj updated-on-entity)"
+    );
+}
