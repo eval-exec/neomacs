@@ -220,6 +220,40 @@ fn composed_atlas_identity_distinguishes_non_representative_char_fallback_change
         atlas.unpublished_composed_font_identity(&face_b, "éö"),
         "color-font unpublished composed runs must distinguish foreground colors"
     );
+
+    // Emoji variation sequences containing U+FE0F resolve through synthesized
+    // representative char U+1F600, which is absent from `text.chars()`.
+    let keycap = "1\u{FE0F}\u{20E3}";
+    frame.char_fonts.entry(face_a.id).or_default().insert(
+        '\u{1F600}',
+        ResolvedCharGlyph {
+            resolved_font_id: ResolvedFontId(817),
+            glyph_id: ResolvedGlyphId::new(10),
+            advance_px: 16.0,
+        },
+    );
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let keycap_before = atlas.unpublished_composed_font_identity(&face_a, keycap);
+
+    frame.char_fonts.entry(face_a.id).or_default().insert(
+        '\u{1F600}',
+        ResolvedCharGlyph {
+            resolved_font_id: ResolvedFontId(818),
+            glyph_id: ResolvedGlyphId::new(10),
+            advance_px: 16.0,
+        },
+    );
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let keycap_after = atlas.unpublished_composed_font_identity(&face_a, keycap);
+    assert_ne!(
+        keycap_before, keycap_after,
+        "changing the synthesized U+1F600 representative binding must change the composed atlas key"
+    );
+    assert_ne!(
+        atlas.unpublished_composed_font_identity(&face_a, keycap),
+        atlas.unpublished_composed_font_identity(&face_b, keycap),
+        "color-font synthesized representative bindings must distinguish foreground colors"
+    );
 }
 
 #[test]

@@ -3868,7 +3868,13 @@ impl WgpuGlyphAtlas {
             }
         }
         if let Some(by_char) = self.frame_char_fonts.get(&face.id) {
-            for ch in text.chars() {
+            // Include `representative_char_for_cluster(text)` alongside literal
+            // characters: emoji presentation sequences (containing U+FE0F)
+            // resolve through synthesized `U+1F600`, which is absent from
+            // `text.chars()`.
+            let repr_char =
+                neomacs_layout_engine::composition::representative_char_for_cluster(text);
+            for ch in text.chars().chain(repr_char) {
                 if let Some(binding) = by_char.get(&ch) {
                     ch.hash(&mut hasher);
                     binding.resolved_font_id.hash(&mut hasher);
