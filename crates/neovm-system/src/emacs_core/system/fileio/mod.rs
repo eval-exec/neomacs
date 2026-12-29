@@ -28,8 +28,8 @@ use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::ShutdownPhase;
 use neovm_value::error::{EvalResult, Flow, RetainedLispValue, signal};
 use neovm_value::intern::WellKnown;
-use neovm_value::intern::{intern, resolve_sym};
-use neovm_value::value::{Value, ValueKind, VecLikeType, eq_value, list_to_vec};
+use neovm_value::intern::intern;
+use neovm_value::value::{Value, ValueKind, VecLikeType, eq_value};
 
 // The pure file-name expansion and file-coding helpers moved to eval data
 // (stage-4 K2 oracleb batch 4); the names the remaining system callers use
@@ -56,15 +56,21 @@ use neovm_eval::emacs_core::eval::data::file_name_expand::{
 #[cfg(unix)]
 pub(crate) mod directory_stream;
 mod expanded_name;
+mod live_tail;
 mod local_copy;
 mod overwrite;
 mod sys;
+mod write_annotations;
+mod write_coding;
 
 use expanded_name::{
     ExpandedFileName, FileOperation, NameExpansion, call_file_handler, operate_on_file,
 };
+use live_tail::LiveTail;
 use local_copy::{CopyOwnership, CopyPermissions, CopyTimestamps, LocalCopy};
 use overwrite::{ExistingTarget, OverwriteConsent, TargetExistence, confirm_overwrite};
+use write_annotations::WriteAnnotations;
+use write_coding::{WriteCodingRequest, choose_write_coding_system};
 
 // ===========================================================================
 // Path operations (pure, no evaluator needed)
@@ -620,7 +626,7 @@ pub mod test_support {
     use neovm_eval::emacs_core::eval::Context;
     use neovm_value::error::Flow;
     use neovm_value::heap_types::LispString;
-    use neovm_value::intern::{intern, resolve_sym};
+    use neovm_value::intern::intern;
 
     /// Public mirror of the private `DecodedFileContents`.
     pub struct DecodedFileContentsForTest {
@@ -656,7 +662,7 @@ pub mod test_support {
                 ..
             } => DecodedFileContentsForTest {
                 text,
-                coding: resolve_sym(coding_system).to_owned(),
+                coding: neovm_value::intern::resolve_sym(coding_system).to_owned(),
             },
             neovm_text::encoding::DecodedFileBytes::AlreadyInserted { .. } => {
                 unreachable!("text-only test facade does not select a gap destination")
@@ -4908,30 +4914,18 @@ fn run_after_insert_file_pipeline(
                 replace_requested,
                 inserted,
             )?;
-            let hook_sym = intern("after-insert-file-functions");
-            let hook_value = eval.visible_variable_value_or_nil("after-insert-file-functions");
-            let functions = neovm_eval::emacs_core::hook_runtime::collect_hook_functions_in_state(
-                eval, hook_sym, hook_value, true,
-            );
-            if !functions.is_empty() {
-                let roots = eval.save_specpdl_roots();
-                for function in &functions {
-                    eval.push_specpdl_root(*function);
-                }
-                let result = (|| -> Result<i64, Flow> {
-                    for function in &functions {
-                        inserted = call_file_conversion_callback(
-                            eval,
-                            FileConversionCallback::AfterInsert(*function),
-                            visit_value,
-                            replace_requested,
-                            inserted,
-                        )?;
-                    }
-                    Ok(inserted)
-                })();
-                eval.restore_specpdl_roots(roots);
-                inserted = result?;
+            let hook = eval.visible_variable_value_or_nil("after-insert-file-functions");
+            // GNU calls each element; it does not run the variable as a hook.
+            // `t' is an ordinary element here (fileio.c:5243-5285).
+            let mut functions = LiveTail::new(eval, hook);
+            while let Some(function) = functions.next(eval)? {
+                inserted = call_file_conversion_callback(
+                    eval,
+                    FileConversionCallback::AfterInsert(function),
+                    visit_value,
+                    replace_requested,
+                    inserted,
+                )?;
             }
             Ok(inserted)
         }));
@@ -4955,160 +4949,6 @@ fn run_after_insert_file_pipeline(
     finish_inserted_count_scope(eval, specpdl_count, pipeline_result)
 }
 
-/// A position in the character stream consumed by GNU's `a_write`.
-///
-/// Keeping this distinct from byte offsets prevents multibyte annotations from
-/// being placed using storage coordinates.  GNU annotation positions are
-/// 1-based buffer character positions, including the region end boundary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct WriteAnnotationPosition(LispCharPos1);
-
-/// The callback result that contributed an annotation.  GNU merges a newer
-/// callback's whole list before an older list when their positions tie.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct WriteAnnotationBatch(usize);
-
-/// Stable order inside one callback result.  This is intentionally a distinct
-/// type from `WriteAnnotationBatch`: reversing batches must never reverse the
-/// annotations within a batch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct WriteAnnotationBatchIndex(usize);
-
-#[derive(Clone)]
-enum WriteAnnotationPayload {
-    Text(LispString),
-    /// GNU consumes a non-string annotation at its position but emits no text
-    /// (`a_write`, src/fileio.c:6013-6021).
-    NoText,
-}
-
-#[derive(Clone)]
-struct WriteAnnotation {
-    position: WriteAnnotationPosition,
-    payload: WriteAnnotationPayload,
-    batch: WriteAnnotationBatch,
-    batch_index: WriteAnnotationBatchIndex,
-    original_pair: Value,
-}
-
-#[derive(Default)]
-struct WriteAnnotationStream {
-    entries: Vec<WriteAnnotation>,
-    next_batch: usize,
-}
-
-impl WriteAnnotationStream {
-    fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    fn as_lisp_list(&self) -> Value {
-        let pairs: Vec<Value> = self
-            .entries
-            .iter()
-            .map(|annotation| annotation.original_pair)
-            .collect();
-        Value::list(pairs)
-    }
-
-    fn merge_callback_result(&mut self, eval: &mut Context, result: Value) -> Result<(), Flow> {
-        let pairs = list_to_vec(&result).ok_or_else(|| {
-            signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("listp"), result],
-            )
-        })?;
-
-        let batch = WriteAnnotationBatch(self.next_batch);
-        self.next_batch += 1;
-        for (batch_index, pair) in pairs.into_iter().enumerate() {
-            if !pair.is_cons() {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("consp"), pair],
-                ));
-            }
-            let position_value = pair.cons_car();
-            let position = position_value.as_fixnum().ok_or_else(|| {
-                signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("integerp"), position_value],
-                )
-            })?;
-            let payload_value = pair.cons_cdr();
-            // Later callbacks can unlink this pair from the result list,
-            // replace its cdr, and collect. The native stream retains both
-            // the pair and its original text/property snapshot until the
-            // complete native write root checkpoint retires.
-            eval.push_specpdl_root(pair);
-            eval.push_specpdl_root(payload_value);
-            let payload = payload_value
-                .as_lisp_string()
-                .cloned()
-                .map(WriteAnnotationPayload::Text)
-                .unwrap_or(WriteAnnotationPayload::NoText);
-            if let WriteAnnotationPayload::Text(text) = &payload {
-                root_native_string_properties(eval, text);
-            }
-            self.entries.push(WriteAnnotation {
-                position: WriteAnnotationPosition(LispCharPos1::new(position)),
-                payload,
-                batch,
-                batch_index: WriteAnnotationBatchIndex(batch_index),
-                original_pair: pair,
-            });
-        }
-
-        self.entries.sort_by(|left, right| {
-            left.position
-                .cmp(&right.position)
-                .then_with(|| right.batch.cmp(&left.batch))
-                .then_with(|| left.batch_index.cmp(&right.batch_index))
-        });
-        Ok(())
-    }
-
-    fn intersperse(
-        &self,
-        source: &LispString,
-        source_start: LispCharPos1,
-        source_end: LispCharPos1,
-    ) -> LispString {
-        let mut output = source
-            .slice(0, 0)
-            .expect("an empty Lisp string prefix is always in bounds");
-        let mut source_char_cursor = 0usize;
-        let source_start = source_start.as_i64();
-        let source_end = source_end.as_i64();
-
-        for annotation in &self.entries {
-            let position = annotation.position.0.as_i64();
-            if position < source_start || position > source_end {
-                continue;
-            }
-            let annotation_char_offset = usize::try_from(position - source_start)
-                .expect("an in-range annotation offset is nonnegative")
-                .min(source.schars());
-            let byte_start = source.char_to_byte_pos(source_char_cursor);
-            let byte_end = source.char_to_byte_pos(annotation_char_offset);
-            let source_piece = source
-                .slice(byte_start, byte_end)
-                .expect("character-derived Lisp string slice is in bounds");
-            output = output.concat(&source_piece);
-            if let WriteAnnotationPayload::Text(text) = &annotation.payload {
-                output = output.concat(text);
-            }
-            source_char_cursor = annotation_char_offset;
-        }
-
-        let byte_start = source.char_to_byte_pos(source_char_cursor);
-        let source_tail = source
-            .slice(byte_start, source.sbytes())
-            .expect("Lisp string tail is in bounds");
-        output.concat(&source_tail)
-    }
-}
-
 /// The mutually exclusive sources accepted by `write-region`.
 ///
 /// GNU intentionally skips annotation callbacks when START is a string.  This
@@ -5117,7 +4957,6 @@ impl WriteAnnotationStream {
 enum WriteRegionSource {
     Literal {
         content: LispString,
-        coding_buffer: BufferId,
     },
     BufferRegion {
         buffer: BufferId,
@@ -5178,32 +5017,26 @@ impl WriteRegionSource {
         }
     }
 
-    fn coding_buffer(&self) -> BufferId {
+    /// The bounds of the buffer text, or `None` when START was a string.
+    fn coding_bounds(&self) -> Option<(Value, Value)> {
         match self {
-            Self::Literal { coding_buffer, .. } => *coding_buffer,
-            Self::BufferRegion { buffer, .. } => *buffer,
-        }
-    }
-
-    fn coding_bounds(&self) -> (Value, Value) {
-        match self {
-            Self::Literal { content, .. } => (Value::heap_string(content.clone()), Value::NIL),
+            Self::Literal { .. } => None,
             Self::BufferRegion { start, end, .. } => {
-                (Value::fixnum(start.as_i64()), Value::fixnum(end.as_i64()))
+                Some((Value::fixnum(start.as_i64()), Value::fixnum(end.as_i64())))
             }
         }
     }
 
     fn apply_annotations(
         &self,
-        buffers: &neovm_edit::buffer::BufferManager,
-        annotations: &WriteAnnotationStream,
+        eval: &Context,
+        annotations: &WriteAnnotations,
     ) -> Result<LispString, Flow> {
-        let content = self.content(buffers)?;
+        let content = self.content(&eval.edit.buffers)?;
         match self {
             Self::Literal { .. } => Ok(content),
             Self::BufferRegion { start, end, .. } => {
-                Ok(annotations.intersperse(&content, *start, *end))
+                Ok(annotations.intersperse(eval, &content, *start, *end))
             }
         }
     }
@@ -5288,6 +5121,14 @@ fn root_native_string_properties(eval: &mut Context, text: &LispString) {
     });
 }
 
+/// Whether `build_annotations` has used the default value of
+/// `write-region-annotate-functions` (GNU `used_global`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GlobalHookValue {
+    Pending,
+    Spliced,
+}
+
 fn prepare_write_region(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     original_buffer: BufferId,
@@ -5298,10 +5139,7 @@ fn prepare_write_region(
     if let Some(content) = start.as_lisp_string().cloned() {
         return Ok(PreparedWriteRegion {
             content: content.clone(),
-            source: WriteRegionSource::Literal {
-                content,
-                coding_buffer: original_buffer,
-            },
+            source: WriteRegionSource::Literal { content },
             original_buffer,
             annotation_buffers,
         });
@@ -5314,95 +5152,91 @@ fn prepare_write_region(
         WriteRegionSource::buffer_region(&eval.edit.buffers, original_buffer, start, end)?;
     let mut callback_start = start;
     let mut callback_end = end;
-    let hook_sym = intern("write-region-annotate-functions");
-    let hook_value = eval.visible_variable_value_or_nil("write-region-annotate-functions");
-    let functions = neovm_eval::emacs_core::hook_runtime::collect_hook_functions_in_state(
-        eval, hook_sym, hook_value, true,
-    );
-    eval.push_specpdl_root(Value::list(functions.clone()));
-    let mut annotations = WriteAnnotationStream::default();
+    let hook = eval.visible_variable_value_or_nil("write-region-annotate-functions");
+    let annotations = WriteAnnotations::new(eval);
 
-    let collection_result =
-        (|| -> Result<(), Flow> {
-            for function in functions {
-                eval.set_variable(
-                    "write-region-annotations-so-far",
-                    annotations.as_lisp_list(),
-                );
-                let buffer_before = current_buffer_id_or_error(&eval.edit.buffers)?;
-                let result = eval.apply(function, vec![callback_start, callback_end])?;
-                eval.push_specpdl_root(result);
-                let buffer_after = current_buffer_id_or_error(&eval.edit.buffers)?;
-                if buffer_after != buffer_before {
-                    annotation_buffers.push(buffer_after);
-                    let buf =
-                        eval.edit.buffers.get(buffer_after).ok_or_else(|| {
-                            signal("error", vec![Value::string("No current buffer")])
-                        })?;
-                    callback_start = Value::from_fixnum(buf.point_min_position().into());
-                    callback_end = Value::from_fixnum(buf.point_max_position().into());
-                    annotations.clear();
-                }
-                annotations.merge_callback_result(eval, result)?;
-            }
-            // GNU build_annotations (5933): callbacks above may recursively
-            // clear auto_saving, so choose the format from CURRENT owner policy.
-            let auto_format = eval.visible_variable_value_or_nil("buffer-auto-save-file-format");
-            let formats = if native_auto_save_active(eval) && !auto_format.is_t() {
-                auto_format
-            } else {
-                eval.visible_variable_value_or_nil("buffer-file-format")
-            };
-            eval.push_specpdl_root(formats);
-            let mut tail = formats;
-            let mut cycle = neovm_value::list_scan::GnuTailCycle::new(formats);
-            let mut count = 0;
-            while tail.is_cons() {
-                eval.push_specpdl_root(tail);
-                eval.push_specpdl_root(cycle.tortoise());
-                let format = tail.cons_car();
-                eval.set_variable(
-                    "write-region-annotations-so-far",
-                    annotations.as_lisp_list(),
-                );
-                let before = current_buffer_id_or_error(&eval.edit.buffers)?;
-                let result = eval.funcall_general(
-                    Value::symbol("format-annotate-function"),
-                    vec![
-                        format,
-                        callback_start,
-                        callback_end,
-                        Value::make_buffer(original_buffer),
-                        Value::fixnum(count),
-                    ],
+    let collection_result = (|| -> Result<(), Flow> {
+        let mut functions = LiveTail::new(eval, hook);
+        let mut global = GlobalHookValue::Pending;
+        while let Some(function) = functions.next(eval)? {
+            if function.is_t() && global == GlobalHookValue::Pending {
+                // GNU splices the default value in place of the first `t'
+                // and walks the new list. A later `t' is called.
+                global = GlobalHookValue::Spliced;
+                let default = neovm_eval::emacs_core::data::default_value(
+                    eval,
+                    vec![Value::symbol("write-region-annotate-functions")],
                 )?;
-                eval.push_specpdl_root(result);
-                let after = current_buffer_id_or_error(&eval.edit.buffers)?;
-                if after != before {
-                    // Unlike ordinary annotation hooks, GNU's format phase does
-                    // not enqueue the selected buffer for post-annotation hooks.
-                    let buffer =
-                        eval.edit.buffers.get(after).ok_or_else(|| {
-                            signal("error", vec![Value::string("No current buffer")])
-                        })?;
-                    callback_start = Value::from_fixnum(buffer.point_min_position().into());
-                    callback_end = Value::from_fixnum(buffer.point_max_position().into());
-                    annotations.clear();
-                }
-                // GNU merges only a cons result from format annotations; nil or
-                // another non-cons result means no additional annotation stream.
-                if result.is_cons() {
-                    annotations.merge_callback_result(eval, result)?;
-                }
-                count += 1;
-                tail = tail.cons_cdr();
-                if tail.is_cons() {
-                    cycle.check(tail)?;
-                }
-                eval.maybe_quit()?;
+                let rest = functions.rest(eval);
+                let spliced =
+                    neovm_eval::emacs_core::builtins::builtin_append_slice(eval, &[default, rest])?;
+                functions = LiveTail::new(eval, spliced);
+                continue;
             }
-            Ok(())
-        })();
+            annotations.publish(eval);
+            let buffer_before = current_buffer_id_or_error(&eval.edit.buffers)?;
+            let result = eval.apply(function, vec![callback_start, callback_end])?;
+            let buffer_after = current_buffer_id_or_error(&eval.edit.buffers)?;
+            if buffer_after != buffer_before {
+                annotation_buffers.push(buffer_after);
+                let buf = eval
+                    .edit
+                    .buffers
+                    .get(buffer_after)
+                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+                callback_start = Value::from_fixnum(buf.point_min_position().into());
+                callback_end = Value::from_fixnum(buf.point_max_position().into());
+                annotations.clear(eval);
+            }
+            // GNU's only check of the value: `Flength (res)'.
+            neovm_eval::emacs_core::builtins::builtin_length_1(eval, result)?;
+            annotations.merge(eval, result)?;
+        }
+        // GNU build_annotations (5933): callbacks above may recursively
+        // clear auto_saving, so choose the format from CURRENT owner policy.
+        let auto_format = eval.visible_variable_value_or_nil("buffer-auto-save-file-format");
+        let formats = if native_auto_save_active(eval) && !auto_format.is_t() {
+            auto_format
+        } else {
+            eval.visible_variable_value_or_nil("buffer-file-format")
+        };
+        let mut formats = LiveTail::new(eval, formats);
+        let mut count = 0;
+        while let Some(format) = formats.next(eval)? {
+            annotations.publish(eval);
+            let before = current_buffer_id_or_error(&eval.edit.buffers)?;
+            let result = eval.funcall_general(
+                Value::symbol("format-annotate-function"),
+                vec![
+                    format,
+                    callback_start,
+                    callback_end,
+                    Value::make_buffer(original_buffer),
+                    Value::fixnum(count),
+                ],
+            )?;
+            let after = current_buffer_id_or_error(&eval.edit.buffers)?;
+            if after != before {
+                // Unlike ordinary annotation hooks, GNU's format phase does
+                // not enqueue the selected buffer for post-annotation hooks.
+                let buffer = eval
+                    .edit
+                    .buffers
+                    .get(after)
+                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+                callback_start = Value::from_fixnum(buffer.point_min_position().into());
+                callback_end = Value::from_fixnum(buffer.point_max_position().into());
+                annotations.clear(eval);
+            }
+            // GNU merges only a cons result from format annotations; nil or
+            // another non-cons result means no additional annotation stream.
+            if result.is_cons() {
+                annotations.merge(eval, result)?;
+            }
+            count += 1;
+        }
+        Ok(())
+    })();
     if let Err(error) = collection_result {
         // GNU's only unwind here is `build_annotations_unwind`, which resets
         // `write-region-annotation-buffers` and does not select a buffer:
@@ -5421,7 +5255,7 @@ fn prepare_write_region(
         } else {
             original_source
         };
-        let content = source.apply_annotations(&eval.edit.buffers, &annotations)?;
+        let content = source.apply_annotations(eval, &annotations)?;
         Ok((source, content))
     })();
     let (source, content) = materialized?;
@@ -5440,16 +5274,12 @@ fn has_utf8_signature(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xEF, 0xBB, 0xBF])
 }
 
-fn file_read_coding_variable(eval: &Context) -> Option<neovm_value::intern::SymId> {
-    let value = eval.visible_variable_value_or_nil("coding-system-for-read");
-    match value.kind() {
-        ValueKind::Nil => None,
-        ValueKind::Symbol(id) => Some(id),
-        ValueKind::String => value
-            .as_lisp_string()
-            .map(|string| intern(&neovm_value::emacs_char::to_utf8_lossy(string.as_bytes()))),
-        _ => None,
-    }
+/// The checked value of `coding-system-for-read`.
+fn file_read_coding_variable(eval: &Context) -> Result<Option<neovm_value::intern::SymId>, Flow> {
+    checked_file_read_coding_system(
+        eval,
+        eval.visible_variable_value_or_nil("coding-system-for-read"),
+    )
 }
 
 fn normalize_file_read_coding(
@@ -5489,7 +5319,7 @@ fn decide_nonempty_file_read_coding(
     begin: i64,
     end: i64,
 ) -> Result<(ReadCodingDecision, FileReadPosition), Flow> {
-    if let Some(coding) = file_read_coding_variable(eval) {
+    if let Some(coding) = file_read_coding_variable(eval)? {
         return Ok((
             ReadCodingDecision::ForRead(coding),
             FileReadPosition::AtStart,
@@ -5826,35 +5656,7 @@ fn decide_auto_coding_from_probe(
         Ok(result) => result?,
         Err(panic) => std::panic::resume_unwind(panic),
     };
-    auto_coding_system_name(eval, value)
-}
-
-fn auto_coding_system_name(
-    eval: &neovm_eval::emacs_core::eval::Context,
-    value: Value,
-) -> Result<Option<neovm_value::intern::SymId>, Flow> {
-    let symbol_mode = eval.symbol_mode();
-    // `nil` is GNU's "I did not decide" answer (`NILP (coding_system)`,
-    // src/fileio.c:4411, :5057), not a coding-system name.  `nil` is a symbol
-    // here, so without this guard it would come back as the name "nil" and
-    // read as a decision.
-    if value.is_nil() {
-        return Ok(None);
-    }
-    let symbol = value.as_symbol_id(symbol_mode).or_else(|| {
-        value
-            .as_lisp_string()
-            .map(|string| intern(&neovm_value::emacs_char::to_utf8_lossy(string.as_bytes())))
-    });
-    let Some(symbol) = symbol else {
-        return Ok(None);
-    };
-    let coding = neovm_text::encoding::RuntimeCodingSystem::from_symbol(symbol);
-    if coding.is_registered(eval.coding_systems()) {
-        Ok(Some(symbol))
-    } else {
-        Ok(None)
-    }
+    checked_file_read_coding_system(eval, value)
 }
 
 struct EvalRawUnibyteProbeHost<'a>(&'a mut neovm_eval::emacs_core::eval::Context);
@@ -6065,7 +5867,7 @@ fn decide_auto_coding_for_empty_insert_file_contents<'a>(
                         Value::fixnum(bytes.len() as i64),
                     ],
                 )?;
-                auto_coding_system_name(eval, value)?
+                checked_file_read_coding_system(eval, value)?
             } else {
                 None
             };
@@ -6522,7 +6324,7 @@ pub(crate) fn builtin_insert_file_contents(
             );
             checked_file_read_coding_system(eval, *live.as_ref())?
         } else if ordinary_insert {
-            file_read_coding_variable(eval)
+            file_read_coding_variable(eval)?
         } else {
             coding_system_for_read
         } {
@@ -6730,403 +6532,6 @@ pub(crate) fn builtin_insert_file_contents(
     ]))
 }
 
-/// GNU's `coding-system-require-warning` for one write.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WriteCodingWarning {
-    /// Use a bound `coding-system-for-write` as-is.
-    Silent,
-    /// Confirm it with `select-safe-coding-system-function`.
-    Confirm,
-}
-
-/// The installed `select-safe-coding-system-function`, if any.
-///
-/// Carrying the symbol in the `Present` variant makes "call the selector"
-/// unrepresentable without a callable target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WriteCodingSelector {
-    Absent,
-    Present(neovm_value::intern::SymId),
-}
-
-/// A coding-system value read from a buffer slot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CodingValue {
-    /// Lisp nil.
-    Unset,
-    /// A coding-system symbol.
-    Coding(neovm_value::intern::SymId),
-}
-
-/// How `buffer-file-coding-system` is bound for this buffer.
-///
-/// GNU distinguishes a buffer-local binding from the inherited default with
-/// `Flocal_variable_p`; a local nil is still a local binding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BufferCodingSlot {
-    /// No buffer-local binding; the value is inherited from the default.
-    Inherited(CodingValue),
-    /// A buffer-local binding exists (its value may be nil).
-    Local(CodingValue),
-}
-
-impl BufferCodingSlot {
-    /// The coding GNU's `val` starts from, or `fallback` for nil (Neo's
-    /// platform default; GNU keeps nil and decides it in the selector).
-    fn chosen(self, fallback: neovm_value::intern::SymId) -> neovm_value::intern::SymId {
-        match self {
-            BufferCodingSlot::Inherited(CodingValue::Coding(coding))
-            | BufferCodingSlot::Local(CodingValue::Coding(coding)) => coding,
-            BufferCodingSlot::Inherited(CodingValue::Unset)
-            | BufferCodingSlot::Local(CodingValue::Unset) => fallback,
-        }
-    }
-}
-
-/// GNU `enable-multibyte-characters` for this buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BufferMultibyte {
-    Multibyte,
-    Unibyte,
-}
-
-/// Why GNU's `choose_write_coding_system` forces raw-text output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ForceRawTextReason {
-    /// src/fileio.c:5389-5393: `enable-multibyte-characters` is nil and
-    /// `buffer-file-coding-system` is nil or not buffer-local.
-    UnibyteBufferWithoutLocalCoding,
-    /// src/fileio.c:5416-5423: the selected coding's type is `raw_text`.
-    RawTextCodingType,
-}
-
-/// GNU's `!using_default_coding` end-of-line inheritance
-/// (src/fileio.c:5437-5443), applied before the raw-text conversion.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BufferDefaultEol {
-    /// The chosen coding came from the buffer default itself
-    /// (`using_default_coding`), or that default is nil: no step.
-    Settled,
-    /// Inherit PARENT's concrete end-of-line type when the chosen coding has
-    /// none.
-    InheritFrom(neovm_value::intern::SymId),
-}
-
-/// What one `choose_write_coding_system` call must do next.
-///
-/// Computed once from [`WriteCodingInput`]; the write path then matches it
-/// exhaustively to run the selector and/or `raw_text_coding_system`
-/// (src/fileio.c:5450).  Variants that call the selector carry its symbol, so
-/// a selector call without a callable selector does not typecheck.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WriteCodingChoice {
-    /// `coding-system-for-write` is used as-is.
-    BoundDirect(neovm_value::intern::SymId),
-    /// `coding-system-for-write` is confirmed with `(t CODING)`.
-    BoundConfirmed {
-        coding: neovm_value::intern::SymId,
-        selector: neovm_value::intern::SymId,
-    },
-    /// The selector is skipped and CODING is converted with
-    /// `raw_text_coding_system`.
-    ForcedRawText {
-        reason: ForceRawTextReason,
-        coding: neovm_value::intern::SymId,
-        eol: BufferDefaultEol,
-    },
-    /// CODING is used directly.
-    Selected {
-        coding: neovm_value::intern::SymId,
-        eol: BufferDefaultEol,
-    },
-    /// The selector is asked with CODING as its default.
-    SelectWithDefault {
-        coding: neovm_value::intern::SymId,
-        selector: neovm_value::intern::SymId,
-        eol: BufferDefaultEol,
-    },
-}
-
-/// Where the buffer path's coding came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WriteCodingSource {
-    /// `coding-system-for-write` is bound.
-    Bound {
-        coding: neovm_value::intern::SymId,
-        warning: WriteCodingWarning,
-    },
-    /// The buffer's `buffer-file-coding-system` supplies CHOSEN.
-    Buffer {
-        chosen: neovm_value::intern::SymId,
-        class: neovm_text::emacs_core::coding::WriteCodingClass,
-    },
-}
-
-/// The evaluator-independent inputs of GNU's decision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct WriteCodingInput {
-    source: WriteCodingSource,
-    selector: WriteCodingSelector,
-    multibyte: BufferMultibyte,
-    slot: BufferCodingSlot,
-    /// GNU `BVAR (&buffer_defaults, buffer_file_coding_system)`.
-    buffer_default: CodingValue,
-}
-
-/// GNU `choose_write_coding_system`'s decision table as one exhaustive match
-/// (src/fileio.c:5383-5450).
-fn decide_write_coding(input: WriteCodingInput) -> WriteCodingChoice {
-    match input.source {
-        WriteCodingSource::Bound { coding, warning } => match (warning, input.selector) {
-            (WriteCodingWarning::Silent, _) => WriteCodingChoice::BoundDirect(coding),
-            (WriteCodingWarning::Confirm, WriteCodingSelector::Absent) => {
-                WriteCodingChoice::BoundDirect(coding)
-            }
-            (WriteCodingWarning::Confirm, WriteCodingSelector::Present(selector)) => {
-                WriteCodingChoice::BoundConfirmed { coding, selector }
-            }
-        },
-        WriteCodingSource::Buffer { chosen, class } => {
-            // GNU's `using_default_coding` is set only when a nil
-            // `buffer-file-coding-system` was replaced by the buffer default.
-            let using_default = match input.slot {
-                BufferCodingSlot::Inherited(_) | BufferCodingSlot::Local(CodingValue::Unset) => {
-                    true
-                }
-                BufferCodingSlot::Local(CodingValue::Coding(_)) => false,
-            };
-            let eol = match (using_default, input.buffer_default) {
-                (false, CodingValue::Coding(parent)) => BufferDefaultEol::InheritFrom(parent),
-                (true, _) | (false, CodingValue::Unset) => BufferDefaultEol::Settled,
-            };
-            // (a) unibyte with no usable local coding, then (b) a raw-text
-            // coding type on the chosen value.
-            let forced = match (input.multibyte, input.slot) {
-                (BufferMultibyte::Unibyte, BufferCodingSlot::Inherited(_))
-                | (BufferMultibyte::Unibyte, BufferCodingSlot::Local(CodingValue::Unset)) => {
-                    Some(ForceRawTextReason::UnibyteBufferWithoutLocalCoding)
-                }
-                (BufferMultibyte::Unibyte, BufferCodingSlot::Local(CodingValue::Coding(_)))
-                | (BufferMultibyte::Multibyte, BufferCodingSlot::Inherited(_))
-                | (BufferMultibyte::Multibyte, BufferCodingSlot::Local(_)) => None,
-            }
-            .or(match class {
-                neovm_text::emacs_core::coding::WriteCodingClass::RawText => {
-                    Some(ForceRawTextReason::RawTextCodingType)
-                }
-                neovm_text::emacs_core::coding::WriteCodingClass::Selectable => None,
-            });
-            match forced {
-                Some(reason) => WriteCodingChoice::ForcedRawText {
-                    reason,
-                    coding: chosen,
-                    eol,
-                },
-                None => match input.selector {
-                    WriteCodingSelector::Present(selector) => {
-                        WriteCodingChoice::SelectWithDefault {
-                            coding: chosen,
-                            selector,
-                            eol,
-                        }
-                    }
-                    WriteCodingSelector::Absent => WriteCodingChoice::Selected {
-                        coding: chosen,
-                        eol,
-                    },
-                },
-            }
-        }
-    }
-}
-
-/// GNU's `!using_default_coding` step: inherit the buffer default's concrete
-/// end-of-line type when the chosen coding does not fix one.
-fn inherit_buffer_default_eol(
-    mgr: &neovm_text::emacs_core::coding::CodingSystemManager,
-    coding: neovm_value::intern::SymId,
-    eol: BufferDefaultEol,
-) -> neovm_value::intern::SymId {
-    match eol {
-        BufferDefaultEol::Settled => coding,
-        BufferDefaultEol::InheritFrom(parent) => {
-            neovm_text::emacs_core::coding::coding_inherit_eol_type(
-                mgr,
-                coding,
-                neovm_text::emacs_core::coding::EolParent::Coding(parent),
-            )
-        }
-    }
-}
-
-// GNU DEFVAR `Vbuffer_file_coding_system`: every write-region coding decision
-// reads it; the spelling is a fixed DEFSYM id, not a per-read intern.
-static BUFFER_FILE_CODING_SYSTEM: WellKnown = WellKnown::BufferFileCodingSystem;
-
-fn select_write_region_coding_system(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    buffer_id: neovm_edit::buffer::BufferId,
-    from: Value,
-    to: Value,
-    filename: Value,
-) -> Result<neovm_text::encoding::RuntimeCodingSystem, Flow> {
-    let symbol_mode = eval.symbol_mode();
-    if native_auto_save_active(eval) && !buffer_file_is_auto_save_file(eval, buffer_id) {
-        // GNU5355: do not invoke a selector or use coding-system-for-write.
-        return Ok(neovm_text::encoding::RuntimeCodingSystem::from_symbol(
-            intern("utf-8-emacs-unix"),
-        ));
-    }
-    let fallback = resolve_write_coding_system_symbol(eval, buffer_id, WriteCodingFallback::Utf8);
-    // GNU `choose_write_coding_system': a bound `coding-system-for-write' is
-    // used as is, and only confirmed with the selector -- restricted to it,
-    // `(t CODING)' -- when `coding-system-require-warning' asks for that.
-    // Asking the selector anyway scanned every character of the text for
-    // every candidate coding system on each write.
-    let for_write = coding_system_value_to_symbol(
-        &eval.visible_variable_value_or_nil("coding-system-for-write"),
-    );
-    let require_warning = eval
-        .visible_variable_value_or_nil("coding-system-require-warning")
-        .is_truthy();
-    // Every choice ends in GNU's `coding_inherit_eol_type (val, Qnil)': an
-    // alias resolves to its coding system and an undecided end-of-line type
-    // becomes the system's, which `last-coding-system-used' then reports
-    // (`utf-8' -> `utf-8-unix', `latin-1' -> `iso-latin-1-unix').
-    let finish = |eval: &neovm_eval::emacs_core::eval::Context,
-                  symbol: neovm_value::intern::SymId| {
-        let resolved = neovm_text::emacs_core::coding::coding_inherit_eol_type_unix(
-            &eval.coding_systems(),
-            Value::from_sym_id(symbol),
-            eval.symbol_mode(),
-        );
-        neovm_text::encoding::RuntimeCodingSystem::from_symbol(
-            resolved.as_symbol_id(symbol_mode).unwrap_or(symbol),
-        )
-    };
-    let selector = eval.visible_variable_value_or_nil("select-safe-coding-system-function");
-    let selector = match selector.as_symbol_id(symbol_mode) {
-        Some(id) if eval.obarray().fboundp_id(id) => WriteCodingSelector::Present(id),
-        _ => WriteCodingSelector::Absent,
-    };
-    let warning = match require_warning {
-        true => WriteCodingWarning::Confirm,
-        false => WriteCodingWarning::Silent,
-    };
-    // GNU reads the buffer slot with BVAR and asks Flocal_variable_p whether
-    // it is buffer-local; the inherited default alone does not count.
-    let slot_value = eval
-        .edit
-        .buffers
-        .get(buffer_id)
-        .and_then(|buf| buf.buffer_local_value("buffer-file-coding-system"))
-        .and_then(|value| coding_system_value_to_symbol(&value))
-        .map(CodingValue::Coding)
-        .unwrap_or(CodingValue::Unset);
-    let slot = match eval
-        .edit
-        .buffers
-        .get(buffer_id)
-        .is_some_and(|buf| buf.has_buffer_local_by_sym_id(BUFFER_FILE_CODING_SYSTEM.id()))
-    {
-        true => BufferCodingSlot::Local(slot_value),
-        false => BufferCodingSlot::Inherited(slot_value),
-    };
-    let multibyte = match eval
-        .edit
-        .buffers
-        .get(buffer_id)
-        .is_some_and(|buf| buf.get_multibyte())
-    {
-        true => BufferMultibyte::Multibyte,
-        false => BufferMultibyte::Unibyte,
-    };
-    let buffer_default = eval
-        .buffer_default_value_fixed(&BUFFER_FILE_CODING_SYSTEM)
-        .and_then(|value| coding_system_value_to_symbol(&value))
-        .map(CodingValue::Coding)
-        .unwrap_or(CodingValue::Unset);
-    let source = match for_write {
-        Some(bound) => WriteCodingSource::Bound {
-            coding: bound,
-            warning,
-        },
-        None => {
-            let chosen = slot.chosen(fallback);
-            WriteCodingSource::Buffer {
-                chosen,
-                class: neovm_text::emacs_core::coding::classify_write_coding_symbol(
-                    &eval.coding_systems(),
-                    chosen,
-                ),
-            }
-        }
-    };
-    let choice = decide_write_coding(WriteCodingInput {
-        source,
-        selector,
-        multibyte,
-        slot,
-        buffer_default,
-    });
-    // GNU `choose_write_coding_system` delegates a non-raw selection to
-    // `select-safe-coding-system-function`.  Among other safety checks, the
-    // Lisp selector calls `find-auto-coding` on the exact region, so a
-    // `coding:` declaration in generated Lisp takes precedence over the
-    // inherited platform default.  A bound coding is confirmed with the
-    // restricted `(t CODING)` default; a buffer-default selection passes
-    // CODING itself as the default.  A forced raw-text selection skips the
-    // selector and is converted by `raw_text_coding_system` (fileio.c:5450).
-    let (selected, selected_eol) = match choice {
-        WriteCodingChoice::BoundDirect(coding) => return Ok(finish(eval, coding)),
-        WriteCodingChoice::Selected { coding, eol } => {
-            let coding = inherit_buffer_default_eol(&eval.coding_systems(), coding, eol);
-            return Ok(finish(eval, coding));
-        }
-        WriteCodingChoice::ForcedRawText { coding, eol, .. } => {
-            let coding = inherit_buffer_default_eol(&eval.coding_systems(), coding, eol);
-            let raw = neovm_text::emacs_core::coding::raw_text_coding_system(
-                &eval.coding_systems(),
-                coding,
-            );
-            return Ok(finish(eval, raw));
-        }
-        WriteCodingChoice::BoundConfirmed { coding, selector } => (
-            eval.funcall_general(
-                Value::from_sym_id(selector),
-                vec![
-                    from,
-                    to,
-                    Value::list(vec![Value::T, Value::symbol(coding)]),
-                    Value::NIL,
-                    filename,
-                ],
-            )?,
-            BufferDefaultEol::Settled,
-        ),
-        WriteCodingChoice::SelectWithDefault {
-            coding,
-            selector,
-            eol,
-        } => (
-            eval.funcall_general(
-                Value::from_sym_id(selector),
-                vec![from, to, Value::symbol(coding), Value::NIL, filename],
-            )?,
-            eol,
-        ),
-    };
-    let selected_id = selected
-        .as_symbol_id(symbol_mode)
-        .ok_or_else(|| signal(LispCondition::CodingSystemError, vec![selected]))?;
-    let selected_name = resolve_sym(selected_id);
-    if !eval.coding_systems().is_known_or_derived(selected_name) {
-        return Err(signal(LispCondition::CodingSystemError, vec![selected]));
-    }
-    let selected_id = inherit_buffer_default_eol(&eval.coding_systems(), selected_id, selected_eol);
-    Ok(finish(eval, selected_id))
-}
-
 /// `(write-region START END FILENAME &optional APPEND VISIT LOCKNAME MUSTBENEW)`
 ///
 /// Write the region between START and END to FILENAME. If START is
@@ -7283,7 +6688,6 @@ fn write_region_without_handler(
     lock_name: Value,
     mustbenew_is_excl: bool,
 ) -> EvalResult {
-    let symbol_mode = eval.symbol_mode();
     if let Some(current) = eval.edit.buffers.current_buffer_id() {
         let _ = eval.edit.buffers.clear_buffer_labeled_restrictions(current);
         if args[0].is_nil() {
@@ -7340,35 +6744,21 @@ fn write_region_without_handler(
     // values until encoding and cleanup finish, not only the original text.
     root_native_string_properties(eval, &content);
 
-    // GNU `Fwrite_region` runs the chosen coding system through
-    // `Fcheck_coding_system`; an explicit but unknown `coding-system-for-write`
-    // (e.g. `utf-8-sig`) signals `coding-system-error` before anything is
-    // written.  Validate it here so we don't silently produce an empty file.
-    let coding_for_write = eval.visible_variable_value_or_nil("coding-system-for-write");
-    if !(native_auto_save_active(eval)
-        && !buffer_file_is_auto_save_file(eval, prepared.source.coding_buffer()))
-        && !coding_for_write.is_nil()
-        && let Some(symbol) = coding_for_write.as_symbol_id(symbol_mode)
-        && !neovm_text::encoding::RuntimeCodingSystem::from_symbol(symbol)
-            .is_registered(eval.coding_systems())
-    {
-        return Err(signal(
-            LispCondition::CodingSystemError,
-            vec![coding_for_write],
-        ));
-    }
-
-    let (coding_from, coding_to) = prepared.source.coding_bounds();
-
-    // --- Encode using GNU's complete write-coding selection protocol. ---
-    // The Lisp selector detects content declarations such as the
-    // `utf-8-emacs-unix` trailer emitted for generated Lisp files.
-    let coding_system = select_write_region_coding_system(
+    let argument = |index: usize| args.get(index).copied().unwrap_or(Value::NIL);
+    let (start, end) = prepared
+        .source
+        .coding_bounds()
+        .unwrap_or((args[0], argument(1)));
+    let coding_system = choose_write_coding_system(
         eval,
-        prepared.source.coding_buffer(),
-        coding_from,
-        coding_to,
-        filename,
+        &WriteCodingRequest {
+            start,
+            end,
+            filename,
+            append: argument(3),
+            visit: argument(4),
+            lockname: lock_name,
+        },
     )?;
     let encoded =
         neovm_text::encoding::encode_file_region_in_context(eval, content, coding_system)?;
@@ -8432,7 +7822,3 @@ mod trash_error_tests {
         assert_eq!(foundation.data[2].as_utf8_str(), Some("/tmp/sample"));
     }
 }
-
-#[cfg(test)]
-#[path = "tests/write_coding_choice_test.rs"]
-mod write_coding_choice_test;
