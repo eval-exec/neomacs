@@ -971,6 +971,26 @@ enum KeySequenceKeyPublication {
     /// The nested `read_char` that read it already applied GNU's
     /// `add_command_key` rule (src/keyboard.c:3363-3380).
     PublishedByReadChar,
+    /// The read returned nil instead of an event. The nil ends the sequence
+    /// but is no command key, because `read_char` leaves before
+    /// `add_command_key` (src/keyboard.c:2921-2931).
+    NoEvent,
+}
+
+/// What GNU `read_char` returns from the place where a mouse menu may supply
+/// the next key (src/keyboard.c:2909-2931).
+#[derive(Clone, Copy, Debug)]
+enum MouseMenuPrompt {
+    /// The last event was no mouse event, or an event waits to be read again:
+    /// read the next event as usual.
+    NotApplicable,
+    /// `menu-prompting` is nil. GNU does not read on; the read returns nil as
+    /// the next key, so the sequence is undefined.
+    MenusOff,
+    /// The user dismissed the menu (GNU `Qt`), so there is no key sequence.
+    Rejected,
+    /// The event of the chosen item.
+    Selected(Value),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -4250,13 +4270,6 @@ impl crate::emacs_core::eval::Context {
     /// menu instead of the keyboard, when the pending lookup map is a
     /// keymap and the previous event was a positional mouse event.
     ///
-    /// The return mirrors the prompt's three GNU outcomes: `Ok(None)` is
-    /// `Qnil` -- no menu applies and the caller reads on normally;
-    /// `Ok(Some(t))` is the `Qt` return for a menu the user dismissed,
-    /// which `read_key_sequence` turns into its -1 "no sequence" return
-    /// (keyboard.c:11297-11302); `Ok(Some(event))` is the selected event,
-    /// which becomes the next event of the key sequence being read.
-    ///
     /// The guards fold the call-site conditions (keyboard.c:2909-2919) and
     /// the body's event checks (:10107-10110), which test the same
     /// predicates.  The popup runs through the `x-popup-menu` subr, whose
@@ -4268,17 +4281,9 @@ impl crate::emacs_core::eval::Context {
     fn read_char_x_menu_prompt(
         &mut self,
         map: Value,
-    ) -> Result<Option<Value>, neovm_value::error::Flow> {
-        // `menu-prompting` gates the whole prompt (keyboard.c:10102,
-        // DEFVAR_BOOL keyboard.c:13978).
-        if self
-            .visible_variable_value_or_nil("menu-prompting")
-            .is_nil()
-        {
-            return Ok(None);
-        }
+    ) -> Result<MouseMenuPrompt, neovm_value::error::Flow> {
         if !self.keyboard_input_is_interactive() {
-            return Ok(None);
+            return Ok(MouseMenuPrompt::NotApplicable);
         }
         let prev_event = self
             .eval_symbol_by_id(LAST_NONMENU_EVENT.id())
@@ -4286,13 +4291,13 @@ impl crate::emacs_core::eval::Context {
         // EVENT_HAS_PARAMETERS (keyboard.c:2417 region): a cons whose cdr is
         // a cons -- keyboard events and bare symbols do not qualify.
         if !(prev_event.is_cons() && prev_event.cons_cdr().is_cons()) {
-            return Ok(None);
+            return Ok(MouseMenuPrompt::NotApplicable);
         }
         let mode = self.symbol_mode();
         if let Some(head) = prev_event.cons_car().as_symbol_name(mode)
             && matches!(head, "menu-bar" | "tab-bar" | "tool-bar")
         {
-            return Ok(None);
+            return Ok(MouseMenuPrompt::NotApplicable);
         }
         // "Don't bring up a menu if we already have another event"
         // (keyboard.c:2918-2919).
@@ -4300,7 +4305,15 @@ impl crate::emacs_core::eval::Context {
             .eval_symbol_by_id(WellKnown::UnreadCommandEvents.id())
             .is_ok_and(|pending| pending.is_cons())
         {
-            return Ok(None);
+            return Ok(MouseMenuPrompt::NotApplicable);
+        }
+        // `menu-prompting` gates only the prompt itself (keyboard.c:10102,
+        // DEFVAR_BOOL keyboard.c:13978), not the call that returns its result.
+        if self
+            .visible_variable_value_or_nil("menu-prompting")
+            .is_nil()
+        {
+            return Ok(MouseMenuPrompt::MenusOff);
         }
         // keyboard.c:10115: `x_popup_menu_1 (prev_event, get_keymap (map, 0,
         // 1))`.  `map` is already a resolved keymap here, and the subr owns
@@ -4309,10 +4322,10 @@ impl crate::emacs_core::eval::Context {
         // submenu -- which is GNU's `value' list shape.
         let value = self.funcall_general(Value::symbol("x-popup-menu"), vec![prev_event, map])?;
         if value.is_nil() {
-            return Ok(Some(Value::T));
+            return Ok(MouseMenuPrompt::Rejected);
         }
         if !value.is_cons() {
-            return Ok(Some(value));
+            return Ok(MouseMenuPrompt::Selected(value));
         }
         // GNU keyboard.c:10117-10141: return the first event of the path,
         // record every remaining event, and unread them.  A symbol or
@@ -4354,7 +4367,7 @@ impl crate::emacs_core::eval::Context {
             self.assign_by_id(WellKnown::UnreadCommandEvents.id(), unread);
         }
         self.restore_specpdl_roots(root_scope);
-        Ok(Some(selection))
+        Ok(MouseMenuPrompt::Selected(selection))
     }
 
     /// GNU read_char's undo of the marker `read_char_x_menu_prompt` puts on
@@ -6011,6 +6024,14 @@ impl crate::emacs_core::eval::Context {
                 .kboard
                 .current_key_sequence
                 .push_input_event(event),
+            KeySequenceKeyPublication::NoEvent => {
+                self.command_loop
+                    .keyboard
+                    .kboard
+                    .current_key_sequence
+                    .push_input_event(event);
+                return;
+            }
         }
         self.key_reader_scopes.record_published_command_key(event);
     }
@@ -6725,6 +6746,11 @@ impl crate::emacs_core::eval::Context {
                 // command bound under the menu keymap.  Without it, the down
                 // event only selects the keymap and the following mouse-3
                 // release reads as an unbound key -- the M-CTXMENU report.
+                //
+                // An echo shows the translated keys, not the bytes that a
+                // terminal sent for them.
+                self.update_key_echo()?;
+                self.echo_keys_before_mouse_menu()?;
                 let menu_prompt_command_keys =
                     self.command_loop.keyboard.kboard.command_keys.clone();
                 let menu_prompt_raw_command_keys =
@@ -6734,7 +6760,7 @@ impl crate::emacs_core::eval::Context {
                     // Qt and `read_key_sequence` returns -1
                     // (keyboard.c:11297-11302) -- no command runs and the
                     // command loop reads a fresh sequence.
-                    Some(dismissed) if dismissed.is_t() => {
+                    MouseMenuPrompt::Rejected => {
                         self.restore_delayed_selection_event(&mut delayed_selection_event);
                         self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
                         // this_command_key_count = 0 (keyboard.c:1439-1440),
@@ -6753,7 +6779,7 @@ impl crate::emacs_core::eval::Context {
                     // replay the iteration to run the translation and lookup
                     // passes over the completed sequence without reading
                     // another event.
-                    Some(selection) => {
+                    MouseMenuPrompt::Selected(selection) => {
                         // The popup's internal modal read publishes its
                         // `menu-selection` input event. GNU returns the selected
                         // key path instead, so restore the invoking publication
@@ -6770,15 +6796,19 @@ impl crate::emacs_core::eval::Context {
                         menu_event_in_sequence = true;
                         replay_current_sequence = true;
                     }
-                    // No menu applies (not interactive, no positional
-                    // previous event, unread input pending, or `menu-prompting`
-                    // off): read the next event normally.  The nested popup
-                    // never ran, so the accumulator is untouched.
-                    None => {}
+                    // The nil key goes through the lookup of the next
+                    // iteration, which finds the sequence undefined.
+                    MouseMenuPrompt::MenusOff => {
+                        self.push_key_sequence_input_event(
+                            Value::NIL,
+                            KeySequenceKeyPublication::NoEvent,
+                        );
+                        replay_current_sequence = true;
+                    }
+                    // The nested popup never ran, so the accumulator is
+                    // untouched.
+                    MouseMenuPrompt::NotApplicable => {}
                 }
-                // An echo shows the translated keys, not the bytes that a
-                // terminal sent for them.
-                self.update_key_echo()?;
                 // GNU doesn't publish a prefix merely because lookup found a
                 // prefix map.  The following unbounded `read_char` owns the
                 // delay: it waits `echo-keystrokes`, verifies that no input or
