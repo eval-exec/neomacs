@@ -5187,15 +5187,16 @@ fn coretext_opened_fonts_omit_otf_capability_like_gnu_mac_ct() {
         ))
     };
 
-    // GNU `src/macfont.m:1773-1790` + `src/font.c:2528, 4260, 5330, 5688`:
+    // GNU `src/macfont.m:1773-1790` + `src/font.c:2528, 4258-4264, 5330, 5688`:
     // `macfont_driver.otf_capability == NULL`, so macOS (`CoreText`) opened
-    // fonts expose `nil` for `:otf`, `font-info` slot 13, `query-font` slot 8,
-    // and fail `font-match-p` on `:otf` specs.
+    // fonts return `(nil . nil)` for `(font-get font :otf)`, `nil` for
+    // `font-info` slot 13 and `query-font` slot 8, and `nil` for `font-match-p`
+    // on `:otf` specs.
     let coretext_font = make_opened(FontBackendKind::CoreText);
     assert_eq!(
         font_get(&[coretext_font, Value::keyword("otf")]).unwrap(),
-        Value::NIL,
-        "macOS CoreText opened font must return nil for (font-get font :otf)"
+        Value::cons(Value::NIL, Value::NIL),
+        "macOS CoreText opened font must return (nil . nil) for (font-get font :otf)"
     );
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let _fid = ensure_selected_gui_frame(&mut eval);

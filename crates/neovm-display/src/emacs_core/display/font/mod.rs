@@ -3341,14 +3341,19 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
                     && let Some(prop) = FontObjectDynamicProperty::from_keyword_name(name)
                 {
                     return Ok(match prop {
-                        FontObjectDynamicProperty::Otf => data
-                            .identity
-                            .backend
-                            .has_otf_capability()
-                            .then(|| data.capability.as_deref())
-                            .flatten()
-                            .map(otf_capability_pair_to_lisp)
-                            .unwrap_or(Value::NIL),
+                        // GNU `Ffont_get` (`src/font.c:4258-4264`): when the
+                        // owning driver has no `otf_capability` hook (macOS
+                        // `mac-ct`), return `(nil . nil)` (`(nil)`).
+                        FontObjectDynamicProperty::Otf => {
+                            if data.identity.backend.has_otf_capability() {
+                                data.capability
+                                    .as_deref()
+                                    .map(otf_capability_pair_to_lisp)
+                                    .unwrap_or(Value::NIL)
+                            } else {
+                                Value::cons(Value::NIL, Value::NIL)
+                            }
+                        }
                         FontObjectDynamicProperty::CombiningCapability => {
                             Value::bool_val(data.identity.backend.has_combining_capability())
                         }
