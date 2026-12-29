@@ -1077,6 +1077,18 @@ impl Context {
         &self.daemon
     }
 
+    /// Install host process restart metadata for `kill-emacs` pre-shutdown
+    /// validation (GNU `src/emacs.c:2979-3003`).
+    pub fn configure_restart_preflight(&mut self, preflight: ProcessRestartPreflight) {
+        self.global_state_mut().restart_preflight = preflight;
+    }
+
+    /// Read the host process restart preflight policy.
+    #[inline]
+    pub fn restart_preflight(&self) -> &ProcessRestartPreflight {
+        &self.global_state().restart_preflight
+    }
+
     #[doc(hidden)]
     #[inline]
     pub fn processes(&self) -> &ProcessManager {
