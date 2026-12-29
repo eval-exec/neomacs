@@ -374,8 +374,6 @@ pub fn builtin_internal_define_uninitialized_variable(
     // GNU `Finternal__define_uninitialized_variable` (eval.c:913) calls
     // LOADHIST_ATTACH(symbol), recording the bare defvar/defconst symbol on
     // current-load-list so it appears in the file's `load-history` entry.
-    // The typed recorder self-guards on file-load context, so this is a no-op
-    // outside a load.
     eval.record_load_history_entry(crate::emacs_core::eval::LoadHistoryEntry::Variable(symbol));
 
     Ok(Value::NIL)

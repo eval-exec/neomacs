@@ -1,6 +1,7 @@
 //! File loading and module system (require/provide/load).
 
 use super::builtins::collections::builtin_make_hash_table;
+use super::lread::SourceCoverage;
 use super::print::map_flow;
 use super::value_reader::ReadSymbolShorthands;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
@@ -14,7 +15,7 @@ use neovm_value::intern::{format_symbol_name_for_diagnostic, intern, resolve_sym
 pub use neovm_value::runtime_root::image_data_directory;
 use neovm_value::runtime_root::{compile_time_project_root, runtime_project_root};
 use neovm_value::symbol::CanonicalAccess;
-use neovm_value::value::{Value, ValueKind, VecLikeType, list_to_vec};
+use neovm_value::value::{Value, ValueKind, VecLikeType, equal_value, list_to_vec};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs;
@@ -560,33 +561,19 @@ fn prune_stripped_features_from_load_history(
     let history = eval
         .builtin_var_value_by_name("load-history")
         .unwrap_or(Value::NIL);
-    if !history.is_cons() {
-        return;
-    }
-    let roots = eval.save_specpdl_roots();
-    eval.push_specpdl_root(history);
+    let mut previous = None::<Value>;
     let mut tail = history;
-    let mut filtered_reversed = Value::NIL;
-    let mut removed_any = false;
     while tail.is_cons() {
-        let existing = tail.cons_car();
-        if load_history_entry_provides_stripped_feature(existing, stripped_features) {
-            removed_any = true;
+        let next = tail.cons_cdr();
+        if !load_history_entry_provides_stripped_feature(tail.cons_car(), stripped_features) {
+            previous = Some(tail);
+        } else if let Some(previous) = previous {
+            previous.set_cdr(next);
         } else {
-            let iter_roots = eval.save_specpdl_roots();
-            eval.push_specpdl_root(filtered_reversed);
-            filtered_reversed = Value::cons(existing, filtered_reversed);
-            eval.restore_specpdl_roots(iter_roots);
+            eval.set_variable("load-history", next);
         }
-        tail = tail.cons_cdr();
+        tail = next;
     }
-    if removed_any {
-        eval.push_specpdl_root(filtered_reversed);
-        let filtered = reverse_copy_rooted_list(eval, filtered_reversed);
-        eval.push_specpdl_root(filtered);
-        eval.set_variable("load-history", filtered);
-    }
-    eval.restore_specpdl_roots(roots);
 }
 
 fn clear_transient_runtime_features(eval: &mut super::eval::Context) {
@@ -2659,7 +2646,12 @@ fn streaming_readevalloop(
 
     // GNU `readevalloop` builds load-history before unwinding the load
     // context so `current-load-list` still names the file being loaded.
-    build_load_history(eval, hist_file_name, true);
+    build_load_history(
+        eval,
+        Value::heap_string(hist_file_name.clone()),
+        SourceCoverage::Entire,
+    )
+    .map_err(map_flow)?;
     Ok(loop_result)
 }
 
@@ -2857,7 +2849,12 @@ fn streaming_readevalloop_lisp_source(
 
     loop_result?;
 
-    build_load_history(eval, hist_file_name, true);
+    build_load_history(
+        eval,
+        Value::heap_string(hist_file_name.clone()),
+        SourceCoverage::Entire,
+    )
+    .map_err(map_flow)?;
     Ok(Value::T)
 }
 
@@ -3708,42 +3705,6 @@ fn load_file_body(
     result
 }
 
-/// Run a readevalloop over a source file's text on behalf of a caller that
-/// already owns the stream — `eval-buffer` during a `load`.  `source` is that
-/// stream, and it decides the datum of every reader error GNU raises through
-/// `end_of_file_error` (`src/lread.c:2121-2132`).
-pub(crate) fn eval_lisp_source_file_in_context(
-    eval: &mut super::eval::Context,
-    found: &LispString,
-    content: &LispString,
-    source: super::reader::ReadSourceObject,
-) -> Result<Value, EvalError> {
-    let macroexpand_fn = get_eager_macroexpand_fn(eval);
-    let path = load_path_buf(found);
-    // Issue #131: this text is scanned only for the ASCII `Local Variables:` /
-    // `read-symbol-shorthands:` header; a lossy UTF-8 rendering keeps real
-    // Unicode (incl. PUA) while dropping the buggy storage-string sentinels.
-    // The actual forms are evaluated from the original `content` LispString via
-    // the byte-faithful reader below.
-    let source_text = local_variables_window_text(content);
-    let shorthands_text = source_read_symbol_shorthands_text(&source_text);
-    let shorthands = match shorthands_text {
-        Some(text) => {
-            read_symbol_shorthands_value_text(&text, content.is_multibyte(), eval.variables())?
-        }
-        None => None,
-    };
-    streaming_readevalloop_lisp_source(
-        eval,
-        &path,
-        found,
-        content,
-        source,
-        shorthands.as_ref(),
-        macroexpand_fn,
-    )
-}
-
 /// Skip the `;ELC` magic header in a byte-compiled Elisp file.
 /// Returns the remaining content as a string.
 /// The byte offset of the first form in a `.elc` file: past the `;ELC` magic,
@@ -3792,84 +3753,97 @@ fn elc_has_lexical_binding(raw_bytes: &[u8]) -> bool {
     preview.contains("lexical-binding: t")
 }
 
-fn build_load_history(eval: &mut super::eval::Context, filename: &LispString, entire: bool) {
-    let path_str = load_display_string(filename);
-    tracing::debug!("build_load_history: {}", path_str);
+/// GNU `build_load_history` (`src/lread.c:2049-2116`). FILENAME is the name
+/// that `current-load-list` starts from, or nil for a source without a file.
+pub(crate) fn build_load_history(
+    eval: &mut super::eval::Context,
+    filename: Value,
+    coverage: SourceCoverage,
+) -> Result<(), Flow> {
     let roots = eval.save_specpdl_roots();
-    let current_load_list = eval.visible_variable_value_or_nil("current-load-list");
-    eval.push_specpdl_root(current_load_list);
-    let history = eval
+    eval.push_specpdl_root(filename);
+    let result = record_load_history(eval, filename, coverage);
+    eval.restore_specpdl_roots(roots);
+    result
+}
+
+fn record_load_history(
+    eval: &mut super::eval::Context,
+    filename: Value,
+    coverage: SourceCoverage,
+) -> Result<(), Flow> {
+    let mut found = false;
+    let mut previous = None::<Value>;
+    let mut tail = eval
         .builtin_var_value_by_name("load-history")
         .unwrap_or(Value::NIL);
-    eval.push_specpdl_root(history);
-    let filtered_history = if entire {
-        filter_load_history_without_filename(eval, history, filename)
-    } else {
-        history
-    };
-    eval.push_specpdl_root(filtered_history);
-    let entry = reverse_copy_rooted_list(eval, current_load_list);
-    eval.push_specpdl_root(entry);
-    let updated_history = if entire {
-        Value::cons(entry, filtered_history)
-    } else {
-        filtered_history
-    };
-    eval.push_specpdl_root(updated_history);
-    eval.set_variable("load-history", updated_history);
-    if entire {
+    // Entries are only taken out, so the head keeps the rest alive.
+    eval.push_specpdl_root(tail);
+    while tail.is_cons() {
+        let next = tail.cons_cdr();
+        let entry = tail.cons_car();
+        let entry_name = if entry.is_cons() {
+            entry.cons_car()
+        } else {
+            Value::NIL
+        };
+        if equal_value(&filename, &entry_name, 0) {
+            found = true;
+            match (coverage, previous) {
+                (SourceCoverage::Entire, None) => eval.set_variable("load-history", next),
+                (SourceCoverage::Entire, Some(previous)) => previous.set_cdr(next),
+                (SourceCoverage::Part, _) => add_to_load_history_entry(eval, tail)?,
+            }
+        } else {
+            previous = Some(tail);
+        }
+        eval.maybe_quit()?;
+        tail = next;
+    }
+
+    if coverage == SourceCoverage::Entire || !found {
+        // Like GNU, turn the list around in place: whoever holds a tail of
+        // `current-load-list` sees it.
+        let load_list = eval.visible_variable_value_or_nil("current-load-list");
+        let entry = super::builtins::builtin_nreverse(&[load_list])?;
+        eval.push_specpdl_root(entry);
+        let history = eval
+            .builtin_var_value_by_name("load-history")
+            .unwrap_or(Value::NIL);
+        eval.set_variable("load-history", Value::cons(entry, history));
         eval.set_variable("current-load-list", Value::T);
     }
-    eval.restore_specpdl_roots(roots);
+    Ok(())
 }
 
-fn reverse_copy_rooted_list(eval: &mut super::eval::Context, list: Value) -> Value {
-    let roots = eval.save_specpdl_roots();
-    eval.push_specpdl_root(list);
-    let mut tail = list;
-    let mut reversed = Value::NIL;
-    while tail.is_cons() {
-        let iter_roots = eval.save_specpdl_roots();
-        eval.push_specpdl_root(reversed);
-        reversed = Value::cons(tail.cons_car(), reversed);
-        eval.restore_specpdl_roots(iter_roots);
-        tail = tail.cons_cdr();
-    }
-    eval.restore_specpdl_roots(roots);
-    reversed
-}
-
-fn filter_load_history_without_filename(
-    eval: &mut super::eval::Context,
-    history: Value,
-    filename: &LispString,
-) -> Value {
-    let roots = eval.save_specpdl_roots();
-    eval.push_specpdl_root(history);
-    let mut tail = history;
-    let mut filtered_reversed = Value::NIL;
-    while tail.is_cons() {
-        let existing = tail.cons_car();
-        let keep = if existing.is_cons() {
-            existing
-                .cons_car()
-                .as_lisp_string()
-                .is_none_or(|loaded| !load_name_equal(loaded, filename))
-        } else {
-            true
-        };
-        if keep {
-            let iter_roots = eval.save_specpdl_roots();
-            eval.push_specpdl_root(filtered_reversed);
-            filtered_reversed = Value::cons(existing, filtered_reversed);
-            eval.restore_specpdl_roots(iter_roots);
+/// Add what `current-load-list` has and the entry at the head of TAIL lacks,
+/// after the file name of that entry.
+fn add_to_load_history_entry(eval: &mut super::eval::Context, tail: Value) -> Result<(), Flow> {
+    // GNU compares with the entry as it was before.
+    let known = tail.cons_car();
+    eval.push_specpdl_root(known);
+    let mut new = eval.visible_variable_value_or_nil("current-load-list");
+    eval.push_specpdl_root(new);
+    while new.is_cons() {
+        let element = new.cons_car();
+        if known.is_cons() && !list_has_equal_member(known, element) {
+            let rest = Value::cons(element, known.cons_cdr());
+            tail.set_car(Value::cons(known.cons_car(), rest));
         }
-        tail = tail.cons_cdr();
+        eval.maybe_quit()?;
+        new = new.cons_cdr();
     }
-    eval.push_specpdl_root(filtered_reversed);
-    let filtered = reverse_copy_rooted_list(eval, filtered_reversed);
-    eval.restore_specpdl_roots(roots);
-    filtered
+    Ok(())
+}
+
+fn list_has_equal_member(mut list: Value, element: Value) -> bool {
+    while list.is_cons() {
+        if equal_value(&list.cons_car(), &element, 0) {
+            return true;
+        }
+        list = list.cons_cdr();
+    }
+    false
 }
 
 fn run_after_load_evaluation(eval: &mut super::eval::Context, path_lisp: &LispString) {
