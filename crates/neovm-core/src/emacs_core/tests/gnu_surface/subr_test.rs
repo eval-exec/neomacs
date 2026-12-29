@@ -926,6 +926,14 @@ const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[];
 #[cfg(windows)]
 const WINDOWS_DECLARED_HERE: &[DeclaredHere] = &[
     DeclaredHere {
+        name: "set-message-beep",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/w32fns.c:11968",
+            gnu_build_guard: "src/Makefile.in builds w32fns.o only under HAVE_NTGUI / WINDOWSNT; \
+                              the reference GNU is a GNU/Linux build",
+        },
+    },
+    DeclaredHere {
         name: "w32-frame-list-z-order",
         why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
             gnu_defsubr: "src/w32fns.c:11936",

@@ -1289,6 +1289,7 @@ Primitive	set-keymap-parent	World	World	None	None
 Primitive	set-marker	World	World	None	None
 Primitive	set-marker-insertion-type	World	World	None	None
 Primitive	set-match-data	World	World	None	None
+Primitive	set-message-beep	World	World	None	None
 Primitive	set-minibuffer-window	World	World	None	None
 Primitive	set-mouse-pixel-position	World	World	None	None
 Primitive	set-mouse-position	World	World	None	None

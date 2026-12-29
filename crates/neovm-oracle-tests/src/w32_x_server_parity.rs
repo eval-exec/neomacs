@@ -119,3 +119,23 @@ fn oracle_w32_check_display_info_queries_match_gnu_w32fns() {
                      fns))"#,
     );
 }
+
+/// Every symbol is accepted and returned; only another type is an error.
+#[cfg(windows)]
+#[test]
+fn oracle_w32_set_message_beep_returns_its_argument() {
+    assert_oracle_parity_expect(
+        r#"(unwind-protect
+             (list (func-arity 'set-message-beep)
+                   (mapcar #'set-message-beep
+                           '(asterisk exclamation hand question ok silent tone nil t :ok))
+                   (mapcar (lambda (sound)
+                             (condition-case e (set-message-beep sound) (error e)))
+                           '(1 "ok" (ok)))
+                   (condition-case e (set-message-beep) (error (car e))))
+             (set-message-beep nil))"#,
+        expect_test::expect![[
+            r#""OK ((1 . 1) (asterisk exclamation hand question ok silent tone nil t :ok) ((wrong-type-argument symbolp 1) (wrong-type-argument symbolp \"ok\") (wrong-type-argument symbolp (ok))) wrong-number-of-arguments)""#
+        ]],
+    );
+}

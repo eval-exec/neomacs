@@ -1188,6 +1188,7 @@ x-display-monitor-attributes-list	0	1	display	x11-only
 w32-use-virtual-terminal-p	0	0	display	windows
 get-screen-color	0	1	display	windows
 set-screen-color	2	3	display	windows
+set-message-beep	1	1	display	windows
 read-char	0	3	core	always
 minibuffer-innermost-command-loop-p	0	1	core	always
 recursive-edit	0	0	core	always

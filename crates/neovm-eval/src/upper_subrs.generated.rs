@@ -1385,1939 +1385,1944 @@ fn upper_subr_0339() -> SubrSpec {
     SubrSpec::fixed3("set-screen-color", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-screen-color"), FixedMin3::Two)
 }
 
+#[cfg(windows)]
 fn upper_subr_0340() -> SubrSpec {
-    SubrSpec::fixed3("read-char", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::read-char"), FixedMin3::Zero)
+    SubrSpec::fixed1("set-message-beep", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::set-message-beep"), FixedMin1::One)
 }
 
 fn upper_subr_0341() -> SubrSpec {
-    SubrSpec::fixed1("minibuffer-innermost-command-loop-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-innermost-command-loop-p"), FixedMin1::Zero)
+    SubrSpec::fixed3("read-char", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::read-char"), FixedMin3::Zero)
 }
 
 fn upper_subr_0342() -> SubrSpec {
-    SubrSpec::fixed0("recursive-edit", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::recursive-edit"))
+    SubrSpec::fixed1("minibuffer-innermost-command-loop-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-innermost-command-loop-p"), FixedMin1::Zero)
 }
 
 fn upper_subr_0343() -> SubrSpec {
-    SubrSpec::fixed3("read-event", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::read-event"), FixedMin3::Zero)
+    SubrSpec::fixed0("recursive-edit", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::recursive-edit"))
 }
 
 fn upper_subr_0344() -> SubrSpec {
-    SubrSpec::fixed2("expt", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::expt"), FixedMin2::Two)
+    SubrSpec::fixed3("read-event", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::read-event"), FixedMin3::Zero)
 }
 
 fn upper_subr_0345() -> SubrSpec {
-    SubrSpec::fixed1("identity", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::identity"), FixedMin1::One)
+    SubrSpec::fixed2("expt", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::expt"), FixedMin2::Two)
 }
 
 fn upper_subr_0346() -> SubrSpec {
-    SubrSpec::variadic("propertize", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::propertize"), 1)
+    SubrSpec::fixed1("identity", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::identity"), FixedMin1::One)
 }
 
 fn upper_subr_0347() -> SubrSpec {
-    SubrSpec::fixed1("capitalize", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::capitalize"), FixedMin1::One)
+    SubrSpec::variadic("propertize", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::propertize"), 1)
 }
 
 fn upper_subr_0348() -> SubrSpec {
-    SubrSpec::fixed2("internal-lisp-face-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-p"), FixedMin2::One)
+    SubrSpec::fixed1("capitalize", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::capitalize"), FixedMin1::One)
 }
 
 fn upper_subr_0349() -> SubrSpec {
-    SubrSpec::fixed2("internal-make-lisp-face", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-make-lisp-face"), FixedMin2::One)
+    SubrSpec::fixed2("internal-lisp-face-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-p"), FixedMin2::One)
 }
 
 fn upper_subr_0350() -> SubrSpec {
-    SubrSpec::fixed4("internal-set-lisp-face-attribute", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::internal-set-lisp-face-attribute"), FixedMin4::Three)
+    SubrSpec::fixed2("internal-make-lisp-face", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-make-lisp-face"), FixedMin2::One)
 }
 
 fn upper_subr_0351() -> SubrSpec {
-    SubrSpec::fixed1("copy-syntax-table", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER text::copy-syntax-table"), FixedMin1::Zero)
+    SubrSpec::fixed4("internal-set-lisp-face-attribute", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::internal-set-lisp-face-attribute"), FixedMin4::Three)
 }
 
 fn upper_subr_0352() -> SubrSpec {
-    SubrSpec::fixed0("standard-syntax-table", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::standard-syntax-table"))
+    SubrSpec::fixed1("copy-syntax-table", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER text::copy-syntax-table"), FixedMin1::Zero)
 }
 
 fn upper_subr_0353() -> SubrSpec {
-    SubrSpec::fixed0("current-time", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::current-time"))
+    SubrSpec::fixed0("standard-syntax-table", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::standard-syntax-table"))
 }
 
 fn upper_subr_0354() -> SubrSpec {
-    SubrSpec::fixed1("float-time", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::float-time"), FixedMin1::Zero)
+    SubrSpec::fixed0("current-time", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::current-time"))
 }
 
 fn upper_subr_0355() -> SubrSpec {
-    SubrSpec::fixed1("file-name-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-directory"), FixedMin1::One)
+    SubrSpec::fixed1("float-time", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::float-time"), FixedMin1::Zero)
 }
 
 fn upper_subr_0356() -> SubrSpec {
-    SubrSpec::fixed1("file-name-nondirectory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-nondirectory"), FixedMin1::One)
+    SubrSpec::fixed1("file-name-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-directory"), FixedMin1::One)
 }
 
 fn upper_subr_0357() -> SubrSpec {
-    SubrSpec::fixed1("file-name-as-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-as-directory"), FixedMin1::One)
+    SubrSpec::fixed1("file-name-nondirectory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-nondirectory"), FixedMin1::One)
 }
 
 fn upper_subr_0358() -> SubrSpec {
-    SubrSpec::fixed1("directory-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::directory-file-name"), FixedMin1::One)
+    SubrSpec::fixed1("file-name-as-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-as-directory"), FixedMin1::One)
 }
 
 fn upper_subr_0359() -> SubrSpec {
-    SubrSpec::variadic("file-name-concat", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::file-name-concat"), 1)
+    SubrSpec::fixed1("directory-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::directory-file-name"), FixedMin1::One)
 }
 
 fn upper_subr_0360() -> SubrSpec {
-    SubrSpec::fixed1("file-name-absolute-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::file-name-absolute-p"), FixedMin1::One)
+    SubrSpec::variadic("file-name-concat", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::file-name-concat"), 1)
 }
 
 fn upper_subr_0361() -> SubrSpec {
-    SubrSpec::fixed1("directory-name-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::directory-name-p"), FixedMin1::One)
+    SubrSpec::fixed1("file-name-absolute-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::file-name-absolute-p"), FixedMin1::One)
 }
 
 fn upper_subr_0362() -> SubrSpec {
-    SubrSpec::fixed1("substitute-in-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::substitute-in-file-name"), FixedMin1::One)
+    SubrSpec::fixed1("directory-name-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::directory-name-p"), FixedMin1::One)
 }
 
 fn upper_subr_0363() -> SubrSpec {
-    SubrSpec::fixed2("set-file-acl", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-file-acl"), FixedMin2::Two)
+    SubrSpec::fixed1("substitute-in-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::substitute-in-file-name"), FixedMin1::One)
 }
 
 fn upper_subr_0364() -> SubrSpec {
-    SubrSpec::fixed2("set-file-selinux-context", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-file-selinux-context"), FixedMin2::Two)
+    SubrSpec::fixed2("set-file-acl", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-file-acl"), FixedMin2::Two)
 }
 
 fn upper_subr_0365() -> SubrSpec {
-    SubrSpec::fixed0("visited-file-modtime", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::visited-file-modtime"))
+    SubrSpec::fixed2("set-file-selinux-context", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-file-selinux-context"), FixedMin2::Two)
 }
 
 fn upper_subr_0366() -> SubrSpec {
-    SubrSpec::fixed1("make-temp-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::make-temp-name"), FixedMin1::One)
+    SubrSpec::fixed0("visited-file-modtime", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::visited-file-modtime"))
 }
 
 fn upper_subr_0367() -> SubrSpec {
-    SubrSpec::fixed0("next-read-file-uses-dialog-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::next-read-file-uses-dialog-p"))
+    SubrSpec::fixed1("make-temp-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::make-temp-name"), FixedMin1::One)
 }
 
 fn upper_subr_0368() -> SubrSpec {
-    SubrSpec::fixed1("unhandled-file-name-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::unhandled-file-name-directory"), FixedMin1::One)
+    SubrSpec::fixed0("next-read-file-uses-dialog-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::next-read-file-uses-dialog-p"))
 }
 
 fn upper_subr_0369() -> SubrSpec {
-    SubrSpec::fixed2("set-binary-mode", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::set-binary-mode"), FixedMin2::Two)
+    SubrSpec::fixed1("unhandled-file-name-directory", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::unhandled-file-name-directory"), FixedMin1::One)
 }
 
 fn upper_subr_0370() -> SubrSpec {
-    SubrSpec::fixed0("group-gid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::group-gid"))
+    SubrSpec::fixed2("set-binary-mode", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::set-binary-mode"), FixedMin2::Two)
 }
 
 fn upper_subr_0371() -> SubrSpec {
-    SubrSpec::fixed0("group-real-gid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::group-real-gid"))
+    SubrSpec::fixed0("group-gid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::group-gid"))
 }
 
 fn upper_subr_0372() -> SubrSpec {
-    SubrSpec::fixed6("set-frame-size-and-position-pixelwise", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER display::set-frame-size-and-position-pixelwise"), FixedMin6::Five)
+    SubrSpec::fixed0("group-real-gid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::group-real-gid"))
 }
 
 fn upper_subr_0373() -> SubrSpec {
-    SubrSpec::fixed0("mouse-position-in-root-frame", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::mouse-position-in-root-frame"))
+    SubrSpec::fixed6("set-frame-size-and-position-pixelwise", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER display::set-frame-size-and-position-pixelwise"), FixedMin6::Five)
 }
 
 fn upper_subr_0374() -> SubrSpec {
-    SubrSpec::fixed1("x-load-color-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-load-color-file"), FixedMin1::One)
+    SubrSpec::fixed0("mouse-position-in-root-frame", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::mouse-position-in-root-frame"))
 }
 
 fn upper_subr_0375() -> SubrSpec {
-    SubrSpec::fixed3("display--update-for-mouse-movement", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::display--update-for-mouse-movement"), FixedMin3::Three)
+    SubrSpec::fixed1("x-load-color-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-load-color-file"), FixedMin1::One)
 }
 
 fn upper_subr_0376() -> SubrSpec {
-    SubrSpec::fixed2("do-auto-save", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::do-auto-save"), FixedMin2::Zero)
+    SubrSpec::fixed3("display--update-for-mouse-movement", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::display--update-for-mouse-movement"), FixedMin3::Three)
 }
 
 fn upper_subr_0377() -> SubrSpec {
-    SubrSpec::fixed3("describe-buffer-bindings", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::describe-buffer-bindings"), FixedMin3::One)
+    SubrSpec::fixed2("do-auto-save", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::do-auto-save"), FixedMin2::Zero)
 }
 
 fn upper_subr_0378() -> SubrSpec {
+    SubrSpec::fixed3("describe-buffer-bindings", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::describe-buffer-bindings"), FixedMin3::One)
+}
+
+fn upper_subr_0379() -> SubrSpec {
     SubrSpec::fixed1("face-attributes-as-vector", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::face-attributes-as-vector"), FixedMin1::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0379() -> SubrSpec {
+fn upper_subr_0380() -> SubrSpec {
     SubrSpec::fixed0("font-get-system-font", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::font-get-system-font"))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0380() -> SubrSpec {
+fn upper_subr_0381() -> SubrSpec {
     SubrSpec::fixed0("font-get-system-normal-font", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::font-get-system-normal-font"))
 }
 
-fn upper_subr_0381() -> SubrSpec {
+fn upper_subr_0382() -> SubrSpec {
     SubrSpec::fixed3("fontset-font", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::fontset-font"), FixedMin3::Two)
 }
 
-fn upper_subr_0382() -> SubrSpec {
+fn upper_subr_0383() -> SubrSpec {
     SubrSpec::fixed2("frame--set-was-invisible", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::frame--set-was-invisible"), FixedMin2::Two)
 }
 
-fn upper_subr_0383() -> SubrSpec {
+fn upper_subr_0384() -> SubrSpec {
     SubrSpec::fixed2("frame-after-make-frame", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::frame-after-make-frame"), FixedMin2::Two)
 }
 
-fn upper_subr_0384() -> SubrSpec {
+fn upper_subr_0385() -> SubrSpec {
     SubrSpec::fixed2("frame-ancestor-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::frame-ancestor-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0385() -> SubrSpec {
+fn upper_subr_0386() -> SubrSpec {
     SubrSpec::fixed1("frame-bottom-divider-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-bottom-divider-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0386() -> SubrSpec {
+fn upper_subr_0387() -> SubrSpec {
     SubrSpec::fixed1("frame-child-frame-border-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-child-frame-border-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0387() -> SubrSpec {
+fn upper_subr_0388() -> SubrSpec {
     SubrSpec::fixed1("frame-focus", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-focus"), FixedMin1::Zero)
 }
 
-fn upper_subr_0388() -> SubrSpec {
+fn upper_subr_0389() -> SubrSpec {
     SubrSpec::fixed1("frame-font-cache", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::frame-font-cache"), FixedMin1::Zero)
 }
 
-fn upper_subr_0389() -> SubrSpec {
+fn upper_subr_0390() -> SubrSpec {
     SubrSpec::fixed1("frame-internal-border-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-internal-border-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0390() -> SubrSpec {
+fn upper_subr_0391() -> SubrSpec {
     SubrSpec::fixed1("frame-or-buffer-changed-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-or-buffer-changed-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0391() -> SubrSpec {
+fn upper_subr_0392() -> SubrSpec {
     SubrSpec::fixed1("frame-parent", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-parent"), FixedMin1::Zero)
 }
 
-fn upper_subr_0392() -> SubrSpec {
+fn upper_subr_0393() -> SubrSpec {
     SubrSpec::fixed1("frame-right-divider-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-right-divider-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0393() -> SubrSpec {
+fn upper_subr_0394() -> SubrSpec {
     SubrSpec::fixed1("frame-scale-factor", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-scale-factor"), FixedMin1::Zero)
 }
 
-fn upper_subr_0394() -> SubrSpec {
+fn upper_subr_0395() -> SubrSpec {
     SubrSpec::fixed1("frame-scroll-bar-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::frame-scroll-bar-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0395() -> SubrSpec {
+fn upper_subr_0396() -> SubrSpec {
     SubrSpec::fixed1("frame-scroll-bar-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::frame-scroll-bar-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0396() -> SubrSpec {
+fn upper_subr_0397() -> SubrSpec {
     SubrSpec::fixed1("frame-window-state-change", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-window-state-change"), FixedMin1::Zero)
 }
 
-fn upper_subr_0397() -> SubrSpec {
+fn upper_subr_0398() -> SubrSpec {
     SubrSpec::fixed2("fringe-bitmaps-at-pos", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::fringe-bitmaps-at-pos"), FixedMin2::Zero)
 }
 
-fn upper_subr_0398() -> SubrSpec {
+fn upper_subr_0399() -> SubrSpec {
     SubrSpec::fixed0("gnutls-available-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::gnutls-available-p"))
 }
 
-fn upper_subr_0399() -> SubrSpec {
+fn upper_subr_0400() -> SubrSpec {
     SubrSpec::fixed2("gnutls-asynchronous-parameters", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::gnutls-asynchronous-parameters"), FixedMin2::Two)
 }
 
-fn upper_subr_0400() -> SubrSpec {
+fn upper_subr_0401() -> SubrSpec {
     SubrSpec::fixed2("gnutls-bye", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::gnutls-bye"), FixedMin2::Two)
 }
 
-fn upper_subr_0401() -> SubrSpec {
+fn upper_subr_0402() -> SubrSpec {
     SubrSpec::fixed0("gnutls-ciphers", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::gnutls-ciphers"))
 }
 
-fn upper_subr_0402() -> SubrSpec {
+fn upper_subr_0403() -> SubrSpec {
     SubrSpec::fixed1("gnutls-deinit", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::gnutls-deinit"), FixedMin1::One)
 }
 
-fn upper_subr_0403() -> SubrSpec {
+fn upper_subr_0404() -> SubrSpec {
     SubrSpec::fixed0("gnutls-digests", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::gnutls-digests"))
 }
 
-fn upper_subr_0404() -> SubrSpec {
+fn upper_subr_0405() -> SubrSpec {
     SubrSpec::fixed1("gnutls-error-fatalp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-error-fatalp"), FixedMin1::One)
 }
 
-fn upper_subr_0405() -> SubrSpec {
+fn upper_subr_0406() -> SubrSpec {
     SubrSpec::fixed1("gnutls-error-string", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-error-string"), FixedMin1::One)
 }
 
-fn upper_subr_0406() -> SubrSpec {
+fn upper_subr_0407() -> SubrSpec {
     SubrSpec::fixed1("gnutls-errorp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-errorp"), FixedMin1::One)
 }
 
-fn upper_subr_0407() -> SubrSpec {
+fn upper_subr_0408() -> SubrSpec {
     SubrSpec::fixed1("gnutls-format-certificate", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-format-certificate"), FixedMin1::One)
 }
 
-fn upper_subr_0408() -> SubrSpec {
+fn upper_subr_0409() -> SubrSpec {
     SubrSpec::fixed1("gnutls-get-initstage", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::gnutls-get-initstage"), FixedMin1::One)
 }
 
-fn upper_subr_0409() -> SubrSpec {
+fn upper_subr_0410() -> SubrSpec {
     SubrSpec::fixed2("gnutls-hash-digest", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::gnutls-hash-digest"), FixedMin2::Two)
 }
 
-fn upper_subr_0410() -> SubrSpec {
+fn upper_subr_0411() -> SubrSpec {
     SubrSpec::fixed3("gnutls-hash-mac", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::gnutls-hash-mac"), FixedMin3::Three)
 }
 
-fn upper_subr_0411() -> SubrSpec {
+fn upper_subr_0412() -> SubrSpec {
     SubrSpec::fixed0("gnutls-macs", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::gnutls-macs"))
 }
 
-fn upper_subr_0412() -> SubrSpec {
+fn upper_subr_0413() -> SubrSpec {
     SubrSpec::fixed1("gnutls-peer-status", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::gnutls-peer-status"), FixedMin1::One)
 }
 
-fn upper_subr_0413() -> SubrSpec {
+fn upper_subr_0414() -> SubrSpec {
     SubrSpec::fixed1("gnutls-peer-status-warning-describe", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::gnutls-peer-status-warning-describe"), FixedMin1::One)
 }
 
-fn upper_subr_0414() -> SubrSpec {
+fn upper_subr_0415() -> SubrSpec {
     SubrSpec::fixed5("gnutls-symmetric-decrypt", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER core::gnutls-symmetric-decrypt"), FixedMin5::Four)
 }
 
-fn upper_subr_0415() -> SubrSpec {
+fn upper_subr_0416() -> SubrSpec {
     SubrSpec::fixed5("gnutls-symmetric-encrypt", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER core::gnutls-symmetric-encrypt"), FixedMin5::Four)
 }
 
-fn upper_subr_0416() -> SubrSpec {
+fn upper_subr_0417() -> SubrSpec {
     SubrSpec::fixed1("handle-switch-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::handle-switch-frame"), FixedMin1::One)
 }
 
-fn upper_subr_0417() -> SubrSpec {
+fn upper_subr_0418() -> SubrSpec {
     SubrSpec::fixed7("help--describe-vector", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER core::help--describe-vector"), FixedMin7::Seven)
 }
 
-fn upper_subr_0418() -> SubrSpec {
+fn upper_subr_0419() -> SubrSpec {
     SubrSpec::fixed1("init-image-library", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::init-image-library"), FixedMin1::One)
 }
 
-fn upper_subr_0419() -> SubrSpec {
+fn upper_subr_0420() -> SubrSpec {
     SubrSpec::fixed4("internal-set-lisp-face-attribute-from-resource", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::internal-set-lisp-face-attribute-from-resource"), FixedMin4::Three)
 }
 
-fn upper_subr_0420() -> SubrSpec {
+fn upper_subr_0421() -> SubrSpec {
     SubrSpec::fixed2("dump-emacs-portable", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::dump-emacs-portable"), FixedMin2::One)
 }
 
-fn upper_subr_0421() -> SubrSpec {
+fn upper_subr_0422() -> SubrSpec {
     SubrSpec::fixed2("keymap--get-keyelt", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::keymap--get-keyelt"), FixedMin2::Two)
 }
 
-fn upper_subr_0422() -> SubrSpec {
+fn upper_subr_0423() -> SubrSpec {
     SubrSpec::fixed1("lower-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::lower-frame"), FixedMin1::Zero)
 }
 
-fn upper_subr_0423() -> SubrSpec {
+fn upper_subr_0424() -> SubrSpec {
     SubrSpec::variadic("make-byte-code", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::make-byte-code"), 4)
 }
 
-fn upper_subr_0424() -> SubrSpec {
+fn upper_subr_0425() -> SubrSpec {
     SubrSpec::variadic("make-closure", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::make-closure"), 1)
 }
 
-fn upper_subr_0425() -> SubrSpec {
+fn upper_subr_0426() -> SubrSpec {
     SubrSpec::fixed4("make-temp-file-internal", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::make-temp-file-internal"), FixedMin4::Four)
 }
 
-fn upper_subr_0426() -> SubrSpec {
+fn upper_subr_0427() -> SubrSpec {
     SubrSpec::fixed2("make-frame-invisible", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::make-frame-invisible"), FixedMin2::Zero)
 }
 
-fn upper_subr_0427() -> SubrSpec {
+fn upper_subr_0428() -> SubrSpec {
     SubrSpec::fixed3("menu-bar-menu-at-x-y", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::menu-bar-menu-at-x-y"), FixedMin3::Two)
 }
 
-fn upper_subr_0428() -> SubrSpec {
+fn upper_subr_0429() -> SubrSpec {
     SubrSpec::fixed1("module-load", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::module-load"), FixedMin1::One)
 }
 
-fn upper_subr_0429() -> SubrSpec {
+fn upper_subr_0430() -> SubrSpec {
     SubrSpec::fixed1("obarray-make", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::obarray-make"), FixedMin1::Zero)
 }
 
-fn upper_subr_0430() -> SubrSpec {
+fn upper_subr_0431() -> SubrSpec {
     SubrSpec::fixed1("open-dribble-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::open-dribble-file"), FixedMin1::One)
 }
 
-fn upper_subr_0431() -> SubrSpec {
+fn upper_subr_0432() -> SubrSpec {
     SubrSpec::fixed1("play-sound-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::play-sound-internal"), FixedMin1::One)
 }
 
-fn upper_subr_0432() -> SubrSpec {
+fn upper_subr_0433() -> SubrSpec {
     SubrSpec::fixed2("query-fontset", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::query-fontset"), FixedMin2::One)
 }
 
-fn upper_subr_0433() -> SubrSpec {
+fn upper_subr_0434() -> SubrSpec {
     SubrSpec::fixed1("read-positioning-symbols", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::read-positioning-symbols"), FixedMin1::Zero)
 }
 
-fn upper_subr_0434() -> SubrSpec {
+fn upper_subr_0435() -> SubrSpec {
     SubrSpec::fixed2("neomacs--frame-snapshot", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs--frame-snapshot"), FixedMin2::Zero)
 }
 
-fn upper_subr_0435() -> SubrSpec {
+fn upper_subr_0436() -> SubrSpec {
     SubrSpec::fixed3("neomacs--write-frame-snapshot", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs--write-frame-snapshot"), FixedMin3::One)
 }
 
-fn upper_subr_0436() -> SubrSpec {
+fn upper_subr_0437() -> SubrSpec {
     SubrSpec::fixed0("neomacs--debug-lose-device", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs--debug-lose-device"))
 }
 
-fn upper_subr_0437() -> SubrSpec {
+fn upper_subr_0438() -> SubrSpec {
     SubrSpec::variadic("record", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::record"), 1)
 }
 
-fn upper_subr_0438() -> SubrSpec {
+fn upper_subr_0439() -> SubrSpec {
     SubrSpec::fixed1("reconsider-frame-fonts", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::reconsider-frame-fonts"), FixedMin1::One)
 }
 
-fn upper_subr_0439() -> SubrSpec {
+fn upper_subr_0440() -> SubrSpec {
     SubrSpec::fixed2("redirect-debugging-output", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::redirect-debugging-output"), FixedMin2::One)
 }
 
-fn upper_subr_0440() -> SubrSpec {
+fn upper_subr_0441() -> SubrSpec {
     SubrSpec::fixed2("redirect-frame-focus", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::redirect-frame-focus"), FixedMin2::One)
 }
 
-fn upper_subr_0441() -> SubrSpec {
+fn upper_subr_0442() -> SubrSpec {
     SubrSpec::fixed1("resize-mini-window-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::resize-mini-window-internal"), FixedMin1::One)
 }
 
-fn upper_subr_0442() -> SubrSpec {
+fn upper_subr_0443() -> SubrSpec {
     SubrSpec::fixed2("set-frame-window-state-change", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-frame-window-state-change"), FixedMin2::Zero)
 }
 
-fn upper_subr_0443() -> SubrSpec {
+fn upper_subr_0444() -> SubrSpec {
     SubrSpec::fixed3("set-mouse-pixel-position", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::set-mouse-pixel-position"), FixedMin3::Three)
 }
 
-fn upper_subr_0444() -> SubrSpec {
+fn upper_subr_0445() -> SubrSpec {
     SubrSpec::fixed3("set-mouse-position", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::set-mouse-position"), FixedMin3::Three)
 }
 
-fn upper_subr_0445() -> SubrSpec {
+fn upper_subr_0446() -> SubrSpec {
     SubrSpec::fixed2("set-window-new-normal", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-new-normal"), FixedMin2::One)
 }
 
-fn upper_subr_0446() -> SubrSpec {
+fn upper_subr_0447() -> SubrSpec {
     SubrSpec::fixed3("set-window-new-pixel", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-window-new-pixel"), FixedMin3::Two)
 }
 
-fn upper_subr_0447() -> SubrSpec {
+fn upper_subr_0448() -> SubrSpec {
     SubrSpec::fixed3("set-window-new-total", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-window-new-total"), FixedMin3::Two)
 }
 
-fn upper_subr_0448() -> SubrSpec {
+fn upper_subr_0449() -> SubrSpec {
     SubrSpec::fixed1("tool-bar-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::tool-bar-pixel-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0449() -> SubrSpec {
+fn upper_subr_0450() -> SubrSpec {
     SubrSpec::fixed1("tty-display-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::tty-display-pixel-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0450() -> SubrSpec {
+fn upper_subr_0451() -> SubrSpec {
     SubrSpec::fixed1("tty-display-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::tty-display-pixel-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0451() -> SubrSpec {
+fn upper_subr_0452() -> SubrSpec {
     SubrSpec::fixed2("tty-frame-at", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::tty-frame-at"), FixedMin2::Two)
 }
 
-fn upper_subr_0452() -> SubrSpec {
+fn upper_subr_0453() -> SubrSpec {
     SubrSpec::fixed2("tty-frame-edges", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::tty-frame-edges"), FixedMin2::Zero)
 }
 
-fn upper_subr_0453() -> SubrSpec {
+fn upper_subr_0454() -> SubrSpec {
     SubrSpec::fixed1("tty-frame-geometry", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-frame-geometry"), FixedMin1::Zero)
 }
 
-fn upper_subr_0454() -> SubrSpec {
+fn upper_subr_0455() -> SubrSpec {
     SubrSpec::fixed1("tty-frame-list-z-order", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::tty-frame-list-z-order"), FixedMin1::Zero)
 }
 
-fn upper_subr_0455() -> SubrSpec {
+fn upper_subr_0456() -> SubrSpec {
     SubrSpec::fixed1("unicode-property-table-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::unicode-property-table-internal"), FixedMin1::One)
 }
 
-fn upper_subr_0456() -> SubrSpec {
+fn upper_subr_0457() -> SubrSpec {
     SubrSpec::fixed2("xw-color-defined-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::xw-color-defined-p"), FixedMin2::One)
 }
 
-fn upper_subr_0457() -> SubrSpec {
+fn upper_subr_0458() -> SubrSpec {
     SubrSpec::fixed2("xw-color-values", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::xw-color-values"), FixedMin2::One)
 }
 
-fn upper_subr_0458() -> SubrSpec {
+fn upper_subr_0459() -> SubrSpec {
     SubrSpec::fixed1("xw-display-color-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::xw-display-color-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0459() -> SubrSpec {
+fn upper_subr_0460() -> SubrSpec {
     SubrSpec::fixed1("lock-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::lock-buffer"), FixedMin1::Zero)
 }
 
-fn upper_subr_0460() -> SubrSpec {
+fn upper_subr_0461() -> SubrSpec {
     SubrSpec::fixed1("lock-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::lock-file"), FixedMin1::One)
 }
 
-fn upper_subr_0461() -> SubrSpec {
+fn upper_subr_0462() -> SubrSpec {
     SubrSpec::fixed0("unlock-buffer", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::unlock-buffer"))
 }
 
-fn upper_subr_0462() -> SubrSpec {
+fn upper_subr_0463() -> SubrSpec {
     SubrSpec::fixed1("unlock-file", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::unlock-file"), FixedMin1::One)
 }
 
-fn upper_subr_0463() -> SubrSpec {
+fn upper_subr_0464() -> SubrSpec {
     SubrSpec::fixed1("window-bottom-divider-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-bottom-divider-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0464() -> SubrSpec {
+fn upper_subr_0465() -> SubrSpec {
     SubrSpec::fixed6("window-lines-pixel-dimensions", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER display::window-lines-pixel-dimensions"), FixedMin6::Zero)
 }
 
-fn upper_subr_0465() -> SubrSpec {
+fn upper_subr_0466() -> SubrSpec {
     SubrSpec::fixed1("window-new-normal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-new-normal"), FixedMin1::Zero)
 }
 
-fn upper_subr_0466() -> SubrSpec {
+fn upper_subr_0467() -> SubrSpec {
     SubrSpec::fixed1("window-new-pixel", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-new-pixel"), FixedMin1::Zero)
 }
 
-fn upper_subr_0467() -> SubrSpec {
+fn upper_subr_0468() -> SubrSpec {
     SubrSpec::fixed1("window-new-total", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-new-total"), FixedMin1::Zero)
 }
 
-fn upper_subr_0468() -> SubrSpec {
+fn upper_subr_0469() -> SubrSpec {
     SubrSpec::fixed1("window-old-body-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-body-pixel-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0469() -> SubrSpec {
+fn upper_subr_0470() -> SubrSpec {
     SubrSpec::fixed1("window-old-body-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-body-pixel-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0470() -> SubrSpec {
+fn upper_subr_0471() -> SubrSpec {
     SubrSpec::fixed1("window-old-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-pixel-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0471() -> SubrSpec {
+fn upper_subr_0472() -> SubrSpec {
     SubrSpec::fixed1("window-old-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-old-pixel-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0472() -> SubrSpec {
+fn upper_subr_0473() -> SubrSpec {
     SubrSpec::fixed1("window-right-divider-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-right-divider-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0473() -> SubrSpec {
+fn upper_subr_0474() -> SubrSpec {
     SubrSpec::fixed1("window-scroll-bar-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-scroll-bar-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0474() -> SubrSpec {
+fn upper_subr_0475() -> SubrSpec {
     SubrSpec::fixed1("window-scroll-bar-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-scroll-bar-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0475() -> SubrSpec {
+fn upper_subr_0476() -> SubrSpec {
     SubrSpec::fixed2("neomacs-frame-edges", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-edges"), FixedMin2::Zero)
 }
 
-fn upper_subr_0476() -> SubrSpec {
+fn upper_subr_0477() -> SubrSpec {
     SubrSpec::variadic("neomacs-display-monitor-attributes-list", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::neomacs-display-monitor-attributes-list"), 0)
 }
 
-fn upper_subr_0477() -> SubrSpec {
+fn upper_subr_0478() -> SubrSpec {
     SubrSpec::fixed3("window-discard-buffer-from-window", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::window-discard-buffer-from-window"), FixedMin3::Two)
 }
 
-fn upper_subr_0478() -> SubrSpec {
+fn upper_subr_0479() -> SubrSpec {
     SubrSpec::fixed1("window-cursor-info", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-cursor-info"), FixedMin1::Zero)
 }
 
-fn upper_subr_0479() -> SubrSpec {
+fn upper_subr_0480() -> SubrSpec {
     SubrSpec::fixed2("combine-windows", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::combine-windows"), FixedMin2::Two)
 }
 
-fn upper_subr_0480() -> SubrSpec {
+fn upper_subr_0481() -> SubrSpec {
     SubrSpec::fixed1("uncombine-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::uncombine-window"), FixedMin1::One)
 }
 
-fn upper_subr_0481() -> SubrSpec {
+fn upper_subr_0482() -> SubrSpec {
     SubrSpec::fixed3("remember-mouse-glyph", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::remember-mouse-glyph"), FixedMin3::Three)
 }
 
-fn upper_subr_0482() -> SubrSpec {
+fn upper_subr_0483() -> SubrSpec {
     SubrSpec::fixed2("ntake", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::ntake"), FixedMin2::Two)
 }
 
-fn upper_subr_0483() -> SubrSpec {
+fn upper_subr_0484() -> SubrSpec {
     SubrSpec::fixed0("default-file-modes", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::default-file-modes"))
 }
 
-fn upper_subr_0484() -> SubrSpec {
+fn upper_subr_0485() -> SubrSpec {
     SubrSpec::fixed1("set-default-file-modes", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-default-file-modes"), FixedMin1::One)
 }
 
-fn upper_subr_0485() -> SubrSpec {
+fn upper_subr_0486() -> SubrSpec {
     SubrSpec::fixed1("window-configuration-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::window-configuration-p"), FixedMin1::One)
 }
 
-fn upper_subr_0486() -> SubrSpec {
+fn upper_subr_0487() -> SubrSpec {
     SubrSpec::fixed1("window-configuration-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::window-configuration-frame"), FixedMin1::One)
 }
 
-fn upper_subr_0487() -> SubrSpec {
+fn upper_subr_0488() -> SubrSpec {
     SubrSpec::fixed2("window-configuration-equal-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::window-configuration-equal-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0488() -> SubrSpec {
+fn upper_subr_0489() -> SubrSpec {
     SubrSpec::fixed2("set-input-meta-mode", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::set-input-meta-mode"), FixedMin2::One)
 }
 
-fn upper_subr_0489() -> SubrSpec {
+fn upper_subr_0490() -> SubrSpec {
     SubrSpec::fixed2("set-output-flow-control", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::set-output-flow-control"), FixedMin2::One)
 }
 
-fn upper_subr_0490() -> SubrSpec {
+fn upper_subr_0491() -> SubrSpec {
     SubrSpec::fixed1("set-quit-char", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-quit-char"), FixedMin1::One)
 }
 
-fn upper_subr_0491() -> SubrSpec {
+fn upper_subr_0492() -> SubrSpec {
     SubrSpec::fixed0("top-level", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::top-level"))
 }
 
-fn upper_subr_0492() -> SubrSpec {
+fn upper_subr_0493() -> SubrSpec {
     SubrSpec::fixed7("window-text-pixel-size", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER display::window-text-pixel-size"), FixedMin7::Zero)
 }
 
-fn upper_subr_0493() -> SubrSpec {
+fn upper_subr_0494() -> SubrSpec {
     SubrSpec::fixed3("pos-visible-in-window-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::pos-visible-in-window-p"), FixedMin3::Zero)
 }
 
-fn upper_subr_0494() -> SubrSpec {
+fn upper_subr_0495() -> SubrSpec {
     SubrSpec::fixed1("frame--face-hash-table", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame--face-hash-table"), FixedMin1::Zero)
 }
 
-fn upper_subr_0495() -> SubrSpec {
+fn upper_subr_0496() -> SubrSpec {
     SubrSpec::fixed1("delete-directory-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::delete-directory-internal"), FixedMin1::One)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0496() -> SubrSpec {
+fn upper_subr_0497() -> SubrSpec {
     SubrSpec::fixed1("system-move-file-to-trash", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::system-move-file-to-trash"), FixedMin1::One)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0497() -> SubrSpec {
+fn upper_subr_0498() -> SubrSpec {
     SubrSpec::fixed2("ns-block-system-sleep", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::ns-block-system-sleep"), FixedMin2::Two)
 }
 
 #[cfg(target_os = "macos")]
-fn upper_subr_0498() -> SubrSpec {
+fn upper_subr_0499() -> SubrSpec {
     SubrSpec::fixed1("ns-unblock-system-sleep", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::ns-unblock-system-sleep"), FixedMin1::One)
 }
 
-fn upper_subr_0499() -> SubrSpec {
+fn upper_subr_0500() -> SubrSpec {
     SubrSpec::fixed1("make-directory-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::make-directory-internal"), FixedMin1::One)
 }
 
-fn upper_subr_0500() -> SubrSpec {
+fn upper_subr_0501() -> SubrSpec {
     SubrSpec::fixed6("directory-files-and-attributes", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::directory-files-and-attributes"), FixedMin6::One)
 }
 
-fn upper_subr_0501() -> SubrSpec {
+fn upper_subr_0502() -> SubrSpec {
     SubrSpec::fixed2("find-file-name-handler", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::find-file-name-handler"), FixedMin2::Two)
 }
 
-fn upper_subr_0502() -> SubrSpec {
+fn upper_subr_0503() -> SubrSpec {
     SubrSpec::fixed2("file-name-all-completions", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::file-name-all-completions"), FixedMin2::Two)
 }
 
-fn upper_subr_0503() -> SubrSpec {
+fn upper_subr_0504() -> SubrSpec {
     SubrSpec::fixed1("file-accessible-directory-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-accessible-directory-p"), FixedMin1::One)
 }
 
-fn upper_subr_0504() -> SubrSpec {
+fn upper_subr_0505() -> SubrSpec {
     SubrSpec::fixed1("file-name-case-insensitive-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::file-name-case-insensitive-p"), FixedMin1::One)
 }
 
-fn upper_subr_0505() -> SubrSpec {
+fn upper_subr_0506() -> SubrSpec {
     SubrSpec::fixed2("file-newer-than-file-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::file-newer-than-file-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0506() -> SubrSpec {
+fn upper_subr_0507() -> SubrSpec {
     SubrSpec::fixed1("verify-visited-file-modtime", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::verify-visited-file-modtime"), FixedMin1::Zero)
 }
 
-fn upper_subr_0507() -> SubrSpec {
+fn upper_subr_0508() -> SubrSpec {
     SubrSpec::fixed2("internal-default-interrupt-process", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::internal-default-interrupt-process"), FixedMin2::Zero)
 }
 
-fn upper_subr_0508() -> SubrSpec {
+fn upper_subr_0509() -> SubrSpec {
     SubrSpec::fixed2("internal-default-process-filter", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::internal-default-process-filter"), FixedMin2::Two)
 }
 
-fn upper_subr_0509() -> SubrSpec {
+fn upper_subr_0510() -> SubrSpec {
     SubrSpec::fixed2("internal-default-process-sentinel", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::internal-default-process-sentinel"), FixedMin2::Two)
 }
 
-fn upper_subr_0510() -> SubrSpec {
+fn upper_subr_0511() -> SubrSpec {
     SubrSpec::fixed3("internal-default-signal-process", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::internal-default-signal-process"), FixedMin3::Two)
 }
 
-fn upper_subr_0511() -> SubrSpec {
+fn upper_subr_0512() -> SubrSpec {
     SubrSpec::fixed3("network-lookup-address-info", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::network-lookup-address-info"), FixedMin3::One)
 }
 
-fn upper_subr_0512() -> SubrSpec {
+fn upper_subr_0513() -> SubrSpec {
     SubrSpec::fixed4("set-network-process-option", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::set-network-process-option"), FixedMin4::Three)
 }
 
-fn upper_subr_0513() -> SubrSpec {
+fn upper_subr_0514() -> SubrSpec {
     SubrSpec::fixed1("process-query-on-exit-flag", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-query-on-exit-flag"), FixedMin1::One)
 }
 
-fn upper_subr_0514() -> SubrSpec {
+fn upper_subr_0515() -> SubrSpec {
     SubrSpec::fixed2("set-process-query-on-exit-flag", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-query-on-exit-flag"), FixedMin2::Two)
 }
 
-fn upper_subr_0515() -> SubrSpec {
+fn upper_subr_0516() -> SubrSpec {
     SubrSpec::fixed1("process-inherit-coding-system-flag", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::process-inherit-coding-system-flag"), FixedMin1::One)
 }
 
-fn upper_subr_0516() -> SubrSpec {
+fn upper_subr_0517() -> SubrSpec {
     SubrSpec::fixed3("set-process-coding-system", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::set-process-coding-system"), FixedMin3::One)
 }
 
-fn upper_subr_0517() -> SubrSpec {
+fn upper_subr_0518() -> SubrSpec {
     SubrSpec::fixed2("set-process-datagram-address", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::set-process-datagram-address"), FixedMin2::Two)
 }
 
-fn upper_subr_0518() -> SubrSpec {
+fn upper_subr_0519() -> SubrSpec {
     SubrSpec::fixed0("active-minibuffer-window", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::active-minibuffer-window"))
 }
 
-fn upper_subr_0519() -> SubrSpec {
+fn upper_subr_0520() -> SubrSpec {
     SubrSpec::fixed0("minibuffer-selected-window", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::minibuffer-selected-window"))
 }
 
-fn upper_subr_0520() -> SubrSpec {
+fn upper_subr_0521() -> SubrSpec {
     SubrSpec::fixed1("window-mode-line-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-mode-line-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0521() -> SubrSpec {
+fn upper_subr_0522() -> SubrSpec {
     SubrSpec::fixed1("window-header-line-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-header-line-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0522() -> SubrSpec {
+fn upper_subr_0523() -> SubrSpec {
     SubrSpec::fixed1("window-tab-line-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-tab-line-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0523() -> SubrSpec {
+fn upper_subr_0524() -> SubrSpec {
     SubrSpec::fixed2("set-window-display-table", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-display-table"), FixedMin2::Two)
 }
 
-fn upper_subr_0524() -> SubrSpec {
+fn upper_subr_0525() -> SubrSpec {
     SubrSpec::fixed2("set-window-cursor-type", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-cursor-type"), FixedMin2::Two)
 }
 
-fn upper_subr_0525() -> SubrSpec {
+fn upper_subr_0526() -> SubrSpec {
     SubrSpec::fixed6("set-window-scroll-bars", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER display::set-window-scroll-bars"), FixedMin6::One)
 }
 
-fn upper_subr_0526() -> SubrSpec {
+fn upper_subr_0527() -> SubrSpec {
     SubrSpec::fixed2("set-window-next-buffers", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-next-buffers"), FixedMin2::Two)
 }
 
-fn upper_subr_0527() -> SubrSpec {
+fn upper_subr_0528() -> SubrSpec {
     SubrSpec::fixed2("set-window-prev-buffers", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-prev-buffers"), FixedMin2::Two)
 }
 
-fn upper_subr_0528() -> SubrSpec {
+fn upper_subr_0529() -> SubrSpec {
     SubrSpec::fixed2("set-window-dedicated-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-dedicated-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0529() -> SubrSpec {
+fn upper_subr_0530() -> SubrSpec {
     SubrSpec::fixed1("delete-window-internal", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::delete-window-internal"), FixedMin1::One)
 }
 
-fn upper_subr_0530() -> SubrSpec {
+fn upper_subr_0531() -> SubrSpec {
     SubrSpec::fixed2("delete-other-windows-internal", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::delete-other-windows-internal"), FixedMin2::Zero)
 }
 
-fn upper_subr_0531() -> SubrSpec {
+fn upper_subr_0532() -> SubrSpec {
     SubrSpec::fixed1("window-combination-limit", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::window-combination-limit"), FixedMin1::One)
 }
 
-fn upper_subr_0532() -> SubrSpec {
+fn upper_subr_0533() -> SubrSpec {
     SubrSpec::fixed2("set-window-combination-limit", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-window-combination-limit"), FixedMin2::Two)
 }
 
-fn upper_subr_0533() -> SubrSpec {
+fn upper_subr_0534() -> SubrSpec {
     SubrSpec::fixed2("window-resize-apply-total", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::window-resize-apply-total"), FixedMin2::Zero)
 }
 
-fn upper_subr_0534() -> SubrSpec {
+fn upper_subr_0535() -> SubrSpec {
     SubrSpec::fixed0("other-window-for-scrolling", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::other-window-for-scrolling"))
 }
 
-fn upper_subr_0535() -> SubrSpec {
+fn upper_subr_0536() -> SubrSpec {
     SubrSpec::fixed2("modify-frame-parameters", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::modify-frame-parameters"), FixedMin2::Two)
 }
 
-fn upper_subr_0536() -> SubrSpec {
+fn upper_subr_0537() -> SubrSpec {
     SubrSpec::fixed1("frame-selected-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-selected-window"), FixedMin1::Zero)
 }
 
-fn upper_subr_0537() -> SubrSpec {
+fn upper_subr_0538() -> SubrSpec {
     SubrSpec::fixed1("frame-old-selected-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::frame-old-selected-window"), FixedMin1::Zero)
 }
 
-fn upper_subr_0538() -> SubrSpec {
+fn upper_subr_0539() -> SubrSpec {
     SubrSpec::fixed3("set-frame-selected-window", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::set-frame-selected-window"), FixedMin3::Two)
 }
 
-fn upper_subr_0539() -> SubrSpec {
+fn upper_subr_0540() -> SubrSpec {
     SubrSpec::fixed1("x-display-pixel-width", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-pixel-width"), FixedMin1::Zero)
 }
 
-fn upper_subr_0540() -> SubrSpec {
+fn upper_subr_0541() -> SubrSpec {
     SubrSpec::fixed1("x-display-pixel-height", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-pixel-height"), FixedMin1::Zero)
 }
 
-fn upper_subr_0541() -> SubrSpec {
+fn upper_subr_0542() -> SubrSpec {
     SubrSpec::fixed1("x-server-max-request-size", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-server-max-request-size"), FixedMin1::Zero)
 }
 
-fn upper_subr_0542() -> SubrSpec {
+fn upper_subr_0543() -> SubrSpec {
     SubrSpec::fixed1("x-display-grayscale-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-grayscale-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0543() -> SubrSpec {
+fn upper_subr_0544() -> SubrSpec {
     SubrSpec::fixed1("x-display-backing-store", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-backing-store"), FixedMin1::Zero)
 }
 
-fn upper_subr_0544() -> SubrSpec {
+fn upper_subr_0545() -> SubrSpec {
     SubrSpec::fixed1("x-display-color-cells", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-color-cells"), FixedMin1::Zero)
 }
 
-fn upper_subr_0545() -> SubrSpec {
+fn upper_subr_0546() -> SubrSpec {
     SubrSpec::fixed1("x-display-save-under", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-save-under"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0546() -> SubrSpec {
+fn upper_subr_0547() -> SubrSpec {
     SubrSpec::fixed2("x-display-set-last-user-time", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::x-display-set-last-user-time"), FixedMin2::One)
 }
 
-fn upper_subr_0547() -> SubrSpec {
+fn upper_subr_0548() -> SubrSpec {
     SubrSpec::fixed1("x-display-visual-class", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::x-display-visual-class"), FixedMin1::Zero)
 }
 
-fn upper_subr_0548() -> SubrSpec {
+fn upper_subr_0549() -> SubrSpec {
     SubrSpec::fixed2("minor-mode-key-binding", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::minor-mode-key-binding"), FixedMin2::One)
 }
 
-fn upper_subr_0549() -> SubrSpec {
+fn upper_subr_0550() -> SubrSpec {
     SubrSpec::fixed0("this-command-keys-vector", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::this-command-keys-vector"))
 }
 
-fn upper_subr_0550() -> SubrSpec {
+fn upper_subr_0551() -> SubrSpec {
     SubrSpec::fixed0("this-single-command-keys", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::this-single-command-keys"))
 }
 
-fn upper_subr_0551() -> SubrSpec {
+fn upper_subr_0552() -> SubrSpec {
     SubrSpec::fixed0("this-single-command-raw-keys", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::this-single-command-raw-keys"))
 }
 
-fn upper_subr_0552() -> SubrSpec {
+fn upper_subr_0553() -> SubrSpec {
     SubrSpec::fixed1("clear-this-command-keys", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::clear-this-command-keys"), FixedMin1::Zero)
 }
 
-fn upper_subr_0553() -> SubrSpec {
+fn upper_subr_0554() -> SubrSpec {
     SubrSpec::fixed0("waiting-for-user-input-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::waiting-for-user-input-p"))
 }
 
-fn upper_subr_0554() -> SubrSpec {
+fn upper_subr_0555() -> SubrSpec {
     SubrSpec::fixed0("minibuffer-prompt", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-prompt"))
 }
 
-fn upper_subr_0555() -> SubrSpec {
+fn upper_subr_0556() -> SubrSpec {
     SubrSpec::fixed0("minibuffer-prompt-end", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::minibuffer-prompt-end"))
 }
 
-fn upper_subr_0556() -> SubrSpec {
+fn upper_subr_0557() -> SubrSpec {
     SubrSpec::fixed1("innermost-minibuffer-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::innermost-minibuffer-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0557() -> SubrSpec {
+fn upper_subr_0558() -> SubrSpec {
     SubrSpec::fixed0("abort-minibuffers", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::abort-minibuffers"))
 }
 
-fn upper_subr_0558() -> SubrSpec {
+fn upper_subr_0559() -> SubrSpec {
     SubrSpec::fixed3("upcase-initials-region", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::upcase-initials-region"), FixedMin3::Two)
 }
 
-fn upper_subr_0559() -> SubrSpec {
+fn upper_subr_0560() -> SubrSpec {
     SubrSpec::fixed1("subrp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::subrp"), FixedMin1::One)
 }
 
-fn upper_subr_0560() -> SubrSpec {
+fn upper_subr_0561() -> SubrSpec {
     SubrSpec::variadic("*", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::*"), 0)
 }
 
-fn upper_subr_0561() -> SubrSpec {
+fn upper_subr_0562() -> SubrSpec {
     SubrSpec::variadic("/", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::/"), 1)
 }
 
-fn upper_subr_0562() -> SubrSpec {
+fn upper_subr_0563() -> SubrSpec {
     SubrSpec::variadic("logand", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::logand"), 0)
 }
 
-fn upper_subr_0563() -> SubrSpec {
+fn upper_subr_0564() -> SubrSpec {
     SubrSpec::fixed2("ash", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::ash"), FixedMin2::Two)
 }
 
-fn upper_subr_0564() -> SubrSpec {
+fn upper_subr_0565() -> SubrSpec {
     SubrSpec::fixed1("bufferp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::bufferp"), FixedMin1::One)
 }
 
-fn upper_subr_0565() -> SubrSpec {
+fn upper_subr_0566() -> SubrSpec {
     SubrSpec::fixed1("reverse", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::reverse"), FixedMin1::One)
 }
 
-fn upper_subr_0566() -> SubrSpec {
+fn upper_subr_0567() -> SubrSpec {
     SubrSpec::fixed2("make-list", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::make-list"), FixedMin2::Two)
 }
 
-fn upper_subr_0567() -> SubrSpec {
+fn upper_subr_0568() -> SubrSpec {
     SubrSpec::fixed3("substring", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::substring"), FixedMin3::One)
 }
 
-fn upper_subr_0568() -> SubrSpec {
+fn upper_subr_0569() -> SubrSpec {
     SubrSpec::variadic("concat", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::concat"), 0)
 }
 
-fn upper_subr_0569() -> SubrSpec {
+fn upper_subr_0570() -> SubrSpec {
     SubrSpec::variadic("unibyte-string", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::unibyte-string"), 0)
 }
 
-fn upper_subr_0570() -> SubrSpec {
+fn upper_subr_0571() -> SubrSpec {
     SubrSpec::fixed1("number-to-string", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::number-to-string"), FixedMin1::One)
 }
 
-fn upper_subr_0571() -> SubrSpec {
+fn upper_subr_0572() -> SubrSpec {
     SubrSpec::fixed1("string-to-multibyte", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::string-to-multibyte"), FixedMin1::One)
 }
 
-fn upper_subr_0572() -> SubrSpec {
+fn upper_subr_0573() -> SubrSpec {
     SubrSpec::fixed1("string-to-unibyte", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::string-to-unibyte"), FixedMin1::One)
 }
 
-fn upper_subr_0573() -> SubrSpec {
+fn upper_subr_0574() -> SubrSpec {
     SubrSpec::fixed1("hash-table-count", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::hash-table-count"), FixedMin1::One)
 }
 
-fn upper_subr_0574() -> SubrSpec {
+fn upper_subr_0575() -> SubrSpec {
     SubrSpec::fixed1("float", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::float"), FixedMin1::One)
 }
 
-fn upper_subr_0575() -> SubrSpec {
+fn upper_subr_0576() -> SubrSpec {
     SubrSpec::fixed2("file-attributes-lessp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::file-attributes-lessp"), FixedMin2::Two)
 }
 
-fn upper_subr_0576() -> SubrSpec {
+fn upper_subr_0577() -> SubrSpec {
     SubrSpec::fixed0("system-users", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::system-users"))
 }
 
-fn upper_subr_0577() -> SubrSpec {
+fn upper_subr_0578() -> SubrSpec {
     SubrSpec::fixed0("system-groups", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::system-groups"))
 }
 
-fn upper_subr_0578() -> SubrSpec {
+fn upper_subr_0579() -> SubrSpec {
     SubrSpec::fixed0("user-uid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::user-uid"))
 }
 
-fn upper_subr_0579() -> SubrSpec {
+fn upper_subr_0580() -> SubrSpec {
     SubrSpec::fixed0("user-real-uid", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::user-real-uid"))
 }
 
-fn upper_subr_0580() -> SubrSpec {
+fn upper_subr_0581() -> SubrSpec {
     SubrSpec::fixed2("time-add", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::time-add"), FixedMin2::Two)
 }
 
-fn upper_subr_0581() -> SubrSpec {
+fn upper_subr_0582() -> SubrSpec {
     SubrSpec::fixed2("time-subtract", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::time-subtract"), FixedMin2::Two)
 }
 
-fn upper_subr_0582() -> SubrSpec {
+fn upper_subr_0583() -> SubrSpec {
     SubrSpec::fixed2("time-less-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::time-less-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0583() -> SubrSpec {
+fn upper_subr_0584() -> SubrSpec {
     SubrSpec::fixed2("time-equal-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::time-equal-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0584() -> SubrSpec {
+fn upper_subr_0585() -> SubrSpec {
     SubrSpec::fixed2("current-time-string", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::current-time-string"), FixedMin2::Zero)
 }
 
-fn upper_subr_0585() -> SubrSpec {
+fn upper_subr_0586() -> SubrSpec {
     SubrSpec::fixed2("current-time-zone", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::current-time-zone"), FixedMin2::Zero)
 }
 
-fn upper_subr_0586() -> SubrSpec {
+fn upper_subr_0587() -> SubrSpec {
     SubrSpec::variadic("encode-time", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER core::encode-time"), 1)
 }
 
-fn upper_subr_0587() -> SubrSpec {
+fn upper_subr_0588() -> SubrSpec {
     SubrSpec::fixed3("decode-time", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::decode-time"), FixedMin3::Zero)
 }
 
-fn upper_subr_0588() -> SubrSpec {
+fn upper_subr_0589() -> SubrSpec {
     SubrSpec::fixed2("time-convert", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::time-convert"), FixedMin2::One)
 }
 
-fn upper_subr_0589() -> SubrSpec {
+fn upper_subr_0590() -> SubrSpec {
     SubrSpec::fixed1("set-time-zone-rule", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::set-time-zone-rule"), FixedMin1::One)
 }
 
-fn upper_subr_0590() -> SubrSpec {
+fn upper_subr_0591() -> SubrSpec {
     SubrSpec::fixed3("format-time-string", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::format-time-string"), FixedMin3::One)
 }
 
-fn upper_subr_0591() -> SubrSpec {
+fn upper_subr_0592() -> SubrSpec {
     SubrSpec::fixed1("upcase-initials", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::upcase-initials"), FixedMin1::One)
 }
 
-fn upper_subr_0592() -> SubrSpec {
+fn upper_subr_0593() -> SubrSpec {
     SubrSpec::fixed1("internal-lisp-face-attribute-values", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::internal-lisp-face-attribute-values"), FixedMin1::One)
 }
 
-fn upper_subr_0593() -> SubrSpec {
+fn upper_subr_0594() -> SubrSpec {
     SubrSpec::fixed3("internal-lisp-face-equal-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-equal-p"), FixedMin3::Two)
 }
 
-fn upper_subr_0594() -> SubrSpec {
+fn upper_subr_0595() -> SubrSpec {
     SubrSpec::fixed2("internal-lisp-face-empty-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-lisp-face-empty-p"), FixedMin2::One)
 }
 
-fn upper_subr_0595() -> SubrSpec {
+fn upper_subr_0596() -> SubrSpec {
     SubrSpec::fixed2("face-attribute-relative-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::face-attribute-relative-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0596() -> SubrSpec {
+fn upper_subr_0597() -> SubrSpec {
     SubrSpec::fixed3("merge-face-attribute", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::merge-face-attribute"), FixedMin3::Three)
 }
 
-fn upper_subr_0597() -> SubrSpec {
+fn upper_subr_0598() -> SubrSpec {
     SubrSpec::fixed2("color-gray-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::color-gray-p"), FixedMin2::One)
 }
 
-fn upper_subr_0598() -> SubrSpec {
+fn upper_subr_0599() -> SubrSpec {
     SubrSpec::fixed3("color-supported-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::color-supported-p"), FixedMin3::One)
 }
 
-fn upper_subr_0599() -> SubrSpec {
+fn upper_subr_0600() -> SubrSpec {
     SubrSpec::fixed4("color-distance", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::color-distance"), FixedMin4::Two)
 }
 
-fn upper_subr_0600() -> SubrSpec {
+fn upper_subr_0601() -> SubrSpec {
     SubrSpec::fixed1("color-values-from-color-spec", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::color-values-from-color-spec"), FixedMin1::One)
 }
 
-fn upper_subr_0601() -> SubrSpec {
+fn upper_subr_0602() -> SubrSpec {
     SubrSpec::fixed3("internal-face-x-get-resource", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::internal-face-x-get-resource"), FixedMin3::Two)
 }
 
-fn upper_subr_0602() -> SubrSpec {
+fn upper_subr_0603() -> SubrSpec {
     SubrSpec::fixed1("internal-set-font-selection-order", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::internal-set-font-selection-order"), FixedMin1::One)
 }
 
-fn upper_subr_0603() -> SubrSpec {
+fn upper_subr_0604() -> SubrSpec {
     SubrSpec::fixed1("internal-set-alternative-font-family-alist", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::internal-set-alternative-font-family-alist"), FixedMin1::One)
 }
 
-fn upper_subr_0604() -> SubrSpec {
+fn upper_subr_0605() -> SubrSpec {
     SubrSpec::fixed1("internal-set-alternative-font-registry-alist", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::internal-set-alternative-font-registry-alist"), FixedMin1::One)
 }
 
-fn upper_subr_0605() -> SubrSpec {
+fn upper_subr_0606() -> SubrSpec {
     SubrSpec::fixed4("internal-copy-lisp-face", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::internal-copy-lisp-face"), FixedMin4::Four)
 }
 
-fn upper_subr_0606() -> SubrSpec {
+fn upper_subr_0607() -> SubrSpec {
     SubrSpec::fixed3("internal-get-lisp-face-attribute", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::internal-get-lisp-face-attribute"), FixedMin3::Two)
 }
 
-fn upper_subr_0607() -> SubrSpec {
+fn upper_subr_0608() -> SubrSpec {
     SubrSpec::fixed2("internal-merge-in-global-face", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-merge-in-global-face"), FixedMin2::Two)
 }
 
-fn upper_subr_0608() -> SubrSpec {
+fn upper_subr_0609() -> SubrSpec {
     SubrSpec::fixed3("set-char-table-range", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER text::set-char-table-range"), FixedMin3::Three)
 }
 
-fn upper_subr_0609() -> SubrSpec {
+fn upper_subr_0610() -> SubrSpec {
     SubrSpec::fixed1("char-table-subtype", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::char-table-subtype"), FixedMin1::One)
 }
 
-fn upper_subr_0610() -> SubrSpec {
+fn upper_subr_0611() -> SubrSpec {
     SubrSpec::fixed2("make-char-table", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER text::make-char-table"), FixedMin2::One)
 }
 
-fn upper_subr_0611() -> SubrSpec {
+fn upper_subr_0612() -> SubrSpec {
     SubrSpec::fixed1("yes-or-no-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::yes-or-no-p"), FixedMin1::One)
 }
 
-fn upper_subr_0612() -> SubrSpec {
+fn upper_subr_0613() -> SubrSpec {
     SubrSpec::fixed0("redraw-display", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::redraw-display"))
 }
 
-fn upper_subr_0613() -> SubrSpec {
+fn upper_subr_0614() -> SubrSpec {
     SubrSpec::fixed1("open-termscript", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::open-termscript"), FixedMin1::One)
 }
 
-fn upper_subr_0614() -> SubrSpec {
+fn upper_subr_0615() -> SubrSpec {
     SubrSpec::fixed1("ding", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::ding"), FixedMin1::Zero)
 }
 
-fn upper_subr_0615() -> SubrSpec {
+fn upper_subr_0616() -> SubrSpec {
     SubrSpec::fixed2("frame--z-order-lessp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::frame--z-order-lessp"), FixedMin2::Two)
 }
 
-fn upper_subr_0616() -> SubrSpec {
+fn upper_subr_0617() -> SubrSpec {
     SubrSpec::fixed1("force-window-update", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::force-window-update"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0617() -> SubrSpec {
+fn upper_subr_0618() -> SubrSpec {
     SubrSpec::fixed2("x-export-frames", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-export-frames"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0618() -> SubrSpec {
+fn upper_subr_0619() -> SubrSpec {
     SubrSpec::fixed1("x-backspace-delete-keys-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-backspace-delete-keys-p"), FixedMin1::Zero)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn upper_subr_0619() -> SubrSpec {
+fn upper_subr_0620() -> SubrSpec {
     SubrSpec::fixed7("x-change-window-property", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER core::x-change-window-property"), FixedMin7::Two)
 }
 
-fn upper_subr_0620() -> SubrSpec {
+fn upper_subr_0621() -> SubrSpec {
     SubrSpec::fixed2("x-focus-frame", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::x-focus-frame"), FixedMin2::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0621() -> SubrSpec {
+fn upper_subr_0622() -> SubrSpec {
     SubrSpec::fixed2("x-get-local-selection", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-get-local-selection"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0622() -> SubrSpec {
+fn upper_subr_0623() -> SubrSpec {
     SubrSpec::fixed1("x-get-modifier-masks", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-get-modifier-masks"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0623() -> SubrSpec {
+fn upper_subr_0624() -> SubrSpec {
     SubrSpec::fixed4("x-get-selection-internal", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::x-get-selection-internal"), FixedMin4::Two)
 }
 
-fn upper_subr_0624() -> SubrSpec {
+fn upper_subr_0625() -> SubrSpec {
     SubrSpec::fixed0("x-display-list", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::x-display-list"))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0625() -> SubrSpec {
+fn upper_subr_0626() -> SubrSpec {
     SubrSpec::fixed3("x-disown-selection-internal", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-disown-selection-internal"), FixedMin3::One)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn upper_subr_0626() -> SubrSpec {
+fn upper_subr_0627() -> SubrSpec {
     SubrSpec::fixed3("x-delete-window-property", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-delete-window-property"), FixedMin3::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0627() -> SubrSpec {
+fn upper_subr_0628() -> SubrSpec {
     SubrSpec::fixed2("x-frame-edges", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-frame-edges"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0628() -> SubrSpec {
+fn upper_subr_0629() -> SubrSpec {
     SubrSpec::fixed1("x-frame-geometry", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-frame-geometry"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0629() -> SubrSpec {
+fn upper_subr_0630() -> SubrSpec {
     SubrSpec::fixed1("x-frame-list-z-order", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-frame-list-z-order"), FixedMin1::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0630() -> SubrSpec {
+fn upper_subr_0631() -> SubrSpec {
     SubrSpec::fixed3("x-frame-restack", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-frame-restack"), FixedMin3::Two)
 }
 
-fn upper_subr_0631() -> SubrSpec {
+fn upper_subr_0632() -> SubrSpec {
     SubrSpec::fixed2("x-family-fonts", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-family-fonts"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0632() -> SubrSpec {
+fn upper_subr_0633() -> SubrSpec {
     SubrSpec::fixed2("x-get-atom-name", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-get-atom-name"), FixedMin2::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0633() -> SubrSpec {
+fn upper_subr_0634() -> SubrSpec {
     SubrSpec::fixed0("x-mouse-absolute-pixel-position", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::x-mouse-absolute-pixel-position"))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0634() -> SubrSpec {
+fn upper_subr_0635() -> SubrSpec {
     SubrSpec::fixed3("x-own-selection-internal", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-own-selection-internal"), FixedMin3::Two)
 }
 
-fn upper_subr_0635() -> SubrSpec {
+fn upper_subr_0636() -> SubrSpec {
     SubrSpec::fixed1("x-parse-geometry", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-parse-geometry"), FixedMin1::One)
 }
 
-fn upper_subr_0636() -> SubrSpec {
+fn upper_subr_0637() -> SubrSpec {
     SubrSpec::fixed3("x-popup-dialog", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::x-popup-dialog"), FixedMin3::Two)
 }
 
-fn upper_subr_0637() -> SubrSpec {
+fn upper_subr_0638() -> SubrSpec {
     SubrSpec::fixed2("x-popup-menu", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::x-popup-menu"), FixedMin2::Two)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0638() -> SubrSpec {
+fn upper_subr_0639() -> SubrSpec {
     SubrSpec::fixed2("x-register-dnd-atom", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-register-dnd-atom"), FixedMin2::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0639() -> SubrSpec {
+fn upper_subr_0640() -> SubrSpec {
     SubrSpec::fixed2("x-selection-exists-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-selection-exists-p"), FixedMin2::Zero)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0640() -> SubrSpec {
+fn upper_subr_0641() -> SubrSpec {
     SubrSpec::fixed2("x-selection-owner-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-selection-owner-p"), FixedMin2::Zero)
 }
 
-fn upper_subr_0641() -> SubrSpec {
+fn upper_subr_0642() -> SubrSpec {
     SubrSpec::fixed0("x-hide-tip", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::x-hide-tip"))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0642() -> SubrSpec {
+fn upper_subr_0643() -> SubrSpec {
     SubrSpec::fixed1("x-internal-focus-input-context", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-internal-focus-input-context"), FixedMin1::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0643() -> SubrSpec {
+fn upper_subr_0644() -> SubrSpec {
     SubrSpec::fixed6("x-send-client-message", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::x-send-client-message"), FixedMin6::Six)
 }
 
-fn upper_subr_0644() -> SubrSpec {
+fn upper_subr_0645() -> SubrSpec {
     SubrSpec::fixed6("x-show-tip", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::x-show-tip"), FixedMin6::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0645() -> SubrSpec {
+fn upper_subr_0646() -> SubrSpec {
     SubrSpec::fixed2("x-set-mouse-absolute-pixel-position", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-set-mouse-absolute-pixel-position"), FixedMin2::Two)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn upper_subr_0646() -> SubrSpec {
+fn upper_subr_0647() -> SubrSpec {
     SubrSpec::fixed2("x-synchronize", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::x-synchronize"), FixedMin2::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0647() -> SubrSpec {
+fn upper_subr_0648() -> SubrSpec {
     SubrSpec::fixed6("x-translate-coordinates", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::x-translate-coordinates"), FixedMin6::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0648() -> SubrSpec {
+fn upper_subr_0649() -> SubrSpec {
     SubrSpec::fixed0("x-uses-old-gtk-dialog", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::x-uses-old-gtk-dialog"))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn upper_subr_0649() -> SubrSpec {
+fn upper_subr_0650() -> SubrSpec {
     SubrSpec::fixed6("x-window-property", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5| s::absent_layer_panic("ABSENT-LAYER core::x-window-property"), FixedMin6::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0650() -> SubrSpec {
+fn upper_subr_0651() -> SubrSpec {
     SubrSpec::fixed3("x-window-property-attributes", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::x-window-property-attributes"), FixedMin3::One)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn upper_subr_0651() -> SubrSpec {
+fn upper_subr_0652() -> SubrSpec {
     SubrSpec::fixed1("x-wm-set-size-hint", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::x-wm-set-size-hint"), FixedMin1::Zero)
 }
 
-fn upper_subr_0652() -> SubrSpec {
+fn upper_subr_0653() -> SubrSpec {
     SubrSpec::fixed0("terminal-list", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::terminal-list"))
 }
 
-fn upper_subr_0653() -> SubrSpec {
+fn upper_subr_0654() -> SubrSpec {
     SubrSpec::fixed2("delete-terminal", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::delete-terminal"), FixedMin2::Zero)
 }
 
-fn upper_subr_0654() -> SubrSpec {
+fn upper_subr_0655() -> SubrSpec {
     SubrSpec::fixed1("make-terminal-frame", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::make-terminal-frame"), FixedMin1::One)
 }
 
-fn upper_subr_0655() -> SubrSpec {
+fn upper_subr_0656() -> SubrSpec {
     SubrSpec::fixed3("image-size", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::image-size"), FixedMin3::One)
 }
 
-fn upper_subr_0656() -> SubrSpec {
+fn upper_subr_0657() -> SubrSpec {
     SubrSpec::fixed2("image-mask-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::image-mask-p"), FixedMin2::One)
 }
 
-fn upper_subr_0657() -> SubrSpec {
+fn upper_subr_0658() -> SubrSpec {
     SubrSpec::fixed2("image-flush", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::image-flush"), FixedMin2::One)
 }
 
-fn upper_subr_0658() -> SubrSpec {
+fn upper_subr_0659() -> SubrSpec {
     SubrSpec::fixed2("clear-image-cache", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::clear-image-cache"), FixedMin2::Zero)
 }
 
-fn upper_subr_0659() -> SubrSpec {
+fn upper_subr_0660() -> SubrSpec {
     SubrSpec::fixed0("image-cache-size", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::image-cache-size"))
 }
 
-fn upper_subr_0660() -> SubrSpec {
+fn upper_subr_0661() -> SubrSpec {
     SubrSpec::fixed2("image-metadata", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::image-metadata"), FixedMin2::One)
 }
 
-fn upper_subr_0661() -> SubrSpec {
+fn upper_subr_0662() -> SubrSpec {
     SubrSpec::fixed2("neomacs-image-extent", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-image-extent"), FixedMin2::One)
 }
 
-fn upper_subr_0662() -> SubrSpec {
+fn upper_subr_0663() -> SubrSpec {
     SubrSpec::fixed1("imagep", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::imagep"), FixedMin1::One)
 }
 
-fn upper_subr_0663() -> SubrSpec {
+fn upper_subr_0664() -> SubrSpec {
     SubrSpec::fixed1("image-transforms-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::image-transforms-p"), FixedMin1::Zero)
 }
 
-fn upper_subr_0664() -> SubrSpec {
+fn upper_subr_0665() -> SubrSpec {
     SubrSpec::fixed1("invisible-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::invisible-p"), FixedMin1::One)
 }
 
-fn upper_subr_0665() -> SubrSpec {
+fn upper_subr_0666() -> SubrSpec {
     SubrSpec::fixed0("line-pixel-height", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::line-pixel-height"))
 }
 
-fn upper_subr_0666() -> SubrSpec {
+fn upper_subr_0667() -> SubrSpec {
     SubrSpec::fixed1("move-point-visually", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::move-point-visually"), FixedMin1::One)
 }
 
-fn upper_subr_0667() -> SubrSpec {
+fn upper_subr_0668() -> SubrSpec {
     SubrSpec::fixed3("lookup-image-map", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER core::lookup-image-map"), FixedMin3::Three)
 }
 
-fn upper_subr_0668() -> SubrSpec {
+fn upper_subr_0669() -> SubrSpec {
     SubrSpec::fixed1("current-bidi-paragraph-direction", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::current-bidi-paragraph-direction"), FixedMin1::Zero)
 }
 
-fn upper_subr_0669() -> SubrSpec {
+fn upper_subr_0670() -> SubrSpec {
     SubrSpec::fixed1("bidi-resolved-levels", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::bidi-resolved-levels"), FixedMin1::Zero)
 }
 
-fn upper_subr_0670() -> SubrSpec {
+fn upper_subr_0671() -> SubrSpec {
     SubrSpec::fixed4("bidi-find-overridden-directionality", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER core::bidi-find-overridden-directionality"), FixedMin4::Three)
 }
 
-fn upper_subr_0671() -> SubrSpec {
+fn upper_subr_0672() -> SubrSpec {
     SubrSpec::fixed1("move-to-window-line", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::move-to-window-line"), FixedMin1::One)
 }
 
-fn upper_subr_0672() -> SubrSpec {
+fn upper_subr_0673() -> SubrSpec {
     SubrSpec::fixed0("long-line-optimizations-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER core::long-line-optimizations-p"))
 }
 
-fn upper_subr_0673() -> SubrSpec {
+fn upper_subr_0674() -> SubrSpec {
     SubrSpec::fixed2("read-coding-system", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::read-coding-system"), FixedMin2::One)
 }
 
-fn upper_subr_0674() -> SubrSpec {
+fn upper_subr_0675() -> SubrSpec {
     SubrSpec::fixed1("read-non-nil-coding-system", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER core::read-non-nil-coding-system"), FixedMin1::One)
 }
 
-fn upper_subr_0675() -> SubrSpec {
+fn upper_subr_0676() -> SubrSpec {
     SubrSpec::fixed2("base64-encode-string", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER core::base64-encode-string"), FixedMin2::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0676() -> SubrSpec {
+fn upper_subr_0677() -> SubrSpec {
     SubrSpec::fixed1("w32-short-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-short-file-name"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0677() -> SubrSpec {
+fn upper_subr_0678() -> SubrSpec {
     SubrSpec::fixed1("w32-long-file-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-long-file-name"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0678() -> SubrSpec {
+fn upper_subr_0679() -> SubrSpec {
     SubrSpec::fixed0("w32-get-valid-codepages", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::w32-get-valid-codepages"))
 }
 
 #[cfg(windows)]
-fn upper_subr_0679() -> SubrSpec {
+fn upper_subr_0680() -> SubrSpec {
     SubrSpec::fixed0("w32-get-console-codepage", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::w32-get-console-codepage"))
 }
 
 #[cfg(windows)]
-fn upper_subr_0680() -> SubrSpec {
+fn upper_subr_0681() -> SubrSpec {
     SubrSpec::fixed1("w32-set-console-codepage", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-set-console-codepage"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0681() -> SubrSpec {
+fn upper_subr_0682() -> SubrSpec {
     SubrSpec::fixed0("w32-get-console-output-codepage", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::w32-get-console-output-codepage"))
 }
 
 #[cfg(windows)]
-fn upper_subr_0682() -> SubrSpec {
+fn upper_subr_0683() -> SubrSpec {
     SubrSpec::fixed1("w32-set-console-output-codepage", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-set-console-output-codepage"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0683() -> SubrSpec {
+fn upper_subr_0684() -> SubrSpec {
     SubrSpec::fixed1("w32-get-codepage-charset", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-get-codepage-charset"), FixedMin1::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0684() -> SubrSpec {
+fn upper_subr_0685() -> SubrSpec {
     SubrSpec::fixed4("w32-shell-execute", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::w32-shell-execute"), FixedMin4::Two)
 }
 
 #[cfg(windows)]
-fn upper_subr_0685() -> SubrSpec {
+fn upper_subr_0686() -> SubrSpec {
     SubrSpec::fixed2("w32-set-clipboard-data", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::w32-set-clipboard-data"), FixedMin2::One)
 }
 
 #[cfg(windows)]
-fn upper_subr_0686() -> SubrSpec {
+fn upper_subr_0687() -> SubrSpec {
     SubrSpec::fixed1("w32-get-clipboard-data", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::w32-get-clipboard-data"), FixedMin1::Zero)
 }
 
 #[cfg(windows)]
-fn upper_subr_0687() -> SubrSpec {
+fn upper_subr_0688() -> SubrSpec {
     SubrSpec::fixed2("w32-selection-exists-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::w32-selection-exists-p"), FixedMin2::Zero)
 }
 
 #[cfg(windows)]
-fn upper_subr_0688() -> SubrSpec {
+fn upper_subr_0689() -> SubrSpec {
     SubrSpec::fixed2("w32-selection-targets", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::w32-selection-targets"), FixedMin2::Zero)
 }
 
 #[cfg(windows)]
-fn upper_subr_0689() -> SubrSpec {
+fn upper_subr_0690() -> SubrSpec {
     SubrSpec::fixed3("w32--get-clipboard-data-media", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::w32--get-clipboard-data-media"), FixedMin3::Three)
 }
 
-fn upper_subr_0690() -> SubrSpec {
+fn upper_subr_0691() -> SubrSpec {
     SubrSpec::fixed4("neomacs-terminal-create", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-create"), FixedMin4::Three)
 }
 
-fn upper_subr_0691() -> SubrSpec {
+fn upper_subr_0692() -> SubrSpec {
     SubrSpec::fixed2("neomacs-terminal-write", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-write"), FixedMin2::Two)
 }
 
-fn upper_subr_0692() -> SubrSpec {
+fn upper_subr_0693() -> SubrSpec {
     SubrSpec::fixed3("neomacs-terminal-resize", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-resize"), FixedMin3::Three)
 }
 
-fn upper_subr_0693() -> SubrSpec {
+fn upper_subr_0694() -> SubrSpec {
     SubrSpec::fixed1("neomacs-terminal-destroy", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-destroy"), FixedMin1::One)
 }
 
-fn upper_subr_0694() -> SubrSpec {
+fn upper_subr_0695() -> SubrSpec {
     SubrSpec::fixed4("neomacs-terminal-set-float", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-set-float"), FixedMin4::Four)
 }
 
-fn upper_subr_0695() -> SubrSpec {
+fn upper_subr_0696() -> SubrSpec {
     SubrSpec::fixed1("neomacs-terminal-get-text", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-get-text"), FixedMin1::One)
 }
 
-fn upper_subr_0696() -> SubrSpec {
+fn upper_subr_0697() -> SubrSpec {
     SubrSpec::variadic("neomacs-surface-create", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-create"), 0)
 }
 
-fn upper_subr_0697() -> SubrSpec {
+fn upper_subr_0698() -> SubrSpec {
     SubrSpec::fixed3("neomacs-surface-set-uniform", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-set-uniform"), FixedMin3::Three)
 }
 
-fn upper_subr_0698() -> SubrSpec {
+fn upper_subr_0699() -> SubrSpec {
     SubrSpec::fixed1("neomacs-surface-destroy", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-destroy"), FixedMin1::One)
 }
 
-fn upper_subr_0699() -> SubrSpec {
+fn upper_subr_0700() -> SubrSpec {
     SubrSpec::fixed0("neomacs-surface-available-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-available-p"))
 }
 
-fn upper_subr_0700() -> SubrSpec {
+fn upper_subr_0701() -> SubrSpec {
     SubrSpec::fixed3("neomacs-frame-shader", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader"), FixedMin3::One)
 }
 
-fn upper_subr_0701() -> SubrSpec {
+fn upper_subr_0702() -> SubrSpec {
     SubrSpec::fixed2("neomacs-frame-shader-set-uniform", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader-set-uniform"), FixedMin2::Two)
 }
 
-fn upper_subr_0702() -> SubrSpec {
+fn upper_subr_0703() -> SubrSpec {
     SubrSpec::fixed1("neomacs-video-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-p"), FixedMin1::One)
 }
 
-fn upper_subr_0703() -> SubrSpec {
+fn upper_subr_0704() -> SubrSpec {
     SubrSpec::fixed3("neomacs-video-load", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-load"), FixedMin3::One)
 }
 
-fn upper_subr_0704() -> SubrSpec {
+fn upper_subr_0705() -> SubrSpec {
     SubrSpec::fixed1("neomacs-video-play", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-play"), FixedMin1::One)
 }
 
-fn upper_subr_0705() -> SubrSpec {
+fn upper_subr_0706() -> SubrSpec {
     SubrSpec::fixed1("neomacs-video-pause", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-pause"), FixedMin1::One)
 }
 
-fn upper_subr_0706() -> SubrSpec {
+fn upper_subr_0707() -> SubrSpec {
     SubrSpec::fixed1("neomacs-video-stop", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-stop"), FixedMin1::One)
 }
 
-fn upper_subr_0707() -> SubrSpec {
+fn upper_subr_0708() -> SubrSpec {
     SubrSpec::fixed2("neomacs-video-set-loop", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-set-loop"), FixedMin2::Two)
 }
 
-fn upper_subr_0708() -> SubrSpec {
+fn upper_subr_0709() -> SubrSpec {
     SubrSpec::fixed1("neomacs-video-destroy", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-destroy"), FixedMin1::One)
 }
 
-fn upper_subr_0709() -> SubrSpec {
+fn upper_subr_0710() -> SubrSpec {
     SubrSpec::fixed1("neomacs-video-diagnostics", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-diagnostics"), FixedMin1::Zero)
 }
 
-fn upper_subr_0710() -> SubrSpec {
+fn upper_subr_0711() -> SubrSpec {
     SubrSpec::fixed0("neomacs-video-begin-measurement-epoch", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-begin-measurement-epoch"))
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0711() -> SubrSpec {
+fn upper_subr_0712() -> SubrSpec {
     SubrSpec::fixed7("make-xwidget", |_ctx, _a0, _a1, _a2, _a3, _a4, _a5, _a6| s::absent_layer_panic("ABSENT-LAYER display::make-xwidget"), FixedMin7::Four)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0712() -> SubrSpec {
+fn upper_subr_0713() -> SubrSpec {
     SubrSpec::fixed1("xwidgetp", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidgetp"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0713() -> SubrSpec {
+fn upper_subr_0714() -> SubrSpec {
     SubrSpec::fixed1("xwidget-view-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-p"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0714() -> SubrSpec {
+fn upper_subr_0715() -> SubrSpec {
     SubrSpec::fixed1("xwidget-live-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-live-p"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0715() -> SubrSpec {
+fn upper_subr_0716() -> SubrSpec {
     SubrSpec::fixed1("xwidget-info", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-info"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0716() -> SubrSpec {
+fn upper_subr_0717() -> SubrSpec {
     SubrSpec::fixed1("xwidget-view-info", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-info"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0717() -> SubrSpec {
+fn upper_subr_0718() -> SubrSpec {
     SubrSpec::fixed1("xwidget-view-model", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-model"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0718() -> SubrSpec {
+fn upper_subr_0719() -> SubrSpec {
     SubrSpec::fixed1("xwidget-view-window", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-window"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0719() -> SubrSpec {
+fn upper_subr_0720() -> SubrSpec {
     SubrSpec::fixed2("xwidget-view-lookup", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-lookup"), FixedMin2::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0720() -> SubrSpec {
+fn upper_subr_0721() -> SubrSpec {
     SubrSpec::fixed1("delete-xwidget-view", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::delete-xwidget-view"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0721() -> SubrSpec {
+fn upper_subr_0722() -> SubrSpec {
     SubrSpec::fixed1("xwidget-plist", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-plist"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0722() -> SubrSpec {
+fn upper_subr_0723() -> SubrSpec {
     SubrSpec::fixed2("set-xwidget-plist", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-plist"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0723() -> SubrSpec {
+fn upper_subr_0724() -> SubrSpec {
     SubrSpec::fixed1("xwidget-buffer", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-buffer"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0724() -> SubrSpec {
+fn upper_subr_0725() -> SubrSpec {
     SubrSpec::fixed2("set-xwidget-buffer", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-buffer"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0725() -> SubrSpec {
+fn upper_subr_0726() -> SubrSpec {
     SubrSpec::fixed1("xwidget-query-on-exit-flag", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-query-on-exit-flag"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0726() -> SubrSpec {
+fn upper_subr_0727() -> SubrSpec {
     SubrSpec::fixed2("set-xwidget-query-on-exit-flag", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-query-on-exit-flag"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0727() -> SubrSpec {
+fn upper_subr_0728() -> SubrSpec {
     SubrSpec::fixed1("get-buffer-xwidgets", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::get-buffer-xwidgets"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0728() -> SubrSpec {
+fn upper_subr_0729() -> SubrSpec {
     SubrSpec::fixed1("kill-xwidget", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::kill-xwidget"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0729() -> SubrSpec {
+fn upper_subr_0730() -> SubrSpec {
     SubrSpec::fixed3("xwidget-resize", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::xwidget-resize"), FixedMin3::Three)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0730() -> SubrSpec {
+fn upper_subr_0731() -> SubrSpec {
     SubrSpec::fixed1("xwidget-size-request", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-size-request"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0731() -> SubrSpec {
+fn upper_subr_0732() -> SubrSpec {
     SubrSpec::fixed1("xwidget-webkit-uri", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-uri"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0732() -> SubrSpec {
+fn upper_subr_0733() -> SubrSpec {
     SubrSpec::fixed1("xwidget-webkit-title", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-title"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0733() -> SubrSpec {
+fn upper_subr_0734() -> SubrSpec {
     SubrSpec::fixed2("xwidget-webkit-goto-uri", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-goto-uri"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0734() -> SubrSpec {
+fn upper_subr_0735() -> SubrSpec {
     SubrSpec::fixed3("xwidget-webkit-execute-script", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-execute-script"), FixedMin3::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0735() -> SubrSpec {
+fn upper_subr_0736() -> SubrSpec {
     SubrSpec::fixed1("xwidget-webkit-estimated-load-progress", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-estimated-load-progress"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0736() -> SubrSpec {
+fn upper_subr_0737() -> SubrSpec {
     SubrSpec::fixed3("xwidget-perform-lispy-event", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::xwidget-perform-lispy-event"), FixedMin3::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0737() -> SubrSpec {
+fn upper_subr_0738() -> SubrSpec {
     SubrSpec::fixed2("xwidget-webkit-goto-history", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-goto-history"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0738() -> SubrSpec {
+fn upper_subr_0739() -> SubrSpec {
     SubrSpec::fixed2("xwidget-webkit-zoom", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-zoom"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0739() -> SubrSpec {
+fn upper_subr_0740() -> SubrSpec {
     SubrSpec::fixed5("xwidget-webkit-search", |_ctx, _a0, _a1, _a2, _a3, _a4| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-search"), FixedMin5::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0740() -> SubrSpec {
+fn upper_subr_0741() -> SubrSpec {
     SubrSpec::fixed1("xwidget-webkit-next-result", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-next-result"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0741() -> SubrSpec {
+fn upper_subr_0742() -> SubrSpec {
     SubrSpec::fixed1("xwidget-webkit-previous-result", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-previous-result"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0742() -> SubrSpec {
+fn upper_subr_0743() -> SubrSpec {
     SubrSpec::fixed1("xwidget-webkit-finish-search", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-finish-search"), FixedMin1::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0743() -> SubrSpec {
+fn upper_subr_0744() -> SubrSpec {
     SubrSpec::fixed3("xwidget-webkit-load-html", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-load-html"), FixedMin3::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0744() -> SubrSpec {
+fn upper_subr_0745() -> SubrSpec {
     SubrSpec::fixed2("xwidget-webkit-back-forward-list", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-back-forward-list"), FixedMin2::One)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0745() -> SubrSpec {
+fn upper_subr_0746() -> SubrSpec {
     SubrSpec::fixed2("xwidget-webkit-set-cookie-storage-file", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-set-cookie-storage-file"), FixedMin2::Two)
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0746() -> SubrSpec {
+fn upper_subr_0747() -> SubrSpec {
     SubrSpec::fixed1("xwidget-webkit-stop-loading", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-stop-loading"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0747() -> SubrSpec {
+fn upper_subr_0748() -> SubrSpec {
     SubrSpec::fixed2("dbus--init-bus", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::dbus--init-bus"), FixedMin2::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0748() -> SubrSpec {
+fn upper_subr_0749() -> SubrSpec {
     SubrSpec::fixed1("dbus-get-unique-name", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus-get-unique-name"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0749() -> SubrSpec {
+fn upper_subr_0750() -> SubrSpec {
     SubrSpec::variadic("dbus-message-internal", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER system::dbus-message-internal"), 3)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0750() -> SubrSpec {
+fn upper_subr_0751() -> SubrSpec {
     SubrSpec::fixed1("dbus--fd-open", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-open"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0751() -> SubrSpec {
+fn upper_subr_0752() -> SubrSpec {
     SubrSpec::fixed1("dbus--fd-close", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-close"), FixedMin1::One)
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0752() -> SubrSpec {
+fn upper_subr_0753() -> SubrSpec {
     SubrSpec::fixed0("dbus--registered-fds", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::dbus--registered-fds"))
 }
 
 // host-cfg: sqlite
-fn upper_subr_0753() -> SubrSpec {
+fn upper_subr_0754() -> SubrSpec {
     SubrSpec::fixed3("sqlite-open", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::sqlite-open"), FixedMin3::Zero)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0754() -> SubrSpec {
+fn upper_subr_0755() -> SubrSpec {
     SubrSpec::fixed1("sqlite-close", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-close"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0755() -> SubrSpec {
+fn upper_subr_0756() -> SubrSpec {
     SubrSpec::fixed3("sqlite-execute", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute"), FixedMin3::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0756() -> SubrSpec {
+fn upper_subr_0757() -> SubrSpec {
     SubrSpec::fixed4("sqlite-select", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER system::sqlite-select"), FixedMin4::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0757() -> SubrSpec {
+fn upper_subr_0758() -> SubrSpec {
     SubrSpec::fixed2("sqlite-execute-batch", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute-batch"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0758() -> SubrSpec {
+fn upper_subr_0759() -> SubrSpec {
     SubrSpec::fixed1("sqlite-transaction", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-transaction"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0759() -> SubrSpec {
+fn upper_subr_0760() -> SubrSpec {
     SubrSpec::fixed1("sqlite-commit", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-commit"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0760() -> SubrSpec {
+fn upper_subr_0761() -> SubrSpec {
     SubrSpec::fixed1("sqlite-rollback", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-rollback"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0761() -> SubrSpec {
+fn upper_subr_0762() -> SubrSpec {
     SubrSpec::fixed2("sqlite-pragma", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-pragma"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0762() -> SubrSpec {
+fn upper_subr_0763() -> SubrSpec {
     SubrSpec::fixed2("sqlite-load-extension", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER system::sqlite-load-extension"), FixedMin2::Two)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0763() -> SubrSpec {
+fn upper_subr_0764() -> SubrSpec {
     SubrSpec::fixed1("sqlite-next", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-next"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0764() -> SubrSpec {
+fn upper_subr_0765() -> SubrSpec {
     SubrSpec::fixed1("sqlite-columns", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-columns"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0765() -> SubrSpec {
+fn upper_subr_0766() -> SubrSpec {
     SubrSpec::fixed1("sqlite-more-p", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-more-p"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0766() -> SubrSpec {
+fn upper_subr_0767() -> SubrSpec {
     SubrSpec::fixed1("sqlite-finalize", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlite-finalize"), FixedMin1::One)
 }
 
 // host-cfg: sqlite
-fn upper_subr_0767() -> SubrSpec {
+fn upper_subr_0768() -> SubrSpec {
     SubrSpec::fixed0("sqlite-version", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::sqlite-version"))
 }
 
-fn upper_subr_0768() -> SubrSpec {
+fn upper_subr_0769() -> SubrSpec {
     SubrSpec::fixed1("sqlitep", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER system::sqlitep"), FixedMin1::One)
 }
 
-fn upper_subr_0769() -> SubrSpec {
+fn upper_subr_0770() -> SubrSpec {
     SubrSpec::fixed0("sqlite-available-p", |_ctx| s::absent_layer_panic("ABSENT-LAYER system::sqlite-available-p"))
 }
 
-fn upper_subr_0770() -> SubrSpec {
+fn upper_subr_0771() -> SubrSpec {
     SubrSpec::fixed2("fontp", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::fontp"), FixedMin2::One)
 }
 
-fn upper_subr_0771() -> SubrSpec {
+fn upper_subr_0772() -> SubrSpec {
     SubrSpec::variadic("font-spec", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER display::font-spec"), 0)
 }
 
-fn upper_subr_0772() -> SubrSpec {
+fn upper_subr_0773() -> SubrSpec {
     SubrSpec::fixed2("font-get", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-get"), FixedMin2::Two)
 }
 
-fn upper_subr_0773() -> SubrSpec {
+fn upper_subr_0774() -> SubrSpec {
     SubrSpec::fixed2("font-face-attributes", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-face-attributes"), FixedMin2::One)
 }
 
-fn upper_subr_0774() -> SubrSpec {
+fn upper_subr_0775() -> SubrSpec {
     SubrSpec::fixed3("font-put", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-put"), FixedMin3::Three)
 }
 
-fn upper_subr_0775() -> SubrSpec {
+fn upper_subr_0776() -> SubrSpec {
     SubrSpec::fixed4("list-fonts", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::list-fonts"), FixedMin4::One)
 }
 
-fn upper_subr_0776() -> SubrSpec {
+fn upper_subr_0777() -> SubrSpec {
     SubrSpec::fixed1("font-family-list", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::font-family-list"), FixedMin1::Zero)
 }
 
-fn upper_subr_0777() -> SubrSpec {
+fn upper_subr_0778() -> SubrSpec {
     SubrSpec::fixed2("find-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::find-font"), FixedMin2::One)
 }
 
-fn upper_subr_0778() -> SubrSpec {
+fn upper_subr_0779() -> SubrSpec {
     SubrSpec::fixed3("font-xlfd-name", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-xlfd-name"), FixedMin3::One)
 }
 
-fn upper_subr_0779() -> SubrSpec {
+fn upper_subr_0780() -> SubrSpec {
     SubrSpec::fixed0("clear-font-cache", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::clear-font-cache"))
 }
 
-fn upper_subr_0780() -> SubrSpec {
+fn upper_subr_0781() -> SubrSpec {
     SubrSpec::fixed2("font-shape-gstring", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-shape-gstring"), FixedMin2::Two)
 }
 
-fn upper_subr_0781() -> SubrSpec {
+fn upper_subr_0782() -> SubrSpec {
     SubrSpec::fixed2("font-variation-glyphs", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-variation-glyphs"), FixedMin2::Two)
 }
 
-fn upper_subr_0782() -> SubrSpec {
+fn upper_subr_0783() -> SubrSpec {
     SubrSpec::fixed2("internal-char-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::internal-char-font"), FixedMin2::One)
 }
 
-fn upper_subr_0783() -> SubrSpec {
+fn upper_subr_0784() -> SubrSpec {
     SubrSpec::fixed2("close-font", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::close-font"), FixedMin2::One)
 }
 
-fn upper_subr_0784() -> SubrSpec {
+fn upper_subr_0785() -> SubrSpec {
     SubrSpec::fixed1("query-font", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::query-font"), FixedMin1::One)
 }
 
-fn upper_subr_0785() -> SubrSpec {
+fn upper_subr_0786() -> SubrSpec {
     SubrSpec::fixed4("font-get-glyphs", |_ctx, _a0, _a1, _a2, _a3| s::absent_layer_panic("ABSENT-LAYER display::font-get-glyphs"), FixedMin4::Three)
 }
 
-fn upper_subr_0786() -> SubrSpec {
+fn upper_subr_0787() -> SubrSpec {
     SubrSpec::fixed3("font-has-char-p", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-has-char-p"), FixedMin3::Two)
 }
 
-fn upper_subr_0787() -> SubrSpec {
+fn upper_subr_0788() -> SubrSpec {
     SubrSpec::fixed2("font-match-p", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-match-p"), FixedMin2::Two)
 }
 
-fn upper_subr_0788() -> SubrSpec {
+fn upper_subr_0789() -> SubrSpec {
     SubrSpec::fixed3("font-at", |_ctx, _a0, _a1, _a2| s::absent_layer_panic("ABSENT-LAYER display::font-at"), FixedMin3::One)
 }
 
-fn upper_subr_0789() -> SubrSpec {
+fn upper_subr_0790() -> SubrSpec {
     SubrSpec::fixed2("font-info", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::font-info"), FixedMin2::One)
 }
 
-fn upper_subr_0790() -> SubrSpec {
+fn upper_subr_0791() -> SubrSpec {
     SubrSpec::variadic("neomacs--effect-set", |_ctx, _args| s::absent_layer_panic("ABSENT-LAYER display::neomacs--effect-set"), 1)
 }
 
-fn upper_subr_0791() -> SubrSpec {
+fn upper_subr_0792() -> SubrSpec {
     SubrSpec::fixed1("neomacs-effect-get", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-get"), FixedMin1::One)
 }
 
-fn upper_subr_0792() -> SubrSpec {
+fn upper_subr_0793() -> SubrSpec {
     SubrSpec::fixed1("neomacs--effects-apply", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs--effects-apply"), FixedMin1::One)
 }
 
-fn upper_subr_0793() -> SubrSpec {
+fn upper_subr_0794() -> SubrSpec {
     SubrSpec::fixed1("neomacs-effect-schema", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-schema"), FixedMin1::One)
 }
 
-fn upper_subr_0794() -> SubrSpec {
+fn upper_subr_0795() -> SubrSpec {
     SubrSpec::fixed1("neomacs-effect-names", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-names"), FixedMin1::Zero)
 }
 
-fn upper_subr_0795() -> SubrSpec {
+fn upper_subr_0796() -> SubrSpec {
     SubrSpec::fixed0("neomacs-set-modifier-policy", |_ctx| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-modifier-policy"))
 }
 
-fn upper_subr_0796() -> SubrSpec {
+fn upper_subr_0797() -> SubrSpec {
     SubrSpec::fixed1("neomacs-set-scroll-indicators", |_ctx, _a0| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-scroll-indicators"), FixedMin1::One)
 }
 
-fn upper_subr_0797() -> SubrSpec {
+fn upper_subr_0798() -> SubrSpec {
     SubrSpec::fixed2("neomacs-set-extra-spacing", |_ctx, _a0, _a1| s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-extra-spacing"), FixedMin2::Two)
 }
 
@@ -3682,566 +3687,568 @@ static UPPER_SUBRS: &[(&str, u16, Option<u16>, fn() -> SubrSpec)] = &[
     ("get-screen-color", 0, Some(1), upper_subr_0338),
     #[cfg(windows)]
     ("set-screen-color", 2, Some(3), upper_subr_0339),
-    ("read-char", 0, Some(3), upper_subr_0340),
-    ("minibuffer-innermost-command-loop-p", 0, Some(1), upper_subr_0341),
-    ("recursive-edit", 0, Some(0), upper_subr_0342),
-    ("read-event", 0, Some(3), upper_subr_0343),
-    ("expt", 2, Some(2), upper_subr_0344),
-    ("identity", 1, Some(1), upper_subr_0345),
-    ("propertize", 1, None, upper_subr_0346),
-    ("capitalize", 1, Some(1), upper_subr_0347),
-    ("internal-lisp-face-p", 1, Some(2), upper_subr_0348),
-    ("internal-make-lisp-face", 1, Some(2), upper_subr_0349),
-    ("internal-set-lisp-face-attribute", 3, Some(4), upper_subr_0350),
-    ("copy-syntax-table", 0, Some(1), upper_subr_0351),
-    ("standard-syntax-table", 0, Some(0), upper_subr_0352),
-    ("current-time", 0, Some(0), upper_subr_0353),
-    ("float-time", 0, Some(1), upper_subr_0354),
-    ("file-name-directory", 1, Some(1), upper_subr_0355),
-    ("file-name-nondirectory", 1, Some(1), upper_subr_0356),
-    ("file-name-as-directory", 1, Some(1), upper_subr_0357),
-    ("directory-file-name", 1, Some(1), upper_subr_0358),
-    ("file-name-concat", 1, None, upper_subr_0359),
-    ("file-name-absolute-p", 1, Some(1), upper_subr_0360),
-    ("directory-name-p", 1, Some(1), upper_subr_0361),
-    ("substitute-in-file-name", 1, Some(1), upper_subr_0362),
-    ("set-file-acl", 2, Some(2), upper_subr_0363),
-    ("set-file-selinux-context", 2, Some(2), upper_subr_0364),
-    ("visited-file-modtime", 0, Some(0), upper_subr_0365),
-    ("make-temp-name", 1, Some(1), upper_subr_0366),
-    ("next-read-file-uses-dialog-p", 0, Some(0), upper_subr_0367),
-    ("unhandled-file-name-directory", 1, Some(1), upper_subr_0368),
-    ("set-binary-mode", 2, Some(2), upper_subr_0369),
-    ("group-gid", 0, Some(0), upper_subr_0370),
-    ("group-real-gid", 0, Some(0), upper_subr_0371),
-    ("set-frame-size-and-position-pixelwise", 5, Some(6), upper_subr_0372),
-    ("mouse-position-in-root-frame", 0, Some(0), upper_subr_0373),
-    ("x-load-color-file", 1, Some(1), upper_subr_0374),
-    ("display--update-for-mouse-movement", 3, Some(3), upper_subr_0375),
-    ("do-auto-save", 0, Some(2), upper_subr_0376),
-    ("describe-buffer-bindings", 1, Some(3), upper_subr_0377),
-    ("face-attributes-as-vector", 1, Some(1), upper_subr_0378),
+    #[cfg(windows)]
+    ("set-message-beep", 1, Some(1), upper_subr_0340),
+    ("read-char", 0, Some(3), upper_subr_0341),
+    ("minibuffer-innermost-command-loop-p", 0, Some(1), upper_subr_0342),
+    ("recursive-edit", 0, Some(0), upper_subr_0343),
+    ("read-event", 0, Some(3), upper_subr_0344),
+    ("expt", 2, Some(2), upper_subr_0345),
+    ("identity", 1, Some(1), upper_subr_0346),
+    ("propertize", 1, None, upper_subr_0347),
+    ("capitalize", 1, Some(1), upper_subr_0348),
+    ("internal-lisp-face-p", 1, Some(2), upper_subr_0349),
+    ("internal-make-lisp-face", 1, Some(2), upper_subr_0350),
+    ("internal-set-lisp-face-attribute", 3, Some(4), upper_subr_0351),
+    ("copy-syntax-table", 0, Some(1), upper_subr_0352),
+    ("standard-syntax-table", 0, Some(0), upper_subr_0353),
+    ("current-time", 0, Some(0), upper_subr_0354),
+    ("float-time", 0, Some(1), upper_subr_0355),
+    ("file-name-directory", 1, Some(1), upper_subr_0356),
+    ("file-name-nondirectory", 1, Some(1), upper_subr_0357),
+    ("file-name-as-directory", 1, Some(1), upper_subr_0358),
+    ("directory-file-name", 1, Some(1), upper_subr_0359),
+    ("file-name-concat", 1, None, upper_subr_0360),
+    ("file-name-absolute-p", 1, Some(1), upper_subr_0361),
+    ("directory-name-p", 1, Some(1), upper_subr_0362),
+    ("substitute-in-file-name", 1, Some(1), upper_subr_0363),
+    ("set-file-acl", 2, Some(2), upper_subr_0364),
+    ("set-file-selinux-context", 2, Some(2), upper_subr_0365),
+    ("visited-file-modtime", 0, Some(0), upper_subr_0366),
+    ("make-temp-name", 1, Some(1), upper_subr_0367),
+    ("next-read-file-uses-dialog-p", 0, Some(0), upper_subr_0368),
+    ("unhandled-file-name-directory", 1, Some(1), upper_subr_0369),
+    ("set-binary-mode", 2, Some(2), upper_subr_0370),
+    ("group-gid", 0, Some(0), upper_subr_0371),
+    ("group-real-gid", 0, Some(0), upper_subr_0372),
+    ("set-frame-size-and-position-pixelwise", 5, Some(6), upper_subr_0373),
+    ("mouse-position-in-root-frame", 0, Some(0), upper_subr_0374),
+    ("x-load-color-file", 1, Some(1), upper_subr_0375),
+    ("display--update-for-mouse-movement", 3, Some(3), upper_subr_0376),
+    ("do-auto-save", 0, Some(2), upper_subr_0377),
+    ("describe-buffer-bindings", 1, Some(3), upper_subr_0378),
+    ("face-attributes-as-vector", 1, Some(1), upper_subr_0379),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("font-get-system-font", 0, Some(0), upper_subr_0379),
+    ("font-get-system-font", 0, Some(0), upper_subr_0380),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("font-get-system-normal-font", 0, Some(0), upper_subr_0380),
-    ("fontset-font", 2, Some(3), upper_subr_0381),
-    ("frame--set-was-invisible", 2, Some(2), upper_subr_0382),
-    ("frame-after-make-frame", 2, Some(2), upper_subr_0383),
-    ("frame-ancestor-p", 2, Some(2), upper_subr_0384),
-    ("frame-bottom-divider-width", 0, Some(1), upper_subr_0385),
-    ("frame-child-frame-border-width", 0, Some(1), upper_subr_0386),
-    ("frame-focus", 0, Some(1), upper_subr_0387),
-    ("frame-font-cache", 0, Some(1), upper_subr_0388),
-    ("frame-internal-border-width", 0, Some(1), upper_subr_0389),
-    ("frame-or-buffer-changed-p", 0, Some(1), upper_subr_0390),
-    ("frame-parent", 0, Some(1), upper_subr_0391),
-    ("frame-right-divider-width", 0, Some(1), upper_subr_0392),
-    ("frame-scale-factor", 0, Some(1), upper_subr_0393),
-    ("frame-scroll-bar-height", 0, Some(1), upper_subr_0394),
-    ("frame-scroll-bar-width", 0, Some(1), upper_subr_0395),
-    ("frame-window-state-change", 0, Some(1), upper_subr_0396),
-    ("fringe-bitmaps-at-pos", 0, Some(2), upper_subr_0397),
-    ("gnutls-available-p", 0, Some(0), upper_subr_0398),
-    ("gnutls-asynchronous-parameters", 2, Some(2), upper_subr_0399),
-    ("gnutls-bye", 2, Some(2), upper_subr_0400),
-    ("gnutls-ciphers", 0, Some(0), upper_subr_0401),
-    ("gnutls-deinit", 1, Some(1), upper_subr_0402),
-    ("gnutls-digests", 0, Some(0), upper_subr_0403),
-    ("gnutls-error-fatalp", 1, Some(1), upper_subr_0404),
-    ("gnutls-error-string", 1, Some(1), upper_subr_0405),
-    ("gnutls-errorp", 1, Some(1), upper_subr_0406),
-    ("gnutls-format-certificate", 1, Some(1), upper_subr_0407),
-    ("gnutls-get-initstage", 1, Some(1), upper_subr_0408),
-    ("gnutls-hash-digest", 2, Some(2), upper_subr_0409),
-    ("gnutls-hash-mac", 3, Some(3), upper_subr_0410),
-    ("gnutls-macs", 0, Some(0), upper_subr_0411),
-    ("gnutls-peer-status", 1, Some(1), upper_subr_0412),
-    ("gnutls-peer-status-warning-describe", 1, Some(1), upper_subr_0413),
-    ("gnutls-symmetric-decrypt", 4, Some(5), upper_subr_0414),
-    ("gnutls-symmetric-encrypt", 4, Some(5), upper_subr_0415),
-    ("handle-switch-frame", 1, Some(1), upper_subr_0416),
-    ("help--describe-vector", 7, Some(7), upper_subr_0417),
-    ("init-image-library", 1, Some(1), upper_subr_0418),
-    ("internal-set-lisp-face-attribute-from-resource", 3, Some(4), upper_subr_0419),
-    ("dump-emacs-portable", 1, Some(2), upper_subr_0420),
-    ("keymap--get-keyelt", 2, Some(2), upper_subr_0421),
-    ("lower-frame", 0, Some(1), upper_subr_0422),
-    ("make-byte-code", 4, None, upper_subr_0423),
-    ("make-closure", 1, None, upper_subr_0424),
-    ("make-temp-file-internal", 4, Some(4), upper_subr_0425),
-    ("make-frame-invisible", 0, Some(2), upper_subr_0426),
-    ("menu-bar-menu-at-x-y", 2, Some(3), upper_subr_0427),
-    ("module-load", 1, Some(1), upper_subr_0428),
-    ("obarray-make", 0, Some(1), upper_subr_0429),
-    ("open-dribble-file", 1, Some(1), upper_subr_0430),
-    ("play-sound-internal", 1, Some(1), upper_subr_0431),
-    ("query-fontset", 1, Some(2), upper_subr_0432),
-    ("read-positioning-symbols", 0, Some(1), upper_subr_0433),
-    ("neomacs--frame-snapshot", 0, Some(2), upper_subr_0434),
-    ("neomacs--write-frame-snapshot", 1, Some(3), upper_subr_0435),
-    ("neomacs--debug-lose-device", 0, Some(0), upper_subr_0436),
-    ("record", 1, None, upper_subr_0437),
-    ("reconsider-frame-fonts", 1, Some(1), upper_subr_0438),
-    ("redirect-debugging-output", 1, Some(2), upper_subr_0439),
-    ("redirect-frame-focus", 1, Some(2), upper_subr_0440),
-    ("resize-mini-window-internal", 1, Some(1), upper_subr_0441),
-    ("set-frame-window-state-change", 0, Some(2), upper_subr_0442),
-    ("set-mouse-pixel-position", 3, Some(3), upper_subr_0443),
-    ("set-mouse-position", 3, Some(3), upper_subr_0444),
-    ("set-window-new-normal", 1, Some(2), upper_subr_0445),
-    ("set-window-new-pixel", 2, Some(3), upper_subr_0446),
-    ("set-window-new-total", 2, Some(3), upper_subr_0447),
-    ("tool-bar-pixel-width", 0, Some(1), upper_subr_0448),
-    ("tty-display-pixel-height", 0, Some(1), upper_subr_0449),
-    ("tty-display-pixel-width", 0, Some(1), upper_subr_0450),
-    ("tty-frame-at", 2, Some(2), upper_subr_0451),
-    ("tty-frame-edges", 0, Some(2), upper_subr_0452),
-    ("tty-frame-geometry", 0, Some(1), upper_subr_0453),
-    ("tty-frame-list-z-order", 0, Some(1), upper_subr_0454),
-    ("unicode-property-table-internal", 1, Some(1), upper_subr_0455),
-    ("xw-color-defined-p", 1, Some(2), upper_subr_0456),
-    ("xw-color-values", 1, Some(2), upper_subr_0457),
-    ("xw-display-color-p", 0, Some(1), upper_subr_0458),
-    ("lock-buffer", 0, Some(1), upper_subr_0459),
-    ("lock-file", 1, Some(1), upper_subr_0460),
-    ("unlock-buffer", 0, Some(0), upper_subr_0461),
-    ("unlock-file", 1, Some(1), upper_subr_0462),
-    ("window-bottom-divider-width", 0, Some(1), upper_subr_0463),
-    ("window-lines-pixel-dimensions", 0, Some(6), upper_subr_0464),
-    ("window-new-normal", 0, Some(1), upper_subr_0465),
-    ("window-new-pixel", 0, Some(1), upper_subr_0466),
-    ("window-new-total", 0, Some(1), upper_subr_0467),
-    ("window-old-body-pixel-height", 0, Some(1), upper_subr_0468),
-    ("window-old-body-pixel-width", 0, Some(1), upper_subr_0469),
-    ("window-old-pixel-height", 0, Some(1), upper_subr_0470),
-    ("window-old-pixel-width", 0, Some(1), upper_subr_0471),
-    ("window-right-divider-width", 0, Some(1), upper_subr_0472),
-    ("window-scroll-bar-height", 0, Some(1), upper_subr_0473),
-    ("window-scroll-bar-width", 0, Some(1), upper_subr_0474),
-    ("neomacs-frame-edges", 0, Some(2), upper_subr_0475),
-    ("neomacs-display-monitor-attributes-list", 0, None, upper_subr_0476),
-    ("window-discard-buffer-from-window", 2, Some(3), upper_subr_0477),
-    ("window-cursor-info", 0, Some(1), upper_subr_0478),
-    ("combine-windows", 2, Some(2), upper_subr_0479),
-    ("uncombine-window", 1, Some(1), upper_subr_0480),
-    ("remember-mouse-glyph", 3, Some(3), upper_subr_0481),
-    ("ntake", 2, Some(2), upper_subr_0482),
-    ("default-file-modes", 0, Some(0), upper_subr_0483),
-    ("set-default-file-modes", 1, Some(1), upper_subr_0484),
-    ("window-configuration-p", 1, Some(1), upper_subr_0485),
-    ("window-configuration-frame", 1, Some(1), upper_subr_0486),
-    ("window-configuration-equal-p", 2, Some(2), upper_subr_0487),
-    ("set-input-meta-mode", 1, Some(2), upper_subr_0488),
-    ("set-output-flow-control", 1, Some(2), upper_subr_0489),
-    ("set-quit-char", 1, Some(1), upper_subr_0490),
-    ("top-level", 0, Some(0), upper_subr_0491),
-    ("window-text-pixel-size", 0, Some(7), upper_subr_0492),
-    ("pos-visible-in-window-p", 0, Some(3), upper_subr_0493),
-    ("frame--face-hash-table", 0, Some(1), upper_subr_0494),
-    ("delete-directory-internal", 1, Some(1), upper_subr_0495),
+    ("font-get-system-normal-font", 0, Some(0), upper_subr_0381),
+    ("fontset-font", 2, Some(3), upper_subr_0382),
+    ("frame--set-was-invisible", 2, Some(2), upper_subr_0383),
+    ("frame-after-make-frame", 2, Some(2), upper_subr_0384),
+    ("frame-ancestor-p", 2, Some(2), upper_subr_0385),
+    ("frame-bottom-divider-width", 0, Some(1), upper_subr_0386),
+    ("frame-child-frame-border-width", 0, Some(1), upper_subr_0387),
+    ("frame-focus", 0, Some(1), upper_subr_0388),
+    ("frame-font-cache", 0, Some(1), upper_subr_0389),
+    ("frame-internal-border-width", 0, Some(1), upper_subr_0390),
+    ("frame-or-buffer-changed-p", 0, Some(1), upper_subr_0391),
+    ("frame-parent", 0, Some(1), upper_subr_0392),
+    ("frame-right-divider-width", 0, Some(1), upper_subr_0393),
+    ("frame-scale-factor", 0, Some(1), upper_subr_0394),
+    ("frame-scroll-bar-height", 0, Some(1), upper_subr_0395),
+    ("frame-scroll-bar-width", 0, Some(1), upper_subr_0396),
+    ("frame-window-state-change", 0, Some(1), upper_subr_0397),
+    ("fringe-bitmaps-at-pos", 0, Some(2), upper_subr_0398),
+    ("gnutls-available-p", 0, Some(0), upper_subr_0399),
+    ("gnutls-asynchronous-parameters", 2, Some(2), upper_subr_0400),
+    ("gnutls-bye", 2, Some(2), upper_subr_0401),
+    ("gnutls-ciphers", 0, Some(0), upper_subr_0402),
+    ("gnutls-deinit", 1, Some(1), upper_subr_0403),
+    ("gnutls-digests", 0, Some(0), upper_subr_0404),
+    ("gnutls-error-fatalp", 1, Some(1), upper_subr_0405),
+    ("gnutls-error-string", 1, Some(1), upper_subr_0406),
+    ("gnutls-errorp", 1, Some(1), upper_subr_0407),
+    ("gnutls-format-certificate", 1, Some(1), upper_subr_0408),
+    ("gnutls-get-initstage", 1, Some(1), upper_subr_0409),
+    ("gnutls-hash-digest", 2, Some(2), upper_subr_0410),
+    ("gnutls-hash-mac", 3, Some(3), upper_subr_0411),
+    ("gnutls-macs", 0, Some(0), upper_subr_0412),
+    ("gnutls-peer-status", 1, Some(1), upper_subr_0413),
+    ("gnutls-peer-status-warning-describe", 1, Some(1), upper_subr_0414),
+    ("gnutls-symmetric-decrypt", 4, Some(5), upper_subr_0415),
+    ("gnutls-symmetric-encrypt", 4, Some(5), upper_subr_0416),
+    ("handle-switch-frame", 1, Some(1), upper_subr_0417),
+    ("help--describe-vector", 7, Some(7), upper_subr_0418),
+    ("init-image-library", 1, Some(1), upper_subr_0419),
+    ("internal-set-lisp-face-attribute-from-resource", 3, Some(4), upper_subr_0420),
+    ("dump-emacs-portable", 1, Some(2), upper_subr_0421),
+    ("keymap--get-keyelt", 2, Some(2), upper_subr_0422),
+    ("lower-frame", 0, Some(1), upper_subr_0423),
+    ("make-byte-code", 4, None, upper_subr_0424),
+    ("make-closure", 1, None, upper_subr_0425),
+    ("make-temp-file-internal", 4, Some(4), upper_subr_0426),
+    ("make-frame-invisible", 0, Some(2), upper_subr_0427),
+    ("menu-bar-menu-at-x-y", 2, Some(3), upper_subr_0428),
+    ("module-load", 1, Some(1), upper_subr_0429),
+    ("obarray-make", 0, Some(1), upper_subr_0430),
+    ("open-dribble-file", 1, Some(1), upper_subr_0431),
+    ("play-sound-internal", 1, Some(1), upper_subr_0432),
+    ("query-fontset", 1, Some(2), upper_subr_0433),
+    ("read-positioning-symbols", 0, Some(1), upper_subr_0434),
+    ("neomacs--frame-snapshot", 0, Some(2), upper_subr_0435),
+    ("neomacs--write-frame-snapshot", 1, Some(3), upper_subr_0436),
+    ("neomacs--debug-lose-device", 0, Some(0), upper_subr_0437),
+    ("record", 1, None, upper_subr_0438),
+    ("reconsider-frame-fonts", 1, Some(1), upper_subr_0439),
+    ("redirect-debugging-output", 1, Some(2), upper_subr_0440),
+    ("redirect-frame-focus", 1, Some(2), upper_subr_0441),
+    ("resize-mini-window-internal", 1, Some(1), upper_subr_0442),
+    ("set-frame-window-state-change", 0, Some(2), upper_subr_0443),
+    ("set-mouse-pixel-position", 3, Some(3), upper_subr_0444),
+    ("set-mouse-position", 3, Some(3), upper_subr_0445),
+    ("set-window-new-normal", 1, Some(2), upper_subr_0446),
+    ("set-window-new-pixel", 2, Some(3), upper_subr_0447),
+    ("set-window-new-total", 2, Some(3), upper_subr_0448),
+    ("tool-bar-pixel-width", 0, Some(1), upper_subr_0449),
+    ("tty-display-pixel-height", 0, Some(1), upper_subr_0450),
+    ("tty-display-pixel-width", 0, Some(1), upper_subr_0451),
+    ("tty-frame-at", 2, Some(2), upper_subr_0452),
+    ("tty-frame-edges", 0, Some(2), upper_subr_0453),
+    ("tty-frame-geometry", 0, Some(1), upper_subr_0454),
+    ("tty-frame-list-z-order", 0, Some(1), upper_subr_0455),
+    ("unicode-property-table-internal", 1, Some(1), upper_subr_0456),
+    ("xw-color-defined-p", 1, Some(2), upper_subr_0457),
+    ("xw-color-values", 1, Some(2), upper_subr_0458),
+    ("xw-display-color-p", 0, Some(1), upper_subr_0459),
+    ("lock-buffer", 0, Some(1), upper_subr_0460),
+    ("lock-file", 1, Some(1), upper_subr_0461),
+    ("unlock-buffer", 0, Some(0), upper_subr_0462),
+    ("unlock-file", 1, Some(1), upper_subr_0463),
+    ("window-bottom-divider-width", 0, Some(1), upper_subr_0464),
+    ("window-lines-pixel-dimensions", 0, Some(6), upper_subr_0465),
+    ("window-new-normal", 0, Some(1), upper_subr_0466),
+    ("window-new-pixel", 0, Some(1), upper_subr_0467),
+    ("window-new-total", 0, Some(1), upper_subr_0468),
+    ("window-old-body-pixel-height", 0, Some(1), upper_subr_0469),
+    ("window-old-body-pixel-width", 0, Some(1), upper_subr_0470),
+    ("window-old-pixel-height", 0, Some(1), upper_subr_0471),
+    ("window-old-pixel-width", 0, Some(1), upper_subr_0472),
+    ("window-right-divider-width", 0, Some(1), upper_subr_0473),
+    ("window-scroll-bar-height", 0, Some(1), upper_subr_0474),
+    ("window-scroll-bar-width", 0, Some(1), upper_subr_0475),
+    ("neomacs-frame-edges", 0, Some(2), upper_subr_0476),
+    ("neomacs-display-monitor-attributes-list", 0, None, upper_subr_0477),
+    ("window-discard-buffer-from-window", 2, Some(3), upper_subr_0478),
+    ("window-cursor-info", 0, Some(1), upper_subr_0479),
+    ("combine-windows", 2, Some(2), upper_subr_0480),
+    ("uncombine-window", 1, Some(1), upper_subr_0481),
+    ("remember-mouse-glyph", 3, Some(3), upper_subr_0482),
+    ("ntake", 2, Some(2), upper_subr_0483),
+    ("default-file-modes", 0, Some(0), upper_subr_0484),
+    ("set-default-file-modes", 1, Some(1), upper_subr_0485),
+    ("window-configuration-p", 1, Some(1), upper_subr_0486),
+    ("window-configuration-frame", 1, Some(1), upper_subr_0487),
+    ("window-configuration-equal-p", 2, Some(2), upper_subr_0488),
+    ("set-input-meta-mode", 1, Some(2), upper_subr_0489),
+    ("set-output-flow-control", 1, Some(2), upper_subr_0490),
+    ("set-quit-char", 1, Some(1), upper_subr_0491),
+    ("top-level", 0, Some(0), upper_subr_0492),
+    ("window-text-pixel-size", 0, Some(7), upper_subr_0493),
+    ("pos-visible-in-window-p", 0, Some(3), upper_subr_0494),
+    ("frame--face-hash-table", 0, Some(1), upper_subr_0495),
+    ("delete-directory-internal", 1, Some(1), upper_subr_0496),
     #[cfg(target_os = "macos")]
-    ("system-move-file-to-trash", 1, Some(1), upper_subr_0496),
+    ("system-move-file-to-trash", 1, Some(1), upper_subr_0497),
     #[cfg(target_os = "macos")]
-    ("ns-block-system-sleep", 2, Some(2), upper_subr_0497),
+    ("ns-block-system-sleep", 2, Some(2), upper_subr_0498),
     #[cfg(target_os = "macos")]
-    ("ns-unblock-system-sleep", 1, Some(1), upper_subr_0498),
-    ("make-directory-internal", 1, Some(1), upper_subr_0499),
-    ("directory-files-and-attributes", 1, Some(6), upper_subr_0500),
-    ("find-file-name-handler", 2, Some(2), upper_subr_0501),
-    ("file-name-all-completions", 2, Some(2), upper_subr_0502),
-    ("file-accessible-directory-p", 1, Some(1), upper_subr_0503),
-    ("file-name-case-insensitive-p", 1, Some(1), upper_subr_0504),
-    ("file-newer-than-file-p", 2, Some(2), upper_subr_0505),
-    ("verify-visited-file-modtime", 0, Some(1), upper_subr_0506),
-    ("internal-default-interrupt-process", 0, Some(2), upper_subr_0507),
-    ("internal-default-process-filter", 2, Some(2), upper_subr_0508),
-    ("internal-default-process-sentinel", 2, Some(2), upper_subr_0509),
-    ("internal-default-signal-process", 2, Some(3), upper_subr_0510),
-    ("network-lookup-address-info", 1, Some(3), upper_subr_0511),
-    ("set-network-process-option", 3, Some(4), upper_subr_0512),
-    ("process-query-on-exit-flag", 1, Some(1), upper_subr_0513),
-    ("set-process-query-on-exit-flag", 2, Some(2), upper_subr_0514),
-    ("process-inherit-coding-system-flag", 1, Some(1), upper_subr_0515),
-    ("set-process-coding-system", 1, Some(3), upper_subr_0516),
-    ("set-process-datagram-address", 2, Some(2), upper_subr_0517),
-    ("active-minibuffer-window", 0, Some(0), upper_subr_0518),
-    ("minibuffer-selected-window", 0, Some(0), upper_subr_0519),
-    ("window-mode-line-height", 0, Some(1), upper_subr_0520),
-    ("window-header-line-height", 0, Some(1), upper_subr_0521),
-    ("window-tab-line-height", 0, Some(1), upper_subr_0522),
-    ("set-window-display-table", 2, Some(2), upper_subr_0523),
-    ("set-window-cursor-type", 2, Some(2), upper_subr_0524),
-    ("set-window-scroll-bars", 1, Some(6), upper_subr_0525),
-    ("set-window-next-buffers", 2, Some(2), upper_subr_0526),
-    ("set-window-prev-buffers", 2, Some(2), upper_subr_0527),
-    ("set-window-dedicated-p", 2, Some(2), upper_subr_0528),
-    ("delete-window-internal", 1, Some(1), upper_subr_0529),
-    ("delete-other-windows-internal", 0, Some(2), upper_subr_0530),
-    ("window-combination-limit", 1, Some(1), upper_subr_0531),
-    ("set-window-combination-limit", 2, Some(2), upper_subr_0532),
-    ("window-resize-apply-total", 0, Some(2), upper_subr_0533),
-    ("other-window-for-scrolling", 0, Some(0), upper_subr_0534),
-    ("modify-frame-parameters", 2, Some(2), upper_subr_0535),
-    ("frame-selected-window", 0, Some(1), upper_subr_0536),
-    ("frame-old-selected-window", 0, Some(1), upper_subr_0537),
-    ("set-frame-selected-window", 2, Some(3), upper_subr_0538),
-    ("x-display-pixel-width", 0, Some(1), upper_subr_0539),
-    ("x-display-pixel-height", 0, Some(1), upper_subr_0540),
-    ("x-server-max-request-size", 0, Some(1), upper_subr_0541),
-    ("x-display-grayscale-p", 0, Some(1), upper_subr_0542),
-    ("x-display-backing-store", 0, Some(1), upper_subr_0543),
-    ("x-display-color-cells", 0, Some(1), upper_subr_0544),
-    ("x-display-save-under", 0, Some(1), upper_subr_0545),
+    ("ns-unblock-system-sleep", 1, Some(1), upper_subr_0499),
+    ("make-directory-internal", 1, Some(1), upper_subr_0500),
+    ("directory-files-and-attributes", 1, Some(6), upper_subr_0501),
+    ("find-file-name-handler", 2, Some(2), upper_subr_0502),
+    ("file-name-all-completions", 2, Some(2), upper_subr_0503),
+    ("file-accessible-directory-p", 1, Some(1), upper_subr_0504),
+    ("file-name-case-insensitive-p", 1, Some(1), upper_subr_0505),
+    ("file-newer-than-file-p", 2, Some(2), upper_subr_0506),
+    ("verify-visited-file-modtime", 0, Some(1), upper_subr_0507),
+    ("internal-default-interrupt-process", 0, Some(2), upper_subr_0508),
+    ("internal-default-process-filter", 2, Some(2), upper_subr_0509),
+    ("internal-default-process-sentinel", 2, Some(2), upper_subr_0510),
+    ("internal-default-signal-process", 2, Some(3), upper_subr_0511),
+    ("network-lookup-address-info", 1, Some(3), upper_subr_0512),
+    ("set-network-process-option", 3, Some(4), upper_subr_0513),
+    ("process-query-on-exit-flag", 1, Some(1), upper_subr_0514),
+    ("set-process-query-on-exit-flag", 2, Some(2), upper_subr_0515),
+    ("process-inherit-coding-system-flag", 1, Some(1), upper_subr_0516),
+    ("set-process-coding-system", 1, Some(3), upper_subr_0517),
+    ("set-process-datagram-address", 2, Some(2), upper_subr_0518),
+    ("active-minibuffer-window", 0, Some(0), upper_subr_0519),
+    ("minibuffer-selected-window", 0, Some(0), upper_subr_0520),
+    ("window-mode-line-height", 0, Some(1), upper_subr_0521),
+    ("window-header-line-height", 0, Some(1), upper_subr_0522),
+    ("window-tab-line-height", 0, Some(1), upper_subr_0523),
+    ("set-window-display-table", 2, Some(2), upper_subr_0524),
+    ("set-window-cursor-type", 2, Some(2), upper_subr_0525),
+    ("set-window-scroll-bars", 1, Some(6), upper_subr_0526),
+    ("set-window-next-buffers", 2, Some(2), upper_subr_0527),
+    ("set-window-prev-buffers", 2, Some(2), upper_subr_0528),
+    ("set-window-dedicated-p", 2, Some(2), upper_subr_0529),
+    ("delete-window-internal", 1, Some(1), upper_subr_0530),
+    ("delete-other-windows-internal", 0, Some(2), upper_subr_0531),
+    ("window-combination-limit", 1, Some(1), upper_subr_0532),
+    ("set-window-combination-limit", 2, Some(2), upper_subr_0533),
+    ("window-resize-apply-total", 0, Some(2), upper_subr_0534),
+    ("other-window-for-scrolling", 0, Some(0), upper_subr_0535),
+    ("modify-frame-parameters", 2, Some(2), upper_subr_0536),
+    ("frame-selected-window", 0, Some(1), upper_subr_0537),
+    ("frame-old-selected-window", 0, Some(1), upper_subr_0538),
+    ("set-frame-selected-window", 2, Some(3), upper_subr_0539),
+    ("x-display-pixel-width", 0, Some(1), upper_subr_0540),
+    ("x-display-pixel-height", 0, Some(1), upper_subr_0541),
+    ("x-server-max-request-size", 0, Some(1), upper_subr_0542),
+    ("x-display-grayscale-p", 0, Some(1), upper_subr_0543),
+    ("x-display-backing-store", 0, Some(1), upper_subr_0544),
+    ("x-display-color-cells", 0, Some(1), upper_subr_0545),
+    ("x-display-save-under", 0, Some(1), upper_subr_0546),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-display-set-last-user-time", 1, Some(2), upper_subr_0546),
-    ("x-display-visual-class", 0, Some(1), upper_subr_0547),
-    ("minor-mode-key-binding", 1, Some(2), upper_subr_0548),
-    ("this-command-keys-vector", 0, Some(0), upper_subr_0549),
-    ("this-single-command-keys", 0, Some(0), upper_subr_0550),
-    ("this-single-command-raw-keys", 0, Some(0), upper_subr_0551),
-    ("clear-this-command-keys", 0, Some(1), upper_subr_0552),
-    ("waiting-for-user-input-p", 0, Some(0), upper_subr_0553),
-    ("minibuffer-prompt", 0, Some(0), upper_subr_0554),
-    ("minibuffer-prompt-end", 0, Some(0), upper_subr_0555),
-    ("innermost-minibuffer-p", 0, Some(1), upper_subr_0556),
-    ("abort-minibuffers", 0, Some(0), upper_subr_0557),
-    ("upcase-initials-region", 2, Some(3), upper_subr_0558),
-    ("subrp", 1, Some(1), upper_subr_0559),
-    ("*", 0, None, upper_subr_0560),
-    ("/", 1, None, upper_subr_0561),
-    ("logand", 0, None, upper_subr_0562),
-    ("ash", 2, Some(2), upper_subr_0563),
-    ("bufferp", 1, Some(1), upper_subr_0564),
-    ("reverse", 1, Some(1), upper_subr_0565),
-    ("make-list", 2, Some(2), upper_subr_0566),
-    ("substring", 1, Some(3), upper_subr_0567),
-    ("concat", 0, None, upper_subr_0568),
-    ("unibyte-string", 0, None, upper_subr_0569),
-    ("number-to-string", 1, Some(1), upper_subr_0570),
-    ("string-to-multibyte", 1, Some(1), upper_subr_0571),
-    ("string-to-unibyte", 1, Some(1), upper_subr_0572),
-    ("hash-table-count", 1, Some(1), upper_subr_0573),
-    ("float", 1, Some(1), upper_subr_0574),
-    ("file-attributes-lessp", 2, Some(2), upper_subr_0575),
-    ("system-users", 0, Some(0), upper_subr_0576),
-    ("system-groups", 0, Some(0), upper_subr_0577),
-    ("user-uid", 0, Some(0), upper_subr_0578),
-    ("user-real-uid", 0, Some(0), upper_subr_0579),
-    ("time-add", 2, Some(2), upper_subr_0580),
-    ("time-subtract", 2, Some(2), upper_subr_0581),
-    ("time-less-p", 2, Some(2), upper_subr_0582),
-    ("time-equal-p", 2, Some(2), upper_subr_0583),
-    ("current-time-string", 0, Some(2), upper_subr_0584),
-    ("current-time-zone", 0, Some(2), upper_subr_0585),
-    ("encode-time", 1, None, upper_subr_0586),
-    ("decode-time", 0, Some(3), upper_subr_0587),
-    ("time-convert", 1, Some(2), upper_subr_0588),
-    ("set-time-zone-rule", 1, Some(1), upper_subr_0589),
-    ("format-time-string", 1, Some(3), upper_subr_0590),
-    ("upcase-initials", 1, Some(1), upper_subr_0591),
-    ("internal-lisp-face-attribute-values", 1, Some(1), upper_subr_0592),
-    ("internal-lisp-face-equal-p", 2, Some(3), upper_subr_0593),
-    ("internal-lisp-face-empty-p", 1, Some(2), upper_subr_0594),
-    ("face-attribute-relative-p", 2, Some(2), upper_subr_0595),
-    ("merge-face-attribute", 3, Some(3), upper_subr_0596),
-    ("color-gray-p", 1, Some(2), upper_subr_0597),
-    ("color-supported-p", 1, Some(3), upper_subr_0598),
-    ("color-distance", 2, Some(4), upper_subr_0599),
-    ("color-values-from-color-spec", 1, Some(1), upper_subr_0600),
-    ("internal-face-x-get-resource", 2, Some(3), upper_subr_0601),
-    ("internal-set-font-selection-order", 1, Some(1), upper_subr_0602),
-    ("internal-set-alternative-font-family-alist", 1, Some(1), upper_subr_0603),
-    ("internal-set-alternative-font-registry-alist", 1, Some(1), upper_subr_0604),
-    ("internal-copy-lisp-face", 4, Some(4), upper_subr_0605),
-    ("internal-get-lisp-face-attribute", 2, Some(3), upper_subr_0606),
-    ("internal-merge-in-global-face", 2, Some(2), upper_subr_0607),
-    ("set-char-table-range", 3, Some(3), upper_subr_0608),
-    ("char-table-subtype", 1, Some(1), upper_subr_0609),
-    ("make-char-table", 1, Some(2), upper_subr_0610),
-    ("yes-or-no-p", 1, Some(1), upper_subr_0611),
-    ("redraw-display", 0, Some(0), upper_subr_0612),
-    ("open-termscript", 1, Some(1), upper_subr_0613),
-    ("ding", 0, Some(1), upper_subr_0614),
-    ("frame--z-order-lessp", 2, Some(2), upper_subr_0615),
-    ("force-window-update", 0, Some(1), upper_subr_0616),
+    ("x-display-set-last-user-time", 1, Some(2), upper_subr_0547),
+    ("x-display-visual-class", 0, Some(1), upper_subr_0548),
+    ("minor-mode-key-binding", 1, Some(2), upper_subr_0549),
+    ("this-command-keys-vector", 0, Some(0), upper_subr_0550),
+    ("this-single-command-keys", 0, Some(0), upper_subr_0551),
+    ("this-single-command-raw-keys", 0, Some(0), upper_subr_0552),
+    ("clear-this-command-keys", 0, Some(1), upper_subr_0553),
+    ("waiting-for-user-input-p", 0, Some(0), upper_subr_0554),
+    ("minibuffer-prompt", 0, Some(0), upper_subr_0555),
+    ("minibuffer-prompt-end", 0, Some(0), upper_subr_0556),
+    ("innermost-minibuffer-p", 0, Some(1), upper_subr_0557),
+    ("abort-minibuffers", 0, Some(0), upper_subr_0558),
+    ("upcase-initials-region", 2, Some(3), upper_subr_0559),
+    ("subrp", 1, Some(1), upper_subr_0560),
+    ("*", 0, None, upper_subr_0561),
+    ("/", 1, None, upper_subr_0562),
+    ("logand", 0, None, upper_subr_0563),
+    ("ash", 2, Some(2), upper_subr_0564),
+    ("bufferp", 1, Some(1), upper_subr_0565),
+    ("reverse", 1, Some(1), upper_subr_0566),
+    ("make-list", 2, Some(2), upper_subr_0567),
+    ("substring", 1, Some(3), upper_subr_0568),
+    ("concat", 0, None, upper_subr_0569),
+    ("unibyte-string", 0, None, upper_subr_0570),
+    ("number-to-string", 1, Some(1), upper_subr_0571),
+    ("string-to-multibyte", 1, Some(1), upper_subr_0572),
+    ("string-to-unibyte", 1, Some(1), upper_subr_0573),
+    ("hash-table-count", 1, Some(1), upper_subr_0574),
+    ("float", 1, Some(1), upper_subr_0575),
+    ("file-attributes-lessp", 2, Some(2), upper_subr_0576),
+    ("system-users", 0, Some(0), upper_subr_0577),
+    ("system-groups", 0, Some(0), upper_subr_0578),
+    ("user-uid", 0, Some(0), upper_subr_0579),
+    ("user-real-uid", 0, Some(0), upper_subr_0580),
+    ("time-add", 2, Some(2), upper_subr_0581),
+    ("time-subtract", 2, Some(2), upper_subr_0582),
+    ("time-less-p", 2, Some(2), upper_subr_0583),
+    ("time-equal-p", 2, Some(2), upper_subr_0584),
+    ("current-time-string", 0, Some(2), upper_subr_0585),
+    ("current-time-zone", 0, Some(2), upper_subr_0586),
+    ("encode-time", 1, None, upper_subr_0587),
+    ("decode-time", 0, Some(3), upper_subr_0588),
+    ("time-convert", 1, Some(2), upper_subr_0589),
+    ("set-time-zone-rule", 1, Some(1), upper_subr_0590),
+    ("format-time-string", 1, Some(3), upper_subr_0591),
+    ("upcase-initials", 1, Some(1), upper_subr_0592),
+    ("internal-lisp-face-attribute-values", 1, Some(1), upper_subr_0593),
+    ("internal-lisp-face-equal-p", 2, Some(3), upper_subr_0594),
+    ("internal-lisp-face-empty-p", 1, Some(2), upper_subr_0595),
+    ("face-attribute-relative-p", 2, Some(2), upper_subr_0596),
+    ("merge-face-attribute", 3, Some(3), upper_subr_0597),
+    ("color-gray-p", 1, Some(2), upper_subr_0598),
+    ("color-supported-p", 1, Some(3), upper_subr_0599),
+    ("color-distance", 2, Some(4), upper_subr_0600),
+    ("color-values-from-color-spec", 1, Some(1), upper_subr_0601),
+    ("internal-face-x-get-resource", 2, Some(3), upper_subr_0602),
+    ("internal-set-font-selection-order", 1, Some(1), upper_subr_0603),
+    ("internal-set-alternative-font-family-alist", 1, Some(1), upper_subr_0604),
+    ("internal-set-alternative-font-registry-alist", 1, Some(1), upper_subr_0605),
+    ("internal-copy-lisp-face", 4, Some(4), upper_subr_0606),
+    ("internal-get-lisp-face-attribute", 2, Some(3), upper_subr_0607),
+    ("internal-merge-in-global-face", 2, Some(2), upper_subr_0608),
+    ("set-char-table-range", 3, Some(3), upper_subr_0609),
+    ("char-table-subtype", 1, Some(1), upper_subr_0610),
+    ("make-char-table", 1, Some(2), upper_subr_0611),
+    ("yes-or-no-p", 1, Some(1), upper_subr_0612),
+    ("redraw-display", 0, Some(0), upper_subr_0613),
+    ("open-termscript", 1, Some(1), upper_subr_0614),
+    ("ding", 0, Some(1), upper_subr_0615),
+    ("frame--z-order-lessp", 2, Some(2), upper_subr_0616),
+    ("force-window-update", 0, Some(1), upper_subr_0617),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-export-frames", 0, Some(2), upper_subr_0617),
+    ("x-export-frames", 0, Some(2), upper_subr_0618),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-backspace-delete-keys-p", 0, Some(1), upper_subr_0618),
+    ("x-backspace-delete-keys-p", 0, Some(1), upper_subr_0619),
     #[cfg(not(target_os = "macos"))]
-    ("x-change-window-property", 2, Some(7), upper_subr_0619),
-    ("x-focus-frame", 1, Some(2), upper_subr_0620),
+    ("x-change-window-property", 2, Some(7), upper_subr_0620),
+    ("x-focus-frame", 1, Some(2), upper_subr_0621),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-get-local-selection", 0, Some(2), upper_subr_0621),
+    ("x-get-local-selection", 0, Some(2), upper_subr_0622),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-get-modifier-masks", 0, Some(1), upper_subr_0622),
+    ("x-get-modifier-masks", 0, Some(1), upper_subr_0623),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-get-selection-internal", 2, Some(4), upper_subr_0623),
-    ("x-display-list", 0, Some(0), upper_subr_0624),
+    ("x-get-selection-internal", 2, Some(4), upper_subr_0624),
+    ("x-display-list", 0, Some(0), upper_subr_0625),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-disown-selection-internal", 1, Some(3), upper_subr_0625),
+    ("x-disown-selection-internal", 1, Some(3), upper_subr_0626),
     #[cfg(not(target_os = "macos"))]
-    ("x-delete-window-property", 1, Some(3), upper_subr_0626),
+    ("x-delete-window-property", 1, Some(3), upper_subr_0627),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-frame-edges", 0, Some(2), upper_subr_0627),
+    ("x-frame-edges", 0, Some(2), upper_subr_0628),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-frame-geometry", 0, Some(1), upper_subr_0628),
+    ("x-frame-geometry", 0, Some(1), upper_subr_0629),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-frame-list-z-order", 0, Some(1), upper_subr_0629),
+    ("x-frame-list-z-order", 0, Some(1), upper_subr_0630),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-frame-restack", 2, Some(3), upper_subr_0630),
-    ("x-family-fonts", 0, Some(2), upper_subr_0631),
+    ("x-frame-restack", 2, Some(3), upper_subr_0631),
+    ("x-family-fonts", 0, Some(2), upper_subr_0632),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-get-atom-name", 1, Some(2), upper_subr_0632),
+    ("x-get-atom-name", 1, Some(2), upper_subr_0633),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-mouse-absolute-pixel-position", 0, Some(0), upper_subr_0633),
+    ("x-mouse-absolute-pixel-position", 0, Some(0), upper_subr_0634),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-own-selection-internal", 2, Some(3), upper_subr_0634),
-    ("x-parse-geometry", 1, Some(1), upper_subr_0635),
-    ("x-popup-dialog", 2, Some(3), upper_subr_0636),
-    ("x-popup-menu", 2, Some(2), upper_subr_0637),
+    ("x-own-selection-internal", 2, Some(3), upper_subr_0635),
+    ("x-parse-geometry", 1, Some(1), upper_subr_0636),
+    ("x-popup-dialog", 2, Some(3), upper_subr_0637),
+    ("x-popup-menu", 2, Some(2), upper_subr_0638),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-register-dnd-atom", 1, Some(2), upper_subr_0638),
+    ("x-register-dnd-atom", 1, Some(2), upper_subr_0639),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-selection-exists-p", 0, Some(2), upper_subr_0639),
+    ("x-selection-exists-p", 0, Some(2), upper_subr_0640),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-selection-owner-p", 0, Some(2), upper_subr_0640),
-    ("x-hide-tip", 0, Some(0), upper_subr_0641),
+    ("x-selection-owner-p", 0, Some(2), upper_subr_0641),
+    ("x-hide-tip", 0, Some(0), upper_subr_0642),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-internal-focus-input-context", 1, Some(1), upper_subr_0642),
+    ("x-internal-focus-input-context", 1, Some(1), upper_subr_0643),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-send-client-message", 6, Some(6), upper_subr_0643),
-    ("x-show-tip", 1, Some(6), upper_subr_0644),
+    ("x-send-client-message", 6, Some(6), upper_subr_0644),
+    ("x-show-tip", 1, Some(6), upper_subr_0645),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-set-mouse-absolute-pixel-position", 2, Some(2), upper_subr_0645),
+    ("x-set-mouse-absolute-pixel-position", 2, Some(2), upper_subr_0646),
     #[cfg(not(target_os = "macos"))]
-    ("x-synchronize", 1, Some(2), upper_subr_0646),
+    ("x-synchronize", 1, Some(2), upper_subr_0647),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-translate-coordinates", 1, Some(6), upper_subr_0647),
+    ("x-translate-coordinates", 1, Some(6), upper_subr_0648),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-uses-old-gtk-dialog", 0, Some(0), upper_subr_0648),
+    ("x-uses-old-gtk-dialog", 0, Some(0), upper_subr_0649),
     #[cfg(not(target_os = "macos"))]
-    ("x-window-property", 1, Some(6), upper_subr_0649),
+    ("x-window-property", 1, Some(6), upper_subr_0650),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-window-property-attributes", 1, Some(3), upper_subr_0650),
+    ("x-window-property-attributes", 1, Some(3), upper_subr_0651),
     #[cfg(not(any(windows, target_os = "macos")))]
-    ("x-wm-set-size-hint", 0, Some(1), upper_subr_0651),
-    ("terminal-list", 0, Some(0), upper_subr_0652),
-    ("delete-terminal", 0, Some(2), upper_subr_0653),
-    ("make-terminal-frame", 1, Some(1), upper_subr_0654),
-    ("image-size", 1, Some(3), upper_subr_0655),
-    ("image-mask-p", 1, Some(2), upper_subr_0656),
-    ("image-flush", 1, Some(2), upper_subr_0657),
-    ("clear-image-cache", 0, Some(2), upper_subr_0658),
-    ("image-cache-size", 0, Some(0), upper_subr_0659),
-    ("image-metadata", 1, Some(2), upper_subr_0660),
-    ("neomacs-image-extent", 1, Some(2), upper_subr_0661),
-    ("imagep", 1, Some(1), upper_subr_0662),
-    ("image-transforms-p", 0, Some(1), upper_subr_0663),
-    ("invisible-p", 1, Some(1), upper_subr_0664),
-    ("line-pixel-height", 0, Some(0), upper_subr_0665),
-    ("move-point-visually", 1, Some(1), upper_subr_0666),
-    ("lookup-image-map", 3, Some(3), upper_subr_0667),
-    ("current-bidi-paragraph-direction", 0, Some(1), upper_subr_0668),
-    ("bidi-resolved-levels", 0, Some(1), upper_subr_0669),
-    ("bidi-find-overridden-directionality", 3, Some(4), upper_subr_0670),
-    ("move-to-window-line", 1, Some(1), upper_subr_0671),
-    ("long-line-optimizations-p", 0, Some(0), upper_subr_0672),
-    ("read-coding-system", 1, Some(2), upper_subr_0673),
-    ("read-non-nil-coding-system", 1, Some(1), upper_subr_0674),
-    ("base64-encode-string", 1, Some(2), upper_subr_0675),
+    ("x-wm-set-size-hint", 0, Some(1), upper_subr_0652),
+    ("terminal-list", 0, Some(0), upper_subr_0653),
+    ("delete-terminal", 0, Some(2), upper_subr_0654),
+    ("make-terminal-frame", 1, Some(1), upper_subr_0655),
+    ("image-size", 1, Some(3), upper_subr_0656),
+    ("image-mask-p", 1, Some(2), upper_subr_0657),
+    ("image-flush", 1, Some(2), upper_subr_0658),
+    ("clear-image-cache", 0, Some(2), upper_subr_0659),
+    ("image-cache-size", 0, Some(0), upper_subr_0660),
+    ("image-metadata", 1, Some(2), upper_subr_0661),
+    ("neomacs-image-extent", 1, Some(2), upper_subr_0662),
+    ("imagep", 1, Some(1), upper_subr_0663),
+    ("image-transforms-p", 0, Some(1), upper_subr_0664),
+    ("invisible-p", 1, Some(1), upper_subr_0665),
+    ("line-pixel-height", 0, Some(0), upper_subr_0666),
+    ("move-point-visually", 1, Some(1), upper_subr_0667),
+    ("lookup-image-map", 3, Some(3), upper_subr_0668),
+    ("current-bidi-paragraph-direction", 0, Some(1), upper_subr_0669),
+    ("bidi-resolved-levels", 0, Some(1), upper_subr_0670),
+    ("bidi-find-overridden-directionality", 3, Some(4), upper_subr_0671),
+    ("move-to-window-line", 1, Some(1), upper_subr_0672),
+    ("long-line-optimizations-p", 0, Some(0), upper_subr_0673),
+    ("read-coding-system", 1, Some(2), upper_subr_0674),
+    ("read-non-nil-coding-system", 1, Some(1), upper_subr_0675),
+    ("base64-encode-string", 1, Some(2), upper_subr_0676),
     #[cfg(windows)]
-    ("w32-short-file-name", 1, Some(1), upper_subr_0676),
+    ("w32-short-file-name", 1, Some(1), upper_subr_0677),
     #[cfg(windows)]
-    ("w32-long-file-name", 1, Some(1), upper_subr_0677),
+    ("w32-long-file-name", 1, Some(1), upper_subr_0678),
     #[cfg(windows)]
-    ("w32-get-valid-codepages", 0, Some(0), upper_subr_0678),
+    ("w32-get-valid-codepages", 0, Some(0), upper_subr_0679),
     #[cfg(windows)]
-    ("w32-get-console-codepage", 0, Some(0), upper_subr_0679),
+    ("w32-get-console-codepage", 0, Some(0), upper_subr_0680),
     #[cfg(windows)]
-    ("w32-set-console-codepage", 1, Some(1), upper_subr_0680),
+    ("w32-set-console-codepage", 1, Some(1), upper_subr_0681),
     #[cfg(windows)]
-    ("w32-get-console-output-codepage", 0, Some(0), upper_subr_0681),
+    ("w32-get-console-output-codepage", 0, Some(0), upper_subr_0682),
     #[cfg(windows)]
-    ("w32-set-console-output-codepage", 1, Some(1), upper_subr_0682),
+    ("w32-set-console-output-codepage", 1, Some(1), upper_subr_0683),
     #[cfg(windows)]
-    ("w32-get-codepage-charset", 1, Some(1), upper_subr_0683),
+    ("w32-get-codepage-charset", 1, Some(1), upper_subr_0684),
     #[cfg(windows)]
-    ("w32-shell-execute", 2, Some(4), upper_subr_0684),
+    ("w32-shell-execute", 2, Some(4), upper_subr_0685),
     #[cfg(windows)]
-    ("w32-set-clipboard-data", 1, Some(2), upper_subr_0685),
+    ("w32-set-clipboard-data", 1, Some(2), upper_subr_0686),
     #[cfg(windows)]
-    ("w32-get-clipboard-data", 0, Some(1), upper_subr_0686),
+    ("w32-get-clipboard-data", 0, Some(1), upper_subr_0687),
     #[cfg(windows)]
-    ("w32-selection-exists-p", 0, Some(2), upper_subr_0687),
+    ("w32-selection-exists-p", 0, Some(2), upper_subr_0688),
     #[cfg(windows)]
-    ("w32-selection-targets", 0, Some(2), upper_subr_0688),
+    ("w32-selection-targets", 0, Some(2), upper_subr_0689),
     #[cfg(windows)]
-    ("w32--get-clipboard-data-media", 3, Some(3), upper_subr_0689),
-    ("neomacs-terminal-create", 3, Some(4), upper_subr_0690),
-    ("neomacs-terminal-write", 2, Some(2), upper_subr_0691),
-    ("neomacs-terminal-resize", 3, Some(3), upper_subr_0692),
-    ("neomacs-terminal-destroy", 1, Some(1), upper_subr_0693),
-    ("neomacs-terminal-set-float", 4, Some(4), upper_subr_0694),
-    ("neomacs-terminal-get-text", 1, Some(1), upper_subr_0695),
-    ("neomacs-surface-create", 0, None, upper_subr_0696),
-    ("neomacs-surface-set-uniform", 3, Some(3), upper_subr_0697),
-    ("neomacs-surface-destroy", 1, Some(1), upper_subr_0698),
-    ("neomacs-surface-available-p", 0, Some(0), upper_subr_0699),
-    ("neomacs-frame-shader", 1, Some(3), upper_subr_0700),
-    ("neomacs-frame-shader-set-uniform", 2, Some(2), upper_subr_0701),
-    ("neomacs-video-p", 1, Some(1), upper_subr_0702),
-    ("neomacs-video-load", 1, Some(3), upper_subr_0703),
-    ("neomacs-video-play", 1, Some(1), upper_subr_0704),
-    ("neomacs-video-pause", 1, Some(1), upper_subr_0705),
-    ("neomacs-video-stop", 1, Some(1), upper_subr_0706),
-    ("neomacs-video-set-loop", 2, Some(2), upper_subr_0707),
-    ("neomacs-video-destroy", 1, Some(1), upper_subr_0708),
-    ("neomacs-video-diagnostics", 0, Some(1), upper_subr_0709),
-    ("neomacs-video-begin-measurement-epoch", 0, Some(0), upper_subr_0710),
+    ("w32--get-clipboard-data-media", 3, Some(3), upper_subr_0690),
+    ("neomacs-terminal-create", 3, Some(4), upper_subr_0691),
+    ("neomacs-terminal-write", 2, Some(2), upper_subr_0692),
+    ("neomacs-terminal-resize", 3, Some(3), upper_subr_0693),
+    ("neomacs-terminal-destroy", 1, Some(1), upper_subr_0694),
+    ("neomacs-terminal-set-float", 4, Some(4), upper_subr_0695),
+    ("neomacs-terminal-get-text", 1, Some(1), upper_subr_0696),
+    ("neomacs-surface-create", 0, None, upper_subr_0697),
+    ("neomacs-surface-set-uniform", 3, Some(3), upper_subr_0698),
+    ("neomacs-surface-destroy", 1, Some(1), upper_subr_0699),
+    ("neomacs-surface-available-p", 0, Some(0), upper_subr_0700),
+    ("neomacs-frame-shader", 1, Some(3), upper_subr_0701),
+    ("neomacs-frame-shader-set-uniform", 2, Some(2), upper_subr_0702),
+    ("neomacs-video-p", 1, Some(1), upper_subr_0703),
+    ("neomacs-video-load", 1, Some(3), upper_subr_0704),
+    ("neomacs-video-play", 1, Some(1), upper_subr_0705),
+    ("neomacs-video-pause", 1, Some(1), upper_subr_0706),
+    ("neomacs-video-stop", 1, Some(1), upper_subr_0707),
+    ("neomacs-video-set-loop", 2, Some(2), upper_subr_0708),
+    ("neomacs-video-destroy", 1, Some(1), upper_subr_0709),
+    ("neomacs-video-diagnostics", 0, Some(1), upper_subr_0710),
+    ("neomacs-video-begin-measurement-epoch", 0, Some(0), upper_subr_0711),
     // host-cfg: xwidgets
-    ("make-xwidget", 4, Some(7), upper_subr_0711),
+    ("make-xwidget", 4, Some(7), upper_subr_0712),
     // host-cfg: xwidgets
-    ("xwidgetp", 1, Some(1), upper_subr_0712),
+    ("xwidgetp", 1, Some(1), upper_subr_0713),
     // host-cfg: xwidgets
-    ("xwidget-view-p", 1, Some(1), upper_subr_0713),
+    ("xwidget-view-p", 1, Some(1), upper_subr_0714),
     // host-cfg: xwidgets
-    ("xwidget-live-p", 1, Some(1), upper_subr_0714),
+    ("xwidget-live-p", 1, Some(1), upper_subr_0715),
     // host-cfg: xwidgets
-    ("xwidget-info", 1, Some(1), upper_subr_0715),
+    ("xwidget-info", 1, Some(1), upper_subr_0716),
     // host-cfg: xwidgets
-    ("xwidget-view-info", 1, Some(1), upper_subr_0716),
+    ("xwidget-view-info", 1, Some(1), upper_subr_0717),
     // host-cfg: xwidgets
-    ("xwidget-view-model", 1, Some(1), upper_subr_0717),
+    ("xwidget-view-model", 1, Some(1), upper_subr_0718),
     // host-cfg: xwidgets
-    ("xwidget-view-window", 1, Some(1), upper_subr_0718),
+    ("xwidget-view-window", 1, Some(1), upper_subr_0719),
     // host-cfg: xwidgets
-    ("xwidget-view-lookup", 1, Some(2), upper_subr_0719),
+    ("xwidget-view-lookup", 1, Some(2), upper_subr_0720),
     // host-cfg: xwidgets
-    ("delete-xwidget-view", 1, Some(1), upper_subr_0720),
+    ("delete-xwidget-view", 1, Some(1), upper_subr_0721),
     // host-cfg: xwidgets
-    ("xwidget-plist", 1, Some(1), upper_subr_0721),
+    ("xwidget-plist", 1, Some(1), upper_subr_0722),
     // host-cfg: xwidgets
-    ("set-xwidget-plist", 2, Some(2), upper_subr_0722),
+    ("set-xwidget-plist", 2, Some(2), upper_subr_0723),
     // host-cfg: xwidgets
-    ("xwidget-buffer", 1, Some(1), upper_subr_0723),
+    ("xwidget-buffer", 1, Some(1), upper_subr_0724),
     // host-cfg: xwidgets
-    ("set-xwidget-buffer", 2, Some(2), upper_subr_0724),
+    ("set-xwidget-buffer", 2, Some(2), upper_subr_0725),
     // host-cfg: xwidgets
-    ("xwidget-query-on-exit-flag", 1, Some(1), upper_subr_0725),
+    ("xwidget-query-on-exit-flag", 1, Some(1), upper_subr_0726),
     // host-cfg: xwidgets
-    ("set-xwidget-query-on-exit-flag", 2, Some(2), upper_subr_0726),
+    ("set-xwidget-query-on-exit-flag", 2, Some(2), upper_subr_0727),
     // host-cfg: xwidgets
-    ("get-buffer-xwidgets", 1, Some(1), upper_subr_0727),
+    ("get-buffer-xwidgets", 1, Some(1), upper_subr_0728),
     // host-cfg: xwidgets
-    ("kill-xwidget", 1, Some(1), upper_subr_0728),
+    ("kill-xwidget", 1, Some(1), upper_subr_0729),
     // host-cfg: xwidgets
-    ("xwidget-resize", 3, Some(3), upper_subr_0729),
+    ("xwidget-resize", 3, Some(3), upper_subr_0730),
     // host-cfg: xwidgets
-    ("xwidget-size-request", 1, Some(1), upper_subr_0730),
+    ("xwidget-size-request", 1, Some(1), upper_subr_0731),
     // host-cfg: xwidgets
-    ("xwidget-webkit-uri", 1, Some(1), upper_subr_0731),
+    ("xwidget-webkit-uri", 1, Some(1), upper_subr_0732),
     // host-cfg: xwidgets
-    ("xwidget-webkit-title", 1, Some(1), upper_subr_0732),
+    ("xwidget-webkit-title", 1, Some(1), upper_subr_0733),
     // host-cfg: xwidgets
-    ("xwidget-webkit-goto-uri", 2, Some(2), upper_subr_0733),
+    ("xwidget-webkit-goto-uri", 2, Some(2), upper_subr_0734),
     // host-cfg: xwidgets
-    ("xwidget-webkit-execute-script", 2, Some(3), upper_subr_0734),
+    ("xwidget-webkit-execute-script", 2, Some(3), upper_subr_0735),
     // host-cfg: xwidgets
-    ("xwidget-webkit-estimated-load-progress", 1, Some(1), upper_subr_0735),
+    ("xwidget-webkit-estimated-load-progress", 1, Some(1), upper_subr_0736),
     // host-cfg: xwidgets
-    ("xwidget-perform-lispy-event", 2, Some(3), upper_subr_0736),
+    ("xwidget-perform-lispy-event", 2, Some(3), upper_subr_0737),
     // host-cfg: xwidgets
-    ("xwidget-webkit-goto-history", 2, Some(2), upper_subr_0737),
+    ("xwidget-webkit-goto-history", 2, Some(2), upper_subr_0738),
     // host-cfg: xwidgets
-    ("xwidget-webkit-zoom", 2, Some(2), upper_subr_0738),
+    ("xwidget-webkit-zoom", 2, Some(2), upper_subr_0739),
     // host-cfg: xwidgets
-    ("xwidget-webkit-search", 2, Some(5), upper_subr_0739),
+    ("xwidget-webkit-search", 2, Some(5), upper_subr_0740),
     // host-cfg: xwidgets
-    ("xwidget-webkit-next-result", 1, Some(1), upper_subr_0740),
+    ("xwidget-webkit-next-result", 1, Some(1), upper_subr_0741),
     // host-cfg: xwidgets
-    ("xwidget-webkit-previous-result", 1, Some(1), upper_subr_0741),
+    ("xwidget-webkit-previous-result", 1, Some(1), upper_subr_0742),
     // host-cfg: xwidgets
-    ("xwidget-webkit-finish-search", 1, Some(1), upper_subr_0742),
+    ("xwidget-webkit-finish-search", 1, Some(1), upper_subr_0743),
     // host-cfg: xwidgets
-    ("xwidget-webkit-load-html", 2, Some(3), upper_subr_0743),
+    ("xwidget-webkit-load-html", 2, Some(3), upper_subr_0744),
     // host-cfg: xwidgets
-    ("xwidget-webkit-back-forward-list", 1, Some(2), upper_subr_0744),
+    ("xwidget-webkit-back-forward-list", 1, Some(2), upper_subr_0745),
     // host-cfg: xwidgets
-    ("xwidget-webkit-set-cookie-storage-file", 2, Some(2), upper_subr_0745),
+    ("xwidget-webkit-set-cookie-storage-file", 2, Some(2), upper_subr_0746),
     // host-cfg: xwidgets
-    ("xwidget-webkit-stop-loading", 1, Some(1), upper_subr_0746),
+    ("xwidget-webkit-stop-loading", 1, Some(1), upper_subr_0747),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--init-bus", 1, Some(2), upper_subr_0747),
+    ("dbus--init-bus", 1, Some(2), upper_subr_0748),
     #[cfg(neomacs_have_dbus)]
-    ("dbus-get-unique-name", 1, Some(1), upper_subr_0748),
+    ("dbus-get-unique-name", 1, Some(1), upper_subr_0749),
     #[cfg(neomacs_have_dbus)]
-    ("dbus-message-internal", 3, None, upper_subr_0749),
+    ("dbus-message-internal", 3, None, upper_subr_0750),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--fd-open", 1, Some(1), upper_subr_0750),
+    ("dbus--fd-open", 1, Some(1), upper_subr_0751),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--fd-close", 1, Some(1), upper_subr_0751),
+    ("dbus--fd-close", 1, Some(1), upper_subr_0752),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--registered-fds", 0, Some(0), upper_subr_0752),
+    ("dbus--registered-fds", 0, Some(0), upper_subr_0753),
     // host-cfg: sqlite
-    ("sqlite-open", 0, Some(3), upper_subr_0753),
+    ("sqlite-open", 0, Some(3), upper_subr_0754),
     // host-cfg: sqlite
-    ("sqlite-close", 1, Some(1), upper_subr_0754),
+    ("sqlite-close", 1, Some(1), upper_subr_0755),
     // host-cfg: sqlite
-    ("sqlite-execute", 2, Some(3), upper_subr_0755),
+    ("sqlite-execute", 2, Some(3), upper_subr_0756),
     // host-cfg: sqlite
-    ("sqlite-select", 2, Some(4), upper_subr_0756),
+    ("sqlite-select", 2, Some(4), upper_subr_0757),
     // host-cfg: sqlite
-    ("sqlite-execute-batch", 2, Some(2), upper_subr_0757),
+    ("sqlite-execute-batch", 2, Some(2), upper_subr_0758),
     // host-cfg: sqlite
-    ("sqlite-transaction", 1, Some(1), upper_subr_0758),
+    ("sqlite-transaction", 1, Some(1), upper_subr_0759),
     // host-cfg: sqlite
-    ("sqlite-commit", 1, Some(1), upper_subr_0759),
+    ("sqlite-commit", 1, Some(1), upper_subr_0760),
     // host-cfg: sqlite
-    ("sqlite-rollback", 1, Some(1), upper_subr_0760),
+    ("sqlite-rollback", 1, Some(1), upper_subr_0761),
     // host-cfg: sqlite
-    ("sqlite-pragma", 2, Some(2), upper_subr_0761),
+    ("sqlite-pragma", 2, Some(2), upper_subr_0762),
     // host-cfg: sqlite
-    ("sqlite-load-extension", 2, Some(2), upper_subr_0762),
+    ("sqlite-load-extension", 2, Some(2), upper_subr_0763),
     // host-cfg: sqlite
-    ("sqlite-next", 1, Some(1), upper_subr_0763),
+    ("sqlite-next", 1, Some(1), upper_subr_0764),
     // host-cfg: sqlite
-    ("sqlite-columns", 1, Some(1), upper_subr_0764),
+    ("sqlite-columns", 1, Some(1), upper_subr_0765),
     // host-cfg: sqlite
-    ("sqlite-more-p", 1, Some(1), upper_subr_0765),
+    ("sqlite-more-p", 1, Some(1), upper_subr_0766),
     // host-cfg: sqlite
-    ("sqlite-finalize", 1, Some(1), upper_subr_0766),
+    ("sqlite-finalize", 1, Some(1), upper_subr_0767),
     // host-cfg: sqlite
-    ("sqlite-version", 0, Some(0), upper_subr_0767),
-    ("sqlitep", 1, Some(1), upper_subr_0768),
-    ("sqlite-available-p", 0, Some(0), upper_subr_0769),
-    ("fontp", 1, Some(2), upper_subr_0770),
-    ("font-spec", 0, None, upper_subr_0771),
-    ("font-get", 2, Some(2), upper_subr_0772),
-    ("font-face-attributes", 1, Some(2), upper_subr_0773),
-    ("font-put", 3, Some(3), upper_subr_0774),
-    ("list-fonts", 1, Some(4), upper_subr_0775),
-    ("font-family-list", 0, Some(1), upper_subr_0776),
-    ("find-font", 1, Some(2), upper_subr_0777),
-    ("font-xlfd-name", 1, Some(3), upper_subr_0778),
-    ("clear-font-cache", 0, Some(0), upper_subr_0779),
-    ("font-shape-gstring", 2, Some(2), upper_subr_0780),
-    ("font-variation-glyphs", 2, Some(2), upper_subr_0781),
-    ("internal-char-font", 1, Some(2), upper_subr_0782),
-    ("close-font", 1, Some(2), upper_subr_0783),
-    ("query-font", 1, Some(1), upper_subr_0784),
-    ("font-get-glyphs", 3, Some(4), upper_subr_0785),
-    ("font-has-char-p", 2, Some(3), upper_subr_0786),
-    ("font-match-p", 2, Some(2), upper_subr_0787),
-    ("font-at", 1, Some(3), upper_subr_0788),
-    ("font-info", 1, Some(2), upper_subr_0789),
-    ("neomacs--effect-set", 1, None, upper_subr_0790),
-    ("neomacs-effect-get", 1, Some(1), upper_subr_0791),
-    ("neomacs--effects-apply", 1, Some(1), upper_subr_0792),
-    ("neomacs-effect-schema", 1, Some(1), upper_subr_0793),
-    ("neomacs-effect-names", 0, Some(1), upper_subr_0794),
-    ("neomacs-set-modifier-policy", 0, Some(0), upper_subr_0795),
-    ("neomacs-set-scroll-indicators", 1, Some(1), upper_subr_0796),
-    ("neomacs-set-extra-spacing", 2, Some(2), upper_subr_0797),
+    ("sqlite-version", 0, Some(0), upper_subr_0768),
+    ("sqlitep", 1, Some(1), upper_subr_0769),
+    ("sqlite-available-p", 0, Some(0), upper_subr_0770),
+    ("fontp", 1, Some(2), upper_subr_0771),
+    ("font-spec", 0, None, upper_subr_0772),
+    ("font-get", 2, Some(2), upper_subr_0773),
+    ("font-face-attributes", 1, Some(2), upper_subr_0774),
+    ("font-put", 3, Some(3), upper_subr_0775),
+    ("list-fonts", 1, Some(4), upper_subr_0776),
+    ("font-family-list", 0, Some(1), upper_subr_0777),
+    ("find-font", 1, Some(2), upper_subr_0778),
+    ("font-xlfd-name", 1, Some(3), upper_subr_0779),
+    ("clear-font-cache", 0, Some(0), upper_subr_0780),
+    ("font-shape-gstring", 2, Some(2), upper_subr_0781),
+    ("font-variation-glyphs", 2, Some(2), upper_subr_0782),
+    ("internal-char-font", 1, Some(2), upper_subr_0783),
+    ("close-font", 1, Some(2), upper_subr_0784),
+    ("query-font", 1, Some(1), upper_subr_0785),
+    ("font-get-glyphs", 3, Some(4), upper_subr_0786),
+    ("font-has-char-p", 2, Some(3), upper_subr_0787),
+    ("font-match-p", 2, Some(2), upper_subr_0788),
+    ("font-at", 1, Some(3), upper_subr_0789),
+    ("font-info", 1, Some(2), upper_subr_0790),
+    ("neomacs--effect-set", 1, None, upper_subr_0791),
+    ("neomacs-effect-get", 1, Some(1), upper_subr_0792),
+    ("neomacs--effects-apply", 1, Some(1), upper_subr_0793),
+    ("neomacs-effect-schema", 1, Some(1), upper_subr_0794),
+    ("neomacs-effect-names", 0, Some(1), upper_subr_0795),
+    ("neomacs-set-modifier-policy", 0, Some(0), upper_subr_0796),
+    ("neomacs-set-scroll-indicators", 1, Some(1), upper_subr_0797),
+    ("neomacs-set-extra-spacing", 2, Some(2), upper_subr_0798),
 ];
