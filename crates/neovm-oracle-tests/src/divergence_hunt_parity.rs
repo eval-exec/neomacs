@@ -1841,11 +1841,28 @@ fn oracle_where_is_internal_meta_prefix_queue_order() {
       (27 keymap (97 keymap (107 . cmd)) (98 keymap (107 . cmd)))
       (120 keymap (107 . cmd))))
    nil)
+  (let ((meta-prefix-char 24))
+    (where-is-internal
+     'cmd
+     '((keymap (27 keymap (97 keymap (107 . cmd)))))
+     nil))
+  (let ((meta-prefix-char 24))
+    (where-is-internal
+     'cmd
+     '((keymap
+        (24 keymap (97 keymap (107 . cmd)))
+        (120 keymap (107 . cmd))))
+     'non-ascii))
+  (let ((meta-prefix-char nil))
+    (where-is-internal
+     'cmd
+     '((keymap (27 keymap (97 keymap (107 . cmd)))))
+     nil))
   (let ((s (make-symbol "review-event")))
     (event-convert-list (list s))
     (get s 'modifier-cache)))"#;
     let expect = expect_test::expect![[
-        r#""OK ([134217825 107] ([134217826 107] [134217825 107] [120 107]) ((0 . review-event)))""#
+        r#""OK ([134217825 107] ([134217826 107] [134217825 107] [120 107]) ([27 97 107]) [134217825 107] ([27 97 107]) ((0 . review-event)))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }

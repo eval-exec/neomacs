@@ -600,8 +600,17 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
         // menu-item `:filter` / autoload GC cannot collect pending candidates
         // stored in Rust `Vec`s (`work`, `remapped_sequences`, `found`,
         // `first_unshadowed`; r3-L2).
-        let sequences =
-            where_is_raw_sequences(eval, &keymaps, definition, no_menu_bindings, noindirect);
+        let meta_prefix_char = eval
+            .visible_variable_value_or_nil("meta-prefix-char")
+            .as_fixnum();
+        let sequences = where_is_raw_sequences(
+            eval,
+            &keymaps,
+            definition,
+            no_menu_bindings,
+            noindirect,
+            meta_prefix_char,
+        );
         for seq in &sequences {
             for ev in seq {
                 if ev.is_heap_object() {
@@ -643,8 +652,14 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
                 && !remapped
                 && let Some(function) = where_is_remap_pseudo_key_command(&sequence, symbol_mode)
             {
-                let mut seqs =
-                    where_is_raw_sequences(eval, &keymaps, function, no_menu_bindings, noindirect);
+                let mut seqs = where_is_raw_sequences(
+                    eval,
+                    &keymaps,
+                    function,
+                    no_menu_bindings,
+                    noindirect,
+                    meta_prefix_char,
+                );
                 for seq in &seqs {
                     for ev in seq {
                         if ev.is_heap_object() {
@@ -690,7 +705,7 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
                 continue;
             }
 
-            let sequence = metize_key_sequence(&sequence);
+            let sequence = metize_key_sequence(&sequence, meta_prefix_char);
             // GNU records the first unshadowed match before any filtering, because
             // its `firstonly = non-ascii` early return (keymap.c:2756-2757) sits
             // OUTSIDE the `non-key-event` filter below and hands back whatever it
@@ -740,18 +755,21 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: &[Value]) -> EvalResu
     where_is_result
 }
 
-/// Collapse an internal `ESC`-prefixed key sequence into GNU's meta-bit form:
-/// the `meta-prefix-char` (ESC, 27) immediately followed by a character event is
-/// replaced by that character with the meta modifier set (dropping the ESC),
-/// mirroring GNU `where_is_internal`'s `is_metized` handling. So `[27 120]`
-/// (ESC x) becomes `[134217848]` (M-x) -- the same collapse GNU applies to both
-/// `M-x` and explicitly-bound `ESC x` sequences in the where-is result.
-fn metize_key_sequence(seq: &[Value]) -> Vec<Value> {
+/// Collapse an internal `meta-prefix-char`-prefixed key sequence into GNU's
+/// meta-bit form: when `meta_prefix_char` is `Some(prefix)`, `prefix`
+/// immediately followed by a character event is replaced by that character
+/// with the meta modifier set, mirroring GNU `where_is_internal`'s
+/// `last_is_meta` handling. When `meta-prefix-char` is not a fixnum (`None`),
+/// no folding occurs.
+fn metize_key_sequence(seq: &[Value], meta_prefix_char: Option<i64>) -> Vec<Value> {
+    let Some(meta_prefix) = meta_prefix_char else {
+        return seq.to_vec();
+    };
     let mut out = Vec::with_capacity(seq.len());
     let mut i = 0;
     while i < seq.len() {
         if i + 1 < seq.len()
-            && seq[i].as_fixnum() == Some(27)
+            && seq[i].as_fixnum() == Some(meta_prefix)
             && let Some(next) = seq[i + 1].as_fixnum()
             && next & KEY_CHAR_META == 0
         {
@@ -1190,6 +1208,7 @@ fn collect_where_is_accessible_maps(
     obarray: &Obarray,
     keymap: &Value,
     out: &mut Vec<(Vec<Value>, Value)>,
+    meta_prefix_char: Option<i64>,
     symbol_mode: SymbolMode,
 ) {
     const MAX_PREFIX_DEPTH: usize = 50;
@@ -1241,13 +1260,12 @@ fn collect_where_is_accessible_maps(
             if map_prefix.len() < MAX_PREFIX_DEPTH {
                 // GNU `Faccessible_keymaps` / `accessible_keymaps_1`
                 // (`src/keymap.c:1983-2006, 2078-2082`): when the current
-                // prefix ends in `meta-prefix-char` (ESC = 27), a fixnum key
-                // folds into a metized keystroke of the same length and is
-                // inserted immediately after the current map (`push_front`)
-                // instead of at the tail of the BFS queue.
-                const META_PREFIX_CHAR: i64 = 27;
-                let last_is_meta =
-                    map_prefix.last().copied().and_then(Value::as_fixnum) == Some(META_PREFIX_CHAR);
+                // prefix ends in `meta-prefix-char`, a fixnum key folds into a
+                // metized keystroke of the same length and is inserted
+                // immediately after the current map (`push_front`) instead of
+                // at the tail of the BFS queue.
+                let last_is_meta = meta_prefix_char.is_some()
+                    && map_prefix.last().copied().and_then(Value::as_fixnum) == meta_prefix_char;
                 let mut bindings = Vec::new();
                 list_keymap_for_each_binding(
                     &current_map,
@@ -1306,16 +1324,22 @@ fn collect_where_is_accessible_maps(
 }
 
 /// Return raw reverse-lookup candidates, selecting GNU's complete lazy index
-/// only for the mode in which GNU enables it (`nomenus && !noindirect`).
+/// only for the mode in which GNU enables it (`nomenus && !noindirect` with
+/// the default `meta-prefix-char` = ESC).
 fn where_is_raw_sequences(
     eval: &mut Context,
     keymaps: &[Value],
     definition: Value,
     no_menu_bindings: bool,
     noindirect: bool,
+    meta_prefix_char: Option<i64>,
 ) -> Vec<Vec<Value>> {
     let symbol_mode = eval.symbol_mode();
-    if no_menu_bindings && !noindirect && eval.symbol_mode() == SymbolMode::Bare {
+    if no_menu_bindings
+        && !noindirect
+        && meta_prefix_char == Some(27)
+        && eval.symbol_mode() == SymbolMode::Bare
+    {
         ensure_where_is_reverse_index(eval, keymaps);
         return eval
             .interactive()
@@ -1335,6 +1359,7 @@ fn where_is_raw_sequences(
             &mut sequences,
             no_menu_bindings,
             noindirect,
+            meta_prefix_char,
             0,
             symbol_mode,
         );
@@ -1394,7 +1419,7 @@ fn build_where_is_reverse_index(obarray: &Obarray, keymaps: &[Value]) -> WhereIs
 
     for keymap in keymaps {
         let mut maps = Vec::new();
-        collect_where_is_accessible_maps(obarray, keymap, &mut maps, SymbolMode::Bare);
+        collect_where_is_accessible_maps(obarray, keymap, &mut maps, Some(27), SymbolMode::Bare);
 
         for (map_prefix, map) in maps {
             if where_is_prefix_starts_with_mouse_event(&map_prefix, SymbolMode::Bare) {
@@ -1443,11 +1468,12 @@ fn collect_where_is_sequences_value(
     out: &mut Vec<Vec<Value>>,
     no_menu_bindings: bool,
     noindirect: bool,
+    meta_prefix_char: Option<i64>,
     _depth: usize,
     symbol_mode: SymbolMode,
 ) -> bool {
     let mut maps = Vec::new();
-    collect_where_is_accessible_maps(obarray, keymap, &mut maps, symbol_mode);
+    collect_where_is_accessible_maps(obarray, keymap, &mut maps, meta_prefix_char, symbol_mode);
 
     for (map_prefix, map) in maps {
         if no_menu_bindings && where_is_prefix_starts_with_mouse_event(&map_prefix, symbol_mode) {
