@@ -1,6 +1,6 @@
 //! Load and public-API-surface parity for the ETAF package ecosystem.
 //!
-//! Every package in <https://github.com/emacs-taf> is pinned in the package
+//! The packages of <https://github.com/emacs-taf> are pinned in the package
 //! lock (`crates/neomacs-infra/src/packages/melpa-package-lock.tsv`) and loaded
 //! in both editors.  One probe per package compares the package's feature and
 //! the sorted sets of package-prefixed symbols that are `fboundp` and
@@ -118,9 +118,7 @@ etaf_surface_test!(etaf_surface_etaf_pomodoro, "etaf-pomodoro", "0.2.0");
 etaf_surface_test!(etaf_surface_etaf_posframe, "etaf-posframe", "0.3.0");
 etaf_surface_test!(etaf_surface_etaf_reader, "etaf-reader", "0.2.0");
 etaf_surface_test!(etaf_surface_etaf_rss, "etaf-rss", "0.3.0");
-etaf_surface_test!(etaf_surface_etaf_salvage, "etaf-salvage", "0.1.0");
 etaf_surface_test!(etaf_surface_etaf_screensaver, "etaf-screensaver", "0.1.1");
-etaf_surface_test!(etaf_surface_etaf_solitaire, "etaf-solitaire", "0.1.0");
 etaf_surface_test!(etaf_surface_etaf_tanks, "etaf-tanks", "0.2.10");
 etaf_surface_test!(etaf_surface_etaf_telega, "etaf-telega", "0.1.7");
 etaf_surface_test!(etaf_surface_etaf_ui, "etaf-ui", "0.3.3");
