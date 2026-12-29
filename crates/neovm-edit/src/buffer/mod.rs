@@ -62,7 +62,7 @@ pub(crate) use edit_transaction::TranspositionAnchorPolicy;
 #[cfg(feature = "test-support")]
 pub use edit_transaction::TranspositionAnchorPolicy;
 #[doc(hidden)]
-pub use edit_transaction::{PreparedBufferEdit, TextMeasurement};
+pub use edit_transaction::{PreparedBufferEdit, ReplacementProperties, TextMeasurement};
 pub use manager_view::{BufferManagerMut, EditRuntimeMut};
 pub use minibuffer_pool::{MinibufferAcquisition, MinibufferDepth, PooledMinibuffer};
 pub use overlay::{LiveOverlayView, Overlay, OverlayList, OverlayRead};

@@ -1689,9 +1689,14 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "ding",
-        |_ctx, a0| {
-            let args = &[a0][..];
-            crate::emacs_core::dispnew::pure::builtin_ding(args)
+        |ctx, arg| {
+            use crate::emacs_core::eval::bell::MacroOnBell;
+            ctx.ding(if arg.is_nil() {
+                MacroOnBell::Terminate
+            } else {
+                MacroOnBell::Continue
+            })?;
+            Ok(Value::NIL)
         },
         FixedMin1::Zero
     )));

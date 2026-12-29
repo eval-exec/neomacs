@@ -5197,6 +5197,39 @@ fn self_insert_command_non_character_second_arg_beeps() {
     assert_eq!(results[0], "OK \"\"");
 }
 
+/// GNU `Fding`, `bitch_at_user` and `ring_bell` outside of batch mode.
+#[test]
+fn ding_ends_a_keyboard_macro_or_calls_ring_bell_function() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::runtime_startup_context();
+    neovm_eval::test_support::authority::set_noninteractive_for_test(&mut ev, false);
+    let results = eval_all_with(
+        &mut ev,
+        r#"(progn
+             (defvar bell-log nil)
+             (let ((executing-kbd-macro "x"))
+               (list (condition-case err (ding) (error err))
+                     (condition-case err (self-insert-command 1 'x) (error err))
+                     (ding t))))
+           (let ((ring-bell-function
+                  (lambda () (setq bell-log (cons ring-bell-function bell-log)))))
+             (ding)
+             (self-insert-command 1 'x)
+             (list bell-log (functionp ring-bell-function)))
+           (let ((ring-bell-function (lambda () (error "Broken"))))
+             (list (condition-case err (ding) (error err)) ring-bell-function (ding)))"#,
+    );
+    let message = "Keyboard macro terminated by a command ringing the bell";
+    assert_eq!(
+        results,
+        [
+            format!(r#"OK ((user-error "{message}") (user-error "{message}") nil)"#),
+            "OK ((nil nil) t)".to_owned(),
+            r#"OK ((error "Broken") nil nil)"#.to_owned(),
+        ]
+    );
+}
+
 #[test]
 fn self_insert_command_zero_gc_allocations_and_large_repeat_change_hooks() {
     crate::test_utils::init_test_tracing();

@@ -8,9 +8,9 @@ use super::{Buffer, BufferId, BufferManager, BufferText};
 use crate::buffer::edit_transaction::{
     DeletionString, InsertMarkerAdjustment, InsertMarkerPlacement, InsertTextPlan,
     MeasuredDeleteEdit, MeasuredInsertEdit, MeasuredReplaceEdit, MeasuredSameLenEdit,
-    ReplaceTextPlan, SameLenModifiedStatePolicy, SameLenSubstitutionPlan, SharedTextEditMetadata,
-    SharedTextEditOutcome, TranspositionAnchorPolicy, TranspositionStoragePlan,
-    convert_lisp_string_for_buffer_mode,
+    ReplaceTextPlan, ReplacementProperties, SameLenModifiedStatePolicy, SameLenSubstitutionPlan,
+    SharedTextEditMetadata, SharedTextEditOutcome, TranspositionAnchorPolicy,
+    TranspositionStoragePlan, convert_lisp_string_for_buffer_mode,
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::buffer::position::EmacsByteLen;
@@ -212,15 +212,17 @@ impl Buffer {
             return TextReplacement::default();
         }
         let old_range = self.edit_range_for_emacs_byte_range(byte_range);
-        self.replace_measured_region_lisp_string(old_range, text)
+        self.replace_measured_region_lisp_string(old_range, text, ReplacementProperties::FromText)
     }
 
     pub(crate) fn replace_measured_region_lisp_string(
         &mut self,
         old_range: TextEditRange,
         text: &LispString,
+        properties: ReplacementProperties,
     ) -> TextReplacement {
-        let plan = ReplaceTextPlan::from_lisp_string(old_range, text, self.get_multibyte());
+        let plan =
+            ReplaceTextPlan::from_lisp_string(old_range, text, self.get_multibyte(), properties);
         self.execute_replace_text_plan(plan)
     }
 
@@ -228,8 +230,11 @@ impl Buffer {
         &mut self,
         old_range: TextEditRange,
         text: &LispString,
+        properties: ReplacementProperties,
     ) -> MeasuredReplaceEdit {
-        MeasuredReplaceEdit::new(self.replace_measured_region_lisp_string(old_range, text))
+        MeasuredReplaceEdit::new(
+            self.replace_measured_region_lisp_string(old_range, text, properties),
+        )
     }
 
     fn replace_measured_region_identity_edit(
@@ -743,8 +748,13 @@ impl BufferManager {
             return None;
         }
         let range = self.edit_range_for_buffer_emacs_byte_range(id, byte_range)?;
-        self.replace_buffer_measured_region_lisp_string_raw(id, range, text)
-            .map(|_| ())
+        self.replace_buffer_measured_region_lisp_string_raw(
+            id,
+            range,
+            text,
+            ReplacementProperties::FromText,
+        )
+        .map(|_| ())
     }
 
     pub(in crate::buffer) fn replace_buffer_measured_region_lisp_string_raw(
@@ -752,6 +762,7 @@ impl BufferManager {
         id: BufferId,
         range: TextEditRange,
         text: &LispString,
+        properties: ReplacementProperties,
     ) -> Option<TextExtent> {
         // GNU: `if (nbytes_del <= 0 && inschars == 0) return;` (insdel.c:1521).
         if range.is_empty() && text.is_empty() {
@@ -768,7 +779,7 @@ impl BufferManager {
         // and could only reintroduce the missing-deletion bug of
         // DIVERGENCES.md 47.
         self.execute_shared_text_edit(id, |buffer| {
-            let edit = buffer.replace_measured_region_lisp_string_edit(range, text);
+            let edit = buffer.replace_measured_region_lisp_string_edit(range, text, properties);
             Some(SharedTextEditOutcome::edited(
                 edit.new_extent(),
                 SharedTextEditMetadata::Replace(edit),
@@ -846,7 +857,12 @@ impl BufferManager {
         range: TextEditRange,
         text: &LispString,
     ) -> Option<TextExtent> {
-        self.replace_buffer_measured_region_lisp_string_raw(permit.buffer_id(), range, text)
+        self.replace_buffer_measured_region_lisp_string_raw(
+            permit.buffer_id(),
+            range,
+            text,
+            ReplacementProperties::FromText,
+        )
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -952,7 +968,12 @@ impl BufferManager {
             return Err(missing());
         }
         let multibyte = self.get(id).ok_or_else(missing)?.get_multibyte();
-        let plan = ReplaceTextPlan::from_lisp_string(range, text, multibyte);
+        let plan = ReplaceTextPlan::from_lisp_string(
+            range,
+            text,
+            multibyte,
+            ReplacementProperties::FromText,
+        );
         self.execute_shared_casify_edit(id, plan, expansions, storage_shape, properties)
     }
 

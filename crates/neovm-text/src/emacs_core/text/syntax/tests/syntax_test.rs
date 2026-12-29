@@ -370,7 +370,7 @@ fn backward_word_basic() {
     let mut buf = buf_with_text("hello world");
     buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(11)); // end of text
     let table = SyntaxTable::new_standard();
-    let pos = backward_word(&buf, &table, 1);
+    let pos = forward_word(&buf, &table, -1);
     assert_eq!(pos, neovm_edit::buffer::EmacsBytePos::new(6)); // start of "world"
 }
 
@@ -380,7 +380,7 @@ fn backward_word_two() {
     let mut buf = buf_with_text("hello world");
     buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(11));
     let table = SyntaxTable::new_standard();
-    let pos = backward_word(&buf, &table, 2);
+    let pos = forward_word(&buf, &table, -2);
     assert_eq!(pos, neovm_edit::buffer::EmacsBytePos::new(0)); // start of "hello"
 }
 

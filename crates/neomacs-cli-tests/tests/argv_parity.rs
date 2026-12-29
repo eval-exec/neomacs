@@ -629,6 +629,11 @@ fn batch_message_after_stdout_print_prepends_stderr_newline_exact_bytes() {
             "princ-then-msg-nil-cursor-in-echo-area",
             "(progn (princ \"OUT\") (let ((cursor-in-echo-area t)) (message nil)))",
         ),
+        // GNU's `putchar (07)` does not set the flag.
+        (
+            "ding",
+            "(progn (ding) (ding t) (self-insert-command 1 'x) (message \"MSG\"))",
+        ),
         (
             "princ-to-buffer-no-leading-nl",
             "(progn (with-temp-buffer (princ \"BUF\" (current-buffer))) (message \"MSG\"))",
