@@ -200,6 +200,8 @@ pub struct WgpuRenderer {
     /// Box-border pipelines for the styles other than solid, compiled on
     /// first use.
     pub(super) styled_borders: styled_borders::StyledBorders,
+    /// Draws the visible bell, compiled at the first one.
+    pub(super) native_inverted: pipeline_set::DeferredPipeline,
     /// Stencil texture/view for child frame rounded-corner clipping
     pub(super) stencil: StencilTargets,
     pub(super) glyph_bind_group_layout: wgpu::BindGroupLayout,
@@ -509,6 +511,7 @@ impl WgpuRenderer {
             bi_planar_bind_group_layout,
             pipelines,
             styled_borders,
+            native_inverted,
         } = pipelines;
 
         let image_cache =
@@ -564,6 +567,7 @@ impl WgpuRenderer {
             surface_format: target_format,
             pipelines,
             styled_borders: styled_borders::StyledBorders::new(styled_borders),
+            native_inverted,
             stencil,
             glyph_bind_group_layout,
             draw_parameters: draw::DrawParameterCache::new(uniform_layout),

@@ -54,6 +54,66 @@ impl WgpuRenderer {
         );
     }
 
+    /// Draw REGIONS of the native content again with their stored colors
+    /// inverted, over content that was placed with the same OPACITY. REGIONS
+    /// are in logical content pixels and are widened to whole device pixels.
+    pub fn invert_native_content(
+        &mut self,
+        placement: super::NativeContentPlacement<'_>,
+        regions: impl IntoIterator<Item = neomacs_display_protocol::Rect>,
+        opacity: f32,
+    ) {
+        let Ok(mut draw) = self.begin_draw(placement.target) else {
+            return;
+        };
+        let surface = draw.target.surface;
+        let size = surface.logical_size();
+        let Ok(parameters) = draw.renderer.parameters_for(
+            [size.width(), size.height()],
+            0.0,
+            opacity,
+            1.0,
+            [0.0; 2],
+        ) else {
+            return;
+        };
+        draw.parameters = parameters;
+        let scale = surface.device_scale().get();
+        let insets = surface.content_insets();
+        let (width, height) = (
+            placement.source.size().width() as f32,
+            placement.source.size().height() as f32,
+        );
+        for region in regions {
+            let left = (region.x * scale).floor().clamp(0.0, width);
+            let top = (region.y * scale).floor().clamp(0.0, height);
+            let right = (region.right() * scale).ceil().clamp(left, width);
+            let bottom = (region.bottom() * scale).ceil().clamp(top, height);
+            if left == right || top == bottom {
+                continue;
+            }
+            draw.renderer.paint_blit(
+                draw.target,
+                &draw.parameters,
+                placement.source.bind_group(),
+                super::paint::BlitPlacement::InvertedNativeRegion {
+                    uv: neomacs_display_protocol::Rect::new(
+                        left / width,
+                        top / height,
+                        (right - left) / width,
+                        (bottom - top) / height,
+                    ),
+                    destination: neomacs_display_protocol::Rect::new(
+                        (insets.left as f32 + left) / scale,
+                        (insets.top as f32 + top) / scale,
+                        (right - left) / scale,
+                        (bottom - top) / scale,
+                    ),
+                },
+            );
+        }
+    }
+
     pub fn begin_draw<'r, 't>(
         &'r mut self,
         target: RenderTarget<'t>,

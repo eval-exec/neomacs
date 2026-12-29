@@ -108,6 +108,22 @@ fn fs_native(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(from_srgb(to_srgb(straight) * alpha), alpha);
 }
 
+// The visible bell: fs_native and fs_copy with the stored colors inverted
+// inside the picture's coverage. GNU inverts stored values, not light.
+@fragment
+fn fs_native_inverted(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tex = textureSample(t_image, s_image, in.tex_coords);
+    let alpha = tex.a * in.color.a * uniforms.content_alpha;
+    let straight = clamp(tex.rgb / max(tex.a, 0.000001), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(from_srgb((1.0 - to_srgb(straight)) * alpha), alpha);
+}
+@fragment
+fn fs_copy_inverted(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tex = textureSample(t_image, s_image, in.tex_coords);
+    let opacity = in.color.a * uniforms.content_alpha;
+    return vec4<f32>((tex.a - min(tex.rgb, vec3<f32>(tex.a))) * opacity, tex.a * opacity);
+}
+
 @fragment
 fn fs_main_opaque(in: VertexOutput) -> @location(0) vec4<f32> {
     // Sample from texture, force alpha=1.0 (for XRGB/BGRX DMA-BUF textures

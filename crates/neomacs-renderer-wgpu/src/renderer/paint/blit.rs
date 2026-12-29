@@ -9,6 +9,11 @@ pub(in crate::renderer) enum BlitPlacement {
         uv: neomacs_display_protocol::Rect,
         destination: neomacs_display_protocol::Rect,
     },
+    /// Part of the native content again, with its stored colors inverted.
+    InvertedNativeRegion {
+        uv: neomacs_display_protocol::Rect,
+        destination: neomacs_display_protocol::Rect,
+    },
 }
 
 impl WgpuRenderer {
@@ -22,8 +27,10 @@ impl WgpuRenderer {
         let dst_view = target.view;
         let size = target.surface.logical_size();
         let (uv, load) = match &placement {
-            BlitPlacement::Region { uv, .. } => (*uv, true),
-            _ => (
+            BlitPlacement::Region { uv, .. } | BlitPlacement::InvertedNativeRegion { uv, .. } => {
+                (*uv, true)
+            }
+            BlitPlacement::Retained | BlitPlacement::NativeContent(_) => (
                 neomacs_display_protocol::Rect::new(0.0, 0.0, 1.0, 1.0),
                 false,
             ),
@@ -44,6 +51,14 @@ impl WgpuRenderer {
                 destination.height,
                 wgpu::Color::TRANSPARENT,
                 &self.pipelines.surface_copy,
+            ),
+            BlitPlacement::InvertedNativeRegion { destination, .. } => (
+                destination.x,
+                destination.y,
+                destination.width,
+                destination.height,
+                wgpu::Color::TRANSPARENT,
+                &*self.native_inverted,
             ),
             BlitPlacement::NativeContent(bg) => {
                 let insets = target.surface.content_insets();

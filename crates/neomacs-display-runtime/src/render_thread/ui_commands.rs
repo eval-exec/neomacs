@@ -176,30 +176,6 @@ impl RenderApp {
             UiCommand::DismissTooltip { ticket } => {
                 self.tooltips.dismiss(&ticket);
             }
-            UiCommand::VisualBell { frame } => {
-                let emacs_frame_id = frame.raw_id();
-                let now = neomacs_display_protocol::frame_time::observe_platform_now();
-                let cursor_error_pulse_enabled = self.effects.cursor_error_pulse.enabled;
-                let edge_snap_enabled = self.effects.edge_snap.enabled;
-                let edge_snap_duration_ms = self.effects.edge_snap.duration_ms;
-                if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
-                    window_state.render.trigger_visual_bell(
-                        cursor_error_pulse_enabled,
-                        edge_snap_enabled,
-                        edge_snap_duration_ms,
-                        now,
-                    );
-                } else if self.frame_windows.is_primary_frame_id(emacs_frame_id) {
-                    if let Some(ws) = self.frame_windows.primary_window_mut() {
-                        ws.render.set_visual_bell_start(Some(now))
-                    };
-                } else {
-                    tracing::warn!(
-                        "VisualBell requested for unknown frame_id=0x{:x}",
-                        emacs_frame_id
-                    );
-                }
-            }
         }
     }
 

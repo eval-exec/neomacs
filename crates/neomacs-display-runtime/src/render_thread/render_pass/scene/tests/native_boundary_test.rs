@@ -345,3 +345,102 @@ fn dispatched_scale_zoom_strips_use_final_native_conversion_with_opaque_controls
         }
     }
 }
+
+/// An opaque frame needs no off-surface picture until the bell flashes. Then
+/// the top and the bottom line are inverted, and the next frame is plain again.
+#[test]
+fn a_bell_flash_inverts_the_first_and_last_line_of_the_presented_frame() {
+    use super::super::super::place_on_surface;
+    let mut renderer = WgpuRenderer::new(None, W, H).expect("GPU required");
+    let origin = observe_platform_now();
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false, origin);
+    let mut root = FrameGlyphBuffer::with_size(W as f32, H as f32);
+    root.char_height = 10.0;
+    root.background = Color::rgb(0.0, 1.0, 0.0);
+    root.add_window_info(
+        DisplayWindowId::new(1),
+        1,
+        1,
+        1,
+        1,
+        Default::default(),
+        4.0,
+        4.0,
+        W as f32 - 8.0,
+        H as f32 - 8.0,
+        0.0,
+        0.0,
+        0.0,
+        true,
+        false,
+        10.0,
+        String::new(),
+        String::new(),
+        false,
+    );
+    render.set_current_frame(
+        Some(root.clone()),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    let surface = mapping(&root, W, H).surface();
+    let plan = full_plan();
+    assert!(
+        native_content_target(&mut renderer, &mut render, surface, &plan)
+            .unwrap()
+            .is_none()
+    );
+
+    render.show_bell(
+        Some(crate::platform::bell::BellFlash::X11),
+        &Default::default(),
+        origin,
+    );
+    render
+        .overlays
+        .bell_flash
+        .advance(FrameSample::new(origin, Duration::from_millis(10)));
+    let out = target(&renderer);
+    let view = out.create_view(&Default::default());
+    let picture = native_content_target(&mut renderer, &mut render, surface, &plan)
+        .unwrap()
+        .expect("a flash is drawn from a finished picture");
+    draw_root(&mut renderer, &mut render, picture.view(), &root);
+    render.set_dirty(false);
+    let placement =
+        NativeContentPlacement::new(RenderTarget::new(&view, surface), &picture).unwrap();
+    place_on_surface(&mut renderer, &mut render, Some(placement), &root);
+    assert!(
+        render.compositor.dirty,
+        "another frame must take the flash away"
+    );
+    let shown = pixels(&renderer, &out);
+    let (plain, inverted) = ([0, 255, 0, 255], [255, 0, 255, 255]);
+    for (x, y, expected) in [
+        (48, 3, plain),
+        (48, 4, inverted),
+        (48, 13, inverted),
+        (48, 14, plain),
+        (48, 49, plain),
+        (48, 50, inverted),
+        (48, 59, inverted),
+        (48, 60, plain),
+        (3, 8, plain),
+        (4, 8, inverted),
+        (91, 8, inverted),
+        (92, 8, plain),
+    ] {
+        assert_eq!(px(&shown, x, y), expected, "pixel ({x}, {y})");
+    }
+
+    render.overlays.bell_flash.advance(FrameSample::new(
+        origin.plus(Duration::from_millis(150)),
+        Duration::from_millis(10),
+    ));
+    assert!(
+        native_content_target(&mut renderer, &mut render, surface, &plan)
+            .unwrap()
+            .is_none()
+    );
+}

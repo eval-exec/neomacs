@@ -1,24 +1,18 @@
-//! Transient overlays owned by the compositor: visual bell,
+//! Transient overlays owned by the compositor: visible bell,
 //! typing-speed and idle-dim state. Native tooltips live in `tooltips`.
 //!
 //! Paths here are absolute on purpose, matching the sibling submodules.
 
 use neomacs_display_protocol::frame_time::EventTime;
 
+use crate::platform::bell::BellFlash;
 use crate::render_thread::frame_windows::GuiFrameRenderState;
-use neomacs_display_protocol::effect_config::IdleDimConfig;
+use neomacs_display_protocol::effect_config::{EffectsConfig, IdleDimConfig};
 
 impl GuiFrameRenderState {
     pub(in crate::render_thread) fn menu_opened(&mut self) {
         self.update_presented_pointer_motion(None);
         self.mark_dirty();
-    }
-
-    pub(in crate::render_thread) fn set_visual_bell_start(&mut self, start: Option<EventTime>) {
-        self.overlays.visual_bell_start = start;
-        if start.is_some() {
-            self.compositor.dirty = true;
-        }
     }
 
     pub(in crate::render_thread) fn record_typing_keypress(&mut self, now: EventTime) {
@@ -31,20 +25,25 @@ impl GuiFrameRenderState {
         self.compositor.dirty = true;
     }
 
-    pub(in crate::render_thread) fn trigger_visual_bell(
+    /// Show what a bell draws on this frame: FLASH, if the window system
+    /// leaves that to the compositor, and the effects that follow a bell.
+    pub(in crate::render_thread) fn show_bell(
         &mut self,
-        cursor_error_pulse_enabled: bool,
-        edge_snap_enabled: bool,
-        edge_snap_duration_ms: u32,
+        flash: Option<BellFlash>,
+        effects: &EffectsConfig,
         now: EventTime,
     ) {
-        self.overlays.visual_bell_start = Some(now);
-        if cursor_error_pulse_enabled {
+        if let Some(flash) = flash {
+            self.overlays.bell_flash.request(flash);
+            self.compositor.dirty = true;
+        }
+        if effects.cursor_error_pulse.enabled {
+            self.compositor.dirty = true;
             self.compositor
                 .renderer_effects
                 .trigger_cursor_error_pulse(now.into_instant());
         }
-        if edge_snap_enabled {
+        if effects.edge_snap.enabled {
             let selected_info = self.compositor.current_frame.as_ref().and_then(|frame| {
                 frame
                     .window_infos
@@ -62,12 +61,19 @@ impl GuiFrameRenderState {
                         at_top,
                         at_bottom,
                         now.into_instant(),
-                        edge_snap_duration_ms,
+                        effects.edge_snap.duration_ms,
                     );
+                    self.compositor.dirty = true;
                 }
             }
         }
-        self.compositor.dirty = true;
+    }
+
+    /// The user typed or used the mouse in this window.
+    pub(in crate::render_thread) fn note_input_for_bell(&mut self) {
+        if self.overlays.bell_flash.note_input() {
+            self.compositor.dirty = true;
+        }
     }
 
     pub(in crate::render_thread) fn tick_idle_dim(

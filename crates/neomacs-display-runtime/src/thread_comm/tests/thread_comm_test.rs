@@ -402,14 +402,17 @@ fn thread_comms_split_channels_work() {
     // Emacs sends command, render receives
     emacs
         .cmd_tx
-        .send(RenderCommand::Ui(UiCommand::VisualBell {
+        .send(RenderCommand::Window(WindowCommand::RingBell {
             frame: FrameRef::Frame(7),
+            style: neomacs_display_protocol::bell::BellStyle::Visible,
         }))
         .unwrap();
     let cmd = render.cmd_rx.try_recv().unwrap();
     match cmd {
-        RenderCommand::Ui(UiCommand::VisualBell { frame }) => assert_eq!(frame.raw_id(), 7),
-        other => panic!("Expected VisualBell, got {:?}", other),
+        RenderCommand::Window(WindowCommand::RingBell { frame, .. }) => {
+            assert_eq!(frame.raw_id(), 7)
+        }
+        other => panic!("Expected RingBell, got {:?}", other),
     }
 
     // Render sends input, Emacs receives
@@ -1307,13 +1310,16 @@ fn render_command_hide_popup_menu() {
 }
 
 #[test]
-fn render_command_visual_bell() {
-    let cmd = RenderCommand::Ui(UiCommand::VisualBell {
+fn render_command_ring_bell() {
+    let cmd = RenderCommand::Window(WindowCommand::RingBell {
         frame: FrameRef::Frame(99),
+        style: neomacs_display_protocol::bell::BellStyle::Visible,
     });
     match cmd {
-        RenderCommand::Ui(UiCommand::VisualBell { frame }) => assert_eq!(frame.raw_id(), 99),
-        other => panic!("Expected VisualBell, got {:?}", other),
+        RenderCommand::Window(WindowCommand::RingBell { frame, .. }) => {
+            assert_eq!(frame.raw_id(), 99)
+        }
+        other => panic!("Expected RingBell, got {:?}", other),
     }
 }
 
@@ -1724,8 +1730,9 @@ fn channel_sends_multiple_commands_in_order() {
         .unwrap();
     comms
         .cmd_tx
-        .send(RenderCommand::Ui(UiCommand::VisualBell {
+        .send(RenderCommand::Window(WindowCommand::RingBell {
             frame: FrameRef::Primary,
+            style: neomacs_display_protocol::bell::BellStyle::Visible,
         }))
         .unwrap();
     comms
@@ -1740,8 +1747,10 @@ fn channel_sends_multiple_commands_in_order() {
         other => panic!("Expected Shutdown, got {:?}", other),
     }
     match comms.cmd_rx.try_recv().unwrap() {
-        RenderCommand::Ui(UiCommand::VisualBell { frame }) => assert_eq!(frame.raw_id(), 0),
-        other => panic!("Expected VisualBell, got {:?}", other),
+        RenderCommand::Window(WindowCommand::RingBell { frame, .. }) => {
+            assert_eq!(frame.raw_id(), 0)
+        }
+        other => panic!("Expected RingBell, got {:?}", other),
     }
     match comms.cmd_rx.try_recv().unwrap() {
         RenderCommand::Ui(UiCommand::DismissTooltip { .. }) => {}

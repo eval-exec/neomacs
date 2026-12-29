@@ -31,7 +31,13 @@ pub struct RenderPipelineSet {
     pub(super) pipelines: Pipelines,
     /// The styled box-border pipelines' inputs; they compile on first use.
     pub(super) styled_borders: super::styled_borders::StyledBorderInputs,
+    /// Draws the visible bell; it compiles at the first one.
+    pub(super) native_inverted: DeferredPipeline,
 }
+
+/// A pipeline that compiles when it is first drawn with, on that thread.
+pub(super) type DeferredPipeline =
+    std::sync::LazyLock<wgpu::RenderPipeline, Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>>;
 
 // The render thread compiles a set on a worker and moves it back.
 const _: () = {
@@ -88,6 +94,7 @@ impl RenderPipelineSet {
             urgency.threads(std::thread::available_parallelism().map_or(1, NonZeroUsize::get));
         let mut compiled = inputs.compile_all(threads);
         let styled_borders = inputs.styled_border_inputs();
+        let native_inverted = inputs.native_inverted();
         let mut take = |slot: PipelineSlot| {
             compiled[slot as usize]
                 .take()
@@ -141,6 +148,7 @@ impl RenderPipelineSet {
             bi_planar_bind_group_layout: inputs.video.bi_planar_bind_group_layout,
             pipelines,
             styled_borders,
+            native_inverted,
         }
     }
 
@@ -625,6 +633,10 @@ enum ImageFragment {
     Copy,
     /// The texel encoded for an sRGB target.
     Native,
+    /// [`Self::Copy`] with the colors inverted.
+    CopyInverted,
+    /// [`Self::Native`] with the encoded colors inverted.
+    NativeInverted,
 }
 
 impl ImageFragment {
@@ -634,6 +646,8 @@ impl ImageFragment {
             Self::Opaque => "fs_main_opaque",
             Self::Copy => "fs_copy",
             Self::Native => "fs_native",
+            Self::CopyInverted => "fs_copy_inverted",
+            Self::NativeInverted => "fs_native_inverted",
         }
     }
 }
@@ -1229,33 +1243,88 @@ impl<'device> PipelineInputs<'device> {
         fragment: ImageFragment,
         depth_stencil: Option<wgpu::DepthStencilState>,
     ) -> wgpu::RenderPipeline {
-        self.device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&self.image_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &self.image_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(GlyphVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.image_shader,
-                    entry_point: Some(fragment.entry_point()),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.target_format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: TRIANGLES,
-                depth_stencil,
-                multisample: SINGLE_SAMPLE,
-                cache: None,
-                multiview_mask: None,
-            })
+        image_pipeline(
+            self.device,
+            &ImageShader {
+                module: &self.image_shader,
+                layout: &self.image_pipeline_layout,
+                target_format: self.target_format,
+            },
+            label,
+            blend,
+            fragment,
+            depth_stencil,
+        )
     }
+
+    /// The pipeline of NativeCopy, but with the stored colors inverted.
+    fn native_inverted(&self) -> DeferredPipeline {
+        let device = self.device.clone();
+        let module = self.image_shader.clone();
+        let layout = self.image_pipeline_layout.clone();
+        let target_format = self.target_format;
+        let fragment = if target_format.is_srgb() {
+            ImageFragment::NativeInverted
+        } else {
+            ImageFragment::CopyInverted
+        };
+        DeferredPipeline::new(Box::new(move || {
+            image_pipeline(
+                &device,
+                &ImageShader {
+                    module: &module,
+                    layout: &layout,
+                    target_format,
+                },
+                "Visible Bell Pipeline",
+                None,
+                fragment,
+                None,
+            )
+        }))
+    }
+}
+
+/// The image shader module and the layout and target it compiles for.
+struct ImageShader<'a> {
+    module: &'a wgpu::ShaderModule,
+    layout: &'a wgpu::PipelineLayout,
+    target_format: wgpu::TextureFormat,
+}
+
+fn image_pipeline(
+    device: &wgpu::Device,
+    shader: &ImageShader<'_>,
+    label: &str,
+    blend: Option<wgpu::BlendState>,
+    fragment: ImageFragment,
+    depth_stencil: Option<wgpu::DepthStencilState>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(shader.layout),
+        vertex: wgpu::VertexState {
+            module: shader.module,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(GlyphVertex::desc())],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader.module,
+            entry_point: Some(fragment.entry_point()),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: shader.target_format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: TRIANGLES,
+        depth_stencil,
+        multisample: SINGLE_SAMPLE,
+        cache: None,
+        multiview_mask: None,
+    })
 }
 
 const TRIANGLES: wgpu::PrimitiveState = wgpu::PrimitiveState {

@@ -8,13 +8,15 @@
 //!   and the rounded corner mask are there because the frame is configured
 //!   that way, they occupy reserved geometry, and they do not animate.
 //! - `transient_overlays` — the popup menu, the tooltip, the IME pre-edit box,
-//!   the visual bell, the FPS readout and the typing-speed readout. Each is
-//!   there because of something that just happened, and three of them are
+//!   the FPS readout and the typing-speed readout. Each is
+//!   there because of something that just happened, and two of them are
 //!   still moving while they are drawn.
 //!
 //! The two interleave, which is why neither half owns a run of the order: the
-//! corner mask is a band and it goes on *after* the visual bell, because it
-//! has to cut the corners out of the flash as well as out of the picture.
+//! corner mask is a band and it goes on *after* the pre-edit box and before
+//! the readouts.
+//! The visible bell is not here: it inverts the finished picture, so
+//! `super::place_on_surface` draws it.
 //! Later passes draw over earlier ones, so this sequence is load-bearing in
 //! both directions and belongs in one file that does nothing else.
 //!
@@ -102,13 +104,6 @@ pub(super) fn render_frame_window_overlays_with_backdrop(
 
     frame_bands::draw(renderer, native, render, surface_view, frame, toolbar);
     transient_overlays::draw_panels(
-        renderer,
-        render,
-        surface_view,
-        native.content_size.0,
-        native.content_size.1,
-    );
-    transient_overlays::draw_visual_bell(
         renderer,
         render,
         surface_view,
