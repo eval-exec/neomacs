@@ -88,13 +88,21 @@ enum LaunchServicesPresence {
     Other(String),
 }
 
+/// Parse both output forms of `lsappinfo`.
+///
+/// macOS 27.0.1 prints nothing for an unregistered process and a summary with
+/// `type="Foreground"` for a registered one.  The macOS 26 CI image prints
+/// `"ApplicationType"=[ NULL ]` for an unregistered process, so the same
+/// key/value form is accepted with a value too.
 fn parse_lsappinfo_presence(stdout: &str) -> LaunchServicesPresence {
     let trimmed = stdout.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed == "\"ApplicationType\"=[ NULL ]" {
         return LaunchServicesPresence::Unregistered;
     }
     for token in trimmed.split_whitespace() {
-        if let Some(rest) = token.strip_prefix("type=\"")
+        if let Some(rest) = token
+            .strip_prefix("type=\"")
+            .or_else(|| token.strip_prefix("\"ApplicationType\"=\""))
             && let Some(kind) = rest.strip_suffix('"')
         {
             return match kind {
@@ -812,6 +820,14 @@ fn lsappinfo_presence_parser_handles_all_macos_states() {
     assert_eq!(
         parse_lsappinfo_presence(""),
         LaunchServicesPresence::Unregistered
+    );
+    assert_eq!(
+        parse_lsappinfo_presence("\"ApplicationType\"=[ NULL ]\n"),
+        LaunchServicesPresence::Unregistered
+    );
+    assert_eq!(
+        parse_lsappinfo_presence("\"ApplicationType\"=\"Foreground\"\n"),
+        LaunchServicesPresence::Foreground
     );
     assert_eq!(
         parse_lsappinfo_presence(
