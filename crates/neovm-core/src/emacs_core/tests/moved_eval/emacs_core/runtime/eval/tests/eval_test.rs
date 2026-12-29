@@ -87,6 +87,7 @@ use self::moved_eval_prelude::*;
 #[cfg(feature = "jit")]
 use crate::emacs_core::jit::compile;
 use crate::emacs_core::keyboard::CommandLoopHost;
+use crate::emacs_core::keyboard::after_command_mark::{BeforeCommand, finish_command_mark};
 
 /// The V1 minimal VM harness through the signed TA2 fence, with the REAL
 /// boot proof from core test_utils (S-2 precedent); the constructor itself
@@ -6853,7 +6854,7 @@ fn echo_clear_keeps_message_and_callback_mutations_invalidating() {
 }
 
 #[test]
-fn update_active_region_selection_after_command_calls_gnu_owned_selection_surface() {
+fn finish_command_mark_calls_gnu_owned_selection_surface() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
@@ -6861,13 +6862,14 @@ fn update_active_region_selection_after_command_calls_gnu_owned_selection_surfac
         r#"
 (setq selection-capture nil
       post-select-capture nil)
-(fset 'display-selections-p (lambda (&optional _display) t))
-(fset 'region-active-p (lambda () t))
+(set-marker (mark-marker) 1)
+(set-terminal-parameter nil 'xterm--set-selection t)
 (fset 'gui-set-selection
       (lambda (type data)
         (setq selection-capture (list type data))
         nil))
-(setq region-extract-function (lambda (_raw) "bcd")
+(setq tty-select-active-regions t
+      region-extract-function (lambda (_raw) "bcd")
       transient-mark-mode t
       mark-active t
       deactivate-mark nil
@@ -6881,8 +6883,8 @@ fn update_active_region_selection_after_command_calls_gnu_owned_selection_surfac
     )
     .expect("eval forms");
 
-    ev.update_active_region_selection_after_command()
-        .expect("update active region selection");
+    let before = BeforeCommand::capture(&ev);
+    finish_command_mark(&mut ev, before).expect("after-command mark step");
 
     let result = ev
         .eval_str("(list selection-capture post-select-capture saved-region-selection)")

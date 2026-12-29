@@ -9,6 +9,7 @@ mod abs;
 mod accessible_keymaps_semantics;
 mod add;
 mod advice;
+mod after_command;
 mod alist;
 mod and;
 mod aot_battery;

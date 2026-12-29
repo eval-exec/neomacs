@@ -15,6 +15,7 @@
 
 pub use neovm_value::keyboard_pure as pure;
 
+pub(crate) mod after_command_mark;
 mod command_loop;
 pub(crate) mod input_entries;
 

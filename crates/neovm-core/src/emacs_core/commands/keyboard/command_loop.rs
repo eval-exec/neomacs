@@ -6,6 +6,7 @@
 //! its GC, safepoint and generic quit substrate downward.  The trait is
 //! declared here and implemented for the evaluator's Context.
 
+use super::after_command_mark::{BeforeCommand, finish_command_mark};
 use crate::emacs_core::command_observation::{
     UserCommandIdentity, UserCommandObservation, UserCommandObservationStart, UserCommandOutcome,
 };
@@ -19,13 +20,10 @@ use crate::emacs_core::eval::{
 };
 use crate::emacs_core::forward::KeyboardVariable;
 use crate::emacs_core::intern::{SymId, WellKnown, format_symbol_name_for_diagnostic};
-use crate::emacs_core::value::{Value, ValueKind, eq_value_swp, equal_value};
+use crate::emacs_core::value::{Value, eq_value_swp, equal_value};
 
 static TOP_LEVEL_SYMBOL: WellKnown = WellKnown::TopLevel;
 static EXIT_TAG: WellKnown = WellKnown::Exit;
-static IDENTITY_SYMBOL: WellKnown = WellKnown::Identity;
-static ONLY_SYMBOL: WellKnown = WellKnown::Only;
-static TRANSIENT_MARK_MODE: WellKnown = WellKnown::TransientMarkMode;
 static NEOVM_STARTUP_LAST_PHASE: WellKnown = WellKnown::NeomacsStartupLastPhase;
 static NEOVM_STARTUP_LAST_CALL: WellKnown = WellKnown::NeomacsStartupLastCall;
 ///
@@ -84,7 +82,7 @@ pub(crate) trait CommandLoopHost {
     fn input_pending_for_auto_save(&mut self) -> bool;
     fn dispatch_command_in_loop(&mut self, command: Value) -> EvalResult;
     fn execute_kbd_macro_iteration_via_command_loop(&mut self) -> EvalResult;
-    fn update_active_region_selection_after_command(&mut self) -> EvalResult;
+    fn run_delayed_warnings_hook(&mut self) -> EvalResult;
     fn this_command_name_for_log(&self) -> crate::emacs_core::print::DiagnosticText;
     fn command_value_for_log(value: Value) -> crate::emacs_core::print::DiagnosticText;
     fn command_keys_for_log(keys: &[Value]) -> crate::emacs_core::print::DiagnosticText;
@@ -651,25 +649,6 @@ impl CommandLoopHost for Context {
             self.flush_pending_safe_funcalls();
             sync_current_buffer_to_selected_window(self);
 
-            // Save the outgoing `current-prefix-arg` into
-            // `last-prefix-arg` before reading the next command.
-            //
-            // Do NOT also transfer `prefix-arg` here: GNU's Lisp
-            // `command-execute` does that itself right before it
-            // calls `call-interactively`, and prefix commands such as
-            // `universal-argument` rely on `prefix-arg` surviving
-            // until that point.
-            let outgoing_prefix_arg = self
-                .eval_symbol_by_id(CommandLoopSymbol::CurrentPrefixArg.id())
-                .unwrap_or(Value::NIL);
-            // `kset_last_prefix_arg (current_kboard, Vcurrent_prefix_arg)`
-            // (`src/keyboard.c:1561`).
-            self.kset(
-                self.current_kboard(),
-                KeyboardVariable::LastPrefixArg,
-                outgoing_prefix_arg,
-            );
-
             // Reset this-command and related variables before reading
             // the next key sequence.  GNU keyboard.c:1416-1419 clears
             // Vthis_command, Vreal_this_command, Vthis_original_command,
@@ -822,6 +801,13 @@ impl CommandLoopHost for Context {
                 tracing::info!("Undefined key sequence: {}", desc.join(" "));
             }
 
+            // GNU records the buffer and resets `disable-point-adjustment`
+            // before `pre-command-hook` (`src/keyboard.c:1474-1489`): an edit
+            // or a motion by the hook counts as the command's, and the hook
+            // can turn the adjustment off for the command.
+            let before = BeforeCommand::capture(self);
+            self.assign_by_id(CommandLoopSymbol::DisablePointAdjustment.id(), Value::NIL);
+
             // GNU `keyboard.c:1464-1507`: `read_key_sequence` already applied
             // the one level of command remapping, so `this-command` and
             // `real-this-command` are the command it produced; asking again
@@ -850,19 +836,11 @@ impl CommandLoopHost for Context {
 
             let input_measurement = neomacs_display_protocol::input_latency::CommandInputs::begin();
 
-            // Finding 2: this-original-command stays at the original
-            // (pre-remap) command for the duration of the iteration
-            // unless a pre-command-hook explicitly cleared it.
-            if self
-                .eval_symbol_by_id(CommandLoopSymbol::ThisOriginalCommand.id())
-                .unwrap_or(Value::NIL)
-                .is_nil()
-            {
-                self.assign_by_id(
-                    CommandLoopSymbol::ThisOriginalCommand.id(),
-                    binding.original(),
-                );
-            }
+            // `this-original-command` is the command before remapping.
+            self.assign_by_id(
+                CommandLoopSymbol::ThisOriginalCommand.id(),
+                binding.original(),
+            );
 
             if let Some(last) = keys.last() {
                 self.assign_by_id(CommandLoopSymbol::LastCommandEvent.id(), *last);
@@ -927,18 +905,6 @@ impl CommandLoopHost for Context {
                     .unwrap_or(pre_boundary_cmd)
             };
 
-            // GNU `keyboard.c:1477-1486` snapshots prev-buffer/modiff and
-            // `last_point_position = PT` here, then resets
-            // `disable-point-adjustment` to nil so a command must opt back in
-            // to suppress the post-command point adjustment.
-            let apfp_prev_buffer = self.edit.buffers.current_buffer_id();
-            let apfp_last_pt = apfp_prev_buffer.map(|id| self.apfp_point(id)).unwrap_or(0);
-            let apfp_prev_modiff = apfp_prev_buffer
-                .and_then(|id| self.edit.buffers.get(id))
-                .map(|b| b.modified_tick())
-                .unwrap_or(0);
-            self.assign_by_id(CommandLoopSymbol::DisablePointAdjustment.id(), Value::NIL);
-
             // Execute the remapped command, matching GNU's
             // `calln (Qcommand_execute, Vthis_command)`.
             let command_execution_start = command_observation
@@ -956,9 +922,11 @@ impl CommandLoopHost for Context {
                 observation.finish_execution(start, outcome);
             }
 
-            // Keep the selected window's point and current buffer/runtime view
-            // aligned before post-command work and redisplay observe state.
-            sync_current_buffer_to_selected_window(self);
+            // Keep the selected window's point aligned before post-command work
+            // and redisplay observe it. The current buffer stays the one the
+            // command left: GNU selects the window's buffer only when the next
+            // iteration starts (`src/keyboard.c:1367`).
+            remember_selected_window_point(self);
 
             // GNU does not recover inside `command_loop_1'. Any non-local
             // result unwinds the unfinished command (so post-command hooks and
@@ -966,6 +934,17 @@ impl CommandLoopHost for Context {
             // the exhaustive Flow decision. In particular, a Signal must not
             // be flattened into a plain echo-area `message' here.
             exec_result?;
+
+            // `kset_last_prefix_arg (current_kboard, Vcurrent_prefix_arg)`
+            // (`src/keyboard.c:1561`). `prefix-arg` is not transferred here:
+            // Lisp `command-execute` does that before it calls the command.
+            let used_prefix_arg =
+                self.visible_variable_value_or_nil_by_id(CommandLoopSymbol::CurrentPrefixArg.id());
+            self.kset(
+                self.current_kboard(),
+                KeyboardVariable::LastPrefixArg,
+                used_prefix_arg,
+            );
 
             // Run post-command-hook via safe-run-hooks (Finding 7).
             // GNU `command_loop_1` calls `safe_run_hooks (Qpost_command_hook)`
@@ -987,6 +966,8 @@ impl CommandLoopHost for Context {
             self.echo_area_resize_exact_pending =
                 self.current_message().is_some() && self.active_minibuffer_window_id().is_none();
 
+            self.run_delayed_warnings_hook()?;
+
             // GNU updates the command-history variables after
             // post-command-hook and BEFORE `deactivate-mark`
             // (`src/keyboard.c:1579-1582`), so a signal from
@@ -1007,11 +988,15 @@ impl CommandLoopHost for Context {
                 self.kset(kb, KeyboardVariable::LastRepeatableCommand, real_this);
             }
 
-            // GNU runs the deactivate-mark / select-active-regions block
-            // strictly AFTER post-command-hook and command-history updates:
-            // keyboard.c:1597-1648, with `call0 (Qdeactivate_mark)` at 1611
-            // (propagating any error to `command_loop_2`).
-            self.update_active_region_selection_after_command()?;
+            // GNU ends the command's key sequence here: `this-command-keys` is
+            // empty from now on, and the rendered keys stay visible but the
+            // next command's events are not appended to them
+            // (`src/keyboard.c:1584-1595`).
+            self.set_translated_command_keys(Vec::new());
+            self.cancel_key_echo_state();
+
+            // An error here reaches `command_loop_2`, as in GNU.
+            finish_command_mark(self, before)?;
 
             // GNU `keyboard.c:1650-1671` finalize block: adjust point out of
             // invisible/intangible text after the command.  Gated like GNU on
@@ -1025,6 +1010,7 @@ impl CommandLoopHost for Context {
                     .and_then(|f| f.selected_window())
                     .and_then(|w| w.buffer_id());
                 let cur_pt = cur_buffer.map(|id| self.apfp_point(id)).unwrap_or(0);
+                let last_pt = before.point();
                 let disabled = self
                     .eval_symbol_by_id(CommandLoopSymbol::DisablePointAdjustment.id())
                     .unwrap_or(Value::NIL)
@@ -1034,26 +1020,16 @@ impl CommandLoopHost for Context {
                         .unwrap_or(Value::NIL)
                         .is_truthy();
                 if cur_buffer.is_some()
-                    && cur_buffer == apfp_prev_buffer
+                    && before.is_current_buffer(self)
                     && cur_buffer == win_buffer
-                    && apfp_last_pt != cur_pt
+                    && last_pt != cur_pt
                     && !disabled
                 {
-                    let modified = cur_buffer
-                        .and_then(|id| self.edit.buffers.get(id))
-                        .map(|b| b.modified_tick())
-                        .unwrap_or(apfp_prev_modiff)
-                        != apfp_prev_modiff;
-                    self.adjust_point_for_property(apfp_last_pt, modified)?;
-                    // Re-align the selected window with the adjusted point.
-                    sync_current_buffer_to_selected_window(self);
+                    let modified = before.modiff_differs(self);
+                    self.adjust_point_for_property(last_pt, modified)?;
+                    remember_selected_window_point(self);
                 }
             }
-
-            // Reset this-original-command for the next iteration so
-            // a fresh command starts the cycle clean (mirroring
-            // GNU's clear at the bottom of command_loop_1).
-            self.assign_by_id(CommandLoopSymbol::ThisOriginalCommand.id(), Value::NIL);
 
             if self.defining_kbd_macro()
                 && self
@@ -1063,12 +1039,6 @@ impl CommandLoopHost for Context {
             {
                 self.finalize_kbd_macro_runtime_chars();
             }
-
-            // GNU `command_loop_1` calls `cancel_echoing` at the command
-            // boundary: the rendered key sequence remains visible, but the
-            // next ordinary input no longer treats it as keyboard-owned and
-            // cannot append another command's events to it.
-            self.cancel_key_echo_state();
 
             // Keyboard audit Finding 9: auto-save-interval check.
             // GNU `keyboard.c:1491-1506`:
@@ -1125,13 +1095,7 @@ impl CommandLoopHost for Context {
         {
             self.safe_run_hook_maybe_narrowed(CommandLoopHook::PostCommand.id())?;
 
-            if self
-                .eval_symbol_by_id(CommandLoopSymbol::DelayedWarningsList.id())
-                .unwrap_or(Value::NIL)
-                .is_truthy()
-            {
-                self.safe_run_hook_if_bound(CommandLoopHook::DelayedWarnings.id())?;
-            }
+            self.run_delayed_warnings_hook()?;
         }
 
         // `kset_* (current_kboard, ...)` (`src/keyboard.c:1353-1356`); the
@@ -1248,109 +1212,16 @@ impl CommandLoopHost for Context {
         result
     }
 
-    fn update_active_region_selection_after_command(&mut self) -> EvalResult {
+    /// GNU `command_loop_1`: "If there are warnings waiting, process them"
+    /// (`src/keyboard.c:1346-1348,1575-1577`).
+    fn run_delayed_warnings_hook(&mut self) -> EvalResult {
         if self
-            .eval_symbol_by_id(crate::emacs_core::intern::WellKnown::MarkActive.id())
-            .unwrap_or(Value::NIL)
+            .visible_variable_value_or_nil_by_id(CommandLoopSymbol::DelayedWarningsList.id())
             .is_nil()
         {
             return Ok(Value::NIL);
         }
-
-        let transient_mark_mode = self
-            .eval_symbol_by_id(crate::emacs_core::intern::WellKnown::TransientMarkMode.id())
-            .unwrap_or(Value::NIL);
-        if transient_mark_mode == Value::symbol(&IDENTITY_SYMBOL) {
-            self.assign("transient-mark-mode", Value::NIL);
-        } else if transient_mark_mode == Value::symbol(&ONLY_SYMBOL) {
-            self.assign_by_id(TRANSIENT_MARK_MODE.id(), Value::symbol(&IDENTITY_SYMBOL));
-        }
-
-        if !self
-            .eval_symbol_by_id(CommandLoopSymbol::DeactivateMark.id())
-            .unwrap_or(Value::NIL)
-            .is_nil()
-        {
-            if self.should_invoke_preloaded_lisp(CommandLoopSymbol::DeactivateMark.id()) {
-                let _ = self.apply(
-                    Value::from_sym_id(CommandLoopSymbol::DeactivateMark.id()),
-                    vec![],
-                )?;
-            }
-            self.assign("saved-region-selection", Value::NIL);
-            return Ok(Value::NIL);
-        }
-
-        let display_selections_p = neovm_value::intern::intern("display-selections-p");
-        if !self.should_invoke_preloaded_lisp(display_selections_p)
-            || self
-                .apply(Value::from_sym_id(display_selections_p), vec![])?
-                .is_nil()
-        {
-            self.assign("saved-region-selection", Value::NIL);
-            return Ok(Value::NIL);
-        }
-
-        if self
-            .eval_symbol_by_id(crate::emacs_core::intern::WellKnown::SelectActiveRegions.id())
-            .unwrap_or(Value::NIL)
-            .is_nil()
-        {
-            self.assign("saved-region-selection", Value::NIL);
-            return Ok(Value::NIL);
-        }
-
-        let region_active_p = neovm_value::intern::intern("region-active-p");
-        if !self.should_invoke_preloaded_lisp(region_active_p)
-            || self
-                .apply(Value::from_sym_id(region_active_p), vec![])?
-                .is_nil()
-        {
-            self.assign("saved-region-selection", Value::NIL);
-            return Ok(Value::NIL);
-        }
-
-        let this_command = self
-            .eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
-            .unwrap_or(Value::NIL);
-        let inhibited_commands = self
-            .eval_symbol_by_id(
-                crate::emacs_core::intern::WellKnown::SelectionInhibitUpdateCommands.id(),
-            )
-            .unwrap_or(Value::NIL);
-        if self
-            .apply(
-                Value::symbol("memq"),
-                vec![this_command, inhibited_commands],
-            )?
-            .is_truthy()
-        {
-            self.assign("saved-region-selection", Value::NIL);
-            return Ok(Value::NIL);
-        }
-
-        let region_extract = self
-            .eval_symbol_by_id(crate::emacs_core::intern::WellKnown::RegionExtractFunction.id())
-            .unwrap_or(Value::symbol("buffer-substring"));
-        let text = self.apply(region_extract, vec![Value::NIL])?;
-        let text_len = match self.apply(Value::symbol("length"), vec![text])?.kind() {
-            ValueKind::Fixnum(len) => len,
-            _ => 0,
-        };
-        if text_len > 0 {
-            let _ = self.apply(
-                Value::symbol("gui-set-selection"),
-                vec![Value::symbol("PRIMARY"), text],
-            )?;
-        }
-        let _ = super::super::builtins::dispatch_builtin(
-            self,
-            "run-hook-with-args",
-            vec![Value::symbol("post-select-region-hook"), text],
-        )
-        .unwrap_or(Ok(Value::NIL))?;
-        self.assign("saved-region-selection", Value::NIL);
-        Ok(Value::NIL)
+        self.safe_run_hook_if_bound(CommandLoopHook::DelayedWarnings.id())
     }
 
     fn this_command_name_for_log(&self) -> crate::emacs_core::print::DiagnosticText {
@@ -1452,17 +1323,27 @@ pub fn recursive_edit(ctx: &mut Context) -> Result<(), String> {
 /// (the GNU `command_loop_1` `set_buffer_internal` step).  The state is
 /// eval-owned; the behaviour stays in the core command layer (stage-4 N17).
 fn sync_current_buffer_to_selected_window(eval: &mut crate::emacs_core::eval::Context) {
-    let Some(frame_id) = eval.frame_manager().selected_frame().map(|frame| frame.id) else {
+    let Some(frame_id) = remember_selected_window_point(eval) else {
         return;
     };
-    {
-        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        crate::emacs_core::window_cmds::remember_selected_window_point_in_state(
-            frames,
-            &mut buffers,
-            frame_id,
-        );
-    }
     crate::emacs_core::window_cmds::select_selected_window_buffer(eval, frame_id);
     let _ = eval.sync_current_buffer_runtime_state();
+}
+
+/// Copy the point of the selected window's buffer into the window, without
+/// changing the current buffer. Returns the selected frame.
+fn remember_selected_window_point(
+    eval: &mut crate::emacs_core::eval::Context,
+) -> Option<crate::window::FrameId> {
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .map(|frame| frame.id)?;
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    crate::emacs_core::window_cmds::remember_selected_window_point_in_state(
+        frames,
+        &mut buffers,
+        frame_id,
+    );
+    Some(frame_id)
 }
