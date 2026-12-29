@@ -88,6 +88,7 @@ mod oracle_echo_clear_callback;
 #[path = "oracle_window_text_chrome.rs"]
 mod oracle_window_text_chrome;
 
+#[cfg(target_os = "linux")]
 #[path = "oracle_x_open_connection.rs"]
 mod oracle_x_open_connection;
 
@@ -163,9 +164,11 @@ mod oracle_make_indirect_buffer_validation;
 #[path = "oracle_minibuffer_selected_window.rs"]
 mod oracle_minibuffer_selected_window;
 
+#[cfg(target_os = "linux")]
 #[path = "oracle_mode_line_flow.rs"]
 mod oracle_mode_line_flow;
 
+#[cfg(target_os = "linux")]
 #[path = "oracle_mode_line_live_spine.rs"]
 mod oracle_mode_line_live_spine;
 

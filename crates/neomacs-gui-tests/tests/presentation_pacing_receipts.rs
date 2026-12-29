@@ -79,6 +79,7 @@ enum WestonSession {
 }
 
 impl WestonSession {
+    #[cfg(feature = "local-host-tests")]
     fn start_gl_only(artifacts: &Path) -> Self {
         let session = WestonBenchSession::start(
             &artifacts.join("display"),
@@ -469,6 +470,7 @@ fn wayland_redisplay_presents_1_to_1_with_receipts_and_no_spurious_platform_redr
     );
 }
 
+#[cfg(feature = "local-host-tests")]
 #[test]
 // Prerequisites: requires release binary/pdump, GL Weston (--renderer=gl), and a hardware GPU adapter (quality_mode=Full).
 fn wayland_gpu_only_cursor_motion_presents_paced_receipts_without_unpaced_storm() {
@@ -532,6 +534,7 @@ fn wayland_gpu_only_cursor_motion_presents_paced_receipts_without_unpaced_storm(
     );
 }
 
+#[cfg(feature = "local-host-tests")]
 fn verify_receipts_monotonic_and_wire_ordered(receipts: &[String], wire: &[String], label: &str) {
     verify_receipts_distinct_and_on_wire(receipts, wire, label);
 
@@ -595,6 +598,7 @@ fn verify_receipts_monotonic_and_wire_ordered(receipts: &[String], wire: &[Strin
     );
 }
 
+#[cfg(feature = "local-host-tests")]
 #[test]
 // Prerequisites: requires release binary/pdump, GL Weston (--renderer=gl), and a hardware GPU adapter (quality_mode=Full).
 // #607 Stage 2B Mechanism A: reverting commit glyph-pass reuse makes p2_root_glyph_passes jump to 2*p2_commits (RED).
@@ -648,6 +652,7 @@ fn wayland_gpu_only_cursor_motion_reuses_commit_glyph_pass_without_second_build(
     );
 }
 
+#[cfg(feature = "local-host-tests")]
 #[test]
 // Prerequisites: requires release binary/pdump, GL Weston (--renderer=gl), and a hardware GPU adapter (quality_mode=Full).
 // #607 Stage 2B Mechanism B: reverting submit coalescing makes p2_retained_submits jump to 3*p2_composite_only (RED).

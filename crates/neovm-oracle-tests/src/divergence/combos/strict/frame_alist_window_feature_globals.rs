@@ -23,7 +23,10 @@ fn div_f9_frame_alist_defaults() {
 
 #[test]
 fn div_f9_window_system_and_type() {
-    let expect = expect_test::expect![[r#""OK (nil void-function gnu/linux t)""#]];
+    let expect = crate::common::host_expect!(
+        LinuxGnu => r#""OK (nil void-function gnu/linux t)""#,
+        MacosDarwin => r#""OK (nil void-function darwin t)""#,
+    );
     crate::common::assert_oracle_parity_expect(
         r##"
 (list (if (and neovm--oracle-window-system

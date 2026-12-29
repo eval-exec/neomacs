@@ -393,7 +393,7 @@ class FontFixtureProvisionerTests(unittest.TestCase):
         gui_macos = gui_wf.split("  macos-gui:", 1)[1]
         self.assertLess(
             gui_macos.index("uses: ./.github/actions/setup-font-fixtures"),
-            gui_macos.index("- name: Run the scenario-tier GUI tests"),
+            gui_macos.index("- name: Run real GUI tests"),
         )
 
         eco_wf = (WORKSPACE / ".github/workflows/tests-ecosystem.yml").read_text()

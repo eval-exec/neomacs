@@ -119,7 +119,10 @@ fn div_cx418_emacs_build_info() {
 /// system-type and system-name differences.
 #[test]
 fn div_cx418_system_type_name() {
-    let expect = expect_test::expect![[r#""OK (\"gnu/linux\" t)""#]];
+    let expect = crate::common::host_expect!(
+        LinuxGnu => r#""OK (\"gnu/linux\" t)""#,
+        MacosDarwin => r#""OK (\"darwin\" t)""#,
+    );
     crate::common::assert_oracle_parity_expect(
         r##"
 (list (symbol-name system-type)
