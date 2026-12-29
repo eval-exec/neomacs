@@ -1398,11 +1398,15 @@ fn oracle_mode_name_and_default_directory_default_values_are_nil() {
 }
 
 /// GNU `Fframe_parameter` (`src/frame.c:4150`) reports `modeline` as t on a
-/// normal batch/TTY frame, matching `(assq 'modeline (frame-parameters))`.
+/// normal batch/TTY frame, matching `(assq 'modeline (frame-parameters))`,
+/// while an uninterned `(make-symbol "modeline")` resolves its stored value.
 #[test]
 fn oracle_batch_frame_parameter_modeline_is_t() {
-    let form = r#"(frame-parameter nil 'modeline)"#;
-    let expect = expect_test::expect![[r#""OK t""#]];
+    let form = r#"(let ((uninterned (make-symbol "modeline")))
+  (modify-frame-parameters nil (list (cons uninterned 'custom)))
+  (list (frame-parameter nil 'modeline)
+        (frame-parameter nil uninterned)))"#;
+    let expect = expect_test::expect![[r#""OK (t custom)""#]];
     assert_oracle_parity_expect(form, expect);
 }
 

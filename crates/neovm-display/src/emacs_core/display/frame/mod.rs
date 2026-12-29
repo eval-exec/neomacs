@@ -4252,8 +4252,12 @@ pub(crate) fn frame_parameter_value(
             .unwrap_or(Value::fixnum(frame.lines() as i64)),
         // GNU `Fframe_parameters` (`src/frame.c:4150`) reports `modeline` =
         // `FRAME_WANTS_MODELINE_P (f)` (nil for minibuffer-only frames, t for
-        // normal frames, matching `builtin_frame_parameters`).
-        "modeline" => Value::bool_val(!frame.is_minibuffer_only()),
+        // normal frames, matching `builtin_frame_parameters`).  Match the
+        // interned `modeline` symbol by identity so an uninterned
+        // `(make-symbol "modeline")` falls through to the stored parameter.
+        "modeline" if param_key.symbol() == Value::symbol("modeline") => {
+            Value::bool_val(!frame.is_minibuffer_only())
+        }
         // GNU frame.c:4117 — buffer-list frame parameter stored
         // directly from f->buffer_list (most-recently-shown first).
         "buffer-list" => {
