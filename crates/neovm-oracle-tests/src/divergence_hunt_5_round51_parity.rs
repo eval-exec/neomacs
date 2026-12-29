@@ -33,7 +33,8 @@ fn oracle_dbus_init_bus_t_signals_wrong_bus_name() {
 
 /// GNU `Fdbus__init_bus` (`src/dbusbind.c:1288-1292`) returns the D-Bus
 /// connection reference counter.  On this linux-gtk3 batch session the
-/// system bus counter is 2.
+/// system bus counter is 2.  The case needs a host system bus; a missing
+/// bus makes GNU and NEO Emacs report the same connection error.
 #[test]
 fn oracle_dbus_init_bus_system_returns_two() {
     let form = r#"(condition-case err

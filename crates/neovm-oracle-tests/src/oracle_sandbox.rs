@@ -72,6 +72,7 @@ pub(crate) struct OracleSandbox {
     result_normalization: ResultNormalization,
     form_zygote_profile: ZygoteProfile,
     extra_env: Vec<(OsString, OsString)>,
+    removed_env: Vec<OsString>,
     /// Address space this case's GNU process needs beyond the shared default
     /// cap (see `common::oracle_mem_limit_bytes`).  `None` keeps the default.
     oracle_address_space_floor_mb: Option<u64>,
@@ -185,6 +186,7 @@ impl OracleSandbox {
             result_normalization: ResultNormalization::Exact,
             form_zygote_profile,
             extra_env: Vec::new(),
+            removed_env: Vec::new(),
             oracle_address_space_floor_mb: None,
         })
     }
@@ -232,6 +234,12 @@ impl OracleSandbox {
         self
     }
 
+    pub(crate) fn with_removed_env(mut self, names: &[&str]) -> Self {
+        self.removed_env
+            .extend(names.iter().map(|name| OsString::from(*name)));
+        self
+    }
+
     pub(crate) fn with_result_normalization(
         mut self,
         result_normalization: ResultNormalization,
@@ -257,6 +265,9 @@ impl OracleSandbox {
     /// deliberately selects another locale/TMPDIR says so in its source, while
     /// the default is the recorded one.
     pub(crate) fn configure(&self, command: &mut PinnedCommand) {
+        for name in &self.removed_env {
+            command.env_remove(name);
+        }
         for (name, value) in &self.extra_env {
             match name.to_str().and_then(CanonicalPin::from_env_name) {
                 Some(pin) => {
@@ -358,6 +369,7 @@ impl OracleSandbox {
         if !self.load_files.is_empty()
             || self.load_root_owner != LoadRootOwner::Project
             || !self.extra_env.is_empty()
+            || !self.removed_env.is_empty()
         {
             return ZygoteProfile::Base;
         }

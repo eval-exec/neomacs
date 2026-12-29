@@ -4,7 +4,7 @@
 //! expectations are GNU's printed results from the attested linux-gtk3
 //! oracle at mirror commit `a360712c9d272d950d8d8255ef74570f7e90b7d9`.
 
-use crate::common::assert_oracle_parity_expect;
+use crate::common::{assert_oracle_parity_expect, assert_oracle_parity_without_env_expect};
 
 /// GNU `Fframe_parameters` (`src/frame.c:4083-4153`) reports the live
 /// tty frame alist.  That alist does not include `icon-name`.
@@ -64,7 +64,7 @@ fn oracle_dbus_init_bus_session_error_includes_bus() {
     (dbus--init-bus :session)
   (error err))"#;
     let expect = expect_test::expect![[r#""OK (dbus-error \"No connection to bus\" :session)""#]];
-    assert_oracle_parity_expect(form, expect);
+    assert_oracle_parity_without_env_expect(form, &["DBUS_SESSION_BUS_ADDRESS"], expect);
 }
 
 /// GNU `Funencodable_char_position` (`src/coding.c:9245-9253`) validates

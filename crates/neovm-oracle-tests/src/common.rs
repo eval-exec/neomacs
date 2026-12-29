@@ -2354,6 +2354,15 @@ pub(crate) fn assert_oracle_parity_with_env_expect(
     assert_oracle_parity_expect_with_sandbox(form, expected, &sandbox, EvalProgram::Normalized);
 }
 
+pub(crate) fn assert_oracle_parity_without_env_expect(
+    form: &str,
+    removed_env: &[&str],
+    expected: expect_test::Expect,
+) {
+    let sandbox = oracle_sandbox(form, &[], &project_lisp_dir()).with_removed_env(removed_env);
+    assert_oracle_parity_expect_with_sandbox(form, expected, &sandbox, EvalProgram::Normalized);
+}
+
 /// Parity of a form together with what the engine wrote to a terminal while
 /// evaluating it.  Each engine run gets its own terminal from `open`, which
 /// also names the env the form finds it under; `observe` reduces that run's

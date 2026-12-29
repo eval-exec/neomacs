@@ -80,12 +80,11 @@ fn oracle_obarrayp_empty_vector_is_nil() {
 /// expanded name.
 #[test]
 fn oracle_sqlite_open_memory_string_prints_expanded_path() {
-    let form = r#"(unwind-protect
-    (and (string-match-p
-          "name=.*/:memory:"
-          (prin1-to-string (sqlite-open ":memory:")))
-         t)
-  (ignore-errors (delete-file (expand-file-name ":memory:"))))"#;
+    let form = r#"(let ((db (sqlite-open ":memory:")))
+  (unwind-protect
+      (and (string-match-p "name=.*/:memory:" (prin1-to-string db)) t)
+    (ignore-errors (sqlite-close db))
+    (ignore-errors (delete-file (expand-file-name ":memory:")))))"#;
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
@@ -94,12 +93,13 @@ fn oracle_sqlite_open_memory_string_prints_expanded_path() {
 /// FILE name.  An absolute `/tmp` path is printed after `name=`.
 #[test]
 fn oracle_sqlite_open_tmp_file_prints_expanded_path() {
-    let form = r#"(unwind-protect
-    (and (string-match-p
-          "name=/tmp/hunt31-oracle.sqlite"
-          (prin1-to-string (sqlite-open "/tmp/hunt31-oracle.sqlite")))
-         t)
-  (ignore-errors (delete-file "/tmp/hunt31-oracle.sqlite")))"#;
+    let form = r#"(let ((path "/tmp/hunt31-oracle.sqlite"))
+  (unwind-protect
+      (and (string-match-p
+            "name=/tmp/hunt31-oracle.sqlite"
+            (prin1-to-string (sqlite-open path)))
+           t)
+    (ignore-errors (delete-file path))))"#;
     let expect = expect_test::expect![[r#""OK t""#]];
     assert_oracle_parity_expect(form, expect);
 }
