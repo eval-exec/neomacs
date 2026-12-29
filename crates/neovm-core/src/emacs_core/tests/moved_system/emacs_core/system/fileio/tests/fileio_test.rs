@@ -1285,43 +1285,6 @@ fn test_delete_file_compat_missing_is_noop() {
     assert!(delete_file_compat(&path_str).is_ok());
 }
 
-#[test]
-fn test_builtin_delete_file_accepts_optional_trash_arg() {
-    let fileio_scratch =
-        neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
-    crate::test_utils::init_test_tracing();
-    let path = fileio_scratch
-        .path()
-        .join("neovm_delete_file_trash_arg.tmp");
-    let path_str = path.to_string_lossy().to_string();
-    let _ = fs::remove_file(&path);
-    fs::write(&path, b"x").unwrap();
-
-    let result = call_fileio_builtin!(
-        builtin_delete_file,
-        &vec![Value::string(&path_str), Value::T]
-    )
-    .unwrap();
-    assert_eq!(result, Value::NIL);
-    assert!(!path.exists());
-
-    let err = call_fileio_builtin!(
-        builtin_delete_file,
-        &vec![Value::string(&path_str), Value::NIL, Value::NIL]
-    )
-    .unwrap_err();
-    match err.into_kind() {
-        FlowKind::Signal(sig) => {
-            assert_eq!(sig.symbol_name(), "wrong-number-of-arguments");
-            assert_eq!(
-                sig.data,
-                vec![Value::symbol("delete-file"), Value::fixnum(3)]
-            );
-        }
-        other => panic!("expected signal, got {:?}", other),
-    }
-}
-
 #[cfg(unix)]
 #[test]
 fn builtin_delete_file_internal_handles_raw_unibyte_paths() {
@@ -1343,49 +1306,7 @@ fn builtin_delete_file_internal_handles_raw_unibyte_paths() {
 }
 
 #[test]
-fn test_builtin_delete_directory_basic_and_recursive() {
-    let fileio_scratch =
-        neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
-    crate::test_utils::init_test_tracing();
-    let root = fileio_scratch.path().join("neovm_delete_directory_test");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root_str = root.to_string_lossy().to_string();
-
-    // Non-recursive removal succeeds for empty directories.
-    assert_eq!(
-        call_fileio_builtin!(builtin_delete_directory, &vec![Value::string(&root_str)]).unwrap(),
-        Value::NIL
-    );
-    assert!(!root.exists());
-
-    // Non-recursive removal fails for non-empty directories.
-    fs::create_dir_all(&root).unwrap();
-    let nested = root.join("child.txt");
-    fs::write(&nested, b"x").unwrap();
-    let err = call_fileio_builtin!(builtin_delete_directory, &vec![Value::string(&root_str)])
-        .unwrap_err();
-    match err.into_kind() {
-        FlowKind::Signal(sig) => {
-            assert_eq!(sig.symbol_name(), "file-error");
-        }
-        other => panic!("expected signal, got {:?}", other),
-    }
-
-    // Recursive removal succeeds.
-    assert_eq!(
-        call_fileio_builtin!(
-            builtin_delete_directory,
-            &vec![Value::string(&root_str), Value::T]
-        )
-        .unwrap(),
-        Value::NIL
-    );
-    assert!(!root.exists());
-}
-
-#[test]
-fn test_builtin_delete_directory_eval_resolves_default_directory() {
+fn delete_directory_internal_resolves_default_directory() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
@@ -1400,7 +1321,7 @@ fn test_builtin_delete_directory_eval_resolves_default_directory() {
 
     let child = base.join("child");
     fs::create_dir_all(&child).unwrap();
-    builtin_delete_directory(&mut eval, &[Value::string("child")]).unwrap();
+    builtin_delete_directory_internal(&mut eval, &[Value::string("child")]).unwrap();
     assert!(!child.exists());
 
     let _ = fs::remove_dir_all(base);
@@ -3922,7 +3843,7 @@ fn test_builtin_file_ops_eval_respects_default_directory() {
     assert!(!base.join("beta.txt").exists());
     assert!(base.join("gamma.txt").exists());
 
-    builtin_delete_file(&mut eval, &[Value::string("gamma.txt")]).unwrap();
+    builtin_delete_file_internal(&mut eval, &[Value::string("gamma.txt")]).unwrap();
     assert!(!base.join("gamma.txt").exists());
 
     builtin_add_name_to_file(
@@ -3935,7 +3856,7 @@ fn test_builtin_file_ops_eval_respects_default_directory() {
         &base.join("alpha.txt").to_string_lossy(),
         &base.join("delta.txt").to_string_lossy(),
     );
-    builtin_delete_file(&mut eval, &[Value::string("delta.txt")]).unwrap();
+    builtin_delete_file_internal(&mut eval, &[Value::string("delta.txt")]).unwrap();
 
     let _ = fs::remove_dir_all(&base);
 }
@@ -10527,10 +10448,8 @@ fn core_lexical_resolver_aliases_share_lower_definition_and_visible_directory() 
     use neovm_value::heap_types::LispString;
 
     type Resolver = fn(&Context, &LispString) -> LispString;
-    let system: Resolver = neovm_system::emacs_core::fileio::resolve_filename_lisp_for_eval;
     let canonical: Resolver = file_name_expand::resolve_filename_lisp_for_eval;
     let legacy: Resolver = neovm_eval::emacs_core::eval::lifecycle::resolve_filename;
-    assert!(std::ptr::fn_addr_eq(system, canonical));
     assert!(std::ptr::fn_addr_eq(legacy, canonical));
 
     let mut context = crate::test_utils::new_context();
@@ -10542,11 +10461,11 @@ fn core_lexical_resolver_aliases_share_lower_definition_and_visible_directory() 
     context.set_variable("default-directory", Value::unibyte_string(base));
     let request = LispString::from_utf8("part/../leaf");
     let expected = format!("{base}leaf");
-    let via_system = system(&context, &request);
+    let via_canonical = canonical(&context, &request);
     let via_edit_host = EditHost::resolve_filename(&context, &request);
-    assert_eq!(via_system.as_bytes(), expected.as_bytes());
+    assert_eq!(via_canonical.as_bytes(), expected.as_bytes());
     assert_eq!(via_edit_host.as_bytes(), expected.as_bytes());
-    assert!(!via_system.is_multibyte());
+    assert!(!via_canonical.is_multibyte());
     assert!(!via_edit_host.is_multibyte());
 }
 

@@ -201,7 +201,8 @@ fn make_directory_eexist_omits_action_matches_gnu() {
     assert_eq!(symbol, "file-already-exists");
     assert_eq!(
         data,
-        vec!["File exists".to_string(), ex_str],
+        // GNU reports the expanded name, on Windows `c:/...`.
+        vec!["File exists".to_string(), expand_file_name(&ex_str, None)],
         "EEXIST data omits the action string and uses the bare strerror"
     );
     let _ = std::fs::remove_dir_all(fileio_scratch.path().join("ex_fix8"));

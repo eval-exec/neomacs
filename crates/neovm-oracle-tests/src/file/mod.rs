@@ -5,6 +5,7 @@ mod acl_strict_edge_semantics;
 mod attributes_strict_edge_semantics;
 mod chase_links_strict_edge_semantics;
 mod expand_wildcards_strict_edge_semantics;
+mod expanded_names;
 mod has_changed_strict_edge_semantics;
 mod in_directory_strict_edge_semantics;
 mod io_region_strict_edge_semantics;
