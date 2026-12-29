@@ -43,7 +43,6 @@ mod native {
     use crate::platform::{RestackOutcome, RestackPlacement, StackingOrderQueryResult};
     use crate::render_thread::frame_windows::GuiFrameWindowManager;
     use crate::render_thread::lifecycle::PlatformMonitorTracker;
-    use crate::render_thread::native_visibility::NativeWindowVisibility;
 
     fn x11_window_id(window: &dyn winit::window::Window) -> Option<X11Window> {
         match window.window_handle().ok()?.as_raw() {
@@ -62,9 +61,49 @@ mod native {
             .filter(|&atom| atom != 0)
     }
 
-    /// Check whether an active EWMH WM advertises `hint` in `_NET_SUPPORTED`
-    /// on `root` (GNU `x_wm_supports_1`, `src/xfns.c:7059-7060`).
+    /// Verify `_NET_SUPPORTING_WM_CHECK` on `root` points to a live window
+    /// whose own `_NET_SUPPORTING_WM_CHECK` equals itself (GNU
+    /// `src/xterm.c:27783-27807`), so stale root properties left behind after a
+    /// window manager crash fall back to `QueryTree`.
+    fn ewmh_supporting_wm_active(conn: &RustConnection, root: X11Window) -> bool {
+        let Some(wm_check) = intern_atom(conn, b"_NET_SUPPORTING_WM_CHECK") else {
+            return false;
+        };
+        let Ok(root_reply) = conn
+            .get_property(false, root, wm_check, AtomEnum::WINDOW, 0, 1)
+            .map_err(ReplyError::from)
+            .and_then(|cookie| cookie.reply())
+        else {
+            return false;
+        };
+        if root_reply.format != 32 || root_reply.type_ != Atom::from(AtomEnum::WINDOW) {
+            return false;
+        }
+        let Some(wm_win) = root_reply.value32().and_then(|mut it| it.next()) else {
+            return false;
+        };
+        if wm_win == 0 {
+            return false;
+        }
+        let Ok(child_reply) = conn
+            .get_property(false, wm_win, wm_check, AtomEnum::WINDOW, 0, 1)
+            .map_err(ReplyError::from)
+            .and_then(|cookie| cookie.reply())
+        else {
+            return false;
+        };
+        child_reply.format == 32
+            && child_reply.type_ == Atom::from(AtomEnum::WINDOW)
+            && child_reply.value32().and_then(|mut it| it.next()) == Some(wm_win)
+    }
+
+    /// Check whether a live EWMH WM advertises `hint` in `_NET_SUPPORTED`
+    /// on `root` (GNU `x_wm_supports_1`, `src/xfns.c:7059-7060`,
+    /// `src/xterm.c:27783-27807`).
     fn wm_supports_atom(conn: &RustConnection, root: X11Window, hint: Atom) -> bool {
+        if !ewmh_supporting_wm_active(conn, root) {
+            return false;
+        }
         let Some(net_supported) = intern_atom(conn, b"_NET_SUPPORTED") else {
             return false;
         };
@@ -75,6 +114,9 @@ mod native {
         let Ok(reply) = cookie.reply() else {
             return false;
         };
+        if reply.format != 32 || reply.type_ != Atom::from(AtomEnum::ATOM) {
+            return false;
+        }
         reply
             .value32()
             .is_some_and(|mut atoms| atoms.any(|atom| atom == hint))
@@ -178,14 +220,9 @@ mod native {
         sibling: u64,
         placement: RestackPlacement,
     ) -> RestackOutcome {
-        let Some(frame_state) = windows.get(frame) else {
-            return RestackOutcome::MissingWindow;
-        };
-        if frame_state.visibility != NativeWindowVisibility::Visible {
-            return RestackOutcome::SkippedNotVisible;
-        }
-        let Some(win1) = frame_state
-            .window()
+        let Some(win1) = windows
+            .get(frame)
+            .and_then(|state| state.window())
             .and_then(|win| x11_window_id(win.as_ref()))
         else {
             return RestackOutcome::MissingWindow;

@@ -80,7 +80,6 @@ mod native {
     use super::{Win32RestackPlan, compute_win32_restack_plan, match_top_to_bottom_hwnds};
     use crate::platform::{RestackOutcome, RestackPlacement, StackingOrderQueryResult};
     use crate::render_thread::frame_windows::GuiFrameWindowManager;
-    use crate::render_thread::native_visibility::NativeWindowVisibility;
 
     fn win32_hwnd(window: &dyn winit::window::Window) -> Option<isize> {
         match window.window_handle().ok()?.as_raw() {
@@ -135,14 +134,9 @@ mod native {
         sibling: u64,
         placement: RestackPlacement,
     ) -> RestackOutcome {
-        let Some(frame_state) = windows.get(frame) else {
-            return RestackOutcome::MissingWindow;
-        };
-        if frame_state.visibility != NativeWindowVisibility::Visible {
-            return RestackOutcome::SkippedNotVisible;
-        }
-        let Some(hwnd1_raw) = frame_state
-            .window()
+        let Some(hwnd1_raw) = windows
+            .get(frame)
+            .and_then(|state| state.window())
             .and_then(|win| win32_hwnd(win.as_ref()))
         else {
             return RestackOutcome::MissingWindow;

@@ -2676,6 +2676,11 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn frame_stacking_order(&mut self) -> Result<Option<Vec<FrameId>>, String> {
+        if self.display_identity.as_ref().is_some_and(|identity| {
+            identity.backend() == neomacs_display_protocol::GraphicalBackend::Wayland
+        }) {
+            return Ok(None);
+        }
         // The render thread answers only after it has made the first window,
         // which waits for Lisp.
         if self

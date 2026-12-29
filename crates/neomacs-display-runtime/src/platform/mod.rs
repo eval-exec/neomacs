@@ -95,9 +95,10 @@ pub(crate) enum RestackOutcome {
     /// The active windowing protocol does not support top-level restacking
     /// (e.g. Wayland).
     Unsupported,
-    /// Skipped because the moved frame is hidden or miniaturized, avoiding
-    /// OS calls (such as AppKit `orderWindow:relativeTo:`) that would pop a
-    /// hidden window back onto the screen.
+    /// Skipped because the moved frame is hidden or miniaturized on AppKit,
+    /// avoiding `-[NSWindow orderWindow:relativeTo:]` popping a hidden window
+    /// back onto the screen.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     SkippedNotVisible,
     /// Either the frame or its sibling has no live native window handle.
     MissingWindow,
