@@ -5,7 +5,8 @@
 //! oracle at mirror commit `a360712c9d272d950d8d8255ef74570f7e90b7d9`.
 
 use std::{
-    fs::File,
+    io::Read,
+    os::fd::AsRawFd,
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -27,32 +28,42 @@ impl PrivateBus {
             .duration_since(UNIX_EPOCH)
             .expect("system clock is after the Unix epoch")
             .as_nanos();
-        let address_file = std::env::temp_dir().join(format!(
-            "neomacs-hunt-system-{}-{nonce}.address",
-            std::process::id()
-        ));
         let mut child = Command::new("dbus-daemon")
             .args(["--session", "--nofork", "--print-address=1"])
             .arg(format!(
                 "--address=unix:abstract=neomacs-hunt-system-{}-{nonce}",
                 std::process::id()
             ))
-            .stdout(File::create(&address_file).expect("private bus address file"))
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .expect("private dbus-daemon is required");
+        let mut stdout = child.stdout.take().expect("dbus-daemon stdout is piped");
+        let fd = stdout.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        assert!(flags >= 0, "read dbus-daemon stdout flags");
+        let set = unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+        assert!(set >= 0, "make dbus-daemon stdout nonblocking");
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut published = Vec::new();
         let address = loop {
-            let address = std::fs::read_to_string(&address_file).unwrap_or_default();
-            if address.ends_with('\n') {
-                let _ = std::fs::remove_file(&address_file);
-                break address.trim().to_owned();
+            let mut chunk = [0u8; 256];
+            match stdout.read(&mut chunk) {
+                Ok(0) => {}
+                Ok(n) => published.extend_from_slice(&chunk[..n]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => panic!("read private D-Bus address: {error}"),
+            }
+            if published.contains(&b'\n') {
+                break String::from_utf8(published)
+                    .expect("private D-Bus address is UTF-8")
+                    .trim()
+                    .to_owned();
             }
             if child.try_wait().expect("dbus-daemon status").is_some() || Instant::now() >= deadline
             {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = std::fs::remove_file(&address_file);
                 panic!("private D-Bus daemon did not publish its address");
             }
             thread::sleep(Duration::from_millis(10));
