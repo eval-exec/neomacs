@@ -956,3 +956,80 @@ fn divider_corner_rectangles_separate_canonical_hit_and_visual_ownership() {
         );
     }
 }
+
+#[test]
+fn render_window_decorations_installs_cursor_window_face_when_use_default_background_is_false() {
+    use crate::display_face_policy::EffectiveWindowDefaultFace;
+    use crate::frame_face_arena::FrameFaceArena;
+    use crate::neovm_bridge::{DividerCornerPolicy, FaceResolver, ResolvedFace};
+    use crate::string_property_snapshot::StringSourceRootScope;
+    use crate::window_layout::{WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox};
+
+    let mut params = window_params();
+    params.window_system = true;
+    params.selected = true;
+    let frame = frame_params();
+    let geometry =
+        WindowFrameGeometryRequest::new(&params, &frame, 200.0, DividerCornerPolicy::Overlap)
+            .resolve();
+    let divider_paint = WindowLayoutBox::resolve(
+        &params,
+        WindowChromeMetrics::from_params(&params),
+        WindowDividerLayout::resolve(&params, &frame, geometry),
+    )
+    .divider_paint();
+    let info = window_info(&params);
+
+    let face_table = neovm_core::face::FaceTable::new();
+    let face_resolver = FaceResolver::new(
+        &face_table,
+        0x0000_0000,
+        0x00ff_ffff,
+        14.0,
+        Some("neo".to_string()),
+    );
+    let mut remapped = ResolvedFace::default();
+    remapped.font_size = 28.0;
+    remapped.bg = 0x0022_3344;
+    remapped.use_default_background = false;
+
+    let table = FrameFaceArena::default().begin_table_attempt();
+    let mut face_attempt = table.handle();
+    let effective =
+        EffectiveWindowDefaultFace::resolve(&face_resolver, &remapped, &mut face_attempt);
+    let remapped_id = effective.face_id();
+    assert_ne!(remapped_id, FaceId::new(0));
+    assert!(!effective.face().use_default_background);
+
+    let mut output = FrameOutputOwner::new();
+    output.set_face_attempt(face_attempt.clone());
+    output.render_window_decorations(
+        WindowFrameDecorationsRenderRequest::new(
+            &params,
+            &frame,
+            geometry,
+            &info,
+            divider_paint,
+            Some(&effective),
+        ),
+        ChromeRowRenderServices::new(
+            crate::font::frame_fonts::FrameFonts::cells(),
+            &face_resolver,
+            &mut face_attempt,
+            StringSourceRootScope::CallbackFree,
+            params.overline_margin,
+        ),
+    );
+
+    drop(face_attempt);
+    let (state, _seal) = output.finish(&frame, table).unwrap();
+    assert_eq!(
+        state.cursor_window_face,
+        Some((info.window_id, remapped_id))
+    );
+    let installed = state
+        .faces
+        .get(&remapped_id)
+        .expect("cursor_window_face must be installed even when use_default_background is false");
+    assert_eq!(installed.font_size, 28.0);
+}

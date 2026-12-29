@@ -69,9 +69,25 @@ fn ime_preedit_translates_the_owning_child_frame_baseline() {
 
     let stale = CursorTarget {
         window_id: 8,
-        ..target
+        ..target.clone()
     };
     assert!(
         frame_ime_preedit_overlay(Some(&preedit), Some(stale), 1, Some(&root), &children).is_none()
+    );
+
+    // A retained child whose font catalog generation lags behind the root is
+    // skipped by `scene.rs`; preedit must skip it too so it neither renders
+    // over a skipped child nor triggers repeated atlas resets.
+    let mut newer_root = root.clone();
+    newer_root.font_catalog_generation = newer_root.font_catalog_generation.next();
+    assert!(
+        frame_ime_preedit_overlay(
+            Some(&preedit),
+            Some(target),
+            1,
+            Some(&newer_root),
+            &children,
+        )
+        .is_none()
     );
 }

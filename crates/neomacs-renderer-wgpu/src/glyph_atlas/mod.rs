@@ -645,9 +645,32 @@ struct PinnedShapedFont {
     resolved_font_id: ResolvedFontId,
 }
 
+/// Positive, finite logical font size in pixels. Makes NaN, infinite, and
+/// non-positive sizes unrepresentable at the type level.
+#[derive(Clone, Copy, Debug)]
+struct PositiveFinitePx(f32);
+
+impl PositiveFinitePx {
+    fn new(px: f32) -> Option<Self> {
+        (px.is_finite() && px > 0.0).then_some(Self(px))
+    }
+
+    fn clamped_for_scale(self, scale_factor: f32) -> f32 {
+        let effective_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        self.0.max(1.0 / effective_scale)
+    }
+}
+
 struct ShapedTextAttrs {
     attrs: Attrs<'static>,
     pinned_primary: Option<PinnedShapedFont>,
+    /// Layout-resolved font pixel size (e.g. after `face-font-rescale-alist`
+    /// or fontset size overrides), overriding raw `Face::font_size` when set.
+    resolved_pixel_size: Option<PositiveFinitePx>,
 }
 
 impl ShapedTextAttrs {
@@ -1076,8 +1099,12 @@ impl WgpuGlyphAtlas {
         let shaped = self.shaped_attrs_for_text(text, face);
         let attrs = &shaped.attrs;
 
-        // Use font_size from face if available, otherwise default
-        let font_size = req_size;
+        // Honor the layout-resolved font's effective pixel size when present
+        // (matching `resolved_font_raster_px` under `face-font-rescale-alist`
+        // or fontset size overrides), falling back to `Face::font_size`.
+        let font_size = shaped
+            .resolved_pixel_size
+            .map_or(req_size, |px| px.clamped_for_scale(self.scale_factor));
 
         // Create metrics with the face's font size
         let line_height = font_size * 1.3;
@@ -2514,6 +2541,7 @@ impl WgpuGlyphAtlas {
         Some(ShapedTextAttrs {
             attrs,
             pinned_primary: Some(pinned_primary),
+            resolved_pixel_size: PositiveFinitePx::new(font.pixel_size),
         })
     }
 
@@ -2580,6 +2608,10 @@ impl WgpuGlyphAtlas {
                 None
             };
 
+            let mut resolved_pixel_size = resolved
+                .as_ref()
+                .and_then(|font| PositiveFinitePx::new(font.pixel_size));
+
             // Choose the font by what the cluster's presentation actually
             // requires, not by a selector char's own font.
             //
@@ -2601,6 +2633,7 @@ impl WgpuGlyphAtlas {
                     if let Some(shaped) = self.exact_shaped_attrs_for_resolved_font(&font) {
                         return shaped;
                     }
+                    resolved_pixel_size = PositiveFinitePx::new(font.pixel_size);
                     effective_family = font.family;
                     effective_weight = font.weight;
                     effective_style = match font.slant {
@@ -2629,6 +2662,7 @@ impl WgpuGlyphAtlas {
                 if let Some(shaped) = self.exact_shaped_attrs_for_resolved_font(&font) {
                     return shaped;
                 }
+                resolved_pixel_size = PositiveFinitePx::new(font.pixel_size);
                 effective_family = font.family;
                 effective_weight = font.weight;
                 effective_style = match font.slant {
@@ -2692,6 +2726,11 @@ impl WgpuGlyphAtlas {
             if let Some(style) = effective_style {
                 attrs = attrs.style(style);
             }
+            return ShapedTextAttrs {
+                attrs,
+                pinned_primary: None,
+                resolved_pixel_size,
+            };
         } else {
             // An unstyled renderer-only path has no semantic request to
             // resolve. Use cosmic's deterministic generic without consulting
@@ -2702,6 +2741,7 @@ impl WgpuGlyphAtlas {
         ShapedTextAttrs {
             attrs,
             pinned_primary: None,
+            resolved_pixel_size: None,
         }
     }
 
@@ -3808,6 +3848,53 @@ impl WgpuGlyphAtlas {
         .map(ComposedGlyphLookup::into_handles)
     }
 
+    /// Compute the atlas identity for an unpublished composed run (such as IME
+    /// preedit), incorporating the primary resolved font's effective pixel size
+    /// as well as every character's per-char fallback binding and pixel size so
+    /// neither rescaled fonts nor non-representative fallback changes reuse
+    /// stale glyphs.
+    fn unpublished_composed_font_identity(&self, face: &Face, text: &str) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.cached_face_font_identity(Some(face))
+            .base_identity
+            .hash(&mut hasher);
+        let mut has_color_font = false;
+        if let Some(primary) = self.face_resolved_font(face) {
+            primary.id.hash(&mut hasher);
+            primary.identity.hash(&mut hasher);
+            primary.pixel_size.to_bits().hash(&mut hasher);
+            if self.color_font_ids.contains(&primary.id) {
+                has_color_font = true;
+            }
+        }
+        if let Some(by_char) = self.frame_char_fonts.get(&face.id) {
+            // Include `representative_char_for_cluster(text)` alongside literal
+            // characters: emoji presentation sequences (containing U+FE0F)
+            // resolve through synthesized `U+1F600`, which is absent from
+            // `text.chars()`.
+            let repr_char =
+                neomacs_layout_engine::composition::representative_char_for_cluster(text);
+            for ch in text.chars().chain(repr_char) {
+                if let Some(binding) = by_char.get(&ch) {
+                    ch.hash(&mut hasher);
+                    binding.resolved_font_id.hash(&mut hasher);
+                    binding.glyph_id.hash(&mut hasher);
+                    if let Some(font) = self.frame_fonts.get(&binding.resolved_font_id) {
+                        font.identity.hash(&mut hasher);
+                        font.pixel_size.to_bits().hash(&mut hasher);
+                        if self.color_font_ids.contains(&binding.resolved_font_id) {
+                            has_color_font = true;
+                        }
+                    }
+                }
+            }
+        }
+        if has_color_font {
+            hash_foreground(face.foreground).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     fn get_or_create_composed_atlas_lookup_result(
         &mut self,
         device: &wgpu::Device,
@@ -3821,13 +3908,10 @@ impl WgpuGlyphAtlas {
         subpixel: SubpixelRequest,
     ) -> Result<ComposedGlyphLookup, GlyphAtlasError> {
         let glyph_stream_identity = self.glyph_stream_identity_for_composed(face, text);
-        // Unpublished runs (including preedit) use the same representative font as shaped_attrs_for_text.
         let mut font_identity = if glyph_stream_identity.is_none()
             && let Some(face) = face
-            && let Some(ch) =
-                neomacs_layout_engine::composition::representative_char_for_cluster(text)
         {
-            self.glyph_font_identity_for_char(Some(face), ch)
+            self.unpublished_composed_font_identity(face, text)
         } else {
             glyph_font_identity(face)
         };

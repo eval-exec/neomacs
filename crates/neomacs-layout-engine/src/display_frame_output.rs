@@ -319,11 +319,11 @@ impl FrameOutputOwner {
         {
             let id = default.face_id();
             self.cursor_window_face = Some((request.info.window_id, id));
-            // An empty buffer with an inherited background may publish no glyph or fill.
-            if default.face().use_default_background {
-                let face = self.builder.bind_resolved_face(id, default.face());
-                install_output_resolved_face(&mut self.builder, &face, None);
-            }
+            // Always bind and install the selected window's remapped default
+            // face independently of whether background fills are painted, so
+            // `cursor_face` can always resolve `cursor_window_face`.
+            let face = self.builder.bind_resolved_face(id, default.face());
+            install_output_resolved_face(&mut self.builder, &face, None);
         }
         request.render_and_apply(self.frame_output_target(), render_services);
     }
