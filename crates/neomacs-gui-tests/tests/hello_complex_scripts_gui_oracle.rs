@@ -57,8 +57,12 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
                (_ (font-put spec 'spec-custom '(1 2)))
                (listed (car (list-fonts spec)))
                (found (find-font spec))
+               (e-default-file (font-get listed :file))
+               (e-default-full (font-get listed :full-name))
                (_ (font-put listed 'my-prop '(3 4)))
                (_ (font-put listed 'family 'custom-sym))
+               (_ (font-put listed :file "custom-ent-file"))
+               (_ (font-put listed :full-name "custom-ent-full"))
                (f14 (open-font listed 14))
                (g14 (list (font-get f14 :lang)
                           (font-get f14 :script)
@@ -67,7 +71,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
                           (font-get f14 'my-prop)
                           (font-get f14 'family)
                           (eq (font-get f14 :family) default-fam)
-                          (font-get f14 :file)))
+                          e-default-file
+                          e-default-full
+                          (font-get f14 :file)
+                          (font-get f14 :full-name)))
                (_ (font-put f14 'my-prop 'mutated-on-obj))
                (e-after-obj (font-get listed 'my-prop))
                (_ (font-put listed 'my-prop 'updated-on-entity))
@@ -75,8 +82,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
                (f16 (open-font listed 16))
                (otf-e (car (list-fonts (font-spec :registry "iso10646-1" :otf '(dev2 nil (rphf))))))
                (otf-o (and otf-e (open-font otf-e 14)))
-               (otf-res (list (and otf-e (font-get otf-e :otf))
-                              (and otf-o (font-get otf-o :otf)))))
+               (_ (unless (and otf-e otf-o)
+                    (error "Expected a font matching :otf (dev2 nil (rphf))")))
+               (otf-res (list (font-get otf-e :otf)
+                              (font-get otf-o :otf))))
           (push (format "extra-find %S" (list (font-get found :lang)
                                               (font-get found :script)
                                               (font-get found :user-spec)
@@ -192,6 +201,10 @@ fn hello_complex_scripts_and_font_extra_propagation_match_gnu() {
         &root,
         "hello-complex-scripts-neo",
         &neomacs_test_env::neomacs_binary_path(&root),
+    );
+    assert!(
+        gnu.contains("extra-otf ((dev2 nil (rphf)) (dev2 nil (rphf)))"),
+        "expected GNU oracle to resolve a qualifying :otf font:\n{gnu}"
     );
     assert_eq!(neo, gnu);
 }

@@ -2070,17 +2070,13 @@ pub enum FontPropertySlot {
     /// `:adstyle`, `:registry`, `:weight`, `:slant`, `:width`, `:size`,
     /// `:dpi`, `:spacing`, `:avgwidth`).
     SpecSlot,
-    /// Opened-font-object-only vector slot (`:full-name`, `:file`) that
-    /// `font-entity` carries for XLFD / `font-info` materialization rather than
-    /// `FONT_EXTRA_INDEX`.
-    ObjectOnlySlot,
     /// Internal Neomacs entity bookkeeping slot (`:neomacs-entity-handle`,
-    /// `:neomacs-opened-fonts`, `:postscript-name`), never exposed in
-    /// `FONT_EXTRA_INDEX`.
+    /// `:neomacs-opened-fonts`, `:neomacs-entity-file`,
+    /// `:neomacs-entity-postscript-name`), never exposed in `FONT_EXTRA_INDEX`.
     InternalSlot,
     /// `FONT_EXTRA_INDEX` property (`:name`, `:otf`, `:lang`, `:script`,
-    /// `:user-spec`, `:antialias`, `:minspace`, `:destination`, and any
-    /// custom keyword or plain symbol).
+    /// `:user-spec`, `:file`, `:full-name`, `:postscript-name`, `:antialias`,
+    /// `:minspace`, `:destination`, and any custom keyword or plain symbol).
     Extra,
 }
 
@@ -2092,10 +2088,10 @@ impl FontPropertySlot {
         match resolve_sym(id) {
             ":type" | ":foundry" | ":family" | ":adstyle" | ":registry" | ":weight" | ":slant"
             | ":width" | ":size" | ":dpi" | ":spacing" | ":avgwidth" => Self::SpecSlot,
-            ":full-name" | ":file" => Self::ObjectOnlySlot,
-            ":neomacs-entity-handle" | ":neomacs-opened-fonts" | ":postscript-name" => {
-                Self::InternalSlot
-            }
+            ":neomacs-entity-handle"
+            | ":neomacs-opened-fonts"
+            | ":neomacs-entity-file"
+            | ":neomacs-entity-postscript-name" => Self::InternalSlot,
             _ => Self::Extra,
         }
     }

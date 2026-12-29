@@ -4273,7 +4273,15 @@ pub(crate) fn fontset_xlfd_with_registry(font: &Value, registry_alias: &str) -> 
         // and drop the old registry, so the alias is the sole registry field.
         if !matches!(
             key_name,
-            "name" | "full-name" | "file" | "type" | "registry" | "neomacs-entity-handle"
+            "name"
+                | "full-name"
+                | "file"
+                | "type"
+                | "registry"
+                | "neomacs-entity-handle"
+                | "neomacs-opened-fonts"
+                | "neomacs-entity-file"
+                | "neomacs-entity-postscript-name"
         ) {
             elems.push(fields.at(index));
             elems.push(fields.at(index + 1));
@@ -4900,12 +4908,12 @@ fn build_font_entity_for_spec_match(
     }
     if let Some(postscript_name) = &matched.postscript_name {
         push_field(
-            "postscript-name",
+            "neomacs-entity-postscript-name",
             Value::heap_string(postscript_name.clone()),
         );
     }
     if let Some(file) = &matched.file {
-        push_field("file", Value::heap_string(file.clone()));
+        push_field("neomacs-entity-file", Value::heap_string(file.clone()));
     }
     // Scalable entities carry average width 0 (GNU src/ftfont.c sets
     // FONT_AVGWIDTH_INDEX to 0, exposed as `QCavgwidth`); the XLFD renders it
@@ -5252,8 +5260,8 @@ fn font_info_snapshot_for_entity(
         handle,
         family: text_field("family"),
         registry: text_field("registry"),
-        file: text_field("file"),
-        postscript_name: text_field("postscript-name"),
+        file: text_field("neomacs-entity-file"),
+        postscript_name: text_field("neomacs-entity-postscript-name"),
         weight: font_vector_get_flexible(&elems, "weight").and_then(font_weight_from_value),
         slant: font_vector_get_flexible(&elems, "slant").and_then(font_slant_from_value),
         width: font_vector_get_flexible(&elems, "width").and_then(|value| {
@@ -5279,7 +5287,8 @@ fn font_info_snapshot_for_entity(
     let probe = opened.metrics;
     let driver_pixel_size = opened.driver_pixel_size;
     let file = opened.file.or_else(|| {
-        font_vector_get_flexible(&elems, "file").and_then(|value| value.as_lisp_string().cloned())
+        font_vector_get_flexible(&elems, "neomacs-entity-file")
+            .and_then(|value| value.as_lisp_string().cloned())
     });
     // Element 14: (opentype GSUB . GPOS) like GNU's
     // `Fcons (Qopentype, otf_capability (font))` (font.c Ffont_info).

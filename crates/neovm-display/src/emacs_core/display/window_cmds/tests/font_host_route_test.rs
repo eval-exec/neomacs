@@ -1231,8 +1231,12 @@ fn font_extra_properties_propagate_through_list_find_and_open_font() {
                        (_ (font-put spec 'spec-custom '(1 2))) \
                        (listed (car (list-fonts spec))) \
                        (found (find-font spec)) \
+                       (e-default-file (font-get found :file)) \
+                       (e-default-full (font-get found :full-name)) \
                        (_ (font-put found 'entity-prop '(3 4))) \
                        (_ (font-put found 'family 'plain-sym)) \
+                       (_ (font-put found :file \"custom-ent-file\")) \
+                       (_ (font-put found :full-name \"custom-ent-full\")) \
                        (f14 (open-font found 14)) \
                        (g-lang (font-get f14 :lang)) \
                        (g-script (font-get f14 :script)) \
@@ -1243,6 +1247,7 @@ fn font_extra_properties_propagate_through_list_find_and_open_font() {
                        (g-fam-sym (font-get f14 'family)) \
                        (g-fam-kw (font-get f14 :family)) \
                        (g-file (font-get f14 :file)) \
+                       (g-full (font-get f14 :full-name)) \
                        (_ (font-put f14 'entity-prop 'mutated-on-obj)) \
                        (e-after-obj-mut (font-get found 'entity-prop)) \
                        (_ (font-put found 'entity-prop 'updated-on-entity)) \
@@ -1250,13 +1255,21 @@ fn font_extra_properties_propagate_through_list_find_and_open_font() {
                        (f14-eq (eq f14 f14-cached)) \
                        (f14-after-ent-mut (font-get f14-cached 'entity-prop)) \
                        (f16 (open-font found 16)) \
-                       (f16-prop (font-get f16 'entity-prop))) \
+                       (f16-prop (font-get f16 'entity-prop)) \
+                       (spec2 (font-spec :family \"Neo Mono\")) \
+                       (_ (font-put spec2 :file \"spec-file\")) \
+                       (_ (font-put spec2 :full-name \"spec-full\")) \
+                       (e2 (find-font spec2)) \
+                       (f2 (open-font e2 14))) \
                   (list (font-get listed :lang) (font-get listed :otf) (font-get listed 'spec-custom) \
+                        e-default-file e-default-full \
                         g-lang g-script g-user g-otf g-spec-custom g-entity-prop \
-                        g-fam-sym g-fam-kw g-file \
-                        e-after-obj-mut f14-eq f14-after-ent-mut f16-prop))";
+                        g-fam-sym g-fam-kw g-file g-full \
+                        e-after-obj-mut f14-eq f14-after-ent-mut f16-prop \
+                        (font-get e2 :file) (font-get e2 :full-name) \
+                        (font-get f2 :file) (font-get f2 :full-name)))";
     assert_eq!(
         on_fresh_main(form).0,
-        "(en (dev2 nil (rphf)) (1 2) en latin \"u\" (dev2 nil (rphf)) (1 2) (3 4) plain-sym Neo\\ Mono nil (3 4) t mutated-on-obj updated-on-entity)"
+        "(en (dev2 nil (rphf)) (1 2) nil nil en latin \"u\" (dev2 nil (rphf)) (1 2) (3 4) plain-sym Neo\\ Mono \"custom-ent-file\" \"custom-ent-full\" (3 4) t mutated-on-obj updated-on-entity \"spec-file\" \"spec-full\" \"spec-file\" \"spec-full\")"
     );
 }
