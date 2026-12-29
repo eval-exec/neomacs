@@ -115,6 +115,74 @@ enum GpuStartupAction {
     ImageSizeWhilePending,
 }
 
+/// Ask WINDOW to close as a window manager does, with a `WM_DELETE_WINDOW`
+/// client message.
+///
+/// `xdotool windowclose` destroys the window instead. The editor treats that
+/// as a lost display and exits with status 70, not as a close request.
+/// (`xdotool windowquit` sends this message, but only since 3.20210804.)
+#[cfg(target_os = "linux")]
+fn request_window_close(display: &str, window: std::ffi::c_ulong) -> Result<(), String> {
+    use x11_dl::xlib;
+
+    struct Connection<'a> {
+        xlib: &'a xlib::Xlib,
+        display: *mut xlib::Display,
+    }
+    impl Drop for Connection<'_> {
+        fn drop(&mut self) {
+            // SAFETY: `display` is the live connection `XOpenDisplay` returned.
+            // Closing it flushes the queued message.
+            unsafe { (self.xlib.XCloseDisplay)(self.display) };
+        }
+    }
+
+    let xlib = xlib::Xlib::open().map_err(|error| error.to_string())?;
+    let name = std::ffi::CString::new(display).map_err(|error| error.to_string())?;
+    // SAFETY: `name` is NUL-terminated and outlives the call.
+    let raw = unsafe { (xlib.XOpenDisplay)(name.as_ptr()) };
+    if raw.is_null() {
+        return Err(format!("could not open X display {display}"));
+    }
+    let connection = Connection {
+        xlib: &xlib,
+        display: raw,
+    };
+    // SAFETY: the connection is live and the atom names are NUL-terminated.
+    let intern = |name: &std::ffi::CStr| unsafe {
+        (xlib.XInternAtom)(connection.display, name.as_ptr(), xlib::False)
+    };
+    let mut data = xlib::ClientMessageData::new();
+    data.set_long(0, intern(c"WM_DELETE_WINDOW") as std::ffi::c_long);
+    data.set_long(1, xlib::CurrentTime as std::ffi::c_long);
+    let mut event = xlib::XEvent {
+        client_message: xlib::XClientMessageEvent {
+            type_: xlib::ClientMessage,
+            serial: 0,
+            send_event: xlib::True,
+            display: connection.display,
+            window,
+            message_type: intern(c"WM_PROTOCOLS"),
+            format: 32,
+            data,
+        },
+    };
+    // SAFETY: `event` is a fully initialized client message for `window`.
+    let sent = unsafe {
+        (xlib.XSendEvent)(
+            connection.display,
+            window,
+            xlib::False,
+            xlib::NoEventMask,
+            &mut event,
+        )
+    };
+    if sent == 0 {
+        return Err("could not encode the close request".into());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn check_pending_gpu(action: GpuStartupAction) {
     use std::{
@@ -421,27 +489,35 @@ fn check_pending_gpu(action: GpuStartupAction) {
                         return Err("GPU discovery was no longer blocked before windowclose".into());
                     }
                 }
-                let mut change = Command::new("xdotool");
                 match action {
                     GpuStartupAction::CloseWindow => {
-                        change.args(["windowclose", window]);
+                        let display = session
+                            .env()
+                            .iter()
+                            .find_map(|(key, value)| (key == "DISPLAY").then_some(value.as_str()))
+                            .ok_or("the X11 session has no DISPLAY")?;
+                        request_window_close(
+                            display,
+                            window.parse().map_err(|error| format!("{error}"))?,
+                        )?;
                     }
                     GpuStartupAction::ResizeAndComplete | GpuStartupAction::KeyboardAndComplete => {
+                        let mut change = Command::new("xdotool");
                         change.args(["windowsize", window, "901", "603"]);
+                        for (key, value) in session.env() {
+                            change.env(key, value);
+                        }
+                        if !change
+                            .status()
+                            .map_err(|error| error.to_string())?
+                            .success()
+                        {
+                            return Err("xdotool could not change the owned native window".into());
+                        }
                     }
                     GpuStartupAction::LoseDisplay | GpuStartupAction::ImageSizeWhilePending => {
                         unreachable!()
                     }
-                }
-                for (key, value) in session.env() {
-                    change.env(key, value);
-                }
-                if !change
-                    .status()
-                    .map_err(|error| error.to_string())?
-                    .success()
-                {
-                    return Err("xdotool could not change the owned native window".into());
                 }
             }
             if let Some(driver) = &driver {
