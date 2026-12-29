@@ -45,7 +45,8 @@ use crate::encoding::{CodingEncoderState, RuntimeCodingSystem};
 pub use neovm_value::display_vocab::GlyphTextMetrics;
 
 pub trait TextHost: EditHost {
-    /// The host's memo for one automatic-composition resolution pass. The
+    /// The host's memo for one automatic-composition resolution pass, bound to
+    /// the window being laid out. The
     /// caller that runs the pass owns it and threads it down explicitly; text
     /// bodies only carry it to [`Self::composition_font_or_frame_at`] and
     /// [`Self::invalidate_composition_font_pass`]. TEXT-HOST row.
@@ -185,11 +186,12 @@ pub trait TextHost: EditHost {
     }
 
     /// GNU `autocmp_chars`'s font/frame resolution (`src/composite.c:958-971`)
-    /// without invoking Lisp `font-at`.  Returns the displaying window's frame
+    /// without invoking Lisp `font-at`.  The window is PASS's, or without a
+    /// pass the one displaying the current buffer.  Returns that window's frame
     /// on non-window (TTY/batch) frames, the resolved font object on graphical
     /// frames, or `None` when automatic composition is inhibited or no font
-    /// object can be resolved.  PASS, when the caller runs one, memoizes
-    /// buffer positions; every answer equals the unmemoized one.  TEXT-HOST row.
+    /// object can be resolved.  PASS, when the caller runs one, also memoizes
+    /// buffer positions.  TEXT-HOST row.
     fn composition_font_or_frame_at(
         &mut self,
         pass: Option<&mut Self::CompositionFontPass>,

@@ -442,11 +442,11 @@ pub(crate) fn composition_font_or_frame_at(
 }
 
 /// The display layer's memo for one automatic-composition resolution pass:
-/// facts about the current buffer, window and faces that stay true while no
-/// Lisp runs, plus the fonts already resolved under them.
+/// the window being laid out, facts about the current buffer and faces that
+/// stay true while no Lisp runs, and the fonts already resolved under them.
 ///
-/// A memo is a pure cache. Every answer equals the unmemoized
-/// [`composition_font_or_frame_at`] for the same state.
+/// Every answer equals the unmemoized [`composition_font_or_frame_at`] when
+/// that window is the one it would find displaying the current buffer.
 pub trait CompositionFontMemo {
     /// GNU `autocmp_chars`'s font object (GUI frame) or frame (non-window
     /// frame) for current-buffer position POS.

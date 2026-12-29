@@ -3307,9 +3307,14 @@ fn composition_font_pass_answers_like_the_unmemoized_lookup_across_invalidation(
         ..Default::default()
     }));
 
+    let window = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .selected_window;
     let unmemoized = composition_font_or_frame_at(&mut eval, 4, Value::NIL)
         .expect("GUI frame must resolve a font object");
-    let mut pass = composition_font_pass();
+    let mut pass = composition_font_pass(window);
     for _ in 0..4 {
         assert_eq!(
             eval.composition_font_or_frame_at(Some(&mut pass), 4, Value::NIL),
@@ -3325,7 +3330,7 @@ fn composition_font_pass_answers_like_the_unmemoized_lookup_across_invalidation(
         Some(unmemoized),
         "an invalidated pass must rebuild and answer like the unmemoized lookup"
     );
-    let mut other = composition_font_pass();
+    let mut other = composition_font_pass(window);
     assert_eq!(
         eval.composition_font_or_frame_at(Some(&mut other), 4, Value::NIL),
         Some(unmemoized),

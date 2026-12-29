@@ -11857,6 +11857,7 @@ impl LayoutEngine {
             let composition_resolve_started = std::time::Instant::now();
             let _composition_resolve_misses = layout_buffer.resolve_automatic_composition_advances(
                 evaluator,
+                window_id,
                 buf_id,
                 resolve_start..resolve_end,
                 seeded_ref,

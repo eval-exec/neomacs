@@ -2510,6 +2510,9 @@ impl LayoutBufferSnapshot {
     /// resolved rule gstring is put in the evaluator's GNU-shaped-gstring
     /// cache (`composition_gstring_put_cache`), so later layouts reuse it
     /// without running the rule.
+    /// `window` is the window being laid out. It supplies the fonts even when
+    /// it does not display `buffer_id`, as GNU's `it->w` does.
+    ///
     /// `seeded` supplies outcomes retained by the previous layout for spans
     /// whose composition inputs are unchanged; those spans skip the Lisp
     /// search entirely.
@@ -2521,6 +2524,7 @@ impl LayoutBufferSnapshot {
     pub(crate) fn resolve_automatic_composition_advances(
         &mut self,
         evaluator: &mut neovm_core::emacs_core::eval::Context,
+        window: neovm_core::window::WindowId,
         buffer_id: neovm_core::buffer::BufferId,
         resolve: std::ops::Range<usize>,
         seeded: &FxHashMap<(usize, usize), AutomaticCompositionResolution>,
@@ -2566,7 +2570,7 @@ impl LayoutBufferSnapshot {
             let mut accepted_by_start: FxHashMap<usize, AutomaticCompositionResolution> =
                 FxHashMap::default();
             let _ = evaluator.with_current_buffer_scope(buffer_id, |eval| {
-                let mut font_pass = neovm_core::emacs_core::font::composition_font_pass();
+                let mut font_pass = neovm_core::emacs_core::font::composition_font_pass(window);
                 neovm_core::emacs_core::composite::resolve_automatic_composition_gstrings_in_buffer(
                     eval,
                     &mut font_pass,
