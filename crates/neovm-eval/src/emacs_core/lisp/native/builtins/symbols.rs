@@ -3020,14 +3020,16 @@ pub fn builtin_native_comp_available_p(args: &[Value]) -> EvalResult {
     Ok(Value::NIL)
 }
 
-/// Look up one keyword property on a font entity/spec field vector. Entity
-/// keys are keywords, so the `:` prefix is stripped before matching.
+/// Look up one keyword property on a font entity/spec field vector. Matches
+/// exact `:NAME` keywords only so plain-symbol user extras such as
+/// `'neomacs-opened-fonts` or `'size` never collide with entity slots or
+/// internal bookkeeping fields.
 fn font_entity_field(fields: &[Value], name: &str, symbol_mode: SymbolMode) -> Option<Value> {
     let mut index = 1;
     while index + 1 < fields.len() {
         if fields[index]
             .as_symbol_name(symbol_mode)
-            .is_some_and(|key| key.trim_start_matches(':') == name)
+            .is_some_and(|key| key.strip_prefix(':') == Some(name))
         {
             return Some(fields[index + 1]);
         }
@@ -3046,7 +3048,7 @@ fn font_entity_set_field(
     while index + 1 < fields.len() {
         if fields[index]
             .as_symbol_name(symbol_mode)
-            .is_some_and(|key| key.trim_start_matches(':') == name)
+            .is_some_and(|key| key.strip_prefix(':') == Some(name))
         {
             fields[index + 1] = value;
             return;

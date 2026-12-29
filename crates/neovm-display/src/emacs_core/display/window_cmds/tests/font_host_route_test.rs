@@ -1256,7 +1256,7 @@ fn font_extra_properties_propagate_through_list_find_and_open_font() {
                        (f14-after-ent-mut (font-get f14-cached 'entity-prop)) \
                        (f16 (open-font found 16)) \
                        (f16-prop (font-get f16 'entity-prop)) \
-                       (spec2 (font-spec :family \"Neo Mono\")) \
+                       (spec2 (font-spec :family \"Neo Mono\" :foo 1 :foo 2 'neomacs-opened-fonts '((14 . bogus)))) \
                        (_ (font-put spec2 :file \"spec-file\")) \
                        (_ (font-put spec2 :full-name \"spec-full\")) \
                        (e2 (find-font spec2)) \
@@ -1266,10 +1266,12 @@ fn font_extra_properties_propagate_through_list_find_and_open_font() {
                         g-lang g-script g-user g-otf g-spec-custom g-entity-prop \
                         g-fam-sym g-fam-kw g-file g-full \
                         e-after-obj-mut f14-eq f14-after-ent-mut f16-prop \
+                        (font-get spec2 :foo) (font-get e2 :foo) (font-get f2 :foo) \
+                        (fontp f2 'font-object) (font-get e2 'neomacs-opened-fonts) (font-get f2 'neomacs-opened-fonts) \
                         (font-get e2 :file) (font-get e2 :full-name) \
                         (font-get f2 :file) (font-get f2 :full-name)))";
     assert_eq!(
         on_fresh_main(form).0,
-        "(en (dev2 nil (rphf)) (1 2) nil nil en latin \"u\" (dev2 nil (rphf)) (1 2) (3 4) plain-sym Neo\\ Mono \"custom-ent-file\" \"custom-ent-full\" (3 4) t mutated-on-obj updated-on-entity \"spec-file\" \"spec-full\" \"spec-file\" \"spec-full\")"
+        "(en (dev2 nil (rphf)) (1 2) nil nil en latin \"u\" (dev2 nil (rphf)) (1 2) (3 4) plain-sym Neo\\ Mono \"custom-ent-file\" \"custom-ent-full\" (3 4) t mutated-on-obj updated-on-entity 2 2 2 t ((14 . bogus)) ((14 . bogus)) \"spec-file\" \"spec-full\" \"spec-file\" \"spec-full\")"
     );
 }

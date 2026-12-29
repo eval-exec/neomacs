@@ -3289,8 +3289,10 @@ pub(crate) fn font_spec(args: &[Value]) -> EvalResult {
             continue;
         }
 
-        elems.push(*key);
-        elems.push(normalize_font_prop_value(key, value)?);
+        let normalized = normalize_font_prop_value(key, value)?;
+        // GNU `Ffont_spec` (`src/font.c`) applies arguments left-to-right via
+        // `Ffont_put`, so a repeated key overwrites the earlier entry in place.
+        font_vector_put_raw(&mut elems, *key, normalized);
     }
 
     Ok(Value::vector(elems))
@@ -5248,10 +5250,25 @@ fn font_info_snapshot_for_entity(
         })
         .map(FontOpeningSize::Pixels)
         .unwrap_or(requested_size);
+    let keyword_field = |name: &str| {
+        let mut index = 1;
+        while index + 1 < elems.len() {
+            if elems[index]
+                .as_symbol_name(symbol_mode)
+                .is_some_and(|key| key.strip_prefix(':') == Some(name))
+            {
+                return Some(elems[index + 1]);
+            }
+            index += 2;
+        }
+        None
+    };
     let text_field = |name| {
         font_vector_get_flexible(&elems, name).and_then(|value| font_value_text_lisp_string(&value))
     };
-    let handle = font_vector_get_flexible(&elems, "neomacs-entity-handle")
+    let internal_text_field =
+        |name| keyword_field(name).and_then(|value| font_value_text_lisp_string(&value));
+    let handle = keyword_field("neomacs-entity-handle")
         .and_then(|value| value.as_int())
         .and_then(|value| u32::try_from(value).ok())
         .and_then(neovm_value::display_vocab::FontEntityHandle::new);
@@ -5260,8 +5277,8 @@ fn font_info_snapshot_for_entity(
         handle,
         family: text_field("family"),
         registry: text_field("registry"),
-        file: text_field("neomacs-entity-file"),
-        postscript_name: text_field("neomacs-entity-postscript-name"),
+        file: internal_text_field("neomacs-entity-file"),
+        postscript_name: internal_text_field("neomacs-entity-postscript-name"),
         weight: font_vector_get_flexible(&elems, "weight").and_then(font_weight_from_value),
         slant: font_vector_get_flexible(&elems, "slant").and_then(font_slant_from_value),
         width: font_vector_get_flexible(&elems, "width").and_then(|value| {
@@ -5287,8 +5304,7 @@ fn font_info_snapshot_for_entity(
     let probe = opened.metrics;
     let driver_pixel_size = opened.driver_pixel_size;
     let file = opened.file.or_else(|| {
-        font_vector_get_flexible(&elems, "neomacs-entity-file")
-            .and_then(|value| value.as_lisp_string().cloned())
+        keyword_field("neomacs-entity-file").and_then(|value| value.as_lisp_string().cloned())
     });
     // Element 14: (opentype GSUB . GPOS) like GNU's
     // `Fcons (Qopentype, otf_capability (font))` (font.c Ffont_info).
