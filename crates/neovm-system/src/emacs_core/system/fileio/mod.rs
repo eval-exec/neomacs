@@ -22,6 +22,7 @@ use neovm_edit::buffer::{
 };
 use neovm_value::heap_types::LispString;
 
+use crate::emacs_core::errno::Errno;
 use neovm_eval::emacs_core::eval::AutoSaveNativeWritePolicy;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::ShutdownPhase;
@@ -42,8 +43,7 @@ pub(crate) use neovm_eval::emacs_core::eval::data::file_name_expand::expand_file
 use neovm_eval::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment;
 #[doc(hidden)]
 pub use neovm_eval::emacs_core::eval::data::file_name_expand::{
-    default_directory_lisp_in_state, expand_file_name_lisp, resolve_filename_lisp_for_eval,
-    resolve_filename_lisp_in_state,
+    default_directory_lisp_in_state, expand_file_name_lisp, resolve_filename_lisp_in_state,
 };
 pub use neovm_eval::emacs_core::eval::data::file_name_expand::{
     expand_file_name, file_name_absolute_p,
@@ -60,7 +60,9 @@ mod local_copy;
 mod overwrite;
 mod sys;
 
-use expanded_name::{ExpandedFileName, FileOperation, call_file_handler};
+use expanded_name::{
+    ExpandedFileName, FileOperation, NameExpansion, call_file_handler, operate_on_file,
+};
 use local_copy::{CopyOwnership, CopyPermissions, CopyTimestamps, LocalCopy};
 use overwrite::{ExistingTarget, OverwriteConsent, TargetExistence, confirm_overwrite};
 
@@ -394,27 +396,6 @@ pub fn decode_file_name_path(
     path: &Path,
 ) -> Result<neovm_value::heap_types::LispString, Flow> {
     decode_file_name_lisp(eval, path_to_lisp_file_name(path).as_bytes())
-}
-
-fn file_newer_than_file_path(file1: &Path, file2: &Path) -> bool {
-    let meta1 = match fs::metadata(file1) {
-        Ok(meta) => meta,
-        Err(_) => return false,
-    };
-    let meta2 = match fs::metadata(file2) {
-        Ok(meta) => meta,
-        Err(_) => return true,
-    };
-
-    let mtime1 = match meta1.modified() {
-        Ok(time) => time,
-        Err(_) => return false,
-    };
-    let mtime2 = match meta2.modified() {
-        Ok(time) => time,
-        Err(_) => return true,
-    };
-    mtime1 > mtime2
 }
 
 // ===========================================================================
@@ -1207,13 +1188,6 @@ fn lisp_file_name_is_ascii_text(
     filename.as_bytes() == text
 }
 
-fn lisp_directory_name_p(filename: &neovm_value::heap_types::LispString) -> bool {
-    filename
-        .as_bytes()
-        .last()
-        .is_some_and(|&byte| file_name_directory_separator_byte(byte))
-}
-
 pub(crate) fn lisp_string_strip_ascii_prefix(
     value: &neovm_value::heap_types::LispString,
     prefix: &[u8],
@@ -1224,40 +1198,6 @@ pub(crate) fn lisp_string_strip_ascii_prefix(
     } else {
         neovm_value::heap_types::LispString::from_unibyte(rest.to_vec())
     })
-}
-
-fn expand_and_dir_to_file_lisp_for_eval(
-    eval: &Context,
-    filename: &neovm_value::heap_types::LispString,
-) -> neovm_value::heap_types::LispString {
-    let absname = resolve_filename_lisp_for_eval(eval, filename);
-    if absname.sbytes() > 1 && lisp_directory_name_p(&absname) {
-        lisp_directory_file_name(&absname)
-    } else {
-        absname
-    }
-}
-
-fn expand_file_name_lisp_for_file_predicate(
-    eval: &mut Context,
-    filename: &neovm_value::heap_types::LispString,
-) -> Result<neovm_value::heap_types::LispString, Flow> {
-    let expanded =
-        builtin_expand_file_name(eval, &[Value::heap_string(filename.clone()), Value::NIL])?;
-    expect_lisp_filename_string_strict(&expanded)
-}
-
-fn expand_and_dir_to_file_lisp_for_file_predicate(
-    eval: &mut Context,
-    filename: &neovm_value::heap_types::LispString,
-) -> Result<neovm_value::heap_types::LispString, Flow> {
-    let absname = expand_file_name_lisp_for_file_predicate(eval, filename)?;
-    if absname.sbytes() > 1 && lisp_directory_name_p(&absname) {
-        let value = builtin_directory_file_name(eval, &[Value::heap_string(absname)])?;
-        expect_lisp_filename_string_strict(&value)
-    } else {
-        Ok(absname)
-    }
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -2232,43 +2172,19 @@ pub(crate) fn signal_file_action_error_pair_values(
     get_file_errno_data(&err, action, vec![left, right])
 }
 
-fn maybe_dispatch_resolved_file_handler(
+/// GNU `check_file_access` and the predicates like it: t or nil for whether
+/// TEST holds for one file.
+fn test_file(
     eval: &mut Context,
-    operation_name: &str,
-    first_lookup: Option<&neovm_value::heap_types::LispString>,
-    second_lookup: Option<&neovm_value::heap_types::LispString>,
-    mut call_args: Vec<Value>,
-) -> Result<Option<Value>, Flow> {
-    let operation_sym = Value::from_sym_id(intern(operation_name));
-    if let Some(first) = first_lookup {
-        let handler = find_file_name_handler_lisp_for_eval(eval, first, operation_sym);
-        if !handler.is_nil() {
-            call_args.insert(0, operation_sym);
-            return Ok(Some(eval.funcall_general(handler, call_args)?));
-        }
-    }
-    if let Some(second) = second_lookup {
-        let handler = find_file_name_handler_lisp_for_eval(eval, second, operation_sym);
-        if !handler.is_nil() {
-            call_args.insert(0, operation_sym);
-            return Ok(Some(eval.funcall_general(handler, call_args)?));
-        }
-    }
-    Ok(None)
-}
-
-fn dispatch_expanded_file_handler(
-    eval: &mut Context,
-    operation_name: &str,
-    filename: &neovm_value::heap_types::LispString,
-) -> Result<Option<Value>, Flow> {
-    maybe_dispatch_resolved_file_handler(
-        eval,
-        operation_name,
-        Some(filename),
-        None,
-        vec![Value::heap_string(filename.clone())],
-    )
+    operation: FileOperation,
+    expansion: NameExpansion,
+    args: &[Value],
+    test: fn(&Path) -> bool,
+) -> EvalResult {
+    expect_args(operation.name(), args, 1)?;
+    operate_on_file(eval, operation, expansion, args[0], &[], |eval, name| {
+        Ok(Value::bool_val(test(&encode_file_path(eval, &name)?)))
+    })
 }
 
 fn file_exists_path(path: &Path) -> bool {
@@ -2307,12 +2223,7 @@ fn file_name_case_insensitive_path(path: &Path) -> bool {
     sys::file_name_case_insensitive(path)
 }
 
-fn file_modes_path(path: &Path, nofollow: bool) -> Option<u32> {
-    stat_file_modes(path, nofollow).ok()
-}
-
-/// The mode bits `file_modes_path` reports, keeping the error of a failed
-/// stat for callers that, like GNU, tell its errno values apart.
+/// The mode bits of a file, following a symbolic link unless NOFOLLOW.
 fn stat_file_modes(path: &Path, nofollow: bool) -> std::io::Result<u32> {
     let meta = if nofollow {
         fs::symlink_metadata(path)?
@@ -2366,54 +2277,43 @@ pub fn delete_file_compat(filename: &str) -> Result<(), Flow> {
     }
 }
 
-fn delete_file_compat_path(path: &Path, path_value: Value) -> Result<(), Flow> {
-    match unlink_file_path(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(signal_file_action_error_value(err, "Deleting", path_value)),
-    }
-}
-
 /// `(access-file FILENAME STRING)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_access_file(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("access-file", &args, 2)?;
-    expect_lisp_string_strict(&args[0])?;
-    let expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
-    let resolved = expect_lisp_filename_string_strict(&expanded)?;
+    expect_args("access-file", args, 2)?;
+    let mut roots = NativeFileRoots::enter(eval);
+    roots.root_value(args[0]);
+    roots.root_value(args[1]);
+    let name = ExpandedFileName::expand_as(&mut roots, args[0], NameExpansion::Plain)?;
     // The STRING argument is a human-readable operation description (ASCII).
-    let operation = expect_lisp_string_strict(&args[1])?;
-    let operation = neovm_value::emacs_char::to_utf8_lossy(operation.as_bytes());
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
-        eval,
-        "access-file",
-        Some(&resolved),
-        None,
-        vec![Value::heap_string(resolved.clone()), args[1]],
+    let action = expect_lisp_string_strict(&args[1])?;
+    if let Some(answer) = call_file_handler(
+        &mut roots,
+        FileOperation::AccessFile,
+        &[name],
+        &[name.value(), args[1]],
     )? {
-        return Ok(result);
+        return Ok(answer);
     }
-    let path = encode_file_path(eval, &resolved)?;
-    match access_file_path(&path) {
-        Ok(_) => Ok(Value::NIL),
-        Err(err) => Err(signal_file_action_error_value(err, &operation, args[0])),
-    }
+    access_file_path(&encode_file_path(roots.context(), &name.text())?).map_err(|err| {
+        let action = neovm_value::emacs_char::to_utf8_lossy(action.as_bytes());
+        signal_file_action_error_value(err, &action, args[0])
+    })?;
+    Ok(Value::NIL)
 }
 
 /// Context-aware variant of `file-exists-p` that resolves relative paths
 /// against dynamic/default `default-directory`.
 #[doc(hidden)]
 pub fn builtin_file_exists_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-exists-p", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "file-exists-p", &filename)? {
-        return Ok(result);
-    }
-    Ok(Value::bool_val(file_exists_path(&encode_file_path(
-        eval, &filename,
-    )?)))
+    test_file(
+        eval,
+        FileOperation::FileExistsP,
+        NameExpansion::Plain,
+        args,
+        file_exists_path,
+    )
 }
 
 /// `(file-readable-p FILENAME)` — resolves FILENAME against
@@ -2421,30 +2321,26 @@ pub fn builtin_file_exists_p(eval: &mut Context, args: &[Value]) -> EvalResult {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_file_readable_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-readable-p", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "file-readable-p", &filename)? {
-        return Ok(result);
-    }
-    Ok(Value::bool_val(file_readable_path(&encode_file_path(
-        eval, &filename,
-    )?)))
+    test_file(
+        eval,
+        FileOperation::FileReadableP,
+        NameExpansion::Plain,
+        args,
+        file_readable_path,
+    )
 }
 
 /// `(file-writable-p FILENAME)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_file_writable_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-writable-p", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "file-writable-p", &filename)? {
-        return Ok(result);
-    }
-    Ok(Value::bool_val(file_writable_path(&encode_file_path(
-        eval, &filename,
-    )?)))
+    test_file(
+        eval,
+        FileOperation::FileWritableP,
+        NameExpansion::Plain,
+        args,
+        file_writable_path,
+    )
 }
 
 /// `(file-accessible-directory-p FILENAME)`
@@ -2454,32 +2350,26 @@ pub(crate) fn builtin_file_accessible_directory_p(
     eval: &mut Context,
     args: &[Value],
 ) -> EvalResult {
-    expect_args("file-accessible-directory-p", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
-    if let Some(result) =
-        dispatch_expanded_file_handler(eval, "file-accessible-directory-p", &filename)?
-    {
-        return Ok(result);
-    }
-    Ok(Value::bool_val(file_accessible_directory_path(
-        &encode_file_path(eval, &filename)?,
-    )))
+    test_file(
+        eval,
+        FileOperation::FileAccessibleDirectoryP,
+        NameExpansion::Plain,
+        args,
+        file_accessible_directory_path,
+    )
 }
 
 /// `(file-executable-p FILENAME)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_file_executable_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-executable-p", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "file-executable-p", &filename)? {
-        return Ok(result);
-    }
-    Ok(Value::bool_val(file_executable_path(&encode_file_path(
-        eval, &filename,
-    )?)))
+    test_file(
+        eval,
+        FileOperation::FileExecutableP,
+        NameExpansion::Plain,
+        args,
+        file_executable_path,
+    )
 }
 
 /// `(file-acl FILENAME)` — GNU `src/fileio.c:Ffile_acl`.
@@ -2492,17 +2382,21 @@ pub(crate) fn builtin_file_executable_p(eval: &mut Context, args: &[Value]) -> E
 /// its textual form.
 #[doc(hidden)]
 pub(crate) fn builtin_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-acl", &args, 1)?;
+    expect_args("file-acl", args, 1)?;
     if !sys::HAS_NATIVE_ACL {
         return Ok(Value::NIL);
     }
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let absname = expand_and_dir_to_file_lisp_for_file_predicate(eval, &filename)?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "file-acl", &absname)? {
-        return Ok(result);
-    }
-    let path = encode_file_path(eval, &absname)?;
-    sys::native_file_acl(&absname, &path)
+    operate_on_file(
+        eval,
+        FileOperation::FileAcl,
+        NameExpansion::WithoutFinalSlash,
+        args[0],
+        &[],
+        |eval, name| {
+            let path = encode_file_path(eval, &name)?;
+            sys::native_file_acl(&name, &path)
+        },
+    )
 }
 
 /// `(set-file-acl FILENAME ACL-STRING)` — GNU `src/fileio.c:Fset_file_acl`.
@@ -2512,36 +2406,36 @@ pub(crate) fn builtin_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult
 /// ACL-STRING to an ACL and applies it.
 #[doc(hidden)]
 pub(crate) fn builtin_set_file_acl(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("set-file-acl", &args, 2)?;
+    expect_args("set-file-acl", args, 2)?;
     if !sys::HAS_NATIVE_ACL {
         return Ok(Value::NIL);
     }
-    let filename = expect_lisp_string_strict(&args[0])?;
-    // GNU uses `Fexpand_file_name`, not `expand_and_dir_to_file`, here.
-    let absname = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "set-file-acl", &absname)? {
-        return Ok(result);
-    }
-    let path = encode_file_path(eval, &absname)?;
-    sys::native_set_file_acl(&absname, &path, &args[1])
+    operate_on_file(
+        eval,
+        FileOperation::SetFileAcl,
+        NameExpansion::InBufferDirectory,
+        args[0],
+        &[args[1]],
+        |eval, name| {
+            let path = encode_file_path(eval, &name)?;
+            sys::native_set_file_acl(&name, &path, &args[1])
+        },
+    )
 }
 
 /// `(file-selinux-context FILENAME)` — stub returning a four-element
 /// nil list, matching GNU's "no SELinux on this system" shape.
 #[doc(hidden)]
 pub(crate) fn builtin_file_selinux_context(eval: &mut Context, args: &[Value]) -> EvalResult {
-    if let Some(result) = dispatch_file_handler(eval, "file-selinux-context", &args)? {
-        return Ok(result);
-    }
-    expect_args("file-selinux-context", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let _filename = resolve_filename_lisp_for_eval(eval, &filename);
-    Ok(Value::list(vec![
-        Value::NIL,
-        Value::NIL,
-        Value::NIL,
-        Value::NIL,
-    ]))
+    expect_args("file-selinux-context", args, 1)?;
+    operate_on_file(
+        eval,
+        FileOperation::FileSelinuxContext,
+        NameExpansion::WithoutFinalSlash,
+        args[0],
+        &[],
+        |_, _| Ok(Value::list(vec![Value::NIL; 4])),
+    )
 }
 
 /// `(set-file-selinux-context FILENAME CONTEXT)` — set a file SELinux context,
@@ -2553,62 +2447,64 @@ pub(crate) fn builtin_file_selinux_context(eval: &mut Context, args: &[Value]) -
 /// observe the expanded filename and original context argument.
 #[doc(hidden)]
 pub(crate) fn builtin_set_file_selinux_context(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("set-file-selinux-context", &args, 2)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let absname = builtin_expand_file_name(eval, &[Value::heap_string(filename), Value::NIL])?;
-    let absname = expect_lisp_filename_string_strict(&absname)?;
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
+    expect_args("set-file-selinux-context", args, 2)?;
+    operate_on_file(
         eval,
-        "set-file-selinux-context",
-        Some(&absname),
-        None,
-        vec![Value::heap_string(absname.clone()), args[1]],
-    )? {
-        return Ok(result);
-    }
-    Ok(Value::NIL)
+        FileOperation::SetFileSelinuxContext,
+        NameExpansion::InBufferDirectory,
+        args[0],
+        &[args[1]],
+        |_, _| Ok(Value::NIL),
+    )
 }
 
 /// `(file-system-info FILENAME)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_file_system_info(eval: &mut Context, args: &[Value]) -> EvalResult {
-    if let Some(result) = dispatch_file_handler(eval, "file-system-info", &args)? {
-        return Ok(result);
+    expect_args("file-system-info", args, 1)?;
+    let mut roots = NativeFileRoots::enter(eval);
+    roots.root_value(args[0]);
+    let name = ExpandedFileName::expand_as(&mut roots, args[0], NameExpansion::Plain)?;
+    if let Some(answer) = call_file_handler(
+        &mut roots,
+        FileOperation::FileSystemInfo,
+        &[name],
+        &[name.value()],
+    )? {
+        return if answer.is_cons() || answer.is_nil() {
+            Ok(answer)
+        } else {
+            Err(invalid_file_name_handler_result())
+        };
     }
-    expect_args("file-system-info", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let filename = resolve_filename_lisp_for_eval(eval, &filename);
-    let (total, free, avail) =
-        file_system_info_path(&encode_file_path(eval, &filename)?).map_err(|err| {
-            signal_file_action_error_value(
-                err,
-                "Getting file system info",
-                Value::heap_string(filename),
-            )
-        })?;
-    Ok(Value::list(vec![
-        Value::fixnum(total),
-        Value::fixnum(free),
-        Value::fixnum(avail),
-    ]))
+    let name = name.text();
+    match file_system_info_path(&encode_file_path(roots.context(), &name)?) {
+        Ok((total, free, available)) => Ok(Value::list(vec![
+            Value::fixnum(total),
+            Value::fixnum(free),
+            Value::fixnum(available),
+        ])),
+        // This system cannot tell.
+        Err(error) if Errno::from_io(&error).get() == libc::ENOSYS => Ok(Value::NIL),
+        Err(error) => {
+            require_missing_file(&error, &name)?;
+            Ok(Value::NIL)
+        }
+    }
 }
 
 /// `(file-directory-p FILENAME)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_file_directory_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-directory-p", &args, 1)?;
-    let filename = expand_and_dir_to_file_lisp_for_file_predicate(
+    test_file(
         eval,
-        &expect_lisp_string_strict(&args[0])?,
-    )?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "file-directory-p", &filename)? {
-        return Ok(result);
-    }
-    Ok(Value::bool_val(file_directory_path(&encode_file_path(
-        eval, &filename,
-    )?)))
+        FileOperation::FileDirectoryP,
+        NameExpansion::WithoutFinalSlash,
+        args,
+        file_directory_path,
+    )
 }
 
 /// Context-aware variant of `file-regular-p` that resolves relative paths
@@ -2617,17 +2513,13 @@ pub(crate) fn builtin_file_directory_p(eval: &mut Context, args: &[Value]) -> Ev
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_file_regular_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-regular-p", &args, 1)?;
-    let filename = expand_and_dir_to_file_lisp_for_file_predicate(
+    test_file(
         eval,
-        &expect_lisp_string_strict(&args[0])?,
-    )?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "file-regular-p", &filename)? {
-        return Ok(result);
-    }
-    Ok(Value::bool_val(file_regular_path(&encode_file_path(
-        eval, &filename,
-    )?)))
+        FileOperation::FileRegularP,
+        NameExpansion::WithoutFinalSlash,
+        args,
+        file_regular_path,
+    )
 }
 
 /// `(file-symlink-p FILENAME)`
@@ -2640,16 +2532,17 @@ pub(crate) fn builtin_file_regular_p(eval: &mut Context, args: &[Value]) -> Eval
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_file_symlink_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-symlink-p", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let filename = expand_file_name_lisp_for_file_predicate(eval, &filename)?;
-    if let Some(result) = dispatch_expanded_file_handler(eval, "file-symlink-p", &filename)? {
-        return Ok(result);
-    }
-    Ok(match file_symlink_target_lisp(eval, &filename)? {
-        Some(target) => Value::heap_string(target),
-        None => Value::NIL,
-    })
+    expect_args("file-symlink-p", args, 1)?;
+    operate_on_file(
+        eval,
+        FileOperation::FileSymlinkP,
+        NameExpansion::Plain,
+        args[0],
+        &[],
+        |eval, name| {
+            Ok(file_symlink_target_lisp(eval, &name)?.map_or(Value::NIL, Value::heap_string))
+        },
+    )
 }
 
 /// `(file-name-case-insensitive-p FILENAME)`
@@ -2659,43 +2552,72 @@ pub(crate) fn builtin_file_name_case_insensitive_p(
     eval: &mut Context,
     args: &[Value],
 ) -> EvalResult {
-    expect_args("file-name-case-insensitive-p", &args, 1)?;
-    expect_lisp_string_strict(&args[0])?;
-    let expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
-    let filename = expect_lisp_filename_string_strict(&expanded)?;
-    if let Some(result) =
-        dispatch_expanded_file_handler(eval, "file-name-case-insensitive-p", &filename)?
-    {
-        return Ok(result);
-    }
-    Ok(Value::bool_val(file_name_case_insensitive_path(
-        &encode_file_path(eval, &filename)?,
-    )))
+    test_file(
+        eval,
+        FileOperation::FileNameCaseInsensitiveP,
+        NameExpansion::Plain,
+        args,
+        file_name_case_insensitive_path,
+    )
 }
 
 /// `(file-newer-than-file-p FILE1 FILE2)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_file_newer_than_file_p(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("file-newer-than-file-p", &args, 2)?;
-    let file1 = expand_and_dir_to_file_lisp_for_eval(eval, &expect_lisp_string_strict(&args[0])?);
-    let file2 = expand_and_dir_to_file_lisp_for_eval(eval, &expect_lisp_string_strict(&args[1])?);
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
-        eval,
-        "file-newer-than-file-p",
-        Some(&file1),
-        Some(&file2),
-        vec![
-            Value::heap_string(file1.clone()),
-            Value::heap_string(file2.clone()),
-        ],
+    expect_args("file-newer-than-file-p", args, 2)?;
+    expect_lisp_string_strict(&args[0])?;
+    expect_lisp_string_strict(&args[1])?;
+    let mut roots = NativeFileRoots::enter(eval);
+    roots.root_value(args[0]);
+    roots.root_value(args[1]);
+    let file1 = ExpandedFileName::expand_as(&mut roots, args[0], NameExpansion::WithoutFinalSlash)?;
+    let file2 = ExpandedFileName::expand_as(&mut roots, args[1], NameExpansion::WithoutFinalSlash)?;
+    if let Some(answer) = call_file_handler(
+        &mut roots,
+        FileOperation::FileNewerThanFileP,
+        &[file1, file2],
+        &[file1.value(), file2.value()],
     )? {
-        return Ok(result);
+        return Ok(answer);
     }
-    Ok(Value::bool_val(file_newer_than_file_path(
-        &encode_file_path(eval, &file1)?,
-        &encode_file_path(eval, &file2)?,
-    )))
+    let eval = roots.context();
+    let Some(time1) = file_modification_time(eval, &file1.text())? else {
+        return Ok(Value::NIL);
+    };
+    let newer = match file_modification_time(eval, &file2.text())? {
+        Some(time2) => time1 > time2,
+        None => true,
+    };
+    Ok(Value::bool_val(newer))
+}
+
+/// When NAME was last modified, or `None` when there is no such file.
+fn file_modification_time(
+    eval: &mut Context,
+    name: &LispString,
+) -> Result<Option<std::time::SystemTime>, Flow> {
+    match fs::metadata(encode_file_path(eval, name)?).and_then(|status| status.modified()) {
+        Ok(time) => Ok(Some(time)),
+        Err(error) => {
+            require_missing_file(&error, name)?;
+            Ok(None)
+        }
+    }
+}
+
+/// GNU `file_attribute_errno` (`src/fileio.c:324-336`): return when ERROR
+/// says that NAME does not exist, and signal any other error.
+fn require_missing_file(error: &std::io::Error, name: &LispString) -> Result<(), Flow> {
+    let errno = Errno::from_io(error);
+    match errno.get() {
+        0 | libc::ENOENT | libc::ENOTDIR => Ok(()),
+        _ => Err(get_file_errno_data_from_errno(
+            errno,
+            "Getting attributes",
+            vec![Value::heap_string(name.clone())],
+        )),
+    }
 }
 
 /// `(file-modes FILENAME &optional FLAG)` — returns the file's
@@ -2713,19 +2635,21 @@ pub(crate) fn builtin_file_modes(eval: &mut Context, args: &[Value]) -> EvalResu
             ],
         ));
     }
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let flag = args.get(1).copied().unwrap_or(Value::NIL);
-    let nofollow = !flag.is_nil();
-    let absname = expand_and_dir_to_file_lisp_for_file_predicate(eval, &filename)?;
-    let operation = Value::symbol("file-modes");
-    let handler = find_file_name_handler_lisp_for_eval(eval, &absname, operation);
-    if !handler.is_nil() {
-        return eval.funcall_general(handler, vec![operation, Value::heap_string(absname), flag]);
-    }
-    match file_modes_path(&encode_file_path(eval, &absname)?, nofollow) {
-        Some(mode) => Ok(Value::fixnum(mode as i64)),
-        None => Ok(Value::NIL),
-    }
+    let flag = args.optional(1).unwrap_or(Value::NIL);
+    operate_on_file(
+        eval,
+        FileOperation::FileModes,
+        NameExpansion::WithoutFinalSlash,
+        args[0],
+        &[flag],
+        |eval, name| match stat_file_modes(&encode_file_path(eval, &name)?, flag.is_truthy()) {
+            Ok(modes) => Ok(Value::fixnum(i64::from(modes))),
+            Err(error) => {
+                require_missing_file(&error, &name)?;
+                Ok(Value::NIL)
+            }
+        },
+    )
 }
 
 /// `(set-file-modes FILENAME MODE &optional FLAG)`
@@ -2743,22 +2667,20 @@ pub(crate) fn builtin_set_file_modes(eval: &mut Context, args: &[Value]) -> Eval
         ));
     }
     let mode = expect_fixnum(&args[1])?;
-    let flag = args.get(2).copied().unwrap_or(Value::NIL);
-    let nofollow = !flag.is_nil();
-    let expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
-    let absname = expect_lisp_filename_string_strict(&expanded)?;
-    let operation = Value::symbol("set-file-modes");
-    let handler = find_file_name_handler_lisp_for_eval(eval, &absname, operation);
-    if !handler.is_nil() {
-        return eval.funcall_general(
-            handler,
-            vec![operation, Value::heap_string(absname), args[1], flag],
-        );
-    }
-    set_file_modes_path(&encode_file_path(eval, &absname)?, mode, nofollow).map_err(|err| {
-        signal_file_action_error_value(err, "Doing chmod", Value::heap_string(absname))
-    })?;
-    Ok(Value::NIL)
+    let flag = args.optional(2).unwrap_or(Value::NIL);
+    operate_on_file(
+        eval,
+        FileOperation::SetFileModes,
+        NameExpansion::InBufferDirectory,
+        args[0],
+        &[args[1], flag],
+        |eval, name| {
+            set_file_modes_path(&encode_file_path(eval, &name)?, mode, flag.is_truthy()).map_err(
+                |err| signal_file_action_error_value(err, "Doing chmod", Value::heap_string(name)),
+            )?;
+            Ok(Value::NIL)
+        },
+    )
 }
 
 /// `(set-file-times FILENAME &optional TIME FLAG)`
@@ -2783,28 +2705,25 @@ pub(crate) fn builtin_set_file_times(eval: &mut Context, args: &[Value]) -> Eval
     } else {
         None
     };
-    let filename = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
-    let filename = expect_lisp_filename_string_strict(&filename)?;
-    let handler_args = vec![
-        Value::heap_string(filename.clone()),
-        timestamp_arg,
-        flag_arg,
-    ];
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
+    operate_on_file(
         eval,
-        "set-file-times",
-        Some(&filename),
-        None,
-        handler_args,
-    )? {
-        return Ok(result);
-    }
-    set_file_times_path(&encode_file_path(eval, &filename)?, timestamp, symlinks).map_err(
-        |err| {
-            signal_file_action_error_value(err, "Setting file times", Value::heap_string(filename))
+        FileOperation::SetFileTimes,
+        NameExpansion::InBufferDirectory,
+        args[0],
+        &[timestamp_arg, flag_arg],
+        |eval, name| {
+            set_file_times_path(&encode_file_path(eval, &name)?, timestamp, symlinks).map_err(
+                |err| {
+                    signal_file_action_error_value(
+                        err,
+                        "Setting file times",
+                        Value::heap_string(name),
+                    )
+                },
+            )?;
+            Ok(Value::T)
         },
-    )?;
-    Ok(Value::T)
+    )
 }
 
 /// GNU `decode_buffer` (src/buffer.c): nil (or an omitted argument) means the
@@ -3041,15 +2960,20 @@ pub(crate) fn builtin_set_visited_file_modtime(eval: &mut Context, args: &[Value
     // two-second tolerance (lisp/net/tramp.el:5962) the buffer reports
     // "changed" and the first edit dies in
     // `ask-user-about-supersession-threat`.
-    let expanded =
-        builtin_expand_file_name(eval, &[Value::heap_string(file_name.clone()), Value::NIL])?;
-    let expanded = expect_lisp_filename_string_strict(&expanded)?;
-    let operation = Value::symbol("set-visited-file-modtime");
-    let handler = find_file_name_handler_lisp_for_eval(eval, &expanded, operation);
-    if !handler.is_nil() {
-        return eval.funcall_general(handler, vec![operation, Value::NIL]);
+    let file_name = Value::heap_string(file_name.clone());
+    let mut roots = NativeFileRoots::enter(eval);
+    roots.root_value(file_name);
+    let expanded = ExpandedFileName::expand_as(&mut roots, file_name, NameExpansion::Plain)?;
+    if let Some(answer) = call_file_handler(
+        &mut roots,
+        FileOperation::SetVisitedFileModtime,
+        &[expanded],
+        &[Value::NIL],
+    )? {
+        return Ok(answer);
     }
-    let path = encode_file_path(eval, &expanded)?;
+    let eval = roots.context();
+    let path = encode_file_path(eval, &expanded.text())?;
     if let Ok(meta) = std::fs::metadata(&path) {
         let buf = eval
             .edit
@@ -3092,62 +3016,35 @@ pub(crate) fn builtin_default_file_modes(args: &[Value]) -> EvalResult {
     Ok(Value::fixnum((!mask) & 0o777))
 }
 
-/// Context-aware variant of `delete-file` that resolves relative paths
-/// against dynamic/default `default-directory`.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_delete_file(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_min_args("delete-file", &args, 1)?;
-    if args.len() > 2 {
-        return Err(signal(
-            LispCondition::WrongNumberOfArguments,
-            vec![
-                Value::symbol("delete-file"),
-                Value::fixnum(args.len() as i64),
-            ],
-        ));
-    }
-    expect_lisp_string_strict(&args[0])?;
-    let resolved = match expand_file_operation(eval, "delete-file", &args, 2)? {
-        ExpandedFileOperation::Handled(result) => return Ok(result),
-        ExpandedFileOperation::Local { expanded_filename } => {
-            expect_lisp_filename_string_strict(&expanded_filename)?
-        }
-    };
-    delete_file_compat_path(
-        &encode_file_path(eval, &resolved)?,
-        Value::heap_string(resolved),
-    )?;
-    Ok(Value::NIL)
-}
-
 /// `(delete-file-internal FILENAME)` — internal primitive used by
-/// the elisp `delete-file` wrapper.
+/// the elisp `delete-file` wrapper, which is what asks the handler for
+/// `delete-file`.  Only `expand-file-name` handlers run here.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_delete_file_internal(eval: &mut Context, args: &[Value]) -> EvalResult {
-    if let Some(result) = dispatch_file_handler(eval, "delete-file", &args)? {
-        return Ok(result);
+    expect_args("delete-file-internal", args, 1)?;
+    let mut roots = NativeFileRoots::enter(eval);
+    roots.root_value(args[0]);
+    let name = ExpandedFileName::expand_as(&mut roots, args[0], NameExpansion::Plain)?;
+    match unlink_file_path(&encode_file_path(roots.context(), &name.text())?) {
+        Err(error) if Errno::from_io(&error).get() != libc::ENOENT => Err(
+            signal_file_action_error_value(error, "Removing old name", name.value()),
+        ),
+        _ => Ok(Value::NIL),
     }
-    expect_args("delete-file-internal", &args, 1)?;
-    let filename = expect_lisp_string_strict(&args[0])?;
-    let resolved = resolve_filename_lisp_for_eval(eval, &filename);
-    delete_file_compat_path(
-        &encode_file_path(eval, &resolved)?,
-        Value::heap_string(resolved),
-    )?;
-    Ok(Value::NIL)
 }
 
 /// `(delete-directory-internal DIRECTORY)`
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[doc(hidden)]
 pub(crate) fn builtin_delete_directory_internal(eval: &mut Context, args: &[Value]) -> EvalResult {
-    expect_args("delete-directory-internal", &args, 1)?;
-    let directory = expect_lisp_string_strict(&args[0])?;
-    let resolved = lisp_directory_file_name(&resolve_filename_lisp_for_eval(eval, &directory));
-    fs::remove_dir(encode_file_path(eval, &resolved)?).map_err(|err| {
-        signal_file_action_error_value(err, "Removing directory", Value::heap_string(resolved))
+    expect_args("delete-directory-internal", args, 1)?;
+    let mut roots = NativeFileRoots::enter(eval);
+    roots.root_value(args[0]);
+    let name = ExpandedFileName::expand_as(&mut roots, args[0], NameExpansion::Plain)?
+        .directory_file_name(&mut roots)?;
+    fs::remove_dir(encode_file_path(roots.context(), &name.text())?).map_err(|error| {
+        signal_file_action_error_value(error, "Removing directory", name.value())
     })?;
     Ok(Value::NIL)
 }
@@ -3186,38 +3083,6 @@ pub(crate) fn builtin_system_move_file_to_trash(eval: &mut Context, args: &[Valu
             Ok(Value::NIL)
         }
     }
-}
-
-/// Context-aware variant of `delete-directory` that resolves relative paths
-/// against dynamic/default `default-directory`.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_delete_directory(eval: &mut Context, args: &[Value]) -> EvalResult {
-    if let Some(result) = dispatch_file_handler(eval, "delete-directory", &args)? {
-        return Ok(result);
-    }
-    expect_min_args("delete-directory", &args, 1)?;
-    if args.len() > 3 {
-        return Err(signal(
-            LispCondition::WrongNumberOfArguments,
-            vec![
-                Value::symbol("delete-directory"),
-                Value::fixnum(args.len() as i64),
-            ],
-        ));
-    }
-    let directory = expect_lisp_string_strict(&args[0])?;
-    let directory = lisp_directory_file_name(&resolve_filename_lisp_for_eval(eval, &directory));
-    let recursive = args.get(1).is_some_and(|value| value.is_truthy());
-    let result = if recursive {
-        fs::remove_dir_all(encode_file_path(eval, &directory)?)
-    } else {
-        fs::remove_dir(encode_file_path(eval, &directory)?)
-    };
-    result.map_err(|err| {
-        signal_file_action_error_value(err, "Removing directory", Value::heap_string(directory))
-    })?;
-    Ok(Value::NIL)
 }
 
 /// `(make-symbolic-link TARGET LINKNAME &optional OK-IF-EXISTS)`
@@ -3396,9 +3261,8 @@ fn rename_target(
         }
         newname = expanded.value();
     }
-    let source = builtin_directory_file_name(roots.context(), &[file.value()])?;
-    roots.root_value(source);
-    let target = ExpandedFileName::copy_target(roots, source, newname)?;
+    let source = file.directory_file_name(roots)?;
+    let target = ExpandedFileName::copy_target(roots, source.value(), newname)?;
     Ok((target, RenameKind::Move))
 }
 
@@ -3714,26 +3578,22 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: &[Value]) -> Ev
 }
 
 /// `(make-directory-internal DIRECTORY)` — internal primitive for the
-/// elisp `make-directory` wrapper. GNU dispatches the handler at the
-/// `make-directory` level via Qmake_directory; we mirror that so
-/// callers that go through the internal entry point still see the
-/// handler.
+/// elisp `make-directory` wrapper, which is what asks the handler for
+/// `make-directory`.  Only `expand-file-name` handlers run here.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_make_directory_internal(eval: &mut Context, args: &[Value]) -> EvalResult {
-    if let Some(result) = dispatch_file_handler(eval, "make-directory", &args)? {
-        return Ok(result);
-    }
-    expect_args("make-directory-internal", &args, 1)?;
-    let dir = expect_lisp_string_strict(&args[0])?;
-    let resolved = resolve_filename_lisp_for_eval(eval, &dir);
-    let path = encode_file_path(eval, &resolved)?;
+    expect_args("make-directory-internal", args, 1)?;
+    let mut roots = NativeFileRoots::enter(eval);
+    roots.root_value(args[0]);
+    let name = ExpandedFileName::expand_as(&mut roots, args[0], NameExpansion::Plain)?;
+    let eval = roots.context();
+    let path = encode_file_path(eval, &name.text())?;
     // GNU passes `0777 & ~auto_saving_dir_umask` to mkdir; the umask is
     // the owner slab's `native_fileio_dir_umask`, zero outside the
     // list-file directory-creation window.
     let mode = 0o777 & !eval.auto_saving_dir_umask();
-    let created = sys::create_dir_with_mode(&path, mode);
-    created.map_err(|e| {
-        signal_file_action_error_value(e, "Creating directory", Value::heap_string(resolved))
+    sys::create_dir_with_mode(&path, mode).map_err(|error| {
+        signal_file_action_error_value(error, "Creating directory", name.value())
     })?;
     Ok(Value::NIL)
 }
@@ -6340,23 +6200,29 @@ pub(crate) fn builtin_insert_file_contents(
     // GNU `Finsert_file_contents` runs `Fexpand_file_name` on the filename
     // first (dispatching the expand-file-name magic handler) before looking up
     // the insert-file-contents handler.
-    let expanded = builtin_expand_file_name(eval, &[args[0], Value::NIL])?;
-    let resolved = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&expanded)?);
-    let mut handler_args = Vec::with_capacity(5);
-    handler_args.push(Value::heap_string(resolved.clone()));
-    handler_args.extend_from_slice(&args[1..]);
-    // GNU calls the handler with the operation's full arglist (optional args
-    // default to nil): insert-file-contents has arity 5.
-    while handler_args.len() < 5 {
-        handler_args.push(Value::NIL);
-    }
-    if let Some(result) = maybe_dispatch_resolved_file_handler(
-        eval,
-        "insert-file-contents",
-        Some(&resolved),
-        None,
-        handler_args,
-    )? {
+    let (resolved, answer) = {
+        let mut roots = NativeFileRoots::enter(eval);
+        for arg in args {
+            roots.root_value(*arg);
+        }
+        let name = ExpandedFileName::expand_as(&mut roots, args[0], NameExpansion::Plain)?;
+        // GNU calls the handler with the operation's full arglist.
+        let argument = |index| args.optional(index).unwrap_or(Value::NIL);
+        let answer = call_file_handler(
+            &mut roots,
+            FileOperation::InsertFileContents,
+            &[name],
+            &[
+                name.value(),
+                argument(1),
+                argument(2),
+                argument(3),
+                argument(4),
+            ],
+        )?;
+        (name.text(), answer)
+    };
+    if let Some(result) = answer {
         return finish_handled_insert_file_contents(
             eval,
             &resolved,
@@ -7320,7 +7186,7 @@ fn prepare_write_region_call(eval: &mut Context, args: &[Value]) -> Result<Write
     let symbol_mode = eval.symbol_mode();
     let expanded = builtin_expand_file_name(eval, &[args[2], Value::NIL])?;
     eval.push_specpdl_root(expanded);
-    let resolved = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&expanded)?);
+    let resolved = expect_lisp_string_strict(&expanded)?;
     root_native_string_properties(eval, &resolved);
     let mustbenew = args.get(6).copied().unwrap_or(Value::NIL);
     let mustbenew_is_excl = mustbenew
@@ -7750,52 +7616,14 @@ fn auto_save_creation_mode(
         Ok(modes) => Some(i64::from(modes)),
         // "Remote files don't cooperate with fstatat": GNU then asks
         // `file-modes`, and keeps 0666 unless the answer is a fixnum.
-        Err(_) => auto_save_file_modes(eval, visited_file)?,
+        Err(_) => {
+            let visited_file = Value::heap_string(visited_file.clone());
+            builtin_file_modes(eval, &[visited_file])?.as_fixnum()
+        }
     };
     Ok(modes.map_or(DEFAULT_FILE_CREATION_MODE, |modes| {
         ((modes | 0o600) & 0o777) as u32
     }))
-}
-
-/// GNU `Ffile_modes (filename, Qnil)` (src/fileio.c:3644-3664), as
-/// `auto_save_1` calls it: the file name handler's answer when there is one,
-/// otherwise a stat that follows symlinks.
-///
-/// A failed stat is nil only for ENOENT and ENOTDIR; any other errno (EACCES,
-/// ELOOP...) signals (`file_metadata_errno`, src/fileio.c:325-336), and
-/// `Fdo_auto_save` then writes nothing for that buffer.  This port's
-/// `file-modes` answers nil for every failed stat, so it cannot be called
-/// here: an unreadable private file would get a 0666 auto-save file.
-fn auto_save_file_modes(
-    eval: &mut Context,
-    visited_file: &LispString,
-) -> Result<Option<i64>, Flow> {
-    let absname = expand_and_dir_to_file_lisp_for_file_predicate(eval, visited_file)?;
-    let operation = Value::symbol("file-modes");
-    let handler = find_file_name_handler_lisp_for_eval(eval, &absname, operation);
-    if !handler.is_nil() {
-        let modes = eval.funcall_general(
-            handler,
-            vec![operation, Value::heap_string(absname), Value::NIL],
-        )?;
-        return Ok(modes.as_fixnum());
-    }
-    match stat_file_modes(&encode_file_path(eval, &absname)?, false) {
-        Ok(modes) => Ok(Some(i64::from(modes))),
-        Err(err)
-            if matches!(
-                crate::emacs_core::errno::Errno::from_io(&err).get(),
-                0 | libc::ENOENT | libc::ENOTDIR
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(err) => Err(signal_file_action_error_value(
-            err,
-            "Getting attributes",
-            Value::heap_string(absname),
-        )),
-    }
 }
 
 /// GNU `auto_save_1` (src/fileio.c:6249-6273): compute native auto-save mode
