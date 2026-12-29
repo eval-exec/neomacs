@@ -22,6 +22,7 @@ from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parents[3]
 WORKFLOWS_DIR = WORKSPACE / ".github/workflows"
+NEXTEST_CONFIG = WORKSPACE / ".config/nextest.toml"
 WORKSPACE_ARCHIVE_FILE = "neomacs-workspace-tests.tar.zst"
 
 
@@ -376,33 +377,98 @@ def extract_nextest_run_commands(workflow_text: str) -> list[str]:
     return commands
 
 
+def load_nextest_profile_filters(config_text: str | None = None) -> dict[str, str]:
+    """Return mapping from nextest profile name to its `default-filter` expression."""
+    raw = (
+        NEXTEST_CONFIG.read_text(encoding="utf-8")
+        if config_text is None
+        else config_text
+    )
+    parsed = tomllib.loads(raw)
+    profiles = parsed.get("profile", {})
+    result: dict[str, str] = {}
+    if isinstance(profiles, dict):
+        for name, cfg in profiles.items():
+            if isinstance(cfg, dict) and isinstance(cfg.get("default-filter"), str):
+                result[name] = cfg["default-filter"]
+    return result
+
+
+_PROFILE_FLAG_RE = re.compile(
+    r"(?:^|\s)(?:--profile|-P)(?:\s+|=)(?:'([^']+)'|\"([^\"]+)\"|([^\s]+))"
+)
+
+
+def _referenced_profiles_in_command(cmd: str, active_workflow_text: str) -> list[str]:
+    """Return concrete nextest profile names selected by a `cargo nextest run` command."""
+    names: list[str] = []
+    for match in _PROFILE_FLAG_RE.finditer(cmd):
+        token = next(g for g in match.groups() if g is not None)
+        if token in ("$NEXTEST_PROFILE", "${NEXTEST_PROFILE}"):
+            for line in active_workflow_text.splitlines():
+                env_match = re.search(
+                    r"\bNEXTEST_PROFILE\s*=\s*['\"]?([a-zA-Z0-9_-]+)['\"]?",
+                    line,
+                )
+                if env_match:
+                    names.append(env_match.group(1))
+                matrix_match = re.match(
+                    r"^\s*(?:-\s+)?profile:\s*['\"]?([a-zA-Z0-9_-]+)['\"]?\s*$",
+                    line,
+                )
+                if matrix_match:
+                    names.append(matrix_match.group(1))
+        elif not token.startswith("$"):
+            names.append(token)
+    return names
+
+
 def workflow_runs_crate(
-    workflow_text: str, crate_name: str, mode: ExecutionMode
+    workflow_text: str,
+    crate_name: str,
+    mode: ExecutionMode,
+    profile_filters: dict[str, str] | None = None,
 ) -> bool:
     """Return True if a test-execution command selects `crate_name`."""
     commands = extract_nextest_run_commands(workflow_text)
     if not commands:
         return False
 
+    if profile_filters is None:
+        profile_filters = load_nextest_profile_filters()
+
     escaped = re.escape(crate_name)
+    filter_re = re.compile(rf"package\({escaped}\)")
+    active = strip_yaml_comments(workflow_text)
+
     if mode is ExecutionMode.DIRECT_NEXTEST:
         pkg_re = re.compile(rf"(?:^|\s)(?:-p|--package)\s+{escaped}(?:\s|$)")
-        filter_re = re.compile(rf"package\({escaped}\)")
-        return any(pkg_re.search(cmd) or filter_re.search(cmd) for cmd in commands)
+        for cmd in commands:
+            if pkg_re.search(cmd) or filter_re.search(cmd):
+                return True
+            for profile in _referenced_profiles_in_command(cmd, active):
+                default_filter = profile_filters.get(profile)
+                if default_filter and filter_re.search(default_filter):
+                    return True
+        return False
 
     if mode is ExecutionMode.LINUX_WORKSPACE_ARCHIVE:
-        has_archive_consumer = any(
-            f"--archive-file {WORKSPACE_ARCHIVE_FILE}" in cmd for cmd in commands
-        )
-        if not has_archive_consumer:
+        archive_cmds = [
+            cmd for cmd in commands if f"--archive-file {WORKSPACE_ARCHIVE_FILE}" in cmd
+        ]
+        if not archive_cmds:
             return False
-        active = strip_yaml_comments(workflow_text)
-        # Either directly inside `cargo nextest run ... -E 'package(<crate>)...'`
-        # or passed via `NEXTEST_FILTER` / matrix `filter:` to `cargo nextest run`.
-        filter_re = re.compile(rf"package\({escaped}\)")
-        if any(filter_re.search(cmd) for cmd in commands):
+        # Either directly inside `cargo nextest run ... -E 'package(<crate>)...'`,
+        # via a named `--profile <name>` in `.config/nextest.toml`, or passed via
+        # `NEXTEST_FILTER` / matrix `filter:` to `cargo nextest run`.
+        if any(filter_re.search(cmd) for cmd in archive_cmds):
             return True
-        if any("$NEXTEST_FILTER" in cmd or '"$NEXTEST_FILTER"' in cmd for cmd in commands):
+        for cmd in archive_cmds:
+            for profile in _referenced_profiles_in_command(cmd, active):
+                default_filter = profile_filters.get(profile)
+                if default_filter and filter_re.search(default_filter):
+                    return True
+        if any("$NEXTEST_FILTER" in cmd or '"$NEXTEST_FILTER"' in cmd for cmd in archive_cmds):
             return any(
                 filter_re.search(line)
                 and (
@@ -648,6 +714,87 @@ fn conditional_test() {}
             "#[cfg_attr(test, test)] must be detected as a test attribute",
         )
         self.assertFalse(source_defines_rust_test("pub fn not_a_test() {}\n"))
+
+    def test_profile_backed_archive_selection_resolves_nextest_toml(self) -> None:
+        profiles = load_nextest_profile_filters(
+            """
+[profile.ci-sample]
+default-filter = 'package(neomacs-gui-tests) and not test(~gpu_only_)'
+
+[profile.ci-other]
+default-filter = 'package(neovm-core)'
+"""
+        )
+        literal_profile_wf = """
+jobs:
+  gui:
+    steps:
+      - run: |
+          cargo nextest run \\
+            --archive-file neomacs-workspace-tests.tar.zst \\
+            --profile ci-sample
+"""
+        self.assertTrue(
+            workflow_runs_crate(
+                literal_profile_wf,
+                "neomacs-gui-tests",
+                ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+                profile_filters=profiles,
+            )
+        )
+        self.assertFalse(
+            workflow_runs_crate(
+                literal_profile_wf,
+                "neovm-core",
+                ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+                profile_filters=profiles,
+            )
+        )
+        env_profile_wf = """
+jobs:
+  shards:
+    strategy:
+      matrix:
+        include:
+          - profile: ci-other
+    env:
+      NEXTEST_PROFILE: ${{ matrix.profile }}
+    steps:
+      - run: |
+          cargo nextest run \\
+            --archive-file neomacs-workspace-tests.tar.zst \\
+            --profile "$NEXTEST_PROFILE"
+"""
+        self.assertTrue(
+            workflow_runs_crate(
+                env_profile_wf,
+                "neovm-core",
+                ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+                profile_filters=profiles,
+            )
+        )
+        self.assertFalse(
+            workflow_runs_crate(
+                env_profile_wf,
+                "neomacs-gui-tests",
+                ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+                profile_filters=profiles,
+            )
+        )
+        unknown_profile_wf = """
+jobs:
+  gui:
+    steps:
+      - run: cargo nextest run --archive-file neomacs-workspace-tests.tar.zst --profile ci-missing
+"""
+        self.assertFalse(
+            workflow_runs_crate(
+                unknown_profile_wf,
+                "neomacs-gui-tests",
+                ExecutionMode.LINUX_WORKSPACE_ARCHIVE,
+                profile_filters=profiles,
+            )
+        )
 
     def test_all_tier_workflows_are_called_by_test_suite_coordinator(self) -> None:
         actual_tier_workflows = {p.name for p in WORKFLOWS_DIR.glob("tests-*.yml")}

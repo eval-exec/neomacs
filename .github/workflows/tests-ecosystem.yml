@@ -29,24 +29,24 @@ jobs:
         include:
           - suite: batch
             partition: "hash:1/4"
-            filter: package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))
+            profile: ci-linux-melpa-batch
           - suite: batch
             partition: "hash:2/4"
-            filter: package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))
+            profile: ci-linux-melpa-batch
           - suite: batch
             partition: "hash:3/4"
-            filter: package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))
+            profile: ci-linux-melpa-batch
           - suite: batch
             partition: "hash:4/4"
-            filter: package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))
+            profile: ci-linux-melpa-batch
           - suite: gui
             partition: "hash:1/1"
-            filter: package(neomacs-melpa-tests) and test(~gui_parity_tests::)
+            profile: ci-linux-melpa-gui
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
-      NEXTEST_FILTER: ${{ matrix.filter }}
+      NEXTEST_PROFILE: ${{ matrix.profile }}
       NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
       GNU_EMACS_ORACLE_BIN: /opt/gnu-emacs-oracle/bin/emacs
@@ -111,7 +111,7 @@ jobs:
           cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
-            -E "$NEXTEST_FILTER" \
+            --profile "$NEXTEST_PROFILE" \
             --partition "${{ matrix.partition }}" \
             --workspace-remap "$GITHUB_WORKSPACE" \
             --test-threads 2 \

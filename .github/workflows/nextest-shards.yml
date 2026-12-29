@@ -43,15 +43,15 @@ jobs:
           case "$SHARD_SUITE" in
             core)
               echo "LINUX_PROFILE=build" >> "$GITHUB_ENV"
-              echo "NEXTEST_FILTER=package(neovm-core) | package(neovm-value) | package(neovm-edit) | package(neovm-text) | package(neovm-eval) | package(neovm-display) | package(neovm-system)" >> "$GITHUB_ENV"
+              echo "NEXTEST_PROFILE=ci-linux-core" >> "$GITHUB_ENV"
               ;;
             oracle)
               echo "LINUX_PROFILE=oracle" >> "$GITHUB_ENV"
-              echo "NEXTEST_FILTER=package(neovm-oracle-tests)" >> "$GITHUB_ENV"
+              echo "NEXTEST_PROFILE=ci-linux-oracle" >> "$GITHUB_ENV"
               ;;
             tui)
               echo "LINUX_PROFILE=oracle" >> "$GITHUB_ENV"
-              echo "NEXTEST_FILTER=package(neomacs-tui-tests)" >> "$GITHUB_ENV"
+              echo "NEXTEST_PROFILE=ci-linux-tui" >> "$GITHUB_ENV"
               ;;
             *) echo "unknown shard suite: $SHARD_SUITE" >&2; exit 2 ;;
           esac
@@ -157,7 +157,7 @@ jobs:
           cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
-            -E "$NEXTEST_FILTER" \
+            --profile "$NEXTEST_PROFILE" \
             --workspace-remap "$GITHUB_WORKSPACE" \
             --partition slice:${{ matrix.partition }}/10 \
             "${threads[@]}" \

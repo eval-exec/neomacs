@@ -240,6 +240,74 @@ filter = 'all()'
 platform = { host = "cfg(target_os = \"linux\")" }
 run-wrapper = 'tsan-no-rlimit'
 
+# ==============================================================================
+# Named CI test-selection profiles
+# ==============================================================================
+# Keep multi-predicate test filters out of workflow YAML so suites are readable,
+# versioned in one place, and runnable locally with `cargo nextest run --profile <name>`.
+
+# Core VM / Elisp library shards (Linux workspace archive).
+[profile.ci-linux-core]
+default-filter = '''
+package(neovm-core)
+or package(neovm-value)
+or package(neovm-edit)
+or package(neovm-text)
+or package(neovm-eval)
+or package(neovm-display)
+or package(neovm-system)
+'''
+
+# GNU Emacs oracle parity shards (Linux workspace archive).
+[profile.ci-linux-oracle]
+default-filter = 'package(neovm-oracle-tests)'
+
+# TUI parity shards (Linux workspace archive).
+[profile.ci-linux-tui]
+default-filter = 'package(neomacs-tui-tests)'
+
+# Display stack unit tests (Linux workspace archive).
+[profile.ci-linux-display]
+default-filter = '''
+package(neomacs-display-protocol)
+or package(neomacs-display-runtime)
+or package(neomacs-layout-engine)
+or package(neomacs-renderer-wgpu)
+'''
+
+# Linux real GUI tests (excludes calibrated 120 Hz latency gates and GPU-only rows).
+[profile.ci-linux-gui]
+default-filter = 'package(neomacs-gui-tests) and not test(~continuous_120hz_) and not test(~gpu_only_)'
+
+# Linux live Wayland native-menu suite (Weston 16 headless, `--features wayland-live-tests`).
+[profile.ci-linux-wayland-menu]
+default-filter = '''
+package(neomacs-display-runtime) and (
+  test(linux_wayland_native_menu_smoke)
+  or test(linux_wayland_native_menu_tooltip_smoke)
+  or test(linux_wayland_native_menu_replacement_stress)
+  or test(linux_wayland_deferred_menu_replacement_stress)
+)
+'''
+
+# Linux X11 WPE WebKit xwidget page-composition regressions.
+[profile.ci-linux-xwidget]
+default-filter = '''
+package(neomacs-gui-tests) and (
+  test(~oversized_xwidget_)
+  or test(~static_xwidget_)
+  or test(~xwidget_webkit_wheel_)
+)
+'''
+
+# MELPA batch ecosystem parity shards (Linux workspace archive).
+[profile.ci-linux-melpa-batch]
+default-filter = 'package(neomacs-melpa-test-support) or (package(neomacs-melpa-tests) and not test(~gui_parity_tests::))'
+
+# MELPA GUI ecosystem parity shard (Linux workspace archive).
+[profile.ci-linux-melpa-gui]
+default-filter = 'package(neomacs-melpa-tests) and test(~gui_parity_tests::)'
+
 # macOS scenario-tier GUI suite (runs without `--features gui-test-control`).
 # Automatically picks up every `macos_*` GUI test module without per-test YAML
 # edits, excluding:
@@ -313,7 +381,6 @@ package(neovm-oracle-tests) and (
   or test(/^compare::case_table::/)
   or test(/^oracle_divergence::divergence::coding_process::/)
   or test(/^oracle_divergence_combo_complex::divergence_combo_complex::case_083::/)
-  or test(/^oracle_combination::combination::signal_processing_advanced::/)
   or test(/^file::acl_strict_edge_semantics::/)
   or test(/^inotify_public_semantics::/)
   or test(/^oracle_divergence::divergence::process_async_extra_runtime::/)
@@ -323,4 +390,134 @@ package(neovm-oracle-tests) and (
   or test(/^string::comparison_comprehensive::/)
   or test(/^oracle_combination::combination::/)
 )
+'''
+
+# macOS application Quit and confirmation policy contracts across runtime, binary,
+# evaluator, and core crates (`native-display-contract.yml`).
+[profile.ci-macos-app-quit]
+default-filter = '''
+(package(neomacs-display-runtime) and (
+  test(application_quit::tests::)
+  or test(application_quit_transport_preserves_frame_and_non_lossy_identity)
+  or test(native_quit_confirmation_accepts_only_the_first_button)
+  or test(native_quit_confirmation_reply_matches_gnu)
+))
+or (package(neomacs) and (
+  test(application_quit_preserves_native_nonkey_provenance_and_source_frame)
+  or test(physical_super_q_remains_distinct_from_application_quit)
+  or test(neo_preload_ns_power_off_is_non_key_and_independent_of_super_q)
+))
+or (package(neovm-eval) and (
+  test(root_owner_ns_confirm_quit_bindings_publish_and_restore_host_projection)
+  or test(native_nonkey_keeps_its_frame_alive_without_requesting_control_g)
+  or test(every_transport_variant_has_locked_down_semantics)
+))
+or (package(neovm-core) and (
+  test(native_nonkey_)
+  or test(ns_confirm_quit_)
+  or test(runtime_projection_mask_matches_the_comparison_chain)
+))
+'''
+
+# Public Lisp resource, geometry, and frame-focus unit contracts (`native-display-contract.yml`).
+[profile.ci-native-display-lisp]
+default-filter = '''
+package(neovm-core) and (
+  test(resources_test)
+  or test(frame_resize_test)
+  or test(frame_focus_input_tests)
+  or test(cycling_test)
+)
+'''
+
+# Native terminal output and capability policy contracts (`native-contract.yml`).
+[profile.ci-macos-tty]
+default-filter = '''
+package(neomacs) and (
+  test(tty_output::)
+  or test(tty_init::)
+  or test(terminal_capabilities::)
+  or test(secondary_tty::)
+)
+'''
+
+[profile.ci-windows-tty]
+default-filter = '''
+package(neomacs) and (
+  test(tty_output::windows::tests)
+  or test(tty_init::)
+)
+'''
+
+# Cross-platform native file-notification, file-ops, and path contracts (`native-contract.yml`).
+[profile.ci-native-file-notify]
+default-filter = '''
+package(neovm-core) and (
+  test(native_runtime_test)
+  or test(windows_set_file_times_does_not_require_content_write_access)
+  or test(windows_file_writable_p_accepts_existing_directory_forms)
+  or test(windows_copy_file_without_keep_time_refreshes_timestamps)
+  or test(copy_file_keep_time_preserves_source_modification_time)
+  or test(backup_buffer_uses_rename_when_copying_is_disabled)
+  or test(windows_dostounix_)
+  or test(test_expand_file_name_accepts_gnu_windows_absolute_paths)
+  or test(builtin_expand_file_name_treats_drive_paths_as_absolute_on_windows)
+  or test(host_paths_are_exposed_to_lisp_with_gnu_windows_separators)
+  or test(exec_path_dirs_split_on_semicolon_and_normalize_separators)
+  or test(load_and_locate_file_expand_tilde_from_lisp_process_environment)
+)
+'''
+
+# Windows build-gate archive slices (`build-gate.yml`).
+[profile.ci-windows-directwrite]
+default-filter = '''
+test(font_backend::windows::tests::)
+or test(font::metrics::directwrite_glyph_metrics_tests::)
+'''
+
+[profile.ci-windows-dwrite-rasterizer]
+default-filter = '''
+test(glyph_atlas::windows::tests::)
+or test(glyph_atlas::windows_mask::tests::)
+'''
+
+[profile.ci-windows-w32-rows]
+default-filter = 'test(/windows_attribute_watch_observes_readonly_clear_before_delete|platform_w32_tests_w32_test_rs::/)'
+
+[profile.ci-windows-network]
+default-filter = '''
+test(process_tests_w32_network_test_rs::windows_network_)
+or test(windows_forced_local_family)
+or test(make_network_process_tcp_server_works_without_explicit_reuseaddr)
+or test(make_network_process_validates_connection_type_before_name)
+or test(process_finite_domains_match_gnu_symbols)
+'''
+
+[profile.ci-windows-file-errno]
+default-filter = '''
+test(windows_missing_parent_dir_file_ops_map_error_path_not_found_to_enoent)
+or test(metadata_errors_preserve_gnu_error_categories_and_entry_name)
+or test(windows_rename_file_cross_device_error_not_same_device_takes_copy_fallback)
+or test(windows_forward_slash_cmd_exe_runs_without_argv0_switch_mangling)
+'''
+
+[profile.ci-windows-webview2-geometry]
+default-filter = '''
+test(windows_raw_pixel_)
+or test(windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_two)
+'''
+
+[profile.ci-windows-server-el]
+default-filter = '''
+test(windows_server_el_defaults_to_tcp_without_a_local_socket_directory)
+or test(server_el_tcp_start_writes_authentication_file_and_reports_running)
+'''
+
+[profile.ci-windows-native-client]
+default-filter = '''
+test(real_tcp_server_auth_file_accepts_native_client_eval)
+or test(neomacsclient_sends_gnu_auth_for_tcp_server_file)
+or test(neomacsclient_tcp_config_)
+or test(neomacsclient_windows_tcp_config_)
+or test(neomacsclient_print_)
 '''

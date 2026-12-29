@@ -91,7 +91,7 @@ jobs:
           cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
-            -E 'package(neomacs-gui-tests) and not test(~continuous_120hz_) and not test(~gpu_only_)' \
+            --profile ci-linux-gui \
             --workspace-remap "$GITHUB_WORKSPACE" \
             --test-threads 4 \
             --no-fail-fast
@@ -106,7 +106,7 @@ jobs:
           LOG="$RUNNER_TEMP/wayland-menu.log"
           if ! cargo nextest run -p neomacs-display-runtime \
                  --features wayland-live-tests --test-threads num-cpus --color never \
-                 -E 'test(linux_wayland_native_menu_smoke) or test(linux_wayland_native_menu_tooltip_smoke) or test(linux_wayland_native_menu_replacement_stress) or test(linux_wayland_deferred_menu_replacement_stress)' \
+                 --profile ci-linux-wayland-menu \
                  >"$LOG" 2>&1; then
             cat "$LOG"; exit 1
           fi
@@ -190,7 +190,7 @@ jobs:
       - name: Run the xwidget page-composition regression
         run: |
           cargo nextest run -p neomacs-gui-tests \
-            -E 'test(~oversized_xwidget_) or test(~static_xwidget_) or test(~xwidget_webkit_wheel_)' \
+            --profile ci-linux-xwidget \
             --no-fail-fast
       - name: Run neomacs-webview lib tests with the webview feature
         if: ${{ !cancelled() && steps.build-webview.outcome == 'success' }}
