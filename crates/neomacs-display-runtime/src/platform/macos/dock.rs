@@ -15,14 +15,14 @@ use objc2_foundation::{NSInteger, NSPoint, NSRect, NSString};
 const INDICATOR_HEIGHT: f64 = 0.10;
 
 #[derive(Default)]
-pub(super) struct MacosDock {
+pub(crate) struct MacosDock {
     /// The attention request AppKit still holds. AppKit drops it by itself
     /// when the application becomes active, and then ignores its cancellation.
     attention: Option<NSInteger>,
 }
 
 impl MacosDock {
-    pub(super) fn apply(&mut self, request: NsDockRequest) {
+    pub(crate) fn apply(&mut self, request: NsDockRequest) {
         let Some(mtm) = MainThreadMarker::new() else {
             tracing::warn!(?request, "Dock request was not on the AppKit main thread");
             return;

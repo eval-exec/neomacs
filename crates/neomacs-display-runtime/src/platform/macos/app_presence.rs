@@ -12,7 +12,7 @@ use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 /// Whether macOS presents the process as a foreground application in the Dock,
 /// Cmd-Tab switcher, and menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AppPresence {
+pub(crate) enum AppPresence {
     /// Show the process as a regular application. Apply before creating a
     /// window, which cannot be activated while the process is hidden.
     Visible,
@@ -29,7 +29,7 @@ impl AppPresence {
     }
 }
 
-pub(super) fn apply(presence: AppPresence) {
+pub(crate) fn apply(presence: AppPresence) {
     let policy = presence.activation_policy();
     // Unit tests drive the window registry from other threads.
     let Some(mtm) = MainThreadMarker::new() else {

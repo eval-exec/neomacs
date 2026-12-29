@@ -18,7 +18,7 @@ const UNICODE_TEXT: u32 = descriptor_type(b"utxt");
 const C_STRING: u32 = descriptor_type(b"cstr");
 
 /// Run SOURCE and send its result to the waiting evaluator.
-pub(super) fn serve(source: &str, reply: &Sender<Option<NsAppleScriptValue>>) {
+pub(crate) fn serve(source: &str, reply: &Sender<Option<NsAppleScriptValue>>) {
     let result = MainThreadMarker::new().and_then(|mtm| run(source, mtm));
     let _ = reply.send(result);
 }

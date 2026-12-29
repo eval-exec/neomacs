@@ -12,7 +12,7 @@
 //! `frame-edges` and `mouse-pixel-position` at every DPI scale while remaining
 //! exact identity at 100% DPI (`scale_factor == 1.0`).
 
-use super::AbsolutePointerPoint;
+use crate::platform::pointer::AbsolutePointerPoint;
 
 /// A point in Win32 physical screen pixel coordinates (`POINT` returned by
 /// `GetCursorPos` and consumed by `SetCursorPos`).
@@ -83,10 +83,10 @@ pub(crate) fn win32_physical_from_emacs_position(
 
 #[cfg(target_os = "windows")]
 mod native {
-    use super::super::{AbsolutePointerPoint, PointerWarpOutcome};
     use super::{
         Win32PhysicalPoint, emacs_position_from_win32_physical, win32_physical_from_emacs_position,
     };
+    use crate::platform::pointer::{AbsolutePointerPoint, PointerWarpOutcome};
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, SPI_GETMOUSETRAILS, SPI_SETMOUSETRAILS, SetCursorPos, SystemParametersInfoW,
@@ -138,7 +138,7 @@ mod native {
 
     fn effective_scale(window: Option<&dyn Window>) -> f64 {
         window.map_or(1.0, |win| {
-            crate::render_thread::state::effective_window_scale_factor(
+            crate::render_thread::effective_window_scale_factor(
                 crate::render_thread::surface_resize::observe_live_window_scale(win).raw_scale,
             )
         })
@@ -146,9 +146,7 @@ mod native {
 
     /// Query the live Win32 cursor position, mirroring GNU
     /// `Fw32_mouse_absolute_pixel_position` (`src/w32fns.c:9697-9712`).
-    pub(in super::super) fn query_pointer(
-        window: Option<&dyn Window>,
-    ) -> Option<AbsolutePointerPoint> {
+    pub(crate) fn query_pointer(window: Option<&dyn Window>) -> Option<AbsolutePointerPoint> {
         let mut pt = POINT { x: 0, y: 0 };
         // SAFETY: `GetCursorPos` writes to a valid stack `POINT` pointer.
         let ok = unsafe { GetCursorPos(&raw mut pt) };
@@ -163,7 +161,7 @@ mod native {
 
     /// Warp the live Win32 cursor position, mirroring GNU
     /// `Fw32_set_mouse_absolute_pixel_position` (`src/w32fns.c:9714-9740`).
-    pub(in super::super) fn warp_pointer(
+    pub(crate) fn warp_pointer(
         window: Option<&dyn Window>,
         pos: AbsolutePointerPoint,
     ) -> PointerWarpOutcome {
@@ -183,7 +181,7 @@ mod native {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) use native::{query_pointer, warp_pointer};
+pub(crate) use native::{query_pointer, warp_pointer};
 
 #[cfg(test)]
 mod tests {

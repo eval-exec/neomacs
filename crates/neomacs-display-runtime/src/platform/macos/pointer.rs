@@ -4,7 +4,7 @@
 //! - `Fns_mouse_absolute_pixel_position` (`src/nsfns.m:3726-3743`)
 //! - `Fns_set_mouse_absolute_pixel_position` (`src/nsfns.m:3684-3724`)
 
-use super::AbsolutePointerPoint;
+use crate::platform::pointer::AbsolutePointerPoint;
 
 /// A point in AppKit/Cocoa global screen coordinates (`[NSEvent mouseLocation]`):
 /// origin `(0, 0)` at the bottom-left corner of the primary display, +Y upward,
@@ -97,11 +97,11 @@ pub(crate) fn cg_point_from_emacs_position(
 
 #[cfg(target_os = "macos")]
 mod native {
-    use super::super::{AbsolutePointerPoint, PointerWarpOutcome};
     use super::{
         CocoaScreenPoint, CocoaScreenRect, cg_point_from_emacs_position,
         emacs_position_from_cocoa_pointer,
     };
+    use crate::platform::pointer::{AbsolutePointerPoint, PointerWarpOutcome};
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
     use objc2_app_kit::{NSEvent, NSScreen, NSView, NSWindow};
@@ -151,9 +151,7 @@ mod native {
 
     /// Query the live macOS pointer position on the AppKit main thread,
     /// mirroring GNU `Fns_mouse_absolute_pixel_position` (`src/nsfns.m:3726-3743`).
-    pub(in super::super) fn query_pointer(
-        window: Option<&dyn Window>,
-    ) -> Option<AbsolutePointerPoint> {
+    pub(crate) fn query_pointer(window: Option<&dyn Window>) -> Option<AbsolutePointerPoint> {
         let mtm = MainThreadMarker::new()?;
         objc2::rc::autoreleasepool(|_| {
             let screen = target_screen_for_window(window, mtm)?;
@@ -167,7 +165,7 @@ mod native {
 
     /// Warp the live macOS pointer on the AppKit main thread, mirroring GNU
     /// `Fns_set_mouse_absolute_pixel_position` (`src/nsfns.m:3684-3724`).
-    pub(in super::super) fn warp_pointer(
+    pub(crate) fn warp_pointer(
         window: Option<&dyn Window>,
         pos: AbsolutePointerPoint,
     ) -> PointerWarpOutcome {
@@ -202,7 +200,7 @@ mod native {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) use native::{query_pointer, warp_pointer};
+pub(crate) use native::{query_pointer, warp_pointer};
 
 #[cfg(test)]
 mod tests {
