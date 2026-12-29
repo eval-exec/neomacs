@@ -750,7 +750,7 @@ pub(super) fn backend_uses_winit_logical_pixels() -> bool {
     }
 }
 
-pub(super) fn effective_window_scale_factor(raw_scale_factor: f64) -> f64 {
+pub(crate) fn effective_window_scale_factor(raw_scale_factor: f64) -> f64 {
     // On X11 fontconfig already handles DPI — the font metrics returned are
     // already scaled for the display.  Only Wayland needs us to apply the
     // compositor scale factor to rendering.
