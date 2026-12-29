@@ -66,6 +66,7 @@ Test DirectWrite native font replay|windows-only; msvc-staging dispatches build-
 Test Windows w32 and readonly-delete rows|windows-only; msvc-staging dispatches build-gate.yml, which runs this step
 Test Windows serial error shapes|windows-only; msvc-staging dispatches build-gate.yml, which runs this step
 Test CoreText Thin-only font matching|macOS-only; this host has no CoreText
+cargo check opt-in macOS GUI test features|macOS-only; macos-gui-driver-tests only compiles on macOS
 EOF
 }
 

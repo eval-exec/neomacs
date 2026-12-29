@@ -346,6 +346,10 @@ jobs:
             --no-tests=fail --success-output final 2>&1 | tee nextest-retina-geometry.txt
           grep -E 'Summary \[.*\] 1 tests? run:' nextest-retina-geometry.txt
 
+      - name: cargo check opt-in macOS GUI test features
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: cargo check --locked -p neomacs-gui-tests --tests --features hardware-gpu-tests,macos-gui-driver-tests,native-resource-font-tests,gui-test-control
+
       - name: cargo check minimal capability build
         if: ${{ !cancelled() && matrix.label == 'linux-x86_64' }}
         run: cargo check -p neomacs --no-default-features
