@@ -984,8 +984,7 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
     );
 }
 
-#[test]
-fn ime_preedit_follows_the_published_baseline() {
+fn preedit_harness() -> Option<Harness> {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -995,7 +994,7 @@ fn ime_preedit_follows_the_published_baseline() {
         Ok(adapter) => adapter,
         Err(error @ wgpu::RequestAdapterError::NotFound { .. }) => {
             eprintln!("skipping preedit pixel test: {error}");
-            return;
+            return None;
         }
         Err(error) => panic!("requesting the preedit test adapter: {error}"),
     };
@@ -1012,7 +1011,14 @@ fn ime_preedit_follows_the_published_baseline() {
         OFFSCREEN_FORMAT,
         1.0,
     );
-    let mut h = offscreen_harness(renderer);
+    Some(offscreen_harness(renderer))
+}
+
+#[test]
+fn ime_preedit_follows_the_published_baseline() {
+    let Some(mut h) = preedit_harness() else {
+        return;
+    };
     for scale in [1.0, 1.5] {
         h.renderer.set_scale_factor(scale);
         h.atlas.set_scale_factor(scale);
@@ -1051,6 +1057,58 @@ fn ime_preedit_follows_the_published_baseline() {
         let ordinary_top = ink_at_baseline(23.0);
         let taller_line_top = ink_at_baseline(31.0);
         assert_eq!(taller_line_top, ordinary_top + (8.0 * scale) as u32);
+    }
+}
+
+#[test]
+fn ime_preedit_tracks_text_scale_at_a_fixed_baseline() {
+    let Some(mut h) = preedit_harness() else {
+        return;
+    };
+    let mut face = Face::new(FaceId::new(20));
+    for scale in [1.0, 1.5] {
+        h.renderer.set_scale_factor(scale);
+        h.atlas.set_scale_factor(scale);
+        let mut frame = FrameGlyphBuffer::with_size(W as f32 / scale, H as f32 / scale);
+        frame.background = Color::BLACK;
+        let mut ink_height = |size| {
+            face.font_size = size;
+            h.renderer.render_frame_glyphs(
+                &h.view,
+                &frame,
+                &mut h.atlas,
+                mapping_for_scale(&frame, W, H, scale),
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+            );
+            h.renderer.render_ime_preedit_with_face(
+                &h.view,
+                "ben",
+                2.0,
+                2.0,
+                38.0,
+                31.0,
+                Some(&face),
+                &mut h.atlas,
+                W,
+                H,
+            );
+            let pixels = read_back(&h);
+            (0..H)
+                .filter(|&y| (0..W).any(|x| px(&pixels, x, y)[..3].iter().all(|&c| c > 200)))
+                .count()
+        };
+        let normal = ink_height(14.0);
+        let enlarged = ink_height(28.0);
+        assert!(
+            normal > 0 && enlarged > normal,
+            "{scale}x: {normal} -> {enlarged}"
+        );
+        assert_eq!(ink_height(14.0), normal);
     }
 }
 

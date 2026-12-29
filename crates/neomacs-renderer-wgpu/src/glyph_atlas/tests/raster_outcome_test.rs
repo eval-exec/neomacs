@@ -59,6 +59,53 @@ fn lookup(
 }
 
 #[test]
+fn composed_atlas_tracks_the_preedit_fallback_across_frames() {
+    use neomacs_display_protocol::font::ResolvedCharGlyph;
+    let (device, queue, mut atlas) = super::tests::try_test_device_and_atlas().unwrap();
+    let (face, _) = face_and_key();
+    let mut frame = neomacs_display_protocol::FrameGlyphBuffer::default();
+    let sans = blank_font();
+    let mut mono = fixture_font(
+        neomacs_test_fonts::dejavu_2_37().mono_regular(),
+        "DejaVu Sans Mono",
+    );
+    mono.id = ResolvedFontId(818);
+    frame.fonts.insert(sans.id, sans);
+    frame.fonts.insert(mono.id, mono);
+    let mut width = |atlas: &mut WgpuGlyphAtlas, font| {
+        frame.char_fonts.entry(face.id).or_default().insert(
+            'é',
+            ResolvedCharGlyph {
+                resolved_font_id: ResolvedFontId(font),
+                glyph_id: ResolvedGlyphId::new(171),
+                advance_px: 10.0,
+            },
+        );
+        atlas.set_current_frame_fonts(frame.font_bindings());
+        atlas
+            .get_or_create_composed_atlas_result(
+                &device,
+                &queue,
+                "éiii",
+                face.id,
+                face.font_size.to_bits(),
+                Some(&face),
+                SubpixelBin::Zero,
+                SubpixelBin::Zero,
+                SubpixelRequest::Disabled,
+            )
+            .unwrap()[0]
+            .advance_width
+    };
+    let proportional = width(&mut atlas, 817);
+    let switched = width(&mut atlas, 818);
+    atlas.clear();
+    let fresh = width(&mut atlas, 818);
+    assert_ne!(proportional, fresh);
+    assert_eq!(switched, fresh);
+}
+
+#[test]
 fn braille_blank_is_a_successful_empty_raster_and_never_retried() {
     let (device, queue, mut atlas) = super::tests::try_test_device_and_atlas()
         .expect("#817 regression requires a real GPU adapter");

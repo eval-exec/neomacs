@@ -2363,6 +2363,9 @@ pub struct FrameDisplayState {
     pub scroll_bars: Vec<ScrollBarItem>,
     /// Authoritative active cursor for the frame.
     pub phys_cursor: Option<PhysCursor>,
+    /// The selected window's remapped body face, independent of background paint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_window_face: Option<(DisplayWindowId, FaceId)>,
     /// Resolved fringe bitmaps for this frame, keyed by registry index. Each
     /// `GlyphRow::left_fringe_bitmap` references one of these by `bitmap_index`.
     pub fringe_bitmaps: HashMap<u16, FringeBitmapData>,
@@ -2926,6 +2929,7 @@ impl FrameDisplayState {
             cursor_effects_by_window: HashMap::default(),
             scroll_bars: Vec::new(),
             phys_cursor: None,
+            cursor_window_face: None,
             fringe_bitmaps: HashMap::default(),
         }
     }
@@ -3020,6 +3024,7 @@ impl FrameDisplayState {
             anchor: c.placement.as_ref().map(CursorPlacement::anchor),
         });
         state.cursor_effects_by_window = buf.cursor_effects_by_window.clone();
+        state.cursor_window_face = buf.cursor_window_face;
         state.fringe_bitmaps = buf.fringe_bitmaps.clone();
         state.transition_hints = buf.transition_hints.clone();
         // Render buffers do not retain buffer-position semantics. Non-active
@@ -3378,6 +3383,7 @@ impl FrameDisplayState {
             });
         }
         buf.cursor_effects_by_window = self.cursor_effects_by_window.clone();
+        buf.cursor_window_face = self.cursor_window_face;
 
         if let Some(cursor) = self.phys_cursor.clone() {
             let fallback = (cursor.x, cursor.y, cursor.width, cursor.height);

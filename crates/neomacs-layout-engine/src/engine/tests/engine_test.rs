@@ -16187,6 +16187,48 @@ fn layout_frame_rust_records_row_metrics_for_plain_text_rows() {
 }
 
 #[test]
+fn ime_preedit_uses_the_scaled_window_face_on_an_empty_line() {
+    let (mut eval, frame_id, buffer_id, _) = incr_editing_frame("", 800, 240);
+    realize_test_gui_frame(&mut eval, frame_id);
+    let buffer = eval.buffer_manager_mut().get_mut(buffer_id).unwrap();
+    buffer.set_buffer_local(
+        "face-remapping-alist",
+        Value::list(vec![Value::list(vec![
+            Value::symbol("default"),
+            Value::list(vec![Value::keyword("height"), Value::make_float(2.0)]),
+            Value::symbol("default"),
+        ])]),
+    );
+    let fonts = neomacs_test_fonts::dejavu_2_37();
+    let catalog = crate::font::metrics::test_catalog::TestFontCatalog::from_files(&[
+        fonts.mono_regular(),
+        fonts.sans_regular(),
+        fonts.serif_regular(),
+    ])
+    .unwrap();
+    let mut engine = crate::LayoutEngine::new_without_font_metrics();
+    engine.install_font_metrics(catalog.metrics_service());
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let mut state = engine.last_frame_display_state.take().unwrap().into_state();
+    // Background paint is optional. Dropping it must not change the insertion font.
+    state.face_fills.clear();
+    let frame = state.materialize();
+    let cursor = frame.active_cursor().unwrap();
+    assert!(
+        frame
+            .slot_glyph(cursor.slot_id)
+            .is_none_or(|g| !g.is_cursor_anchor())
+    );
+    let face = frame.cursor_face(cursor).unwrap();
+    assert!(
+        face.font_size > frame.font_pixel_size,
+        "{} vs {}",
+        face.font_size,
+        frame.font_pixel_size
+    );
+}
+
+#[test]
 fn layout_frame_rust_uses_buffer_default_face_height_for_body_rows() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = eval
