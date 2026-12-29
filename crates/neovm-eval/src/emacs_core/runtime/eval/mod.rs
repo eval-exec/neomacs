@@ -4376,8 +4376,8 @@ pub struct Context {
     pub(crate) standard_category_table: Value,
     /// Current buffer-local keymap (set by `use-local-map`).
     pub(crate) current_local_map: Value,
-    /// Count of completed minibuffer reads observed by the evaluator.
-    pub(crate) interactive_minibuffer_read_count: WorldSlot<u64>,
+    /// GNU `num_input_events` (keyboard.c:231).
+    pub(crate) num_input_events: WorldSlot<u64>,
     /// Lisp-visible `quit_char` used by `current-input-mode` and low-level
     /// keyboard quit detection.
     pub(crate) quit_char: WorldSlot<i64>,
@@ -6692,7 +6692,7 @@ impl Context {
                 self.record_input_event(event);
             }
             UnreadCommandEvent::AlreadyRecorded(_) => {
-                self.assign("last-input-event", event);
+                self.accept_input_event(event);
             }
         }
         Some(event)
@@ -9322,7 +9322,6 @@ pub(crate) mod boot_vars;
 pub use boot_vars::xdisp::register_bootstrap_vars as register_xdisp_bootstrap_vars_for_test;
 pub mod auto_save_hooks;
 pub mod buffer_kill;
-pub mod call_interactively;
 pub mod case_table_adapter;
 pub mod case_tables;
 pub(crate) mod display_event_host;

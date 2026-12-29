@@ -562,9 +562,8 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_x_open_connection(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "call-interactively",
-        |ctx, a0, a1, a2| crate::emacs_core::interactive::builtin_call_interactively(
-            ctx,
-            &[a0, a1, a2]
+        |ctx, a0, a1, a2| crate::emacs_core::interactive::builtin_call_interactively_3(
+            ctx, a0, a1, a2
         ),
         FixedMin3::One
     )));

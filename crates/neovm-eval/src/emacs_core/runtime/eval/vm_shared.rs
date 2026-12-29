@@ -80,9 +80,12 @@ impl Context {
             .saturating_add(self.minibuffers.depth())
     }
 
+    /// GNU's `num_input_events` (keyboard.c:231): how many events `read_char`
+    /// has accepted, from the keyboard, a macro or `unread-command-events`.
+    /// Two equal readings mean that no input was read in between.
     #[doc(hidden)]
-    pub fn interactive_minibuffer_read_count(&self) -> u64 {
-        *self.interactive_minibuffer_read_count
+    pub fn num_input_events(&self) -> u64 {
+        *self.num_input_events
     }
 
     // --- Post-command point adjustment (GNU `keyboard.c`) -------------------
@@ -329,12 +332,6 @@ impl Context {
             }
         }
         Ok(())
-    }
-
-    #[doc(hidden)]
-    pub fn note_interactive_minibuffer_read(&mut self) {
-        *self.interactive_minibuffer_read_count =
-            self.interactive_minibuffer_read_count.saturating_add(1);
     }
 
     /// Remember selected-window point and synchronize its buffer/runtime state.

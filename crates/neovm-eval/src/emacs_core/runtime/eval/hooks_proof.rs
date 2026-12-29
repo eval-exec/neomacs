@@ -44,7 +44,6 @@ pub struct EvalHookSet {
     lifecycle: &'static lifecycle::LifecycleHooks,
     process: &'static process_hooks::ProcessHooks,
     input: &'static input_hooks::InputHooks,
-    call_interactively: &'static call_interactively::CallInteractivelyHooks,
     case_tables: &'static case_tables::CaseTableHooks,
     buffer_kill: &'static buffer_kill::BufferKillHooks,
     auto_save: &'static auto_save_hooks::AutoSaveHooks,
@@ -193,7 +192,6 @@ impl EvalHookSet {
         lifecycle: &'static lifecycle::LifecycleHooks,
         process: &'static process_hooks::ProcessHooks,
         input: &'static input_hooks::InputHooks,
-        call_interactively: &'static call_interactively::CallInteractivelyHooks,
         case_tables: &'static case_tables::CaseTableHooks,
         buffer_kill: &'static buffer_kill::BufferKillHooks,
         auto_save: &'static auto_save_hooks::AutoSaveHooks,
@@ -213,7 +211,6 @@ impl EvalHookSet {
             lifecycle,
             process,
             input,
-            call_interactively,
             case_tables,
             buffer_kill,
             auto_save,
@@ -279,9 +276,6 @@ pub fn install_eval_hooks(
     accept_hook_status(process_hooks::install_process_hooks(set.process)?);
     accept_hook_status(input_hooks::install_input_hooks(set.input)?);
     // 3. Command-layer cold tables.
-    accept_hook_status(call_interactively::install_call_interactively_hooks(
-        set.call_interactively,
-    )?);
     accept_hook_status(case_tables::install_case_table_hooks(set.case_tables)?);
     accept_hook_status(buffer_kill::install_buffer_kill_hooks(set.buffer_kill)?);
     accept_hook_status(auto_save_hooks::install_auto_save_hooks(set.auto_save)?);

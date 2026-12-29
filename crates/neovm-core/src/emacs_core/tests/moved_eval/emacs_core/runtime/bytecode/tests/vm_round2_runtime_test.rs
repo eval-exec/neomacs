@@ -296,6 +296,8 @@ fn vm_call_interactively_handles_k_k_capital_and_u_specs_on_shared_runtime() {
         vm_eval_str(
             r#"(list
                  (progn
+                   ;; subr.el, which this runtime does not load.
+                   (fset 'add-to-history (lambda (&rest _) nil))
                    (use-global-map (make-sparse-keymap))
                    (fset 'mouse-drag-region (lambda (&rest _args) nil))
                    (fset 'mouse-set-point (lambda (&rest _args) nil))
@@ -325,6 +327,8 @@ fn vm_call_interactively_handles_prompt_driven_batch_specs_on_shared_runtime() {
                ;; runtime does not load; `read-buffer' calls it through the
                ;; cell (minibuf.c:1565).
                (fset 'format-prompt (lambda (prompt default &rest _) (concat prompt ": ")))
+               ;; `add-to-history' is subr.el's.
+               (fset 'add-to-history (lambda (&rest _) nil))
                (list
                  (let ((unread-command-events (list 97)))
                    (call-interactively '(lambda (x) (interactive "cChar: ") x)))
@@ -402,7 +406,7 @@ fn vm_call_interactively_handles_optional_coding_prompt_cases_on_shared_runtime(
                        (call-interactively '(lambda (c) (interactive "ZCoding: ") c))
                      (error (car err)))))"#
         ),
-        "OK ((nil (97)) nil)"
+        "OK ((nil (97)) end-of-file)"
     );
 }
 
@@ -418,8 +422,12 @@ fn vm_call_interactively_handles_r_capital_spec_via_use_region_p_on_shared_runti
                     '(lambda (beg end) (interactive "R") (list beg end))))
                  (progn
                    (fset 'use-region-p (lambda () t))
+                   ;; GNU leaves the ends of an `R' region as markers
+                   ;; (src/callint.c:789-791).
                    (call-interactively
-                    '(lambda (beg end) (interactive "R") (list beg end)))))"#,
+                    '(lambda (beg end) (interactive "R")
+                       (list (markerp beg) (marker-position beg)
+                             (markerp end) (marker-position end))))))"#,
             |eval| {
                 let current = eval
                     .edit
@@ -437,7 +445,7 @@ fn vm_call_interactively_handles_r_capital_spec_via_use_region_p_on_shared_runti
                 );
             },
         ),
-        "OK ((nil nil) (2 3))"
+        "OK ((nil nil) (t 2 t 3))"
     );
 }
 

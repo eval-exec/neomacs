@@ -6,7 +6,6 @@
 //! the argument-acquisition entry bodies stay in core (they bind minibuffer
 //! and reader behaviour) and reach this module downward.
 
-use super::call_interactively::value_is_interactive_form;
 use super::keymap_lookup::{KeymapMutationEpoch, is_list_keymap, keymap_mutation_epoch};
 use super::*;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
@@ -573,25 +572,6 @@ pub fn sync_interactive_registry_for_symbol_definition(
     }
 }
 
-pub fn expect_optional_command_keys_vector(keys: Option<&Value>) -> Result<(), Flow> {
-    if let Some(keys_value) = keys
-        && !keys_value.is_nil()
-        && !keys_value.is_vector()
-    {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("vectorp"), *keys_value],
-        ));
-    }
-    Ok(())
-}
-
-pub fn validate_call_interactively_args(args: &[Value]) -> Result<(), Flow> {
-    expect_min_args("call-interactively", args, 1)?;
-    expect_max_args("call-interactively", args, 3)?;
-    expect_optional_command_keys_vector(args.get(2))
-}
-
 pub fn value_list_to_vec(list: &Value) -> Option<Vec<Value>> {
     let mut values = Vec::new();
     let mut cursor = *list;
@@ -925,6 +905,21 @@ fn quoted_lambda_has_interactive_form(value: &Value, symbol_mode: SymbolMode) ->
         .get(body_index)
         .is_some_and(|value| value_is_interactive_form(value, symbol_mode))
 }
+
+/// Whether VALUE is an `(interactive ...)` form.
+///
+/// GNU checks `CONSP (value) && EQ (XCAR (value), Qinteractive)`; the symbol
+/// identity check is spelling-independent.
+fn value_is_interactive_form(value: &Value, symbol_mode: SymbolMode) -> bool {
+    match value.kind() {
+        ValueKind::Cons => {
+            value.cons_car().as_symbol_id(symbol_mode) == Some(INTERACTIVE_SYMBOL.id())
+        }
+        _ => false,
+    }
+}
+
+static INTERACTIVE_SYMBOL: WellKnown = WellKnown::Interactive;
 
 fn value_is_declare_form(value: &Value, symbol_mode: SymbolMode) -> bool {
     match value.kind() {

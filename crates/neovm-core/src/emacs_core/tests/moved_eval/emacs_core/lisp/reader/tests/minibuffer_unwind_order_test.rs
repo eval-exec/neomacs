@@ -118,30 +118,31 @@ fn exercise_reader(restore_windows: bool, throw_inactive: bool, record_active: b
             resume: ResumeTarget::InterpreterCatch,
         });
     }
-    let result = crate::emacs_core::minibuffer::read_entries::finish_read_from_minibuffer_in_vm_runtime_with_setup_for_test(
-        &mut eval,
-        &[Value::string("Prompt: "), Value::string("answer"), map],
-        |eval| {
-            expired = eval.buffer_manager().current_buffer_id();
-            assert_ne!(expired, Some(inactive));
-            if record_active {
-                eval.gnu_mark_frame_window_change(frame);
-                crate::emacs_core::eval::lifecycle::run_redisplay_window_change_hooks(eval)?;
-                assert_ne!(
-                    eval.frame_manager().get(frame).expect("frame").change_stamp,
-                    saved_stamp
-                );
-                Ok(Value::NIL)
-            } else {
-                // Leave during setup before a hook cycle can record the active
-                // buffer. This is the real same-epoch window excursion control.
-                Err(signal(
-                    "error",
-                    vec![Value::string("stop before active record")],
-                ))
-            }
-        },
-    );
+    let result =
+        crate::emacs_core::minibuffer::read_entries::finish_read_from_minibuffer_in_eval_with_setup(
+            &mut eval,
+            &[Value::string("Prompt: "), Value::string("answer"), map],
+            |eval| {
+                expired = eval.buffer_manager().current_buffer_id();
+                assert_ne!(expired, Some(inactive));
+                if record_active {
+                    eval.gnu_mark_frame_window_change(frame);
+                    crate::emacs_core::eval::lifecycle::run_redisplay_window_change_hooks(eval)?;
+                    assert_ne!(
+                        eval.frame_manager().get(frame).expect("frame").change_stamp,
+                        saved_stamp
+                    );
+                    Ok(Value::NIL)
+                } else {
+                    // Leave during setup before a hook cycle can record the active
+                    // buffer. This is the real same-epoch window excursion control.
+                    Err(signal(
+                        "error",
+                        vec![Value::string("stop before active record")],
+                    ))
+                }
+            },
+        );
     if throw_inactive {
         eval.pop_condition_frame();
         assert_eq!(eval.condition_stack_for_test().len(), handlers);
@@ -271,14 +272,15 @@ fn default_path_inactive_mode_may_kill_a_buffer_and_make_a_frame() {
         .obarray()
         .symbol_value_copied("d5-mini-map")
         .expect("map");
-    let result = crate::emacs_core::minibuffer::read_entries::finish_read_from_minibuffer_in_vm_runtime_with_setup_for_test(
-        &mut eval,
-        &[Value::string("Prompt: "), Value::string("answer"), map],
-        |eval| {
-            eval.gnu_mark_frame_window_change(frame);
-            crate::emacs_core::eval::lifecycle::run_redisplay_window_change_hooks(eval)
-        },
-    );
+    let result =
+        crate::emacs_core::minibuffer::read_entries::finish_read_from_minibuffer_in_eval_with_setup(
+            &mut eval,
+            &[Value::string("Prompt: "), Value::string("answer"), map],
+            |eval| {
+                eval.gnu_mark_frame_window_change(frame);
+                crate::emacs_core::eval::lifecycle::run_redisplay_window_change_hooks(eval)
+            },
+        );
     assert_eq!(result.expect("reader result").as_utf8_str(), Some("answer"));
     let live = eval
         .eval_str("(buffer-live-p d5-victim)")

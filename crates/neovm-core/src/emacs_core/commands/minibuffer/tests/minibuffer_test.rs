@@ -246,22 +246,6 @@ fn flex_cost_gotoh_honors_completion_ignore_case() {
 
 // -- Completion matching --------------------------------------------------
 
-#[test]
-fn normalize_symbol_reader_default_uses_list_head_and_symbol_name() {
-    crate::test_utils::init_test_tracing();
-    assert_eq!(
-        normalize_symbol_reader_default(Value::list(vec![
-            Value::symbol("forward-char"),
-            Value::symbol("backward-char"),
-        ])),
-        Value::string("forward-char")
-    );
-    assert_eq!(
-        normalize_symbol_reader_default(Value::symbol("fill-column")),
-        Value::string("fill-column")
-    );
-}
-
 /// GNU `Fread_buffer` (minibuf.c:1536-1537) converts only a buffer DEF to
 /// its name; a list DEF is passed on unchanged.
 #[test]
@@ -281,96 +265,41 @@ fn normalize_buffer_reader_default_converts_only_a_buffer() {
     );
 }
 
+/// GNU `Fread_command` and `Fread_variable` (src/minibuf.c:1451-1509) are
+/// `completing-read` over the obarray: only a symbol DEFAULT is replaced, by
+/// its name, and the answer is interned.
 #[test]
-fn finish_read_command_with_minibuffer_normalizes_default_and_interns_result() {
+fn read_command_and_read_variable_complete_over_the_obarray() {
     crate::test_utils::init_test_tracing();
-    let result = finish_read_command_with_minibuffer(
-        &[
-            Value::string("Command: "),
-            Value::list(vec![
-                Value::symbol("forward-char"),
-                Value::symbol("backward-char"),
-            ]),
-        ],
-        |minibuffer_args| {
-            assert_eq!(
-                minibuffer_args,
-                &[
-                    Value::string("Command: "),
-                    Value::NIL,
-                    Value::NIL,
-                    Value::NIL,
-                    Value::NIL,
-                    Value::string("forward-char"),
-                ]
-            );
-            Ok(Value::string("next-line"))
-        },
-    )
-    .unwrap();
-    assert_eq!(result, Value::symbol("next-line"));
-}
-
-#[test]
-fn finish_read_variable_with_minibuffer_normalizes_default_and_interns_result() {
-    crate::test_utils::init_test_tracing();
-    let result = finish_read_variable_with_minibuffer(
-        &[Value::string("Variable: "), Value::symbol("fill-column")],
-        |minibuffer_args| {
-            assert_eq!(
-                minibuffer_args,
-                &[
-                    Value::string("Variable: "),
-                    Value::NIL,
-                    Value::NIL,
-                    Value::NIL,
-                    Value::NIL,
-                    Value::string("fill-column"),
-                ]
-            );
-            Ok(Value::string("tab-width"))
-        },
-    )
-    .unwrap();
-    assert_eq!(result, Value::symbol("tab-width"));
-}
-
-#[test]
-fn finish_read_command_and_variable_substitute_default_on_empty_input() {
-    crate::test_utils::init_test_tracing();
-    let cmd_from_sym = finish_read_command_with_minibuffer(
-        &[Value::string("Command: "), Value::symbol("forward-char")],
-        |_| Ok(Value::string("")),
-    )
-    .unwrap();
-    assert_eq!(cmd_from_sym, Value::symbol("forward-char"));
-
-    let cmd_from_list = finish_read_command_with_minibuffer(
-        &[
-            Value::string("Command: "),
-            Value::list(vec![
-                Value::string("forward-char"),
-                Value::string("backward-char"),
-            ]),
-        ],
-        |_| Ok(Value::string("")),
-    )
-    .unwrap();
-    assert_eq!(cmd_from_list, Value::symbol("forward-char"));
-
-    let cmd_nil_default =
-        finish_read_command_with_minibuffer(&[Value::string("Command: "), Value::NIL], |_| {
-            Ok(Value::string(""))
-        })
-        .unwrap();
-    assert_eq!(cmd_nil_default, Value::symbol(""));
-
-    let var_from_sym = finish_read_variable_with_minibuffer(
-        &[Value::string("Variable: "), Value::symbol("fill-column")],
-        |_| Ok(Value::string("")),
-    )
-    .unwrap();
-    assert_eq!(var_from_sym, Value::symbol("fill-column"));
+    let mut eval = crate::test_utils::new_context();
+    let result = eval
+        .eval_str(
+            r#"(let* ((calls nil)
+                      (completing-read-function
+                       #'(lambda (&rest args)
+                           (setq calls
+                                 (cons (cons (eq (car (cdr args)) obarray)
+                                             (cons (car args) (cdr (cdr args))))
+                                       calls))
+                           "tab-width")))
+                 (list (read-command "C: " 'forward-char)
+                       (read-command "C: " '("a" "b"))
+                       (read-variable "V: " 'fill-column)
+                       (read-variable "V: ")
+                       (nreverse calls)))"#,
+        )
+        .map(|value| crate::emacs_core::print::print_value(&value))
+        .expect("the symbol readers should run");
+    assert_eq!(
+        result,
+        concat!(
+            "(tab-width tab-width tab-width tab-width (",
+            "(t \"C: \" commandp t nil nil \"forward-char\" nil) ",
+            "(t \"C: \" commandp t nil nil (\"a\" \"b\") nil) ",
+            "(t \"V: \" custom-variable-p t nil custom-variable-history \"fill-column\" nil) ",
+            "(t \"V: \" custom-variable-p t nil custom-variable-history nil nil)))"
+        )
+    );
 }
 
 #[test]

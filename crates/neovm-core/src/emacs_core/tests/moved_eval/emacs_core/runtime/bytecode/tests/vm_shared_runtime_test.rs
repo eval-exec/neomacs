@@ -545,6 +545,8 @@ fn vm_call_interactively_handles_simple_string_specs_on_shared_runtime() {
         vm_eval_with_init_str(
             r#"(let ((current-prefix-arg '(4))
                      (evt (list 'mouse-1 (list (list (selected-window) (point) '(0 . 0) 0)))))
+                 ;; subr.el, which this runtime does not load; `U' records.
+                 (fset 'add-to-history (lambda (&rest _) nil))
                  (call-interactively
                   '(lambda (raw num pt mk beg end evt up ignored)
                      (interactive "P

@@ -26,7 +26,6 @@ macro_rules! eval_absent_layer_slots {
             };
             use $crate::emacs_core::eval::keyboard::{FrontendWebViewEvent, IdleTransitionPolicy, InputEvent, ReadCharRedisplayPhase};
             use $crate::emacs_core::eval::input_hooks::CommandInputWaitOutcome;
-            use $crate::emacs_core::eval::call_interactively::CallInteractivelyPlan;
             use $crate::emacs_core::eval::data::process_state::{ChildOwnership, WaitNotifier};
             use $crate::emacs_core::eval::perf::PerfOp;
             use $crate::emacs_core::eval::lifecycle::{
@@ -728,10 +727,6 @@ macro_rules! eval_absent_layer_slots {
 
             pub(crate) fn input_drain_signal_wake_pipe(fd: i32) {
                 absent_layer_panic("ABSENT-LAYER system::input.drain_signal_wake_pipe (no unit path: self-pipe read_fd is None, so the key cannot occur)");
-            }
-
-            pub(crate) fn call_interactively_resolve(ctx: &mut Context, plan: &mut CallInteractivelyPlan) -> Result<(Value, Vec<Value>), Flow> {
-                absent_layer_panic("ABSENT-LAYER core::call_interactively.resolve");
             }
 
             pub(crate) fn buffer_kill_before(ctx: &mut Context, killed: neovm_edit::buffer::BufferId, killed_value: Value) -> Result<Option<neovm_edit::buffer::BufferId>, Flow> {
