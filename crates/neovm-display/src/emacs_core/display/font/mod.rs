@@ -2053,14 +2053,14 @@ pub(crate) fn font_vector_get_flexible<'a>(
     let mut i = 1;
     while i + 1 < vec_elems.len() {
         let key = vec_elems.at(i);
-        let key_text = match key.kind() {
-            ValueKind::Symbol(k) => resolve_sym(k),
-            _ => {
-                i += 2;
-                continue;
-            }
+        // Only keyword keys (`:family`, `::family`, etc.) may match a built-in
+        // keyword lookup; plain symbols such as `'family` are separate extra
+        // properties and must never alias `:family`.
+        let Some(k) = key.as_bare_keyword_id() else {
+            i += 2;
+            continue;
         };
-        let key_norm = key_text.trim_start_matches(':');
+        let key_norm = resolve_sym(k).trim_start_matches(':');
         if key_norm == prop_norm {
             return Some(vec_elems.at(i + 1));
         }

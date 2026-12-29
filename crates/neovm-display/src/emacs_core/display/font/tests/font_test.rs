@@ -5378,6 +5378,11 @@ fn font_put_allows_extra_properties_on_font_object_and_entity() {
         Value::fixnum(99)
     );
     assert_eq!(
+        font_get(&[entity, Value::keyword("my-prop")]).unwrap(),
+        Value::NIL,
+        "plain symbol extra 'my-prop must not alias keyword :my-prop"
+    );
+    assert_eq!(
         font_put(&[entity, Value::symbol("family"), Value::fixnum(7)]).unwrap(),
         Value::fixnum(7),
         "plain symbol 'family is not :family and must store verbatim without spec validation"
@@ -5385,6 +5390,28 @@ fn font_put_allows_extra_properties_on_font_object_and_entity() {
     assert_eq!(
         font_get(&[entity, Value::symbol("family")]).unwrap(),
         Value::fixnum(7)
+    );
+    assert_eq!(
+        font_get(&[entity, Value::keyword("family")]).unwrap(),
+        Value::symbol("TestFamily"),
+        "plain symbol 'family on font-entity must not alias :family"
+    );
+
+    // Plain-symbol extra `'family` on an empty font-spec must stay distinct
+    // from built-in keyword `:family` in both directions.
+    let empty_spec = font_spec(&[]).unwrap();
+    assert_eq!(
+        font_put(&[empty_spec, Value::symbol("family"), Value::fixnum(7)]).unwrap(),
+        Value::fixnum(7)
+    );
+    assert_eq!(
+        font_get(&[empty_spec, Value::symbol("family")]).unwrap(),
+        Value::fixnum(7)
+    );
+    assert_eq!(
+        font_get(&[empty_spec, Value::keyword("family")]).unwrap(),
+        Value::NIL,
+        "plain symbol 'family on font-spec must not leak into (font-get spec :family)"
     );
 
     for reserved in [

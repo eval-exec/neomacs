@@ -1593,7 +1593,7 @@ pub fn set_font_extra(value: TaggedValue, extra: TaggedValue) -> bool {
     if !value.is_veclike() {
         return false;
     }
-    let raw = (value.bits() & !TAG_MASK) as usize;
+    let raw = value.bits() & !TAG_MASK;
     let _guard = HeapMutClosureGuard::enter_object(raw);
     // SAFETY: `is_veclike()` proved `raw` is a live veclike header and `_guard` excludes re-entry.
     if unsafe { checked_veclike_type_under_guard(raw) } != VecLikeType::Font {
