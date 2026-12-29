@@ -2725,6 +2725,27 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn raise_frame(&mut self, frame: FrameId, focus: bool) -> Result<(), String> {
+        let request = FrameStackingRequest::Raise {
+            frame: self.frame_ref_for_gui_frame(frame),
+            focus,
+        };
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::FrameStacking(request)),
+            "failed to raise the frame",
+        )
+    }
+
+    fn lower_frame(&mut self, frame: FrameId) -> Result<(), String> {
+        let request = FrameStackingRequest::Lower {
+            frame: self.frame_ref_for_gui_frame(frame),
+        };
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::FrameStacking(request)),
+            "failed to lower the frame",
+        )
+    }
+
     #[cfg(target_os = "macos")]
     fn ns_app_kit_version(&self) -> Option<i64> {
         Some(self.resources.ns_app_kit_version())

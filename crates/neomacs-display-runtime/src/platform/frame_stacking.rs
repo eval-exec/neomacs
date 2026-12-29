@@ -12,7 +12,7 @@
 //!   two-step `SetWindowPos`.
 
 use super::{
-    PlatformWindowBackend, RestackOutcome, RestackPlacement, StackingOrderQueryResult,
+    PlatformWindowBackend, RestackOutcome, RestackPlacement, StackEnd, StackingOrderQueryResult,
     backend_for_window,
 };
 use crate::render_thread::frame_windows::GuiFrameWindowManager;
@@ -40,6 +40,9 @@ impl FrameStackingQueue {
             FrameStackingRequest::Query { .. } => false,
             FrameStackingRequest::Restack { frame, sibling, .. } => {
                 frame.raw_id() == frame_id || sibling.raw_id() == frame_id
+            }
+            FrameStackingRequest::Raise { frame, .. } | FrameStackingRequest::Lower { frame } => {
+                frame.raw_id() == frame_id
             }
         })
     }
@@ -83,9 +86,39 @@ impl FrameStackingQueue {
                         );
                     }
                 }
+                FrameStackingRequest::Raise { frame, focus } => {
+                    let end = StackEnd::Front { focus };
+                    move_window_to_end(backend, windows, frame.raw_id(), end);
+                }
+                FrameStackingRequest::Lower { frame } => {
+                    move_window_to_end(backend, windows, frame.raw_id(), StackEnd::Back);
+                }
             }
         }
     }
+}
+
+/// `raise-frame` and `lower-frame` for a top-level window. Only AppKit is
+/// implemented. The other backends leave the window where it is.
+fn move_window_to_end(
+    backend: PlatformWindowBackend,
+    windows: &GuiFrameWindowManager,
+    frame: u64,
+    end: StackEnd,
+) {
+    #[cfg(target_os = "macos")]
+    if backend == PlatformWindowBackend::MacOsAppKit
+        && super::macos::frame_stacking::move_to_end(windows, frame, end)
+            == RestackOutcome::MissingWindow
+    {
+        tracing::warn!(
+            frame,
+            ?end,
+            "cannot raise or lower a frame without a live native window"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (backend, windows, frame, end);
 }
 
 fn active_stacking_backend(windows: &GuiFrameWindowManager) -> PlatformWindowBackend {

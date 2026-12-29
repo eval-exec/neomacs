@@ -4068,6 +4068,20 @@ pub(crate) fn set_frame_visibility(
             .raise_or_lower_child_frame(fid, true);
     }
     eval.invalidate_redisplay();
+    // GNU `ns_make_frame_visible` (`src/nsterm.m:1624`) raises the window it
+    // shows. The request goes behind the raises that are already queued.
+    #[cfg(target_os = "macos")]
+    if visibility.is_visible()
+        && is_gui_frame
+        && !is_gui_child_frame
+        && let Some(frame) = eval.frame_manager().get(fid)
+    {
+        let focus = !frame.no_accept_focus
+            && !frame
+                .known_parameter(FrameParam::NoFocusOnMap)
+                .is_some_and(|value| value.is_truthy());
+        eval.platform_raise_frame(fid, focus)?;
+    }
     Ok(())
 }
 

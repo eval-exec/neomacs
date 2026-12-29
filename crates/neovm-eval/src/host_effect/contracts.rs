@@ -1270,6 +1270,11 @@ pub enum PlatformHostRequest {
         sibling: u64,
         above: bool,
     },
+    /// Move `frame`'s window in front of the others (`raise-frame`) and, with
+    /// `focus`, give it the keyboard.
+    RaiseFrame { frame: u64, focus: bool },
+    /// Move `frame`'s window behind the others (`lower-frame`).
+    LowerFrame { frame: u64 },
 }
 
 /// One macOS `NSColorList` row carried on the host-service hop.

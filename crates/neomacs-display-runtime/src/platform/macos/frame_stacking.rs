@@ -7,7 +7,7 @@ mod native {
     use objc2::rc::Retained;
     use objc2_app_kit::{NSApplication, NSWindow, NSWindowOrderingMode};
 
-    use crate::platform::{RestackOutcome, RestackPlacement, StackingOrderQueryResult};
+    use crate::platform::{RestackOutcome, RestackPlacement, StackEnd, StackingOrderQueryResult};
     use crate::render_thread::frame_windows::GuiFrameWindowManager;
     use crate::render_thread::native_visibility::NativeWindowVisibility;
 
@@ -82,7 +82,38 @@ mod native {
         window.orderWindow_relativeTo(place, sibling_window.windowNumber());
         RestackOutcome::Restacked
     }
+
+    /// GNU `ns_raise_frame` and `ns_lower_frame` (`src/nsterm.m:1528-1562`).
+    pub(crate) fn move_to_end(
+        windows: &GuiFrameWindowManager,
+        frame: u64,
+        end: StackEnd,
+    ) -> RestackOutcome {
+        let Some(mtm) = MainThreadMarker::new() else {
+            tracing::warn!("Frame raise or lower request was not on the AppKit main thread");
+            return RestackOutcome::MissingWindow;
+        };
+        let Some(state) = windows.get(frame) else {
+            return RestackOutcome::MissingWindow;
+        };
+        // Ordering a hidden window puts it on the screen, as in `restack`.
+        if state.visibility != NativeWindowVisibility::Visible {
+            return RestackOutcome::SkippedNotVisible;
+        }
+        let Some(window) = state
+            .window()
+            .and_then(|window| crate::window_icon::macos_ns_window(window.as_ref(), mtm))
+        else {
+            return RestackOutcome::MissingWindow;
+        };
+        match end {
+            StackEnd::Front { focus: true } => window.makeKeyAndOrderFront(None),
+            StackEnd::Front { focus: false } => window.orderFront(None),
+            StackEnd::Back => window.orderBack(None),
+        }
+        RestackOutcome::Restacked
+    }
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use native::{restack, stacking_order};
+pub(crate) use native::{move_to_end, restack, stacking_order};

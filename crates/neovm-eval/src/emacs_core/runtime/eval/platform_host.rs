@@ -125,6 +125,18 @@ pub(crate) fn perform_platform_host(
                 Err(message) => PlatformHostReply::HostError(message),
             }
         }
+        PlatformHostRequest::RaiseFrame { frame, focus } => {
+            match host.raise_frame(neovm_value::display_vocab::FrameId(frame), focus) {
+                Ok(()) => PlatformHostReply::Done,
+                Err(message) => PlatformHostReply::HostError(message),
+            }
+        }
+        PlatformHostRequest::LowerFrame { frame } => {
+            match host.lower_frame(neovm_value::display_vocab::FrameId(frame)) {
+                Ok(()) => PlatformHostReply::Done,
+                Err(message) => PlatformHostReply::HostError(message),
+            }
+        }
     }
 }
 
@@ -625,6 +637,46 @@ impl Context {
                 "error",
                 vec![Value::string(
                     "platform host reply did not match restack_frame request",
+                )],
+            )),
+        }
+    }
+
+    /// Move FRAME's window in front of the others.
+    pub fn platform_raise_frame(
+        &mut self,
+        frame: neovm_value::display_vocab::FrameId,
+        focus: bool,
+    ) -> Result<(), Flow> {
+        match self.platform_host(PlatformHostRequest::RaiseFrame {
+            frame: frame.0,
+            focus,
+        })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Done) | PlatformHostOutcome::NoHost => {
+                Ok(())
+            }
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match raise_frame request",
+                )],
+            )),
+        }
+    }
+
+    /// Move FRAME's window behind the others.
+    pub fn platform_lower_frame(
+        &mut self,
+        frame: neovm_value::display_vocab::FrameId,
+    ) -> Result<(), Flow> {
+        match self.platform_host(PlatformHostRequest::LowerFrame { frame: frame.0 })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Done) | PlatformHostOutcome::NoHost => {
+                Ok(())
+            }
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match lower_frame request",
                 )],
             )),
         }

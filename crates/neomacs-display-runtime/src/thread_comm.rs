@@ -499,6 +499,11 @@ pub enum FrameStackingRequest {
         sibling: FrameRef,
         above: bool,
     },
+    /// Put `frame`'s window in front of the others and, with `focus`, make it
+    /// the key window (`raise-frame`).
+    Raise { frame: FrameRef, focus: bool },
+    /// Put `frame`'s window behind the others (`lower-frame`).
+    Lower { frame: FrameRef },
 }
 
 /// Window and chrome management commands.
