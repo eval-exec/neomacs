@@ -452,6 +452,7 @@ mod sleep_for_semantics;
 mod snarf_documentation_boundp_clause;
 mod snarf_documentation_last_writer;
 mod sort;
+mod source_buffer_evaluation;
 mod special;
 mod split_string_advanced;
 mod split_string_patterns;

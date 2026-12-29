@@ -417,8 +417,10 @@ impl LoadHistoryEntry {
         Value::cons(Value::symbol(kind_name), subject)
     }
 
+    /// `require` records a feature once, and only while a file is read; every
+    /// other definition is always recorded.
     #[doc(hidden)]
-    pub fn should_deduplicate(self) -> bool {
+    pub fn is_recorded_once_per_file(self) -> bool {
         matches!(self, Self::RequiredFeature(_))
     }
 

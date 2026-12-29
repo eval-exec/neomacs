@@ -274,7 +274,7 @@ fn eval_buffer_single_line_shebang_signals_end_of_file() {
     let result = builtin_eval_buffer(&mut ev, &[]);
     assert!(if matches!(
         result.kinded_ref(),
-        Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty()
+        Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.len() == 1 && sig.data[0].is_buffer()
     ) {
         drop(result);
         true
@@ -426,7 +426,7 @@ fn eval_buffer_load_in_progress_preserves_unibyte_current_load_list() {
         &[Value::NIL, Value::NIL, Value::heap_string(filename.clone())],
     )
     .unwrap();
-    assert!(result.is_truthy());
+    assert!(result.is_nil());
 
     for symbol_name in ["lread-eb-load-file-name", "lread-eb-load-true-file-name"] {
         let value = ev
@@ -966,7 +966,7 @@ fn eval_region_single_line_shebang_signals_end_of_file() {
     let result = builtin_eval_region(&mut ev, &[Value::fixnum(1), end]);
     assert!(if matches!(
         result.kinded_ref(),
-        Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.is_empty()
+        Err(FlowRef::Signal(sig)) if sig.symbol_name() == "end-of-file" && sig.data.len() == 1 && sig.data[0].is_buffer()
     ) {
         drop(result);
         true

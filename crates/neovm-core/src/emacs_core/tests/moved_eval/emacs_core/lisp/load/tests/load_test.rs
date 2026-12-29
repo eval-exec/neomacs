@@ -4151,6 +4151,8 @@ fn bootstrap_runtime_rejected_nested_mx_leaves_outer_mx_usable() {
         .create_frame("F1", 960, 640, scratch);
     assert!(eval.frame_manager_mut().select_frame(frame_id));
 
+    // In batch mode a failing command ends the session.
+    eval.set_variable("noninteractive", Value::NIL);
     eval.eval_str(
         r#"(progn
              (goto-char (point-min))
@@ -4160,7 +4162,14 @@ fn bootstrap_runtime_rejected_nested_mx_leaves_outer_mx_usable() {
                (interactive)
                (setq neo-nested-mx-finished t)
                (kill-emacs))
-             (global-set-key (kbd "C-c q") #'neo-nested-mx-finish))"#,
+             (global-set-key (kbd "C-c q") #'neo-nested-mx-finish)
+             ;; The rejected command discards what was typed ahead, then rings
+             ;; the bell.
+             (setq ring-bell-function
+                   (lambda ()
+                     (setq ring-bell-function #'ignore
+                           unread-command-events
+                           (listify-key-sequence (kbd "f o r w a r d - c h a r RET C-c q"))))))"#,
     )
     .expect("install nested M-x recovery probe");
 
@@ -4179,19 +4188,6 @@ fn bootstrap_runtime_rejected_nested_mx_leaves_outer_mx_usable() {
         crate::keyboard::Modifiers::meta(),
     ))
     .expect("queue rejected nested M-x");
-    for ch in "forward-char".chars() {
-        send(crate::keyboard::KeyEvent::char(ch)).expect("queue outer M-x command text");
-    }
-    send(crate::keyboard::KeyEvent::named(
-        crate::keyboard::NamedKey::Return,
-    ))
-    .expect("queue outer M-x RET");
-    send(crate::keyboard::KeyEvent::char_with_mods(
-        'c',
-        crate::keyboard::Modifiers::ctrl(),
-    ))
-    .expect("queue command-loop exit prefix");
-    send(crate::keyboard::KeyEvent::char('q')).expect("queue command-loop exit key");
     drop(tx);
 
     eval.command_loop_mut().running = true;
