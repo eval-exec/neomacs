@@ -250,11 +250,7 @@ pub fn scan_words<H: TextHost>(host: &mut H, from: CharPos0, count: i64) -> Resu
 
     // GNU `SETUP_SYNTAX_TABLE`: forward, up to the character after FROM;
     // backward, up to the character before it, and no further call after that.
-    if count > 0 {
-        maybe_syntax_propertize_for_scan(host, from.get().saturating_add(2))?;
-    } else if from > region.start() {
-        maybe_syntax_propertize_for_scan(host, from.get().saturating_add(1))?;
-    }
+    syntax_propertize_for_scan_start(host, from, SyntaxScanDirection::of_count(count))?;
 
     // A boundary function may delete the text around the position that the last
     // word ended at. GNU returns that position, and its caller signals.
@@ -302,7 +298,7 @@ pub fn scan_words<H: TextHost>(host: &mut H, from: CharPos0, count: i64) -> Resu
             Pause::Finished => break,
             Pause::HitLimit => return Ok(WordScan::HitLimit),
             Pause::Propertize => {
-                maybe_syntax_propertize_for_scan(host, scanner.from.saturating_add(2))?;
+                syntax_propertize_for_char(host, CharPos0::new(scanner.from))?;
             }
             Pause::PollQuit => host.maybe_quit()?,
             Pause::BoundaryFunction {

@@ -1,6 +1,6 @@
 use super::pure::{
     KEY_CHAR_CTRL, describe_single_key_value, event_modifier_bit, event_modifier_prefix,
-    key_sequence_values, reorder_event_symbol_modifiers, resolve_control_code,
+    key_sequence_values, reorder_event_symbol_modifiers,
 };
 use crate::emacs_core::value::Value;
 
@@ -21,11 +21,11 @@ fn key_sequence_values_accept_string_and_list() {
     let list: Value =
         crate::emacs_core::value::Value::list(vec![Value::fixnum(97), Value::fixnum(98)]);
     assert_eq!(
-        key_sequence_values(&string, crate::tagged::value::SymbolMode::Bare).unwrap(),
+        key_sequence_values(&string).unwrap(),
         vec![Value::fixnum(97), Value::fixnum(98), Value::fixnum(99)]
     );
     assert_eq!(
-        key_sequence_values(&list, crate::tagged::value::SymbolMode::Bare).unwrap(),
+        key_sequence_values(&list).unwrap(),
         vec![Value::fixnum(97), Value::fixnum(98)]
     );
 }
@@ -55,14 +55,6 @@ fn symbol_modifier_helpers() {
             "{name} is already canonical and must pass through"
         );
     }
-}
-
-#[test]
-fn control_code_resolution() {
-    crate::test_utils::init_test_tracing();
-    assert_eq!(resolve_control_code(65), Some(1));
-    assert_eq!(resolve_control_code(97), Some(1));
-    assert!(resolve_control_code(999).is_none());
 }
 
 #[test]

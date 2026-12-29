@@ -305,13 +305,13 @@
 (if (featurep 'dynamic-setting)
     (load "dynamic-setting"))
 
-;; Every GUI-capable GNU build (X, pgtk, w32 and android) preloads
-;; touch-screen from its window-system branch here, so the dumped
-;; function-key-map carries the touchscreen event translations even in
-;; batch and TTY sessions.  Neomacs is always GUI-capable but reaches
-;; none of those branches, so preload it unconditionally at GNU's
-;; relative position.
-(load "touch-screen")
+;; GNU preloads touch-screen from the branches of the X, pgtk, w32 and
+;; android window systems, so that the dumped `function-key-map' has the
+;; touchscreen translations also in batch and on a terminal.  Its ns branch
+;; does not load the file.  Neomacs reaches none of those branches, so say it
+;; here, at the same place.
+(if (not (eq system-type 'darwin))
+    (load "touch-screen"))
 
 ;; `term/common-win' is loaded by ALL SIX of GNU's window-system branches --
 ;; x (:308), haiku (:313), android (:320), w32 (:326), ns (:349) and pgtk

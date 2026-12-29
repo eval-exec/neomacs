@@ -5,9 +5,9 @@ use super::*;
 #[test]
 fn describe_int_key_plain_char() {
     crate::test_utils::init_test_tracing();
-    assert_eq!(describe_int_key(65).unwrap(), b"A");
-    assert_eq!(describe_int_key(120).unwrap(), b"x");
-    assert_eq!(describe_int_key(48).unwrap(), b"0");
+    assert_eq!(describe_int_key(65), b"A");
+    assert_eq!(describe_int_key(120), b"x");
+    assert_eq!(describe_int_key(48), b"0");
 }
 
 #[test]
@@ -15,7 +15,7 @@ fn describe_int_key_with_control() {
     crate::test_utils::init_test_tracing();
     // C-a: control bit + 'a' (97)
     let code = KEY_CHAR_CTRL | 97;
-    let desc = describe_int_key(code).unwrap();
+    let desc = describe_int_key(code);
     assert_eq!(desc, b"C-a");
 }
 
@@ -24,7 +24,7 @@ fn describe_int_key_with_meta() {
     crate::test_utils::init_test_tracing();
     // M-x: meta bit + 'x' (120)
     let code = KEY_CHAR_META | 120;
-    let desc = describe_int_key(code).unwrap();
+    let desc = describe_int_key(code);
     assert_eq!(desc, b"M-x");
 }
 
@@ -33,18 +33,18 @@ fn describe_int_key_with_combined_modifiers() {
     crate::test_utils::init_test_tracing();
     // C-M-S-x: control + meta + shift + 'x' (120)
     let code = KEY_CHAR_CTRL | KEY_CHAR_META | KEY_CHAR_SHIFT | 120;
-    let desc = describe_int_key(code).unwrap();
+    let desc = describe_int_key(code);
     assert_eq!(desc, b"C-M-S-x");
 }
 
 #[test]
 fn describe_int_key_named_chars() {
     crate::test_utils::init_test_tracing();
-    assert_eq!(describe_int_key(9).unwrap(), b"TAB");
-    assert_eq!(describe_int_key(13).unwrap(), b"RET");
-    assert_eq!(describe_int_key(27).unwrap(), b"ESC");
-    assert_eq!(describe_int_key(32).unwrap(), b"SPC");
-    assert_eq!(describe_int_key(127).unwrap(), b"DEL");
+    assert_eq!(describe_int_key(9), b"TAB");
+    assert_eq!(describe_int_key(13), b"RET");
+    assert_eq!(describe_int_key(27), b"ESC");
+    assert_eq!(describe_int_key(32), b"SPC");
+    assert_eq!(describe_int_key(127), b"DEL");
 }
 
 #[test]
@@ -52,10 +52,10 @@ fn describe_int_key_control_named() {
     crate::test_utils::init_test_tracing();
     // C-TAB
     let code = KEY_CHAR_CTRL | 9;
-    assert_eq!(describe_int_key(code).unwrap(), b"C-TAB");
+    assert_eq!(describe_int_key(code), b"C-TAB");
     // C-RET
     let code = KEY_CHAR_CTRL | 13;
-    assert_eq!(describe_int_key(code).unwrap(), b"C-RET");
+    assert_eq!(describe_int_key(code), b"C-RET");
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn describe_int_key_meta_tab_uses_control_notation() {
     crate::test_utils::init_test_tracing();
     // M-TAB → C-M-i (Emacs renders M-TAB through control notation)
     let code = KEY_CHAR_META | 9;
-    let desc = describe_int_key(code).unwrap();
+    let desc = describe_int_key(code);
     assert_eq!(desc, b"C-M-i");
 }
 
@@ -99,7 +99,7 @@ fn describe_single_key_value_string() {
 fn key_sequence_values_string() {
     crate::test_utils::init_test_tracing();
     let val = Value::string("abc");
-    let keys = key_sequence_values(&val, crate::tagged::value::SymbolMode::Bare).unwrap();
+    let keys = key_sequence_values(&val).unwrap();
     assert_eq!(keys.len(), 3);
     assert_eq!(keys[0], Value::fixnum('a' as i64));
     assert_eq!(keys[1], Value::fixnum('b' as i64));
@@ -112,7 +112,7 @@ fn key_sequence_values_unibyte_meta_bytes() {
     let val = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![
         0x80, 0x9b, 0xf8, 0xff,
     ]));
-    let keys = key_sequence_values(&val, crate::tagged::value::SymbolMode::Bare).unwrap();
+    let keys = key_sequence_values(&val).unwrap();
     assert_eq!(
         keys,
         vec![
@@ -128,39 +128,15 @@ fn key_sequence_values_unibyte_meta_bytes() {
 fn key_sequence_values_vector() {
     crate::test_utils::init_test_tracing();
     let val = Value::vector(vec![Value::fixnum(1), Value::fixnum(2)]);
-    let keys = key_sequence_values(&val, crate::tagged::value::SymbolMode::Bare).unwrap();
+    let keys = key_sequence_values(&val).unwrap();
     assert_eq!(keys, vec![Value::fixnum(1), Value::fixnum(2)]);
 }
 
 #[test]
 fn key_sequence_values_nil() {
     crate::test_utils::init_test_tracing();
-    let keys = key_sequence_values(&Value::NIL, crate::tagged::value::SymbolMode::Bare).unwrap();
+    let keys = key_sequence_values(&Value::NIL).unwrap();
     assert!(keys.is_empty());
-}
-
-// --- resolve_control_code ---
-
-#[test]
-fn resolve_control_code_letters() {
-    crate::test_utils::init_test_tracing();
-    // a (97) → 1, z (122) → 26
-    assert_eq!(resolve_control_code(97), Some(1));
-    assert_eq!(resolve_control_code(122), Some(26));
-    // A (65) → 1, Z (90) → 26
-    assert_eq!(resolve_control_code(65), Some(1));
-    assert_eq!(resolve_control_code(90), Some(26));
-    // SPC → 0, ? → 127, @ → 0
-    assert_eq!(resolve_control_code(32), Some(0));
-    assert_eq!(resolve_control_code(63), Some(127));
-    assert_eq!(resolve_control_code(64), Some(0));
-}
-
-#[test]
-fn resolve_control_code_none() {
-    crate::test_utils::init_test_tracing();
-    assert_eq!(resolve_control_code(0), None);
-    assert_eq!(resolve_control_code(200), None);
 }
 
 // --- event_modifier_bit ---
@@ -193,7 +169,7 @@ fn convert_lucid_event_list_single_char_symbol_base_matches_gnu() {
         ],
         crate::tagged::value::SymbolMode::Bare,
     );
-    assert_eq!(event, Some(Value::fixnum(KEY_CHAR_META | 1)));
+    assert_eq!(event, Ok(Value::fixnum(KEY_CHAR_META | 1)));
 }
 
 #[test]
@@ -203,7 +179,7 @@ fn convert_lucid_event_list_modifier_aliases_match_gnu() {
         &[Value::symbol("C"), Value::symbol("M"), Value::symbol("a")],
         crate::tagged::value::SymbolMode::Bare,
     );
-    assert_eq!(event, Some(Value::fixnum(KEY_CHAR_META | 1)));
+    assert_eq!(event, Ok(Value::fixnum(KEY_CHAR_META | 1)));
 }
 
 #[test]
@@ -218,22 +194,53 @@ fn convert_lucid_event_list_mouse_modifiers_match_gnu() {
             ],
             crate::tagged::value::SymbolMode::Bare
         ),
-        Some(Value::symbol("down-mouse-1"))
+        Ok(Value::symbol("down-mouse-1"))
     );
     assert_eq!(
         convert_lucid_event_list(
             &[Value::symbol("click"), Value::symbol("mouse-1")],
             crate::tagged::value::SymbolMode::Bare
         ),
-        Some(Value::symbol("mouse-1"))
+        Ok(Value::symbol("mouse-1"))
     );
     assert_eq!(
         convert_lucid_event_list(
             &[Value::symbol("double"), Value::symbol("mouse-1")],
             crate::tagged::value::SymbolMode::Bare
         ),
-        Some(Value::symbol("double-mouse-1"))
+        Ok(Value::symbol("double-mouse-1"))
     );
+}
+
+#[test]
+fn event_descriptions_have_one_base() {
+    let bare = SymbolMode::Bare;
+    let symbol = Value::symbol;
+    // GNU `Fevent_convert_list`: a modifier name after the base still counts,
+    // nil gives way to a later base, and the last element is always a base.
+    for (items, converted) in [
+        (
+            vec![symbol("x1"), symbol("control"), symbol("y1")],
+            Err(EventDescriptionError::TwoBases),
+        ),
+        (vec![Value::NIL, symbol("f1")], Ok(symbol("f1"))),
+        (vec![symbol("control")], Ok(symbol("control"))),
+        (vec![], Ok(Value::NIL)),
+        (
+            vec![symbol("control"), symbol("A")],
+            Ok(Value::fixnum(KEY_CHAR_SHIFT | 1)),
+        ),
+        (
+            vec![symbol("control"), Value::fixnum('?' as i64)],
+            Ok(Value::fixnum(KEY_CHAR_CTRL | '?' as i64)),
+        ),
+    ] {
+        assert_eq!(
+            convert_lucid_event_list(&items, bare),
+            converted,
+            "{items:?}"
+        );
+    }
 }
 
 // --- event_modifier_prefix ---
@@ -265,16 +272,20 @@ fn positioned_keyboard_events_and_lucid_modifiers_follow_symbol_policy() {
     );
     assert_eq!(
         convert_lucid_event_list(&[control, base], SymbolMode::Bare),
-        None
+        Err(EventDescriptionError::TwoBases)
     );
     assert_eq!(
         convert_lucid_event_list(&[control, base], SymbolMode::Positioned),
-        Some(Value::fixnum(1))
+        Ok(Value::fixnum(1))
     );
     let sequence = Value::vector(vec![Value::list(vec![control, base])]);
+    // The list stays an element of the sequence; the description converts it.
+    let keys = key_sequence_values(&sequence).unwrap();
     assert_eq!(
-        key_sequence_values(&sequence, SymbolMode::Positioned).unwrap(),
-        vec![Value::fixnum(1)]
+        describe_key_sequence(&keys, SymbolMode::Positioned)
+            .unwrap()
+            .bytes(),
+        b"C-a"
     );
 }
 

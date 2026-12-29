@@ -4977,6 +4977,62 @@ pub(crate) fn syntax_propertize_done_value<H: TextHost>(eval: &H) -> Option<Valu
         .visible_value(eval)
 }
 
+/// Which way a syntax scan goes, as GNU `SETUP_SYNTAX_TABLE` reads its COUNT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum SyntaxScanDirection {
+    Forward,
+    Backward,
+}
+
+impl SyntaxScanDirection {
+    /// A count of zero counts as backward in GNU.
+    #[doc(hidden)]
+    pub fn of_count(count: i64) -> Self {
+        if count > 0 {
+            Self::Forward
+        } else {
+            Self::Backward
+        }
+    }
+}
+
+/// The propertizing that GNU `SETUP_SYNTAX_TABLE (from, count)`
+/// (`src/syntax.c:249-269`) does before a scan. A forward scan first reads the
+/// character after FROM, a backward scan the one before it, and that one is
+/// the last it needs.
+#[doc(hidden)]
+pub fn syntax_propertize_for_scan_start<H: TextHost>(
+    eval: &mut H,
+    from: CharPos0,
+    direction: SyntaxScanDirection,
+) -> Result<(), Flow> {
+    match direction {
+        SyntaxScanDirection::Forward => syntax_propertize_for_char(eval, from),
+        SyntaxScanDirection::Backward => {
+            let begv = eval
+                .buffers()
+                .current_buffer()
+                .map_or(CharPos0::new(0), |buf| buf.accessible_char_region().start());
+            if from > begv {
+                syntax_propertize_for_char(eval, CharPos0::new(from.get() - 1))
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+/// GNU `parse_sexp_propertize` (`src/syntax.c:479-513`): make the syntax-table
+/// properties of the character after AT valid, by asking Lisp for everything up
+/// to the position behind it.
+#[doc(hidden)]
+pub fn syntax_propertize_for_char<H: TextHost>(eval: &mut H, at: CharPos0) -> Result<(), Flow> {
+    // The request is a Lisp position, one more than AT, and one past it.
+    maybe_syntax_propertize_for_scan(eval, at.get().saturating_add(2))?;
+    Ok(())
+}
+
 #[doc(hidden)]
 pub fn maybe_syntax_propertize_for_scan<H: TextHost>(
     eval: &mut H,
@@ -6856,15 +6912,14 @@ fn scan_sexps_lazily<H: TextHost>(
         )
     };
 
-    if effective_count < 0 {
-        maybe_syntax_propertize_for_scan(eval, from_char.saturating_add(1))?;
+    let direction = SyntaxScanDirection::of_count(effective_count);
+    syntax_propertize_for_scan_start(eval, CharPos0::new(from_char), direction)?;
+    if direction == SyntaxScanDirection::Backward {
         return run(eval);
     }
 
-    let mut target = from_char.saturating_add(1);
     let mut last_window_end = 0usize;
     loop {
-        maybe_syntax_propertize_for_scan(eval, target)?;
         let mut window_end = syntax_propertize_frontier_for_scan(eval, from_char, end_char);
         if window_end <= last_window_end {
             // The frontier did not advance; take the rest as is rather than spin.
@@ -6893,7 +6948,7 @@ fn scan_sexps_lazily<H: TextHost>(
         if settled {
             return Ok(found);
         }
-        target = window_end.saturating_add(2);
+        syntax_propertize_for_char(eval, CharPos0::new(window_end))?;
     }
 }
 
@@ -7058,11 +7113,9 @@ pub fn builtin_scan_lists_3<H: TextHost>(
     if !honor {
         return finish(scan(ctx)?);
     }
-    if count < 0 {
-        // A backward scan never examines positions past FROM, so propertizing
-        // through FROM suffices -- GNU's `parse_sexp_propertize` is lazy and
-        // would stop there too.
-        maybe_syntax_propertize_for_scan(ctx, (from.max(1) as usize).saturating_add(1))?;
+    let direction = SyntaxScanDirection::of_count(count);
+    syntax_propertize_for_scan_start(ctx, CharPos0::new(from_char), direction)?;
+    if direction == SyntaxScanDirection::Backward {
         return finish(scan(ctx)?);
     }
 
@@ -7076,10 +7129,8 @@ pub fn builtin_scan_lists_3<H: TextHost>(
     // 715,592 characters of redundant Lisp per motion, 2,820us against GNU's
     // 427us. `forward-comment` above already had this exact mistake fixed;
     // this is the same loop.
-    let mut target = (from.max(1) as usize).saturating_add(1);
     let mut last_window_end = 0usize;
     loop {
-        maybe_syntax_propertize_for_scan(ctx, target)?;
         let mut window_end = syntax_propertize_frontier_for_scan(ctx, from_char, end_char);
         if window_end <= last_window_end {
             // The frontier did not advance; scan the rest as is rather than
@@ -7098,7 +7149,7 @@ pub fn builtin_scan_lists_3<H: TextHost>(
         if settled {
             return finish(outcome);
         }
-        target = window_end.saturating_add(2);
+        syntax_propertize_for_char(ctx, CharPos0::new(window_end))?;
     }
 }
 
@@ -8090,42 +8141,43 @@ pub fn builtin_skip_syntax_forward_2<H: TextHost>(
     };
 
     let new_pos = if honor {
-        // GNU's skip_syntax propertizes LAZILY as the scan advances
-        // (parse_sexp_propertize stops at charpos + 1). The Rust scanner
-        // cannot run re-entrant Lisp mid-scan, so scan in bounded windows:
-        // propertize one window ahead, scan within it, and continue only when
-        // the whole window was consumed. Propertizing to the (often ZV)
-        // limit up front made a no-op `(skip-syntax-forward " ")` after an
-        // edit re-propertize the entire buffer tail: O(buffer) per call.
-        const SYNTAX_PROPERTIZE_WINDOW_CHARS: usize = 500;
+        // GNU `skip_syntaxes` propertizes as the scan advances: at its start,
+        // and again each time that it reaches the end of the propertized text.
+        // The scanner here cannot run Lisp in the middle, so it goes from one
+        // such end to the next. Propertizing up to LIM at once would redo the
+        // whole tail of the buffer after each edit.
         let current_id = eval
             .buffers()
             .current_buffer_id()
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let mut stop;
-        loop {
-            let (window_end_char, window_end_byte, final_limit_byte) = {
+        let already_there = limit_byte.is_some_and(|limit| old_pt.get() >= limit);
+        let mut stop = old_pt;
+        while !already_there {
+            let (from, end) = {
                 let buf = eval
                     .buffers()
                     .get(current_id)
                     .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-                let from_char = buf.point_char_pos().get();
-                let accessible_end_char = buf.accessible_char_region().end().get();
-                let window_end_char =
-                    (from_char + SYNTAX_PROPERTIZE_WINDOW_CHARS).min(accessible_end_char);
-                let window_end_byte = buf
-                    .char_pos_to_emacs_byte_pos_clamped(neovm_edit::buffer::CharPos0::new(
-                        window_end_char,
-                    ))
-                    .get();
-                let final_limit_byte =
-                    limit_byte.unwrap_or_else(|| buf.accessible_emacs_byte_region().end().get());
-                (window_end_char, window_end_byte, final_limit_byte)
+                (
+                    buf.emacs_byte_pos_to_char_pos_clamped(stop),
+                    buf.accessible_char_region().end(),
+                )
             };
-            let window_end_byte = window_end_byte.min(final_limit_byte);
-            maybe_syntax_propertize_for_scan(eval, window_end_char.saturating_add(1))?;
-            // Re-snapshot per window: propertizing ran Lisp, which may have
-            // changed a category symbol's plist or the control variables.
+            if from >= end {
+                break;
+            }
+            // Lisp sees point where the caller left it.
+            syntax_propertize_for_char(eval, from)?;
+            let _ = eval
+                .buffers_view_mut()
+                .goto_buffer_emacs_byte_pos(current_id, stop);
+            let propertized_end = CharPos0::new(syntax_propertize_frontier_for_scan(
+                eval,
+                from.get(),
+                end.get(),
+            ));
+            // Propertizing ran Lisp, which may have changed a category symbol's
+            // plist or the control variables.
             let props = SyntaxProperties::for_scan_with_symbols(
                 honor,
                 eval.variables(),
@@ -8136,23 +8188,28 @@ pub fn builtin_skip_syntax_forward_2<H: TextHost>(
                 .buffers()
                 .get(current_id)
                 .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            let propertized_end = buf
+                .char_pos_to_emacs_byte_pos_clamped(propertized_end)
+                .get();
+            let window_end = limit_byte.map_or(propertized_end, |limit| limit.min(propertized_end));
             let table = SyntaxTable::for_buffer(buf);
-            stop = skip_syntax_forward_with_options(
+            stop = EmacsBytePos::new(skip_syntax_forward_with_options(
                 buf,
                 &table,
                 syntax_chars,
-                Some(window_end_byte),
+                Some(window_end),
                 props,
-            );
-            if stop < window_end_byte || window_end_byte >= final_limit_byte {
-                break;
-            }
-            // The scan consumed the whole window: advance and continue.
+            ));
             let _ = eval
                 .buffers_view_mut()
-                .goto_buffer_emacs_byte_pos(current_id, EmacsBytePos::new(window_end_byte));
+                .goto_buffer_emacs_byte_pos(current_id, old_pt);
+            // At the end of the propertized text GNU propertizes from there,
+            // also when LIM ends the scan at the same place.
+            if stop.get() < propertized_end {
+                break;
+            }
         }
-        stop
+        stop.get()
     } else {
         let buf = eval
             .buffers()
@@ -8206,13 +8263,19 @@ pub fn builtin_skip_syntax_backward_2<H: TextHost>(
         expect_skip_syntax_args("skip-syntax-backward", eval.buffers(), &args)?;
     let honor = parse_sexp_lookup_properties_enabled(eval);
     if honor {
-        let target = eval
-            .buffers()
-            .current_buffer()
-            .map(|buf| buf.point_char_pos().get())
-            .unwrap_or(0);
-        if target > 0 {
-            maybe_syntax_propertize_for_scan(eval, target)?;
+        let (from, nothing_to_scan) = {
+            let buf = eval
+                .buffers()
+                .current_buffer()
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            let limit = limit.map(|raw| lisp_pos_to_byte(buf, LispCharPos1::new(raw)));
+            (
+                buf.point_char_pos(),
+                limit.is_some_and(|limit| buf.point_emacs_byte_pos() <= limit),
+            )
+        };
+        if !nothing_to_scan {
+            syntax_propertize_for_scan_start(eval, from, SyntaxScanDirection::Backward)?;
         }
     }
 

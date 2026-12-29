@@ -301,15 +301,10 @@ fn w32_lisp_table_covers_every_window_system_load() {
         .expect("loadup.el windows-nt branch");
     expected.extend(loaded_files(balanced_form(&loadup, branch_start)));
 
-    // Neo's loadup preloads touch-screen unconditionally at GNU's relative
-    // position ("Every GUI-capable GNU build (X, pgtk, w32 and android)
-    // preloads touch-screen from its window-system branch here"), so it is
-    // part of the windows-nt set even though Neo's own W32 branch no longer
-    // names it.
-    if loadup
-        .lines()
-        .any(|line| line.trim() == "(load \"touch-screen\")")
-    {
+    // Neo's loadup preloads touch-screen on every system but darwin, outside
+    // its window-system branches, so it is part of the windows-nt set even
+    // though Neo's own W32 branch does not name it.
+    if loadup.contains("(if (not (eq system-type 'darwin))\n    (load \"touch-screen\"))") {
         expected.insert("lisp/touch-screen.el".to_owned());
     }
 

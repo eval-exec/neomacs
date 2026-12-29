@@ -22,9 +22,7 @@ use super::value::{OrderedRuntimeBindingMap, Value, list_to_vec};
 mod describe_bindings;
 mod menu_bar_items;
 
-pub(crate) use describe_bindings::{
-    builtin_describe_buffer_bindings, builtin_help_describe_vector,
-};
+pub(crate) use describe_bindings::builtin_describe_buffer_bindings;
 pub(crate) use menu_bar_items::{builtin_menu_bar_menu_at_x_y, menu_bar_top_level_items};
 
 // Keymap lookup substrate moved to the eval manifest (stage-4 W1/E4).

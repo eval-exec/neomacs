@@ -3293,7 +3293,7 @@ fn display_image_or_slice_spec_p(spec: Value) -> bool {
 fn display_table_glyph_width(dt: &Value, code: u32) -> Option<usize> {
     // POINT lookup, not `char_table_ref_and_range`: this only needs the glyph
     // vector at `code`, never the surrounding range. The range variant
-    // (`ct_effective_value_span_at`, extended cell-by-cell) was ~15% of Doom
+    // (`ct_value_span_at`, extended cell-by-cell) was ~15% of Doom
     // scroll CPU here -- pure waste, since the span it computes is discarded.
     // `ct_ref` resolves the identical effective value (same local/default/
     // parent descent) and adds an ASCII fast-cache the range variant lacks.
