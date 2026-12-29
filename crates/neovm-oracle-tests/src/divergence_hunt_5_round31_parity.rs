@@ -4,7 +4,7 @@
 //! expectations are GNU's printed results from the attested linux-gtk3
 //! oracle at mirror commit `a360712c9d272d950d8d8255ef74570f7e90b7d9`.
 
-use crate::common::assert_oracle_parity_expect;
+use crate::common::{assert_oracle_parity_expect, assert_oracle_parity_with_case_workdir_expect};
 
 /// GNU `inflate` returns `Z_STREAM_END` at the end of the first gzip
 /// member (`src/decompress.c:315-318`).  A second concatenated member
@@ -86,17 +86,17 @@ fn oracle_sqlite_open_memory_string_prints_expanded_path() {
     (ignore-errors (sqlite-close db))
     (ignore-errors (delete-file (expand-file-name ":memory:")))))"#;
     let expect = expect_test::expect![[r#""OK t""#]];
-    assert_oracle_parity_expect(form, expect);
+    assert_oracle_parity_with_case_workdir_expect(form, expect);
 }
 
 /// GNU `Fsqlite_open` (`src/sqlite.c:307-308`) stores the expanded
-/// FILE name.  An absolute `/tmp` path is printed after `name=`.
+/// FILE name.  An absolute path is printed after `name=`.
 #[test]
 fn oracle_sqlite_open_tmp_file_prints_expanded_path() {
-    let form = r#"(let ((path "/tmp/hunt31-oracle.sqlite"))
+    let form = r#"(let ((path (make-temp-file "hunt31-oracle" nil ".sqlite")))
   (unwind-protect
       (and (string-match-p
-            "name=/tmp/hunt31-oracle.sqlite"
+            (concat "name=" (regexp-quote path))
             (prin1-to-string (sqlite-open path)))
            t)
     (ignore-errors (delete-file path))))"#;
