@@ -39,12 +39,11 @@ impl Context {
     /// now. This drops the dash and the help hint of `echo_dash`.
     #[doc(hidden)]
     pub fn update_key_echo(&mut self) -> Result<(), Flow> {
-        let KeyEchoState::Immediate { prompt, .. } =
-            &self.command_loop.keyboard.kboard.key_echo_state
+        let KeyEchoState::Immediate(echo) = &self.command_loop.keyboard.kboard.key_echo_state
         else {
             return Ok(());
         };
-        let prompt = prompt.clone();
+        let prompt = echo.prompt.clone();
         self.with_rooted_echo_prompt(prompt, |ctx, prompt| {
             let text = ctx.key_echo_text(prompt.as_ref())?;
             ctx.show_key_echo(prompt, text);
@@ -79,12 +78,11 @@ impl Context {
     /// that it serves as a mini-prompt for the very next character".
     #[doc(hidden)]
     pub fn dash_key_echo(&mut self) -> Result<(), Flow> {
-        let KeyEchoState::Immediate { prompt, text } =
-            &self.command_loop.keyboard.kboard.key_echo_state
+        let KeyEchoState::Immediate(echo) = &self.command_loop.keyboard.kboard.key_echo_state
         else {
             return Ok(());
         };
-        let (prompt, text) = (prompt.clone(), text.clone());
+        let (prompt, text) = (echo.prompt.clone(), echo.text.clone());
         self.with_rooted_echo_prompt(prompt, |ctx, prompt| {
             if let Some(dashed) = ctx.dashed_key_echo(prompt.as_ref(), &text)? {
                 ctx.show_key_echo(prompt, dashed);
@@ -123,12 +121,11 @@ impl Context {
     /// anything else ends the echo.
     #[doc(hidden)]
     pub fn finish_command_key_echo(&mut self) -> Result<(), Flow> {
-        let KeyEchoState::Immediate { prompt, .. } =
-            &self.command_loop.keyboard.kboard.key_echo_state
+        let KeyEchoState::Immediate(echo) = &self.command_loop.keyboard.kboard.key_echo_state
         else {
             return Ok(());
         };
-        let prompt = prompt.clone();
+        let prompt = echo.prompt.clone();
         self.with_rooted_echo_prompt(prompt, |ctx, prompt| {
             if ctx.prefix_command_echo()?.is_some() {
                 ctx.start_key_echo(prompt)
@@ -273,7 +270,7 @@ impl Context {
         let continuation = self.command_loop.keyboard.kboard.key_echo_continuation;
         self.set_current_message((!text.is_empty()).then(|| text.clone()));
         let kboard = &mut self.command_loop.keyboard.kboard;
-        kboard.key_echo_state = KeyEchoState::Immediate { prompt, text };
+        kboard.key_echo_state = KeyEchoState::immediate(prompt, text);
         kboard.key_echo_continuation = continuation;
     }
 

@@ -205,6 +205,23 @@ impl PrefixArg {
 // Command loop state
 // ---------------------------------------------------------------------------
 
+/// Payload of an active immediate key echo (`KeyEchoState::Immediate`).
+///
+/// Boxed inside `KeyEchoState` so cold echo-area strings stay off the hot
+/// inline `CommandLoop` / `KBoard` layout inside `Context`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) struct ImmediateKeyEcho {
+    /// Original Lisp prompt text, including interval properties.  GNU's
+    /// kboard stores `echo_prompt` as a Lisp string rather than flattening
+    /// it to bytes, so rebuilding a prefix echo must retain faces and
+    /// other display properties.
+    pub prompt: Option<LispString>,
+    /// GNU `echo_string`: what the echo area shows, prompt and dash
+    /// included.
+    pub text: LispString,
+}
+
 /// Ownership of the echo-area message by GNU's keyboard echo machinery.
 ///
 /// `immediate_echo` in GNU `keyboard.c` is not just a rendering preference:
@@ -216,16 +233,14 @@ impl PrefixArg {
 pub(crate) enum KeyEchoState {
     #[default]
     Inactive,
-    Immediate {
-        /// Original Lisp prompt text, including interval properties.  GNU's
-        /// kboard stores `echo_prompt` as a Lisp string rather than flattening
-        /// it to bytes, so rebuilding a prefix echo must retain faces and
-        /// other display properties.
-        prompt: Option<LispString>,
-        /// GNU `echo_string`: what the echo area shows, prompt and dash
-        /// included.
-        text: LispString,
-    },
+    Immediate(Box<ImmediateKeyEcho>),
+}
+
+impl KeyEchoState {
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn immediate(prompt: Option<LispString>, text: LispString) -> Self {
+        Self::Immediate(Box::new(ImmediateKeyEcho { prompt, text }))
+    }
 }
 
 /// GNU `ok_to_echo_at_next_pause` (`src/keyboard.c:181-184`): whether the echo
@@ -248,11 +263,11 @@ impl neovm_value::gc_trace::GcTrace for KeyEchoState {
     fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
         match self {
             Self::Inactive => {}
-            Self::Immediate { prompt, text } => {
-                if let Some(prompt) = prompt {
+            Self::Immediate(echo) => {
+                if let Some(prompt) = &echo.prompt {
                     prompt.trace_roots_with(visit);
                 }
-                text.trace_roots_with(visit);
+                echo.text.trace_roots_with(visit);
             }
         }
     }
@@ -2208,10 +2223,10 @@ mod key_reader_scope_tests {
             .push_input_event(Value::fixnum(1));
         keyboard.command_keys.push(Value::fixnum(1));
         keyboard.raw_command_keys.push(Value::fixnum(1));
-        keyboard.key_echo_state = KeyEchoState::Immediate {
-            prompt: Some(LispString::from_utf8("outer: ")),
-            text: LispString::from_utf8("outer: "),
-        };
+        keyboard.key_echo_state = KeyEchoState::immediate(
+            Some(LispString::from_utf8("outer: ")),
+            LispString::from_utf8("outer: "),
+        );
 
         let mut scopes = KeyReaderScopeStack::default();
         let outer = scopes.enter(7, &mut keyboard);
@@ -2223,7 +2238,7 @@ mod key_reader_scope_tests {
         assert_eq!(keyboard.raw_command_keys, vec![Value::fixnum(1)]);
         assert!(matches!(
             keyboard.key_echo_state,
-            KeyEchoState::Immediate { .. }
+            KeyEchoState::Immediate(_)
         ));
 
         keyboard

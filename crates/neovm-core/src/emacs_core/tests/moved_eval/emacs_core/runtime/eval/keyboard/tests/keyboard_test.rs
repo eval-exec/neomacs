@@ -84,10 +84,7 @@ fn gc_preserves_parked_keyboard_prompt_interval_plists() {
     let original_terminal = ctx.command_loop().keyboard.active_terminal_id();
     neovm_eval::test_support::authority::set_key_echo_state_for_test(
         &mut ctx,
-        KeyEchoState::Immediate {
-            text: prompt.clone(),
-            prompt: Some(prompt),
-        },
+        KeyEchoState::immediate(Some(prompt.clone()), prompt),
     );
     ctx.command_loop_mut()
         .keyboard
@@ -105,11 +102,10 @@ fn gc_preserves_parked_keyboard_prompt_interval_plists() {
         .keyboard
         .select_terminal(original_terminal);
     let key_echo = ctx.command_loop().keyboard.kboard.key_echo_state_copied();
-    let KeyEchoState::Immediate {
-        prompt: Some(prompt),
-        ..
-    } = key_echo
-    else {
+    let KeyEchoState::Immediate(echo) = key_echo else {
+        panic!("restoring the keyboard lost its prompt");
+    };
+    let Some(prompt) = echo.prompt else {
         panic!("restoring the keyboard lost its prompt");
     };
     let face = prompt
