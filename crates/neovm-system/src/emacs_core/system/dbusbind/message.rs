@@ -64,12 +64,18 @@ pub(super) fn message_internal(ctx: &mut Context, args: &[Value]) -> Result<Valu
             )
         }
         2 | 3 => {
+            let min_args = if mtype == 3 { 5 } else { 4 };
+            if args.len() < min_args {
+                return Err(signal(
+                    LispCondition::WrongNumberOfArguments,
+                    vec![
+                        Value::symbol("dbus-message-internal"),
+                        Value::fixnum(args.len() as i64),
+                    ],
+                ));
+            }
             let serial = args[3].as_fixnum().unwrap_or(0) as u32;
-            let error_name = if mtype == 3 {
-                args.get(4).copied().unwrap_or(Value::NIL)
-            } else {
-                Value::NIL
-            };
+            let error_name = if mtype == 3 { args[4] } else { Value::NIL };
             (
                 Value::NIL,
                 Value::NIL,
@@ -77,7 +83,7 @@ pub(super) fn message_internal(ctx: &mut Context, args: &[Value]) -> Result<Valu
                 serial,
                 error_name,
                 Value::NIL,
-                if mtype == 3 { 5 } else { 4 },
+                min_args,
             )
         }
         _ => (

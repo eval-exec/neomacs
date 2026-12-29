@@ -2976,12 +2976,13 @@ fn modify_frame_parameters_rooted(
                                     let mut mark_mode_lines = false;
                                     let mut host_title = None;
                                     if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                        let title_changed = frame.title != title;
+                                        frame.title = title;
                                         frame.set_known_parameter(FrameParam::Title, title);
-                                        if frame.title != title {
+                                        if title_changed {
                                             let is_top_level_gui =
                                                 frame.effective_window_system().is_some()
                                                     && frame.parent_frame.as_frame_id().is_none();
-                                            frame.title = title;
                                             if is_top_level_gui {
                                                 if title.is_nil() && !frame.explicit_name {
                                                     mark_mode_lines = true;
