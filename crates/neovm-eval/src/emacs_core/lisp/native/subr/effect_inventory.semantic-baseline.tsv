@@ -970,6 +970,8 @@ Primitive	neomacs-effect-names	World	World	None	None
 Primitive	neomacs-effect-schema	World	World	None	None
 Primitive	neomacs-frame-edges	World	World	None	None
 Primitive	neomacs-frame-geometry	World	World	None	None
+Primitive	neomacs-frame-list-z-order	World	World	None	None
+Primitive	neomacs-frame-restack	World	World	None	None
 Primitive	neomacs-frame-shader	World	World	None	None
 Primitive	neomacs-frame-shader-set-uniform	World	World	None	None
 Primitive	neomacs-image-extent	World	World	None	None
@@ -1583,6 +1585,8 @@ Primitive	vertical-motion	World	World	None	None
 Primitive	visible-frame-list	World	World	None	None
 Primitive	visited-file-modtime	World	World	None	None
 Primitive	w32--get-clipboard-data-media	World	World	None	None
+Primitive	w32-frame-list-z-order	World	World	None	None
+Primitive	w32-frame-restack	World	World	None	None
 Primitive	w32-get-clipboard-data	World	World	None	None
 Primitive	w32-get-codepage-charset	World	World	None	None
 Primitive	w32-get-console-codepage	World	World	None	None

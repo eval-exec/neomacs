@@ -559,6 +559,14 @@ mod native {
             }
         }
 
+        pub(crate) fn x11_connection(&self) -> &RustConnection {
+            &self.conn
+        }
+
+        pub(crate) fn root_window(&self, screen: Option<usize>) -> Window {
+            self.root_for_screen(screen)
+        }
+
         fn root_for_screen(&self, screen: Option<usize>) -> Window {
             screen
                 .and_then(|idx| self.conn.setup().roots.get(idx))

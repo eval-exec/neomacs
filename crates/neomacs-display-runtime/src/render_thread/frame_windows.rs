@@ -1457,7 +1457,7 @@ pub(super) struct CreatedFrameWindow {
 pub(crate) struct GuiFrameWindowState {
     pub(super) lifecycle: FrameLifecycle,
     /// Logical mapping intent survives native-surface suspension/recreation.
-    pub(super) visibility: NativeWindowVisibility,
+    pub(crate) visibility: NativeWindowVisibility,
     /// A scale notification is not yet a size observation. Keep it out of
     /// committed render geometry until the corresponding native size is known.
     pub(super) pending_scale_factor: Option<f64>,
@@ -5180,7 +5180,7 @@ impl GuiFrameWindowManager {
             .and_then(move |id| self.windows.get_mut(&FrameKey::Adopted(id)))
     }
 
-    pub(super) fn for_each_top_level_window(&self, mut f: impl FnMut(&GuiFrameWindowState)) {
+    pub(crate) fn for_each_top_level_window(&self, mut f: impl FnMut(&GuiFrameWindowState)) {
         for window_state in self.windows.values() {
             f(window_state);
         }

@@ -708,6 +708,27 @@ pub(crate) fn has_live_graphical_terminal() -> bool {
     })
 }
 
+/// Look up an already-open live graphical terminal matching `display_name`
+/// (GNU `x_display_info_for_name` / `w32_display_info_for_name` existing-display
+/// scan, `src/xfns.c:7614-7616`, `src/w32fns.c:7137-7139`).
+pub(crate) fn live_graphical_terminal_id_by_name(display_name: &str) -> Option<u64> {
+    with_terminal_manager(|slot| {
+        slot.borrow()
+            .terminals
+            .iter()
+            .find(|terminal| {
+                terminal.is_live()
+                    && terminal.window_system.is_some()
+                    && (terminal.name == display_name
+                        || terminal
+                            .display_identity
+                            .as_ref()
+                            .is_some_and(|identity| identity.terminal_name() == display_name))
+            })
+            .map(|terminal| terminal.id)
+    })
+}
+
 /// Allocate the next strictly monotonic terminal ID on main inside the TTY
 /// open path (GNU `create_terminal` in `src/terminal.c`, S3b.3 R1 / N-a).
 pub(crate) fn allocate_terminal_id() -> u64 {

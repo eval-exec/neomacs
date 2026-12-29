@@ -14,7 +14,7 @@ use crate::thread_comm::{WindowIconifyTransition, WindowVisibility};
 
 /// Whether the OS has confirmed a programmatic minimize request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum IconifyConfirmation {
+pub(crate) enum IconifyConfirmation {
     /// Programmatic `set_minimized(true)` was just issued; passive events
     /// already in flight (such as a queued `RedrawRequested`, `SurfaceResized`,
     /// or `Moved`) must not falsely deiconify before the OS acknowledges the
@@ -28,7 +28,7 @@ pub(super) enum IconifyConfirmation {
 
 /// Authoritative native window visibility state for a top-level GUI frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NativeWindowVisibility {
+pub(crate) enum NativeWindowVisibility {
     Visible,
     Iconified(IconifyConfirmation),
     Invisible,

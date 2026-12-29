@@ -35,13 +35,10 @@ struct PlatformState {
     ns_dock: RefCell<Vec<neomacs_display_protocol::NsDockRequest>>,
     #[cfg(target_os = "macos")]
     ns_scripts: RefCell<Vec<String>>,
-    #[cfg(target_os = "macos")]
-    ns_restacks: RefCell<Vec<(u64, u64, bool)>>,
-    #[cfg(target_os = "macos")]
-    ns_restack_error: RefCell<Option<String>>,
-    /// Top-level frames, topmost first.
-    #[cfg(target_os = "macos")]
-    ns_stacking: RefCell<Result<Vec<neovm_value::display_vocab::FrameId>, String>>,
+    frame_restacks: RefCell<Vec<(u64, u64, bool)>>,
+    frame_restack_error: RefCell<Option<String>>,
+    /// Top-level frames, topmost first (`None` models Wayland / unsupported).
+    frame_stacking: RefCell<Result<Option<Vec<neovm_value::display_vocab::FrameId>>, String>>,
 }
 
 impl PlatformState {
@@ -66,12 +63,9 @@ impl PlatformState {
             ns_dock: RefCell::new(Vec::new()),
             #[cfg(target_os = "macos")]
             ns_scripts: RefCell::new(Vec::new()),
-            #[cfg(target_os = "macos")]
-            ns_restacks: RefCell::new(Vec::new()),
-            #[cfg(target_os = "macos")]
-            ns_restack_error: RefCell::new(None),
-            #[cfg(target_os = "macos")]
-            ns_stacking: RefCell::new(Ok(Vec::new())),
+            frame_restacks: RefCell::new(Vec::new()),
+            frame_restack_error: RefCell::new(None),
+            frame_stacking: RefCell::new(Ok(Some(Vec::new()))),
         }
     }
 }
@@ -172,24 +166,22 @@ impl DisplayHost for PlatformRecordingHost {
             _ => Err(neomacs_display_protocol::NS_APPLESCRIPT_ERROR.to_owned()),
         }
     }
-    #[cfg(target_os = "macos")]
-    fn ns_frame_stacking_order(
+    fn frame_stacking_order(
         &mut self,
-    ) -> Result<Vec<neovm_value::display_vocab::FrameId>, String> {
-        self.state.ns_stacking.borrow().clone()
+    ) -> Result<Option<Vec<neovm_value::display_vocab::FrameId>>, String> {
+        self.state.frame_stacking.borrow().clone()
     }
-    #[cfg(target_os = "macos")]
-    fn ns_restack_frame(
+    fn restack_frame(
         &mut self,
         frame: neovm_value::display_vocab::FrameId,
         sibling: neovm_value::display_vocab::FrameId,
         above: bool,
     ) -> Result<(), String> {
-        if let Some(err) = self.state.ns_restack_error.borrow().clone() {
+        if let Some(err) = self.state.frame_restack_error.borrow().clone() {
             return Err(err);
         }
         self.state
-            .ns_restacks
+            .frame_restacks
             .borrow_mut()
             .push((frame.0, sibling.0, above));
         Ok(())
@@ -601,7 +593,6 @@ fn a_workers_applescript_calls_reach_the_host_like_main() {
 }
 
 /// The host orders top-level frames, and the frame manager their children.
-#[cfg(target_os = "macos")]
 #[test]
 fn frame_stacking_combines_native_windows_and_child_frames() {
     let (mut ev, state) = hosted();
@@ -622,7 +613,7 @@ fn frame_stacking_combines_native_windows_and_child_frames() {
     let two = add("two", Some(root));
     let three = add("three", Some(root));
     let grandchild = add("grandchild", Some(one));
-    *state.ns_stacking.borrow_mut() = Ok(vec![other, root]);
+    *state.frame_stacking.borrow_mut() = Ok(Some(vec![other, root]));
     for (name, frame) in [
         ("f-root", root),
         ("f-other", other),
@@ -640,90 +631,274 @@ fn frame_stacking_combines_native_windows_and_child_frames() {
         eval_printed(ev, &form)
     };
 
-    assert_eq!(eval_printed(&mut ev, "(ns-frame-restack f-1 f-3 t)"), "t");
-    let children = r#"("grandchild" "one" "three" "two")"#;
-    assert_eq!(names(&mut ev, "(ns-frame-list-z-order f-root)"), children);
-    assert_eq!(eval_printed(&mut ev, "(ns-frame-restack f-3 f-2)"), "t");
     assert_eq!(
-        names(&mut ev, "(ns-frame-list-z-order f-root)"),
-        r#"("grandchild" "one" "two" "three")"#
+        eval_printed(&mut ev, "(neomacs-frame-restack f-1 f-3 t)"),
+        "t"
     );
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(
+            names(&mut ev, "(neomacs-frame-list-z-order f-root)"),
+            r#"("grandchild" "one" "three" "two")"#
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            names(&mut ev, "(neomacs-frame-list-z-order f-root)"),
+            r#"("one" "three" "two")"#
+        );
+    }
     assert_eq!(
-        names(&mut ev, "(ns-frame-list-z-order f-1)"),
+        eval_printed(&mut ev, "(neomacs-frame-restack f-3 f-2)"),
+        "t"
+    );
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(
+            names(&mut ev, "(neomacs-frame-list-z-order f-root)"),
+            r#"("grandchild" "one" "two" "three")"#
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            names(&mut ev, "(neomacs-frame-list-z-order f-root)"),
+            r#"("one" "two" "three")"#
+        );
+    }
+    assert_eq!(
+        names(&mut ev, "(neomacs-frame-list-z-order f-1)"),
         r#"("grandchild")"#
     );
-    assert_eq!(names(&mut ev, "(ns-frame-list-z-order f-g)"), "nil");
+    assert_eq!(names(&mut ev, "(neomacs-frame-list-z-order f-g)"), "nil");
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(
+            names(&mut ev, "(neomacs-frame-list-z-order)"),
+            r#"("Other" "grandchild" "one" "two" "three" "Root")"#
+        );
+        assert_eq!(
+            names(&mut ev, "(ns-frame-list-z-order)"),
+            r#"("Other" "grandchild" "one" "two" "three" "Root")"#
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            names(&mut ev, "(neomacs-frame-list-z-order)"),
+            r#"("Other" "Root")"#
+        );
+    }
+    #[cfg(windows)]
     assert_eq!(
-        names(&mut ev, "(ns-frame-list-z-order)"),
-        r#"("Other" "grandchild" "one" "two" "three" "Root")"#
+        names(&mut ev, "(w32-frame-list-z-order)"),
+        r#"("Other" "Root")"#
     );
 
-    // Hidden frames come last, and a hidden frame hides its children.
+    // Wayland (unsupported global top-level Z-order) returns nil for top-level
+    // queries while still ordering child frames via FrameManager.
+    *state.frame_stacking.borrow_mut() = Ok(None);
+    assert_eq!(names(&mut ev, "(neomacs-frame-list-z-order)"), "nil");
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        names(&mut ev, "(neomacs-frame-list-z-order f-root)"),
+        r#"("grandchild" "one" "two" "three")"#
+    );
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(
+        names(&mut ev, "(neomacs-frame-list-z-order f-root)"),
+        r#"("one" "two" "three")"#
+    );
+    *state.frame_stacking.borrow_mut() = Ok(Some(vec![other, root]));
+
+    // On macOS (AppKit IncludeDescendants), hidden frames come last and a
+    // hidden frame hides its children. On X11/Win32 (DirectChildrenOnly),
+    // top-level queries only return top-level frames.
     ev.frame_manager_mut().get_mut(one).unwrap().visibility =
         neovm_value::display_vocab::FrameVisibility::Invisible;
+    #[cfg(target_os = "macos")]
     assert_eq!(
-        names(&mut ev, "(ns-frame-list-z-order)"),
+        names(&mut ev, "(neomacs-frame-list-z-order)"),
         r#"("Other" "two" "three" "Root" "one" "grandchild")"#
+    );
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(
+        names(&mut ev, "(neomacs-frame-list-z-order)"),
+        r#"("Other" "Root")"#
     );
 
     // Frames with different parents cannot be restacked.
     assert_eq!(
         eval_printed(
             &mut ev,
-            "(list (ns-frame-restack f-1 f-other) (ns-frame-restack f-g f-1 t))"
+            "(list (neomacs-frame-restack f-1 f-other) (neomacs-frame-restack f-g f-1 t))"
         ),
         "(nil nil)"
     );
-    assert!(state.ns_restacks.borrow().is_empty());
+    assert!(state.frame_restacks.borrow().is_empty());
     assert_eq!(
         eval_printed(
             &mut ev,
-            "(list (ns-frame-restack f-root f-other) (ns-frame-restack f-root f-other t))"
+            "(list (neomacs-frame-restack f-root f-other) (neomacs-frame-restack f-root f-other t))"
         ),
         "(t t)"
     );
     assert_eq!(
-        *state.ns_restacks.borrow(),
+        *state.frame_restacks.borrow(),
         vec![(root.0, other.0, false), (root.0, other.0, true)]
     );
 
     // Host errors from top-level restack propagate as Lisp errors instead of returning t.
-    *state.ns_restack_error.borrow_mut() = Some("render thread disconnected".to_string());
+    *state.frame_restack_error.borrow_mut() = Some("render thread disconnected".to_string());
     assert_eq!(
         names(
             &mut ev,
-            "(condition-case err (ns-frame-restack f-root f-other t) (error (car (cdr err))))"
+            "(condition-case err (neomacs-frame-restack f-root f-other t) (error (car (cdr err))))"
         ),
         r#""render thread disconnected""#
     );
-    *state.ns_restack_error.borrow_mut() = None;
+    *state.frame_restack_error.borrow_mut() = None;
 
     // `other` is now a child and `gone` is deleted, and their native windows
     // are not closed yet.
     let gone = crate::window::FrameId(u64::MAX >> 8);
-    *state.ns_stacking.borrow_mut() = Ok(vec![gone, other, root]);
+    *state.frame_stacking.borrow_mut() = Ok(Some(vec![gone, other, root]));
     ev.frame_manager_mut().get_mut(other).unwrap().parent_frame = Value::make_frame(root.0);
-    let order = names(&mut ev, "(ns-frame-list-z-order)");
+    let order = names(&mut ev, "(neomacs-frame-list-z-order)");
+    #[cfg(target_os = "macos")]
     assert_eq!(order.matches("Other").count(), 1, "{order}");
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(order, r#"("Root")"#);
+        let root_children = names(&mut ev, "(neomacs-frame-list-z-order f-root)");
+        assert_eq!(root_children.matches("Other").count(), 1, "{root_children}");
+    }
     assert!(!order.contains("nil"), "{order}");
 
-    // A promoted child frame (or top-level GUI frame omitted by AppKit) still
-    // appears with its subtree after native-ordered roots.
+    // A promoted child frame (or top-level GUI frame omitted by the native host)
+    // still appears after native-ordered roots (with its subtree on macOS).
     ev.frame_manager_mut().get_mut(one).unwrap().visibility =
         neovm_value::display_vocab::FrameVisibility::Visible;
     ev.frame_manager_mut().get_mut(one).unwrap().parent_frame = Value::NIL;
-    *state.ns_stacking.borrow_mut() = Ok(vec![root]);
+    *state.frame_stacking.borrow_mut() = Ok(Some(vec![root]));
+    #[cfg(target_os = "macos")]
     assert_eq!(
-        names(&mut ev, "(ns-frame-list-z-order)"),
+        names(&mut ev, "(neomacs-frame-list-z-order)"),
         r#"("two" "three" "Other" "Root" "grandchild" "one")"#
     );
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(
+        names(&mut ev, "(neomacs-frame-list-z-order)"),
+        r#"("Root" "one")"#
+    );
 
-    *state.ns_stacking.borrow_mut() = Err("no reply".to_string());
+    *state.frame_stacking.borrow_mut() = Err("no reply".to_string());
     assert_eq!(
         names(
             &mut ev,
-            "(condition-case err (ns-frame-list-z-order) (error (car (cdr err))))"
+            "(condition-case err (neomacs-frame-list-z-order) (error (car (cdr err))))"
         ),
         r#""no reply""#
+    );
+}
+
+#[test]
+fn x_frame_stacking_routes_live_gui_frames_through_platform_host() {
+    use crate::emacs_core::display::{
+        builtin_x_frame_list_z_order_eval, builtin_x_frame_restack_eval,
+    };
+    use crate::window::DisplayFrameExt;
+
+    let (mut ev, state) = hosted();
+    let buffer = ev.edit.buffers.current_buffer_id().expect("current buffer");
+    let root = ev.frame_manager().selected_frame().expect("selected").id;
+    let other = ev
+        .frame_manager_mut()
+        .create_frame("Other", 200, 100, buffer);
+    let child_a = ev
+        .frame_manager_mut()
+        .create_frame("ChildA", 120, 80, buffer);
+    let child_b = ev
+        .frame_manager_mut()
+        .create_frame("ChildB", 120, 80, buffer);
+    let x_identity = crate::window::FrameDisplayIdentity::Graphical(
+        neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::X11,
+            ":99",
+        )
+        .expect("valid X11 display name"),
+    );
+    for id in [root, other, child_a, child_b] {
+        let frame = ev.frame_manager_mut().get_mut(id).unwrap();
+        frame.set_window_system(Some(Value::symbol("x")));
+        frame.set_display_identity(x_identity.clone());
+    }
+    ev.frame_manager_mut()
+        .get_mut(child_a)
+        .unwrap()
+        .parent_frame = Value::make_frame(root.0);
+    ev.frame_manager_mut()
+        .get_mut(child_b)
+        .unwrap()
+        .parent_frame = Value::make_frame(root.0);
+    *state.frame_stacking.borrow_mut() = Ok(Some(vec![other, root]));
+
+    let names = |ev: &mut Context, value: Value| {
+        ev.set_variable("z-result", value);
+        eval_printed(
+            ev,
+            "(if (listp z-result) (mapcar (lambda (f) (frame-parameter f 'name)) z-result) z-result)",
+        )
+    };
+
+    let top = builtin_x_frame_list_z_order_eval(&mut ev, &[]).expect("top-level x z-order");
+    assert_eq!(names(&mut ev, top), r#"("Other" "Root")"#);
+
+    // An already-open display name string (from connection identity) resolves
+    // to top-level frames instead of signaling "Display ... can't be opened".
+    let by_display_name =
+        builtin_x_frame_list_z_order_eval(&mut ev, &[Value::string(":99")]).expect("display name");
+    assert_eq!(names(&mut ev, by_display_name), r#"("Other" "Root")"#);
+
+    // An unknown display name still falls through to GNU's error path even if
+    // the user-writable `'display` frame parameter is overwritten to match it.
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .unwrap()
+        .set_parameter(Value::symbol("display"), Value::string(":404"));
+    assert!(builtin_x_frame_list_z_order_eval(&mut ev, &[Value::string(":404")]).is_err());
+
+    assert_eq!(
+        builtin_x_frame_restack_eval(
+            &mut ev,
+            &[
+                Value::make_frame(child_a.0),
+                Value::make_frame(child_b.0),
+                Value::T,
+            ],
+        )
+        .expect("child x restack"),
+        Value::T
+    );
+    let children = builtin_x_frame_list_z_order_eval(&mut ev, &[Value::make_frame(root.0)])
+        .expect("child x z-order");
+    assert_eq!(names(&mut ev, children), r#"("ChildA" "ChildB")"#);
+
+    assert_eq!(
+        builtin_x_frame_restack_eval(
+            &mut ev,
+            &[
+                Value::make_frame(root.0),
+                Value::make_frame(other.0),
+                Value::T,
+            ],
+        )
+        .expect("top-level x restack"),
+        Value::T
+    );
+    assert_eq!(
+        *state.frame_restacks.borrow(),
+        vec![(root.0, other.0, true)]
     );
 }

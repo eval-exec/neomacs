@@ -26,15 +26,13 @@ mod input;
 #[cfg(test)]
 #[path = "tests/input_backpressure_test.rs"]
 mod input_backpressure_test;
-mod lifecycle;
+pub(crate) mod lifecycle;
 #[cfg(target_os = "macos")]
 mod macos_app_presence;
 #[cfg(target_os = "macos")]
 mod macos_applescript;
 #[cfg(target_os = "macos")]
 mod macos_dock;
-#[cfg(target_os = "macos")]
-mod macos_frame_stacking;
 #[cfg(target_os = "macos")]
 pub mod macos_main_thread;
 #[cfg(target_os = "macos")]
@@ -54,7 +52,7 @@ mod modifier_policy_cooking_test;
 mod modifier_sides;
 mod monitor_tracker;
 mod native_size_move;
-mod native_visibility;
+pub(crate) mod native_visibility;
 mod pinch_input;
 mod platform_pointer;
 mod pointer_events;

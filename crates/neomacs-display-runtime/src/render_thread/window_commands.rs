@@ -264,8 +264,7 @@ impl RenderApp {
             WindowCommand::NsRunAppleScript { source, reply } => {
                 super::macos_applescript::serve(&source, &reply);
             }
-            #[cfg(target_os = "macos")]
-            WindowCommand::NsFrameStacking(request) => self.macos_frame_stacking.push(request),
+            WindowCommand::FrameStacking(request) => self.frame_stacking.push(request),
             WindowCommand::QueryMouseAbsolutePixelPosition { frame, reply } => {
                 let window = self
                     .frame_windows
@@ -517,16 +516,11 @@ impl RenderApp {
                         .send_input(InputEvent::PresentationRetired { presentation });
                 }
                 if self.frame_windows.is_primary_frame_id(emacs_frame_id) {
-                    #[cfg(target_os = "macos")]
-                    let defer_for_stacking =
-                        self.macos_frame_stacking.references_frame(emacs_frame_id);
-                    #[cfg(not(target_os = "macos"))]
-                    let defer_for_stacking = false;
-                    if defer_for_stacking {
+                    if self.frame_stacking.references_frame(emacs_frame_id) {
                         // A queued restack names this primary frame (possibly
                         // against a secondary window whose creation is still
                         // pending). Defer removal to `process_destroys`, which
-                        // runs after `process_creates` and `macos_frame_stacking.drain`.
+                        // runs after `process_creates` and `frame_stacking.drain`.
                         self.frame_windows.request_destroy(emacs_frame_id);
                     } else {
                         self.frame_windows.take_primary_window();
@@ -534,22 +528,15 @@ impl RenderApp {
                         #[cfg(target_os = "macos")]
                         self.frame_windows.hide_application_without_windows();
                     }
+                } else if self.frame_stacking.references_frame(emacs_frame_id) {
+                    // An earlier restack in the same batch references this
+                    // frame; keep its pending creation so `process_creates`
+                    // materializes it before `frame_stacking.drain` runs and
+                    // `process_destroys` tears it down.
+                    self.frame_windows
+                        .request_destroy_preserving_create(emacs_frame_id);
                 } else {
-                    #[cfg(target_os = "macos")]
-                    let preserve_create =
-                        self.macos_frame_stacking.references_frame(emacs_frame_id);
-                    #[cfg(not(target_os = "macos"))]
-                    let preserve_create = false;
-                    if preserve_create {
-                        // An earlier restack in the same batch references this
-                        // frame; keep its pending creation so `process_creates`
-                        // materializes it before `macos_frame_stacking.drain`
-                        // runs and `process_destroys` tears it down.
-                        self.frame_windows
-                            .request_destroy_preserving_create(emacs_frame_id);
-                    } else {
-                        self.frame_windows.request_destroy(emacs_frame_id);
-                    }
+                    self.frame_windows.request_destroy(emacs_frame_id);
                 }
             }
             WindowCommand::AdoptPrimaryFrame { frame } => {

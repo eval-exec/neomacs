@@ -707,15 +707,15 @@ pub trait DisplayHost {
     }
 
     /// Top-level frames in stacking order, topmost first. Frames whose
-    /// windows are not on screen come last.
-    #[cfg(target_os = "macos")]
-    fn ns_frame_stacking_order(&mut self) -> Result<Vec<FrameId>, String> {
-        Ok(Vec::new())
+    /// windows are not on screen come last. Returns `Ok(None)` when the active
+    /// platform backend does not expose global top-level Z-order (e.g.
+    /// Wayland).
+    fn frame_stacking_order(&mut self) -> Result<Option<Vec<FrameId>>, String> {
+        Ok(Some(Vec::new()))
     }
 
     /// Put FRAME's window directly above or below SIBLING's.
-    #[cfg(target_os = "macos")]
-    fn ns_restack_frame(
+    fn restack_frame(
         &mut self,
         _frame: FrameId,
         _sibling: FrameId,

@@ -657,15 +657,44 @@ fn x11_signal(error: x11_compat::X11Error) -> Flow {
     signal("error", vec![Value::string(error.message())])
 }
 
+/// Resolve a display name string against already-open graphical terminals or
+/// live GUI frames' immutable connection identity (`display_identity`),
+/// matching the open-display scan in GNU `x_display_info_for_name`
+/// (`src/xfns.c:7614`) and `w32_display_info_for_name` (`src/w32fns.c:7137`).
+///
+/// Deliberately ignores the user-writable `'display` frame parameter so
+/// `(modify-frame-parameters nil '((display . ":404")))` cannot spoof an open
+/// connection.
+fn resolve_open_gui_display_name(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    display_name: &str,
+) -> Option<GuiDisplayTarget> {
+    if let Some(terminal_id) =
+        crate::emacs_core::terminal::pure::live_graphical_terminal_id_by_name(display_name)
+    {
+        return Some(GuiDisplayTarget::Terminal(terminal_id));
+    }
+    eval.frame_manager()
+        .frames()
+        .find(|frame| {
+            frame
+                .effective_window_system()
+                .is_some_and(gui_window_system_active_value)
+                && frame.display_identity().native_display() == Some(display_name)
+        })
+        .map(|frame| GuiDisplayTarget::Terminal(frame.terminal_id()))
+}
+
 fn resolve_gui_x_query_target_eval(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &'static str,
     args: &[Value],
 ) -> Result<Option<GuiDisplayTarget>, Flow> {
     expect_max_args(name, args, 1)?;
-    // For X/NS display-query primitives, only omitted/nil, live frames, and
-    // live graphical terminal handles exercise the active-GUI path. Strings,
-    // fixnums, dead handles, and TTY targets fall through to
+    // For X/NS display-query primitives, omitted/nil, live frames, live
+    // graphical terminal handles, and already-open graphical display names
+    // exercise the active-GUI path. Unknown display strings, fixnums, dead
+    // handles, and TTY targets fall through to
     // `x_optional_display_query_error_eval` for GNU-faithful error shapes
     // (`Display X can't be opened`, `wrong-type-argument frame-live-p N`).
     let target = match args.first() {
@@ -681,6 +710,12 @@ fn resolve_gui_x_query_target_eval(
                 return Ok(None);
             };
             GuiDisplayTarget::Terminal(terminal_id)
+        }
+        Some(arg) if arg.is_string() => {
+            let Some(display_name) = display_string_text(arg) else {
+                return Ok(None);
+            };
+            return Ok(resolve_open_gui_display_name(eval, &display_name));
         }
         Some(_) => return Ok(None),
     };
@@ -1710,6 +1745,27 @@ pub fn builtin_x_frame_list_z_order(args: &[Value]) -> EvalResult {
     }
 }
 
+/// Context-aware `(x-frame-list-z-order &optional TERMINAL)` (GNU
+/// `Fx_frame_list_z_order`, `src/xfns.c:7120-7143`).
+#[doc(hidden)]
+pub fn builtin_x_frame_list_z_order_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    if let Some(target) = resolve_gui_x_query_target_eval(eval, "x-frame-list-z-order", args)? {
+        let ancestor = match target {
+            GuiDisplayTarget::Frame(frame_id) => Some(frame_id),
+            GuiDisplayTarget::Selected | GuiDisplayTarget::Terminal(_) => None,
+        };
+        return crate::emacs_core::window_cmds::gui_frame_list_z_order(
+            eval,
+            ancestor,
+            crate::emacs_core::window_cmds::FrameZOrderScope::DirectChildrenOnly,
+        );
+    }
+    x_optional_display_query_error_eval(eval, "x-frame-list-z-order", args)
+}
+
 /// (x-frame-restack FRAME1 FRAME2 &optional ABOVE) -> error in batch/no-X context.
 ///
 /// Oracle batch behavior crashes on valid-arity runtime calls in this
@@ -1719,6 +1775,65 @@ pub fn builtin_x_frame_list_z_order(args: &[Value]) -> EvalResult {
 pub fn builtin_x_frame_restack(args: &[Value]) -> EvalResult {
     expect_args_range("x-frame-restack", &args, 2, 3)?;
     Err(x_window_system_frame_error())
+}
+
+/// Context-aware `(x-frame-restack FRAME1 FRAME2 &optional ABOVE)` (GNU
+/// `Fx_frame_restack`, `src/xfns.c:7177-7202`).
+#[doc(hidden)]
+pub fn builtin_x_frame_restack_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_args_range("x-frame-restack", args, 2, 3)?;
+    let domain = crate::emacs_core::window_cmds::FrameDomain::Live;
+    let frame = crate::emacs_core::window_cmds::resolve_frame_id(eval, args.first(), domain)?;
+    let sibling = crate::emacs_core::window_cmds::resolve_frame_id(eval, args.get(1), domain)?;
+    let above = args.get(2).is_some_and(|above| above.is_truthy());
+
+    let frames = eval.frame_manager();
+    let has_window = |id| {
+        frames
+            .get(id)
+            .is_some_and(|frame| frame.effective_window_system().is_some())
+    };
+    if !has_window(frame) || !has_window(sibling) {
+        return Err(x_window_system_frame_error());
+    }
+    crate::emacs_core::window_cmds::gui_frame_restack_live(eval, frame, sibling, above)
+}
+
+/// `(w32-frame-list-z-order &optional DISPLAY)`, GNU `src/w32fns.c:9597-9621`.
+#[cfg(windows)]
+#[doc(hidden)]
+pub(crate) fn builtin_w32_frame_list_z_order(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    match w32_server::check_display_info(eval, "w32-frame-list-z-order", args)? {
+        w32_server::W32DisplayInfo::UninitializedStatic => Ok(Value::NIL),
+        w32_server::W32DisplayInfo::ActiveGui(_) => {
+            let ancestor = args
+                .first()
+                .and_then(|display| display.as_frame_id())
+                .map(crate::window::FrameId)
+                .filter(|frame| eval.frame_manager().get(*frame).is_some());
+            crate::emacs_core::window_cmds::gui_frame_list_z_order(
+                eval,
+                ancestor,
+                crate::emacs_core::window_cmds::FrameZOrderScope::DirectChildrenOnly,
+            )
+        }
+    }
+}
+
+/// `(w32-frame-restack FRAME1 FRAME2 &optional ABOVE)`, GNU `src/w32fns.c:9664-9695`.
+#[cfg(windows)]
+#[doc(hidden)]
+pub(crate) fn builtin_w32_frame_restack(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    crate::emacs_core::window_cmds::gui_frame_restack(eval, "w32-frame-restack", args)
 }
 
 fn selected_live_x_frame_id(
@@ -4499,10 +4614,9 @@ mod w32_server {
                 }
             }
             Some(arg) if arg.is_string() => {
-                if display_window_system_symbol_eval(eval, Some(arg))
-                    .ok()
-                    .flatten()
-                    .is_some_and(gui_window_system_active_value)
+                if display_string_text(arg)
+                    .and_then(|display_name| resolve_open_gui_display_name(eval, &display_name))
+                    .is_some()
                 {
                     Ok(W32DisplayInfo::ActiveGui(query_active_color_caps()))
                 } else {

@@ -99,6 +99,7 @@ fn owner_allows(path: &str, owner: NativeOwner) -> bool {
             render_kernel
                 || [
                     "menus/",
+                    "platform/",
                     "presentation/",
                     "presentation_feedback/",
                     "window_chrome/",

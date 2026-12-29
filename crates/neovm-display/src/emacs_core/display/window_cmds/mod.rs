@@ -2569,27 +2569,57 @@ pub fn builtin_tty_frame_list_z_order(
     ))
 }
 
-/// `(ns-frame-list-z-order &optional TERMINAL)`, GNU `src/nsfns.m:1626`.
+/// How a platform backend scopes `(frame-list-z-order)` with respect to child
+/// frames, matching GNU Emacs 31.1:
+/// - **AppKit (`src/nsfns.m:1626-1655`):** `[NSApp orderedWindows]` includes
+///   child `NSWindow`s, so top-level queries flatten each root's subtree and
+///   frame-scoped queries return all visible descendants.
+/// - **X11 (`src/xfns.c:7040-7143`) & Win32 (`src/w32fns.c:9575-9621`):**
+///   root queries return only top-level frames, and frame-scoped queries
+///   return only direct children of that parent frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameZOrderScope {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    IncludeDescendants,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    DirectChildrenOnly,
+}
+
+impl FrameZOrderScope {
+    const fn for_current_platform() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self::IncludeDescendants
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::DirectChildrenOnly
+        }
+    }
+}
+
+/// Shared implementation for `neomacs-frame-list-z-order`, `ns-frame-list-z-order`,
+/// `x-frame-list-z-order`, and `w32-frame-list-z-order`.
 ///
-/// AppKit orders the top-level windows. Child frames are drawn inside their
-/// root's window, so the frame manager orders those.
-#[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_frame_list_z_order(
+/// The native platform backend orders top-level windows (macOS AppKit, Linux X11,
+/// Windows Win32; Wayland reports `None` -> `nil` matching GNU PGTK). Child frames
+/// are drawn inside their root's window, so `FrameManager` orders those.
+pub(crate) fn gui_frame_list_z_order(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: &[Value],
+    ancestor: Option<FrameId>,
+    scope: FrameZOrderScope,
 ) -> EvalResult {
     use crate::window::DisplayFrameManagerExt;
-    expect_max_args("ns-frame-list-z-order", args, 1)?;
-    let ancestor = args
-        .first()
-        .and_then(|terminal| terminal.as_frame_id())
-        .map(FrameId)
-        .filter(|frame| eval.frame_manager().get(*frame).is_some());
     let topmost_first = if let Some(ancestor) = ancestor {
         let frames = eval.frame_manager();
-        let mut tree = frames.frame_tree_top_to_bottom(ancestor);
-        tree.retain(|frame| *frame != ancestor && frames.frame_ancestors_visible_p(*frame));
-        tree
+        match scope {
+            FrameZOrderScope::IncludeDescendants => {
+                let mut tree = frames.frame_tree_top_to_bottom(ancestor);
+                tree.retain(|frame| *frame != ancestor && frames.frame_ancestors_visible_p(*frame));
+                tree
+            }
+            FrameZOrderScope::DirectChildrenOnly => frames.direct_children_top_to_bottom(ancestor),
+        }
     } else if eval
         .frame_manager()
         .frames()
@@ -2598,7 +2628,11 @@ pub(crate) fn builtin_ns_frame_list_z_order(
         // early-init.el runs before the first window can answer the query.
         Vec::new()
     } else {
-        let roots = eval.platform_ns_frame_stacking_order()?;
+        let Some(roots) = eval.platform_frame_stacking_order()? else {
+            // Wayland does not expose global top-level window Z-order
+            // (matching GNU PGTK `lisp/frame.el:2546-2549`).
+            return Ok(Value::NIL);
+        };
         let frames = eval.frame_manager();
         let mut seen_roots = std::collections::HashSet::new();
         let mut ordered_roots: Vec<FrameId> = Vec::new();
@@ -2615,7 +2649,7 @@ pub(crate) fn builtin_ns_frame_list_z_order(
                 ordered_roots.push(root);
             }
         }
-        // Append any live top-level GUI frames omitted from AppKit's reply
+        // Append any live top-level GUI frames omitted from the native reply
         // (for instance, a child frame promoted to top-level by clearing its
         // `parent-frame` parameter or a frame without a realized native window)
         // in deterministic frame-id order so neither they nor their children
@@ -2631,18 +2665,24 @@ pub(crate) fn builtin_ns_frame_list_z_order(
             .collect();
         omitted_roots.sort_by_key(|frame| frame.0);
         ordered_roots.extend(omitted_roots);
-        let (mut shown, mut hidden): (Vec<FrameId>, Vec<FrameId>) = ordered_roots
-            .into_iter()
-            .flat_map(|root| frames.frame_tree_top_to_bottom(root))
-            .partition(|frame| {
-                frames.frame_parent_id(*frame).is_none() || frames.frame_ancestors_visible_p(*frame)
-            });
-        // `orderedWindows` already ends with the top-level windows that are
-        // not on screen. Hidden children are at its end too, in the order of
-        // their creation.
-        hidden.sort_by_key(|frame| frame.0);
-        shown.append(&mut hidden);
-        shown
+        match scope {
+            FrameZOrderScope::IncludeDescendants => {
+                let (mut shown, mut hidden): (Vec<FrameId>, Vec<FrameId>) = ordered_roots
+                    .into_iter()
+                    .flat_map(|root| frames.frame_tree_top_to_bottom(root))
+                    .partition(|frame| {
+                        frames.frame_parent_id(*frame).is_none()
+                            || frames.frame_ancestors_visible_p(*frame)
+                    });
+                // Native replies end with top-level windows that are not on
+                // screen. Hidden children are placed at the end too, in
+                // creation order.
+                hidden.sort_by_key(|frame| frame.0);
+                shown.append(&mut hidden);
+                shown
+            }
+            FrameZOrderScope::DirectChildrenOnly => ordered_roots,
+        }
     };
     Ok(Value::list(
         topmost_first
@@ -2652,15 +2692,39 @@ pub(crate) fn builtin_ns_frame_list_z_order(
     ))
 }
 
-/// `(ns-frame-restack FRAME1 FRAME2 &optional ABOVE)`, GNU `src/nsfns.m:1657`
-/// and `restackWindow:above:` (`src/nsterm.m:10084`).
-#[cfg(target_os = "macos")]
-pub(crate) fn builtin_ns_frame_restack(
+/// Restack two already-validated live GUI frames (`frame` above or below
+/// `sibling`), routing top-level frames to the native platform host and child
+/// frames to `FrameManager`.
+pub(crate) fn gui_frame_restack_live(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: &[Value],
+    frame: FrameId,
+    sibling: FrameId,
+    above: bool,
 ) -> EvalResult {
     use crate::window::DisplayFrameManagerExt;
-    expect_args_range("ns-frame-restack", args, 2, 3)?;
+    let frames = eval.frame_manager();
+    let parent = frames.frame_parent_id(frame);
+    if parent != frames.frame_parent_id(sibling) {
+        return Ok(Value::NIL);
+    }
+    if parent.is_none() {
+        eval.platform_restack_frame(frame, sibling, above)?;
+    } else {
+        eval.frame_manager_mut()
+            .restack_child_frame(frame, sibling, above);
+        eval.invalidate_redisplay();
+    }
+    Ok(Value::T)
+}
+
+/// Shared implementation for `neomacs-frame-restack`, `ns-frame-restack`, and
+/// `w32-frame-restack` (GNU `src/nsfns.m:1657`, `src/w32fns.c:9664`).
+pub(crate) fn gui_frame_restack(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    name: &'static str,
+    args: &[Value],
+) -> EvalResult {
+    expect_args_range(name, args, 2, 3)?;
     let domain = crate::emacs_core::window_cmds::FrameDomain::Live;
     let frame = resolve_frame_id(eval, args.first(), domain)?;
     let sibling = resolve_frame_id(eval, args.get(1), domain)?;
@@ -2678,18 +2742,58 @@ pub(crate) fn builtin_ns_frame_restack(
             vec![Value::string("Cannot restack frames")],
         ));
     }
-    let parent = frames.frame_parent_id(frame);
-    if parent != frames.frame_parent_id(sibling) {
-        return Ok(Value::NIL);
-    }
-    if parent.is_none() {
-        eval.platform_ns_restack_frame(frame, sibling, above)?;
-    } else {
-        eval.frame_manager_mut()
-            .restack_child_frame(frame, sibling, above);
-        eval.invalidate_redisplay();
-    }
-    Ok(Value::T)
+    gui_frame_restack_live(eval, frame, sibling, above)
+}
+
+/// `(neomacs-frame-list-z-order &optional DISPLAY)` — unified Neomacs `'neo`
+/// frame stacking query used by `frame-list-z-order` across macOS, Wayland,
+/// and Windows.
+pub(crate) fn builtin_neomacs_frame_list_z_order(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_max_args("neomacs-frame-list-z-order", args, 1)?;
+    let ancestor = args
+        .first()
+        .and_then(|terminal| terminal.as_frame_id())
+        .map(FrameId)
+        .filter(|frame| eval.frame_manager().get(*frame).is_some());
+    gui_frame_list_z_order(eval, ancestor, FrameZOrderScope::for_current_platform())
+}
+
+/// `(neomacs-frame-restack FRAME1 FRAME2 &optional ABOVE)` — unified Neomacs
+/// `'neo` frame restack primitive used by `frame-restack` across macOS,
+/// Wayland, and Windows.
+pub(crate) fn builtin_neomacs_frame_restack(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    gui_frame_restack(eval, "neomacs-frame-restack", args)
+}
+
+/// `(ns-frame-list-z-order &optional TERMINAL)`, GNU `src/nsfns.m:1626`.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_frame_list_z_order(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    expect_max_args("ns-frame-list-z-order", args, 1)?;
+    let ancestor = args
+        .first()
+        .and_then(|terminal| terminal.as_frame_id())
+        .map(FrameId)
+        .filter(|frame| eval.frame_manager().get(*frame).is_some());
+    gui_frame_list_z_order(eval, ancestor, FrameZOrderScope::IncludeDescendants)
+}
+
+/// `(ns-frame-restack FRAME1 FRAME2 &optional ABOVE)`, GNU `src/nsfns.m:1657`
+/// and `restackWindow:above:` (`src/nsterm.m:10084`).
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_frame_restack(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    gui_frame_restack(eval, "ns-frame-restack", args)
 }
 
 /// `(tty-frame-at X Y)` -> (FRAME CX CY), respecting TTY child-frame z-order.

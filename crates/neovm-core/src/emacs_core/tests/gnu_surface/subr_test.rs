@@ -346,6 +346,14 @@ const DECLARED_HERE_AND_NOT_BY_THE_REFERENCE_GNU: &[DeclaredHere] = &[
         why: WhyThisBuildDeclaresIt::PortOwnPrimitiveInThePortsOwnNamespace,
     },
     DeclaredHere {
+        name: "neomacs-frame-list-z-order",
+        why: WhyThisBuildDeclaresIt::PortOwnPrimitiveInThePortsOwnNamespace,
+    },
+    DeclaredHere {
+        name: "neomacs-frame-restack",
+        why: WhyThisBuildDeclaresIt::PortOwnPrimitiveInThePortsOwnNamespace,
+    },
+    DeclaredHere {
         name: "neomacs-frame-shader",
         why: WhyThisBuildDeclaresIt::PortOwnPrimitiveInThePortsOwnNamespace,
     },
@@ -915,11 +923,34 @@ const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[
 #[cfg(not(target_os = "macos"))]
 const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[];
 
+#[cfg(windows)]
+const WINDOWS_DECLARED_HERE: &[DeclaredHere] = &[
+    DeclaredHere {
+        name: "w32-frame-list-z-order",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/w32fns.c:11936",
+            gnu_build_guard: "src/Makefile.in builds w32fns.o only under HAVE_NTGUI / WINDOWSNT; \
+                              the reference GNU is a GNU/Linux build",
+        },
+    },
+    DeclaredHere {
+        name: "w32-frame-restack",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnBranch {
+            gnu_defsubr: "src/w32fns.c:11937",
+            gnu_build_guard: "src/Makefile.in builds w32fns.o only under HAVE_NTGUI / WINDOWSNT; \
+                              the reference GNU is a GNU/Linux build",
+        },
+    },
+];
+#[cfg(not(windows))]
+const WINDOWS_DECLARED_HERE: &[DeclaredHere] = &[];
+
 /// Every ledger row that applies to this build's platform.
 fn declared_here_rows() -> impl Iterator<Item = &'static DeclaredHere> {
     DECLARED_HERE_AND_NOT_BY_THE_REFERENCE_GNU
         .iter()
         .chain(NEXTSTEP_DECLARED_HERE)
+        .chain(WINDOWS_DECLARED_HERE)
 }
 
 /// Every name this port declares in its own namespace really is in its own

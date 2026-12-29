@@ -57,6 +57,7 @@ const DECLARED_HERE_ONLY: &str = "
   neomacs-default-buffer-text-backend neomacs-display-monitor-attributes-list neomacs-effect-get
   neomacs-effect-names neomacs-effect-schema neomacs--effect-set
   neomacs--effects-apply neomacs-frame-edges neomacs-frame-geometry
+  neomacs-frame-list-z-order neomacs-frame-restack
   neomacs-frame-shader neomacs-frame-shader-set-uniform neomacs-image-extent
   neomacs-mouse-absolute-pixel-position neomacs-open-tls-stream neomacs-primary-selection-get
   neomacs-primary-selection-owner neomacs-primary-selection-set neomacs-selection-exists-p

@@ -191,13 +191,12 @@ use neomacs_display_runtime::shader_surface::{
     SurfaceShaderLanguage as RendererShaderLanguage, SurfaceUniformInit, validate_surface_glsl,
     validate_surface_wgsl,
 };
-#[cfg(target_os = "macos")]
-use neomacs_display_runtime::thread_comm::FrameStackingRequest;
 use neomacs_display_runtime::thread_comm::{
     AssetCommand, ClipboardCommand, ConfigCommand, EmacsComms, FrameRef, FrameShaderAvailability,
-    FrameShaderExecution, FrameShaderRequestId, InputEvent as DisplayInputEvent, LifecycleCommand,
-    RenderCommand, RenderComms, SharedRenderCapabilities, SurfaceSource, ThreadComms, UiCommand,
-    WindowCommand, WindowFullscreenMode, WindowIconCommand,
+    FrameShaderExecution, FrameShaderRequestId, FrameStackingRequest,
+    InputEvent as DisplayInputEvent, LifecycleCommand, RenderCommand, RenderComms,
+    SharedRenderCapabilities, SurfaceSource, ThreadComms, UiCommand, WindowCommand,
+    WindowFullscreenMode, WindowIconCommand,
 };
 #[cfg(feature = "neo-term")]
 use neomacs_display_runtime::{terminal::SharedTerminals, thread_comm::TerminalCommand};
@@ -2676,8 +2675,12 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .ok_or_else(|| neomacs_display_protocol::NS_APPLESCRIPT_ERROR.to_owned())
     }
 
-    #[cfg(target_os = "macos")]
-    fn ns_frame_stacking_order(&mut self) -> Result<Vec<FrameId>, String> {
+    fn frame_stacking_order(&mut self) -> Result<Option<Vec<FrameId>>, String> {
+        if self.display_identity.as_ref().is_some_and(|identity| {
+            identity.backend() == neomacs_display_protocol::GraphicalBackend::Wayland
+        }) {
+            return Ok(None);
+        }
         // The render thread answers only after it has made the first window,
         // which waits for Lisp.
         if self
@@ -2685,25 +2688,24 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .as_ref()
             .is_some_and(|startup| startup.publisher.is_waiting())
         {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         /// Creating the windows queued ahead of the query is the slow part.
         const STACKING_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
         let (reply, order) = crossbeam_channel::bounded(1);
         self.send_render_command(
-            RenderCommand::Window(WindowCommand::NsFrameStacking(
-                FrameStackingRequest::Query { reply },
-            )),
+            RenderCommand::Window(WindowCommand::FrameStacking(FrameStackingRequest::Query {
+                reply,
+            })),
             "failed to query the frame stacking order",
         )?;
         let order = order
             .recv_timeout(STACKING_REPLY_TIMEOUT)
             .map_err(|err| format!("No reply to the frame stacking query: {err}"))?;
-        Ok(order.into_iter().map(FrameId).collect())
+        Ok(order.map(|ids| ids.into_iter().map(FrameId).collect()))
     }
 
-    #[cfg(target_os = "macos")]
-    fn ns_restack_frame(
+    fn restack_frame(
         &mut self,
         frame: FrameId,
         sibling: FrameId,
@@ -2715,7 +2717,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             above,
         };
         self.send_render_command(
-            RenderCommand::Window(WindowCommand::NsFrameStacking(request)),
+            RenderCommand::Window(WindowCommand::FrameStacking(request)),
             "failed to restack frames",
         )
     }

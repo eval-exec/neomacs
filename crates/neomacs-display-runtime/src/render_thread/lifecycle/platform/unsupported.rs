@@ -8,7 +8,7 @@ use winit::event_loop::ActiveEventLoop;
 pub(in super::super) struct PlatformMonitorMetadata;
 
 #[derive(Default)]
-pub(in crate::render_thread) struct PlatformMonitorTracker;
+pub(crate) struct PlatformMonitorTracker;
 
 pub(in super::super) fn collect_native_monitors() -> Option<Vec<MonitorInfo>> {
     None

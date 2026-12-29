@@ -80,6 +80,26 @@ fn oracle_w32_check_display_info_stable_results_match_expectation() {
 
 #[cfg(windows)]
 #[test]
+fn oracle_w32_frame_stacking_batch_parity() {
+    assert_oracle_parity_expect(
+        r#"(list
+             (list 'arity
+                   (func-arity 'w32-frame-list-z-order)
+                   (func-arity 'w32-frame-restack))
+             (list 'z-nil (condition-case e (w32-frame-list-z-order) (error (cons 'err e))))
+             (list 'z-42 (condition-case e (w32-frame-list-z-order 42) (error (cons 'err e))))
+             (list 'z-frame (condition-case e (w32-frame-list-z-order (selected-frame)) (error (cons 'err e))))
+             (list 'z-term (condition-case e (w32-frame-list-z-order (frame-terminal)) (error (cons 'err e))))
+             (list 'r-nil (condition-case e (w32-frame-restack nil nil) (error (cons 'err e))))
+             (list 'r-42 (condition-case e (w32-frame-restack 42 nil) (error (cons 'err e)))))"#,
+        expect_test::expect![[
+            r#""OK ((arity (0 . 1) (2 . 3)) (z-nil nil) (z-42 (err wrong-type-argument frame-live-p 42)) (z-frame (err error \"Non-W32 frame used\")) (z-term (err error \"Terminal 0 is not a W32 display\")) (r-nil (err error \"Cannot restack frames\")) (r-42 (err wrong-type-argument frame-live-p 42)))""#
+        ]],
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn oracle_w32_check_display_info_queries_match_gnu_w32fns() {
     assert_oracle_parity(
         r#"(let ((fns '(x-display-grayscale-p

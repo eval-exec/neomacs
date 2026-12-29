@@ -32,7 +32,7 @@ fn physical_sizes_from_x11_meta(meta: X11MonitorMetadata) -> PhysicalMonitorSize
 /// throwaway Wayland/X11 connections on every `about_to_wait` wakeup and
 /// prevents repeatedly retrying an unavailable backend.
 #[derive(Default)]
-pub(in crate::render_thread) enum PlatformMonitorTracker {
+pub(crate) enum PlatformMonitorTracker {
     #[default]
     Uninitialized,
     Wayland(WaylandMonitorTracker),
@@ -67,9 +67,7 @@ impl PlatformMonitorTracker {
 
     /// Return the persistent X11 tracker when the caller has verified that the
     /// live winit window is on X11 (never called for Wayland windows).
-    pub(in crate::render_thread) fn x11_tracker_for_x11_window(
-        &mut self,
-    ) -> Option<&X11MonitorTracker> {
+    pub(crate) fn x11_tracker_for_x11_window(&mut self) -> Option<&X11MonitorTracker> {
         if matches!(self, Self::Uninitialized) {
             *self = X11MonitorTracker::connect(None)
                 .map_or(Self::Unavailable, |t| Self::X11(Box::new(t)));

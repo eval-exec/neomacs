@@ -486,12 +486,12 @@ pub enum WindowIconCommand {
 }
 
 /// A request about the stacking order of the native top-level windows.
-#[cfg(target_os = "macos")]
 #[derive(Debug)]
 pub enum FrameStackingRequest {
-    /// List the top-level frames, topmost first.
+    /// List the top-level frames, topmost first, or `None` when the active
+    /// platform backend does not expose global top-level Z-order (e.g. Wayland).
     Query {
-        reply: crossbeam_channel::Sender<Vec<u64>>,
+        reply: crossbeam_channel::Sender<Option<Vec<u64>>>,
     },
     /// Put `frame`'s window directly above or below `sibling`'s.
     Restack {
@@ -586,10 +586,9 @@ pub enum WindowCommand {
         reply: crossbeam_channel::Sender<Option<neomacs_display_protocol::NsAppleScriptValue>>,
     },
     /// Query or change the stacking order of top-level windows
-    /// (`ns-frame-list-z-order` / `ns-frame-restack`, GNU
-    /// `src/nsfns.m:1626-1690`).
-    #[cfg(target_os = "macos")]
-    NsFrameStacking(FrameStackingRequest),
+    /// (`frame-list-z-order` / `frame-restack`, `ns-frame-*`, `x-frame-*`,
+    /// `w32-frame-*`).
+    FrameStacking(FrameStackingRequest),
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame`'s display/screen (`(0, 0)` at top-left), matching GNU
     /// `x-mouse-absolute-pixel-position` (`src/xfns.c:7205-7228`),

@@ -241,6 +241,10 @@ ns-progress-indicator	1	1	display	macos
 ns-do-applescript	1	1	display	macos
 ns-frame-list-z-order	0	1	display	macos
 ns-frame-restack	2	3	display	macos
+neomacs-frame-list-z-order	0	1	display	always
+neomacs-frame-restack	2	3	display	always
+w32-frame-list-z-order	0	1	display	windows
+w32-frame-restack	2	3	display	windows
 x-list-fonts	1	5	display	always
 window-system	0	1	display	always
 x-server-version	0	1	display	always
