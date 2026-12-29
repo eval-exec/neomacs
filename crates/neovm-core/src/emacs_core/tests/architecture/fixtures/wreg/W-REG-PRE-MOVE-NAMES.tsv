@@ -1319,7 +1319,7 @@ w32notify-rm-watch	1	1	eval	windows
 w32notify-valid-p	1	1	eval	windows
 dbus--init-bus	1	2	system	dbus
 dbus-get-unique-name	1	1	system	dbus
-dbus-message-internal	3	-	system	dbus
+dbus-message-internal	4	-	system	dbus
 dbus--fd-open	1	1	system	dbus
 dbus--fd-close	1	1	system	dbus
 dbus--registered-fds	0	0	system	dbus

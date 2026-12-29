@@ -1520,9 +1520,14 @@ fn oracle_standard_obarray_type_and_empty_vector_rejection() {
       (obarrayp [0])
       (condition-case err (try-completion "x" []) (error err))
       (condition-case err (all-completions "" []) (error err))
-      (condition-case err (test-completion "x" []) (error err)))"##;
+      (condition-case err (test-completion "x" []) (error err))
+      (let ((obarray (obarray-make)))
+        (intern "only-custom")
+        (list (try-completion "only-c" obarray)
+              (all-completions "only-c" obarray)
+              (test-completion "only-custom" obarray))))"##;
     let expect = expect_test::expect![[
-        r#""OK (obarray obarray t nil nil t (wrong-type-argument sequencep) (wrong-type-argument arrayp) (wrong-type-argument sequencep) nil nil nil (wrong-type-argument obarrayp []) (wrong-type-argument obarrayp []) (wrong-type-argument obarrayp []))""#
+        r#""OK (obarray obarray t nil nil t (wrong-type-argument sequencep) (wrong-type-argument arrayp) (wrong-type-argument sequencep) nil nil nil (wrong-type-argument obarrayp []) (wrong-type-argument obarrayp []) (wrong-type-argument obarrayp []) (\"only-custom\" (\"only-custom\") t))""#
     ]];
     assert_oracle_parity_expect(form, expect);
 }
@@ -1535,11 +1540,13 @@ fn oracle_threading_handles_print_name_or_hex_address() {
     let form = r##"(list (prin1-to-string (make-thread (lambda () nil) "oracle-thread"))
       (prin1-to-string (make-mutex "oracle-mutex"))
       (prin1-to-string (make-condition-variable (make-mutex) "oracle-cv"))
+      (prin1-to-string (make-mutex (unibyte-string 255)))
+      (string-to-list (prin1-to-string (make-mutex (string #x110000))))
       (and (string-match-p "\\`#<thread 0x" (prin1-to-string (current-thread))) t)
       (and (string-match-p "\\`#<mutex 0x" (prin1-to-string (make-mutex))) t)
       (and (string-match-p "\\`#<condvar 0x" (prin1-to-string (make-condition-variable (make-mutex)))) t))"##;
     let expect = expect_test::expect![[
-        r##""OK (\"#<thread oracle-thread>\" \"#<mutex oracle-mutex>\" \"#<condvar oracle-cv>\" t t t)""##
+        r##""OK (\"#<thread oracle-thread>\" \"#<mutex oracle-mutex>\" \"#<condvar oracle-cv>\" \"#<mutex \\\\377>\" (35 60 109 117 116 101 120 32 1114112 62) t t t)""##
     ]];
     assert_oracle_parity_expect(form, expect);
 }
@@ -1569,8 +1576,17 @@ fn oracle_add_and_remove_variable_watcher_updates_watchers_property() {
   (add-variable-watcher 'hunt-w #'ignore)
   (let ((after-add (get 'hunt-w 'watchers)))
     (remove-variable-watcher 'hunt-w #'ignore)
-    (list after-add (get 'hunt-w 'watchers))))"#;
-    let expect = expect_test::expect![[r#""OK ((ignore) nil)""#]];
+    (defvar hunt-w-bad 0)
+    (setplist 'hunt-w-bad 5)
+    (let ((bad-err (condition-case err
+                       (add-variable-watcher 'hunt-w-bad #'ignore)
+                     (error err))))
+      (list after-add
+            (get 'hunt-w 'watchers)
+            bad-err
+            (get-variable-watchers 'hunt-w-bad)))))"#;
+    let expect =
+        expect_test::expect![[r#""OK ((ignore) nil (wrong-type-argument plistp 5) nil)""#]];
     assert_oracle_parity_expect(form, expect);
 }
 

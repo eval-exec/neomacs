@@ -11,7 +11,7 @@ use super::connection::{self, BusKey, dbus_error, dbus_error_with_arg};
 use super::types::{append_arg, is_type_keyword, object_to_arg_type};
 
 pub(super) fn message_internal(ctx: &mut Context, args: &[Value]) -> Result<Value, Flow> {
-    expect_min_args("dbus-message-internal", &args, 4)?;
+    expect_min_args("dbus-message-internal", args, 4)?;
     // GNU `Fdbus_message_internal` (`src/dbusbind.c:1373-1376`):
     // `CHECK_FIXNAT (message_type)` signals `wholenump` for non-fixnum or
     // negative values, then `XD_SIGNAL2 ("Invalid message type", message_type)`.

@@ -233,7 +233,7 @@ pub fn builtin_undo_boundary<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     args: &[Value],
 ) -> EvalResult {
-    expect_args("undo-boundary", &args, 0)?;
+    expect_args("undo-boundary", args, 0)?;
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Err(signal("error", vec![Value::string("No current buffer")]));
     };
@@ -270,8 +270,8 @@ pub fn set_last_boundary_cause_explicit<H: crate::emacs_core::edit_host::EditHos
     static UNDO_AUTO_LAST_BOUNDARY_CAUSE: WellKnown = WellKnown::UndoAutoLastBoundaryCause;
     static EXPLICIT: WellKnown = WellKnown::Explicit;
     host.set_variable(
-        Value::symbol(&UNDO_AUTO_LAST_BOUNDARY_CAUSE),
-        Value::symbol(&EXPLICIT),
+        Value::from_sym_id(UNDO_AUTO_LAST_BOUNDARY_CAUSE.id()),
+        Value::from_sym_id(EXPLICIT.id()),
     )?;
     Ok(())
 }

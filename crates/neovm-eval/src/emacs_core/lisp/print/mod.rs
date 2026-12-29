@@ -754,6 +754,7 @@ enum CallbackNumberTable {
 /// maintaining parallel traversal loops.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StandalonePrintEnv<'a> {
+    pub obarray: Option<&'a neovm_value::symbol::Obarray>,
     pub buffers: Option<&'a neovm_edit::buffer::BufferManager>,
     pub frames: Option<&'a crate::emacs_core::eval::data::window_state::FrameManager>,
     pub threads: Option<&'a crate::emacs_core::threads::ThreadManager>,
@@ -765,6 +766,7 @@ impl<'a> StandalonePrintEnv<'a> {
         buffers: Option<&'a neovm_edit::buffer::BufferManager>,
     ) -> Self {
         Self {
+            obarray: None,
             buffers,
             frames: None,
             threads: None,
@@ -773,11 +775,13 @@ impl<'a> StandalonePrintEnv<'a> {
 
     #[inline]
     pub(crate) const fn new(
+        obarray: &'a neovm_value::symbol::Obarray,
         buffers: &'a neovm_edit::buffer::BufferManager,
         frames: &'a crate::emacs_core::eval::data::window_state::FrameManager,
         threads: &'a crate::emacs_core::threads::ThreadManager,
     ) -> Self {
         Self {
+            obarray: Some(obarray),
             buffers: Some(buffers),
             frames: Some(frames),
             threads: Some(threads),
@@ -2812,10 +2816,24 @@ fn write_value_stateful_inner(
             let count = match &state.context {
                 PrinterContext::Evaluator(ctx)
                     if crate::emacs_core::builtins::symbols::is_global_obarray_proxy(
-                        ctx, &value,
+                        ctx, value,
                     ) =>
                 {
                     ctx.obarray().global_member_ids().count()
+                }
+                PrinterContext::Standalone(env)
+                    if env.obarray.is_some_and(|ob| {
+                        ob.canonical_value_by_name(
+                            neovm_value::symbol::CanonicalAccess::BOOTSTRAP,
+                            "neovm--obarray-object",
+                        )
+                        .is_some_and(|proxy| proxy.bits() == value.bits())
+                    }) =>
+                {
+                    env.obarray
+                        .expect("obarray checked above")
+                        .global_member_ids()
+                        .count()
                 }
                 _ => value
                     .as_obarray_obj()
@@ -2942,7 +2960,10 @@ fn write_value_stateful_inner(
             match value.threading_handle_print_label() {
                 Some(neovm_value::value::ThreadingHandlePrintLabel::Named(name)) => {
                     write!(out, "#<{tag} ").unwrap();
-                    out.bytes_mut().extend_from_slice(name.as_bytes());
+                    out.extend_from_slice(&princ_string_bytes(
+                        name,
+                        state.options.princ_string_output(),
+                    ));
                     out.push_str(">");
                 }
                 Some(neovm_value::value::ThreadingHandlePrintLabel::Address(addr)) => {

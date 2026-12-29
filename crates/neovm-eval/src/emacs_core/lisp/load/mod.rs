@@ -7015,6 +7015,10 @@ pub fn apply_runtime_startup_state(eval: &mut super::eval::Context) -> Result<()
         .unwrap_or_else(|| eval.edit.buffers.create_buffer("*scratch*"));
     eval.set_current_buffer_unrecorded(scratch_id)
         .map_err(map_flow)?;
+    // GNU `src/emacs.c:1700-1707`: `--batch` (`noninteractive`) clears
+    // `undo-outer-limit` to nil at runtime while preserving `(24000000)` in
+    // `(get 'undo-outer-limit 'standard-value)`.
+    eval.set_variable("undo-outer-limit", Value::NIL);
     crate::emacs_core::eval::lifecycle::seed_batch_startup_frame(eval);
     // GNU's `init_display' (src/dispnew.c:7413-7422) is the first thing after
     // the pdump is loaded that touches the initial frame's faces:
