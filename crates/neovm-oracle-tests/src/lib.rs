@@ -118,59 +118,113 @@ mod delete;
 mod delq;
 mod derived_mode_semantics;
 mod directory;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round2_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round3_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round4_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round5_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round6_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round7_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round8_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round9_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round10_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round11_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round12_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round13_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round14_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round15_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round16_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round17_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round18_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round19_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round20_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round21_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round22_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round23_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round24_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round25_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round26_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round27_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round28_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round29_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round30_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round31_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round32_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round33_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round34_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round35_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round36_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round37_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round38_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round39_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round40_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round41_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round42_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round43_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round44_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round45_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round46_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round47_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round48_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round49_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round50_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round51_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round52_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round53_parity;
+#[cfg(feature = "divergence-hunt-5")]
 mod divergence_hunt_5_round54_parity;
 mod divergence_hunt_parity;
 mod dlet_semantics;

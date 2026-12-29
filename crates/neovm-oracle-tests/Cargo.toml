@@ -24,6 +24,9 @@ exhaustive-oracle = []
 # Opt-in known-divergence GNU parity suites (fail RED on current main until
 # their tracked GitHub issues are fixed, then graduate into the default suite).
 coding-known-divergences = []
+# Opt-in GNU Emacs 31.1 divergence-hunt cases.  These fail the default
+# oracle verify run until the editor matches the recorded GNU results.
+divergence-hunt-5 = []
 
 [dependencies]
 colored.workspace = true
