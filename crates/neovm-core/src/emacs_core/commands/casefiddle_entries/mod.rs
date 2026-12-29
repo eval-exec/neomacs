@@ -11,7 +11,7 @@
 
 use crate::emacs_core::casefiddle::{
     CaseAction, capitalize_with_word_pred, case_encoding_for_current_buffer, casify_region_text,
-    changed_char_span, expect_int, expect_min_max_args, noncontiguous_case_regions,
+    changed_char_span, expect_min_max_args, noncontiguous_case_regions,
     upcase_initials_with_word_pred, upcase_word_predicate,
 };
 use crate::emacs_core::casetab_entries::case_table_override_for_current_buffer;
@@ -188,21 +188,35 @@ fn casify_word_in_state(
     action: CaseAction,
 ) -> EvalResult {
     expect_args(name, &args, 1)?;
-    let n = expect_int(&args[0])?;
-    // GNU scans words before modification preparation (casefiddle.c:661-668).
-    let honor = crate::emacs_core::syntax::parse_sexp_lookup_properties_enabled(eval);
-    let target = crate::emacs_core::syntax::forward_word_destination(eval, n, honor);
-    let (start, end) = {
-        let buf = eval.edit.buffers.current_buffer().ok_or_else(|| {
-            signal(
-                LispCondition::Error,
-                vec![Value::string("No current buffer")],
-            )
-        })?;
-        (
-            buf.point_lisp_char_pos(),
-            buf.emacs_byte_pos_to_lisp_char_pos(target),
+    let n = args[0].as_fixnum().ok_or_else(|| {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("fixnump"), args[0]],
         )
+    })?;
+    let no_buffer = || {
+        signal(
+            LispCondition::Error,
+            vec![Value::string("No current buffer")],
+        )
+    };
+    // GNU scans words before modification preparation (casefiddle.c:661-668).
+    let point = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .ok_or_else(no_buffer)?
+        .point_char_pos();
+    let scan = crate::emacs_core::syntax::scan_words(eval, point, n)?;
+    let (start, end) = {
+        let buf = eval.edit.buffers.current_buffer().ok_or_else(no_buffer)?;
+        let region = buf.accessible_char_region();
+        let end = match scan {
+            crate::emacs_core::syntax::WordScan::Reached(position) => position,
+            crate::emacs_core::syntax::WordScan::HitLimit if n <= 0 => region.start(),
+            crate::emacs_core::syntax::WordScan::HitLimit => region.end(),
+        };
+        (buf.point_lisp_char_pos(), end.to_lisp())
     };
     let region = super::position::LispRegionArgs::from_values(
         &eval.edit.buffers,

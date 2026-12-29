@@ -187,7 +187,9 @@ pub(crate) fn builtin_replace_region_contents(
         if let Some(prepared) = pending.prepare(eval)? {
             let new_extent = prepared
                 .lease(&mut eval.edit.buffers)
-                .and_then(|lease| lease.replace(&replacement))
+                .and_then(|lease| {
+                    lease.replace(&replacement, crate::buffer::ReplacementProperties::FromText)
+                })
                 .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
             crate::emacs_core::editfns::signal_after_text_change(
                 eval,

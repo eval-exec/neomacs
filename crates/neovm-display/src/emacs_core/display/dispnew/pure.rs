@@ -212,13 +212,6 @@ pub fn builtin_open_termscript(args: &[Value]) -> EvalResult {
     ))
 }
 
-/// (ding &optional ARG) -> nil
-#[doc(hidden)]
-pub fn builtin_ding(args: &[Value]) -> EvalResult {
-    expect_args_range("ding", &args, 0, 1)?;
-    Ok(Value::NIL)
-}
-
 /// Context-aware variant of `send-string-to-terminal`.
 ///
 /// Accepts live frame designators for the optional TERMINAL argument.

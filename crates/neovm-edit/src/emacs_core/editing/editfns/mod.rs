@@ -11,7 +11,7 @@
 use crate::buffer::overlay::OverlayModificationHook;
 use crate::buffer::{
     Buffer, BufferManager, CharLen, CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange,
-    LispCharPos1, ModificationPermit, TextChange, TextEditRange, TextExtent,
+    LispCharPos1, ModificationPermit, ReplacementProperties, TextChange, TextEditRange, TextExtent,
 };
 use crate::emacs_core::edit_host::EditVariableRead;
 use neovm_value::error::LispCondition;
@@ -227,13 +227,70 @@ pub fn replace_buffer_emacs_byte_range_lisp_string<H: crate::emacs_core::edit_ho
     // inherit=true), not general-purpose replace operations.
     let new_extent = prepared
         .lease(&mut host.edit_and_vars().0.buffers)
-        .and_then(|lease| lease.replace(replacement))
+        .and_then(|lease| lease.replace(replacement, ReplacementProperties::FromText))
         .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
     signal_after_text_change(
         host,
         crate::buffer::TextChange::new(prepared.range(), new_extent),
     )?;
     Ok(())
+}
+
+/// GNU `replace_range` with INHERIT, for a REPLACEMENT without properties.
+///
+/// The intervals of the old text stay in place. When the new text is longer,
+/// the characters added at its start inherit as inserted text does (GNU
+/// `offset_intervals`, `graft_intervals_into_buffer`).
+pub fn replace_buffer_emacs_byte_range_and_inherit<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+    buffer_id: crate::buffer::BufferId,
+    byte_range: EmacsByteRange,
+    replacement: &LispString,
+) -> Result<(), Flow> {
+    debug_assert!(!replacement.has_intervals());
+    let range = buffer_edit_range_for_byte_range_in_manager(
+        &host.edit_and_vars().0.buffers,
+        buffer_id,
+        byte_range,
+    )?;
+    let pending = PendingTextEdit::new(range, RemeasureRule::ReplaceRange);
+    let Some(prepared) = pending.prepare(host)? else {
+        return Ok(());
+    };
+    let deleted = || signal("error", vec![Value::string("Selecting deleted buffer")]);
+    let new_extent = prepared
+        .lease(&mut host.edit_and_vars().0.buffers)
+        .and_then(|lease| lease.replace(replacement, ReplacementProperties::KeepIntervals))
+        .ok_or_else(deleted)?;
+
+    let added = new_extent
+        .chars()
+        .get()
+        .saturating_sub(prepared.range().char_len().get());
+    if added > 0 {
+        let mode = host.symbol_mode();
+        let (edit, vars) = host.edit_and_vars();
+        let start = prepared.range().byte_start();
+        let added_end = {
+            let buf = edit.buffers.get(buffer_id).ok_or_else(deleted)?;
+            buf.char_pos_to_emacs_byte_pos_clamped(
+                prepared.range().char_start().add_len(CharLen::new(added)),
+            )
+        };
+        super::buffer::apply_inherited_text_properties(
+            vars,
+            &[],
+            &mut edit.buffers,
+            buffer_id,
+            start.get(),
+            added_end.get() - start.get(),
+            mode,
+        );
+    }
+    signal_after_text_change(
+        host,
+        crate::buffer::TextChange::new(prepared.range(), new_extent),
+    )
 }
 
 /// [`replace_buffer_emacs_byte_range_lisp_string`] for a replacement that the
@@ -277,7 +334,7 @@ pub fn replace_buffer_emacs_byte_range_lisp_string_rooted<
         })?;
         let new_extent = prepared
             .lease(&mut host.edit_and_vars().0.buffers)
-            .and_then(|lease| lease.replace(replacement))
+            .and_then(|lease| lease.replace(replacement, ReplacementProperties::FromText))
             .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
         signal_after_text_change(
             host,
@@ -2085,7 +2142,7 @@ impl ModificationLease {
                             .ok_or_else(|| {
                                 signal("error", vec![Value::string("Selecting deleted buffer")])
                             })?
-                            .replace(text)
+                            .replace(text, ReplacementProperties::FromText)
                             .ok_or_else(|| {
                                 signal("error", vec![Value::string("Selecting deleted buffer")])
                             })?;

@@ -169,9 +169,17 @@ impl<'a> PreparedBufferEdit<'a> {
 
     #[inline]
     #[doc(hidden)]
-    pub fn replace(self, text: &LispString) -> Option<TextExtent> {
-        self.buffers
-            .replace_buffer_measured_region_lisp_string_raw(self.buffer, self.range, text)
+    pub fn replace(
+        self,
+        text: &LispString,
+        properties: ReplacementProperties,
+    ) -> Option<TextExtent> {
+        self.buffers.replace_buffer_measured_region_lisp_string_raw(
+            self.buffer,
+            self.range,
+            text,
+            properties,
+        )
     }
 
     /// Replace the leased range with its own existing bytes (zero-copy identity
@@ -544,7 +552,9 @@ impl Buffer {
                 text_properties,
                 replacement.byte_start(),
             );
-        } else if !plan.new_extent().chars().is_empty() {
+        } else if plan.properties == ReplacementProperties::FromText
+            && !plan.new_extent().chars().is_empty()
+        {
             self.text.text_props_set_properties_in_emacs_byte_range(
                 EmacsByteRange::from_start_len(
                     replacement.byte_start(),
@@ -1841,10 +1851,23 @@ impl InsertTextPlan {
     }
 }
 
+/// Where a replacement gets its text properties, GNU `replace_range`'s INHERIT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum ReplacementProperties {
+    /// Only the properties that the new text carries.
+    FromText,
+    /// The intervals of the old text stay and are resized at its start (GNU
+    /// `offset_intervals`). Text beyond the old length has no properties until
+    /// the caller applies the sticky ones.
+    KeepIntervals,
+}
+
 #[derive(Clone, Debug)]
 pub(in crate::buffer) struct ReplaceTextPlan {
     bytes: Vec<u8>,
     text_properties: TextPropertyTable,
+    properties: ReplacementProperties,
     replacement: TextReplacement,
 }
 
@@ -1853,6 +1876,7 @@ impl ReplaceTextPlan {
         old_range: TextEditRange,
         text: &LispString,
         multibyte: bool,
+        properties: ReplacementProperties,
     ) -> Self {
         // `convert_lisp_string_for_buffer_mode` clones when it has nothing to
         // convert, so asking it unconditionally copies the payload twice: once
@@ -1873,6 +1897,7 @@ impl ReplaceTextPlan {
         Self {
             bytes,
             text_properties,
+            properties,
             replacement: TextReplacement::new(old_range, new_extent),
         }
     }

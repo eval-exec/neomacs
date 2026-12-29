@@ -943,7 +943,10 @@ fn physical_edit_lease_consumes_typed_multibyte_mutations() {
             crate::buffer::CharRange::new(CharPos0::new(1), CharPos0::new(2)),
         )
         .expect("live replace lease")
-        .replace(&LispString::from_utf8("λq"))
+        .replace(
+            &LispString::from_utf8("λq"),
+            ReplacementProperties::FromText,
+        )
         .expect("replaced €");
     assert_eq!(
         extent,
@@ -987,7 +990,10 @@ fn physical_edit_lease_empty_operations_preserve_legacy_results() {
         buffers
             .prepare_buffer_edit(id, empty)
             .expect("empty lease")
-            .replace(&LispString::from_unibyte(Vec::new())),
+            .replace(
+                &LispString::from_unibyte(Vec::new()),
+                ReplacementProperties::FromText
+            ),
         Some(TextExtent::ZERO)
     );
     assert_eq!(buffers.delete_buffer_char_range(id, empty), Some(()));
