@@ -4626,6 +4626,25 @@ impl GuiFrameWindowManager {
         FocusWindowOutcome::Applied { transition: None }
     }
 
+    /// [`Self::focus`], with a warning for a frame that has no window.
+    pub(crate) fn focus_or_warn(
+        &mut self,
+        target: crate::thread_comm::WindowFocusTarget,
+        activation: crate::thread_comm::WindowFocusActivation,
+    ) -> Option<IntraWindowFocusTransition> {
+        match self.focus(target, activation) {
+            FocusWindowOutcome::Applied { transition } => transition,
+            FocusWindowOutcome::Unknown => {
+                tracing::warn!(
+                    "FocusWindow requested for unknown frame_id=0x{:x} (root=0x{:x})",
+                    target.frame_id(),
+                    target.root_frame_id()
+                );
+                None
+            }
+        }
+    }
+
     fn owner_key_for_presented_child(&self, child_frame_id: u64) -> Option<FrameKey> {
         self.windows.iter().find_map(|(key, window)| {
             window

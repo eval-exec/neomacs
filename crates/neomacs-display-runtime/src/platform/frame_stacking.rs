@@ -12,12 +12,12 @@
 //!   two-step `SetWindowPos`.
 
 use super::{
-    PlatformWindowBackend, RestackOutcome, RestackPlacement, StackingOrderQueryResult,
+    PlatformWindowBackend, RestackOutcome, RestackPlacement, StackEnd, StackingOrderQueryResult,
     backend_for_window,
 };
-use crate::render_thread::frame_windows::GuiFrameWindowManager;
+use crate::render_thread::frame_windows::{GuiFrameWindowManager, IntraWindowFocusTransition};
 use crate::render_thread::lifecycle::PlatformMonitorTracker;
-use crate::thread_comm::FrameStackingRequest;
+use crate::thread_comm::{FrameStackingRequest, WindowFocusActivation, WindowFocusTarget};
 
 /// Requests that wait for the windows created by earlier commands.
 ///
@@ -26,36 +26,83 @@ use crate::thread_comm::FrameStackingRequest;
 /// `make-frame` has to run behind it. It has to run before `process_destroys`,
 /// because a later `delete-frame` may remove the sibling of a restack.
 #[derive(Default)]
-pub(crate) struct FrameStackingQueue(Vec<FrameStackingRequest>);
+pub(crate) struct FrameStackingQueue(Vec<QueuedRequest>);
+
+enum QueuedRequest {
+    Stacking(FrameStackingRequest),
+    /// A focus request that Lisp sent after a queued raise. Both choose the key
+    /// window, so the later one has to run last.
+    Focus {
+        target: WindowFocusTarget,
+        activation: WindowFocusActivation,
+    },
+}
 
 impl FrameStackingQueue {
     pub(crate) fn push(&mut self, request: FrameStackingRequest) {
-        self.0.push(request);
+        self.0.push(QueuedRequest::Stacking(request));
     }
 
-    /// True if any queued restack targets `frame_id` as either the moved frame
-    /// or its sibling.
+    /// Queue a focus request behind the raises Lisp sent before it. False if
+    /// there is none, and the caller focuses the frame itself.
+    #[must_use]
+    pub(crate) fn defer_focus(
+        &mut self,
+        target: WindowFocusTarget,
+        activation: WindowFocusActivation,
+    ) -> bool {
+        let follows_raise = self.0.iter().any(|request| {
+            matches!(
+                request,
+                QueuedRequest::Stacking(FrameStackingRequest::Raise { .. })
+            )
+        });
+        if follows_raise {
+            self.0.push(QueuedRequest::Focus { target, activation });
+        }
+        follows_raise
+    }
+
+    /// True if any queued request names `frame_id`, as the sibling of a restack
+    /// too.
     pub(crate) fn references_frame(&self, frame_id: u64) -> bool {
         self.0.iter().any(|request| match request {
-            FrameStackingRequest::Query { .. } => false,
-            FrameStackingRequest::Restack { frame, sibling, .. } => {
+            QueuedRequest::Stacking(FrameStackingRequest::Query { .. }) => false,
+            QueuedRequest::Stacking(FrameStackingRequest::Restack { frame, sibling, .. }) => {
                 frame.raw_id() == frame_id || sibling.raw_id() == frame_id
+            }
+            QueuedRequest::Stacking(
+                FrameStackingRequest::Raise { frame, .. } | FrameStackingRequest::Lower { frame },
+            ) => frame.raw_id() == frame_id,
+            QueuedRequest::Focus { target, .. } => {
+                target.frame_id() == frame_id || target.root_frame_id() == frame_id
             }
         })
     }
 
+    /// Run the queued requests. Returns the keyboard focus changes between
+    /// frames of one native window, which AppKit does not report.
+    #[must_use]
     pub(crate) fn drain(
         &mut self,
-        windows: &GuiFrameWindowManager,
+        windows: &mut GuiFrameWindowManager,
         monitor_tracker: &mut PlatformMonitorTracker,
-    ) {
+    ) -> Vec<IntraWindowFocusTransition> {
+        let mut transitions = Vec::new();
         if self.0.is_empty() {
-            return;
+            return transitions;
         }
         #[cfg(not(target_os = "linux"))]
         let _ = monitor_tracker;
         let backend = active_stacking_backend(windows);
         for request in self.0.drain(..) {
+            let request = match request {
+                QueuedRequest::Stacking(request) => request,
+                QueuedRequest::Focus { target, activation } => {
+                    transitions.extend(windows.focus_or_warn(target, activation));
+                    continue;
+                }
+            };
             match request {
                 FrameStackingRequest::Query { reply } => {
                     let result = query_stacking_order(backend, windows, monitor_tracker);
@@ -83,9 +130,48 @@ impl FrameStackingQueue {
                         );
                     }
                 }
+                FrameStackingRequest::Raise { frame, focus } => {
+                    let end = StackEnd::Front { focus };
+                    move_window_to_end(backend, windows, frame.raw_id(), end);
+                    // The window may be key already, with the keyboard in one
+                    // of its child frames.
+                    if focus && backend == PlatformWindowBackend::MacOsAppKit {
+                        transitions.extend(windows.focus_or_warn(
+                            WindowFocusTarget::TopLevel { frame },
+                            WindowFocusActivation::LogicalOnly,
+                        ));
+                    }
+                }
+                FrameStackingRequest::Lower { frame } => {
+                    move_window_to_end(backend, windows, frame.raw_id(), StackEnd::Back);
+                }
             }
         }
+        transitions
     }
+}
+
+/// `raise-frame` and `lower-frame` for a top-level window. Only AppKit is
+/// implemented. The other backends leave the window where it is.
+fn move_window_to_end(
+    backend: PlatformWindowBackend,
+    windows: &GuiFrameWindowManager,
+    frame: u64,
+    end: StackEnd,
+) {
+    #[cfg(target_os = "macos")]
+    if backend == PlatformWindowBackend::MacOsAppKit
+        && super::macos::frame_stacking::move_to_end(windows, frame, end)
+            == RestackOutcome::MissingWindow
+    {
+        tracing::warn!(
+            frame,
+            ?end,
+            "cannot raise or lower a frame without a live native window"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (backend, windows, frame, end);
 }
 
 fn active_stacking_backend(windows: &GuiFrameWindowManager) -> PlatformWindowBackend {

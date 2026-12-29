@@ -704,8 +704,12 @@ impl RenderApp {
                 let _ = self.frame_coordinator.set_focused(id, created.os_focused);
             }
         }
-        self.frame_stacking
-            .drain(&self.frame_windows, &mut self.monitor_tracker);
+        for transition in self
+            .frame_stacking
+            .drain(&mut self.frame_windows, &mut self.monitor_tracker)
+        {
+            self.apply_intra_window_focus_transition(transition);
+        }
         let destroyed = self.frame_windows.process_destroys();
         for frame_id in &destroyed {
             crate::thread_comm::remove_native_window_ids(&self.comms.native_window_ids, *frame_id);

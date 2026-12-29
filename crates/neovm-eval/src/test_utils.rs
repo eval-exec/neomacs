@@ -1208,6 +1208,7 @@ mod unit_runtime {
         compositor_scrolling_enabled: s::display_service_compositor_scrolling_enabled,
         permits_compositor_pixel_scroll: s::display_service_permits_compositor_pixel_scroll,
         redisplay_buffer_layout_inputs: s::display_service_redisplay_buffer_layout_inputs,
+        raise_frame: s::display_service_raise_frame,
     };
 
     static FILE_NOTIFY: FileNotifyHostQueries = FileNotifyHostQueries {

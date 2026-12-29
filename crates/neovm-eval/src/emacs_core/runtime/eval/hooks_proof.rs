@@ -126,7 +126,8 @@ pub struct FrontendServiceHooks {
         fn(&mut Context, &keyboard::FrontendWebViewEvent) -> Result<bool, Flow>,
 }
 
-/// Display scheduling queries, per redisplay / command boundary.
+/// Display scheduling queries, per redisplay / command boundary, and the
+/// display half of `raise-frame`.
 #[derive(Clone, Copy)]
 #[doc(hidden)]
 pub struct DisplayServiceHooks {
@@ -142,6 +143,8 @@ pub struct DisplayServiceHooks {
         neovm_edit::buffer::BufferId,
     )
         -> Option<data::layout_input::BufferLayoutInputState>,
+    #[doc(hidden)]
+    pub raise_frame: fn(&mut Context, neovm_value::display_vocab::FrameId) -> Result<(), Flow>,
 }
 
 /// System file-layer queries the file-notify backends need (one call per
@@ -448,6 +451,13 @@ pub(crate) mod display {
         buffer: neovm_edit::buffer::BufferId,
     ) -> Option<data::layout_input::BufferLayoutInputState> {
         (installed().display.redisplay_buffer_layout_inputs)(ctx, buffer)
+    }
+
+    pub(crate) fn raise_frame(
+        ctx: &mut Context,
+        frame: neovm_value::display_vocab::FrameId,
+    ) -> Result<(), Flow> {
+        (installed().display.raise_frame)(ctx, frame)
     }
 }
 

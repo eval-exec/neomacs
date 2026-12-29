@@ -972,6 +972,10 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::display_service.redisplay_buffer_layout_inputs (no unit path: redisplay/command-loop signature only)");
             }
 
+            pub(crate) fn display_service_raise_frame(ctx: &mut Context, frame: neovm_value::display_vocab::FrameId) -> Result<(), Flow> {
+                absent_layer_panic("ABSENT-LAYER display::display_service.raise_frame");
+            }
+
             pub(crate) fn file_notify_expand_file_name(ctx: &mut Context, args: &[Value]) -> EvalResult {
                 absent_layer_panic("ABSENT-LAYER system::file_notify.expand_file_name");
             }

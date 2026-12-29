@@ -71,6 +71,17 @@ impl RestackPlacement {
     }
 }
 
+/// Where `raise-frame` and `lower-frame` put a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) enum StackEnd {
+    /// `focus` also makes the window the key window.
+    Front {
+        focus: bool,
+    },
+    Back,
+}
+
 /// Outcome of querying native top-level frame Z-order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StackingOrderQueryResult {

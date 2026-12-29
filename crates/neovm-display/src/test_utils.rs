@@ -1716,6 +1716,7 @@ mod unit_runtime {
         compositor_scrolling_enabled: display_compositor_scrolling_enabled,
         permits_compositor_pixel_scroll: display_permits_compositor_pixel_scroll,
         redisplay_buffer_layout_inputs: display_redisplay_buffer_layout_inputs,
+        raise_frame: crate::emacs_core::window_cmds::raise_frame,
     };
 
     static FILE_NOTIFY: FileNotifyHostQueries = FileNotifyHostQueries {

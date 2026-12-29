@@ -180,6 +180,7 @@ this classification describes slot reachability, not table removal.
 | display::display_service.compositor_scrolling_enabled | panic | hooks_proof.rs:388 | command-loop redisplay_signature compositor policy (command_loop.rs:1231) | a |
 | display::display_service.permits_compositor_pixel_scroll | panic | hooks_proof.rs:395 | command-loop redisplay_signature compositor policy (command_loop.rs:1239) | a |
 | display::display_service.redisplay_buffer_layout_inputs | panic | hooks_proof.rs:402 | redisplay and command-loop redisplay signature (redisplay_hooks.rs:1066, command_loop.rs:1266) | a |
+| display::display_service.raise_frame | panic | hooks_proof.rs | `raise-frame` with a live frame (symbols.rs); display-owned visibility and stacking | b |
 
 ## core:: (38 markers)
 

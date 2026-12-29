@@ -723,6 +723,18 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+
+    /// Move FRAME's window in front of the others and, with FOCUS, give it
+    /// the keyboard.
+    fn raise_frame(&mut self, _frame: FrameId, _focus: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Move FRAME's window behind the others.
+    fn lower_frame(&mut self, _frame: FrameId) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
     /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).

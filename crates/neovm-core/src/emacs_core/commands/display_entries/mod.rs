@@ -498,13 +498,12 @@ pub(crate) fn builtin_lower_frame(
     args: &[Value],
 ) -> EvalResult {
     expect_args_range("lower-frame", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        // GNU's `Flower_frame' decodes with `decode_live_frame'
-        // (`src/frame.c'), which is `CHECK_LIVE_FRAME' -- a DELETED frame is
-        // rejected, not merely a non-frame.  The tag-only check that used to be
-        // here returned nil for a deleted frame.
-        expect_live_frame_or_nil(eval, frame)?;
-    }
+    // GNU's `Flower_frame' decodes with `decode_live_frame' (`src/frame.c'),
+    // which is `CHECK_LIVE_FRAME' -- a DELETED frame is rejected, not merely a
+    // non-frame.
+    let frame =
+        crate::emacs_core::window_cmds::resolve_frame_id(eval, args.first(), FrameDomain::Live)?;
+    crate::emacs_core::window_cmds::lower_frame(eval, frame)?;
     Ok(Value::NIL)
 }
 

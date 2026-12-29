@@ -1363,7 +1363,7 @@ pub fn resolve_any_frame_id_in_state(
 ///
 /// When ARG is nil/omitted, GNU Emacs resolves against the selected frame.
 /// In batch compatibility mode we bootstrap that frame on demand.
-pub(crate) fn resolve_frame_id(
+pub fn resolve_frame_id(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     arg: Option<&Value>,
     predicate: FrameDomain,
@@ -2778,6 +2778,83 @@ pub(crate) fn gui_frame_restack(
         ));
     }
     gui_frame_restack_live(eval, frame, sibling, above, mismatched_parent)
+}
+
+/// `raise-frame` for a live frame (GNU `src/frame.c:3667-3683`).
+pub fn raise_frame(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+) -> Result<(), Flow> {
+    crate::emacs_core::frame::set_frame_visibility(
+        eval,
+        frame,
+        crate::window::FrameVisibility::Visible,
+    )?;
+    raise_or_lower_frame(eval, frame, true)
+}
+
+/// `lower-frame` for a live frame (GNU `src/frame.c:3686-3699`).
+pub fn lower_frame(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+) -> Result<(), Flow> {
+    raise_or_lower_frame(eval, frame, false)
+}
+
+/// GNU's `frame_raise_lower_hook`. A child frame moves among its siblings on
+/// every kind of terminal (`tty_raise_lower_frame`, `src/dispnew.c:3469`), and
+/// a top-level frame moves only if it has a window.
+fn raise_or_lower_frame(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    id: FrameId,
+    raise: bool,
+) -> Result<(), Flow> {
+    use crate::window::DisplayFrameManagerExt;
+    let Some(frame) = eval.frame_manager().get(id) else {
+        return Ok(());
+    };
+    let has_window = frame.effective_window_system().is_some();
+    let accepts_focus = !frame.no_accept_focus;
+    if let Some(parent) = eval.frame_manager().frame_parent_id(id) {
+        let frames = eval.frame_manager_mut();
+        // `tty_raise_lower_frame` gives a lowered frame the same z-order as
+        // the lowest sibling. A window goes below that sibling.
+        let lowest = (has_window && !raise)
+            .then(|| frames.direct_children_top_to_bottom(parent).last().copied())
+            .flatten();
+        match lowest {
+            Some(lowest) => frames.restack_child_frame(id, lowest, false),
+            None => frames.raise_or_lower_child_frame(id, raise),
+        }
+        eval.invalidate_redisplay();
+        // GNU makes the raised child the key window (`ns_raise_frame`). Here
+        // the child is drawn in its root's window, so only the keyboard target
+        // inside that window changes.
+        #[cfg(target_os = "macos")]
+        if raise
+            && has_window
+            && accepts_focus
+            && let Some(root) = eval.frame_manager().root_frame_id(id)
+        {
+            use neovm_eval::emacs_core::eval::frame_host;
+            eval.frame_host(frame_host::FrameHostRequest::Focus {
+                target: frame_host::FrameFocusTarget::Child {
+                    root_frame: root.0,
+                    child_frame: id.0,
+                },
+                activation: frame_host::FrameFocusActivation::LogicalOnly,
+            })?;
+        }
+        return Ok(());
+    }
+    if !has_window {
+        return Ok(());
+    }
+    if raise {
+        eval.platform_raise_frame(id, accepts_focus)
+    } else {
+        eval.platform_lower_frame(id)
+    }
 }
 
 /// `(neomacs-frame-list-z-order &optional DISPLAY)` — unified Neomacs `'neo`

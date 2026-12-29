@@ -37,6 +37,8 @@ struct PlatformState {
     ns_scripts: RefCell<Vec<String>>,
     frame_restacks: RefCell<Vec<(u64, u64, bool)>>,
     frame_restack_error: RefCell<Option<String>>,
+    /// `raise-frame` and `lower-frame` requests, in order.
+    frame_moves: RefCell<Vec<String>>,
     /// Top-level frames, topmost first (`None` models Wayland / unsupported).
     frame_stacking: RefCell<Result<Option<Vec<neovm_value::display_vocab::FrameId>>, String>>,
 }
@@ -65,6 +67,7 @@ impl PlatformState {
             ns_scripts: RefCell::new(Vec::new()),
             frame_restacks: RefCell::new(Vec::new()),
             frame_restack_error: RefCell::new(None),
+            frame_moves: RefCell::new(Vec::new()),
             frame_stacking: RefCell::new(Ok(Some(Vec::new()))),
         }
     }
@@ -184,6 +187,20 @@ impl DisplayHost for PlatformRecordingHost {
             .frame_restacks
             .borrow_mut()
             .push((frame.0, sibling.0, above));
+        Ok(())
+    }
+    fn raise_frame(
+        &mut self,
+        frame: neovm_value::display_vocab::FrameId,
+        focus: bool,
+    ) -> Result<(), String> {
+        let request = format!("raise {} focus={focus}", frame.0);
+        self.state.frame_moves.borrow_mut().push(request);
+        Ok(())
+    }
+    fn lower_frame(&mut self, frame: neovm_value::display_vocab::FrameId) -> Result<(), String> {
+        let request = format!("lower {}", frame.0);
+        self.state.frame_moves.borrow_mut().push(request);
         Ok(())
     }
 }
@@ -912,4 +929,94 @@ fn x_frame_stacking_routes_live_gui_frames_through_platform_host() {
         *state.frame_restacks.borrow(),
         vec![(root.0, other.0, true)]
     );
+}
+
+/// GNU `Fraise_frame` and `Flower_frame` (`src/frame.c:3667-3699`).
+#[test]
+fn raise_and_lower_frame_reach_the_window_or_reorder_children() {
+    let (mut ev, state) = hosted();
+    let buffer = ev.edit.buffers.current_buffer_id().expect("current buffer");
+    let root = ev.frame_manager().selected_frame().expect("selected").id;
+    let mut add = |name: &str, parent: Option<crate::window::FrameId>, no_focus: bool| {
+        let frames = ev.frame_manager_mut();
+        let id = frames.create_frame(name, 200, 100, buffer);
+        let frame = frames.get_mut(id).unwrap();
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.no_accept_focus = no_focus;
+        if let Some(parent) = parent {
+            frame.parent_frame = Value::make_frame(parent.0);
+        }
+        id
+    };
+    let quiet = add("quiet", None, true);
+    let one = add("one", Some(root), true);
+    let two = add("two", Some(root), true);
+    let tty = add("tty", None, false);
+    ev.frame_manager_mut()
+        .get_mut(tty)
+        .unwrap()
+        .set_window_system(None);
+    for (name, frame) in [("quiet", quiet), ("one", one), ("two", two), ("tty", tty)] {
+        ev.set_variable(name, Value::make_frame(frame.0));
+    }
+    let top_child = |ev: &Context| {
+        use crate::window::DisplayFrameManagerExt;
+        ev.frame_manager().frame_tree_top_to_bottom(root)[0]
+    };
+
+    // `lower-frame` is registered in neovm-core, which these tests do not have.
+    let lower = |ev: &mut Context, frame| {
+        crate::emacs_core::window_cmds::lower_frame(ev, frame).expect("lower");
+    };
+    assert_eq!(eval_printed(&mut ev, "(raise-frame)"), "nil");
+    lower(&mut ev, root);
+    assert_eq!(eval_printed(&mut ev, "(raise-frame quiet)"), "nil");
+    assert_eq!(
+        *state.frame_moves.borrow(),
+        [
+            format!("raise {} focus=true", root.0),
+            format!("lower {}", root.0),
+            format!("raise {} focus=false", quiet.0),
+        ]
+    );
+    state.frame_moves.borrow_mut().clear();
+
+    // Child frames and frames without a window do not move a native window.
+    assert_eq!(eval_printed(&mut ev, "(raise-frame one)"), "nil");
+    assert_eq!(top_child(&ev), one);
+    assert_eq!(eval_printed(&mut ev, "(raise-frame two)"), "nil");
+    assert_eq!(top_child(&ev), two);
+    lower(&mut ev, two);
+    assert_eq!(top_child(&ev), one);
+    assert_eq!(eval_printed(&mut ev, "(raise-frame tty)"), "nil");
+    lower(&mut ev, tty);
+    assert!(state.frame_moves.borrow().is_empty());
+
+    // Raising shows a hidden frame. Lowering does not.
+    let hidden = neovm_value::display_vocab::FrameVisibility::Invisible;
+    ev.frame_manager_mut().get_mut(quiet).unwrap().visibility = hidden;
+    lower(&mut ev, quiet);
+    assert_eq!(ev.frame_manager().get(quiet).unwrap().visibility, hidden);
+    assert_eq!(eval_printed(&mut ev, "(raise-frame quiet)"), "nil");
+    let shown = ev.frame_manager().get(quiet).unwrap().visibility;
+    assert!(shown.is_visible());
+
+    // On macOS, showing a window raises it (`ns_make_frame_visible`).
+    #[cfg(target_os = "macos")]
+    for (parameters, focus) in [("nil", true), ("((no-focus-on-map . t))", false)] {
+        eval_printed(
+            &mut ev,
+            &format!("(modify-frame-parameters nil '{parameters})"),
+        );
+        ev.frame_manager_mut().get_mut(root).unwrap().visibility = hidden;
+        state.frame_moves.borrow_mut().clear();
+        eval_printed(&mut ev, "(make-frame-visible)");
+        assert_eq!(
+            *state.frame_moves.borrow(),
+            [format!("raise {} focus={focus}", root.0)]
+        );
+    }
+
+    let on_worker_result = eval_printed(&mut ev, &on_worker("(raise-frame quiet)"));
+    assert_eq!(on_worker_result, "nil");
 }

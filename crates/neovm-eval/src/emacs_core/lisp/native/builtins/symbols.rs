@@ -2649,20 +2649,25 @@ pub fn builtin_raise_frame(
     args: &[Value],
 ) -> EvalResult {
     expect_args_range("raise-frame", &args, 0, 1)?;
-    if let Some(frame) = args.first()
-        && !frame.is_nil()
-    {
-        let is_live = frame.as_frame_id().is_some_and(|id| {
-            eval.frames
-                .get(neovm_value::display_vocab::FrameId(id))
-                .is_some()
-        });
-        if !is_live {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("frame-live-p"), *frame],
-            ));
+    let frame = match args.first() {
+        Some(frame) if !frame.is_nil() => {
+            let live = frame
+                .as_frame_id()
+                .map(neovm_value::display_vocab::FrameId)
+                .filter(|id| eval.frames.get(*id).is_some());
+            let Some(live) = live else {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("frame-live-p"), *frame],
+                ));
+            };
+            Some(live)
         }
+        _ => eval.frames.selected_frame().map(|frame| frame.id),
+    };
+    // A batch evaluator can have no frame record at all.
+    if let Some(frame) = frame {
+        crate::emacs_core::eval::hooks_proof::display::raise_frame(eval, frame)?;
     }
     Ok(Value::NIL)
 }
