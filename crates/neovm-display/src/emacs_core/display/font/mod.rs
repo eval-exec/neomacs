@@ -4047,6 +4047,13 @@ fn font_spec_resolve_request(
     });
     let otf = font_vector_get_flexible(&elems, "otf")
         .and_then(|value| super::fontset::parse_stored_otf_spec(&value));
+    let script = font_vector_get_flexible(&elems, "script").and_then(|value| {
+        let table = eval.variables().value_in_buffer(
+            eval.edit.buffers.current_buffer(),
+            intern("script-representative-chars"),
+        );
+        super::fontset::parse_stored_font_script(&value, table.as_ref())
+    });
 
     Ok(neovm_eval::emacs_core::eval::FontSpecResolveRequest {
         selection: neovm_eval::emacs_core::eval::FontSpecSelection::Enumerate,
@@ -4059,6 +4066,7 @@ fn font_spec_resolve_request(
         slant,
         width,
         otf,
+        script,
     })
 }
 

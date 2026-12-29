@@ -3159,6 +3159,10 @@ pub struct FontSpecResolveRequest {
     /// GNU `:otf` requirement. Font matching rejects a font whose
     /// GSUB/GPOS capability does not satisfy it (`src/font.c:2521-2533`).
     pub otf: Option<crate::emacs_core::eval::data::fontset_state::StoredOtfSpec>,
+    /// GNU `:script` requirement with its `script-representative-chars` entry
+    /// captured when the listing query is constructed (`src/ftfont.c:785-799`,
+    /// `src/macfont.m:2058-2096`, `src/w32font.c`).
+    pub script: Option<crate::emacs_core::eval::data::fontset_state::StoredFontScript>,
 }
 
 /// Listing constraints which must not alter the driver's single-font match

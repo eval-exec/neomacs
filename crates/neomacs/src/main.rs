@@ -1385,6 +1385,9 @@ fn font_entity_query(
     if let Some(otf) = request.otf.as_ref() {
         query = query.with_otf(otf.clone());
     }
+    if let Some(script) = request.script.as_ref() {
+        query = query.with_script(script.clone());
+    }
     query
 }
 

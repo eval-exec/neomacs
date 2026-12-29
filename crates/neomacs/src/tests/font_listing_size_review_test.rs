@@ -51,6 +51,7 @@ fn font_query_preserves_explicit_empty_family_as_a_restriction() {
         slant: None,
         width: None,
         otf: None,
+        script: None,
     };
     let omitted = font_listing_entity_query(&request);
     assert!(omitted.is_some());

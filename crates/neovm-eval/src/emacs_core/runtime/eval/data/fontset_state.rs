@@ -70,14 +70,14 @@ pub struct StoredFontMatchProps {
 
 /// A `:script` symbol and the characters an ASCII font must cover for the
 /// spec to match it (`src/font.c:2485-2518`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct StoredFontScript {
     pub name: SymId,
     pub representative: ScriptRepresentativeChars,
 }
 
 /// `(assq SCRIPT script-representative-chars)`, as `font_match_p` reads it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ScriptRepresentativeChars {
     /// No entry, or an entry whose cdr is neither a list nor a vector: no
     /// constraint.

@@ -463,6 +463,7 @@ pub struct FontSpecRequestWire {
     slant: Option<u16>,
     width: Option<u16>,
     otf: Option<super::data::fontset_state::StoredOtfSpec>,
+    script: Option<super::data::fontset_state::StoredFontScript>,
 }
 
 impl FontSpecRequestWire {
@@ -482,6 +483,7 @@ impl FontSpecRequestWire {
             slant: request.slant.map(|slant| slant.gnu_numeric()),
             width: request.width.map(|width| width.gnu_numeric()),
             otf: request.otf.clone(),
+            script: request.script.clone(),
         }
     }
 
@@ -514,6 +516,7 @@ impl FontSpecRequestWire {
                 None => None,
             },
             otf: self.otf,
+            script: self.script,
         })
     }
 }
