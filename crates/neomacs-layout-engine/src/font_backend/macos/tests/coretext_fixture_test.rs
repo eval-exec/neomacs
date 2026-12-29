@@ -787,6 +787,7 @@ fn coretext_orders_all_and_fallback_candidates_with_gnu_preferred_family() {
             '\u{0928}',
             "Kohinoor Devanagari",
         ),
+        ("burmese", vec![(0x1000, 0x1000)], '\u{1019}', "Myanmar MN"),
     ] {
         let all_query = FontCandidateQuery {
             scope: FontCandidateScope::All,

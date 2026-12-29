@@ -23,7 +23,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
                (p beg)
                (comps nil))
           (goto-char beg)
-          (redisplay t)
+          (unless (and (pos-visible-in-window-p beg)
+                       (pos-visible-in-window-p (max beg (1- end))))
+            (recenter 2)
+            (redisplay t))
           (while (< p end)
             (let ((c (find-composition p nil nil t)))
               (if c
