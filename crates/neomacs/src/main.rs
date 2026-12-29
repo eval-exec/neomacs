@@ -2655,6 +2655,25 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     #[cfg(target_os = "macos")]
+    fn ns_run_applescript(
+        &mut self,
+        source: &str,
+    ) -> Result<neomacs_display_protocol::NsAppleScriptValue, String> {
+        let (reply, result) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsRunAppleScript {
+                source: source.to_owned(),
+                reply,
+            }),
+            "failed to run AppleScript",
+        )?;
+        result
+            .recv()
+            .map_err(|err| format!("failed to receive the AppleScript result: {err}"))?
+            .ok_or_else(|| neomacs_display_protocol::NS_APPLESCRIPT_ERROR.to_owned())
+    }
+
+    #[cfg(target_os = "macos")]
     fn ns_app_kit_version(&self) -> Option<i64> {
         Some(self.resources.ns_app_kit_version())
     }

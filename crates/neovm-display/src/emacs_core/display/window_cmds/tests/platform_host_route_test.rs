@@ -33,6 +33,8 @@ struct PlatformState {
     ns_panels: RefCell<Vec<neomacs_display_protocol::NsPanelKind>>,
     #[cfg(target_os = "macos")]
     ns_dock: RefCell<Vec<neomacs_display_protocol::NsDockRequest>>,
+    #[cfg(target_os = "macos")]
+    ns_scripts: RefCell<Vec<String>>,
 }
 
 impl PlatformState {
@@ -55,6 +57,8 @@ impl PlatformState {
             ns_panels: RefCell::new(Vec::new()),
             #[cfg(target_os = "macos")]
             ns_dock: RefCell::new(Vec::new()),
+            #[cfg(target_os = "macos")]
+            ns_scripts: RefCell::new(Vec::new()),
         }
     }
 }
@@ -139,6 +143,21 @@ impl DisplayHost for PlatformRecordingHost {
     #[cfg(target_os = "macos")]
     fn ns_dock(&mut self, request: neomacs_display_protocol::NsDockRequest) {
         self.state.ns_dock.borrow_mut().push(request);
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_run_applescript(
+        &mut self,
+        source: &str,
+    ) -> Result<neomacs_display_protocol::NsAppleScriptValue, String> {
+        use neomacs_display_protocol::NsAppleScriptValue;
+        self.state.ns_scripts.borrow_mut().push(source.to_owned());
+        match source {
+            "nothing" => Ok(NsAppleScriptValue::Nothing),
+            "text" => Ok(NsAppleScriptValue::Text("caf\u{e9}".to_owned())),
+            "number" => Ok(NsAppleScriptValue::Number(-3)),
+            "other" => Ok(NsAppleScriptValue::Other),
+            _ => Err(neomacs_display_protocol::NS_APPLESCRIPT_ERROR.to_owned()),
+        }
     }
 }
 
@@ -516,4 +535,33 @@ fn a_workers_dock_calls_reach_the_host_like_main() {
     let on_worker_result = eval_printed(&mut worker_ev, &on_worker(NS_DOCK_FORM));
     assert_eq!(on_worker_result, on_main);
     assert_eq!(*worker_state.ns_dock.borrow(), expected_dock);
+}
+
+#[cfg(target_os = "macos")]
+const NS_APPLESCRIPT_FORM: &str = r#"(list
+  (mapcar #'ns-do-applescript '("nothing" "text" "number" "other"))
+  (condition-case e (ns-do-applescript "broken") (error (car (cdr e)))))"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_applescript_calls_reach_the_host_like_main() {
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, NS_APPLESCRIPT_FORM);
+    drop(main_ev);
+    assert_eq!(
+        on_main,
+        "((nil \"caf\u{e9}\" -3 t) \"AppleScript error 1\")"
+    );
+    assert_eq!(
+        *main_state.ns_scripts.borrow(),
+        ["nothing", "text", "number", "other", "broken"]
+    );
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(NS_APPLESCRIPT_FORM));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(
+        *worker_state.ns_scripts.borrow(),
+        *main_state.ns_scripts.borrow()
+    );
 }

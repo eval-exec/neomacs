@@ -1264,6 +1264,16 @@ const SPEC_X_OPEN_CONNECTION_NS_PROGRESS_INDICATOR: SubrSpec =
         ),
         FixedMin1::One,
     ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_DO_APPLESCRIPT: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
+        "ns-do-applescript",
+        |ctx, fixed_arg_0| crate::emacs_core::display::builtin_ns_do_applescript(
+            ctx,
+            &[fixed_arg_0]
+        ),
+        FixedMin1::One,
+    ));
 const SPEC_X_OPEN_CONNECTION_04: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed5(
         "x-list-fonts",
@@ -1384,6 +1394,8 @@ pub fn register_x_open_connection(ctx: &mut Context) {
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_REQUEST_USER_ATTENTION);
     #[cfg(target_os = "macos")]
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_PROGRESS_INDICATOR);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_DO_APPLESCRIPT);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_04);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_05);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_06);

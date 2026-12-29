@@ -1194,6 +1194,16 @@ pub enum NsDockRequestRepr {
     Progress(Option<u64>),
 }
 
+/// Result of `ns-do-applescript`, mirrored as plain data.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NsAppleScriptValueRepr {
+    Nothing,
+    Text(String),
+    Number(i32),
+    Other,
+}
+
 /// A platform resource or macOS AppKit query/action from a Green worker
 /// (S3b.1 class 6): plain owned data; the host runs the single platform method
 /// and nothing else.
@@ -1240,6 +1250,9 @@ pub enum PlatformHostRequest {
     /// `ns-badge` / `ns-request-user-attention` / `ns-progress-indicator`.
     #[cfg(target_os = "macos")]
     NsDock(NsDockRequestRepr),
+    /// `ns-do-applescript`.
+    #[cfg(target_os = "macos")]
+    NsRunAppleScript { source: String },
 }
 
 /// One macOS `NSColorList` row carried on the host-service hop.
@@ -1283,6 +1296,9 @@ pub enum PlatformHostReply {
     /// no Cocoa display host is attached.
     #[cfg(target_os = "macos")]
     AppKitVersion(Option<i64>),
+    /// Result of `ns-do-applescript`.
+    #[cfg(target_os = "macos")]
+    AppleScript(NsAppleScriptValueRepr),
 }
 
 /// An image host query or cache invalidation from a Green worker (S3b.1 class 4):

@@ -562,6 +562,13 @@ pub enum WindowCommand {
     /// `ns-progress-indicator`, GNU `src/nsfns.m:3779-3903`).
     #[cfg(target_os = "macos")]
     NsDock(neomacs_display_protocol::NsDockRequest),
+    /// Run an AppleScript (`ns-do-applescript`, GNU `src/nsfns.m:2454-2510`).
+    /// The reply is `None` when the script fails.
+    #[cfg(target_os = "macos")]
+    NsRunAppleScript {
+        source: String,
+        reply: crossbeam_channel::Sender<Option<neomacs_display_protocol::NsAppleScriptValue>>,
+    },
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame`'s display/screen (`(0, 0)` at top-left), matching GNU
     /// `x-mouse-absolute-pixel-position` (`src/xfns.c:7205-7228`),
@@ -1154,6 +1161,15 @@ pub enum HeldCommandClass {
     /// A cooperative main-thread task (e.g. a macOS AppKit/WebKit dynamic
     /// module call). It needs no GPU resources and the evaluator blocks on it.
     MainThreadTask(neomacs_display_protocol::MainThreadTask),
+    /// An AppleScript request (`ns-do-applescript`). It needs no GPU resources
+    /// and the evaluator blocks synchronously on its reply, so it must be
+    /// serviced during cooperative holds (e.g. `menu-bar-update-hook` or
+    /// nested main-thread module callbacks).
+    #[cfg(target_os = "macos")]
+    NsRunAppleScript {
+        source: String,
+        reply: crossbeam_channel::Sender<Option<neomacs_display_protocol::NsAppleScriptValue>>,
+    },
     /// A pump-wakeup sentinel for an active [`MainThreadPump`]; no-op outside a wait.
     WakePump,
     /// Held until the hold ends, payload intact. `RenderApp::process_commands`
@@ -1172,6 +1188,10 @@ impl RenderCommand {
             }
             Self::Lifecycle(LifecycleCommand::WakeMainThreadPump) => HeldCommandClass::WakePump,
             Self::Lifecycle(cmd) => HeldCommandClass::Deferred(Self::Lifecycle(cmd)),
+            #[cfg(target_os = "macos")]
+            Self::Window(WindowCommand::NsRunAppleScript { source, reply }) => {
+                HeldCommandClass::NsRunAppleScript { source, reply }
+            }
             Self::Window(cmd) => HeldCommandClass::Deferred(Self::Window(cmd)),
             Self::Asset(cmd) => HeldCommandClass::Deferred(Self::Asset(cmd)),
             #[cfg(feature = "neo-term")]

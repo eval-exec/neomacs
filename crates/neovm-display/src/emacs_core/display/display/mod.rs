@@ -3929,6 +3929,21 @@ pub(crate) fn builtin_ns_progress_indicator(eval: &mut Context, args: &[Value]) 
     Ok(Value::NIL)
 }
 
+/// `(ns-do-applescript SCRIPT)`, GNU `src/nsfns.m:2454`.
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_do_applescript(eval: &mut Context, args: &[Value]) -> EvalResult {
+    use neomacs_display_protocol::NsAppleScriptValue;
+    expect_args("ns-do-applescript", args, 1)?;
+    let source = checked_ns_string(args[0])?;
+    // GNU `check_window_system (NULL)`.
+    DisplayConnection::require(eval)?;
+    Ok(match eval.platform_ns_run_applescript(source)? {
+        NsAppleScriptValue::Nothing => Value::NIL,
+        NsAppleScriptValue::Text(text) => Value::string(text),
+        NsAppleScriptValue::Number(number) => Value::fixnum(i64::from(number)),
+        NsAppleScriptValue::Other => Value::T,
+    })
+}
 #[doc(hidden)]
 pub fn builtin_x_list_fonts(
     eval: &mut neovm_eval::emacs_core::eval::Context,

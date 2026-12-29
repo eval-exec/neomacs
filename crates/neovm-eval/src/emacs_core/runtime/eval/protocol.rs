@@ -697,6 +697,15 @@ pub trait DisplayHost {
     #[cfg(target_os = "macos")]
     fn ns_dock(&mut self, _request: neomacs_display_protocol::NsDockRequest) {}
 
+    /// Run an AppleScript and wait for its result.
+    #[cfg(target_os = "macos")]
+    fn ns_run_applescript(
+        &mut self,
+        _source: &str,
+    ) -> Result<neomacs_display_protocol::NsAppleScriptValue, String> {
+        Err(neomacs_display_protocol::NS_APPLESCRIPT_ERROR.to_owned())
+    }
+
     /// Query the live OS pointer position in Emacs display coordinates relative
     /// to `frame_id`'s display/screen (`(0, 0)` at top-left), matching GNU
     /// `ns-mouse-absolute-pixel-position` (`src/nsfns.m:3726-3743`).

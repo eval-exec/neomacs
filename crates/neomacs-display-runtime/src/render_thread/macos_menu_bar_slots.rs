@@ -441,6 +441,10 @@ fn dispatch_held_command(
             };
             task.run(&mut pump);
         }
+        #[cfg(target_os = "macos")]
+        HeldCommandClass::NsRunAppleScript { source, reply } => {
+            super::macos_applescript::serve(&source, &reply);
+        }
         HeldCommandClass::WakePump => {}
         HeldCommandClass::Deferred(command) => deferred.push_back(command),
     }
@@ -1208,6 +1212,18 @@ mod tests {
             RenderCommand::Lifecycle(LifecycleCommand::WakeMainThreadPump).classify_while_held(),
             HeldCommandClass::WakePump
         ));
+        #[cfg(target_os = "macos")]
+        {
+            let (reply, _rx) = crossbeam_channel::bounded(1);
+            assert!(matches!(
+                RenderCommand::Window(WindowCommand::NsRunAppleScript {
+                    source: "1 + 2".to_owned(),
+                    reply,
+                })
+                .classify_while_held(),
+                HeldCommandClass::NsRunAppleScript { .. }
+            ));
+        }
         assert!(matches!(
             RenderCommand::Config(crate::thread_comm::ConfigCommand::SetCornerRadius {
                 radius: 8.0

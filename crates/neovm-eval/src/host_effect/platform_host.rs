@@ -5,7 +5,7 @@
 
 #[cfg(target_os = "macos")]
 pub use super::contracts::{
-    NsAttentionUrgencyRepr, NsDockRequestRepr, NsFilePanelKindRepr, NsFilePanelRequestRepr,
-    NsHideActionRepr, NsPanelKindRepr,
+    NsAppleScriptValueRepr, NsAttentionUrgencyRepr, NsDockRequestRepr, NsFilePanelKindRepr,
+    NsFilePanelRequestRepr, NsHideActionRepr, NsPanelKindRepr,
 };
 pub use super::contracts::{PlatformHostReply, PlatformHostRequest};

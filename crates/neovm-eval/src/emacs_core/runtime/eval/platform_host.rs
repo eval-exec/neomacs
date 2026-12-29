@@ -19,8 +19,8 @@ use super::protocol::{DisplayHost, GuiResourceQuery};
 use crate::host_effect::contracts::NsColorListEntry;
 #[cfg(target_os = "macos")]
 pub use crate::host_effect::platform_host::{
-    NsAttentionUrgencyRepr, NsDockRequestRepr, NsFilePanelKindRepr, NsFilePanelRequestRepr,
-    NsHideActionRepr, NsPanelKindRepr,
+    NsAppleScriptValueRepr, NsAttentionUrgencyRepr, NsDockRequestRepr, NsFilePanelKindRepr,
+    NsFilePanelRequestRepr, NsHideActionRepr, NsPanelKindRepr,
 };
 pub use crate::host_effect::platform_host::{PlatformHostReply, PlatformHostRequest};
 use neovm_value::error::{Flow, signal};
@@ -100,6 +100,13 @@ pub(crate) fn perform_platform_host(
         PlatformHostRequest::NsDock(request) => {
             host.ns_dock(ns_dock_request_from_repr(request));
             PlatformHostReply::Done
+        }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsRunAppleScript { source } => {
+            match host.ns_run_applescript(&source) {
+                Ok(value) => PlatformHostReply::AppleScript(ns_applescript_value_repr(value)),
+                Err(message) => PlatformHostReply::HostError(message),
+            }
         }
     }
 }
@@ -242,6 +249,32 @@ fn ns_dock_request_from_repr(
             }))
         }
         NsDockRequestRepr::Progress(bits) => NsDockRequest::Progress(bits.map(f64::from_bits)),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_applescript_value_repr(
+    value: neomacs_display_protocol::NsAppleScriptValue,
+) -> NsAppleScriptValueRepr {
+    use neomacs_display_protocol::NsAppleScriptValue;
+    match value {
+        NsAppleScriptValue::Nothing => NsAppleScriptValueRepr::Nothing,
+        NsAppleScriptValue::Text(text) => NsAppleScriptValueRepr::Text(text),
+        NsAppleScriptValue::Number(number) => NsAppleScriptValueRepr::Number(number),
+        NsAppleScriptValue::Other => NsAppleScriptValueRepr::Other,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_applescript_value_from_repr(
+    value: NsAppleScriptValueRepr,
+) -> neomacs_display_protocol::NsAppleScriptValue {
+    use neomacs_display_protocol::NsAppleScriptValue;
+    match value {
+        NsAppleScriptValueRepr::Nothing => NsAppleScriptValue::Nothing,
+        NsAppleScriptValueRepr::Text(text) => NsAppleScriptValue::Text(text),
+        NsAppleScriptValueRepr::Number(number) => NsAppleScriptValue::Number(number),
+        NsAppleScriptValueRepr::Other => NsAppleScriptValue::Other,
     }
 }
 
@@ -505,6 +538,31 @@ impl Context {
                 "error",
                 vec![Value::string(
                     "platform host reply did not match ns_dock request",
+                )],
+            )),
+        }
+    }
+
+    /// Run an AppleScript on the AppKit thread and wait for its result.
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_run_applescript(
+        &mut self,
+        source: String,
+    ) -> Result<neomacs_display_protocol::NsAppleScriptValue, Flow> {
+        match self.platform_host(PlatformHostRequest::NsRunAppleScript { source })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::AppleScript(value)) => {
+                Ok(ns_applescript_value_from_repr(value))
+            }
+            PlatformHostOutcome::NoHost => Err(signal(
+                "error",
+                vec![Value::string(
+                    neomacs_display_protocol::NS_APPLESCRIPT_ERROR,
+                )],
+            )),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_run_applescript request",
                 )],
             )),
         }

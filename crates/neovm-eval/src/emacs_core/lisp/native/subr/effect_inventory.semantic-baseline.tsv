@@ -1032,6 +1032,7 @@ Primitive	nlistp	World	Scalar	None	None
 Primitive	nreverse	World	World	None	None
 Primitive	ns-badge	World	World	None	None
 Primitive	ns-block-system-sleep	World	World	None	None
+Primitive	ns-do-applescript	World	World	None	None
 Primitive	ns-get-resource	World	World	None	None
 Primitive	ns-hide-emacs	World	World	None	None
 Primitive	ns-hide-others	World	World	None	None

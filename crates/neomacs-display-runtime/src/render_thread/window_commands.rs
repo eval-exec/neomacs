@@ -260,6 +260,10 @@ impl RenderApp {
             }
             #[cfg(target_os = "macos")]
             WindowCommand::NsDock(request) => self.macos_dock.apply(request),
+            #[cfg(target_os = "macos")]
+            WindowCommand::NsRunAppleScript { source, reply } => {
+                super::macos_applescript::serve(&source, &reply);
+            }
             WindowCommand::QueryMouseAbsolutePixelPosition { frame, reply } => {
                 let window = self
                     .frame_windows

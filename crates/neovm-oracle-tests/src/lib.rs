@@ -278,6 +278,8 @@ mod looking_at_pos_strict_edge_semantics;
 mod lookup_key_advanced;
 mod lsh_semantics;
 #[cfg(all(test, target_os = "macos"))]
+mod macos_applescript;
+#[cfg(all(test, target_os = "macos"))]
 mod macos_background_daemon;
 #[cfg(all(test, target_os = "macos"))]
 mod macos_daemon_windows;
