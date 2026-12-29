@@ -695,6 +695,19 @@ fn terminal_window_system_kind(id: u64) -> Option<neovm_value::display_vocab::Wi
     })
 }
 
+/// True if any live graphical terminal exists in the terminal manager, even
+/// before a frame has been created on it (e.g. right after `(x-open-connection)`
+/// on a daemon).
+#[cfg(windows)]
+pub(crate) fn has_live_graphical_terminal() -> bool {
+    with_terminal_manager(|slot| {
+        slot.borrow()
+            .terminals
+            .iter()
+            .any(|terminal| terminal.is_live() && terminal.window_system.is_some())
+    })
+}
+
 /// Allocate the next strictly monotonic terminal ID on main inside the TTY
 /// open path (GNU `create_terminal` in `src/terminal.c`, S3b.3 R1 / N-a).
 pub(crate) fn allocate_terminal_id() -> u64 {

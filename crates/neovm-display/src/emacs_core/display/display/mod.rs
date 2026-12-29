@@ -4432,7 +4432,8 @@ mod w32_server {
     }
 
     /// True if any live W32 GUI display exists in this session (including a
-    /// daemon whose selected frame is currently a TTY client).
+    /// daemon whose selected frame is currently a TTY client, or a live
+    /// graphical terminal opened before any frame is attached).
     #[cfg(windows)]
     fn has_any_live_gui_display(
         eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -4440,6 +4441,9 @@ mod w32_server {
         if display_window_system_symbol_eval(eval, None)?
             .is_some_and(gui_window_system_active_value)
         {
+            return Ok(true);
+        }
+        if crate::emacs_core::terminal::pure::has_live_graphical_terminal() {
             return Ok(true);
         }
         Ok(eval.frame_manager().frames().any(|frame| {
