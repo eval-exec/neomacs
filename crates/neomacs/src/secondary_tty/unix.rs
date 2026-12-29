@@ -299,6 +299,19 @@ impl SecondaryTtySession {
             .map_err(|error| format!("cannot write to the terminal: {error}"))
     }
 
+    pub(super) fn ring_bell(
+        &mut self,
+        style: neomacs_display_protocol::bell::BellStyle,
+    ) -> Result<(), String> {
+        let TtyDevice {
+            file, capabilities, ..
+        } = &mut self.device;
+        capabilities
+            .bell(style)
+            .write_to(file, capabilities)
+            .map_err(|error| format!("cannot ring the terminal bell: {error}"))
+    }
+
     pub(super) fn winsize_cells(&self) -> (u32, u32) {
         raw_winsize(self.device.file.as_raw_fd())
     }

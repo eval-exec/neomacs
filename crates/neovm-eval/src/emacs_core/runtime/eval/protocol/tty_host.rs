@@ -10,6 +10,7 @@
 
 use std::num::NonZeroU32;
 
+use neomacs_display_protocol::bell::BellStyle;
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
 use neovm_value::display_vocab::FrameId;
 
@@ -75,6 +76,14 @@ pub trait TerminalHost {
     /// terminal record, not this error.
     fn write_bytes(&mut self, _bytes: &[u8]) -> Result<(), String> {
         Err("terminal host has no output stream".to_owned())
+    }
+
+    /// GNU `tty_ring_bell` (`src/term.c:152-164`). The host owns the
+    /// terminal's `bl` and `vb` strings, their padding and the output stream.
+    ///
+    /// The default is the string GNU uses for a terminal without `bl`.
+    fn ring_bell(&mut self, _style: BellStyle) -> Result<(), String> {
+        self.write_bytes(b"\x07")
     }
 
     /// Current winsize of this host's own input, GNU `get_tty_size` on

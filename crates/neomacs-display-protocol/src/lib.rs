@@ -8,6 +8,7 @@
 
 pub mod animated_visual;
 pub mod backdrop_blur;
+pub mod bell;
 pub mod child_frame_animation;
 pub mod clipboard;
 pub mod cursor;

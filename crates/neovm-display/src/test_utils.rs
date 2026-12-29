@@ -1491,6 +1491,7 @@ mod unit_runtime {
             crate::emacs_core::terminal::pure::builtin_frame_terminal,
             crate::emacs_core::terminal::pure::builtin_suspend_emacs,
             crate::emacs_core::terminal::pure::print_terminal_handle,
+            crate::emacs_core::terminal::pure::ring_selected_terminal_bell,
             configure_window_system_runtime,
             terminal_park_carrier_tls,
             Some(crate::emacs_core::terminal::pure::carrier_tls_fingerprint),

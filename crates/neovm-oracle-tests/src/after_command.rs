@@ -250,3 +250,22 @@ fn oracle_after_command_keeps_the_buffer_of_the_command() {
         ]],
     );
 }
+
+/// `Fdiscard_input` ends the definition of a keyboard macro.
+#[test]
+fn oracle_after_command_discard_input_ends_a_macro_definition() {
+    assert_oracle_parity_expect(
+        r#"(let ((last-kbd-macro 'before) (unread-command-events (list ?a)) rows)
+             (push (list (discard-input) unread-command-events defining-kbd-macro
+                         last-kbd-macro)
+                   rows)
+             (start-kbd-macro nil)
+             (push (list (and defining-kbd-macro t) last-kbd-macro) rows)
+             (setq unread-command-events (list ?b))
+             (push (list (discard-input) unread-command-events defining-kbd-macro
+                         last-kbd-macro)
+                   rows)
+             (nreverse rows))"#,
+        expect_test::expect![[r#""OK ((nil nil nil before) (t before) (nil nil nil []))""#]],
+    );
+}

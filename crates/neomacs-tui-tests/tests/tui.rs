@@ -287,3 +287,6 @@ mod redisplay_swallow_events_oracle;
 
 #[path = "issue_963_overlay_string_posn_tui_oracle.rs"]
 mod issue_963_overlay_string_posn_tui_oracle;
+
+#[path = "terminal_bell_oracle.rs"]
+mod terminal_bell_oracle;

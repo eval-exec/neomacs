@@ -1038,3 +1038,39 @@ fn frontend_event_queue_coalesces_consecutive_continuation_pinches_like_gnu() {
     });
     assert_eq!(cancel_queue.len(), 2);
 }
+
+#[test]
+fn discard_user_input_drops_keys_and_keeps_what_the_window_system_reported() {
+    use crate::emacs_core::eval::keyboard::KeyEvent;
+
+    let resize = |emacs_frame_id| InputEvent::Resize {
+        width: 800,
+        height: 600,
+        scale_factor: 1.0,
+        emacs_frame_id,
+    };
+    let mut queue = FrontendEventQueue::default();
+    queue.push_back(InputEvent::key_press(KeyEvent::char('a')));
+    queue.push_back(resize(1));
+    queue.push_back(InputEvent::key_press(KeyEvent::char('b')));
+    queue.push_back(resize(2));
+
+    queue.discard_user_input();
+
+    assert_eq!(queue.len(), 2);
+    let kept = queue.extract_resize_or_fullscreen();
+    assert!(matches!(
+        kept.as_slice(),
+        [
+            InputEvent::Resize {
+                emacs_frame_id: 1,
+                ..
+            },
+            InputEvent::Resize {
+                emacs_frame_id: 2,
+                ..
+            }
+        ]
+    ));
+    assert_eq!(queue.len(), 0);
+}

@@ -8527,6 +8527,26 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
+    /// GNU `Fdiscard_input` (`src/keyboard.c`): end the keyboard macro that is
+    /// being defined, without its last command, and forget pending input.
+    #[doc(hidden)]
+    pub fn discard_input(&mut self) {
+        if self.defining_kbd_macro() {
+            self.cancel_kbd_macro_runtime_events();
+            // It fails only when no macro is being defined.
+            let _ = self.end_kbd_macro_runtime();
+        }
+        self.assign_by_id(
+            neovm_value::intern::WellKnown::UnreadCommandEvents.id(),
+            Value::NIL,
+        );
+        self.stage_ready_host_input_events_nonblocking();
+        self.command_loop
+            .keyboard
+            .pending_input_events
+            .discard_user_input();
+    }
+
     /// Stage any immediately ready transport events from the host channel into
     /// `pending_input_events` and swallow leading internal frontend events,
     /// mirroring GNU `gobble_input` + `swallow_events(false)` before checking

@@ -54,6 +54,13 @@ impl SecondaryTtySession {
         match self.0 {}
     }
 
+    pub(super) fn ring_bell(
+        &mut self,
+        _style: neomacs_display_protocol::bell::BellStyle,
+    ) -> Result<(), String> {
+        match self.0 {}
+    }
+
     pub(super) fn winsize_cells(&self) -> (u32, u32) {
         match self.0 {}
     }

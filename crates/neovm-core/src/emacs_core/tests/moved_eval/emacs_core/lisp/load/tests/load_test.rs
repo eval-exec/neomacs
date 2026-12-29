@@ -6472,7 +6472,11 @@ fn bootstrap_runtime_command_loop_meta_p_recalls_calendar_after_quit() {
                   (signal (car err) (cdr err)))))
              (advice-add 'previous-history-element
                          :around #'neo-mx-calendar-history-capture)
-             (global-set-key (kbd "M-'") #'neo-mx-calendar-history-stop))"#,
+             (global-set-key (kbd "M-'") #'neo-mx-calendar-history-stop)
+             ;; C-g discards what was typed ahead, then rings the bell.
+             (setq ring-bell-function
+                   (lambda ()
+                     (setq unread-command-events (listify-key-sequence (kbd "M-'"))))))"#,
     )
     .expect("setup calendar M-x history probe");
 
@@ -6511,10 +6515,6 @@ fn bootstrap_runtime_command_loop_meta_p_recalls_calendar_after_quit() {
         crate::keyboard::KeyEvent::char_with_mods('g', crate::keyboard::Modifiers::ctrl()),
     ))
     .expect("queue fallback C-g");
-    tx.send(crate::keyboard::InputEvent::key_press(
-        crate::keyboard::KeyEvent::char_with_mods('\'', crate::keyboard::Modifiers::meta()),
-    ))
-    .expect("queue fallback stop command");
     drop(tx);
 
     simulate_active_top_level_command_loop(&mut eval);

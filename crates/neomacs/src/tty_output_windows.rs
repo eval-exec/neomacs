@@ -337,6 +337,15 @@ fn legacy_attributes(attrs: &CellAttrs, default: u16) -> u16 {
     (default & 0xff00) | foreground | (background << 4)
 }
 
+/// GNU `w32_sys_ring_bell` (`src/w32fns.c:10279`) with the default sound.
+pub(crate) fn ring_bell() -> io::Result<()> {
+    // SAFETY: `Beep` takes two integers and keeps nothing.
+    if unsafe { windows_sys::Win32::System::Diagnostics::Debug::Beep(666, 100) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub(crate) fn popup_line(row: usize, col: usize, text: &str, inverse: bool) -> io::Result<()> {
     with_session(|session| {
         if session.vt {

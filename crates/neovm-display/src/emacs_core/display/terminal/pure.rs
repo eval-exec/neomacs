@@ -1271,6 +1271,36 @@ pub(crate) fn write_bytes_to_terminal(terminal_id: u64, bytes: &[u8]) -> Result<
     }
 }
 
+/// GNU `FRAME_TERMINAL (selected_frame)->ring_bell_hook`
+/// (`src/terminal.c:76-78`).
+///
+/// The initial terminal has no such hook. Like GNU's `OUTPUT`, a failed write
+/// is not an error for Lisp, and a suspended terminal stays silent.
+#[doc(hidden)]
+pub fn ring_selected_terminal_bell(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    style: neomacs_display_protocol::bell::BellStyle,
+) {
+    let Some(terminal_id) = decode_terminal_id_eval(eval, &Value::NIL) else {
+        return;
+    };
+    match terminal_output_method_for_id(terminal_id) {
+        Some(TerminalOutputMethod::Termcap) => {
+            if with_terminal_runtime(terminal_id, |runtime| runtime.suspended) {
+                return;
+            }
+            if with_terminal_host_for_id(terminal_id, |host| host.ring_bell(style)).is_err() {
+                tracing::debug!(terminal_id, ?style, "terminal bell could not be written");
+            }
+        }
+        // The graphical bells are not ported yet.
+        Some(TerminalOutputMethod::WindowSystem) => {
+            tracing::debug!(terminal_id, ?style, "no bell on this window system");
+        }
+        Some(TerminalOutputMethod::Initial) | None => {}
+    }
+}
+
 /// Mark the selected terminal as having a controlling tty, so it can host a
 /// text-terminal frame. Used by tests that exercise `make-frame` /
 /// `make-terminal-frame`, which in a real session run on an interactive

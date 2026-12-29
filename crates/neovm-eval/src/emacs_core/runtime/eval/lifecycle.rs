@@ -267,6 +267,7 @@ pub struct TerminalHooks {
     frame_terminal: fn(&mut Context, &[Value]) -> EvalResult,
     suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
     print_handle: fn(&Value) -> Option<String>,
+    ring_bell: fn(&mut Context, neomacs_display_protocol::bell::BellStyle),
     configure_window_system_runtime: fn(neomacs_display_protocol::GraphicalDisplayIdentity),
     park_carrier_tls: fn(),
     carrier_tls_fingerprint: Option<fn(&mut u64)>,
@@ -299,6 +300,7 @@ impl TerminalHooks {
         frame_terminal: fn(&mut Context, &[Value]) -> EvalResult,
         suspend_emacs: fn(&mut Context, &[Value]) -> EvalResult,
         print_handle: fn(&Value) -> Option<String>,
+        ring_bell: fn(&mut Context, neomacs_display_protocol::bell::BellStyle),
         configure_window_system_runtime: fn(neomacs_display_protocol::GraphicalDisplayIdentity),
         park_carrier_tls: fn(),
         carrier_tls_fingerprint: Option<fn(&mut u64)>,
@@ -327,6 +329,7 @@ impl TerminalHooks {
             frame_terminal,
             suspend_emacs,
             print_handle,
+            ring_bell,
             configure_window_system_runtime,
             park_carrier_tls,
             carrier_tls_fingerprint,
@@ -727,6 +730,11 @@ impl TerminalHooks {
     #[doc(hidden)]
     pub fn print_handle(&self) -> fn(&Value) -> Option<String> {
         self.print_handle
+    }
+
+    #[doc(hidden)]
+    pub fn ring_bell(&self) -> fn(&mut Context, neomacs_display_protocol::bell::BellStyle) {
+        self.ring_bell
     }
 
     #[doc(hidden)]
@@ -1250,6 +1258,14 @@ pub fn delete_terminal_noelisp_owned(
     disconnect: NoelispTerminalDisconnect,
 ) -> EvalResult {
     (lifecycle_hooks().terminal().delete_noelisp())(ctx, disconnect)
+}
+
+/// Ring the bell of the selected frame's terminal (GNU `ring_bell_hook`).
+pub(crate) fn ring_terminal_bell(
+    ctx: &mut Context,
+    style: neomacs_display_protocol::bell::BellStyle,
+) {
+    (lifecycle_hooks().terminal().ring_bell())(ctx, style)
 }
 
 /// Suspend Emacs and reset/re-initialize active TTY modes through the display
