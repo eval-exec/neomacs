@@ -1,5 +1,4 @@
 use neovm_eval::emacs_core::advice::*;
-use neovm_value::error::FlowKind;
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
 use neovm_value::value::{LambdaData, LambdaParams};
@@ -270,11 +269,10 @@ fn builtin_get_variable_watchers_tracks_runtime_registry() {
         vec![Value::symbol("watch-b")]
     );
 
-    let wrong_type = builtin_get_variable_watchers(&mut eval, &[Value::fixnum(1)]).unwrap_err();
-    match wrong_type.into_kind() {
-        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
-        other => panic!("expected signal, got {other:?}"),
-    }
+    // GNU `Fget_variable_watchers` (`src/data.c:1909`) returns nil for any
+    // non-symbol rather than signaling `wrong-type-argument`.
+    let non_symbol = builtin_get_variable_watchers(&mut eval, &[Value::fixnum(1)]).unwrap();
+    assert!(non_symbol.is_nil());
 }
 
 #[test]

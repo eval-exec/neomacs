@@ -7885,14 +7885,35 @@ fn pure_dispatch_sort_subr_placeholder_cluster_matches_compat_contracts() {
 
     assert!(dispatch_builtin_pure("subr-native-comp-unit", vec![Value::NIL]).is_none());
 
-    let subr_lambda_list = dispatch_builtin_pure("subr-native-lambda-list", vec![Value::NIL])
+    let subr_lambda_list_err = dispatch_builtin_pure("subr-native-lambda-list", vec![Value::NIL])
         .expect("builtin subr-native-lambda-list should resolve")
-        .expect("builtin subr-native-lambda-list should evaluate");
-    assert!(subr_lambda_list.is_nil());
+        .expect_err("subr-native-lambda-list should reject non-subr nil");
+    match subr_lambda_list_err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(sig.data, vec![Value::symbol("subrp"), Value::NIL]);
+        }
+        other => panic!("expected wrong-type-argument, got {other:?}"),
+    }
+    let subr_lambda_list =
+        dispatch_builtin_pure("subr-native-lambda-list", vec![Value::subr(intern("car"))])
+            .expect("builtin subr-native-lambda-list should resolve")
+            .expect("subr-native-lambda-list should accept a subr");
+    assert!(subr_lambda_list.is_t());
 
-    let subr_type = dispatch_builtin_pure("subr-type", vec![Value::NIL])
+    let subr_type_err = dispatch_builtin_pure("subr-type", vec![Value::NIL])
         .expect("builtin subr-type should resolve")
-        .expect("builtin subr-type should evaluate");
+        .expect_err("subr-type should reject non-subr nil");
+    match subr_type_err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(sig.data, vec![Value::symbol("subrp"), Value::NIL]);
+        }
+        other => panic!("expected wrong-type-argument, got {other:?}"),
+    }
+    let subr_type = dispatch_builtin_pure("subr-type", vec![Value::subr(intern("car"))])
+        .expect("builtin subr-type should resolve")
+        .expect("subr-type should accept a subr");
     assert!(subr_type.is_nil());
 
     let single_keys = dispatch_builtin_pure("this-single-command-keys", vec![])

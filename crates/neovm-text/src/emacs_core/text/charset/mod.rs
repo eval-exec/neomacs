@@ -4633,26 +4633,28 @@ fn builtin_encode_char_with_symbols(args: &[Value], mode: SymbolMode) -> EvalRes
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_unify_charset(args: &[Value]) -> EvalResult {
-    builtin_unify_charset_with_symbols(&args, SymbolMode::Bare, &|msg| {
-        signal("error", vec![Value::string(msg)])
+    builtin_unify_charset_with_symbols(args, SymbolMode::Bare, &|template, name| {
+        signal("error", vec![Value::string(template.replace("%s", name))])
     })
 }
 
 #[doc(hidden)]
 pub fn builtin_unify_charset_in_state<H: TextHost>(eval: &mut H, args: &[Value]) -> EvalResult {
     let mode = eval.symbol_mode();
-    builtin_unify_charset_with_symbols(args, mode, &|msg| {
-        eval.signal_c_error(neovm_value::errors::CErrorMessage::from(msg))
+    builtin_unify_charset_with_symbols(args, mode, &|template, name| {
+        eval.signal_c_error(neovm_value::errors::CErrorMessage::with_string_arg(
+            template, name,
+        ))
     })
 }
 
 fn builtin_unify_charset_with_symbols(
     args: &[Value],
     mode: SymbolMode,
-    signal_c_error: &dyn Fn(&str) -> Flow,
+    signal_c_error: &dyn Fn(&'static str, &str) -> Flow,
 ) -> EvalResult {
-    expect_min_args("unify-charset", &args, 1)?;
-    expect_max_args("unify-charset", &args, 3)?;
+    expect_min_args("unify-charset", args, 1)?;
+    expect_max_args("unify-charset", args, 3)?;
     let name = require_known_charset(&args[0], mode)?;
 
     CHARSET_REGISTRY.with(|slot| {
@@ -4667,12 +4669,13 @@ fn builtin_unify_charset_with_symbols(
 
         // GNU `Funify_charset` (`src/charset.c:1351-1361`) checks whether the
         // charset is an offset charset with offset >= 0x110000 BEFORE
-        // validating `unify-map`.
+        // validating `unify-map`. Pass the charset name as a `%s` argument so
+        // `CErrorMessage` requotes only the template and preserves apostrophes
+        // inside custom charset names verbatim.
         match info.method {
             CharsetMethod::Offset(offset) if offset >= 0x110000 => {}
             _ => {
-                let message = format!("Can't unify charset: {}", resolve_sym(name));
-                return Err(signal_c_error(&message));
+                return Err(signal_c_error("Can't unify charset: %s", resolve_sym(name)));
             }
         }
 

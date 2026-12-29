@@ -1277,32 +1277,69 @@ fn replace_region_contents_type_predicate() -> Value {
     ])
 }
 
-/// Resolved source payload for `replace-region-contents` (GNU `src/editfns.c:2002-2050`).
+/// Validated source descriptor for `replace-region-contents` (GNU `src/editfns.c:2002-2050`).
 ///
-/// Captures whether the source came from the current buffer and whether it is
-/// empty so `builtin_replace_region_contents` can apply GNU's empty-region
-/// short-circuit (`a_empty && b_empty -> t`) before the same-buffer check.
+/// Defers copying buffer text and properties until after GNU's empty-region
+/// short-circuit (`a_empty && b_empty -> t`) and same-buffer rejection
+/// (`Cannot replace a buffer with itself`), so rejected or no-op calls never
+/// allocate a copy of a live buffer.
 #[doc(hidden)]
-pub struct ReplaceRegionSource {
-    pub value: Value,
-    pub same_buffer: bool,
-    pub is_empty: bool,
+pub enum ReplaceRegionSource {
+    String(Value),
+    BufferSlice {
+        buffer_id: BufferId,
+        start: LispCharPos1,
+        end: LispCharPos1,
+        start_arg: Value,
+        end_arg: Value,
+    },
+}
+
+impl ReplaceRegionSource {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::String(value) => value
+                .as_lisp_string()
+                .is_none_or(|ls| ls.as_bytes().is_empty()),
+            Self::BufferSlice { start, end, .. } => start == end,
+        }
+    }
+
+    pub fn is_same_buffer(&self, current_id: BufferId) -> bool {
+        match self {
+            Self::String(_) => false,
+            Self::BufferSlice { buffer_id, .. } => *buffer_id == current_id,
+        }
+    }
+
+    pub fn materialize(&self, buffers: &BufferManager) -> Result<Value, Flow> {
+        match *self {
+            Self::String(value) => Ok(value),
+            Self::BufferSlice {
+                buffer_id,
+                start,
+                end,
+                start_arg,
+                end_arg,
+            } => checked_buffer_substring_for_char_region_in_manager(
+                buffers,
+                Some(buffer_id),
+                start,
+                end,
+                start_arg,
+                end_arg,
+            ),
+        }
+    }
 }
 
 #[doc(hidden)]
 pub fn replace_region_source_value_in_state(
     buffers: &BufferManager,
     source: &Value,
-    current_id: BufferId,
 ) -> Result<ReplaceRegionSource, Flow> {
     match source.kind() {
-        ValueKind::String => Ok(ReplaceRegionSource {
-            value: *source,
-            same_buffer: false,
-            is_empty: source
-                .as_lisp_string()
-                .is_none_or(|ls| ls.as_bytes().is_empty()),
-        }),
+        ValueKind::String => Ok(ReplaceRegionSource::String(*source)),
         ValueKind::Veclike(VecLikeType::Buffer) => {
             let id = source.as_buffer_id().unwrap();
             let Some(buf) = buffers.get(id) else {
@@ -1313,18 +1350,12 @@ pub fn replace_region_source_value_in_state(
             };
             let start = buf.point_min_lisp_char_pos();
             let end = buf.point_max_lisp_char_pos();
-            let value = checked_buffer_substring_for_char_region_in_manager(
-                buffers,
-                Some(id),
+            Ok(ReplaceRegionSource::BufferSlice {
+                buffer_id: id,
                 start,
                 end,
-                Value::fixnum(start.as_i64()),
-                Value::fixnum(end.as_i64()),
-            )?;
-            Ok(ReplaceRegionSource {
-                value,
-                same_buffer: id == current_id,
-                is_empty: start == end,
+                start_arg: Value::fixnum(start.as_i64()),
+                end_arg: Value::fixnum(end.as_i64()),
             })
         }
         ValueKind::Veclike(VecLikeType::Vector) => {
@@ -1336,22 +1367,36 @@ pub fn replace_region_source_value_in_state(
                 ));
             }
             let buffer_id = expect_buffer_id(&items[0])?;
-            let start = expect_integer_or_marker_in_buffers(buffers, &items[1])?;
-            let end = expect_integer_or_marker_in_buffers(buffers, &items[2])?;
-            let start = LispCharPos1::new(start);
-            let end = LispCharPos1::new(end);
-            let value = checked_buffer_substring_for_char_region_in_manager(
-                buffers,
-                Some(buffer_id),
-                start,
-                end,
-                items[1],
-                items[2],
-            )?;
-            Ok(ReplaceRegionSource {
-                value,
-                same_buffer: buffer_id == current_id,
-                is_empty: start == end,
+            let start_i64 = expect_integer_or_marker_in_buffers(buffers, &items[1])?;
+            let end_i64 = expect_integer_or_marker_in_buffers(buffers, &items[2])?;
+            let Some(buf) = buffers.get(buffer_id) else {
+                return Err(signal(
+                    "error",
+                    vec![Value::string("Selecting deleted buffer")],
+                ));
+            };
+            // Mirror GNU `validate_region` on the source buffer before
+            // short-circuiting empty slices (`src/editfns.c:2025-2039`).
+            let begv = buf.point_min_lisp_char_pos().as_i64();
+            let zv = buf.point_max_lisp_char_pos().as_i64();
+            if start_i64 < begv || start_i64 > zv {
+                return Err(signal(
+                    LispCondition::ArgsOutOfRange,
+                    vec![items[1], items[2]],
+                ));
+            }
+            if end_i64 < begv || end_i64 > zv {
+                return Err(signal(
+                    LispCondition::ArgsOutOfRange,
+                    vec![items[1], items[2]],
+                ));
+            }
+            Ok(ReplaceRegionSource::BufferSlice {
+                buffer_id,
+                start: LispCharPos1::new(start_i64),
+                end: LispCharPos1::new(end_i64),
+                start_arg: items[1],
+                end_arg: items[2],
             })
         }
         _other => Err(signal(
