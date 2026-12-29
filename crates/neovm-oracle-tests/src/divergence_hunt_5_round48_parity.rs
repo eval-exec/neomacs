@@ -8,20 +8,33 @@ use crate::common::assert_oracle_parity_expect;
 
 /// GNU `file-attributes` (`src/dired.c:1108`) formats the mode string
 /// with `filemodestring`.  `ftypelet` (`lib/filemode.c:54-55`) marks a
-/// character device with `c`, so `/dev/urandom` reports `crw-rw-rw-`.
+/// character device with `c`.  The form reads that type character so
+/// host permission bits do not change the result.
 #[test]
 fn oracle_file_attribute_modes_dev_urandom_is_character_device() {
-    let form = r#"(file-attribute-modes (file-attributes "/dev/urandom"))"#;
-    let expect = expect_test::expect![[r#""OK \"crw-rw-rw-\"""#]];
+    let form = r#"(aref (file-attribute-modes (file-attributes "/dev/urandom")) 0)"#;
+    let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);
 }
 
 /// GNU `filemodestring` uses `ftypelet` (`lib/filemode.c:52-53`) to mark
-/// a block device with `b`, so `/dev/loop0` reports `brw-rw----`.
+/// a block device with `b`.  The form reads that type character from the
+/// first present loop device in `/dev/loop0` through `/dev/loop7`.
 #[test]
 fn oracle_file_attribute_modes_dev_loop0_is_block_device() {
-    let form = r#"(file-attribute-modes (file-attributes "/dev/loop0"))"#;
-    let expect = expect_test::expect![[r#""OK \"brw-rw----\"""#]];
+    let loop_device_present =
+        (0..8).any(|index| std::path::Path::new(&format!("/dev/loop{index}")).exists());
+    if !loop_device_present {
+        eprintln!("skipping loop-device mode check: /dev/loop0 through /dev/loop7 are absent");
+        return;
+    }
+    let form = r#"(let ((modes (seq-some
+               (lambda (path)
+                 (file-attribute-modes (file-attributes path)))
+               '("/dev/loop0" "/dev/loop1" "/dev/loop2" "/dev/loop3"
+                 "/dev/loop4" "/dev/loop5" "/dev/loop6" "/dev/loop7"))))
+  (and modes (aref modes 0)))"#;
+    let expect = expect_test::expect![[r#""OK 98""#]];
     assert_oracle_parity_expect(form, expect);
 }
 

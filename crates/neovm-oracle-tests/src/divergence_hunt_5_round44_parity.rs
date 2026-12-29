@@ -96,10 +96,14 @@ fn oracle_libxml_parse_html_hex_space_entity_wraps_paragraph() {
 
 /// GNU `file-attributes` (`src/dired.c:1108`) formats the mode string
 /// with `filemodestring`.  `ftypelet` (`lib/filemode.c:54-55`) marks a
-/// character device with `c`, so `/dev/pts/0` reports `crw--w----`.
+/// character device with `c`.  The form reads that type character from
+/// `/dev/pts/0`, or from `/dev/ptmx` when that slave is absent.
 #[test]
 fn oracle_file_attribute_modes_dev_pts_0_is_character_device() {
-    let form = r#"(file-attribute-modes (file-attributes "/dev/pts/0"))"#;
-    let expect = expect_test::expect![[r#""OK \"crw--w----\"""#]];
+    let form = r#"(let ((modes (file-attribute-modes (file-attributes "/dev/pts/0"))))
+  (if modes
+      (aref modes 0)
+    (aref (file-attribute-modes (file-attributes "/dev/ptmx")) 0)))"#;
+    let expect = expect_test::expect![[r#""OK 99""#]];
     assert_oracle_parity_expect(form, expect);
 }
