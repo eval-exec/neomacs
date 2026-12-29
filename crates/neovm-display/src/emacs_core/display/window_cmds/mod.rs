@@ -9612,6 +9612,7 @@ pub fn builtin_x_create_frame(
     // before hopping to the host, and keep `parameters` rooted across all hops.
     let mut parsed = parse_gui_frame_params(Some(&parameters));
     validate_gui_frame_alpha_params(&parsed)?;
+    let (left, top) = (parsed.left, parsed.top);
     // GNU resolves the minibuffer before anything else about the new frame
     // exists (`src/xfns.c:4980-4992`); `make-initial-minibuffer-frame' may
     // create a frame of its own here.
@@ -9820,6 +9821,12 @@ pub fn builtin_x_create_frame(
             (
                 "ns chrome",
                 super::frame::sync_gui_frame_ns_chrome(eval, FrameId(id)),
+            ),
+            (
+                // GNU `Fx_create_frame` places the new window with
+                // `gui_figure_window_size` (`src/frame.c`).
+                "position",
+                super::frame::move_gui_frame_window(eval, frame_id, left, top).map(|()| Value::NIL),
             ),
         ] {
             if let Err(err) = sync {
@@ -10653,15 +10660,24 @@ fn x_create_frame_impl_prepared(
             false,
             include_tool_bar,
         )?;
-    } else if initial_text_size.is_none() && parsed.height.is_some() {
+    } else if initial_text_size.is_none() && parsed.width.is_some() {
+        // `width` is the text width. The box chosen above has no room yet for
+        // the fringes, the scroll bar and the dividers that the frame's
+        // parameters reserved since.
+        let frame = frames.get_mut(fid).expect("new graphical frame exists");
+        let text_width = width_px.saturating_sub(2 * internal_border_width);
+        let reserved = frame.width.saturating_sub(frame_text_width_pixels(frame));
+        frame.width = text_width.saturating_add(reserved);
+        frame.sync_window_area_bounds();
+    }
+    if !is_child_frame && initial_text_size.is_none() && parsed.height.is_some() {
         // A later top-level `make-frame` with an explicit height. The pixel
         // box above is the requested text size, and sync reserved the menu
         // and tool bars inside it. GNU's creation window adds the menu bar
         // and leaves the tool bar out: the creation-time update has no items
         // (`gtkutil.c:1680-1681`, `:6149-6160`, `:1181-1182`). Inhibition
         // then decides whether the first packed bar grows that window
-        // (`frame.c:204-209`). Width stays the box already chosen; side
-        // chrome is not added again here. The opening frame keeps its path.
+        // (`frame.c:204-209`). The opening frame keeps its path.
         #[cfg(target_os = "linux")]
         {
             let frame = frames.get_mut(fid).expect("new graphical frame exists");

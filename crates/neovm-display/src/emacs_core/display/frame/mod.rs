@@ -1223,7 +1223,7 @@ pub fn builtin_set_frame_position(
 /// GNU's `x_set_offset` moves the native window as well as recording
 /// `left`/`top`; without this, Lisp saw the new position while the window
 /// stayed where it was.
-fn move_gui_frame_window(
+pub(crate) fn move_gui_frame_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
     left: Option<FramePositionSpec>,

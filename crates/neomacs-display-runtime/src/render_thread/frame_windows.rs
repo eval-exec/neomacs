@@ -3184,6 +3184,7 @@ impl GuiFrameWindowState {
         comms: &crate::thread_comm::RenderComms,
         snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
     ) {
+        self.adopt_live_scale();
         let target_fid = self.render.emacs_frame_id;
         let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
             host.queue_pending_snapshot(snapshot);
@@ -3313,6 +3314,24 @@ impl GuiFrameWindowState {
         };
         self.render.set_surface_state(surface_state);
         surface_state
+    }
+
+    /// Take over the scale of the screen the window is on now. The event for a
+    /// move to another screen comes later, and a size measured in between would
+    /// mix the pixels of both screens.
+    #[cfg(target_os = "macos")]
+    fn adopt_live_scale(&mut self) {
+        let FrameLifecycle::Active { native, .. } = &self.lifecycle else {
+            return;
+        };
+        let raw_scale =
+            super::surface_resize::observe_live_window_scale(native.window.as_ref()).raw_scale;
+        if effective_window_scale_factor(raw_scale) == native.scale_factor {
+            return;
+        }
+        let size = native.window.surface_size();
+        self.pending_scale_factor = Some(raw_scale);
+        self.handle_resize(size.width, size.height);
     }
 
     pub fn handle_resize(&mut self, width: u32, height: u32) {
@@ -4752,6 +4771,13 @@ impl GuiFrameWindowManager {
             match event_loop.create_window(attrs) {
                 Ok(window) => {
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);
+                    // AppKit creates every window on the main screen, also when
+                    // its position is on another one. Moving it works, and has
+                    // to come first: the scale and the size depend on the screen.
+                    #[cfg(target_os = "macos")]
+                    if let Some((x, y)) = req.position {
+                        window.set_outer_position(window_position_from_emacs_pixels(x, y));
+                    }
                     window_icon.apply(
                         req.emacs_frame_id,
                         window.as_ref(),

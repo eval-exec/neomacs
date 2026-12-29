@@ -4545,6 +4545,61 @@ fn delete_parent_frame_cascades_to_gui_child_overlays() {
     assert_eq!(*removed_child_frames.borrow(), vec![child_id]);
 }
 
+/// GNU `gui_figure_window_size` (`src/frame.c:6708`): `width` counts text
+/// columns, and `left` and `top` place the window.
+#[test]
+fn x_create_frame_gives_a_later_window_its_columns_and_position() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let first = ev
+        .frame_manager_mut()
+        .create_frame("first", 960, 640, scratch);
+    ev.frame_manager_mut()
+        .get_mut(first)
+        .expect("first frame")
+        .install_backend_less_gui_kind(WindowSystemKind::X);
+    let host = RecordingDisplayHost::new();
+    let realized = host.realized.clone();
+    let positions = host.positions.clone();
+    ev.set_display_host(Box::new(host));
+
+    let mut create = |parameters: &[(&'static str, i64)]| {
+        let mut params = vec![
+            Value::cons(Value::symbol("name"), Value::string("GUI")),
+            Value::cons(Value::symbol("width"), Value::fixnum(40)),
+            Value::cons(Value::symbol("height"), Value::fixnum(10)),
+            Value::cons(Value::symbol("left-fringe"), Value::fixnum(8)),
+            Value::cons(Value::symbol("right-fringe"), Value::fixnum(8)),
+        ];
+        params.extend(
+            parameters
+                .iter()
+                .map(|(name, value)| Value::cons(Value::symbol(*name), Value::fixnum(*value))),
+        );
+        let created =
+            super::builtin_x_create_frame(&mut ev, &[Value::list(params)]).expect("x-create-frame");
+        crate::window::FrameId(created.as_frame_id().expect("frame"))
+    };
+    let placed = create(&[("left", 500), ("top", 400)]);
+    let unplaced = create(&[]);
+
+    for id in [placed, unplaced] {
+        let frame = ev.frame_manager().get(id).expect("created frame");
+        assert_eq!(
+            super::frame_text_width_pixels(frame),
+            40 * frame.char_width as u32
+        );
+        let requests = realized.borrow();
+        let request = requests
+            .iter()
+            .find(|request| request.frame_id == id)
+            .expect("window request");
+        assert_eq!(request.width, frame.width);
+    }
+    assert_eq!(*positions.borrow(), vec![(placed, 500, 400)]);
+}
+
 #[test]
 fn x_create_frame_reserves_tab_bar_space_above_root_window() {
     crate::test_utils::init_test_tracing();
@@ -4583,13 +4638,17 @@ fn x_create_frame_reserves_tab_bar_space_above_root_window() {
     assert_eq!(frame.tab_bar_height, 16);
     // The root window starts inside the platform's internal border.
     let border = crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH as f32;
+    // 80 columns of text, with the fringes and the scroll bar beside them.
+    assert_eq!(super::frame_text_width_pixels(frame), 640);
+    let width = frame.width as f32 - 2.0 * border;
+    assert!(width > 640.0);
     assert_eq!(
         *frame.root_window().bounds(),
-        crate::window::Rect::new(border, 16.0 + border, 640.0, 368.0)
+        crate::window::Rect::new(border, 16.0 + border, width, 368.0)
     );
     assert_eq!(
         *frame.minibuffer_leaf.as_ref().expect("minibuffer").bounds(),
-        crate::window::Rect::new(border, 384.0 + border, 640.0, 16.0)
+        crate::window::Rect::new(border, 384.0 + border, width, 16.0)
     );
 }
 
@@ -4641,8 +4700,10 @@ fn x_create_frame_realizes_the_gui_frame_make_frame_delegates_to() {
         .get(created_id)
         .expect("created opening frame");
     assert_eq!(frame.effective_window_system(), Some(Value::symbol("neo")));
-    let frame_width = 800 + 2 * crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH;
-    assert_eq!(frame.width, frame_width);
+    // `width` counts text columns; the fringes and the scroll bar are extra.
+    assert_eq!(super::frame_text_width_pixels(frame), 800);
+    let frame_width = frame.width;
+    assert!(frame_width > 800 + 2 * crate::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH);
     // Linux adds the menu bar outside the 500px text box and leaves the
     // still-empty tool bar out (gtkutil.c:1181-1182). Other ports keep the
     // text box as the realized window.
