@@ -545,7 +545,6 @@ fn module_open_failed_reports_os_loader_diagnostic() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn module_load_exposes_symbols_globally_to_subsequent_modules() {
     // Issue #1441 / GNU src/dynlib.c:279 (`dlopen (path, RTLD_LAZY | RTLD_GLOBAL)`):
     // preloading a shared library (like `libswipl.so`, which is not itself a
@@ -557,11 +556,13 @@ fn module_load_exposes_symbols_globally_to_subsequent_modules() {
     let consumer_c = scratch.path().join("consumer.c");
     let consumer_so = scratch.path().join("neomacs_issue_1441_consumer.so");
 
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(
         &provider_c,
         "int neomacs_issue_1441_provider_value(void) { return 1441; }\n",
     )
     .expect("write provider.c");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(
         &consumer_c,
         r#"

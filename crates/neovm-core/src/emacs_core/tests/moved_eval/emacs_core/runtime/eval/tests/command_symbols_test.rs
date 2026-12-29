@@ -123,10 +123,11 @@ fn fixed_command_identity_keeps_redefined_function_cell_live() {
     let mut ctx = context();
     printed(
         &mut ctx,
-        "(progn (setq this-command 'ttykey-k4-live-command) (fset 'command-execute (lambda (cmd) (list 'old cmd))))",
+        "(fset 'command-execute (lambda (cmd) (list 'old cmd)))",
     );
+    let command = Value::symbol("ttykey-k4-live-command");
     let old = ctx
-        .dispatch_command_in_loop(Value::NIL)
+        .dispatch_command_in_loop(command)
         .expect("first dispatch");
     assert_eq!(
         crate::emacs_core::print::print_value(&old),
@@ -137,7 +138,7 @@ fn fixed_command_identity_keeps_redefined_function_cell_live() {
         "(fset 'command-execute (lambda (cmd) (list 'new cmd)))",
     );
     let new = ctx
-        .dispatch_command_in_loop(Value::NIL)
+        .dispatch_command_in_loop(command)
         .expect("redefined dispatch");
     assert_eq!(
         crate::emacs_core::print::print_value(&new),

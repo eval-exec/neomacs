@@ -147,13 +147,13 @@ fn neo_binary(root: &Path) -> PathBuf {
 }
 
 #[test]
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn macos_ns_appearance_and_transparent_titlebar_live_gui() {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_gui_tests::TestScratchDir::new("macos-ns-appearance-neo")
         .expect("create owned Neo scratch");
     let script = artifacts.join("ns-appearance-probe.el");
     let result_path = artifacts.join("result.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, PROBE_EL).expect("write macOS ns-appearance probe");
 
     let binary = neo_binary(&root);

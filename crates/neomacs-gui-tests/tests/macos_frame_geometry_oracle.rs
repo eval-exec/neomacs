@@ -133,7 +133,6 @@ fn parse(output: &str) -> Vec<GeomSnap> {
         .collect()
 }
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe(
     root: &Path,
     artifacts: &neomacs_gui_tests::TestScratchDir,
@@ -142,6 +141,7 @@ fn observe(
     let dir = artifacts;
     let script = dir.join("probe.el");
     let result_path = dir.join("result.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, PROBE_EL).expect("write macOS frame-geometry probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,
@@ -375,7 +375,6 @@ fn parse_undec(output: &str) -> Vec<UndecSnap> {
         .collect()
 }
 
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn observe_undec(
     root: &Path,
     artifacts: &neomacs_gui_tests::TestScratchDir,
@@ -385,6 +384,7 @@ fn observe_undec(
     let dir = artifacts;
     let script = dir.join("undec-probe.el");
     let result_path = dir.join("result.txt");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     fs::write(&script, UNDECORATED_PROBE_EL).expect("write macOS undecorated probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,

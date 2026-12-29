@@ -1966,18 +1966,19 @@ fn func_arity_autoload_object_signals_wrong_type_argument_symbolp() {
 }
 
 #[test]
-#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn func_arity_loads_autoloaded_function_macro_and_alias_symbols() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let dir = tempfile::tempdir().expect("tempdir for autoload test");
     let fn_el_path = dir.path().join("vm-func-arity-auto-fn.el");
     let mac_el_path = dir.path().join("vm-func-arity-auto-mac.el");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(
         &fn_el_path,
         "(fset 'vm-func-arity-auto-fn '(lambda (a &optional b) (list a b)))\n",
     )
     .expect("write function autoload test elisp");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(
         &mac_el_path,
         "(fset 'vm-func-arity-auto-mac '(macro lambda (x &rest xs) (cons x xs)))\n",
