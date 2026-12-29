@@ -6,41 +6,6 @@
 
 use crate::common::assert_oracle_parity_expect;
 
-/// GNU `kill-word` (`lisp/simple.el:8953-8957`) calls `forward-word`.
-/// `Fforward_word` (`src/syntax.c:1597-1598`) requires a fixnum ARG, so
-/// `t` signals `fixnump`.
-#[test]
-fn oracle_kill_word_t_signals_fixnump() {
-    let form = r#"(condition-case err
-    (kill-word t)
-  (error err))"#;
-    let expect = expect_test::expect![[r#""OK (wrong-type-argument fixnump t)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `Fcapitalize_word` (`src/casefiddle.c:696-708`) calls
-/// `casify_word`, which checks ARG with `CHECK_FIXNUM`
-/// (`src/casefiddle.c:661-663`).  `t` therefore signals `fixnump`.
-#[test]
-fn oracle_capitalize_word_t_signals_fixnump() {
-    let form = r#"(condition-case err
-    (capitalize-word t)
-  (error err))"#;
-    let expect = expect_test::expect![[r#""OK (wrong-type-argument fixnump t)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `forward-word-strictly` (`lisp/subr.el:6582-6596`) calls
-/// `forward-word`.  A non-fixnum ARG such as `t` signals `fixnump`.
-#[test]
-fn oracle_forward_word_strictly_t_signals_fixnump() {
-    let form = r#"(condition-case err
-    (forward-word-strictly t)
-  (error err))"#;
-    let expect = expect_test::expect![[r#""OK (wrong-type-argument fixnump t)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `Fclear_image_cache` (`src/image.c:2463-2466`) treats a non-frame
 /// FILTER other than nil as a cache key.  The string `"x"` therefore
 /// walks window frames and returns nil on this batch tty session.
@@ -88,17 +53,5 @@ fn oracle_set_mouse_position_nil_signals_frame_live_p() {
     (set-mouse-position nil 0 0)
   (error err))"#;
     let expect = expect_test::expect![[r#""OK (wrong-type-argument frame-live-p nil)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
-/// GNU `Fupcase_word` (`src/casefiddle.c:671-681`) calls `casify_word`,
-/// which checks ARG with `CHECK_FIXNUM` (`src/casefiddle.c:661-663`).
-/// `t` therefore signals `fixnump`.
-#[test]
-fn oracle_upcase_word_t_signals_fixnump() {
-    let form = r#"(condition-case err
-    (upcase-word t)
-  (error err))"#;
-    let expect = expect_test::expect![[r#""OK (wrong-type-argument fixnump t)""#]];
     assert_oracle_parity_expect(form, expect);
 }

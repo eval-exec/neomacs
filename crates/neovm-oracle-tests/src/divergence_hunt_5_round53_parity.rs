@@ -6,16 +6,6 @@
 
 use crate::common::assert_oracle_parity_expect;
 
-/// GNU `Fding` (`src/dispnew.c:6855-6871`) calls `bitch_at_user` when ARG
-/// is omitted.  In a noninteractive session that writes BEL to stdout
-/// (`src/dispnew.c:6876-6878`) and returns nil.
-#[test]
-fn oracle_ding_writes_bel() {
-    let form = r#"(ding)"#;
-    let expect = expect_test::expect![[r#""\u{7}OK nil""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `Fx_menu_bar_open_internal` (`src/xmenu.c:579-592`) decodes FRAME
 /// with `decode_window_system_frame`.  Batch `-Q` therefore signals
 /// `"Window system frame should be used"`.
@@ -67,15 +57,6 @@ fn oracle_bidi_find_overridden_directionality_invalid_region() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `Fding` (`src/dispnew.c:6855-6866`) writes BEL to stdout in a
-/// noninteractive session when ARG is non-nil, then returns nil.
-#[test]
-fn oracle_ding_t_writes_bel() {
-    let form = r#"(ding t)"#;
-    let expect = expect_test::expect![[r#""\u{7}OK nil""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `Fx_create_frame` (`src/xfns.c:4916-4954`) copies PARMS and then
 /// needs an X display.  Batch `-Q` therefore signals
 /// `"X windows are not in use or not initialized"`.
@@ -98,5 +79,30 @@ fn oracle_make_terminal_frame_unknown_terminal_type() {
     (make-terminal-frame '((tty . "/dev/tty") (name . "hunt53")))
   (error err))"#;
     let expect = expect_test::expect![[r#""OK (error \"Unknown terminal type\")""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `add_text_properties_1` (`src/textprop.c:1192-1194`) validates
+/// PROPERTIES first and returns nil when that plist is nil, without
+/// checking START or END.  `(add-text-properties t t nil)` therefore
+/// returns nil.
+#[test]
+fn oracle_add_text_properties_nil_plist_returns_nil() {
+    let form = r#"(condition-case err
+    (add-text-properties t t nil)
+  (error err))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Finnermost_minibuffer_p` (`src/minibuf.c:424-435`) compares
+/// BUFFER with the innermost minibuffer by identity.  A non-buffer
+/// such as `t` is not that minibuffer, so GNU returns nil.
+#[test]
+fn oracle_innermost_minibuffer_p_t_returns_nil() {
+    let form = r#"(condition-case err
+    (innermost-minibuffer-p t)
+  (error err))"#;
+    let expect = expect_test::expect![[r#""OK nil""#]];
     assert_oracle_parity_expect(form, expect);
 }

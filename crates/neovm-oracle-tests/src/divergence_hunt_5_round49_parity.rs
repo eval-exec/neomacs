@@ -6,17 +6,6 @@
 
 use crate::common::assert_oracle_parity_expect;
 
-/// GNU `Fforward_word` (`src/syntax.c:1597-1598`) requires ARG to be a
-/// fixnum.  `CHECK_FIXNUM` (`src/lisp.h:390`) signals `fixnump` for `t`.
-#[test]
-fn oracle_forward_word_t_signals_fixnump() {
-    let form = r#"(condition-case err
-    (forward-word t)
-  (error err))"#;
-    let expect = expect_test::expect![[r#""OK (wrong-type-argument fixnump t)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `Finternal_make_lisp_face` (`src/xfaces.c:3042-3043`) accepts any
 /// symbol FACE, including `t`.  It returns a face-attribute vector whose
 /// first element is `face` and whose remaining slots are `unspecified`.

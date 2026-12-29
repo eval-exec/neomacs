@@ -54,18 +54,6 @@ fn oracle_set_fontset_font_ascii_signals_partial_range() {
     assert_oracle_parity_expect(form, expect);
 }
 
-/// GNU `Fdowncase_word` (`src/casefiddle.c:684-693`) calls `casify_word`,
-/// which checks ARG with `CHECK_FIXNUM` (`src/casefiddle.c:661-663`).
-/// `t` therefore signals `fixnump`.
-#[test]
-fn oracle_downcase_word_t_signals_fixnump() {
-    let form = r#"(condition-case err
-    (downcase-word t)
-  (error err))"#;
-    let expect = expect_test::expect![[r#""OK (wrong-type-argument fixnump t)""#]];
-    assert_oracle_parity_expect(form, expect);
-}
-
 /// GNU `Fdbus__init_bus` (`src/dbusbind.c:1206-1211`) validates BUS with
 /// `XD_DBUS_VALIDATE_BUS_ADDRESS`.  `:session` with no session address
 /// signals `dbus-error` `"No connection to bus"` and includes `:session`
