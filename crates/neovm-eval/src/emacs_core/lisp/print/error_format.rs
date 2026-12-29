@@ -116,17 +116,26 @@ pub fn format_opaque_handle_in_state(
             let id = value.as_window_id()?;
             Some(format_window_handle_in_state(buffers, frames, WindowId(id)))
         }
-        ValueKind::Veclike(VecLikeType::Thread) => {
-            let id = threads.thread_id_from_handle(value)?;
-            Some(format!("#<thread {id}>"))
-        }
-        ValueKind::Veclike(VecLikeType::Mutex) => {
-            let id = threads.mutex_id_from_handle(value)?;
-            Some(format!("#<mutex {}>", id.native_key()))
-        }
-        ValueKind::Veclike(VecLikeType::CondVar) => {
-            let id = threads.condition_variable_id_from_handle(value)?;
-            Some(format!("#<condvar {}>", id.native_key()))
+        ValueKind::Veclike(
+            kind @ (VecLikeType::Thread | VecLikeType::Mutex | VecLikeType::CondVar),
+        ) => {
+            let tag = match kind {
+                VecLikeType::Thread => "thread",
+                VecLikeType::Mutex => "mutex",
+                VecLikeType::CondVar => "condvar",
+                _ => unreachable!(),
+            };
+            let _ = threads;
+            match value.threading_handle_print_label() {
+                Some(neovm_value::value::ThreadingHandlePrintLabel::Named(name)) => Some(format!(
+                    "#<{tag} {}>",
+                    neovm_value::emacs_char::to_utf8_lossy(name.as_bytes())
+                )),
+                Some(neovm_value::value::ThreadingHandlePrintLabel::Address(addr)) => {
+                    Some(format!("#<{tag} 0x{addr:x}>"))
+                }
+                None => None,
+            }
         }
         ValueKind::Veclike(VecLikeType::Buffer) => {
             let buf_id = value.as_buffer_id()?;

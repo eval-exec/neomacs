@@ -9264,14 +9264,13 @@ fn configure_gnu_startup_state(eval: &mut Context, frame_id: FrameId, startup: &
         Value::bool_val(neovm_core::emacs_core::coding::process_locale_uses_utf8()),
     );
     if startup.noninteractive {
-        // GNU emacs.c raises this after initialization for batch jobs so
-        // short-lived noninteractive commands spend less time in GC.
+        // GNU emacs.c raises `gc-cons-percentage` and clears `undo-outer-limit`
+        // for batch jobs (`src/emacs.c:1700-1707`).
         eval.set_variable("gc-cons-percentage", Value::make_float(1.0));
+        eval.set_variable("undo-outer-limit", Value::NIL);
     } else {
         // GNU `syms_of_undo' (src/undo.c:459-474) gives `undo-outer-limit' a
-        // 24MB default and `--batch' clears it (src/emacs.c:1700-1707). A bare
-        // evaluator is a batch evaluator, so neovm-core defaults it to nil and
-        // the 24MB last-ditch limit is installed here for real sessions.
+        // 24MB default for interactive sessions.
         eval.set_variable("undo-outer-limit", Value::fixnum(24_000_000));
     }
     // Mirror GNU's C-side `no_site_lisp` / `build_details` globals as

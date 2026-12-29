@@ -538,10 +538,23 @@ impl Context {
             "command-line-default-directory",
             Value::unibyte_string(default_directory),
         );
-        let obarray_object = Value::vector(vec![Value::NIL]);
+        let obarray_object = Value::obarray(1);
         obarray.seed_value("obarray", obarray_object);
         obarray.seed_value("neovm--obarray-object", obarray_object);
         obarray.make_special("obarray");
+        // GNU `syms_of_xterm` (`src/xterm.c:32721-32731`) / `syms_of_nsterm` /
+        // `syms_of_pgtkterm`: modifier symbol `modifier-value` bitmasks.
+        for (sym, bit) in [
+            ("alt", 1_i64 << 22),
+            ("super", 1_i64 << 23),
+            ("hyper", 1_i64 << 24),
+            ("ctrl", 1_i64 << 26),
+            ("meta", 1_i64 << 27),
+        ] {
+            obarray
+                .put_property(sym, "modifier-value", Value::fixnum(bit))
+                .expect("modifier-value plist should always be valid during init");
+        }
         obarray.seed_value("standard-input", Value::T);
         obarray.make_special("standard-input");
         obarray.seed_value(

@@ -199,6 +199,12 @@ pub fn builtin_add_variable_watcher(eval: &mut super::eval::Context, args: &[Val
 
     let symbol_mode = eval.symbol_mode();
     eval.watchers.add_watcher(resolved, callback, symbol_mode);
+    // GNU `Fadd_variable_watcher` (`src/data.c:1878-1881`) stores the watcher
+    // list on the resolved symbol's `watchers` property.
+    let watchers_val = Value::list(eval.watchers.get_watchers(resolved));
+    let _ = eval
+        .obarray
+        .put_property_id(resolved, intern("watchers"), watchers_val);
     eval.obarray.note_watchers_changed(resolved, true);
     Ok(Value::NIL)
 }
@@ -231,6 +237,10 @@ pub fn builtin_remove_variable_watcher(
             vec![Value::from_sym_id(resolved)],
         ));
     }
+    let watchers_val = Value::list(eval.watchers.get_watchers(resolved));
+    let _ = eval
+        .obarray
+        .put_property_id(resolved, intern("watchers"), watchers_val);
     eval.obarray.note_watchers_changed(resolved, still_watched);
     Ok(Value::NIL)
 }

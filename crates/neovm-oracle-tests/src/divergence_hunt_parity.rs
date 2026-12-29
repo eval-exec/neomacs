@@ -1455,3 +1455,167 @@ fn oracle_leim_list_header_keeps_ascii_quotes() {
     let expect = expect_test::expect![[r#""OK \"See the function `register-input-method'\"""#]];
     assert_oracle_parity_expect(form, expect);
 }
+
+// ---------------------------------------------------------------------------
+// Batch 5: Error hierarchy, core types, obarray, threading print, watchers,
+// interactive/subr metadata, docstrings & symbol properties (from PR #1528)
+// ---------------------------------------------------------------------------
+
+/// GNU `syms_of_data` (`src/data.c:4127-4193`), `syms_of_search`
+/// (`src/search.c:3444-3446`), and `syms_of_xfns` (`src/xfns.c:10322-10325`)
+/// define standard error conditions and raw ASCII `error-message` strings.
+#[test]
+fn oracle_standard_error_conditions_and_messages_match_gnu() {
+    let form = r#"(list (get 'user-error 'error-message)
+      (get 'type-mismatch 'error-message)
+      (get 'void-variable 'error-message)
+      (get 'void-function 'error-message)
+      (get 'overflow-error 'error-conditions)
+      (get 'underflow-error 'error-conditions)
+      (get 'singularity-error 'error-conditions)
+      (get 'excessive-variable-binding 'error-conditions)
+      (get 'user-search-failed 'error-conditions)
+      (get 'undefined-color 'error-conditions)
+      (condition-case err (signal 'underflow-error nil) (range-error 'range) (error err))
+      (condition-case err (signal 'user-search-failed '(foo)) (error err))
+      (condition-case err (signal 'singularity-error nil) (error err))
+      (condition-case err (signal 'undefined-color '("nope")) (error err))
+      (error-message-string '(user-search-failed "foo"))
+      (error-message-string '(singularity-error))
+      (error-message-string '(undefined-color "nope")))"#;
+    let expect = expect_test::expect![[
+        r#""OK (\"\" \"Types do not match\" \"Symbol's value as variable is void\" \"Symbol's function definition is void\" (overflow-error range-error arith-error error) (underflow-error range-error arith-error error) (singularity-error domain-error arith-error error) (excessive-variable-binding recursion-error error) (user-search-failed user-error search-failed error) (undefined-color error) range (user-search-failed foo) (singularity-error) (undefined-color \"nope\") \"Search failed: \\\"foo\\\"\" \"Arithmetic singularity error\" \"Undefined color: \\\"nope\\\"\")""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fcl_type_of` (`src/data.c:243-246`) distinguishes special forms from
+/// callable primitive functions.
+#[test]
+fn oracle_cl_type_of_distinguishes_special_form_and_primitive_function() {
+    let form = r#"(list (cl-type-of (symbol-function 'if))
+      (cl-type-of (symbol-function 'car)))"#;
+    let expect = expect_test::expect![[r#""OK (special-form primitive-function)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Vobarray` is a true `PVEC_OBARRAY`, not a vector, and `obarrayp` /
+/// completion primitives reject empty vectors `[]` and `[nil]` with `obarrayp`.
+#[test]
+fn oracle_standard_obarray_type_and_empty_vector_rejection() {
+    let form = r##"(list (type-of obarray)
+      (cl-type-of obarray)
+      (obarrayp obarray)
+      (arrayp obarray)
+      (sequencep obarray)
+      (and (string-prefix-p "#<obarray n=" (prin1-to-string obarray)) t)
+      (condition-case err (length obarray)
+        (wrong-type-argument (list (nth 0 err) (nth 1 err))))
+      (condition-case err (aref obarray 0)
+        (wrong-type-argument (list (nth 0 err) (nth 1 err))))
+      (condition-case err (elt obarray 0)
+        (wrong-type-argument (list (nth 0 err) (nth 1 err))))
+      (obarrayp [])
+      (obarrayp [nil])
+      (obarrayp [0])
+      (condition-case err (try-completion "x" []) (error err))
+      (condition-case err (all-completions "" []) (error err))
+      (condition-case err (test-completion "x" []) (error err)))"##;
+    let expect = expect_test::expect![[
+        r#""OK (obarray obarray t nil nil t (wrong-type-argument sequencep) (wrong-type-argument arrayp) (wrong-type-argument sequencep) nil nil nil (wrong-type-argument obarrayp []) (wrong-type-argument obarrayp []) (wrong-type-argument obarrayp []))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `print_vectorlike_unreadable` (`src/print.c:1969-2006`) prints named
+/// thread/mutex/condvar handles with their Lisp string name and unnamed ones
+/// with their `0x...` address.
+#[test]
+fn oracle_threading_handles_print_name_or_hex_address() {
+    let form = r##"(list (prin1-to-string (make-thread (lambda () nil) "oracle-thread"))
+      (prin1-to-string (make-mutex "oracle-mutex"))
+      (prin1-to-string (make-condition-variable (make-mutex) "oracle-cv"))
+      (and (string-match-p "\\`#<thread 0x" (prin1-to-string (current-thread))) t)
+      (and (string-match-p "\\`#<mutex 0x" (prin1-to-string (make-mutex))) t)
+      (and (string-match-p "\\`#<condvar 0x" (prin1-to-string (make-condition-variable (make-mutex)))) t))"##;
+    let expect = expect_test::expect![[
+        r##""OK (\"#<thread oracle-thread>\" \"#<mutex oracle-mutex>\" \"#<condvar oracle-cv>\" t t t)""##
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fdbus_message_internal` (`src/dbusbind.c:1318-1319`) has arity `(4 . many)`,
+/// `Fdebugger_trap` (`src/eval.c:3133`) has `(interactive "")`, and
+/// `Freplace_region_contents` (`src/editfns.c:1928-1932`) has its interactive form.
+#[test]
+fn oracle_subr_arity_and_interactive_forms_match_gnu() {
+    let form = r#"(list (if (fboundp 'dbus-message-internal)
+          (subr-arity (symbol-function 'dbus-message-internal))
+        '(4 . many))
+      (interactive-form 'debugger-trap)
+      (interactive-form 'replace-region-contents))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((4 . many) (interactive \"\") (interactive (list (if (use-region-p) (region-beginning) (point-min)) (if (use-region-p) (region-end) (point-max)) (get-buffer (read-buffer-to-switch \"Source buffer: \")))))""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Fadd_variable_watcher` / `Fremove_variable_watcher` (`src/data.c:1878-1901`)
+/// store active watchers on the symbol's `watchers` property.
+#[test]
+fn oracle_add_and_remove_variable_watcher_updates_watchers_property() {
+    let form = r#"(progn
+  (defvar hunt-w 0)
+  (add-variable-watcher 'hunt-w #'ignore)
+  (let ((after-add (get 'hunt-w 'watchers)))
+    (remove-variable-watcher 'hunt-w #'ignore)
+    (list after-add (get 'hunt-w 'watchers))))"#;
+    let expect = expect_test::expect![[r#""OK ((ignore) nil)""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `Finnermost_minibuffer_p` (`src/minibuf.c:424-436`) and
+/// `Fminibuffer_innermost_command_loop_p` (`src/minibuf.c:438-451`) return nil
+/// for non-buffer arguments, and `Fuser_full_name` (`src/editfns.c:1245`)
+/// signals `"Invalid UID specification"` for non-nil/non-number/non-string args.
+#[test]
+fn oracle_innermost_minibuffer_p_and_user_full_name_arg_validation() {
+    let form = r#"(list (innermost-minibuffer-p t)
+      (minibuffer-innermost-command-loop-p t)
+      (condition-case err (user-full-name t) (error err)))"#;
+    let expect = expect_test::expect![[r#""OK (nil nil (error \"Invalid UID specification\"))""#]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU `cus-start.el` records `(24000000)` for `undo-outer-limit`, a directory
+/// list for `charset-map-path`, and `modifier-value` bitmasks on modifier symbols.
+#[test]
+fn oracle_startup_standard_values_and_modifier_values() {
+    let form = r#"(list undo-outer-limit
+      (get 'undo-outer-limit 'standard-value)
+      (consp (car (get 'charset-map-path 'standard-value)))
+      (get 'alt 'modifier-value)
+      (get 'super 'modifier-value)
+      (get 'hyper 'modifier-value)
+      (get 'ctrl 'modifier-value)
+      (get 'meta 'modifier-value))"#;
+    let expect = expect_test::expect![[
+        r#""OK (nil (24000000) t 4194304 8388608 16777216 67108864 134217728)""#
+    ]];
+    assert_oracle_parity_expect(form, expect);
+}
+
+/// GNU 31.1 raw docstrings have no leaked Rust attributes and preserve literal
+/// Unicode curved quotes in `text-quoting-style`.
+#[test]
+fn oracle_raw_docstrings_match_gnu_31_1() {
+    let form = r##"(list (and (string-match-p "absolute name of file" (documentation 'buffer-file-name t)) t)
+      (and (string-match-p "mode-line-active" (documentation 'format-mode-line t)) t)
+      (and (string-match-p "return the end position" (documentation 'match-end t)) t)
+      (and (string-match-p "already killed" (documentation 'window-prev-buffers t)) t)
+      (and (memq #x2018 (string-to-list (documentation-property 'text-quoting-style 'variable-documentation t))) t)
+      (null (string-match-p "#\\[doc(hidden)\\]" (documentation 'ngettext t)))
+      (null (string-match-p "#\\[doc(hidden)\\]" (documentation 'save-restriction t))))"##;
+    let expect = expect_test::expect![[r#""OK (t t t t t t t)""#]];
+    assert_oracle_parity_expect(form, expect);
+}

@@ -1206,7 +1206,7 @@ pub(crate) fn completion_candidates_from_collection_in_state(
         ValueKind::Veclike(VecLikeType::HashTable) => {
             Some(completion_candidates_from_hash_table(*collection))
         }
-        ValueKind::Veclike(VecLikeType::Vector)
+        ValueKind::Veclike(VecLikeType::Obarray)
             if is_global_obarray_proxy_in_state(vars, collection) =>
         {
             Some(completion_candidates_from_global_obarray_in_state(
@@ -1649,7 +1649,7 @@ fn probe_obarray_completion(
     let obarray = vars.obarray();
     use crate::emacs_core::builtins::symbols as sym;
     let found = match collection.kind() {
-        ValueKind::Veclike(VecLikeType::Vector)
+        ValueKind::Veclike(VecLikeType::Obarray)
             if is_global_obarray_proxy_in_state(vars, &collection) =>
         {
             obarray

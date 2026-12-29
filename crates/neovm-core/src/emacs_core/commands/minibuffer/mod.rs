@@ -581,12 +581,23 @@ pub(crate) fn builtin_minibufferp_ctx(
     }))
 }
 
+fn resolve_exact_buffer_or_current(
+    buffers: &BufferManager,
+    bufferish: Option<&Value>,
+) -> Option<BufferId> {
+    match bufferish {
+        None => buffers.current_buffer_id(),
+        Some(val) if val.is_nil() => buffers.current_buffer_id(),
+        Some(val) => val.as_buffer_id(),
+    }
+}
+
 pub(crate) fn builtin_minibuffer_innermost_command_loop_p_ctx(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
     expect_args_range("minibuffer-innermost-command-loop-p", &args, 0, 1)?;
-    let Some(buffer_id) = resolve_minibuffer_buffer_arg(&eval.edit.buffers, args.first())? else {
+    let Some(buffer_id) = resolve_exact_buffer_or_current(&eval.edit.buffers, args.first()) else {
         return Ok(Value::NIL);
     };
     // GNU (`src/minibuf.c:444-450`): `minibuf_c_loop_level (depth) ==
@@ -603,11 +614,12 @@ pub(crate) fn builtin_innermost_minibuffer_p_ctx(
     args: &[Value],
 ) -> EvalResult {
     expect_args_range("innermost-minibuffer-p", &args, 0, 1)?;
-    let Some(buffer_id) = resolve_minibuffer_buffer_arg(&eval.edit.buffers, args.first())? else {
+    let Some(buffer_id) = resolve_exact_buffer_or_current(&eval.edit.buffers, args.first()) else {
         return Ok(Value::NIL);
     };
-    // GNU `Finnermost_minibuffer_p` (`src/minibuf.c:432-433`): `(nth
-    // minibuf_level Vminibuffer_list)`, which at level 0 is ` *Minibuf-0*`.
+    // GNU `Finnermost_minibuffer_p` (`src/minibuf.c:424-436`): compares
+    // `buffer` (defaulting nil to `current-buffer`) with `(nth minibuf_level
+    // Vminibuffer_list)` by `BASE_EQ` without signaling `bufferp`.
     let level = MinibufferDepth::new(eval.minibuffers().depth());
     Ok(Value::bool_val(
         eval.edit

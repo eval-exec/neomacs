@@ -334,9 +334,13 @@ fn builtin_error_message_string_basic() {
     let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
+    // GNU `syms_of_data` (`src/data.c:4140`) stores an ASCII apostrophe on the
+    // raw `error-message` property; in a bare Context without `help.el`'s
+    // `substitute-command-keys`, `error-message-string` preserves that ASCII
+    // apostrophe (while full runtime applies `text-quoting-style`).
     assert_eq!(
         msg.as_utf8_str(),
-        Some("Symbol\u{2019}s value as variable is void: x")
+        Some("Symbol's value as variable is void: x")
     );
 }
 
@@ -364,9 +368,12 @@ fn builtin_error_message_string_void_function_typography() {
     let result = builtin_error_message_string(&mut evaluator, &[err_data]);
     assert!(result.is_ok());
     let msg = result.unwrap();
+    // GNU `syms_of_data` (`src/data.c:4132-4133`) stores an ASCII apostrophe
+    // on `void-function`'s `error-message` property; `substitute-command-keys`
+    // curves it once `help.el` is loaded.
     assert_eq!(
         msg.as_utf8_str(),
-        Some("Symbol\u{2019}s function definition is void: x")
+        Some("Symbol's function definition is void: x")
     );
 }
 

@@ -7,7 +7,7 @@ std::cfg_select! {
         neovm_eval::emacs_core::subr::define_subrs! {
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2("dbus--init-bus", |ctx, a0, a1| super::connection::init_bus(ctx, &[a0, a1]), FixedMin2::One)),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("dbus-get-unique-name", |ctx, a0| { let args = &[a0][..]; super::connection::get_unique_name(args, ctx.symbol_mode()) }, FixedMin1::One)),
-            neovm_eval::emacs_core::subr::world_subr!(SubrSpec::variadic("dbus-message-internal", super::message::message_internal, 3)),
+            neovm_eval::emacs_core::subr::world_subr!(SubrSpec::variadic("dbus-message-internal", super::message::message_internal, 4)),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("dbus--fd-open", |ctx, a0| super::fd::fd_open(ctx, &[a0]), FixedMin1::One)),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1("dbus--fd-close", |_ctx, a0| { let args = &[a0][..]; super::fd::fd_close(args) }, FixedMin1::One)),
             neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0("dbus--registered-fds", |_ctx| { let args = &[][..]; super::fd::registered_fds(args) })),

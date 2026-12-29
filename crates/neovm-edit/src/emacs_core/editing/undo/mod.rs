@@ -27,11 +27,11 @@ pub fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
     obarray.define_int_variable("undo-limit", 160000);
     obarray.define_int_variable("undo-strong-limit", 240000);
 
-    // `undo-outer-limit' (src/undo.c:459-474) defaults to 24000000, but
-    // `--batch' replaces it with nil before anything runs
-    // (src/emacs.c:1700-1707).  A bare Context is a batch evaluator, so nil is
-    // the default here and the binary raises it for interactive sessions.
-    obarray.seed_value("undo-outer-limit", Value::NIL);
+    // GNU `syms_of_undo` (`src/undo.c:459-474`) initializes `undo-outer-limit`
+    // to 24000000 so `cus-start.el` records `(24000000)` as its `standard-value`
+    // during `loadup.el`; `--batch` (`noninteractive`) clears it to nil at
+    // runtime (`src/emacs.c:1700-1707`).
+    obarray.seed_value("undo-outer-limit", Value::fixnum(24_000_000));
     obarray.make_special("undo-outer-limit");
     // `undo-outer-limit-function' (src/undo.c:476-485); lisp/simple.el sets it
     // to `undo-outer-limit-truncate' once that file is loaded.

@@ -805,7 +805,7 @@ fn vm_completion_builtins_use_shared_runtime_callbacks() {
                                    (eq sym 'neo-vm-completion-target))))))
                       (try-completion "al" collection pred)))))"#,
             |eval| {
-                let obarray_proxy = Value::vector(vec![Value::NIL]);
+                let obarray_proxy = Value::obarray(1);
                 eval.obarray_mut()
                     .set_symbol_value("obarray", obarray_proxy);
                 eval.obarray_mut()

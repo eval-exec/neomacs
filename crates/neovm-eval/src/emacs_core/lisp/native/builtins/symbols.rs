@@ -2437,15 +2437,11 @@ pub fn builtin_obarray_make(args: &[Value]) -> EvalResult {
     Value::try_obarray(size)
 }
 
-fn is_legacy_obarray_vector(value: Value) -> bool {
-    value.is_vector()
-        && value
-            .as_vector_data()
-            .is_some_and(|items| items.iter().all(|slot| slot.is_nil() || slot.is_cons()))
-}
-
+// GNU `Fobarrayp` (`src/lread.c:5109-5114`): only true `PVEC_OBARRAY` objects
+// satisfy `obarrayp`.  Legacy vectors initialized with `0` are converted lazily
+// by `check_obarray_reader`, while `[]` and `[nil]` signal `obarrayp`.
 fn is_obarray_value(value: Value) -> bool {
-    value.is_obarray() || is_legacy_obarray_vector(value)
+    value.is_obarray()
 }
 
 fn make_compat_obarray() -> Value {

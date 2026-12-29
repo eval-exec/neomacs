@@ -6787,19 +6787,33 @@ fn pure_dispatch_obarray_make_returns_gnu_obarray_and_clear_keeps_vector_compat(
         8
     );
 
-    let table = Value::vector(vec![Value::NIL, Value::list(vec![Value::symbol("x")])]);
+    // GNU `Fobarray_clear` (`src/lread.c:5120`) checks `CHECK_OBARRAY`,
+    // accepting true obarray objects and rejecting plain vectors with
+    // `(wrong-type-argument obarrayp ...)`.
     let cleared = crate::emacs_core::builtins::dispatch_pure_builtin_for_test(
+        &mut ctx,
+        "obarray-clear",
+        vec![default],
+    )
+    .expect("builtin obarray-clear should resolve")
+    .expect("builtin obarray-clear should evaluate on obarray");
+    assert!(cleared.is_nil());
+
+    let table = Value::vector(vec![Value::NIL, Value::list(vec![Value::symbol("x")])]);
+    let vec_err = crate::emacs_core::builtins::dispatch_pure_builtin_for_test(
         &mut ctx,
         "obarray-clear",
         vec![table],
     )
     .expect("builtin obarray-clear should resolve")
-    .expect("builtin obarray-clear should evaluate");
-    assert!(cleared.is_nil());
-    if !&table.is_vector() {
-        panic!("table should stay vector");
-    };
-    assert!(table.as_vector_data().unwrap().iter().all(|v| v.is_nil()));
+    .expect_err("obarray-clear should reject vector arguments like GNU");
+    match vec_err.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(sig.data, vec![Value::symbol("obarrayp"), table]);
+        }
+        other => panic!("expected signal, got: {other:?}"),
+    }
 
     let wrong_type = crate::emacs_core::builtins::dispatch_pure_builtin_for_test(
         &mut ctx,
@@ -13674,7 +13688,13 @@ fn prin1_to_string_prints_canonical_threading_handles_as_opaque() {
     let thread_text = dispatch_builtin(&mut eval, "prin1-to-string", vec![thread])
         .expect("prin1-to-string should resolve for thread")
         .expect("prin1-to-string should evaluate for thread");
-    assert_eq!(thread_text, Value::string("#<thread 0>"));
+    let thread_str = thread_text
+        .as_utf8_str()
+        .expect("thread prin1 must be UTF-8");
+    assert!(
+        thread_str.starts_with("#<thread 0x") && thread_str.ends_with('>'),
+        "unexpected unnamed thread prin1: {thread_str}"
+    );
 
     let mutex = dispatch_builtin(&mut eval, "make-mutex", vec![])
         .expect("make-mutex should resolve")
@@ -13682,7 +13702,11 @@ fn prin1_to_string_prints_canonical_threading_handles_as_opaque() {
     let mutex_text = dispatch_builtin(&mut eval, "prin1-to-string", vec![mutex])
         .expect("prin1-to-string should resolve for mutex")
         .expect("prin1-to-string should evaluate for mutex");
-    assert_eq!(mutex_text, Value::string("#<mutex 1>"));
+    let mutex_str = mutex_text.as_utf8_str().expect("mutex prin1 must be UTF-8");
+    assert!(
+        mutex_str.starts_with("#<mutex 0x") && mutex_str.ends_with('>'),
+        "unexpected unnamed mutex prin1: {mutex_str}"
+    );
 
     let condvar = dispatch_builtin(&mut eval, "make-condition-variable", vec![mutex])
         .expect("make-condition-variable should resolve")
@@ -13690,7 +13714,33 @@ fn prin1_to_string_prints_canonical_threading_handles_as_opaque() {
     let condvar_text = dispatch_builtin(&mut eval, "prin1-to-string", vec![condvar])
         .expect("prin1-to-string should resolve for condvar")
         .expect("prin1-to-string should evaluate for condvar");
-    assert_eq!(condvar_text, Value::string("#<condvar 1>"));
+    let condvar_str = condvar_text
+        .as_utf8_str()
+        .expect("condvar prin1 must be UTF-8");
+    assert!(
+        condvar_str.starts_with("#<condvar 0x") && condvar_str.ends_with('>'),
+        "unexpected unnamed condvar prin1: {condvar_str}"
+    );
+
+    let named_mutex = dispatch_builtin(&mut eval, "make-mutex", vec![Value::string("m-name")])
+        .expect("named make-mutex should resolve")
+        .expect("named make-mutex should evaluate");
+    let named_mutex_text = dispatch_builtin(&mut eval, "prin1-to-string", vec![named_mutex])
+        .expect("prin1-to-string should resolve for named mutex")
+        .expect("prin1-to-string should evaluate for named mutex");
+    assert_eq!(named_mutex_text, Value::string("#<mutex m-name>"));
+
+    let named_cv = dispatch_builtin(
+        &mut eval,
+        "make-condition-variable",
+        vec![named_mutex, Value::string("cv-name")],
+    )
+    .expect("named make-condition-variable should resolve")
+    .expect("named make-condition-variable should evaluate");
+    let named_cv_text = dispatch_builtin(&mut eval, "prin1-to-string", vec![named_cv])
+        .expect("prin1-to-string should resolve for named condvar")
+        .expect("prin1-to-string should evaluate for named condvar");
+    assert_eq!(named_cv_text, Value::string("#<condvar cv-name>"));
 }
 
 #[test]

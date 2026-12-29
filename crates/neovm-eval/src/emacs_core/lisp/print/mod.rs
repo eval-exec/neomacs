@@ -2809,7 +2809,18 @@ fn write_value_stateful_inner(
             });
         }
         ValueKind::Veclike(VecLikeType::Obarray) => {
-            let count = value.as_obarray_obj().map_or(0, |obj| obj.count);
+            let count = match &state.context {
+                PrinterContext::Evaluator(ctx)
+                    if crate::emacs_core::builtins::symbols::is_global_obarray_proxy(
+                        ctx, &value,
+                    ) =>
+                {
+                    ctx.obarray().global_member_ids().count()
+                }
+                _ => value
+                    .as_obarray_obj()
+                    .map_or(0usize, |obj| obj.count as usize),
+            };
             out.push_str(&format!("#<obarray n={count}>"));
         }
         ValueKind::Veclike(VecLikeType::Lambda) => {
@@ -2927,13 +2938,20 @@ fn write_value_stateful_inner(
         ValueKind::Veclike(
             kind @ (VecLikeType::Thread | VecLikeType::Mutex | VecLikeType::CondVar),
         ) => {
-            write!(
-                out,
-                "#<{} {}>",
-                threading_handle_print_name(kind),
-                value.threading_handle_id().unwrap_or(0)
-            )
-            .unwrap();
+            let tag = threading_handle_print_name(kind);
+            match value.threading_handle_print_label() {
+                Some(neovm_value::value::ThreadingHandlePrintLabel::Named(name)) => {
+                    write!(out, "#<{tag} ").unwrap();
+                    out.bytes_mut().extend_from_slice(name.as_bytes());
+                    out.push_str(">");
+                }
+                Some(neovm_value::value::ThreadingHandlePrintLabel::Address(addr)) => {
+                    write!(out, "#<{tag} 0x{addr:x}>").unwrap();
+                }
+                None => {
+                    write!(out, "#<{tag} {}>", value.threading_handle_id().unwrap_or(0)).unwrap();
+                }
+            }
         }
         ValueKind::Veclike(VecLikeType::Sqlite) => {
             let obj = value.as_sqlite().unwrap();

@@ -916,16 +916,6 @@ fn startup_doc_quote_style_display(doc: &str) -> String {
     out
 }
 
-fn startup_doc_quote_style_raw(doc: &str) -> String {
-    doc.chars()
-        .map(|ch| match ch {
-            '\u{2018}' => '`',
-            '\u{2019}' => '\'',
-            _ => ch,
-        })
-        .collect()
-}
-
 /// `(documentation-property SYMBOL PROP &optional RAW)` -- return the
 /// documentation property PROP of SYMBOL.
 ///
@@ -1023,15 +1013,16 @@ fn documentation_property_plan(
                 && let Some(text) =
                     super::var_docs::doc_image().text_at(value.as_int().unwrap_or(0))
             {
-                // The grave/curly conversion is applied here because a caller
-                // may be in a context where `substitute-command-keys'
-                // (lisp/help.el) is not reachable.
+                // GNU `Fdocumentation_property` (`src/doc.c:437-460`) returns
+                // the verbatim `etc/DOC` text when RAW is non-nil (preserving
+                // literal Unicode curved quotes such as in `text-quoting-style`),
+                // and applies quoting only when RAW is nil.
                 let doc = if raw {
-                    startup_doc_quote_style_raw(text)
+                    Value::string(text)
                 } else {
-                    startup_doc_quote_style_display(text)
+                    Value::string(startup_doc_quote_style_display(text))
                 };
-                return Ok(DocumentationPlan::Final(Value::string(doc)));
+                return Ok(DocumentationPlan::Final(doc));
             }
             documentation_plan_from_property_value(lisp_directory.as_deref(), value)
         }

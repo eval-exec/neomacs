@@ -1007,6 +1007,36 @@ pub fn goto_char_interactive_spec() -> Value {
     ])
 }
 
+/// GNU `Freplace_region_contents` (`src/editfns.c:1928-1932`) interactive spec:
+/// `(list (if (use-region-p) (region-beginning) (point-min))
+///        (if (use-region-p) (region-end) (point-max))
+///        (get-buffer (read-buffer-to-switch "Source buffer: ")))`.
+#[doc(hidden)]
+pub fn replace_region_contents_interactive_spec() -> Value {
+    Value::list(vec![
+        Value::symbol("list"),
+        Value::list(vec![
+            Value::symbol("if"),
+            Value::list(vec![Value::symbol("use-region-p")]),
+            Value::list(vec![Value::symbol("region-beginning")]),
+            Value::list(vec![Value::symbol("point-min")]),
+        ]),
+        Value::list(vec![
+            Value::symbol("if"),
+            Value::list(vec![Value::symbol("use-region-p")]),
+            Value::list(vec![Value::symbol("region-end")]),
+            Value::list(vec![Value::symbol("point-max")]),
+        ]),
+        Value::list(vec![
+            Value::symbol("get-buffer"),
+            Value::list(vec![
+                Value::symbol("read-buffer-to-switch"),
+                Value::string("Source buffer: "),
+            ]),
+        ]),
+    ])
+}
+
 #[doc(hidden)]
 pub fn insert_char_interactive_spec() -> Value {
     Value::list(vec![

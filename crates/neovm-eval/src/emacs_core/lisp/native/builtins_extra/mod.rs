@@ -694,6 +694,14 @@ pub fn builtin_user_full_name(ctx: &mut super::eval::Context, args: &[Value]) ->
                     .map(Value::string)
                     .unwrap_or(Value::NIL)
             }
+            ValueKind::Float | ValueKind::Veclike(neovm_value::value::VecLikeType::Bignum) => {
+                return Err(signal(
+                    "error",
+                    vec![Value::string(
+                        "Not an in-range integer, integral float, or cons of integers",
+                    )],
+                ));
+            }
             ValueKind::String => {
                 let login = target
                     .as_lisp_string()
@@ -703,12 +711,12 @@ pub fn builtin_user_full_name(ctx: &mut super::eval::Context, args: &[Value]) ->
                     .map(Value::string)
                     .unwrap_or(Value::NIL)
             }
+            // GNU `Fuser_full_name` (`src/editfns.c:1228-1245`): anything
+            // other than nil, a number, or a string signals `"Invalid UID specification"`.
             _ => {
                 return Err(signal(
                     "error",
-                    vec![Value::string(
-                        "Not an in-range integer, integral float, or cons of integers",
-                    )],
+                    vec![Value::string("Invalid UID specification")],
                 ));
             }
         });
