@@ -1586,6 +1586,28 @@ pub fn with_xwidget_view_mut<R>(
     Some(f(unsafe { &mut *ptr }))
 }
 
+/// Replace an opened font-object's extra-property alist (`FONT_EXTRA_INDEX`)
+/// through the centralized GC write barrier.
+#[inline]
+pub fn set_font_extra(value: TaggedValue, extra: TaggedValue) -> bool {
+    if !value.is_veclike() {
+        return false;
+    }
+    let raw = (value.bits() & !TAG_MASK) as usize;
+    let _guard = HeapMutClosureGuard::enter_object(raw);
+    // SAFETY: `is_veclike()` proved `raw` is a live veclike header and `_guard` excludes re-entry.
+    if unsafe { checked_veclike_type_under_guard(raw) } != VecLikeType::Font {
+        return false;
+    }
+    LispCollectionRevision::changed(value);
+    let ptr = raw as *const super::header::FontObj;
+    note_heap_write(value, HeapWriteKind::FontExtra);
+    // SAFETY: `ptr` was validated as a live `FontObj` and `store_atomic`
+    // publishes with Release ordering for the concurrent marker's Acquire loads.
+    unsafe { (*ptr).data.extra.store_atomic(extra) };
+    true
+}
+
 #[cfg(test)]
 pub(crate) mod b13_test_hooks {
     use super::*;

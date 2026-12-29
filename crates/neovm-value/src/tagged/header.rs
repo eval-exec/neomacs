@@ -2026,13 +2026,21 @@ pub struct FontObjectMetrics {
 
 /// Native payload of an opened font object.
 ///
-/// Immutable after construction (`as_font_data` exposes only `&FontObjectData`),
-/// so its derived `gstring_identity` fingerprint is computed lazily at most once
-/// and reused across all `gstring_shape_cache` lookups for this font.
+/// The structural properties (`fields`, `metrics`, `render_pixel_size`,
+/// `capability`, `identity`) are immutable after construction, so the derived
+/// `gstring_identity` fingerprint is computed lazily at most once and reused
+/// across all `gstring_shape_cache` lookups for this font.
+///
+/// `extra` mirrors GNU Emacs's `FONT_EXTRA_INDEX` alist for arbitrary Lisp
+/// properties attached via `font-put` (such as `'hebrew-precomposed` in
+/// `lisp/language/hebrew.el`). It stays crate-private so all writes go through
+/// `mutate::set_font_extra` with the GC write barrier.
 #[derive(Clone, Debug)]
 pub struct FontObjectData {
-    /// Lisp-visible font properties (`:font-object`, keyword/value pairs).
+    /// Lisp-visible fixed font properties (`:font-object`, keyword/value pairs).
     pub fields: LispValueVec,
+    /// Mutable Lisp extra-property alist (`FONT_EXTRA_INDEX`, `((KEY . VAL) ...)`).
+    pub(crate) extra: AtomicTaggedValue,
     /// GNU `struct font` state; `pixel_size` is the driver's
     /// `font->pixel_size`, which a driver may report differently from the
     /// strike it rendered (w32font repeats a non-positive request).
@@ -2053,8 +2061,8 @@ pub struct FontObjectData {
 }
 
 impl FontObjectData {
-    /// Construct an immutable opened-font payload with an uninitialized lazy
-    /// gstring identity cache.
+    /// Construct an opened-font payload with an empty extra-property alist and
+    /// an uninitialized lazy gstring identity cache.
     pub fn new(
         fields: LispValueVec,
         metrics: FontObjectMetrics,
@@ -2064,12 +2072,19 @@ impl FontObjectData {
     ) -> Self {
         Self {
             fields,
+            extra: AtomicTaggedValue::new(TaggedValue::NIL),
             metrics,
             render_pixel_size,
             capability,
             identity,
             gstring_identity: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Read the Lisp extra-property alist (`FONT_EXTRA_INDEX`).
+    #[inline]
+    pub fn extra(&self) -> TaggedValue {
+        self.extra.get()
     }
 
     /// Return the cached [`SharedGstringFontIdentity`] for this font object,

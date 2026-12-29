@@ -3315,11 +3315,20 @@ pub(crate) fn font_get(args: &[Value]) -> EvalResult {
 
     match args[0].kind() {
         ValueKind::Veclike(VecLikeType::Vector | VecLikeType::Font) => {
+            // GNU `Ffont_get` (`src/font.c:4253-4269`) consults
+            // `FONT_EXTRA_INDEX` before falling back to object-only slots or
+            // dynamic driver capability hooks. An explicit entry in the extra
+            // alist (even with value `nil`) therefore wins over both.
+            if let Some(data) = args[0].as_font_data()
+                && let Some(extra_value) = font_object_get_extra(data.extra(), args[1])
+            {
+                return Ok(extra_value);
+            }
             // GNU Ffont_get only reads the font-spec property indices and the
             // FONT_EXTRA_INDEX alist.  The object-only slots FONT_NAME_INDEX,
             // FONT_FULLNAME_INDEX, and FONT_FILE_INDEX (src/font.h) are not
             // properties, so `(font-get FONT-OBJECT :name/:full-name/:file)'
-            // is nil unless the entity's extra alist happened to carry them.
+            // is nil unless the extra alist carries them.
             // Neo materializes those slots as fields for `font-info' and
             // `font-xlfd-name'; hide them here to keep font-get contract-faithful.
             if args[0].is_font_object() && font_object_only_slot(&args[1]) {
@@ -3402,26 +3411,133 @@ fn font_object_only_slot(key: &Value) -> bool {
     )
 }
 
-/// `(font-put FONT PROP VAL)` -- set a property in a font-spec and return VAL.
+/// Classification of a `font-put` property key under GNU `Ffont_put`
+/// (`src/font.c:4374-4390`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FontPutPropertyKind {
+    /// Built-in `font-spec` property (`font_property_table` + `:name`):
+    /// allowed only on a `font-spec` (`CHECK_FONT_SPEC`).
+    SpecOnly,
+    /// Arbitrary extra property (`FONT_EXTRA_INDEX`): allowed on any font
+    /// (`font-spec`, `font-entity`, or `font-object`, `CHECK_FONT`) and stored
+    /// verbatim without spec-property validation (`font_prop_validate`,
+    /// `src/font.c:758-760`).
+    Extra,
+}
+
+impl FontPutPropertyKind {
+    fn classify(prop: &Value) -> Self {
+        let Some(id) = prop.as_bare_keyword_id() else {
+            return Self::Extra;
+        };
+        match resolve_sym(id) {
+            ":type" | ":foundry" | ":family" | ":adstyle" | ":registry" | ":weight" | ":slant"
+            | ":width" | ":size" | ":dpi" | ":spacing" | ":avgwidth" | ":name" | ":script"
+            | ":lang" | ":otf" => Self::SpecOnly,
+            _ => Self::Extra,
+        }
+    }
+}
+
+/// Look up `prop` by `eq` in an opened font-object's `FONT_EXTRA_INDEX` alist.
+fn font_object_get_extra(mut alist: Value, prop: Value) -> Option<Value> {
+    while alist.is_cons() {
+        let pair = alist.cons_car();
+        if pair.is_cons() && eq_value(&pair.cons_car(), &prop) {
+            return Some(pair.cons_cdr());
+        }
+        alist = alist.cons_cdr();
+    }
+    None
+}
+
+/// Store `(prop . val)` in an opened font-object's `FONT_EXTRA_INDEX` alist
+/// (GNU `font_put_extra`, `src/font.c:775-801`), updating an existing entry in
+/// place or prepending a new cons cell through the GC write barrier.
+fn font_object_put_extra(font: Value, prop: Value, val: Value) -> Value {
+    let extra = font
+        .as_font_data()
+        .expect("validated font-object exposes FontObjectData")
+        .extra();
+    let mut cursor = extra;
+    while cursor.is_cons() {
+        let pair = cursor.cons_car();
+        if pair.is_cons() && eq_value(&pair.cons_car(), &prop) {
+            pair.set_cdr(val);
+            return val;
+        }
+        cursor = cursor.cons_cdr();
+    }
+    let next = Value::cons(Value::cons(prop, val), extra);
+    font.set_font_extra(next);
+    val
+}
+
+fn font_vector_put_raw(vec_elems: &mut Vec<Value>, prop: Value, val: Value) -> Value {
+    let mut i = 1;
+    while i + 1 < vec_elems.len() {
+        if eq_value(&vec_elems[i], &prop) {
+            vec_elems[i + 1] = val;
+            return val;
+        }
+        i += 2;
+    }
+    vec_elems.push(prop);
+    vec_elems.push(val);
+    val
+}
+
+/// `(font-put FONT PROP VAL)` -- set one property of FONT and return VAL.
+///
+/// Mirrors GNU `Ffont_put` (`src/font.c:4358-4392`): built-in `font-spec`
+/// properties require a `font-spec`; any other property may be stored on a
+/// `font-spec`, `font-entity`, or `font-object`.
 pub(crate) fn font_put(args: &[Value]) -> EvalResult {
     expect_args("font-put", &args, 3)?;
-    if !is_font_spec(&args[0]) {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("font-spec"), args[0]],
-        ));
-    }
-    match args[0].kind() {
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            let mut elems = args[0]
-                .as_vector_data()
-                .map(|items| items.to_vec())
-                .unwrap_or_default();
-            let normalized = font_spec_put(&mut elems, &args[1], &args[2])?;
-            let _ = args[0].replace_vector_data(elems);
-            Ok(normalized)
+    match FontPutPropertyKind::classify(&args[1]) {
+        FontPutPropertyKind::SpecOnly => {
+            if !is_font_spec(&args[0]) {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("font-spec"), args[0]],
+                ));
+            }
+            match args[0].kind() {
+                ValueKind::Veclike(VecLikeType::Vector) => {
+                    let mut elems = args[0]
+                        .as_vector_data()
+                        .map(|items| items.to_vec())
+                        .unwrap_or_default();
+                    let normalized = font_spec_put(&mut elems, &args[1], &args[2])?;
+                    let _ = args[0].replace_vector_data(elems);
+                    Ok(normalized)
+                }
+                _ => unreachable!("font-spec check above guarantees vector"),
+            }
         }
-        _ => unreachable!("font-spec check above guarantees vector"),
+        FontPutPropertyKind::Extra => {
+            if !is_font(&args[0]) {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("font"), args[0]],
+                ));
+            }
+            match args[0].kind() {
+                ValueKind::Veclike(VecLikeType::Vector) => {
+                    let mut elems = args[0]
+                        .as_vector_data()
+                        .map(|items| items.to_vec())
+                        .unwrap_or_default();
+                    let stored = font_vector_put_raw(&mut elems, args[1], args[2]);
+                    let _ = args[0].replace_vector_data(elems);
+                    Ok(stored)
+                }
+                ValueKind::Veclike(VecLikeType::Font) => {
+                    Ok(font_object_put_extra(args[0], args[1], args[2]))
+                }
+                _ => unreachable!("font check above guarantees vector or font-object"),
+            }
+        }
     }
 }
 

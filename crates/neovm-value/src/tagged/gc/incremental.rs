@@ -1038,6 +1038,7 @@ impl TaggedHeap {
                 for val in font.fields.iter_atomic() {
                     self.mark_or_push_child(val, "font-property");
                 }
+                self.mark_or_push_child(font.extra.load_atomic(), "font-extra");
             }
             VecLikeType::HashTable => {
                 let obj = ptr as *const HashTableObj;

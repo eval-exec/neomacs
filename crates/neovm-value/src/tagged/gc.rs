@@ -113,6 +113,9 @@ pub enum HeapWriteKind {
     /// mutated post-load by `intern`, so the remembered set must observe
     /// dumped-obarray → heap edges through this chokepoint.
     ObarrayData,
+    /// Mutation of an opened font-object's extra-property alist (`font-put`,
+    /// GNU `FONT_EXTRA_INDEX`).
+    FontExtra,
     /// Mutation of a module-function object's `interactive_form` slot
     /// (`module_make_interactive`) — the one traced non-cons slot written
     /// outside a `mutate.rs` wrapper. `record_heap_write` is owner-driven, so

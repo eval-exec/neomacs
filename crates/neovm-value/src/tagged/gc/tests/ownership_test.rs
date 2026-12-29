@@ -2770,6 +2770,49 @@ fn native_font_object_traces_properties() {
     assert!(!heap.owns_non_cons_object(property_ptr));
 }
 
+#[test]
+fn native_font_object_traces_extra_properties() {
+    use neovm_display_identity::font::{FontBackendKind, FontOtfCapability, ResolvedFontIdentity};
+
+    crate::test_utils::init_test_tracing();
+    let mut heap = TaggedHeap::new();
+    set_tagged_heap(&mut heap);
+
+    let font = heap.alloc_font(FontObjectData::new(
+        Vec::new().into(),
+        FontObjectMetrics {
+            pixel_size: 16,
+            height: 19,
+            max_width: 9,
+            ascent: 14,
+            descent: 5,
+            space_width: 8,
+            average_width: 8,
+        },
+        std::num::NonZeroU32::MIN,
+        Some(std::sync::Arc::new(FontOtfCapability::default())),
+        ResolvedFontIdentity::from_memory(
+            FontBackendKind::Fontconfig,
+            "test:native-font-extra".to_string(),
+            0,
+            None,
+        ),
+    ));
+
+    let extra_str = heap.alloc_string(crate::heap_types::LispString::from_utf8("hebrew-cache"));
+    let extra_ptr = extra_str.as_string_ptr().unwrap() as *const u8;
+    let entry = TaggedValue::cons(TaggedValue::symbol("hebrew-precomposed"), extra_str);
+    let alist = TaggedValue::cons(entry, TaggedValue::NIL);
+    assert!(font.set_font_extra(alist));
+
+    heap.collect_rooted(std::iter::once(font));
+    assert!(heap.owns_non_cons_object(extra_ptr));
+    assert_eq!(font.as_font_data().unwrap().extra(), alist);
+
+    heap.collect_rooted(std::iter::empty());
+    assert!(!heap.owns_non_cons_object(extra_ptr));
+}
+
 /// Regression test for the O(n²) SATB blow-up: building a large container
 /// (here a hash table) in a loop WHILE a concurrent mark is running must log
 /// each container's pre-image to the SATB buffer at most ONCE per cycle, not
