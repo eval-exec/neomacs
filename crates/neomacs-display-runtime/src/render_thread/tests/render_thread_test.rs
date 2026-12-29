@@ -963,6 +963,31 @@ fn destroy_window_defers_when_referenced_by_queued_restack() {
 }
 
 #[test]
+fn focus_request_waits_for_the_raise_sent_before_it() {
+    use crate::thread_comm::{FrameStackingRequest, WindowFocusActivation, WindowFocusTarget};
+    let mut app = make_test_app();
+    app.handle_window(WindowCommand::AdoptPrimaryFrame {
+        frame: FrameRef::Frame(0x1000),
+    });
+    let focus = |frame| WindowCommand::FocusWindow {
+        target: WindowFocusTarget::TopLevel {
+            frame: FrameRef::Frame(frame),
+        },
+        activation: WindowFocusActivation::ActivateNative,
+    };
+
+    app.handle_window(focus(0x1000));
+    assert!(!app.frame_stacking.references_frame(0x1000));
+
+    app.handle_window(WindowCommand::FrameStacking(FrameStackingRequest::Raise {
+        frame: FrameRef::Frame(0x2000),
+        focus: true,
+    }));
+    app.handle_window(focus(0x1000));
+    assert!(app.frame_stacking.references_frame(0x1000));
+}
+
+#[test]
 fn pending_dirty_primary_window_is_not_redrawable_active_work() {
     let mut app = make_test_app();
     let primary = app.frame_windows.primary_window_mut().unwrap();

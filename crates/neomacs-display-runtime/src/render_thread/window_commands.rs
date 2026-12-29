@@ -458,19 +458,10 @@ impl RenderApp {
                 }
             }
             WindowCommand::FocusWindow { target, activation } => {
-                match self.frame_windows.focus(target, activation) {
-                    super::frame_windows::FocusWindowOutcome::Unknown => {
-                        tracing::warn!(
-                            "FocusWindow requested for unknown frame_id=0x{:x} (root=0x{:x})",
-                            target.frame_id(),
-                            target.root_frame_id()
-                        );
-                    }
-                    super::frame_windows::FocusWindowOutcome::Applied { transition } => {
-                        if let Some(transition) = transition {
-                            self.apply_intra_window_focus_transition(transition);
-                        }
-                    }
+                if !self.frame_stacking.defer_focus(target, activation)
+                    && let Some(transition) = self.frame_windows.focus_or_warn(target, activation)
+                {
+                    self.apply_intra_window_focus_transition(transition);
                 }
             }
             WindowCommand::CreateWindow {

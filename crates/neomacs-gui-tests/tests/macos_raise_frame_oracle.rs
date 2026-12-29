@@ -59,28 +59,38 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
   (modify-frame-parameters c1 '((no-accept-focus . nil)))
   (setq e (mac-frame "E" '(no-accept-focus . t))))
 ;; Each step has its own timer, because the command loop has to read the focus
-;; events. `activate' tells whether the application is active.
+;; events. `activate' tells whether the application stayed active.
 (defvar mac-steps
-  '(("activate" (x-focus-frame a))
+  '(("focus-first" (x-focus-frame a))
     ("focus-b" (raise-frame b))
     ("focus-e" (raise-frame e))
     ("focus-a" (raise-frame a))
     ("focus-lower-a" (lower-frame a))
-    ("focus-hide-b" (make-frame-invisible b))
-    ("focus-raise-hidden-b" (raise-frame b))
-    ("focus-a-again" (raise-frame a))
     ("focus-c2" (raise-frame c2))
     ("focus-c1" (raise-frame c1))
+    ("focus-root-of-c1" (raise-frame a))
     ("focus-c" (raise-frame c))
-    ("focus-select-b" (select-frame-set-input-focus b))))
+    ("focus-raise-then-focus" (progn (raise-frame a) (x-focus-frame b)))
+    ("focus-focus-then-raise" (progn (x-focus-frame b) (raise-frame a)))
+    ("focus-select-b" (select-frame-set-input-focus b))
+    ("focus-a-again" (raise-frame a))
+    ("focus-hide-b" (make-frame-invisible b))
+    ("focus-raise-hidden-b" (raise-frame b))))
+;; Another application can take the focus while the steps run.
+(defvar mac-active t)
 (defun mac-next (last)
   (when last
-    (mac-step last (list (frame-parameter nil 'name)
-                         (and (equal last "activate") (frame-focus-state a))
-                         (mac-order))))
+    (unless (memq t (mapcar #'frame-focus-state (frame-list)))
+      (setq mac-active nil))
+    (mac-step last (frame-parameter nil 'name))
+    ;; When the key window hides, AppKit chooses the next one and raises it.
+    ;; B can be the key window here only if the application is inactive.
+    (mac-step (concat (if (string-search "hid" last) "focus-order-" "order-") last)
+              (mac-order)))
   (let ((step (pop mac-steps)))
     (if (null step)
         (progn
+          (mac-step "activate" mac-active)
           (with-temp-file (getenv "NEOMACS_MAC_RESULT")
             (dolist (l (nreverse mac-out)) (insert l "\n")) (insert "MAC-PASS\n"))
           (kill-emacs 0))
@@ -141,13 +151,21 @@ fn macos_raise_and_lower_frame_match_gnu() {
         "macos-raise-frame-neo",
         &neomacs_test_env::neomacs_binary_path(&root),
     );
-    let (gnu_orders, gnu_focus) = gnu.split_once("activate ").expect("activate step");
-    let (neo_orders, neo_focus) = neo.split_once("activate ").expect("activate step");
+    // `focus-*' lines depend on the active application, the rest does not.
+    let split = |output: &str| -> (Vec<String>, Vec<String>) {
+        output
+            .lines()
+            .map(str::to_string)
+            .partition(|line| line.starts_with("activate ") || line.starts_with("focus-"))
+    };
+    let (gnu_focus, gnu_orders) = split(&gnu);
+    let (neo_focus, neo_orders) = split(&neo);
     assert_eq!(neo_orders, gnu_orders);
-    if gnu_focus.starts_with("(\"A\" t ") {
+    let stayed_active = |focus: &[String]| focus.iter().any(|line| line == "activate t");
+    if stayed_active(&gnu_focus) && stayed_active(&neo_focus) {
         assert_eq!(neo_focus, gnu_focus);
     } else {
-        // Without an active application GNU gets no focus events to compare.
-        eprintln!("focus steps not compared: macOS did not activate GNU Emacs\n{gnu_focus}");
+        // Without an active application there are no focus events to compare.
+        eprintln!("focus steps not compared: an editor was inactive\n{gnu_focus:?}\n{neo_focus:?}");
     }
 }
