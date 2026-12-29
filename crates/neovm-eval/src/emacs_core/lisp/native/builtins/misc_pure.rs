@@ -458,6 +458,29 @@ impl super::eval::Context {
         );
     }
 
+    /// GNU `message3` (`src/xdisp.c`) for a string: log it, then show it. The
+    /// caller keeps MSG rooted.
+    pub(crate) fn message3(&mut self, msg: Value) -> Result<(), Flow> {
+        let text = match self.lisp_string(msg) {
+            Some(string) => string.clone(),
+            None => neovm_value::heap_types::LispString::from_emacs_bytes(Vec::new()),
+        };
+        // `message3` logs first, whatever `inhibit-message` is.
+        message_dolog(self, &text, MessageLogTermination::Line)?;
+        tracing::info!(msg = %neovm_value::emacs_char::to_utf8_lossy(text.as_bytes()));
+        display_message_nolog(self, msg)
+    }
+
+    /// GNU `message_log_maybe_newline` (`src/xdisp.c:12291-12296`): end the
+    /// line that printer output left open in `*Messages*`.
+    pub(crate) fn message_log_maybe_newline(&mut self) -> Result<(), Flow> {
+        message_dolog(
+            self,
+            &neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
+            MessageLogTermination::FlushPendingFragment,
+        )
+    }
+
     /// Append printer output to `*Messages*` without terminating its line.
     /// GNU's `printchar`/`strout` use exactly this form when `standard-output`
     /// is the interactive echo area.
@@ -684,17 +707,7 @@ pub fn builtin_message(ctx: &mut super::eval::Context, args: &[Value]) -> EvalRe
     // side effects. Keep that object rooted while those side effects allocate.
     let root_scope = ctx.save_vm_roots();
     ctx.push_vm_frame_root(formatted);
-    let msg = match ctx.lisp_string(formatted) {
-        Some(string) => string.clone(),
-        None => neovm_value::heap_types::LispString::from_emacs_bytes(Vec::new()),
-    };
-    let side_effects = (|| {
-        // GNU xdisp.c `message3` logs to *Messages* (`log_message`) FIRST and
-        // unconditionally (independent of `inhibit-message`).
-        message_dolog(ctx, &msg, MessageLogTermination::Line)?;
-        tracing::info!(msg = %neovm_value::emacs_char::to_utf8_lossy(msg.as_bytes()));
-        display_message_nolog(ctx, formatted)
-    })();
+    let side_effects = ctx.message3(formatted);
     ctx.restore_vm_roots(root_scope);
     side_effects?;
     Ok(formatted)
@@ -706,11 +719,7 @@ pub fn builtin_message(ctx: &mut super::eval::Context, args: &[Value]) -> EvalRe
 fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalResult {
     // GNU `message1 (0)` reaches `log_message (Qnil)`, which does not log a
     // new message but does terminate printer output left as a partial line.
-    message_dolog(
-        ctx,
-        &neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
-        MessageLogTermination::FlushPendingFragment,
-    )?;
+    ctx.message_log_maybe_newline()?;
     let cleared = ctx.clear_echo_area_message()?;
     match message_output_target(ctx) {
         MessageOutputTarget::EchoArea => {

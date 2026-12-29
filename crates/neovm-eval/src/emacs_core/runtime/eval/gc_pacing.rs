@@ -481,6 +481,7 @@ impl Context {
         visit(self.quit_flag);
         visit(self.inhibit_quit);
         visit(self.throw_on_input);
+        visit(self.signaling_function);
         if let Some(filter_fn) = self.interpreted_closure_filter_fn {
             visit(filter_fn);
         }

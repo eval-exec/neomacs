@@ -4798,6 +4798,11 @@ pub struct Context {
     /// Optional late graphical-connection establisher for unhosted daemons.
     /// Appended after the pinned layout so every earlier `Context` offset stays put.
     pub(crate) graphical_connection_establisher: protocol::GraphicalConnectionEstablisherSlot,
+    /// GNU `Vsignaling_function` (`src/eval.c:49`): the function that signaled
+    /// most recently, or nil. Every signal overwrites it, a handled one too,
+    /// and [`Context::report_command_error`] clears it. Appended after the
+    /// pinned layout.
+    pub(crate) signaling_function: Value,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].

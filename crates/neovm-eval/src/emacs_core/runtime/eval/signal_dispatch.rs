@@ -287,6 +287,7 @@ impl Context {
                 .obarray
                 .get_property_id(sig.symbol, error_conditions_symbol());
         }
+        self.record_signaling_function(&sig);
         // The guarded `error`/`quit` symbols can reach the walk with no list
         // only if the user has removed their own error-conditions; GNU would
         // recurse into the invalid-symbol path forever there.  Keep the
@@ -457,6 +458,35 @@ impl Context {
         *sig.search_complete_mut() = true;
         *sig.selected_resume_mut() = None;
         Ok(SignalDisposition::Propagate(sig))
+    }
+
+    /// GNU `signal_or_quit` (`src/eval.c:1983-1994`): remember who called the
+    /// function that signals, and look through `error` to its caller. A
+    /// memory-full signal names nobody.
+    fn record_signaling_function(&mut self, sig: &SignalData) {
+        self.signaling_function = match sig.delivery() {
+            neovm_value::error::SignalDelivery::MemoryExhausted(_) => Value::NIL,
+            neovm_value::error::SignalDelivery::Ordinary
+            | neovm_value::error::SignalDelivery::HookSuppressed => {
+                let mut callers = self
+                    .specpdl
+                    .iter()
+                    .rev()
+                    .filter_map(SpecBinding::backtrace_function)
+                    .skip(1);
+                let error = Value::from_sym_id(error_symbol());
+                callers
+                    .next()
+                    .and_then(|caller| {
+                        if caller == error {
+                            callers.next()
+                        } else {
+                            Some(caller)
+                        }
+                    })
+                    .unwrap_or(Value::NIL)
+            }
+        };
     }
 
     /// Render a compact snapshot of the live Lisp backtrace (innermost frame

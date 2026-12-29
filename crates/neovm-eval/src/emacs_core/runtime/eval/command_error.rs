@@ -8,8 +8,10 @@
 //! the typed payloads.
 
 use super::bell::MacroOnBell;
+use neovm_value::emacs_char::to_utf8_lossy;
 use neovm_value::error::{EvalResult, Flow, SignalData, expect_args};
-use neovm_value::intern::intern;
+use neovm_value::heap_types::LispString;
+use neovm_value::intern::{SymId, intern};
 use neovm_value::value::Value;
 
 /// Non-copyable, lifetime-scoped capability token proving that the caller is
@@ -166,6 +168,13 @@ impl super::Context {
             .value_in_buffer_by_name(self.edit.buffers.current_buffer(), "command-error-function")
             .unwrap_or(Value::NIL);
         let context_value = Value::string(context);
+        // GNU: "The immediate context is not interesting for Quits, since they
+        // are asynchronous."
+        let caller = if self.error_data_has_condition(data, intern("quit")) {
+            Value::NIL
+        } else {
+            self.signaling_function
+        };
         // GNU's variable defaults to the C function itself, so its handler is
         // always callable. Ours is preset to help.el's wrapper at bootstrap,
         // which only becomes callable once help.el is loaded -- before that
@@ -173,11 +182,29 @@ impl super::Context {
         // variable names, so call it directly rather than signalling
         // void-function while reporting an error.
         if handler.is_truthy() && self.function_value_is_callable(&handler) {
-            self.apply(handler, vec![data, context_value, Value::NIL])
-                .map(|_| ())
+            self.apply(handler, vec![data, context_value, caller])?;
         } else {
-            self.command_error_default_report(data, context_value)
+            self.command_error_default_report(data, context_value, caller)?;
         }
+        self.signaling_function = Value::NIL;
+        Ok(())
+    }
+
+    /// Whether CONDITION is one of the `error-conditions` of the error DATA.
+    fn error_data_has_condition(&self, data: Value, condition: SymId) -> bool {
+        let symbol_mode = self.symbol_mode();
+        data.is_cons()
+            && data
+                .cons_car()
+                .as_symbol_id(symbol_mode)
+                .is_some_and(|symbol| {
+                    neovm_value::errors::signal_matches_hierarchical_sym(
+                        &self.obarray,
+                        symbol,
+                        condition,
+                        symbol_mode,
+                    )
+                })
     }
 
     /// GNU `command-error-default-function` (keyboard.c:1049-1101). Batch and
@@ -188,27 +215,24 @@ impl super::Context {
         &mut self,
         data: Value,
         context: Value,
+        caller: Value,
     ) -> Result<(), Flow> {
-        let symbol_mode = self.symbol_mode();
-        let context_text = context.as_utf8_str().unwrap_or_default().to_string();
-        let rendered = self.error_data_message(data);
+        let context = self
+            .lisp_string(context)
+            .cloned()
+            .unwrap_or_else(|| LispString::from_unibyte(Vec::new()));
         // GNU guards this branch with `!is_minibuffer_quit` (keyboard.c:1064):
         // aborting a minibuffer reports like any other quit but must never take
         // the session down, not even before the first frame is displayed.
-        let is_minibuffer_quit = data.is_cons()
-            && data
-                .cons_car()
-                .as_symbol_id(symbol_mode)
-                .is_some_and(|symbol| {
-                    neovm_value::errors::signal_matches_hierarchical_sym(
-                        &self.obarray,
-                        symbol,
-                        intern("minibuffer-quit"),
-                        self.symbol_mode(),
-                    )
-                });
+        let is_minibuffer_quit = self.error_data_has_condition(data, intern("minibuffer-quit"));
         if !is_minibuffer_quit && self.noninteractive() {
-            eprintln!("{context_text}{rendered}");
+            self.log_signaling_function(caller);
+            let rendered = self.error_data_message(data);
+            eprintln!(
+                "{}{}",
+                to_utf8_lossy(context.as_bytes()),
+                to_utf8_lossy(rendered.as_bytes())
+            );
             // GNU calls Fkill_emacs (-1) here, which runs kill-emacs-hook and
             // exits with status 255. Same path as the kill-emacs builtin: the
             // guarded shutdown boundary owns status 255 before its hooks and
@@ -220,6 +244,8 @@ impl super::Context {
                 })
                 .map(|_| ());
         }
+        self.clear_echo_area_message()?;
+        self.message_log_maybe_newline()?;
         // GNU keyboard.c:1086-1099. Quitting a minibuffer only beeps; any
         // other error also discards what the user typed ahead and ends the
         // definition of a keyboard macro.
@@ -229,22 +255,72 @@ impl super::Context {
             self.discard_input();
             self.ding(MacroOnBell::Terminate)?;
         }
-        let text = format!("{context_text}{rendered}");
-        crate::emacs_core::builtins::misc_pure::builtin_message(self, &[Value::string(text)])?;
+        self.print_error_message_to_echo_area(data, &context, caller)
+    }
+
+    /// GNU `print_error_message` (`src/print.c:1069-1170`) with the stream `t`.
+    fn print_error_message_to_echo_area(
+        &mut self,
+        data: Value,
+        context: &LispString,
+        caller: Value,
+    ) -> Result<(), Flow> {
+        self.print_to_echo_area(context);
+        self.log_signaling_function(caller);
+        // The text of a user-error keeps its properties, such as the faces of
+        // key hints, so `message3` shows it.
+        if let Some(text) = self.user_error_text(data) {
+            // `message3` must not end the line after the caller's name.
+            self.set_message_log_need_newline(false);
+            return self.message3(text);
+        }
+        let rendered = self.error_data_message(data);
+        self.print_to_echo_area(&rendered);
         Ok(())
+    }
+
+    /// What GNU's printer does with TEXT when `standard-output` is `t`.
+    fn print_to_echo_area(&mut self, text: &LispString) {
+        if !text.as_bytes().is_empty() {
+            self.append_to_log_fragment(text);
+            self.append_echo_area_print_lisp_string(text);
+        }
+    }
+
+    /// "If we know from where the error was signaled, show it in *Messages*"
+    /// (GNU `src/print.c:1078-1090`).
+    fn log_signaling_function(&mut self, caller: Value) {
+        if caller.is_nil() {
+            return;
+        }
+        if let Some(name) = caller.as_symbol_lisp_string(self.symbol_mode()) {
+            let text = name.concat(&LispString::from_unibyte(b": ".to_vec()));
+            self.append_to_log_fragment(&text);
+        }
+    }
+
+    /// The text of a `user-error` whose data is one string.
+    fn user_error_text(&self, data: Value) -> Option<Value> {
+        if !data.is_cons()
+            || !data
+                .cons_car()
+                .is_symbol_named("user-error", self.symbol_mode())
+        {
+            return None;
+        }
+        let tail = data.cons_cdr();
+        (tail.is_cons() && tail.cons_cdr().is_nil() && tail.cons_car().is_string())
+            .then(|| tail.cons_car())
     }
 
     /// GNU `print_error_message`'s message half: `error-message-string` of the
     /// `(SYMBOL . DATA)` pair.
     #[doc(hidden)]
-    pub fn error_data_message(&mut self, data: Value) -> String {
-        match crate::emacs_core::print::builtin_error_message_string(self, &[data]) {
-            Ok(text) => text
-                .as_utf8_str()
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| "peculiar error".to_string()),
-            Err(_) => "peculiar error".to_string(),
-        }
+    pub fn error_data_message(&mut self, data: Value) -> LispString {
+        crate::emacs_core::print::builtin_error_message_string(self, &[data])
+            .ok()
+            .and_then(|text| self.lisp_string(text).cloned())
+            .unwrap_or_else(|| LispString::from_utf8("peculiar error"))
     }
 }
 
@@ -260,7 +336,7 @@ pub fn builtin_command_error_default_function(
     args: &[Value],
 ) -> EvalResult {
     expect_args("command-error-default-function", &args, 3)?;
-    eval.command_error_default_report(args[0], args[1])?;
+    eval.command_error_default_report(args[0], args[1], args[2])?;
     Ok(Value::NIL)
 }
 
